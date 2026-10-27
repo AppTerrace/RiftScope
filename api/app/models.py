@@ -25,8 +25,10 @@ from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
 from app.db import Base, TimestampMixin
 from app.enums import (
+    CatalogFunctionStatus,
     Confidence,
     Criticality,
+    DataSensitivity,
     DocumentKind,
     EngagementStatus,
     FindingStatus,
@@ -35,6 +37,7 @@ from app.enums import (
     ScanProfile,
     ScanStatus,
     Severity,
+    SpecFormat,
     TargetStatus,
     TargetType,
     VerificationMethod,
@@ -342,6 +345,88 @@ class Finding(TimestampMixin, Base):
     )
     triaged_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     triage_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    # Phase 4: a Focus-scan finding traces back to the spec function it was found on.
+    catalog_function_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("catalog_functions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    catalog_function: Mapped["CatalogFunction | None"] = relationship(lazy="joined")
+
+
+class SpecDocument(TimestampMixin, Base):
+    """An ingested specification (Markdown/DOCX/PDF/OpenAPI/Postman) for a target.
+
+    The original bytes are kept for provenance; parsing produces a Function
+    Catalog a human reviews and approves before a Focus scan uses it.
+    """
+
+    __tablename__ = "spec_documents"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    engagement_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    source_format: Mapped[SpecFormat] = mapped_column(
+        pg_enum(SpecFormat, "spec_format"), nullable=False
+    )
+    size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    functions: Mapped[list["CatalogFunction"]] = relationship(
+        back_populates="spec", cascade="all, delete-orphan", order_by="CatalogFunction.created_at"
+    )
+
+
+class CatalogFunction(TimestampMixin, Base):
+    """One function extracted from a spec: endpoint, params, role, data sensitivity,
+    business rules and the source section it came from. A human approves it before
+    it scopes a Focus scan."""
+
+    __tablename__ = "catalog_functions"
+    __table_args__ = (
+        UniqueConstraint("spec_document_id", "method", "path", name="uq_catalog_fn_spec_endpoint"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    spec_document_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("spec_documents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    engagement_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    method: Mapped[str] = mapped_column(String(10), nullable=False, default="GET")
+    path: Mapped[str] = mapped_column(String(2048), nullable=False)
+    params: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    role_required: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    data_sensitivity: Mapped[DataSensitivity] = mapped_column(
+        pg_enum(DataSensitivity, "data_sensitivity"),
+        nullable=False,
+        default=DataSensitivity.INTERNAL,
+    )
+    business_rules: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    source_section: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    status: Mapped[CatalogFunctionStatus] = mapped_column(
+        pg_enum(CatalogFunctionStatus, "catalog_function_status"),
+        nullable=False,
+        default=CatalogFunctionStatus.PENDING,
+    )
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    spec: Mapped[SpecDocument] = relationship(back_populates="functions")
 
 
 class SystemState(Base):

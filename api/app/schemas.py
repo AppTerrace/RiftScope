@@ -246,13 +246,16 @@ class TargetRowOut(TargetOut):
 # ── Phase 2: scans & findings ────────────────────────────────────────────────
 
 from app.enums import (  # noqa: E402
+    CatalogFunctionStatus,
     Confidence,
+    DataSensitivity,
     FindingStatus,
     ScanEngine,
     ScanIntensity,
     ScanProfile,
     ScanStatus,
     Severity,
+    SpecFormat,
 )
 
 
@@ -307,6 +310,18 @@ class SystemStateOut(BaseModel):
     halt_reason: str
 
 
+class FindingTraceOut(BaseModel):
+    """Traces a Focus-scan finding back to its spec function and section."""
+
+    function_id: _uuid.UUID
+    function_name: str
+    method: str
+    path: str
+    source_section: str
+    spec_document_id: _uuid.UUID
+    spec_filename: str
+
+
 class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -331,6 +346,9 @@ class FindingOut(BaseModel):
     last_seen_at: datetime
     triage_note: str
     created_at: datetime
+    # Phase 4: present when the finding was found on a scoped spec function.
+    catalog_function_id: _uuid.UUID | None = None
+    trace: FindingTraceOut | None = None
 
 
 class FindingRowOut(BaseModel):
@@ -355,3 +373,71 @@ class FindingRowOut(BaseModel):
 class FindingTriageIn(BaseModel):
     status: FindingStatus
     triage_note: str = Field(default="", max_length=2000)
+
+
+# ── Phase 4: Focus Scan — spec ingest & Function Catalog ─────────────────────
+
+
+class SpecTextIn(BaseModel):
+    """Ingest a pasted Markdown/OpenAPI/Postman spec without a file upload."""
+
+    filename: str = Field(min_length=1, max_length=255)
+    content: str = Field(min_length=1, max_length=5_000_000)
+
+
+class CatalogFunctionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    spec_document_id: _uuid.UUID
+    target_id: _uuid.UUID
+    name: str
+    method: str
+    path: str
+    params: list[dict]
+    role_required: str
+    data_sensitivity: DataSensitivity
+    business_rules: str
+    source_section: str
+    status: CatalogFunctionStatus
+    created_at: datetime
+
+
+class SpecDocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    engagement_id: _uuid.UUID
+    target_id: _uuid.UUID
+    filename: str
+    source_format: SpecFormat
+    size: int
+    sha256: str
+    function_count: int
+    approved_count: int
+    approved_at: datetime | None
+    created_at: datetime
+
+
+class SpecDocumentDetailOut(SpecDocumentOut):
+    functions: list[CatalogFunctionOut]
+
+
+class CatalogFunctionUpdateIn(BaseModel):
+    """Refine a function before approving the catalog."""
+
+    name: str | None = Field(default=None, max_length=300)
+    role_required: str | None = Field(default=None, max_length=100)
+    data_sensitivity: DataSensitivity | None = None
+    business_rules: str | None = Field(default=None, max_length=5000)
+    status: CatalogFunctionStatus | None = None
+
+
+class CatalogApproveIn(BaseModel):
+    """Approve the catalog: the listed functions become APPROVED, the rest EXCLUDED.
+
+    An empty list approves every parsed function.
+    """
+
+    approved_function_ids: list[_uuid.UUID] = Field(default_factory=list)
+    note: str = Field(default="", max_length=2000)

@@ -138,3 +138,31 @@ class DestructiveClass(StrEnum):
     BRUTE_FORCE = "brute_force"
     COMMAND_INJECTION = "command_injection"
     FILE_UPLOAD_ABUSE = "file_upload_abuse"
+
+
+# ── Phase 4: Focus Scan — spec ingest & Function Catalog ─────────────────────
+
+
+class SpecFormat(StrEnum):
+    MARKDOWN = "markdown"
+    OPENAPI = "openapi"
+    POSTMAN = "postman"
+    DOCX = "docx"
+    PDF = "pdf"
+
+
+# How sensitive the data a function touches is — drives review priority, not color
+# of severity. Ordered least to most sensitive.
+class DataSensitivity(StrEnum):
+    PUBLIC = "public"
+    INTERNAL = "internal"
+    CONFIDENTIAL = "confidential"  # PII, user data
+    RESTRICTED = "restricted"  # credentials, payment, secrets
+
+
+# A catalog function starts PENDING; a human approves or excludes it, and only
+# APPROVED functions scope a Focus scan.
+class CatalogFunctionStatus(StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    EXCLUDED = "excluded"

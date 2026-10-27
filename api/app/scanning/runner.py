@@ -15,6 +15,7 @@ Execution:
 from __future__ import annotations
 
 import threading
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -31,7 +32,7 @@ from app.enums import (
 from app.models import Engagement, Finding, Scan, Target
 from app.scanning import checks, killswitch
 from app.scanning.engines import ENGINES
-from app.scanning.normalize import NormalizedFinding, normalize
+from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.ratelimit import RateLimiter
@@ -110,23 +111,35 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
     engine_classes: list[TestClass] = [
         t for t in requested if t in (TestClass.NUCLEI, TestClass.ZAP)
     ]
-    scoped_endpoints: list[str] = scan.plan.get("scoped_endpoints", [])
+    # Focus profile: list of {function_id, path, method, name}; empty otherwise.
+    scoped: list[dict] = scan.plan.get("scoped_endpoints", [])
 
-    raw_findings = []
+    # Collect (finding, catalog_function_id) so Focus findings trace to their function.
+    raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
     for tc in baseline_classes:
-        raw_findings.extend(checks.run_check(tc, client, target.base_url))
-        # Focus profile: also probe each approved spec endpoint directly.
-        for ep in scoped_endpoints:
-            url = target.base_url.rstrip("/") + "/" + ep.lstrip("/")
-            raw_findings.extend(checks.run_check(tc, client, url))
+        for rf in checks.run_check(tc, client, target.base_url):
+            raw_pairs.append((rf, None))
+        for ep in scoped:
+            path = ep.get("path", "") if isinstance(ep, dict) else str(ep)
+            fid = ep.get("function_id") if isinstance(ep, dict) else None
+            url = target.base_url.rstrip("/") + "/" + path.lstrip("/")
+            func_id = uuid.UUID(fid) if fid else None
+            for rf in checks.run_check(tc, client, url):
+                raw_pairs.append((rf, func_id))
 
     engine_raw, engines_report = _run_engines(engine_classes, target.base_url, ctx)
-    raw_findings.extend(engine_raw)
+    for rf in engine_raw:
+        raw_pairs.append((rf, None))
 
     floor = Severity(scan.severity_floor)
-    normalized = [
-        normalize(r, str(target.id)) for r in raw_findings if _meets_floor(r.severity, floor)
-    ]
+    normalized: list[NormalizedFinding] = []
+    for rf, func_id in raw_pairs:
+        if not _meets_floor(rf.severity, floor):
+            continue
+        n = normalize(rf, str(target.id))
+        if func_id is not None:
+            n.extra["catalog_function_id"] = func_id
+        normalized.append(n)
 
     by_fp: dict[str, NormalizedFinding] = {}
     for n in normalized:

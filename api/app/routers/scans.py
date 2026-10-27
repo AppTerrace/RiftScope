@@ -104,7 +104,7 @@ def plan_scan(
     return scan_out(scan)
 
 
-def _scoped_endpoints(db: DbSession, target, body: ScanStartIn) -> list[str]:
+def _scoped_endpoints(db: DbSession, target, body: ScanStartIn) -> list[dict]:
     """Resolve approved spec-function endpoints for a Focus scan (Phase 4)."""
     if not body.function_ids:
         return []

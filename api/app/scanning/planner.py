@@ -71,7 +71,8 @@ class ScanPlan:
     scope_hosts: list[str]
     estimated_requests: int
     rate_per_second: float
-    scoped_endpoints: list[str] = field(default_factory=list)
+    # Focus profile: list of {function_id, path, method, name}; empty otherwise.
+    scoped_endpoints: list[dict] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -94,7 +95,7 @@ def build_plan(
     profile: ScanProfile,
     intensity: ScanIntensity,
     target: Target,
-    scoped_endpoints: list[str] | None = None,
+    scoped_endpoints: list[dict] | None = None,
 ) -> ScanPlan:
     checks = _INTENSITY_CHECKS[intensity]
     floor = _PROFILE_FLOOR[profile]

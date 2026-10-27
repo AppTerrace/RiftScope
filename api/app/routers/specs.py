@@ -1,0 +1,260 @@
+"""Phase 4: Focus Scan — spec ingest, Function Catalog and approval.
+
+A human uploads (or pastes) a spec, RiftScope parses it into a Function Catalog,
+the human reviews/edits and approves the functions, and a Focus scan is then
+scoped to the approved functions. Nothing here sends traffic.
+"""
+
+import hashlib
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from sqlalchemy import select
+
+from app import audit
+from app.deps import DbSession, client_ip, require
+from app.enums import CatalogFunctionStatus
+from app.models import CatalogFunction, SpecDocument, Target, User
+from app.rbac import Permission
+from app.schemas import (
+    CatalogApproveIn,
+    CatalogFunctionOut,
+    CatalogFunctionUpdateIn,
+    SpecDocumentDetailOut,
+    SpecDocumentOut,
+    SpecTextIn,
+)
+from app.scoping import get_target_or_404
+from app.serializers import catalog_function_out, spec_detail_out, spec_document_out
+from app.specs import SpecParseError, detect_and_parse
+
+router = APIRouter(tags=["specs"])
+
+Reader = Annotated[User, Depends(require(Permission.TARGETS_READ))]
+Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
+
+MAX_BYTES = 15 * 1024 * 1024
+MAX_FUNCTIONS = 1000
+
+
+def _ingest(
+    db: DbSession,
+    actor: User,
+    target: Target,
+    filename: str,
+    content_type: str,
+    data: bytes,
+    request: Request,
+) -> SpecDocument:
+    if not data:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded spec is empty")
+    if len(data) > MAX_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Spec exceeds 15 MB")
+    try:
+        fmt, parsed = detect_and_parse(filename, content_type, data)
+    except SpecParseError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    except Exception as e:  # noqa: BLE001 — untrusted parsers; never 500 on bad input
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, f"Could not parse this spec: {e}"
+        ) from e
+    if not parsed:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "No API functions were found. Expecting endpoints like 'GET /path', "
+            "an OpenAPI document, or a Postman collection.",
+        )
+
+    spec = SpecDocument(
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        filename=filename[:255],
+        content_type=content_type[:100],
+        source_format=fmt,
+        size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        data=data,
+        uploaded_by=actor.id,
+    )
+    db.add(spec)
+    db.flush()
+
+    seen: set[tuple[str, str]] = set()
+    kept = 0
+    for p in parsed:
+        key = (p.method, p.path)
+        if key in seen or kept >= MAX_FUNCTIONS:
+            continue
+        seen.add(key)
+        kept += 1
+        db.add(
+            CatalogFunction(
+                spec_document_id=spec.id,
+                engagement_id=target.engagement_id,
+                target_id=target.id,
+                name=p.name,
+                method=p.method,
+                path=p.path,
+                params=p.params,
+                role_required=p.role_required,
+                data_sensitivity=p.data_sensitivity,
+                business_rules=p.business_rules,
+                source_section=p.source_section,
+            )
+        )
+    db.flush()
+    audit.record(
+        db,
+        actor=actor,
+        action="spec.ingest",
+        entity_type="spec",
+        entity_id=spec.id,
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={"format": fmt.value, "functions": kept, "filename": filename[:255]},
+    )
+    db.commit()
+    return spec
+
+
+@router.post(
+    "/targets/{target_id}/specs",
+    response_model=SpecDocumentDetailOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_spec(
+    target_id: uuid.UUID,
+    actor: Runner,
+    db: DbSession,
+    request: Request,
+    file: UploadFile = File(...),
+) -> SpecDocumentDetailOut:
+    """Ingest a spec file (Markdown/DOCX/PDF/OpenAPI/Postman) into a Function Catalog."""
+    target = get_target_or_404(db, actor, target_id)
+    data = await file.read()
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    spec = _ingest(db, actor, target, file.filename or "spec", content_type, data, request)
+    return spec_detail_out(spec)
+
+
+@router.post(
+    "/targets/{target_id}/specs/text",
+    response_model=SpecDocumentDetailOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def ingest_spec_text(
+    target_id: uuid.UUID, body: SpecTextIn, actor: Runner, db: DbSession, request: Request
+) -> SpecDocumentDetailOut:
+    """Ingest a pasted Markdown / OpenAPI / Postman spec (no file upload)."""
+    target = get_target_or_404(db, actor, target_id)
+    data = body.content.encode("utf-8")
+    spec = _ingest(db, actor, target, body.filename, "text/plain", data, request)
+    return spec_detail_out(spec)
+
+
+@router.get("/targets/{target_id}/specs", response_model=list[SpecDocumentOut])
+def list_specs(target_id: uuid.UUID, user: Reader, db: DbSession) -> list[SpecDocumentOut]:
+    get_target_or_404(db, user, target_id)
+    stmt = (
+        select(SpecDocument)
+        .where(SpecDocument.target_id == target_id)
+        .order_by(SpecDocument.created_at.desc())
+    )
+    return [spec_document_out(s) for s in db.scalars(stmt)]
+
+
+@router.get("/targets/{target_id}/catalog", response_model=list[CatalogFunctionOut])
+def list_approved_functions(
+    target_id: uuid.UUID, user: Reader, db: DbSession
+) -> list[CatalogFunctionOut]:
+    """Approved functions for a target — the pool a Focus scan can be scoped to."""
+    get_target_or_404(db, user, target_id)
+    stmt = (
+        select(CatalogFunction)
+        .where(
+            CatalogFunction.target_id == target_id,
+            CatalogFunction.status == CatalogFunctionStatus.APPROVED,
+        )
+        .order_by(CatalogFunction.path)
+    )
+    return [catalog_function_out(f) for f in db.scalars(stmt)]
+
+
+def _get_spec(db: DbSession, user: User, spec_id: uuid.UUID) -> SpecDocument:
+    spec = db.get(SpecDocument, spec_id)
+    if spec is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Spec not found")
+    get_target_or_404(db, user, spec.target_id)  # scope check
+    return spec
+
+
+@router.get("/specs/{spec_id}", response_model=SpecDocumentDetailOut)
+def get_spec(spec_id: uuid.UUID, user: Reader, db: DbSession) -> SpecDocumentDetailOut:
+    return spec_detail_out(_get_spec(db, user, spec_id))
+
+
+@router.patch("/functions/{function_id}", response_model=CatalogFunctionOut)
+def update_function(
+    function_id: uuid.UUID,
+    body: CatalogFunctionUpdateIn,
+    actor: Runner,
+    db: DbSession,
+    request: Request,
+) -> CatalogFunctionOut:
+    """Refine a catalog function (role, sensitivity, rules, include/exclude)."""
+    fn = db.get(CatalogFunction, function_id)
+    if fn is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Function not found")
+    get_target_or_404(db, actor, fn.target_id)  # scope check
+    fields = body.model_dump(exclude_unset=True)
+    for key, value in fields.items():
+        setattr(fn, key, value)
+    if "status" in fields:
+        fn.decided_by = actor.id
+        fn.decided_at = datetime.now(UTC)
+    db.commit()
+    return catalog_function_out(fn)
+
+
+@router.post("/specs/{spec_id}/approve", response_model=SpecDocumentDetailOut)
+def approve_catalog(
+    spec_id: uuid.UUID,
+    body: CatalogApproveIn,
+    actor: Runner,
+    db: DbSession,
+    request: Request,
+) -> SpecDocumentDetailOut:
+    """Approve the catalog: listed functions become APPROVED, the rest EXCLUDED.
+
+    An empty list approves every function in the spec.
+    """
+    spec = _get_spec(db, actor, spec_id)
+    wanted = set(body.approved_function_ids)
+    now = datetime.now(UTC)
+    approved = 0
+    for fn in spec.functions:
+        is_approved = not wanted or fn.id in wanted
+        fn.status = (
+            CatalogFunctionStatus.APPROVED if is_approved else CatalogFunctionStatus.EXCLUDED
+        )
+        fn.decided_by = actor.id
+        fn.decided_at = now
+        approved += int(is_approved)
+    spec.approved_by = actor.id
+    spec.approved_at = now
+    audit.record(
+        db,
+        actor=actor,
+        action="spec.approve",
+        entity_type="spec",
+        entity_id=spec.id,
+        engagement_id=spec.engagement_id,
+        target_id=spec.target_id,
+        ip=client_ip(request),
+        details={"approved": approved, "total": len(spec.functions), "note": body.note},
+    )
+    db.commit()
+    return spec_detail_out(spec)

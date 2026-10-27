@@ -116,9 +116,56 @@ def scan_row_out(scan):
 
 
 def finding_out(finding):
-    from app.schemas import FindingOut
+    from app.schemas import FindingOut, FindingTraceOut
 
-    return FindingOut.model_validate(finding)
+    out = FindingOut.model_validate(finding)
+    fn = finding.catalog_function
+    if fn is not None:
+        out.trace = FindingTraceOut(
+            function_id=fn.id,
+            function_name=fn.name,
+            method=fn.method,
+            path=fn.path,
+            source_section=fn.source_section,
+            spec_document_id=fn.spec_document_id,
+            spec_filename=fn.spec.filename if fn.spec else "",
+        )
+    return out
+
+
+def catalog_function_out(fn):
+    from app.schemas import CatalogFunctionOut
+
+    return CatalogFunctionOut.model_validate(fn)
+
+
+def spec_document_out(spec):
+    from app.enums import CatalogFunctionStatus
+    from app.schemas import SpecDocumentOut
+
+    fns = spec.functions
+    return SpecDocumentOut(
+        id=spec.id,
+        engagement_id=spec.engagement_id,
+        target_id=spec.target_id,
+        filename=spec.filename,
+        source_format=spec.source_format,
+        size=spec.size,
+        sha256=spec.sha256,
+        function_count=len(fns),
+        approved_count=sum(1 for f in fns if f.status == CatalogFunctionStatus.APPROVED),
+        approved_at=spec.approved_at,
+        created_at=spec.created_at,
+    )
+
+
+def spec_detail_out(spec):
+    from app.schemas import SpecDocumentDetailOut
+
+    base = spec_document_out(spec).model_dump()
+    return SpecDocumentDetailOut(
+        **base, functions=[catalog_function_out(f) for f in spec.functions]
+    )
 
 
 def finding_row_out(finding, hostname: str):
