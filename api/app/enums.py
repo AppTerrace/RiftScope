@@ -162,6 +162,47 @@ class ResolutionStack(StrEnum):
     RUBY = "ruby"
 
 
+# ── Phase 6: reporting ───────────────────────────────────────────────────────
+
+
+class ReportKind(StrEnum):
+    EXECUTIVE = "executive"  # leadership summary
+    TECHNICAL = "technical"  # full findings report
+    TRACKER = "tracker"  # spreadsheet / issue-tracker export
+    DELTA = "delta"  # change since a prior report
+    CLOSURE = "closure"  # formal closure letter
+
+
+class ReportFormat(StrEnum):
+    PDF = "pdf"
+    DOCX = "docx"
+    SARIF = "sarif"
+    JSON = "json"
+    CSV = "csv"
+    XLSX = "xlsx"
+    JIRA = "jira"  # Jira REST bulk-create JSON
+
+
+class ReportLang(StrEnum):
+    EN = "en"  # English
+    ID = "id"  # Bahasa Indonesia
+
+
+# Which output formats each report kind supports.
+REPORT_FORMATS: dict[ReportKind, tuple[ReportFormat, ...]] = {
+    ReportKind.EXECUTIVE: (ReportFormat.PDF, ReportFormat.DOCX, ReportFormat.JSON),
+    ReportKind.TECHNICAL: (
+        ReportFormat.PDF,
+        ReportFormat.DOCX,
+        ReportFormat.SARIF,
+        ReportFormat.JSON,
+    ),
+    ReportKind.TRACKER: (ReportFormat.CSV, ReportFormat.XLSX, ReportFormat.JIRA, ReportFormat.JSON),
+    ReportKind.DELTA: (ReportFormat.PDF, ReportFormat.DOCX, ReportFormat.JSON),
+    ReportKind.CLOSURE: (ReportFormat.PDF, ReportFormat.DOCX),
+}
+
+
 class ScanEngine(StrEnum):
     BASELINE = "baseline"
     NUCLEI = "nuclei"

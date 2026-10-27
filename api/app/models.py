@@ -33,6 +33,9 @@ from app.enums import (
     EngagementStatus,
     FindingStatus,
     Priority,
+    ReportFormat,
+    ReportKind,
+    ReportLang,
     ResolutionStack,
     ScanEngine,
     ScanIntensity,
@@ -489,6 +492,40 @@ class CatalogFunction(TimestampMixin, Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     spec: Mapped[SpecDocument] = relationship(back_populates="functions")
+
+
+class Report(TimestampMixin, Base):
+    """A generated report. Immutable once written: the rendered bytes are stored,
+    along with a snapshot of finding states so a later delta report can diff
+    against it. Every report derives from the same stored findings (single source)."""
+
+    __tablename__ = "reports"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    engagement_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    kind: Mapped[ReportKind] = mapped_column(pg_enum(ReportKind, "report_kind"), nullable=False)
+    format: Mapped[ReportFormat] = mapped_column(
+        pg_enum(ReportFormat, "report_format"), nullable=False
+    )
+    lang: Mapped[ReportLang] = mapped_column(
+        pg_enum(ReportLang, "report_lang"), nullable=False, default=ReportLang.EN
+    )
+    title: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    # {finding_id: {status, severity, priority, title}} at generation time.
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    finding_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    base_report_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
+    )
+    generated_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+    generator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[generated_by])
 
 
 class SystemState(Base):

@@ -22,6 +22,7 @@ dependencies = [
   "python-docx>=1.1",
   "pypdf>=4.0",
   "cvss>=3.0",
+  "openpyxl>=3.1",
 ]
 
 [dependency-groups]
@@ -47,6 +48,8 @@ ignore = ["B008"]
 "alembic/**" = ["E501"]
 # Resolution library is prose data with long remediation strings.
 "app/resolutions_seed.py" = ["E501"]
+# Report renderers hold HTML/CSS templates and long format strings.
+"app/reporting/*.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"

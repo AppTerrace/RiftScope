@@ -205,6 +205,27 @@ def resolution_guide_out(guide):
     return ResolutionGuideOut.model_validate(guide)
 
 
+def report_out(report):
+    from app.schemas import ReportOut
+
+    gen = report.generator
+    return ReportOut(
+        id=report.id,
+        engagement_id=report.engagement_id,
+        kind=report.kind,
+        format=report.format,
+        lang=report.lang,
+        title=report.title,
+        filename=report.filename,
+        content_type=report.content_type,
+        size=report.size,
+        finding_count=report.finding_count,
+        base_report_id=report.base_report_id,
+        generated_by_name=(gen.name or gen.email) if gen else "",
+        created_at=report.created_at,
+    )
+
+
 def system_state_out(state):
     from app.schemas import SystemStateOut
 

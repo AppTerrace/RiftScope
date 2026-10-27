@@ -518,3 +518,34 @@ class ResolutionGuideOut(BaseModel):
     code_example: str
     code_language: str
     references: list[str]
+
+
+# ── Phase 6: reporting ───────────────────────────────────────────────────────
+
+from app.enums import ReportFormat, ReportKind, ReportLang  # noqa: E402
+
+
+class ReportGenerateIn(BaseModel):
+    kind: ReportKind
+    format: ReportFormat
+    lang: ReportLang = ReportLang.EN
+    # Delta reports diff against this prior report (defaults to the latest one).
+    base_report_id: _uuid.UUID | None = None
+
+
+class ReportOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    engagement_id: _uuid.UUID
+    kind: ReportKind
+    format: ReportFormat
+    lang: ReportLang
+    title: str
+    filename: str
+    content_type: str
+    size: int
+    finding_count: int
+    base_report_id: _uuid.UUID | None
+    generated_by_name: str
+    created_at: datetime
