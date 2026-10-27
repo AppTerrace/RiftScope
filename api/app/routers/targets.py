@@ -18,18 +18,19 @@ from app.enums import (
     VerificationStatus,
 )
 from app.gate import TargetNotActionable, assert_actionable, evaluate_target
-from app.models import Target, User, VerificationAttempt
+from app.models import Engagement, Target, User, VerificationAttempt
 from app.rbac import Permission
 from app.schemas import (
     GateDecisionOut,
     TargetCreateIn,
     TargetOut,
+    TargetRowOut,
     TargetUpdateIn,
     VerificationAttemptOut,
     VerificationInstructionsOut,
 )
-from app.scoping import get_engagement_or_404, get_target_or_404
-from app.serializers import attempt_out, target_out
+from app.scoping import get_engagement_or_404, get_target_or_404, visible_engagements
+from app.serializers import attempt_out, target_out, target_row_out
 from app.urls import InvalidTargetUrl, normalize_base_url
 
 router = APIRouter(tags=["targets"])
@@ -38,6 +39,16 @@ TReader = Annotated[User, Depends(require(Permission.TARGETS_READ))]
 TManager = Annotated[User, Depends(require(Permission.TARGETS_MANAGE))]
 TVerifier = Annotated[User, Depends(require(Permission.TARGETS_VERIFY))]
 Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
+
+
+@router.get("/targets", response_model=list[TargetRowOut])
+def list_all_targets(user: TReader, db: DbSession) -> list[TargetRowOut]:
+    """Flat list of every target the user can see, with its live gate decision."""
+    eng_ids = select(visible_engagements(select(Engagement.id), user).subquery().c.id)
+    stmt = (
+        select(Target).where(Target.engagement_id.in_(eng_ids)).order_by(Target.created_at.desc())
+    )
+    return [target_row_out(t) for t in db.scalars(stmt)]
 
 
 @router.get("/engagements/{engagement_id}/targets", response_model=list[TargetOut])

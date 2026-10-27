@@ -137,3 +137,13 @@ def test_create_target_rejects_bad_url(client, make_user, login, make_engagement
         json={"type": "web_app", "base_url": "ftp://x.example"},
     )
     assert r.status_code == 422
+
+
+def test_list_all_targets_includes_gate(client, make_user, login, make_target) -> None:
+    make_target(ready=True)
+    make_target(verified=False)
+    login(make_user(Role.TESTER))
+    rows = client.get("/api/targets").json()
+    assert len(rows) == 2
+    assert {r["actionable"] for r in rows} == {True, False}
+    assert all("engagement_name" in r for r in rows)

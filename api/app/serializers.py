@@ -77,3 +77,25 @@ def attempt_out(attempt: VerificationAttempt) -> VerificationAttemptOut:
 
 def audit_out(entry: AuditLog) -> AuditLogOut:
     return AuditLogOut.model_validate(entry)
+
+
+def target_row_out(target: Target):
+    from app.gate import evaluate_target
+    from app.schemas import TargetRowOut
+
+    decision = evaluate_target(target)
+    base = target_out(target).model_dump()
+    eng = target.engagement
+    return TargetRowOut(
+        **base,
+        engagement_name=eng.name,
+        engagement_status=eng.status,
+        window_open=_window_open(eng),
+        actionable=decision.actionable,
+        gate_reasons=decision.reasons,
+    )
+
+
+def _window_open(eng) -> bool:
+    now = datetime.now(UTC)
+    return eng.window_start <= now < eng.window_end

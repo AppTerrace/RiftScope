@@ -229,3 +229,11 @@ class AuditVerifyOut(BaseModel):
     ok: bool
     entries: int
     first_bad_id: int | None
+
+
+class TargetRowOut(TargetOut):
+    engagement_name: str
+    engagement_status: EngagementStatus
+    window_open: bool
+    actionable: bool
+    gate_reasons: list[str]
