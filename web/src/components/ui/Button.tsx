@@ -2,36 +2,47 @@ import { Slot } from "@radix-ui/react-slot";
 import { forwardRef, type ButtonHTMLAttributes } from "react";
 
 import { cn } from "@/lib/cn";
+import { Spinner } from "./Spinner";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
-type Size = "sm" | "md";
+type Size = "sm" | "md" | "icon" | "icon-sm";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
   asChild?: boolean;
+  loading?: boolean;
 }
 
 const base =
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-md)] " +
-  "font-medium transition-colors select-none disabled:pointer-events-none disabled:opacity-50 " +
-  "focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1";
+  "relative inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap font-medium " +
+  "rounded-[var(--radius-md)] select-none transition-[background-color,border-color,color,box-shadow] " +
+  "duration-[var(--dur-fast)] disabled:pointer-events-none disabled:opacity-45 " +
+  "[&_svg]:size-3.5 [&_svg]:shrink-0";
 
 const variants: Record<Variant, string> = {
-  primary: "bg-accent text-accent-fg hover:brightness-110 active:brightness-95",
+  // The one place the signal accent is used as a fill.
+  primary:
+    "bg-accent text-accent-fg shadow-[inset_0_-1px_0_rgb(0_0_0/0.12)] hover:brightness-[1.04] " +
+    "active:brightness-95 border border-accent-line",
   secondary:
-    "bg-surface text-fg border border-border hover:bg-surface-hover active:bg-surface-active",
-  ghost: "text-fg-muted hover:bg-surface-hover hover:text-fg",
-  danger: "bg-danger text-white hover:brightness-110 active:brightness-95",
+    "bg-surface text-fg border border-border shadow-[0_1px_0_rgb(0_0_0/0.03)] " +
+    "hover:border-border-strong hover:bg-surface-hover active:bg-surface-active",
+  ghost: "text-fg-muted hover:bg-surface-hover hover:text-fg active:bg-surface-active",
+  danger:
+    "bg-surface text-danger border border-border hover:border-danger hover:bg-danger-weak " +
+    "active:brightness-95",
 };
 
 const sizes: Record<Size, string> = {
-  sm: "h-7 px-2.5 text-xs",
-  md: "h-9 px-3.5 text-sm",
+  sm: "h-[26px] px-2 text-xs",
+  md: "h-8 px-3 text-sm",
+  icon: "size-8",
+  "icon-sm": "size-[26px]",
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { className, variant = "primary", size = "md", asChild, type, ...props },
+  { className, variant = "secondary", size = "md", asChild, loading, type, children, disabled, ...props },
   ref,
 ) {
   const Comp = asChild ? Slot : "button";
@@ -40,7 +51,18 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       className={cn(base, variants[variant], sizes[size], className)}
       type={asChild ? undefined : (type ?? "button")}
+      disabled={asChild ? undefined : disabled || loading}
+      aria-busy={loading || undefined}
       {...props}
-    />
+    >
+      {asChild ? (
+        children
+      ) : (
+        <>
+          {loading && <Spinner className="text-current" />}
+          {children}
+        </>
+      )}
+    </Comp>
   );
 });

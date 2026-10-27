@@ -4,10 +4,13 @@ import { Button } from "@/components/ui";
 
 export function NotFoundPage() {
   return (
-    <div className="flex min-h-full flex-col items-center justify-center gap-3 p-6 text-center">
-      <p className="font-mono text-sm text-fg-subtle">404</p>
-      <h1 className="text-lg font-semibold text-fg">Page not found</h1>
-      <Button asChild variant="secondary" size="sm">
+    <div className="dot-grid flex min-h-full flex-col items-center justify-center gap-4 bg-bg p-6 text-center">
+      <div className="reticle border border-border bg-surface px-10 py-8">
+        <div className="font-mono text-3xl font-medium tracking-[-0.04em] text-fg">404</div>
+        <div className="label-mono mt-2">Out of scope</div>
+      </div>
+      <p className="max-w-xs text-sm text-fg-muted">This address doesn't map to anything in RiftScope.</p>
+      <Button asChild size="sm">
         <Link to="/">Back to overview</Link>
       </Button>
     </div>

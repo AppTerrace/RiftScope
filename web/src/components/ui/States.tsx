@@ -1,13 +1,27 @@
 import type { LucideIcon } from "lucide-react";
-import { AlertCircle, Inbox } from "lucide-react";
+import { CircleDashed, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 import { Button } from "./Button";
+import { Skeleton } from "./Skeleton";
 import { Spinner } from "./Spinner";
 
+function Glyph({ icon: Icon, danger }: { icon: LucideIcon; danger?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "reticle grid size-10 place-items-center border border-dashed",
+        danger ? "border-danger/50 text-danger" : "border-border-strong/60 text-fg-subtle",
+      )}
+    >
+      <Icon className="size-4" aria-hidden />
+    </div>
+  );
+}
+
 export function EmptyState({
-  icon: Icon = Inbox,
+  icon = CircleDashed,
   title,
   description,
   action,
@@ -15,57 +29,71 @@ export function EmptyState({
 }: {
   icon?: LucideIcon;
   title: string;
-  description?: string;
+  description?: ReactNode;
   action?: ReactNode;
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "flex flex-col items-center justify-center gap-2 px-6 py-12 text-center",
-        className,
-      )}
-    >
-      <div className="rounded-full border border-border bg-bg-subtle p-2.5">
-        <Icon className="size-5 text-fg-subtle" aria-hidden />
-      </div>
-      <p className="text-sm font-medium text-fg">{title}</p>
-      {description && <p className="max-w-sm text-sm text-fg-muted">{description}</p>}
-      {action && <div className="mt-2">{action}</div>}
-    </div>
-  );
-}
-
-export function LoadingState({ label = "Loading…" }: { label?: string }) {
-  return (
-    <div className="flex items-center justify-center gap-2 px-6 py-12 text-sm text-fg-muted">
-      <Spinner />
-      {label}
+    <div className={cn("flex flex-col items-center px-6 py-14 text-center", className)}>
+      <Glyph icon={icon} />
+      <p className="mt-4 text-sm font-medium text-fg">{title}</p>
+      {description && <p className="mt-1 max-w-sm text-sm text-fg-muted">{description}</p>}
+      {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }
 
 export function ErrorState({
-  title = "Something went wrong",
+  title = "Couldn't load this",
   message,
   onRetry,
+  className,
 }: {
   title?: string;
   message?: string;
   onRetry?: () => void;
+  className?: string;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-      <div className="rounded-full border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] p-2.5">
-        <AlertCircle className="size-5 text-danger" aria-hidden />
-      </div>
-      <p className="text-sm font-medium text-fg">{title}</p>
-      {message && <p className="max-w-sm text-sm text-fg-muted">{message}</p>}
+    <div role="alert" className={cn("flex flex-col items-center px-6 py-14 text-center", className)}>
+      <Glyph icon={TriangleAlert} danger />
+      <p className="mt-4 text-sm font-medium text-fg">{title}</p>
+      {message && <p className="mt-1 max-w-sm font-mono text-xs text-fg-muted">{message}</p>}
       {onRetry && (
-        <Button variant="secondary" size="sm" className="mt-2" onClick={onRetry}>
-          Try again
+        <Button size="sm" className="mt-4" onClick={onRetry}>
+          Retry
         </Button>
       )}
+    </div>
+  );
+}
+
+export function LoadingState({ label = "Loading", className }: { label?: string; className?: string }) {
+  return (
+    <div
+      role="status"
+      className={cn("flex items-center justify-center gap-2 px-6 py-14 text-sm text-fg-muted", className)}
+    >
+      <Spinner />
+      <span className="font-mono text-xs tracking-wide uppercase">{label}</span>
+    </div>
+  );
+}
+
+/** Skeleton rows that keep the table's geometry while data loads. */
+export function TableSkeleton({ rows = 5, cols = 4 }: { rows?: number; cols?: number }) {
+  return (
+    <div role="status" aria-label="Loading" className="divide-y divide-border">
+      {Array.from({ length: rows }, (_, r) => (
+        <div key={r} className="flex h-11 items-center gap-6 px-3.5">
+          {Array.from({ length: cols }, (_, c) => (
+            <Skeleton
+              key={c}
+              className={c === 0 ? "w-44" : c === cols - 1 ? "ml-auto w-16" : "w-24"}
+            />
+          ))}
+        </div>
+      ))}
     </div>
   );
 }

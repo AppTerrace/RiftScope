@@ -81,6 +81,26 @@ cd web && pnpm lint && pnpm exec tsc -b && pnpm test && pnpm build
 CI (`.github/workflows/ci.yml`) runs all of the above plus a Docker Compose smoke
 test on every push and pull request.
 
+## Design language
+
+RiftScope looks like an instrument, not a landing page.
+
+- **Tokens first** (`web/src/styles/tokens.css`): warm paper / near-black ink neutrals,
+  one phosphor-lime signal accent used only for the primary action, focus and active
+  markers, and hue reserved for finding severity. Every text pair is AA in both themes;
+  control borders clear 3:1.
+- **Type**: Geist Sans for prose, Geist Mono for labels and machine values (hosts, IDs,
+  timestamps); tabular figures everywhere data is shown.
+- **Structure over decoration**: 1px hairlines, tight radii, dense tables, mono section
+  labels, registration-mark framing on a few key surfaces. No gradients, glass or shadows
+  on resting surfaces.
+- **Keyboard-first**: `Ctrl/⌘ K` command menu, `g` + letter to jump between sections,
+  `?` for the shortcut sheet, `/` to search tables.
+- **Every state designed**: skeletons for loading, explicit empty and error states,
+  confirmations for destructive actions, toasts for outcomes.
+
+The `/gallery` page renders every token and component.
+
 ## Authentication & authorization
 
 - **Email/password** (Argon2 hashing, account lockout) and **OIDC SSO**

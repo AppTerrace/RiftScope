@@ -1,107 +1,226 @@
-import {
-  Building2,
-  ClipboardList,
-  LayoutDashboard,
-  LogOut,
-  Palette,
-  ScrollText,
-  ShieldCheck,
-  Target,
-  Users,
-} from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import { NavLink, Outlet } from "react-router-dom";
+import { ChevronRight, ChevronsUpDown, Keyboard, LogOut, Monitor, Moon, Search, Sun } from "lucide-react";
+import { useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
-import { Badge } from "@/components/ui";
+import { Wordmark, LogoMark } from "@/components/brand/Logo";
+import {
+  Avatar,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Kbd,
+  Tooltip,
+} from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { cn } from "@/lib/cn";
-import { ThemeToggle } from "./ThemeToggle";
+import { GROUPS, NAV, navFor } from "@/lib/nav";
+import type { Theme } from "@/lib/theme";
+import { modKey, useHotkeys } from "@/lib/useHotkeys";
+import { useTheme } from "@/lib/useTheme";
+import { CommandPalette } from "./CommandPalette";
+import { ShortcutsDialog } from "./ShortcutsDialog";
+import { StatusBar } from "./StatusBar";
 
-interface NavItem {
-  to: string;
-  label: string;
-  icon: LucideIcon;
-  permission?: string;
-}
-
-const NAV: NavItem[] = [
-  { to: "/", label: "Overview", icon: LayoutDashboard },
-  { to: "/engagements", label: "Engagements", icon: ClipboardList, permission: "engagements:read" },
-  { to: "/targets", label: "Targets", icon: Target, permission: "targets:read" },
-  { to: "/organizations", label: "Organizations", icon: Building2, permission: "orgs:manage" },
-  { to: "/audit", label: "Audit log", icon: ScrollText, permission: "audit:read" },
-  { to: "/users", label: "Users", icon: Users, permission: "users:read" },
-  { to: "/gallery", label: "Design system", icon: Palette },
-];
+const THEME_ICON = { light: Sun, dark: Moon, system: Monitor } as const;
 
 export function AppShell() {
   const { user, can, logout } = useAuth();
+  const { theme, setTheme } = useTheme();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  const visible = NAV.filter((n) => !n.permission || can(n.permission));
+  const current = navFor(location.pathname);
+
+  useHotkeys({
+    onCommand: () => setCommandOpen((o) => !o),
+    onHelp: () => setHelpOpen(true),
+    onGo: (key) => {
+      const target = visible.find((n) => n.key === key);
+      if (target) navigate(target.to);
+    },
+  });
+
+  const ThemeIcon = THEME_ICON[theme];
+  const nextTheme: Theme = theme === "system" ? "light" : theme === "light" ? "dark" : "system";
 
   return (
-    <div className="grid h-full grid-cols-[220px_1fr] bg-bg">
-      <aside className="flex flex-col border-r border-border bg-bg-subtle">
-        <div className="flex h-12 items-center gap-2 border-b border-border px-3">
-          <div className="grid size-6 place-items-center rounded-[var(--radius-sm)] bg-accent text-accent-fg">
-            <ShieldCheck className="size-4" />
+    <div className="grid h-full grid-rows-[minmax(0,1fr)_auto] bg-bg">
+      <div className="grid min-h-0 grid-cols-[56px_minmax(0,1fr)] lg:grid-cols-[var(--sidebar-w)_minmax(0,1fr)]">
+        {/* ── Sidebar ─────────────────────────────────────────── */}
+        <aside className="flex min-h-0 flex-col border-r border-border bg-bg-subtle">
+          <div className="flex h-[var(--topbar-h)] shrink-0 items-center justify-center px-3 lg:justify-between">
+            <span className="hidden lg:inline-flex">
+              <Wordmark />
+            </span>
+            <span className="lg:hidden">
+              <LogoMark />
+            </span>
+            <span className="hidden font-mono text-2xs text-fg-subtle lg:inline">v0.1</span>
           </div>
-          <span className="text-sm font-semibold text-fg">RiftScope</span>
-        </div>
 
-        <nav className="flex-1 space-y-0.5 overflow-y-auto p-2">
-          {NAV.filter((i) => !i.permission || can(i.permission)).map(({ to, label, icon: Icon }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === "/"}
-              className={({ isActive }) =>
-                cn(
-                  "flex items-center gap-2.5 rounded-[var(--radius-md)] px-2.5 py-1.5 text-sm transition-colors",
-                  isActive
-                    ? "bg-surface-active font-medium text-fg"
-                    : "text-fg-muted hover:bg-surface-hover hover:text-fg",
-                )
-              }
-            >
-              <Icon className="size-4 shrink-0" />
-              {label}
-            </NavLink>
-          ))}
-        </nav>
-
-        <div className="border-t border-border p-2">
-          <div className="flex items-center gap-2 rounded-[var(--radius-md)] px-2 py-1.5">
-            <div className="grid size-7 shrink-0 place-items-center rounded-full bg-surface-active text-xs font-medium text-fg-muted">
-              {(user?.name || user?.email || "?").slice(0, 2).toUpperCase()}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium text-fg">{user?.name || user?.email}</p>
-              <p className="truncate text-xs text-fg-subtle">{user?.role}</p>
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-surface px-4">
-          <Badge tone="accent">
-            <ShieldCheck className="size-3" />
-            Authorized engagements only
-          </Badge>
-          <div className="flex items-center gap-1">
-            <ThemeToggle />
+          <div className="px-2 pb-2">
             <button
-              onClick={() => void logout()}
-              className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] px-2 py-1 text-sm text-fg-muted hover:bg-surface-hover hover:text-fg"
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              aria-label="Search or jump to"
+              className="flex h-8 w-full items-center justify-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface px-2 text-sm whitespace-nowrap text-fg-subtle transition-colors hover:border-border-strong hover:text-fg-muted lg:justify-start"
             >
-              <LogOut className="size-4" />
-              Sign out
+              <Search className="size-3.5 shrink-0" aria-hidden />
+              <span className="hidden truncate lg:inline">Jump to…</span>
+              <span className="ml-auto hidden items-center gap-0.5 lg:flex">
+                <Kbd>{modKey}</Kbd>
+                <Kbd>K</Kbd>
+              </span>
             </button>
           </div>
-        </header>
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          <Outlet />
-        </main>
+
+          <nav aria-label="Primary" className="flex-1 overflow-y-auto px-2 pb-3">
+            {GROUPS.map((group) => {
+              const items = visible.filter((n) => n.group === group);
+              if (items.length === 0) return null;
+              return (
+                <div key={group} className="mt-3 first:mt-1">
+                  <div className="label-mono hidden px-2 pb-1 lg:block">{group}</div>
+                  <ul className="space-y-px">
+                    {items.map((n) => (
+                      <li key={n.id}>
+                        <Tooltip content={n.label} side="right">
+                          <NavLink
+                            to={n.to}
+                            end={n.to === "/"}
+                            className={({ isActive }) =>
+                              cn(
+                                "group/nav relative flex h-7 items-center justify-center gap-2.5 rounded-[var(--radius-md)] px-2 text-sm",
+                                "transition-colors duration-[var(--dur-fast)] lg:justify-start",
+                                isActive
+                                  ? "bg-surface-active font-medium text-fg"
+                                  : "text-fg-muted hover:bg-surface-hover hover:text-fg",
+                              )
+                            }
+                          >
+                            {({ isActive }) => (
+                              <>
+                                {isActive && (
+                                  <span
+                                    aria-hidden
+                                    className="absolute top-1.5 bottom-1.5 -left-2 w-[2px] rounded-r bg-accent-line"
+                                  />
+                                )}
+                                <n.icon className="size-4 shrink-0" aria-hidden />
+                                <span className="hidden truncate lg:inline">{n.label}</span>
+                                <span className="ml-auto hidden items-center gap-0.5 lg:flex">
+                                  {n.phase ? (
+                                    <span className="font-mono text-2xs text-fg-subtle group-hover/nav:hidden group-focus-visible/nav:hidden">
+                                      {n.phase}
+                                    </span>
+                                  ) : null}
+                                  <span className="hidden items-center gap-0.5 group-hover/nav:flex group-focus-visible/nav:flex">
+                                    <Kbd>G</Kbd>
+                                    <Kbd>{n.key.toUpperCase()}</Kbd>
+                                  </span>
+                                </span>
+                              </>
+                            )}
+                          </NavLink>
+                        </Tooltip>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </nav>
+
+          <div className="border-t border-border p-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Account menu"
+                  className="flex w-full items-center justify-center gap-2.5 rounded-[var(--radius-md)] p-1.5 text-left transition-colors hover:bg-surface-hover data-[state=open]:bg-surface-active lg:justify-start"
+                >
+                  <Avatar name={user?.name || user?.email || "?"} />
+                  <span className="hidden min-w-0 flex-1 lg:block">
+                    <span className="block truncate text-sm font-medium text-fg">{user?.name || user?.email}</span>
+                    <span className="block truncate font-mono text-2xs text-fg-subtle uppercase">{user?.role}</span>
+                  </span>
+                  <ChevronsUpDown className="hidden size-3.5 text-fg-subtle lg:block" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="start" className="w-60">
+                <DropdownMenuLabel>Signed in as</DropdownMenuLabel>
+                <div className="truncate px-2 pb-1.5 text-sm text-fg">{user?.email}</div>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Theme</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
+                  <DropdownMenuRadioItem value="system">
+                    <Monitor /> System
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="light">
+                    <Sun /> Light
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="dark">
+                    <Moon /> Dark
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setHelpOpen(true)} shortcut={<Kbd>?</Kbd>}>
+                  <Keyboard /> Keyboard shortcuts
+                </DropdownMenuItem>
+                <DropdownMenuItem destructive onSelect={() => void logout()}>
+                  <LogOut /> Sign out
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </aside>
+
+        {/* ── Main ────────────────────────────────────────────── */}
+        <div className="flex min-h-0 min-w-0 flex-col">
+          <header className="flex h-[var(--topbar-h)] shrink-0 items-center justify-between gap-4 border-b border-border bg-bg px-4">
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+              <span className="text-fg-subtle">{current?.group ?? "RiftScope"}</span>
+              <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+              <span aria-current="page" className="truncate font-medium text-fg">
+                {current?.label ?? "Not found"}
+              </span>
+            </nav>
+            <div className="flex items-center gap-1">
+              <Tooltip content="Keyboard shortcuts">
+                <Button variant="ghost" size="icon-sm" aria-label="Keyboard shortcuts" onClick={() => setHelpOpen(true)}>
+                  <Keyboard />
+                </Button>
+              </Tooltip>
+              <Tooltip content={`Theme: ${theme} — switch to ${nextTheme}`}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Theme: ${theme}. Switch to ${nextTheme}`}
+                  onClick={() => setTheme(nextTheme)}
+                >
+                  <ThemeIcon />
+                </Button>
+              </Tooltip>
+            </div>
+          </header>
+          <main id="main" className="min-h-0 flex-1 overflow-y-auto">
+            <Outlet />
+          </main>
+        </div>
       </div>
+
+      <StatusBar />
+      <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
+      <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
     </div>
   );
 }

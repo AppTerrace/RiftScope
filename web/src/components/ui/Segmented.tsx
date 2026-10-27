@@ -1,0 +1,54 @@
+import * as ToggleGroup from "@radix-ui/react-toggle-group";
+
+import { cn } from "@/lib/cn";
+
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+  count?: number;
+}
+
+/** Single-select segmented control (keyboard: arrow keys move, space selects). */
+export function Segmented<T extends string>({
+  value,
+  onChange,
+  options,
+  label,
+  className,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: SegmentedOption<T>[];
+  label: string;
+  className?: string;
+}) {
+  return (
+    <ToggleGroup.Root
+      type="single"
+      value={value}
+      onValueChange={(v) => v && onChange(v as T)}
+      aria-label={label}
+      className={cn(
+        "inline-flex h-8 items-center gap-0.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-0.5",
+        className,
+      )}
+    >
+      {options.map((o) => (
+        <ToggleGroup.Item
+          key={o.value}
+          value={o.value}
+          className={cn(
+            "inline-flex h-full items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 text-xs text-fg-muted",
+            "transition-colors duration-[var(--dur-fast)] hover:text-fg",
+            "data-[state=on]:bg-surface data-[state=on]:text-fg data-[state=on]:shadow-[0_0_0_1px_var(--border),0_1px_2px_rgb(0_0_0/0.06)]",
+          )}
+        >
+          {o.label}
+          {o.count !== undefined && (
+            <span className="font-mono text-2xs text-fg-subtle tabular-nums">{o.count}</span>
+          )}
+        </ToggleGroup.Item>
+      ))}
+    </ToggleGroup.Root>
+  );
+}

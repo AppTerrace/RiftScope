@@ -2,30 +2,46 @@ import { cn } from "@/lib/cn";
 
 export type Severity = "critical" | "high" | "medium" | "low" | "info";
 
-const map: Record<Severity, { label: string; color: string }> = {
-  critical: { label: "Critical", color: "var(--sev-critical)" },
-  high: { label: "High", color: "var(--sev-high)" },
-  medium: { label: "Medium", color: "var(--sev-medium)" },
-  low: { label: "Low", color: "var(--sev-low)" },
-  info: { label: "Info", color: "var(--sev-info)" },
+const LEVEL: Record<Severity, { label: string; bars: number; color: string }> = {
+  critical: { label: "Critical", bars: 4, color: "var(--sev-critical)" },
+  high: { label: "High", bars: 3, color: "var(--sev-high)" },
+  medium: { label: "Medium", bars: 2, color: "var(--sev-medium)" },
+  low: { label: "Low", bars: 1, color: "var(--sev-low)" },
+  info: { label: "Info", bars: 0, color: "var(--sev-info)" },
 };
 
-/** Severity is the ONLY place semantic reds/oranges are used in the UI. */
+/** Four-step bar meter: severity reads by shape as well as hue. */
+export function SeverityMeter({ severity, className }: { severity: Severity; className?: string }) {
+  const { bars, color } = LEVEL[severity];
+  return (
+    <span aria-hidden className={cn("inline-flex h-3 items-end gap-[2px]", className)}>
+      {[0, 1, 2, 3].map((i) => (
+        <span
+          key={i}
+          className="w-[3px] rounded-[1px]"
+          style={{
+            height: `${5 + i * 2.33}px`,
+            background: i < bars ? color : "var(--border-strong)",
+            opacity: i < bars ? 1 : 0.35,
+          }}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** Severity is the only place semantic hues appear in the interface. */
 export function SeverityBadge({ severity, className }: { severity: Severity; className?: string }) {
-  const { label, color } = map[severity];
+  const { label, color } = LEVEL[severity];
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-1.5 py-0.5",
-        "text-xs font-medium",
+        "inline-flex h-5 items-center gap-1.5 rounded-[var(--radius-sm)] px-1.5 text-xs font-medium",
         className,
       )}
-      style={{
-        color,
-        background: `color-mix(in srgb, ${color} 12%, transparent)`,
-      }}
+      style={{ color, background: `color-mix(in srgb, ${color} 12%, var(--surface))` }}
     >
-      <span className="size-1.5 rounded-full" style={{ background: color }} aria-hidden />
+      <SeverityMeter severity={severity} />
       {label}
     </span>
   );

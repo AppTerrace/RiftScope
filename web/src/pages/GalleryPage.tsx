@@ -1,232 +1,387 @@
-import { Download, Search } from "lucide-react";
-import type { ReactNode } from "react";
+import { Download, MoreHorizontal, Pencil, Search, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
 
-import { PageHeader } from "@/components/layout/PageHeader";
+import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
+  Avatar,
   Badge,
   Button,
-  Card,
-  CardBody,
-  CardHeader,
-  CardTitle,
   Dialog,
   DialogClose,
   DialogContent,
   DialogTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   EmptyState,
   ErrorState,
+  Field,
   Input,
-  Label,
+  Kbd,
   LoadingState,
+  Panel,
+  PanelHeader,
+  Segmented,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
   SeverityBadge,
+  SeverityMeter,
+  Skeleton,
+  StatusDot,
   Switch,
   Table,
+  TableSkeleton,
   Tbody,
   Td,
   Th,
   Thead,
+  Tooltip,
   Tr,
 } from "@/components/ui";
 import type { Severity } from "@/components/ui";
+import { toast } from "@/lib/toast";
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+const SECTIONS = [
+  ["color", "Color"],
+  ["type", "Type"],
+  ["spacing", "Spacing & radius"],
+  ["actions", "Actions"],
+  ["status", "Status & severity"],
+  ["inputs", "Inputs"],
+  ["overlays", "Overlays"],
+  ["data", "Data table"],
+  ["states", "States"],
+] as const;
+
+function Section({ id, title, note, children }: { id: string; title: string; note?: string; children: ReactNode }) {
   return (
-    <section className="space-y-3">
-      <h2 className="text-xs font-medium tracking-wide text-fg-subtle uppercase">{title}</h2>
-      <Card>
-        <CardBody className="flex flex-wrap items-center gap-3">{children}</CardBody>
-      </Card>
+    <section id={id} className="scroll-mt-6">
+      <div className="mb-2.5 flex items-baseline justify-between gap-4">
+        <h2 className="text-base font-medium text-fg">{title}</h2>
+        {note && <p className="text-xs text-fg-subtle">{note}</p>}
+      </div>
+      {children}
     </section>
   );
 }
 
+function Swatch({ token, note }: { token: string; note?: string }) {
+  return (
+    <div className="flex items-center gap-2.5 bg-surface p-2.5">
+      <span className="size-8 shrink-0 rounded-[var(--radius-sm)] border border-border" style={{ background: `var(--${token})` }} />
+      <div className="min-w-0">
+        <div className="truncate font-mono text-xs text-fg">--{token}</div>
+        {note && <div className="truncate text-xs text-fg-subtle">{note}</div>}
+      </div>
+    </div>
+  );
+}
+
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
-const SWATCHES = [
-  ["bg", "Background"],
-  ["surface", "Surface"],
-  ["surface-active", "Active"],
-  ["border", "Border"],
-  ["accent", "Accent"],
-  ["fg", "Foreground"],
-  ["fg-muted", "Muted"],
-  ["ok", "OK"],
-  ["warn", "Warn"],
-  ["danger", "Danger"],
-] as const;
 
 export function GalleryPage() {
+  const [seg, setSeg] = useState("all");
+  const [on, setOn] = useState(true);
+
   return (
     <div>
       <PageHeader
+        eyebrow="System"
         title="Design system"
-        description="Tokens and base components. Everything else in RiftScope is built from these."
+        description="Tokens first, components second. Every screen in RiftScope is assembled from what's on this page."
       />
-      <div className="max-w-4xl space-y-8 p-6">
-        <Section title="Color tokens">
-          <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-5">
-            {SWATCHES.map(([token, label]) => (
-              <div key={token} className="flex items-center gap-2">
-                <span
-                  className="size-7 shrink-0 rounded-[var(--radius-md)] border border-border"
-                  style={{ background: `var(--${token})` }}
-                />
-                <span className="text-xs text-fg-muted">{label}</span>
-              </div>
+      <PageBody className="grid gap-10 lg:grid-cols-[160px_minmax(0,1fr)]">
+        <nav aria-label="Sections" className="hidden lg:block">
+          <ul className="sticky top-6 space-y-px border-l border-border">
+            {SECTIONS.map(([id, label]) => (
+              <li key={id}>
+                <a href={`#${id}`} className="-ml-px block border-l border-transparent py-1 pl-3 text-sm text-fg-muted hover:border-fg-subtle hover:text-fg">
+                  {label}
+                </a>
+              </li>
             ))}
-          </div>
-        </Section>
+          </ul>
+        </nav>
 
-        <Section title="Type scale">
-          <div className="w-full space-y-1">
-            <p className="text-2xl font-semibold text-fg">Heading 2xl · tabular 1234567890</p>
-            <p className="text-xl font-semibold text-fg">Heading xl</p>
-            <p className="text-lg font-medium text-fg">Heading lg</p>
-            <p className="text-base text-fg">Body base — the default reading size.</p>
-            <p className="text-sm text-fg-muted">Small — secondary text.</p>
-            <p className="text-xs text-fg-subtle">Extra small — metadata, labels.</p>
-          </div>
-        </Section>
+        <div className="min-w-0 space-y-10">
+          <Section id="color" title="Color" note="Neutral ink and paper · one signal accent · hue reserved for severity">
+            <div className="grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-lg)] border border-border bg-border sm:grid-cols-2 xl:grid-cols-4">
+              <Swatch token="bg" note="App canvas" />
+              <Swatch token="surface" note="Panels, tables" />
+              <Swatch token="surface-active" note="Selected rows" />
+              <Swatch token="border" note="Hairlines" />
+              <Swatch token="border-strong" note="Control edges ≥ 3:1" />
+              <Swatch token="fg" note="Primary text" />
+              <Swatch token="fg-muted" note="Secondary text" />
+              <Swatch token="fg-subtle" note="Metadata" />
+              <Swatch token="accent" note="Primary action · focus" />
+              <Swatch token="accent-line" note="Active markers" />
+              <Swatch token="danger" note="Destructive · errors" />
+              <Swatch token="inverse" note="Tooltips, ink tags" />
+            </div>
+          </Section>
 
-        <Section title="Buttons">
-          <Button>Primary</Button>
-          <Button variant="secondary">Secondary</Button>
-          <Button variant="ghost">Ghost</Button>
-          <Button variant="danger">Danger</Button>
-          <Button size="sm">
-            <Download className="size-4" />
-            Small
-          </Button>
-          <Button disabled>Disabled</Button>
-        </Section>
+          <Section id="type" title="Type" note="Geist Sans for prose, Geist Mono for labels and machine values">
+            <Panel>
+              <dl className="divide-y divide-border">
+                {[
+                  ["3xl · 36", "text-3xl font-medium tracking-[-0.03em] tabular-nums", "1,284 findings"],
+                  ["2xl · 26", "text-2xl font-semibold tracking-[-0.02em]", "Sign in to RiftScope"],
+                  ["xl · 20", "text-xl font-semibold tracking-[-0.015em]", "Engagement overview"],
+                  ["base · 14", "text-base", "Readable body for longer descriptions."],
+                  ["sm · 13", "text-sm", "Default interface text — tables, forms, menus."],
+                  ["xs · 12", "text-xs text-fg-muted", "Hints, secondary metadata, footnotes."],
+                  ["mono · 11", "label-mono", "Section eyebrow · column head"],
+                  ["mono · 12", "font-mono text-xs", "api.example.com  ·  10.0.4.12  ·  CVE-2024-3094"],
+                ].map(([k, cls, sample]) => (
+                  <div key={k} className="grid grid-cols-[96px_1fr] items-baseline gap-4 px-3.5 py-2.5">
+                    <dt className="font-mono text-2xs text-fg-subtle">{k}</dt>
+                    <dd className={`${cls} text-fg`}>{sample}</dd>
+                  </div>
+                ))}
+              </dl>
+            </Panel>
+          </Section>
 
-        <Section title="Badges & severity">
-          <Badge>Neutral</Badge>
-          <Badge tone="accent">Accent</Badge>
-          <Badge tone="ok">Verified</Badge>
-          <Badge tone="warn">Pending</Badge>
-          <Badge tone="danger">Blocked</Badge>
-          <span className="mx-2 h-5 w-px bg-border" />
-          {SEVERITIES.map((s) => (
-            <SeverityBadge key={s} severity={s} />
-          ))}
-        </Section>
+          <Section id="spacing" title="Spacing & radius" note="8px grid with 4px half-steps · tight radii">
+            <Panel className="flex flex-wrap items-end gap-6 p-4">
+              {[1, 2, 3, 4, 5, 6, 8].map((n) => (
+                <div key={n} className="flex flex-col items-center gap-1.5">
+                  <span className="block bg-accent" style={{ width: `var(--space-${n})`, height: `var(--space-${n})` }} />
+                  <span className="font-mono text-2xs text-fg-subtle">{n}</span>
+                </div>
+              ))}
+              <span className="mx-2 h-10 w-px bg-border" />
+              {["sm", "md", "lg"].map((r) => (
+                <div key={r} className="flex flex-col items-center gap-1.5">
+                  <span className="block size-10 border border-border-strong bg-bg-subtle" style={{ borderRadius: `var(--radius-${r})` }} />
+                  <span className="font-mono text-2xs text-fg-subtle">{r}</span>
+                </div>
+              ))}
+            </Panel>
+          </Section>
 
-        <Section title="Form controls">
-          <div className="grid w-full gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="g-input">Text input</Label>
-              <div className="relative">
-                <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-fg-subtle" />
-                <Input id="g-input" className="pl-8" placeholder="Search targets…" />
+          <Section id="actions" title="Actions" note="One primary per view. Destructive actions confirm.">
+            <Panel className="space-y-4 p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="primary">Start engagement</Button>
+                <Button>Export</Button>
+                <Button variant="ghost">Cancel</Button>
+                <Button variant="danger">
+                  <Trash2 /> Revoke
+                </Button>
+                <Button loading>Saving</Button>
+                <Button disabled>Disabled</Button>
               </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Select</Label>
-              <Select defaultValue="lead">
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="admin">Admin</SelectItem>
-                  <SelectItem value="lead">Lead</SelectItem>
-                  <SelectItem value="tester">Tester</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center gap-2">
-              <Switch defaultChecked id="g-switch" />
-              <Label htmlFor="g-switch">Non-destructive only</Label>
-            </div>
-          </div>
-        </Section>
-
-        <Section title="Dialog">
-          <Dialog>
-            <DialogTrigger asChild>
-              <Button variant="secondary">Open dialog</Button>
-            </DialogTrigger>
-            <DialogContent title="Confirm action" description="Dialogs are built on Radix.">
-              <p className="text-sm text-fg-muted">
-                All overlays trap focus, close on escape, and restore focus on dismiss.
-              </p>
-              <div className="mt-4 flex justify-end gap-2">
-                <DialogClose asChild>
-                  <Button variant="secondary" size="sm">
-                    Cancel
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="primary">
+                  <Download /> Small
+                </Button>
+                <Button size="sm">Small</Button>
+                <Tooltip content="Edit">
+                  <Button size="icon-sm" variant="ghost" aria-label="Edit">
+                    <Pencil />
                   </Button>
-                </DialogClose>
-                <DialogClose asChild>
-                  <Button size="sm">Confirm</Button>
-                </DialogClose>
+                </Tooltip>
+                <Segmented
+                  label="Example segmented control"
+                  value={seg}
+                  onChange={setSeg}
+                  options={[
+                    { value: "all", label: "All", count: 42 },
+                    { value: "open", label: "Open", count: 17 },
+                    { value: "fixed", label: "Fixed", count: 25 },
+                  ]}
+                />
+                <span className="ml-auto flex items-center gap-1">
+                  <Kbd>⌘</Kbd>
+                  <Kbd>K</Kbd>
+                </span>
               </div>
-            </DialogContent>
-          </Dialog>
-        </Section>
+            </Panel>
+          </Section>
 
-        <section className="space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-fg-subtle uppercase">Data table</h2>
-          <Table>
-            <Thead>
-              <Tr>
-                <Th>Target</Th>
-                <Th>Severity</Th>
-                <Th>Status</Th>
-              </Tr>
-            </Thead>
-            <Tbody>
-              <Tr>
-                <Td className="font-mono text-xs">api.example.com</Td>
-                <Td>
-                  <SeverityBadge severity="high" />
-                </Td>
-                <Td>
-                  <Badge tone="ok">Verified</Badge>
-                </Td>
-              </Tr>
-              <Tr>
-                <Td className="font-mono text-xs">app.example.com</Td>
-                <Td>
-                  <SeverityBadge severity="medium" />
-                </Td>
-                <Td>
-                  <Badge tone="warn">Pending</Badge>
-                </Td>
-              </Tr>
-            </Tbody>
-          </Table>
-        </section>
+          <Section id="status" title="Status & severity" note="Severity reads by bar count as well as hue">
+            <Panel className="space-y-4 p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {SEVERITIES.map((s) => (
+                  <SeverityBadge key={s} severity={s} />
+                ))}
+                <span className="mx-1 h-5 w-px bg-border" />
+                {SEVERITIES.map((s) => (
+                  <SeverityMeter key={s} severity={s} />
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge>Neutral</Badge>
+                <Badge tone="accent">Verified</Badge>
+                <Badge tone="outline" mono>
+                  phase 1
+                </Badge>
+                <Badge tone="inverse" mono>
+                  lead
+                </Badge>
+                <Badge tone="danger">Blocked</Badge>
+                <span className="mx-1 h-5 w-px bg-border" />
+                <StatusDot tone="accent" label="Active" />
+                <StatusDot tone="pending" label="Awaiting verification" />
+                <StatusDot tone="neutral" label="Paused" />
+                <StatusDot tone="accent" label="Running" pulse />
+                <StatusDot tone="danger" label="Out of window" />
+              </div>
+            </Panel>
+          </Section>
 
-        <section className="space-y-3">
-          <h2 className="text-xs font-medium tracking-wide text-fg-subtle uppercase">
-            Loading / empty / error states
-          </h2>
-          <div className="grid gap-3 lg:grid-cols-3">
-            <Card>
-              <CardHeader>
-                <CardTitle>Loading</CardTitle>
-              </CardHeader>
-              <LoadingState />
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle>Empty</CardTitle>
-              </CardHeader>
-              <EmptyState title="No findings" description="Nothing to show yet." />
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle>Error</CardTitle>
-              </CardHeader>
-              <ErrorState message="Could not load data." onRetry={() => {}} />
-            </Card>
-          </div>
-        </section>
-      </div>
+          <Section id="inputs" title="Inputs">
+            <Panel className="grid gap-4 p-4 sm:grid-cols-2">
+              <Field id="g-search" label="Search">
+                <Input id="g-search" leading={<Search />} placeholder="Filter targets" trailing={<Kbd className="mr-1.5">/</Kbd>} />
+              </Field>
+              <Field id="g-select" label="Criticality">
+                <Select defaultValue="high">
+                  <SelectTrigger id="g-select">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="low" hint="Internal tooling">Low</SelectItem>
+                    <SelectItem value="high" hint="Customer-facing production">High</SelectItem>
+                    <SelectItem value="critical" hint="Revenue or safety critical">Critical</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field id="g-url" label="Base URL" error="Must be https:// and inside the engagement scope.">
+                <Input id="g-url" aria-invalid defaultValue="http://staging.example.com" aria-describedby="g-url-error" className="font-mono" />
+              </Field>
+              <Field id="g-switch" label="Testing mode" hint="Destructive tests need a separate, signed opt-in.">
+                <div className="flex h-8 items-center gap-2.5">
+                  <Switch id="g-switch" checked={on} onCheckedChange={setOn} aria-describedby="g-switch-hint" />
+                  <span className="text-sm text-fg">{on ? "Non-destructive only" : "Opt-in required"}</span>
+                </div>
+              </Field>
+            </Panel>
+          </Section>
+
+          <Section id="overlays" title="Overlays" note="Focus-trapped, Escape to close, focus restored">
+            <Panel className="flex flex-wrap items-center gap-2 p-4">
+              <Dialog>
+                <DialogTrigger asChild>
+                  <Button>Open dialog</Button>
+                </DialogTrigger>
+                <DialogContent
+                  title="Revoke verification?"
+                  description="The target drops out of scope immediately and running jobs are stopped."
+                  footer={
+                    <>
+                      <DialogClose asChild>
+                        <Button size="sm">Cancel</Button>
+                      </DialogClose>
+                      <DialogClose asChild>
+                        <Button size="sm" variant="danger">Revoke</Button>
+                      </DialogClose>
+                    </>
+                  }
+                >
+                  <p className="font-mono text-xs text-fg-muted">api.example.com · verified 3d ago via DNS TXT</p>
+                </DialogContent>
+              </Dialog>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button>
+                    Menu <MoreHorizontal />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem shortcut={<Kbd>E</Kbd>}>
+                    <Pencil /> Edit
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem destructive>
+                    <Trash2 /> Delete
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <Tooltip content="Tooltips use the inverse surface">
+                <Button>Hover me</Button>
+              </Tooltip>
+              <Button onClick={() => toast("Engagement saved", { tone: "success", description: "Window opens Mon 09:00 UTC." })}>
+                Success toast
+              </Button>
+              <Button onClick={() => toast("Verification failed", { tone: "error", description: "TXT record not found for _riftscope.example.com" })}>
+                Error toast
+              </Button>
+            </Panel>
+          </Section>
+
+          <Section id="data" title="Data table" note="32px head · 44px rows · mono for machine values">
+            <Table>
+              <Thead>
+                <Tr>
+                  <Th>Target</Th>
+                  <Th>Owner</Th>
+                  <Th>Verification</Th>
+                  <Th>Top finding</Th>
+                  <Th className="text-right">Findings</Th>
+                </Tr>
+              </Thead>
+              <Tbody>
+                {[
+                  { t: "api.example.com", o: "Dana Reyes", v: "accent" as const, vl: "DNS TXT", s: "critical" as const, n: 14 },
+                  { t: "app.example.com", o: "Sam Okafor", v: "accent" as const, vl: "Well-known", s: "medium" as const, n: 6 },
+                  { t: "legacy.example.net", o: "—", v: "pending" as const, vl: "Awaiting letter", s: "info" as const, n: 0 },
+                ].map((r) => (
+                  <Tr key={r.t}>
+                    <Td className="font-mono text-xs">{r.t}</Td>
+                    <Td>
+                      <span className="flex items-center gap-2">
+                        {r.o !== "—" && <Avatar name={r.o} size="sm" />}
+                        {r.o}
+                      </span>
+                    </Td>
+                    <Td>
+                      <StatusDot tone={r.v} label={r.vl} />
+                    </Td>
+                    <Td>
+                      <SeverityBadge severity={r.s} />
+                    </Td>
+                    <Td className="text-right font-mono text-xs tabular-nums">{r.n}</Td>
+                  </Tr>
+                ))}
+              </Tbody>
+            </Table>
+          </Section>
+
+          <Section id="states" title="States" note="Every view designs loading, empty, error and in-progress">
+            <div className="grid gap-3 md:grid-cols-2">
+              <Panel>
+                <PanelHeader eyebrow="State" title="Loading (skeleton)" />
+                <TableSkeleton rows={3} cols={3} />
+              </Panel>
+              <Panel>
+                <PanelHeader eyebrow="State" title="In progress" />
+                <LoadingState label="Verifying ownership" />
+              </Panel>
+              <Panel>
+                <PanelHeader eyebrow="State" title="Empty" />
+                <EmptyState title="No targets yet" description="Add a target, then verify you own it." action={<Button size="sm" variant="primary">Add target</Button>} />
+              </Panel>
+              <Panel>
+                <PanelHeader eyebrow="State" title="Error" />
+                <ErrorState message="GET /api/targets → 503 Service Unavailable" onRetry={() => {}} />
+              </Panel>
+            </div>
+            <div className="mt-3 flex items-center gap-3">
+              <Skeleton className="w-24" />
+              <Skeleton className="w-40" />
+              <Skeleton className="w-16" />
+            </div>
+          </Section>
+        </div>
+      </PageBody>
     </div>
   );
 }

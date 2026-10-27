@@ -6,46 +6,55 @@ import { cn } from "@/lib/cn";
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
+export const DialogClose = DialogPrimitive.Close;
 
 export const DialogContent = forwardRef<
   HTMLDivElement,
-  ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { title: string; description?: ReactNode }
->(function DialogContent({ className, children, title, description, ...props }, ref) {
+  ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+    title: string;
+    description?: ReactNode;
+    footer?: ReactNode;
+  }
+>(function DialogContent({ className, children, title, description, footer, ...props }, ref) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-[fade_120ms_ease-out]" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--overlay)] animate-[rs-fade-in_var(--dur-base)_var(--ease-out)]" />
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2",
-          "rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-md)]",
-          "focus:outline-none",
+          "fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-[440px] -translate-x-1/2 -translate-y-1/2",
+          "rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-pop)]",
+          "animate-[rs-pop-in_var(--dur-base)_var(--ease-out)] focus:outline-none",
           className,
         )}
         {...props}
       >
-        <div className="flex items-start justify-between border-b border-border px-4 py-3">
-          <div>
-            <DialogPrimitive.Title className="text-sm font-semibold text-fg">
-              {title}
-            </DialogPrimitive.Title>
-            {description && (
-              <DialogPrimitive.Description className="mt-0.5 text-xs text-fg-muted">
+        <div className="px-4 pt-4 pr-12">
+          <div className="min-w-0">
+            <DialogPrimitive.Title className="text-base font-medium text-fg">{title}</DialogPrimitive.Title>
+            {description ? (
+              <DialogPrimitive.Description className="mt-1 text-sm text-fg-muted">
                 {description}
               </DialogPrimitive.Description>
+            ) : (
+              <DialogPrimitive.Description className="sr-only">{title}</DialogPrimitive.Description>
             )}
           </div>
-          <DialogPrimitive.Close
-            className="rounded-[var(--radius-sm)] p-1 text-fg-subtle hover:bg-surface-hover hover:text-fg"
-            aria-label="Close"
-          >
-            <X className="size-4" />
-          </DialogPrimitive.Close>
         </div>
-        <div className="p-4">{children}</div>
+        <div className="px-4 pt-4 pb-4">{children}</div>
+        {footer && (
+          <div className="flex items-center justify-end gap-2 border-t border-border bg-bg-subtle px-4 py-2.5 rounded-b-[var(--radius-lg)]">
+            {footer}
+          </div>
+        )}
+        {/* Last in DOM order so initial focus lands on the first field, not on Close. */}
+        <DialogPrimitive.Close
+          className="absolute top-3 right-3 rounded-[var(--radius-sm)] p-1 text-fg-subtle hover:bg-surface-hover hover:text-fg"
+          aria-label="Close"
+        >
+          <X className="size-4" />
+        </DialogPrimitive.Close>
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   );
 });
-
-export const DialogClose = DialogPrimitive.Close;

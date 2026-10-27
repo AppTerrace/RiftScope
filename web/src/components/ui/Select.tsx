@@ -1,5 +1,5 @@
 import * as SelectPrimitive from "@radix-ui/react-select";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronsUpDown } from "lucide-react";
 import { forwardRef, type ComponentPropsWithoutRef } from "react";
 
 import { cn } from "@/lib/cn";
@@ -9,23 +9,30 @@ export const SelectValue = SelectPrimitive.Value;
 
 export const SelectTrigger = forwardRef<
   HTMLButtonElement,
-  ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
->(function SelectTrigger({ className, children, ...props }, ref) {
+  ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger> & { bare?: boolean }
+>(function SelectTrigger({ className, children, bare, ...props }, ref) {
   return (
     <SelectPrimitive.Trigger
       ref={ref}
       className={cn(
-        "inline-flex h-9 w-full items-center justify-between gap-2 rounded-[var(--radius-md)]",
-        "border border-border bg-surface px-3 text-sm text-fg hover:border-border-strong",
-        "focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-[var(--ring)]",
-        "data-[placeholder]:text-fg-subtle",
+        "inline-flex h-8 w-full items-center justify-between gap-2 rounded-[var(--radius-md)] px-2.5 text-sm text-fg",
+        "transition-[border-color,background-color] duration-[var(--dur-fast)] data-[placeholder]:text-fg-subtle",
+        "disabled:opacity-50 [&>span]:truncate",
+        bare
+          ? "border border-transparent hover:border-border hover:bg-surface data-[state=open]:border-border-strong"
+          : "border border-border-strong bg-surface hover:border-fg-muted data-[state=open]:border-fg",
         className,
       )}
       {...props}
     >
       {children}
-      <SelectPrimitive.Icon>
-        <ChevronDown className="size-4 text-fg-subtle" />
+      <SelectPrimitive.Icon
+        className={cn(
+          bare &&
+            "opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [[data-state=open]>&]:opacity-100",
+        )}
+      >
+        <ChevronsUpDown className="size-3.5 text-fg-subtle" />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
@@ -42,8 +49,9 @@ export function SelectContent({
         position="popper"
         sideOffset={4}
         className={cn(
-          "z-50 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-[var(--radius-md)]",
-          "border border-border bg-surface shadow-[var(--shadow-md)]",
+          "z-50 max-h-[var(--radix-select-content-available-height)] min-w-[var(--radix-select-trigger-width)] overflow-hidden",
+          "rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-pop)]",
+          "animate-[rs-drop-in_var(--dur-base)_var(--ease-out)]",
           className,
         )}
         {...props}
@@ -56,22 +64,23 @@ export function SelectContent({
 
 export const SelectItem = forwardRef<
   HTMLDivElement,
-  ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
->(function SelectItem({ className, children, ...props }, ref) {
+  ComponentPropsWithoutRef<typeof SelectPrimitive.Item> & { hint?: string }
+>(function SelectItem({ className, children, hint, ...props }, ref) {
   return (
     <SelectPrimitive.Item
       ref={ref}
       className={cn(
-        "relative flex cursor-pointer items-center rounded-[var(--radius-sm)] py-1.5 pr-8 pl-2.5",
+        "relative flex cursor-default flex-col justify-center rounded-[var(--radius-sm)] py-1.5 pr-8 pl-2",
         "text-sm text-fg outline-none select-none data-[highlighted]:bg-surface-hover",
         className,
       )}
       {...props}
     >
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-      <span className="absolute right-2 inline-flex items-center">
+      {hint && <span className="text-xs text-fg-subtle">{hint}</span>}
+      <span className="absolute top-1/2 right-2 inline-flex -translate-y-1/2">
         <SelectPrimitive.ItemIndicator>
-          <Check className="size-4 text-accent" />
+          <Check className="size-3.5 text-fg" />
         </SelectPrimitive.ItemIndicator>
       </span>
     </SelectPrimitive.Item>

@@ -1,8 +1,9 @@
-@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 @import "./tokens.css";
 @import "tailwindcss";
 
-/* Map tokens into Tailwind v4 theme so utilities (bg-surface, text-fg…) work. */
+/* Expose tokens to Tailwind utilities (bg-surface, text-fg-muted, …). */
 @theme inline {
   --color-bg: var(--bg);
   --color-bg-subtle: var(--bg-subtle);
@@ -14,12 +15,15 @@
   --color-fg: var(--fg);
   --color-fg-muted: var(--fg-muted);
   --color-fg-subtle: var(--fg-subtle);
+  --color-inverse: var(--inverse);
+  --color-inverse-fg: var(--inverse-fg);
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
+  --color-accent-text: var(--accent-text);
   --color-accent-weak: var(--accent-weak);
-  --color-ok: var(--ok);
-  --color-warn: var(--warn);
+  --color-accent-line: var(--accent-line);
   --color-danger: var(--danger);
+  --color-danger-weak: var(--danger-weak);
   --color-sev-critical: var(--sev-critical);
   --color-sev-high: var(--sev-high);
   --color-sev-medium: var(--sev-medium);
@@ -30,33 +34,88 @@
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
+  --text-2xs: var(--text-2xs);
   --text-xs: var(--text-xs);
   --text-sm: var(--text-sm);
   --text-base: var(--text-base);
   --text-lg: var(--text-lg);
   --text-xl: var(--text-xl);
   --text-2xl: var(--text-2xl);
+  --text-3xl: var(--text-3xl);
 }
 
 @layer base {
-  * { border-color: var(--border); }
-  html { font-feature-settings: "cv05", "ss01"; -webkit-text-size-adjust: 100%; }
+  *, ::before, ::after { border-color: var(--border); }
+  html { -webkit-text-size-adjust: 100%; }
   body {
     margin: 0;
     background: var(--bg);
     color: var(--fg);
     font-family: var(--font-sans);
-    font-size: var(--text-base);
+    font-size: var(--text-sm);
     line-height: var(--leading-normal);
+    font-feature-settings: "ss01", "cv11";
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
-  /* Tabular numerals everywhere data is shown. */
-  table, .tabular, [data-numeric] { font-variant-numeric: tabular-nums; }
-  :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 1px;
-    border-radius: var(--radius-sm);
+  /* Data is always set in tabular figures. */
+  table, [data-numeric], .tabular { font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  ::selection { background: var(--accent); color: var(--accent-fg); }
+}
+
+@layer components {
+  /* Mono micro-label: section eyebrows, column heads, metadata keys. */
+  .label-mono {
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    font-weight: 500;
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+    color: var(--fg-subtle);
   }
-  ::selection { background: color-mix(in srgb, var(--accent-500) 30%, transparent); }
+
+  /* Registration marks: four corner ticks, like a measurement frame.
+     Used on a few framing surfaces only (login, authorization chain). */
+  .reticle { position: relative; }
+  .reticle::before, .reticle::after {
+    content: ""; position: absolute; width: 9px; height: 9px; pointer-events: none;
+    border-color: var(--fg-subtle);
+  }
+  .reticle::before { top: -1px; left: -1px; border-top: 1px solid; border-left: 1px solid; }
+  .reticle::after { bottom: -1px; right: -1px; border-bottom: 1px solid; border-right: 1px solid; }
+
+  /* Measurement field: a faint dot lattice for framing panels. */
+  .dot-grid {
+    background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+    background-size: 16px 16px;
+    background-position: -8px -8px;
+  }
+}
+
+@keyframes rs-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rs-pop-in {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.98); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes rs-drop-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes rs-slide-in {
+  from { opacity: 0; transform: translateX(12px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes rs-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+@keyframes rs-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
