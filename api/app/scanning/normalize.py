@@ -31,6 +31,7 @@ class RawFinding:
     param: str = ""
     evidence: str = ""
     engine: ScanEngine = ScanEngine.BASELINE
+    test_class: str = ""  # which check produced it — carried through for retest
 
 
 @dataclass
@@ -48,6 +49,7 @@ class NormalizedFinding:
     param: str
     evidence: str
     engine: ScanEngine
+    test_class: str = ""
     extra: dict = field(default_factory=dict)
 
 
@@ -144,4 +146,5 @@ def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
         param=raw.param,
         evidence=redact(raw.evidence),
         engine=raw.engine,
+        test_class=raw.test_class,
     )

@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import triage
 from app.enums import (
     BASELINE_TEST_CLASSES,
     ScanEngine,
@@ -30,7 +31,7 @@ from app.enums import (
     TestClass,
 )
 from app.models import Engagement, Finding, Scan, Target
-from app.scanning import checks, killswitch
+from app.scanning import checks, cvss4, killswitch
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext
@@ -91,6 +92,8 @@ def _run_engines(
             "findings": len(result.findings),
             "detail": result.detail,
         }
+        for rf in result.findings:
+            rf.test_class = tc.value
         raw.extend(result.findings)
     return raw, report
 
@@ -168,6 +171,10 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> int:
             )
         )
         if existing is None:
+            # AI/engine proposes a CVSS 4.0 vector and a priority; a human confirms.
+            proposed4 = cvss4.propose_from_cvss31(n.cvss_vector, n.severity)
+            score4, _ = cvss4.score(proposed4)
+            priority = triage.propose_priority(n.severity, n.confidence)
             db.add(
                 Finding(
                     engagement_id=scan.engagement_id,
@@ -179,12 +186,17 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> int:
                     confidence=n.confidence,
                     cvss_vector=n.cvss_vector,
                     cvss_score=n.cvss_score,
+                    cvss4_vector=proposed4,
+                    cvss4_proposed_vector=proposed4,
+                    cvss4_score=score4,
+                    priority=priority,
                     owasp_category=n.owasp_category,
                     cwe=n.cwe,
                     endpoint=n.endpoint,
                     param=n.param,
                     evidence=n.evidence,
                     engine=n.engine,
+                    test_class=n.test_class,
                     first_scan_id=scan.id,
                     last_scan_id=scan.id,
                     last_seen_at=now,

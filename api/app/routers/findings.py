@@ -1,22 +1,47 @@
+"""Findings & remediation (Phase 5).
+
+A triage workspace: list + detail, confirm/reject, manual entry; three ratings
+(CVSS 4.0 severity the engine proposes and a human confirms, confidence, and a
+P1–P4 priority); and a remediation lifecycle enforced by a state machine.
+Retest lives in retest.py.
+"""
+
+import hashlib
 import uuid
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 
-from app import audit
+from app import audit, triage
+from app.db import get_sessionmaker
 from app.deps import DbSession, client_ip, require
-from app.enums import FindingStatus, Severity
-from app.models import Finding, Target, User
+from app.enums import FindingStatus, Priority, ResolutionStack, Severity
+from app.gate import TargetNotActionable, assert_actionable
+from app.models import Finding, ResolutionGuide, Target, User
 from app.rbac import Permission
-from app.schemas import FindingOut, FindingRowOut, FindingTriageIn
+from app.scanning import cvss4, killswitch
+from app.scanning import retest as retest_mod
+from app.schemas import (
+    AssigneeOut,
+    FindingOut,
+    FindingRowOut,
+    FindingTriageIn,
+    ManualFindingIn,
+    ResolutionGuideOut,
+    RiskAcceptIn,
+    SeverityConfirmIn,
+)
 from app.scoping import get_engagement_or_404, get_target_or_404, visible_engagements
-from app.serializers import finding_out, finding_row_out
+from app.serializers import finding_out, finding_row_out, resolution_guide_out
 
 router = APIRouter(tags=["findings"])
 
 Reader = Annotated[User, Depends(require(Permission.FINDINGS_READ))]
+Writer = Annotated[User, Depends(require(Permission.FINDINGS_WRITE))]
 Triager = Annotated[User, Depends(require(Permission.FINDINGS_TRIAGE))]
+Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 
 _SEVERITY_RANK = {
     s: i
@@ -24,13 +49,30 @@ _SEVERITY_RANK = {
         [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
     )
 }
+_PRIORITY_RANK = {Priority.P1: 0, Priority.P2: 1, Priority.P3: 2, Priority.P4: 3}
 
 
 def _rows(db: DbSession, findings: list[Finding]) -> list[FindingRowOut]:
     hosts = {t.id: t.hostname for t in db.scalars(select(Target))}
     out = [finding_row_out(f, hosts.get(f.target_id, "")) for f in findings]
-    out.sort(key=lambda f: (_SEVERITY_RANK.get(f.severity, 9), -f.cvss_score))
+    out.sort(
+        key=lambda f: (
+            _PRIORITY_RANK.get(f.priority, 9),
+            _SEVERITY_RANK.get(f.severity, 9),
+            -f.cvss4_score,
+        )
+    )
     return out
+
+
+def _apply_filters(stmt, severity, status_filter, priority):
+    if severity is not None:
+        stmt = stmt.where(Finding.severity == severity)
+    if status_filter is not None:
+        stmt = stmt.where(Finding.status == status_filter)
+    if priority is not None:
+        stmt = stmt.where(Finding.priority == priority)
+    return stmt
 
 
 @router.get("/findings", response_model=list[FindingRowOut])
@@ -39,16 +81,18 @@ def list_all_findings(
     db: DbSession,
     severity: Severity | None = None,
     status_filter: FindingStatus | None = Query(default=None, alias="status"),
+    priority: Priority | None = None,
 ) -> list[FindingRowOut]:
     """Every finding across engagements the user can see — the triage queue."""
     from app.models import Engagement
 
     eng_ids = select(visible_engagements(select(Engagement.id), user).subquery().c.id)
-    stmt = select(Finding).where(Finding.engagement_id.in_(eng_ids))
-    if severity is not None:
-        stmt = stmt.where(Finding.severity == severity)
-    if status_filter is not None:
-        stmt = stmt.where(Finding.status == status_filter)
+    stmt = _apply_filters(
+        select(Finding).where(Finding.engagement_id.in_(eng_ids)),
+        severity,
+        status_filter,
+        priority,
+    )
     return _rows(db, list(db.scalars(stmt)))
 
 
@@ -59,13 +103,15 @@ def list_engagement_findings(
     db: DbSession,
     severity: Severity | None = None,
     status_filter: FindingStatus | None = Query(default=None, alias="status"),
+    priority: Priority | None = None,
 ) -> list[FindingRowOut]:
     get_engagement_or_404(db, user, engagement_id)
-    stmt = select(Finding).where(Finding.engagement_id == engagement_id)
-    if severity is not None:
-        stmt = stmt.where(Finding.severity == severity)
-    if status_filter is not None:
-        stmt = stmt.where(Finding.status == status_filter)
+    stmt = _apply_filters(
+        select(Finding).where(Finding.engagement_id == engagement_id),
+        severity,
+        status_filter,
+        priority,
+    )
     return _rows(db, list(db.scalars(stmt)))
 
 
@@ -76,37 +122,319 @@ def list_target_findings(target_id: uuid.UUID, user: Reader, db: DbSession) -> l
     return _rows(db, list(db.scalars(stmt)))
 
 
-@router.get("/findings/{finding_id}", response_model=FindingOut)
-def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOut:
+@router.get("/assignees", response_model=list[AssigneeOut])
+def list_assignees(user: Reader, db: DbSession) -> list[AssigneeOut]:
+    """Active users a finding can be assigned to."""
+    users = db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.name))
+    return [AssigneeOut.model_validate(u) for u in users]
+
+
+def _get_finding(db: DbSession, user: User, finding_id: uuid.UUID) -> Finding:
     finding = db.get(Finding, finding_id)
     if finding is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
     get_target_or_404(db, user, finding.target_id)  # scope check
-    return finding_out(finding)
+    return finding
 
 
-@router.patch("/findings/{finding_id}", response_model=FindingOut)
-def triage_finding(
-    finding_id: uuid.UUID, body: FindingTriageIn, actor: Triager, db: DbSession, request: Request
+@router.get("/findings/{finding_id}", response_model=FindingOut)
+def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOut:
+    return finding_out(_get_finding(db, user, finding_id))
+
+
+@router.post(
+    "/targets/{target_id}/findings",
+    response_model=FindingOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_manual_finding(
+    target_id: uuid.UUID, body: ManualFindingIn, actor: Writer, db: DbSession, request: Request
 ) -> FindingOut:
-    finding = db.get(Finding, finding_id)
-    if finding is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
-    get_target_or_404(db, actor, finding.target_id)  # scope check
-    before = finding.status.value
-    finding.status = body.status
-    finding.triage_note = body.triage_note
-    finding.triaged_by = actor.id
+    """Manually enter a finding (e.g. from hands-on testing the scanner can't do)."""
+    target = get_target_or_404(db, actor, target_id)
+    vector = body.cvss4_vector or cvss4.propose_from_cvss31("", body.severity)
+    if body.cvss4_vector and not cvss4.is_valid(body.cvss4_vector):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid CVSS 4.0 vector")
+    score4, _ = cvss4.score(vector)
+    unique = hashlib.sha256(f"manual|{target_id}|{body.title}|{uuid.uuid4()}".encode()).hexdigest()
+    finding = Finding(
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        fingerprint=unique,
+        title=body.title,
+        description=body.description,
+        severity=body.severity,
+        confidence=body.confidence,
+        cwe=body.cwe,
+        owasp_category=body.owasp_category,
+        endpoint=body.endpoint,
+        param=body.param,
+        evidence=body.evidence,
+        engine="baseline",
+        status=FindingStatus.OPEN,
+        is_manual=True,
+        cvss4_vector=vector,
+        cvss4_proposed_vector=vector,
+        cvss4_score=score4,
+        severity_confirmed=bool(body.cvss4_vector),
+        priority=triage.propose_priority(body.severity, body.confidence),
+        last_seen_at=datetime.now(UTC),
+    )
+    db.add(finding)
+    db.flush()
     audit.record(
         db,
         actor=actor,
-        action="finding.triage",
+        action="finding.manual_create",
         entity_type="finding",
         entity_id=finding.id,
         engagement_id=finding.engagement_id,
         target_id=finding.target_id,
         ip=client_ip(request),
-        details={"from": before, "to": body.status.value},
+        details={"title": body.title, "severity": body.severity.value},
+    )
+    db.commit()
+    return finding_out(finding)
+
+
+@router.patch("/findings/{finding_id}", response_model=FindingOut)
+def update_finding(
+    finding_id: uuid.UUID, body: FindingTriageIn, actor: Triager, db: DbSession, request: Request
+) -> FindingOut:
+    """Lifecycle update: status transition, priority, assignee and notes."""
+    finding = _get_finding(db, actor, finding_id)
+    fields = body.model_dump(exclude_unset=True)
+    before = finding.status.value
+
+    if "assignee_id" in fields:
+        if fields["assignee_id"] is not None:
+            assignee = db.get(User, fields["assignee_id"])
+            if assignee is None or not assignee.is_active:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown or inactive assignee")
+        finding.assignee_id = fields["assignee_id"]
+    if "priority" in fields:
+        finding.priority = fields["priority"]
+    if "triage_note" in fields and fields["triage_note"] is not None:
+        finding.triage_note = fields["triage_note"]
+    if "fix_note" in fields and fields["fix_note"] is not None:
+        finding.fix_note = fields["fix_note"]
+
+    new_status = fields.get("status")
+    if new_status is not None and new_status != finding.status:
+        if new_status == FindingStatus.RISK_ACCEPTED:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Use the risk-accept endpoint — an expiry and approver are required",
+            )
+        if not triage.can_transition(finding.status, new_status):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Cannot move a finding from {finding.status.value} to {new_status.value}",
+            )
+        if new_status == FindingStatus.ASSIGNED and finding.assignee_id is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "Assign a user before moving to Assigned"
+            )
+        # Leaving risk-accepted clears the acceptance.
+        if finding.status == FindingStatus.RISK_ACCEPTED:
+            finding.risk_accepted_until = None
+            finding.risk_accepted_by = None
+        finding.status = new_status
+
+    finding.triaged_by = actor.id
+    audit.record(
+        db,
+        actor=actor,
+        action="finding.update",
+        entity_type="finding",
+        entity_id=finding.id,
+        engagement_id=finding.engagement_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details={"from": before, "to": finding.status.value, "changed": sorted(fields)},
+    )
+    db.commit()
+    return finding_out(finding)
+
+
+@router.get("/resolutions", response_model=list[ResolutionGuideOut])
+def list_resolutions(
+    user: Reader,
+    db: DbSession,
+    cwe: str | None = None,
+    stack: ResolutionStack | None = None,
+) -> list[ResolutionGuideOut]:
+    """The resolution library, optionally filtered by CWE and/or stack."""
+    stmt = select(ResolutionGuide)
+    if cwe:
+        stmt = stmt.where(ResolutionGuide.cwe == cwe)
+    if stack is not None:
+        stmt = stmt.where(ResolutionGuide.stack == stack)
+    stmt = stmt.order_by(ResolutionGuide.cwe, ResolutionGuide.stack)
+    return [resolution_guide_out(g) for g in db.scalars(stmt)]
+
+
+@router.get("/findings/{finding_id}/resolution", response_model=ResolutionGuideOut | None)
+def finding_resolution(
+    finding_id: uuid.UUID, user: Reader, db: DbSession
+) -> ResolutionGuideOut | None:
+    """Resolution guidance for a finding: its CWE, preferring the target's stack,
+    falling back to generic guidance."""
+    finding = _get_finding(db, user, finding_id)
+    if not finding.cwe:
+        return None
+    target = db.get(Target, finding.target_id)
+    stack = target.tech_stack if target else ResolutionStack.GENERIC
+    guide = db.scalar(
+        select(ResolutionGuide).where(
+            ResolutionGuide.cwe == finding.cwe, ResolutionGuide.stack == stack
+        )
+    )
+    if guide is None and stack != ResolutionStack.GENERIC:
+        guide = db.scalar(
+            select(ResolutionGuide).where(
+                ResolutionGuide.cwe == finding.cwe,
+                ResolutionGuide.stack == ResolutionStack.GENERIC,
+            )
+        )
+    return resolution_guide_out(guide) if guide else None
+
+
+@router.post("/findings/{finding_id}/confirm-severity", response_model=FindingOut)
+def confirm_severity(
+    finding_id: uuid.UUID,
+    body: SeverityConfirmIn,
+    actor: Triager,
+    db: DbSession,
+    request: Request,
+) -> FindingOut:
+    """Confirm (and optionally edit) the proposed CVSS 4.0 vector. This sets the
+    finding's authoritative severity from the human-confirmed vector."""
+    finding = _get_finding(db, actor, finding_id)
+    if not cvss4.is_valid(body.cvss4_vector):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid CVSS 4.0 vector")
+    score4, sev4 = cvss4.score(body.cvss4_vector)
+    finding.cvss4_vector = body.cvss4_vector
+    finding.cvss4_score = score4
+    finding.severity = sev4
+    finding.severity_confirmed = True
+    finding.severity_confirmed_by = actor.id
+    # Re-propose priority from the confirmed severity and the function's sensitivity.
+    sensitivity = finding.catalog_function.data_sensitivity if finding.catalog_function else None
+    finding.priority = triage.propose_priority(sev4, finding.confidence, sensitivity)
+    audit.record(
+        db,
+        actor=actor,
+        action="finding.severity_confirm",
+        entity_type="finding",
+        entity_id=finding.id,
+        engagement_id=finding.engagement_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details={"vector": body.cvss4_vector, "score": score4, "severity": sev4.value},
+    )
+    db.commit()
+    return finding_out(finding)
+
+
+@router.post("/findings/{finding_id}/retest", response_model=FindingOut)
+def retest_finding_endpoint(
+    finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+) -> FindingOut:
+    """Re-run only the check behind this finding to verify a fix. Gate- and
+    kill-switch-checked; runs in the background and resolves to Closed/Reopened."""
+    if killswitch.is_halted():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
+    finding = _get_finding(db, actor, finding_id)
+    if finding.is_manual or not retest_mod.is_retestable(finding):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "This finding has no automated check to retest (manual or engine finding)",
+        )
+    if not triage.is_active(finding.status):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Only an open finding can be retested"
+        )
+    target = get_target_or_404(db, actor, finding.target_id)
+    try:
+        assert_actionable(target)
+    except TargetNotActionable as e:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"message": "Target is not actionable; retest refused", "reasons": e.reasons},
+        ) from e
+
+    prior = finding.status
+    finding.status = FindingStatus.RETEST
+    finding.triaged_by = actor.id
+    audit.record(
+        db,
+        actor=actor,
+        action="finding.retest_start",
+        entity_type="finding",
+        entity_id=finding.id,
+        engagement_id=finding.engagement_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details={"test_class": finding.test_class, "endpoint": finding.endpoint},
+    )
+    db.commit()
+
+    actor_id, ip = actor.id, client_ip(request)
+
+    def _audit_done(fid: uuid.UUID, reproduced: bool | None) -> None:
+        with get_sessionmaker()() as adb:
+            done = adb.get(Finding, fid)
+            if done is None:
+                return
+            a = adb.get(User, actor_id)
+            audit.record(
+                adb,
+                actor=a,
+                action="finding.retest_done",
+                entity_type="finding",
+                entity_id=done.id,
+                engagement_id=done.engagement_id,
+                target_id=done.target_id,
+                ip=ip,
+                details={"reproduced": reproduced, "status": done.status.value},
+            )
+            adb.commit()
+
+    retest_mod.launch_retest(finding.id, prior, get_sessionmaker(), on_done=_audit_done)
+    return finding_out(db.get(Finding, finding.id))
+
+
+@router.post("/findings/{finding_id}/risk-accept", response_model=FindingOut)
+def risk_accept(
+    finding_id: uuid.UUID, body: RiskAcceptIn, actor: Triager, db: DbSession, request: Request
+) -> FindingOut:
+    """Accept the risk with a required expiry and the approver on record."""
+    finding = _get_finding(db, actor, finding_id)
+    if body.until <= date.today():
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Risk acceptance must expire in the future"
+        )
+    if not triage.can_transition(finding.status, FindingStatus.RISK_ACCEPTED):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Cannot accept risk from {finding.status.value}",
+        )
+    finding.status = FindingStatus.RISK_ACCEPTED
+    finding.risk_accepted_until = body.until
+    finding.risk_accepted_by = actor.id
+    finding.triage_note = body.reason or finding.triage_note
+    finding.triaged_by = actor.id
+    audit.record(
+        db,
+        actor=actor,
+        action="finding.risk_accept",
+        entity_type="finding",
+        entity_id=finding.id,
+        engagement_id=finding.engagement_id,
+        target_id=finding.target_id,
+        ip=client_ip(request),
+        details={"until": body.until.isoformat(), "reason": body.reason},
     )
     db.commit()
     return finding_out(finding)

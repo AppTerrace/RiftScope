@@ -300,4 +300,7 @@ def run_check(test_class: TestClass, client: ScopedHttpClient, base_url: str) ->
     fn = CHECKS.get(test_class)
     if fn is None:
         return []
-    return list(fn(client, base_url))
+    out = list(fn(client, base_url))
+    for rf in out:
+        rf.test_class = test_class.value  # stamp so a retest can re-run just this check
+    return out

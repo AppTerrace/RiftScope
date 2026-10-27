@@ -34,6 +34,13 @@ def _database() -> Iterator[None]:
         conn.execute(text(f'CREATE DATABASE "{url.database}"'))
     admin.dispose()
     command.upgrade(Config(os.path.join(os.path.dirname(__file__), "..", "alembic.ini")), "head")
+    # The resolution library is reference data; startup seeding doesn't run under
+    # the TestClient, so seed it here (survives per-test TRUNCATE).
+    from app.resolutions_seed import seed_resolutions
+
+    with get_sessionmaker()() as db:
+        seed_resolutions(db)
+        db.commit()
     yield
 
 

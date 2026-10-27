@@ -1,0 +1,88 @@
+"""Finding triage & remediation logic: the lifecycle state machine and the
+priority proposal. Pure functions — no I/O."""
+
+from __future__ import annotations
+
+from app.enums import (
+    Confidence,
+    DataSensitivity,
+    FindingStatus,
+    Priority,
+    Severity,
+)
+
+# Allowed lifecycle transitions. confirm/reject live at OPEN; remediation flows
+# from CONFIRMED; RISK_ACCEPTED and FALSE_POSITIVE are reachable from any active
+# state and can be revoked back to OPEN.
+_ACTIVE = (
+    FindingStatus.OPEN,
+    FindingStatus.CONFIRMED,
+    FindingStatus.ASSIGNED,
+    FindingStatus.IN_PROGRESS,
+    FindingStatus.FIX_CLAIMED,
+    FindingStatus.RETEST,
+    FindingStatus.REOPENED,
+)
+
+ALLOWED_TRANSITIONS: dict[FindingStatus, set[FindingStatus]] = {
+    FindingStatus.OPEN: {FindingStatus.CONFIRMED, FindingStatus.FALSE_POSITIVE,
+                         FindingStatus.RISK_ACCEPTED},
+    FindingStatus.CONFIRMED: {FindingStatus.ASSIGNED, FindingStatus.OPEN,
+                              FindingStatus.FALSE_POSITIVE, FindingStatus.RISK_ACCEPTED},
+    FindingStatus.ASSIGNED: {FindingStatus.IN_PROGRESS, FindingStatus.CONFIRMED,
+                             FindingStatus.RISK_ACCEPTED, FindingStatus.FALSE_POSITIVE},
+    FindingStatus.IN_PROGRESS: {FindingStatus.FIX_CLAIMED, FindingStatus.ASSIGNED,
+                                FindingStatus.RISK_ACCEPTED},
+    FindingStatus.FIX_CLAIMED: {FindingStatus.RETEST, FindingStatus.IN_PROGRESS},
+    # RETEST transitions to CLOSED / REOPENED are driven by the retest result,
+    # but a human may also resolve manually.
+    FindingStatus.RETEST: {FindingStatus.CLOSED, FindingStatus.REOPENED,
+                           FindingStatus.IN_PROGRESS},
+    FindingStatus.REOPENED: {FindingStatus.ASSIGNED, FindingStatus.IN_PROGRESS,
+                             FindingStatus.RISK_ACCEPTED, FindingStatus.FALSE_POSITIVE},
+    FindingStatus.CLOSED: {FindingStatus.REOPENED},
+    FindingStatus.REMEDIATED: {FindingStatus.REOPENED},  # back-compat alias of CLOSED
+    FindingStatus.RISK_ACCEPTED: {FindingStatus.OPEN, FindingStatus.REOPENED},
+    FindingStatus.FALSE_POSITIVE: {FindingStatus.OPEN},
+}
+
+
+def can_transition(current: FindingStatus, target: FindingStatus) -> bool:
+    if current == target:
+        return True
+    return target in ALLOWED_TRANSITIONS.get(current, set())
+
+
+_SEVERITY_RANK = {
+    Severity.INFO: 0,
+    Severity.LOW: 1,
+    Severity.MEDIUM: 2,
+    Severity.HIGH: 3,
+    Severity.CRITICAL: 4,
+}
+
+
+def propose_priority(
+    severity: Severity,
+    confidence: Confidence,
+    sensitivity: DataSensitivity | None = None,
+) -> Priority:
+    """Propose P1–P4 from severity, confidence and (if known) data sensitivity.
+
+    Sensitive data or high confidence bumps borderline findings up a band."""
+    sensitive = sensitivity in (DataSensitivity.CONFIDENTIAL, DataSensitivity.RESTRICTED)
+    high_conf = confidence == Confidence.HIGH
+
+    if severity == Severity.CRITICAL:
+        return Priority.P1
+    if severity == Severity.HIGH:
+        return Priority.P1 if (high_conf or sensitive) else Priority.P2
+    if severity == Severity.MEDIUM:
+        return Priority.P2 if sensitivity == DataSensitivity.RESTRICTED else Priority.P3
+    if severity == Severity.LOW:
+        return Priority.P3 if sensitive else Priority.P4
+    return Priority.P4
+
+
+def is_active(status: FindingStatus) -> bool:
+    return status in _ACTIVE

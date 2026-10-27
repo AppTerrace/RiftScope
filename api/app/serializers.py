@@ -116,9 +116,15 @@ def scan_row_out(scan):
 
 
 def finding_out(finding):
+    from app import triage
+    from app.enums import FindingStatus
     from app.schemas import FindingOut, FindingTraceOut
 
+    order = {s: i for i, s in enumerate(FindingStatus)}
     out = FindingOut.model_validate(finding)
+    out.allowed_transitions = sorted(
+        triage.ALLOWED_TRANSITIONS.get(finding.status, set()), key=lambda s: order[s]
+    )
     fn = finding.catalog_function
     if fn is not None:
         out.trace = FindingTraceOut(
@@ -178,15 +184,25 @@ def finding_row_out(finding, hostname: str):
         severity=finding.severity,
         confidence=finding.confidence,
         cvss_score=finding.cvss_score,
+        cvss4_score=finding.cvss4_score,
+        severity_confirmed=finding.severity_confirmed,
+        priority=finding.priority,
         cwe=finding.cwe,
         owasp_category=finding.owasp_category,
         endpoint=finding.endpoint,
         param=finding.param,
         engine=finding.engine,
         status=finding.status,
+        is_manual=finding.is_manual,
         last_seen_at=finding.last_seen_at,
         target_hostname=hostname,
     )
+
+
+def resolution_guide_out(guide):
+    from app.schemas import ResolutionGuideOut
+
+    return ResolutionGuideOut.model_validate(guide)
 
 
 def system_state_out(state):

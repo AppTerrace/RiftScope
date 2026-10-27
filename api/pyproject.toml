@@ -21,6 +21,7 @@ dependencies = [
   "pyyaml>=6.0",
   "python-docx>=1.1",
   "pypdf>=4.0",
+  "cvss>=3.0",
 ]
 
 [dependency-groups]
@@ -44,6 +45,8 @@ ignore = ["B008"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]
 "alembic/**" = ["E501"]
+# Resolution library is prose data with long remediation strings.
+"app/resolutions_seed.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.12"

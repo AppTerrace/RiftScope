@@ -69,18 +69,20 @@ def create_app() -> FastAPI:
     )
 
     @app.on_event("startup")
-    def _sync_kill_switch() -> None:
+    def _startup_sync() -> None:
         import logging
 
         from app.db import get_sessionmaker
+        from app.resolutions_seed import seed_resolutions
         from app.scanning import killswitch
 
         try:
             with get_sessionmaker()() as db:
                 killswitch.sync_from_db(db)
+                seed_resolutions(db)
                 db.commit()
         except Exception as e:  # DB may not be ready in some contexts
-            logging.getLogger("riftscope").warning("kill-switch sync skipped: %s", e)
+            logging.getLogger("riftscope").warning("startup sync skipped: %s", e)
 
     for r in (
         health.router,

@@ -112,11 +112,54 @@ class Confidence(StrEnum):
 
 
 class FindingStatus(StrEnum):
+    # Triage + remediation lifecycle (Phase 5).
+    # confirm/reject: OPEN -> CONFIRMED / FALSE_POSITIVE.
+    # remediation: CONFIRMED -> ASSIGNED -> IN_PROGRESS -> FIX_CLAIMED -> RETEST
+    #              -> CLOSED (verified) / REOPENED (still present).
     OPEN = "open"
     CONFIRMED = "confirmed"
-    FALSE_POSITIVE = "false_positive"
-    REMEDIATED = "remediated"
+    ASSIGNED = "assigned"
+    IN_PROGRESS = "in_progress"
+    FIX_CLAIMED = "fix_claimed"
+    RETEST = "retest"
+    CLOSED = "closed"
+    REOPENED = "reopened"
     RISK_ACCEPTED = "risk_accepted"
+    FALSE_POSITIVE = "false_positive"
+    REMEDIATED = "remediated"  # retained for back-compat; treated like CLOSED
+
+
+# Terminal (no further remediation work expected) vs. active states.
+OPEN_FINDING_STATUSES = (
+    FindingStatus.OPEN,
+    FindingStatus.CONFIRMED,
+    FindingStatus.ASSIGNED,
+    FindingStatus.IN_PROGRESS,
+    FindingStatus.FIX_CLAIMED,
+    FindingStatus.RETEST,
+    FindingStatus.REOPENED,
+)
+
+
+class Priority(StrEnum):
+    # Remediation priority, proposed from severity × confidence × data sensitivity.
+    P1 = "p1"  # urgent
+    P2 = "p2"
+    P3 = "p3"
+    P4 = "p4"  # lowest
+
+
+class ResolutionStack(StrEnum):
+    """Technology stack a resolution guide targets; GENERIC always applies."""
+
+    GENERIC = "generic"
+    NODE = "node"
+    PYTHON = "python"
+    JAVA = "java"
+    DOTNET = "dotnet"
+    PHP = "php"
+    GO = "go"
+    RUBY = "ruby"
 
 
 class ScanEngine(StrEnum):

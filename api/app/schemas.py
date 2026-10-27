@@ -250,6 +250,8 @@ from app.enums import (  # noqa: E402
     Confidence,
     DataSensitivity,
     FindingStatus,
+    Priority,
+    ResolutionStack,
     ScanEngine,
     ScanIntensity,
     ScanProfile,
@@ -322,6 +324,15 @@ class FindingTraceOut(BaseModel):
     spec_filename: str
 
 
+class AssigneeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    name: str
+    email: Email
+    role: Role
+
+
 class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -349,6 +360,21 @@ class FindingOut(BaseModel):
     # Phase 4: present when the finding was found on a scoped spec function.
     catalog_function_id: _uuid.UUID | None = None
     trace: FindingTraceOut | None = None
+    # Phase 5: CVSS 4.0 severity, priority, remediation lifecycle and retest.
+    cvss4_vector: str
+    cvss4_score: float
+    cvss4_proposed_vector: str
+    severity_confirmed: bool
+    priority: Priority | None
+    assignee: AssigneeOut | None
+    fix_note: str
+    test_class: str
+    is_manual: bool
+    last_retest_at: datetime | None
+    retest_reproduced: bool | None
+    risk_accepted_until: date | None
+    risk_accepted_by: _uuid.UUID | None
+    allowed_transitions: list[FindingStatus] = Field(default_factory=list)
 
 
 class FindingRowOut(BaseModel):
@@ -360,19 +386,52 @@ class FindingRowOut(BaseModel):
     severity: Severity
     confidence: Confidence
     cvss_score: float
+    cvss4_score: float
+    severity_confirmed: bool
+    priority: Priority | None
     cwe: str
     owasp_category: str
     endpoint: str
     param: str
     engine: ScanEngine
     status: FindingStatus
+    is_manual: bool
     last_seen_at: datetime
     target_hostname: str
 
 
 class FindingTriageIn(BaseModel):
-    status: FindingStatus
-    triage_note: str = Field(default="", max_length=2000)
+    """General lifecycle update: status transition, priority, assignee, notes."""
+
+    status: FindingStatus | None = None
+    priority: Priority | None = None
+    assignee_id: _uuid.UUID | None = None
+    triage_note: str | None = Field(default=None, max_length=2000)
+    fix_note: str | None = Field(default=None, max_length=4000)
+
+
+class SeverityConfirmIn(BaseModel):
+    """Confirm (and optionally edit) the proposed CVSS 4.0 vector."""
+
+    cvss4_vector: str = Field(min_length=1, max_length=120)
+
+
+class RiskAcceptIn(BaseModel):
+    until: date
+    reason: str = Field(default="", max_length=2000)
+
+
+class ManualFindingIn(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    description: str = Field(default="", max_length=5000)
+    severity: Severity = Severity.MEDIUM
+    confidence: Confidence = Confidence.MEDIUM
+    cwe: str = Field(default="", max_length=32)
+    owasp_category: str = Field(default="", max_length=32)
+    endpoint: str = Field(default="", max_length=2048)
+    param: str = Field(default="", max_length=200)
+    evidence: str = Field(default="", max_length=5000)
+    cvss4_vector: str = Field(default="", max_length=120)
 
 
 # ── Phase 4: Focus Scan — spec ingest & Function Catalog ─────────────────────
@@ -441,3 +500,21 @@ class CatalogApproveIn(BaseModel):
 
     approved_function_ids: list[_uuid.UUID] = Field(default_factory=list)
     note: str = Field(default="", max_length=2000)
+
+
+# ── Phase 5: remediation resolution library ──────────────────────────────────
+
+
+class ResolutionGuideOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    cwe: str
+    stack: ResolutionStack
+    title: str
+    summary: str
+    short_term: str
+    permanent_fix: str
+    code_example: str
+    code_language: str
+    references: list[str]

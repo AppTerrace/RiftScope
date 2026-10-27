@@ -32,6 +32,8 @@ from app.enums import (
     DocumentKind,
     EngagementStatus,
     FindingStatus,
+    Priority,
+    ResolutionStack,
     ScanEngine,
     ScanIntensity,
     ScanProfile,
@@ -197,6 +199,13 @@ class Target(TimestampMixin, Base):
     verified_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
 
+    # Phase 5: the target's technology stack, for CWE × stack resolution guidance.
+    tech_stack: Mapped[ResolutionStack] = mapped_column(
+        pg_enum(ResolutionStack, "resolution_stack"),
+        nullable=False,
+        default=ResolutionStack.GENERIC,
+    )
+
     engagement: Mapped[Engagement] = relationship(lazy="joined")
     letter_document: Mapped[Document | None] = relationship(lazy="joined")
 
@@ -337,8 +346,9 @@ class Finding(TimestampMixin, Base):
         pg_enum(FindingStatus, "finding_status"), nullable=False, default=FindingStatus.OPEN
     )
 
-    first_scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("scans.id"), nullable=False)
-    last_scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("scans.id"), nullable=False)
+    # Nullable since Phase 5: a manually entered finding has no originating scan.
+    first_scan_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("scans.id"), nullable=True)
+    last_scan_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("scans.id"), nullable=True)
     times_seen: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -351,6 +361,58 @@ class Finding(TimestampMixin, Base):
         ForeignKey("catalog_functions.id", ondelete="SET NULL"), nullable=True, index=True
     )
     catalog_function: Mapped["CatalogFunction | None"] = relationship(lazy="joined")
+
+    # Phase 5: triage ratings, remediation lifecycle and retest.
+    # Severity is a confirmed CVSS 4.0 rating; the engine proposes the vector.
+    cvss4_vector: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    cvss4_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    cvss4_proposed_vector: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    severity_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    severity_confirmed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    priority: Mapped[Priority | None] = mapped_column(
+        pg_enum(Priority, "finding_priority"), nullable=True
+    )
+    assignee_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    fix_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Which check produced this finding — retest re-runs only this one.
+    test_class: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    last_retest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retest_reproduced: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Risk acceptance requires an expiry and an approver.
+    risk_accepted_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    risk_accepted_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+
+    assignee: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[assignee_id])
+
+
+class ResolutionGuide(TimestampMixin, Base):
+    """Remediation guidance keyed by CWE × stack: a short-term mitigation and a
+    permanent fix with a code example. GENERIC guidance applies to any stack."""
+
+    __tablename__ = "resolution_guides"
+    __table_args__ = (
+        UniqueConstraint("cwe", "stack", name="uq_resolution_cwe_stack"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    cwe: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    stack: Mapped[ResolutionStack] = mapped_column(
+        pg_enum(ResolutionStack, "resolution_stack"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    short_term: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    permanent_fix: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    code_example: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    code_language: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    references: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
 
 
 class SpecDocument(TimestampMixin, Base):
