@@ -81,7 +81,15 @@ def update_engagement(
     eng = get_engagement_or_404(db, actor, engagement_id)
     _require_draft(eng)
     data = body.model_dump(exclude_unset=True)
-    for field in ("name", "description", "criticality", "roe_signed_by", "roe_signed_on"):
+    for field in (
+        "name",
+        "description",
+        "criticality",
+        "roe_signed_by",
+        "roe_signed_on",
+        "allow_private_ips",
+        "allow_metadata_ip",
+    ):
         if field in data:
             setattr(eng, field, data[field])
     start = data.get("window_start", eng.window_start)

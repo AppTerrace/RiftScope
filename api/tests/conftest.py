@@ -201,3 +201,58 @@ class FakeFetcher:
 
     def get_text(self, url: str) -> tuple[int, str]:
         return self.responses.get(url, (404, "not found"))
+
+
+# ── Phase 2: a deliberately-vulnerable local server for scan tests ───────────
+
+import http.server  # noqa: E402
+import threading  # noqa: E402
+from urllib.parse import parse_qs, urlsplit  # noqa: E402
+
+
+class _VulnHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):  # silence
+        pass
+
+    def do_GET(self):
+        parts = urlsplit(self.path)
+        qs = parse_qs(parts.query)
+        if parts.path.startswith("/riftscope-probe"):
+            body = b"<html>Traceback (most recent call last): File app.py, line 42</html>"
+            self.send_response(500)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parts.path == "/images/":
+            body = b"<html><head><title>Index of /images</title></head><body>..</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        reflected = ""
+        for field in ("q", "search", "name", "id"):
+            if field in qs:
+                reflected = qs[field][0]  # reflected raw, unescaped
+                break
+        body = f"<html><body>home {reflected}</body></html>".encode()
+        self.send_response(200)
+        # Deliberately vulnerable: version banner, no security headers.
+        self.send_header("Server", "Apache/2.4.49 (Unix)")
+        self.send_header("X-Powered-By", "PHP/7.4.3")
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@pytest.fixture
+def vuln_server() -> Iterator[int]:
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _VulnHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield port
+    finally:
+        server.shutdown()

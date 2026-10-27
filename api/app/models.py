@@ -10,6 +10,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Identity,
     Integer,
@@ -24,9 +25,15 @@ from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
 from app.db import Base, TimestampMixin
 from app.enums import (
+    Confidence,
     Criticality,
     DocumentKind,
     EngagementStatus,
+    FindingStatus,
+    ScanEngine,
+    ScanIntensity,
+    ScanStatus,
+    Severity,
     TargetStatus,
     TargetType,
     VerificationMethod,
@@ -126,6 +133,9 @@ class Engagement(TimestampMixin, Base):
     window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
+    # The RoE may authorize otherwise-blocked destinations; default deny.
+    allow_private_ips: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    allow_metadata_ip: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     roe_document_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("documents.id"), nullable=True
     )
@@ -240,3 +250,83 @@ class AuditLog(Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+
+
+class Scan(TimestampMixin, Base):
+    """One engine run against one target. The gate is checked before it starts."""
+
+    __tablename__ = "scans"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    engagement_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    status: Mapped[ScanStatus] = mapped_column(
+        pg_enum(ScanStatus, "scan_status"), nullable=False, default=ScanStatus.QUEUED
+    )
+    intensity: Mapped[ScanIntensity] = mapped_column(
+        pg_enum(ScanIntensity, "scan_intensity"), nullable=False, default=ScanIntensity.SAFE
+    )
+    test_classes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    engines: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    requests_made: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    requests_blocked: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    findings_new: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    findings_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    blocked_reasons: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    target: Mapped[Target] = relationship(lazy="joined")
+
+
+class Finding(TimestampMixin, Base):
+    """A normalized, deduplicated finding. One row per (target, fingerprint)."""
+
+    __tablename__ = "findings"
+    __table_args__ = (
+        UniqueConstraint("target_id", "fingerprint", name="uq_finding_target_fingerprint"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    engagement_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    severity: Mapped[Severity] = mapped_column(
+        pg_enum(Severity, "finding_severity"), nullable=False
+    )
+    confidence: Mapped[Confidence] = mapped_column(
+        pg_enum(Confidence, "finding_confidence"), nullable=False
+    )
+    cvss_vector: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    cvss_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    owasp_category: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    cwe: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    endpoint: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
+    param: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    evidence: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    engine: Mapped[ScanEngine] = mapped_column(pg_enum(ScanEngine, "scan_engine"), nullable=False)
+    status: Mapped[FindingStatus] = mapped_column(
+        pg_enum(FindingStatus, "finding_status"), nullable=False, default=FindingStatus.OPEN
+    )
+
+    first_scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("scans.id"), nullable=False)
+    last_scan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("scans.id"), nullable=False)
+    times_seen: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    triaged_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    triage_note: Mapped[str] = mapped_column(Text, nullable=False, default="")

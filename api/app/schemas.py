@@ -136,6 +136,8 @@ class EngagementOut(BaseModel):
     roe_document: DocumentOut | None
     roe_signed_by: str
     roe_signed_on: date | None
+    allow_private_ips: bool
+    allow_metadata_ip: bool
     window_open: bool
     created_at: datetime
 
@@ -157,6 +159,8 @@ class EngagementUpdateIn(BaseModel):
     window_end: datetime | None = None
     roe_signed_by: str | None = Field(default=None, max_length=200)
     roe_signed_on: date | None = None
+    allow_private_ips: bool | None = None
+    allow_metadata_ip: bool | None = None
 
 
 class TargetOut(BaseModel):
@@ -237,3 +241,99 @@ class TargetRowOut(TargetOut):
     window_open: bool
     actionable: bool
     gate_reasons: list[str]
+
+
+# ── Phase 2: scans & findings ────────────────────────────────────────────────
+
+from app.enums import BASELINE_TEST_CLASSES as BASELINE_TEST_CLASSES_SCHEMA  # noqa: E402
+from app.enums import (  # noqa: E402
+    Confidence,
+    FindingStatus,
+    ScanEngine,
+    ScanIntensity,
+    ScanStatus,
+    Severity,
+    TestClass,
+)
+
+
+class ScanStartIn(BaseModel):
+    test_classes: list[TestClass] = Field(
+        default_factory=lambda: list(BASELINE_TEST_CLASSES_SCHEMA)
+    )
+    intensity: ScanIntensity = ScanIntensity.SAFE
+
+
+class ScanOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    engagement_id: _uuid.UUID
+    target_id: _uuid.UUID
+    status: ScanStatus
+    intensity: ScanIntensity
+    test_classes: list[str]
+    engines: dict
+    requests_made: int
+    requests_blocked: int
+    findings_new: int
+    findings_total: int
+    blocked_reasons: list[str]
+    error: str
+    started_at: datetime | None
+    finished_at: datetime | None
+    created_at: datetime
+
+
+class ScanRowOut(ScanOut):
+    target_hostname: str
+
+
+class FindingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    engagement_id: _uuid.UUID
+    target_id: _uuid.UUID
+    fingerprint: str
+    title: str
+    description: str
+    severity: Severity
+    confidence: Confidence
+    cvss_vector: str
+    cvss_score: float
+    owasp_category: str
+    cwe: str
+    endpoint: str
+    param: str
+    evidence: str
+    engine: ScanEngine
+    status: FindingStatus
+    times_seen: int
+    last_seen_at: datetime
+    triage_note: str
+    created_at: datetime
+
+
+class FindingRowOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    target_id: _uuid.UUID
+    title: str
+    severity: Severity
+    confidence: Confidence
+    cvss_score: float
+    cwe: str
+    owasp_category: str
+    endpoint: str
+    param: str
+    engine: ScanEngine
+    status: FindingStatus
+    last_seen_at: datetime
+    target_hostname: str
+
+
+class FindingTriageIn(BaseModel):
+    status: FindingStatus
+    triage_note: str = Field(default="", max_length=2000)

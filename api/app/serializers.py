@@ -62,6 +62,8 @@ def engagement_out(eng: Engagement, now: datetime | None = None) -> EngagementOu
         roe_document=document_out(eng.roe_document) if eng.roe_document else None,
         roe_signed_by=eng.roe_signed_by,
         roe_signed_on=eng.roe_signed_on,
+        allow_private_ips=eng.allow_private_ips,
+        allow_metadata_ip=eng.allow_metadata_ip,
         window_open=eng.window_start <= now < eng.window_end,
         created_at=eng.created_at,
     )
@@ -99,3 +101,42 @@ def target_row_out(target: Target):
 def _window_open(eng) -> bool:
     now = datetime.now(UTC)
     return eng.window_start <= now < eng.window_end
+
+
+def scan_out(scan):
+    from app.schemas import ScanOut
+
+    return ScanOut.model_validate(scan)
+
+
+def scan_row_out(scan):
+    from app.schemas import ScanRowOut
+
+    return ScanRowOut(**scan_out(scan).model_dump(), target_hostname=scan.target.hostname)
+
+
+def finding_out(finding):
+    from app.schemas import FindingOut
+
+    return FindingOut.model_validate(finding)
+
+
+def finding_row_out(finding, hostname: str):
+    from app.schemas import FindingRowOut
+
+    return FindingRowOut(
+        id=finding.id,
+        target_id=finding.target_id,
+        title=finding.title,
+        severity=finding.severity,
+        confidence=finding.confidence,
+        cvss_score=finding.cvss_score,
+        cwe=finding.cwe,
+        owasp_category=finding.owasp_category,
+        endpoint=finding.endpoint,
+        param=finding.param,
+        engine=finding.engine,
+        status=finding.status,
+        last_seen_at=finding.last_seen_at,
+        target_hostname=hostname,
+    )

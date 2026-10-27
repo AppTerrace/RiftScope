@@ -1,0 +1,184 @@
+"""Forward egress proxy.
+
+External engines (Nuclei, ZAP) are pointed at this proxy, so every connection
+they open is checked against the same EgressPolicy the built-in checks use. The
+proxy refuses CONNECT and absolute-form HTTP requests whose host is out of
+scope, outside the window, or resolves to a blocked address. This is the
+enforcement point that sits *below* any engine: the engine cannot reach anything
+the proxy will not open.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+from collections.abc import Callable
+from datetime import UTC, datetime
+from urllib.parse import urlsplit
+
+from app.scanning.policy import EgressContext, EgressDecision, evaluate
+
+
+def _resolve(host: str) -> list[str]:
+    try:
+        return list({str(info[4][0]) for info in socket.getaddrinfo(host, None)})
+    except OSError:
+        return []
+
+
+class EgressProxy:
+    def __init__(
+        self,
+        ctx: EgressContext,
+        *,
+        resolver: Callable[[str], list[str]] = _resolve,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        host: str = "127.0.0.1",
+    ) -> None:
+        self.ctx = ctx
+        self.resolver = resolver
+        self.now = now
+        self.host = host
+        self._server: asyncio.AbstractServer | None = None
+        self.port = 0
+        self.allowed = 0
+        self.denied = 0
+        self.denials: list[str] = []
+
+    def _check(self, host: str) -> tuple[EgressDecision, list[str]]:
+        ips = self.resolver(host)
+        return evaluate(self.ctx, host, ips, self.now()), ips
+
+    @property
+    def proxy_url(self) -> str:
+        return f"http://{self.host}:{self.port}"
+
+    async def start(self) -> int:
+        self._server = await asyncio.start_server(self._handle, self.host, 0)
+        self.port = self._server.sockets[0].getsockname()[1]
+        return self.port
+
+    async def stop(self) -> None:
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            request_line = await reader.readline()
+            if not request_line:
+                return
+            parts = request_line.decode("latin-1").split()
+            if len(parts) < 3:
+                await self._refuse(writer, 400, "Bad Request")
+                return
+            method, target = parts[0], parts[1]
+
+            if method == "CONNECT":
+                host, _, port_s = target.partition(":")
+                await self._handle_connect(reader, writer, host, int(port_s or 443))
+            else:
+                host = urlsplit(target).hostname or ""
+                await self._handle_http(reader, writer, request_line, host)
+        except (ConnectionError, asyncio.IncompleteReadError, OSError):
+            pass
+        finally:
+            writer.close()
+
+    async def _handle_connect(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, port: int
+    ) -> None:
+        decision, ips = self._check(host)
+        if not decision.allowed:
+            self.denied += 1
+            self.denials.append(f"CONNECT {host}:{port} — {'; '.join(decision.reasons)}")
+            await self._refuse(writer, 403, "Blocked by RiftScope egress policy")
+            return
+        # Drain the rest of the CONNECT headers.
+        while True:
+            line = await reader.readline()
+            if line in (b"\r\n", b"\n", b""):
+                break
+        try:
+            # Connect to the exact address we vetted (prevents DNS rebinding).
+            upstream_r, upstream_w = await asyncio.open_connection(ips[0], port)
+        except OSError:
+            await self._refuse(writer, 502, "Bad Gateway")
+            return
+        self.allowed += 1
+        writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        await writer.drain()
+        await asyncio.gather(
+            self._pipe(reader, upstream_w),
+            self._pipe(upstream_r, writer),
+            return_exceptions=True,
+        )
+
+    async def _handle_http(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        request_line: bytes,
+        host: str,
+    ) -> None:
+        decision, ips = self._check(host)
+        if not decision.allowed:
+            self.denied += 1
+            self.denials.append(f"{host} — {'; '.join(decision.reasons)}")
+            await self._refuse(writer, 403, "Blocked by RiftScope egress policy")
+            return
+        self.allowed += 1
+        # Minimal forwarding: establish upstream (pinned to the vetted IP), relay.
+        parts = urlsplit(request_line.decode("latin-1").split()[1])
+        try:
+            upstream_r, upstream_w = await asyncio.open_connection(ips[0], parts.port or 80)
+        except OSError:
+            await self._refuse(writer, 502, "Bad Gateway")
+            return
+        path = parts.path or "/"
+        if parts.query:
+            path += f"?{parts.query}"
+        upstream_w.write(
+            f"{request_line.decode('latin-1').split()[0]} {path} HTTP/1.1\r\n".encode()
+        )
+        while True:
+            line = await reader.readline()
+            upstream_w.write(line)
+            if line in (b"\r\n", b"\n", b""):
+                break
+        await upstream_w.drain()
+        await self._pipe(upstream_r, writer)
+
+    @staticmethod
+    async def _pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+        try:
+            while not src.at_eof():
+                data = await src.read(65536)
+                if not data:
+                    break
+                dst.write(data)
+                await dst.drain()
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            with suppress_close():
+                dst.close()
+
+    @staticmethod
+    async def _refuse(writer: asyncio.StreamWriter, code: int, message: str) -> None:
+        body = message.encode()
+        writer.write(
+            f"HTTP/1.1 {code} {message}\r\nContent-Length: {len(body)}\r\n"
+            f"Connection: close\r\n\r\n".encode()
+            + body
+        )
+        with suppress_close():
+            await writer.drain()
+
+
+class suppress_close:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *exc: object) -> bool:
+        return True

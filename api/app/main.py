@@ -11,9 +11,11 @@ from app.routers import (
     auth,
     documents,
     engagements,
+    findings,
     health,
     oidc,
     organizations,
+    scans,
     targets,
     users,
 )
@@ -72,6 +74,8 @@ def create_app() -> FastAPI:
         organizations.router,
         engagements.router,
         targets.router,
+        scans.router,
+        findings.router,
         documents.router,
         audit.router,
     ):
