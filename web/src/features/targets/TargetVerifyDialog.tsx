@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, FileCheck2, Globe, ScanLine, ShieldCheck, X } from "lucide-react";
+import { Check, Copy, FileCheck2, Globe, Radar, ScanLine, ShieldCheck, X } from "lucide-react";
 import { useRef, useState } from "react";
+
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 
 import {
   Badge,
@@ -9,17 +11,20 @@ import {
   DialogContent,
   LoadingState,
   Segmented,
+  SeverityBadge,
   Spinner,
   StatusDot,
   Tooltip,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
+import { RunScanDialog } from "@/features/scans/RunScanDialog";
 import { cn } from "@/lib/cn";
 import { absoluteTime, relativeTime } from "@/lib/format";
 import { VERIFICATION_METHOD, VERIFICATION_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type {
+  FindingRow,
   GateDecision,
   Target,
   VerificationAttempt,
@@ -72,6 +77,7 @@ export function TargetVerifyDialog({
   const qc = useQueryClient();
   const canVerify = can("targets:verify");
   const canManage = can("targets:manage");
+  const canRun = can("scans:run");
   const [method, setMethod] = useState<VerificationMethod>(
     target.verification_method ?? "dns_txt",
   );
@@ -91,6 +97,11 @@ export function TargetVerifyDialog({
     queryKey: ["target", target.id, "attempts"],
     queryFn: () => api.get<VerificationAttempt[]>(`/targets/${target.id}/attempts`),
     enabled: open,
+  });
+  const targetFindings = useQuery({
+    queryKey: ["target", target.id, "findings"],
+    queryFn: () => api.get<FindingRow[]>(`/targets/${target.id}/findings`),
+    enabled: open && can("findings:read"),
   });
 
   function invalidate() {
@@ -203,6 +214,44 @@ export function TargetVerifyDialog({
               )}
             </div>
           </div>
+
+          {/* Scan + findings, once the target is actionable */}
+          {gate.data?.actionable && canRun && (
+            <div className="flex items-center justify-between rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2.5">
+              <div>
+                <div className="text-sm font-medium text-fg">Run a scan</div>
+                <div className="text-xs text-fg-subtle">Non-destructive · all traffic scope-enforced</div>
+              </div>
+              <RunScanDialog
+                target={target}
+                trigger={
+                  <DialogPrimitive.Trigger asChild>
+                    <Button size="sm" variant="primary">
+                      <Radar /> Run scan
+                    </Button>
+                  </DialogPrimitive.Trigger>
+                }
+              />
+            </div>
+          )}
+
+          {targetFindings.data && targetFindings.data.length > 0 && (
+            <div className="rounded-[var(--radius-md)] border border-border">
+              <div className="flex items-center justify-between border-b border-border px-3 py-2">
+                <span className="label-mono">Findings</span>
+                <Badge tone="outline" mono>{targetFindings.data.length}</Badge>
+              </div>
+              <ul className="divide-y divide-border">
+                {targetFindings.data.slice(0, 6).map((f) => (
+                  <li key={f.id} className="flex items-center gap-2 px-3 py-1.5">
+                    <SeverityBadge severity={f.severity} />
+                    <span className="min-w-0 flex-1 truncate text-xs text-fg">{f.title}</span>
+                    <span className="font-mono text-2xs text-fg-subtle">{f.cwe}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Verification actions */}
           {!verified && canVerify && (

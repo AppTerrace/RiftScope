@@ -43,6 +43,8 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
+import { EngagementFindingsPanel } from "@/features/findings/EngagementFindingsPanel";
+import { ScansPanel } from "@/features/scans/ScansPanel";
 import { TargetVerifyDialog } from "@/features/targets/TargetVerifyDialog";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
@@ -125,9 +127,11 @@ export function EngagementDetailPage() {
       </div>
 
       <PageBody className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        {/* Targets (primary column, wide) */}
+        {/* Targets + findings + scans (primary column, wide) */}
         <div className="space-y-5">
           <TargetsPanel engagement={e} />
+          {can("findings:read") && <EngagementFindingsPanel engagementId={e.id} />}
+          {can("targets:read") && <ScansPanel engagementId={e.id} />}
         </div>
 
         {/* Engagement facts + RoE (side column) */}

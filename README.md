@@ -27,6 +27,7 @@ These hold in every phase of the build:
 | Frontend  | React + Vite + TypeScript + Tailwind v4 + Radix   |
 | Backend   | Python FastAPI, SQLAlchemy 2, Alembic             |
 | Database  | PostgreSQL 16                                     |
+| Scan      | Baseline engine + Nuclei / ZAP adapters, egress proxy |
 | Packaging | Docker Compose                                    |
 
 ## Quick start (Docker)
@@ -126,6 +127,19 @@ The `/gallery` page renders every token and component.
   (`api/app/gate.py`) refuses any downstream action on a target that is not
   verified, ready, inside an active engagement with a signed RoE, and within
   its authorization window.
+- **Phase 2 — Deterministic scan engine** *(done)*: a no-AI, non-destructive
+  ScanRunner (`run(target, test_classes, intensity)`) wrapping built-in
+  baseline checks plus Nuclei/ZAP adapters. ALL traffic passes through an
+  egress boundary (`api/app/scanning/policy.py`) that enforces the scope
+  allowlist and authorization window and denies RFC 1918 / loopback / metadata
+  (169.254.169.254) by default unless the RoE authorizes them; a forward proxy
+  applies the same policy to external engines and pins to the vetted IP.
+  Findings normalize into one model (fingerprint = hash of
+  target+endpoint+param+CWE, CVSS 3.1, severity/confidence/OWASP/CWE, redacted
+  evidence), dedupe by fingerprint, and are rate-limited per target. Baseline
+  checks: missing security headers, version/banner disclosure, verbose errors,
+  directory listing, and an input-reflection probe that only flags for a human
+  to confirm. The engine runs only on gate-cleared targets.
 
 ## Repository layout
 

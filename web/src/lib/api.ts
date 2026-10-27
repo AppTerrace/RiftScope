@@ -4,10 +4,20 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly detail?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/** Structured 409 reasons returned by the gate / egress policy, if present. */
+export function errorReasons(e: unknown): string[] {
+  if (e instanceof ApiError && e.detail && typeof e.detail === "object") {
+    const d = e.detail as { reasons?: unknown; message?: unknown };
+    if (Array.isArray(d.reasons)) return d.reasons.map(String);
+  }
+  return e instanceof Error ? [e.message] : [];
 }
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -33,8 +43,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
         ? detail
         : Array.isArray(detail)
           ? (detail[0]?.msg ?? "Request failed")
-          : `Request failed (${res.status})`;
-    throw new ApiError(res.status, message);
+          : detail && typeof detail === "object" && typeof detail.message === "string"
+            ? detail.message
+            : `Request failed (${res.status})`;
+    throw new ApiError(res.status, message, detail);
   }
   return data as T;
 }
@@ -58,7 +70,7 @@ async function upload<T>(method: string, path: string, file: File): Promise<T> {
         : Array.isArray(detail)
           ? (detail[0]?.msg ?? "Upload failed")
           : `Upload failed (${res.status})`;
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, detail);
   }
   return data as T;
 }

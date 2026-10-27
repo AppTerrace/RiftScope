@@ -128,3 +128,21 @@ def test_scan_audit_trail(client, make_user, login, make_engagement, db, vuln_se
     client.post(f"/api/targets/{target.id}/scans", json={})
     actions = [e["action"] for e in client.get("/api/audit?limit=50").json()]
     assert "scan.start" in actions and "scan.complete" in actions
+
+
+def test_global_findings_queue(client, make_user, login, make_engagement, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.DEVELOPER))  # can read + triage findings
+    # developer can't run scans; use a tester session to scan
+    from app.main import create_app
+    from fastapi.testclient import TestClient
+    from tests.conftest import PASSWORD
+
+    tester = make_user(Role.TESTER, email="t2@example.test")
+    tc = TestClient(create_app()); tc.headers["X-RiftScope-CSRF"] = "1"
+    tc.post("/api/auth/login", json={"email": tester.email, "password": PASSWORD})
+    tc.post(f"/api/targets/{target.id}/scans", json={})
+    rows = client.get("/api/findings").json()
+    assert len(rows) >= 4 and all("target_hostname" in r for r in rows)
+    meds = client.get("/api/findings?severity=medium").json()
+    assert all(r["severity"] == "medium" for r in meds)

@@ -129,3 +129,89 @@ export interface AuditVerification {
   entries: number;
   first_bad_id: number | null;
 }
+
+// ── Phase 2 ──────────────────────────────────────────────────────────────
+
+export type Severity = "info" | "low" | "medium" | "high" | "critical";
+export type Confidence = "low" | "medium" | "high";
+export type ScanStatus = "queued" | "running" | "completed" | "failed" | "blocked";
+export type ScanIntensity = "passive" | "safe" | "thorough";
+export type ScanEngine = "baseline" | "nuclei" | "zap";
+export type FindingStatus =
+  | "open"
+  | "confirmed"
+  | "false_positive"
+  | "remediated"
+  | "risk_accepted";
+export type TestClass =
+  | "security_headers"
+  | "banner_disclosure"
+  | "verbose_errors"
+  | "directory_listing"
+  | "input_reflection"
+  | "nuclei"
+  | "zap";
+
+export interface Scan {
+  id: string;
+  engagement_id: string;
+  target_id: string;
+  status: ScanStatus;
+  intensity: ScanIntensity;
+  test_classes: string[];
+  engines: Record<string, { available: boolean; findings: number; detail: string }>;
+  requests_made: number;
+  requests_blocked: number;
+  findings_new: number;
+  findings_total: number;
+  blocked_reasons: string[];
+  error: string;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface ScanRow extends Scan {
+  target_hostname: string;
+}
+
+export interface Finding {
+  id: string;
+  engagement_id: string;
+  target_id: string;
+  fingerprint: string;
+  title: string;
+  description: string;
+  severity: Severity;
+  confidence: Confidence;
+  cvss_vector: string;
+  cvss_score: number;
+  owasp_category: string;
+  cwe: string;
+  endpoint: string;
+  param: string;
+  evidence: string;
+  engine: ScanEngine;
+  status: FindingStatus;
+  times_seen: number;
+  last_seen_at: string;
+  triage_note: string;
+  created_at: string;
+}
+
+export interface FindingRow {
+  id: string;
+  target_id: string;
+  title: string;
+  severity: Severity;
+  confidence: Confidence;
+  cvss_score: number;
+  cwe: string;
+  owasp_category: string;
+  endpoint: string;
+  param: string;
+  engine: ScanEngine;
+  status: FindingStatus;
+  last_seen_at: string;
+  target_hostname: string;
+}

@@ -10,7 +10,7 @@ from app.enums import FindingStatus, Severity
 from app.models import Finding, Target, User
 from app.rbac import Permission
 from app.schemas import FindingOut, FindingRowOut, FindingTriageIn
-from app.scoping import get_engagement_or_404, get_target_or_404
+from app.scoping import get_engagement_or_404, get_target_or_404, visible_engagements
 from app.serializers import finding_out, finding_row_out
 
 router = APIRouter(tags=["findings"])
@@ -31,6 +31,25 @@ def _rows(db: DbSession, findings: list[Finding]) -> list[FindingRowOut]:
     out = [finding_row_out(f, hosts.get(f.target_id, "")) for f in findings]
     out.sort(key=lambda f: (_SEVERITY_RANK.get(f.severity, 9), -f.cvss_score))
     return out
+
+
+@router.get("/findings", response_model=list[FindingRowOut])
+def list_all_findings(
+    user: Reader,
+    db: DbSession,
+    severity: Severity | None = None,
+    status_filter: FindingStatus | None = Query(default=None, alias="status"),
+) -> list[FindingRowOut]:
+    """Every finding across engagements the user can see — the triage queue."""
+    from app.models import Engagement
+
+    eng_ids = select(visible_engagements(select(Engagement.id), user).subquery().c.id)
+    stmt = select(Finding).where(Finding.engagement_id.in_(eng_ids))
+    if severity is not None:
+        stmt = stmt.where(Finding.severity == severity)
+    if status_filter is not None:
+        stmt = stmt.where(Finding.status == status_filter)
+    return _rows(db, list(db.scalars(stmt)))
 
 
 @router.get("/engagements/{engagement_id}/findings", response_model=list[FindingRowOut])
