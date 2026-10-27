@@ -245,23 +245,30 @@ class TargetRowOut(TargetOut):
 
 # ── Phase 2: scans & findings ────────────────────────────────────────────────
 
-from app.enums import BASELINE_TEST_CLASSES as BASELINE_TEST_CLASSES_SCHEMA  # noqa: E402
 from app.enums import (  # noqa: E402
     Confidence,
     FindingStatus,
     ScanEngine,
     ScanIntensity,
+    ScanProfile,
     ScanStatus,
     Severity,
-    TestClass,
 )
 
 
 class ScanStartIn(BaseModel):
-    test_classes: list[TestClass] = Field(
-        default_factory=lambda: list(BASELINE_TEST_CLASSES_SCHEMA)
-    )
-    intensity: ScanIntensity = ScanIntensity.SAFE
+    profile: ScanProfile = ScanProfile.FULL
+    intensity: ScanIntensity = ScanIntensity.ACTIVE
+    # Phase 4: restrict a Focus scan to these approved spec functions.
+    function_ids: list[_uuid.UUID] = Field(default_factory=list)
+
+
+class ScanDecisionIn(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+class KillSwitchIn(BaseModel):
+    reason: str = Field(default="", max_length=500)
 
 
 class ScanOut(BaseModel):
@@ -271,8 +278,11 @@ class ScanOut(BaseModel):
     engagement_id: _uuid.UUID
     target_id: _uuid.UUID
     status: ScanStatus
+    profile: ScanProfile
     intensity: ScanIntensity
+    severity_floor: Severity
     test_classes: list[str]
+    plan: dict
     engines: dict
     requests_made: int
     requests_blocked: int
@@ -280,6 +290,8 @@ class ScanOut(BaseModel):
     findings_total: int
     blocked_reasons: list[str]
     error: str
+    approved_at: datetime | None
+    decision_note: str
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime
@@ -287,6 +299,12 @@ class ScanOut(BaseModel):
 
 class ScanRowOut(ScanOut):
     target_hostname: str
+
+
+class SystemStateOut(BaseModel):
+    scanning_halted: bool
+    halted_at: datetime | None
+    halt_reason: str
 
 
 class FindingOut(BaseModel):

@@ -1,16 +1,20 @@
 """ScanRunner — the deterministic engine. No AI, non-destructive by default.
 
-run(target, test_classes, intensity):
-  1. build the egress context from the (already gate-cleared) target and its
-     engagement — scope = the target host, plus the RoE's private/metadata
-     allowances and the authorization window;
-  2. run the selected baseline checks through the scoped client;
-  3. run any selected external engines (Nuclei/ZAP) through the egress proxy;
-  4. normalize everything into Findings, deduplicating by fingerprint.
+Phase 3 lifecycle: a scan is created as a plan that AWAITS HUMAN APPROVAL, and
+only executes once a human approves it. Execution runs in the background so the
+dashboard shows live status and the kill switch can halt traffic mid-flight.
+
+Execution:
+  1. build the egress context from the (gate-cleared) target and its engagement;
+  2. run the plan's checks through the scoped client, which checks the kill
+     switch before every request;
+  3. normalize, apply the profile's severity floor, dedupe by fingerprint,
+     persist, preserving triage across re-scans.
 """
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -20,23 +24,24 @@ from sqlalchemy.orm import Session
 from app.enums import (
     BASELINE_TEST_CLASSES,
     ScanEngine,
-    ScanIntensity,
     ScanStatus,
+    Severity,
     TestClass,
 )
 from app.models import Engagement, Finding, Scan, Target
-from app.scanning import checks
+from app.scanning import checks, killswitch
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, normalize
 from app.scanning.policy import EgressContext
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.ratelimit import RateLimiter
-from app.scanning.transport import ScopedHttpClient
+from app.scanning.transport import ScanHalted, ScopedHttpClient
 
-_RATE_BY_INTENSITY = {
-    ScanIntensity.PASSIVE: 2.0,
-    ScanIntensity.SAFE: 4.0,
-    ScanIntensity.THOROUGH: 8.0,
+_SEVERITY_RANK = {
+    s: i
+    for i, s in enumerate(
+        [Severity.INFO, Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL]
+    )
 }
 
 
@@ -58,6 +63,10 @@ def build_context(target: Target, engagement: Engagement) -> EgressContext:
         allow_private_ips=engagement.allow_private_ips,
         allow_metadata_ip=engagement.allow_metadata_ip,
     )
+
+
+def _meets_floor(sev: Severity, floor: Severity) -> bool:
+    return _SEVERITY_RANK[sev] >= _SEVERITY_RANK[floor]
 
 
 def _run_engines(
@@ -86,32 +95,39 @@ def _run_engines(
 
 
 def run_scan(db: Session, scan: Scan) -> ScanOutcome:
-    """Execute a scan that has already passed the authorization gate."""
+    """Execute a scan that has already passed the gate and been approved."""
     target = db.get(Target, scan.target_id)
     engagement = db.get(Engagement, scan.engagement_id)
     if target is None or engagement is None:
         raise RuntimeError("scan references a missing target or engagement")
 
     ctx = build_context(target, engagement)
-    rate = _RATE_BY_INTENSITY[scan.intensity]
-    client = ScopedHttpClient(ctx, rate_limiter=RateLimiter(rate))
+    rate = float(scan.plan.get("rate_per_second", 4.0))
+    client = ScopedHttpClient(ctx, rate_limiter=RateLimiter(rate), halt_check=killswitch.is_halted)
 
     requested = [TestClass(t) for t in scan.test_classes]
     baseline_classes: list[TestClass] = [t for t in requested if t in BASELINE_TEST_CLASSES]
     engine_classes: list[TestClass] = [
         t for t in requested if t in (TestClass.NUCLEI, TestClass.ZAP)
     ]
+    scoped_endpoints: list[str] = scan.plan.get("scoped_endpoints", [])
 
     raw_findings = []
     for tc in baseline_classes:
         raw_findings.extend(checks.run_check(tc, client, target.base_url))
+        # Focus profile: also probe each approved spec endpoint directly.
+        for ep in scoped_endpoints:
+            url = target.base_url.rstrip("/") + "/" + ep.lstrip("/")
+            raw_findings.extend(checks.run_check(tc, client, url))
 
     engine_raw, engines_report = _run_engines(engine_classes, target.base_url, ctx)
     raw_findings.extend(engine_raw)
 
-    normalized = [normalize(r, str(target.id)) for r in raw_findings]
+    floor = Severity(scan.severity_floor)
+    normalized = [
+        normalize(r, str(target.id)) for r in raw_findings if _meets_floor(r.severity, floor)
+    ]
 
-    # Deduplicate across this scan's own output first (same fingerprint once).
     by_fp: dict[str, NormalizedFinding] = {}
     for n in normalized:
         by_fp.setdefault(n.fingerprint, n)
@@ -130,7 +146,6 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
 
 
 def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> int:
-    """Upsert findings by (target_id, fingerprint). Triage state is preserved."""
     new_count = 0
     now = datetime.now(UTC)
     for n in findings:
@@ -160,11 +175,11 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> int:
                     first_scan_id=scan.id,
                     last_scan_id=scan.id,
                     last_seen_at=now,
+                    **n.extra,
                 )
             )
             new_count += 1
         else:
-            # Refresh the technical detail; keep the human's triage decision.
             existing.last_scan_id = scan.id
             existing.times_seen += 1
             existing.last_seen_at = now
@@ -176,12 +191,18 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> int:
 
 
 def execute(db: Session, scan: Scan) -> Scan:
-    """Transition a queued scan through running → completed/failed and persist."""
+    """Run an approved scan: running -> awaiting_triage (or killed/failed)."""
     scan.status = ScanStatus.RUNNING
     scan.started_at = datetime.now(UTC)
     db.flush()
     try:
         outcome = run_scan(db, scan)
+    except ScanHalted:
+        scan.status = ScanStatus.KILLED
+        scan.error = "Halted by the kill switch"
+        scan.finished_at = datetime.now(UTC)
+        db.flush()
+        return scan
     except Exception as e:  # defensive: a scan must never crash the worker
         scan.status = ScanStatus.FAILED
         scan.error = str(e)[:1000]
@@ -193,7 +214,26 @@ def execute(db: Session, scan: Scan) -> Scan:
     scan.findings_new = outcome.findings_new
     scan.findings_total = outcome.findings_total
     scan.engines = outcome.engines
-    scan.status = ScanStatus.COMPLETED
+    # Findings now await human triage; a reviewer closes the run out.
+    scan.status = ScanStatus.AWAITING_TRIAGE if outcome.findings_total > 0 else ScanStatus.COMPLETED
     scan.finished_at = datetime.now(UTC)
     db.flush()
     return scan
+
+
+def launch_background(scan_id, sessionmaker, on_done=None) -> threading.Thread:
+    """Execute an approved scan in a background thread (its own session)."""
+
+    def _job() -> None:
+        with sessionmaker() as db:
+            scan = db.get(Scan, scan_id)
+            if scan is None or scan.status != ScanStatus.APPROVED:
+                return
+            execute(db, scan)
+            db.commit()
+        if on_done is not None:
+            on_done(scan_id)
+
+    thread = threading.Thread(target=_job, daemon=True)
+    thread.start()
+    return thread

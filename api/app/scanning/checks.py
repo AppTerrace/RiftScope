@@ -61,6 +61,35 @@ HSTS = (
 )
 
 _VERSION_RE = re.compile(r"\d+\.\d+(\.\d+)?")
+
+# A small, illustrative map of banner substrings to known-critical CVEs. A real
+# deployment would use a maintained CPE/CVE feed; this shows the escalation path.
+_KNOWN_VULNERABLE = [
+    (
+        "Apache/2.4.49",
+        "CVE-2021-41773",
+        Severity.CRITICAL,
+        "CWE-22",
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "Apache 2.4.49 is vulnerable to path traversal and RCE (CVE-2021-41773).",
+    ),
+    (
+        "Apache/2.4.50",
+        "CVE-2021-42013",
+        Severity.CRITICAL,
+        "CWE-22",
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "Apache 2.4.50 is vulnerable to path traversal and RCE (CVE-2021-42013).",
+    ),
+    (
+        "OpenSSL/1.0.1",
+        "CVE-2014-0160",
+        Severity.HIGH,
+        "CWE-125",
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "OpenSSL 1.0.1 before 1.0.1g is vulnerable to Heartbleed (CVE-2014-0160).",
+    ),
+]
 _ERROR_SIGNATURES = [
     "Traceback (most recent call last)",
     "Exception in thread",
@@ -130,6 +159,20 @@ def check_banner_disclosure(client: ScopedHttpClient, base_url: str) -> Iterator
         return
     for header in ("server", "x-powered-by", "x-aspnet-version", "x-generator"):
         value = resp.headers.get(header, "")
+        for needle, cve, sev, cwe, cvss, why in _KNOWN_VULNERABLE:
+            if needle in value:
+                yield RawFinding(
+                    title=f"Known-vulnerable version: {needle} ({cve})",
+                    description=why,
+                    severity=sev,
+                    confidence=Confidence.MEDIUM,
+                    cwe=cwe,
+                    owasp_category="A06:2021",
+                    cvss_vector=cvss,
+                    endpoint=urlsplit(base_url).path or "/",
+                    param=cve,
+                    evidence=f"{header}: {value}",
+                )
         if value and _VERSION_RE.search(value):
             yield RawFinding(
                 title=f"Version disclosure in {header} header",

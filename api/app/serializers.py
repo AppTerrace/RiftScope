@@ -140,3 +140,13 @@ def finding_row_out(finding, hostname: str):
         last_seen_at=finding.last_seen_at,
         target_hostname=hostname,
     )
+
+
+def system_state_out(state):
+    from app.schemas import SystemStateOut
+
+    return SystemStateOut(
+        scanning_halted=state.scanning_halted,
+        halted_at=state.halted_at,
+        halt_reason=state.halt_reason,
+    )

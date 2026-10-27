@@ -46,18 +46,36 @@ class DocumentKind(StrEnum):
 
 
 class ScanStatus(StrEnum):
-    QUEUED = "queued"
+    # plan -> AWAIT HUMAN APPROVAL -> execute -> triage
+    AWAITING_APPROVAL = "awaiting_approval"
+    APPROVED = "approved"
     RUNNING = "running"
+    AWAITING_TRIAGE = "awaiting_triage"
     COMPLETED = "completed"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+    KILLED = "killed"
     FAILED = "failed"
     BLOCKED = "blocked"
+    QUEUED = "queued"  # retained for back-compat
+
+
+TERMINAL_SCAN_STATUSES = (
+    ScanStatus.COMPLETED,
+    ScanStatus.REJECTED,
+    ScanStatus.CANCELLED,
+    ScanStatus.KILLED,
+    ScanStatus.FAILED,
+    ScanStatus.BLOCKED,
+)
 
 
 class ScanIntensity(StrEnum):
     # All non-destructive; intensity bounds request volume and which probes run.
     PASSIVE = "passive"
-    SAFE = "safe"
+    ACTIVE = "active"
     THOROUGH = "thorough"
+    SAFE = "safe"  # retained for back-compat; treated as ACTIVE
 
 
 class TestClass(StrEnum):
@@ -105,3 +123,18 @@ class ScanEngine(StrEnum):
     BASELINE = "baseline"
     NUCLEI = "nuclei"
     ZAP = "zap"
+
+
+class ScanProfile(StrEnum):
+    QUICK = "quick"  # High/Critical findings only
+    FULL = "full"  # everything
+    FOCUS = "focus"  # scoped to approved spec functions (Phase 4)
+
+
+# Destructive test classes are defined but NEVER included in any profile. They
+# require a separate, explicit second authorization that is not yet implemented.
+class DestructiveClass(StrEnum):
+    ACTIVE_SQL_INJECTION = "active_sql_injection"
+    BRUTE_FORCE = "brute_force"
+    COMMAND_INJECTION = "command_injection"
+    FILE_UPLOAD_ABUSE = "file_upload_abuse"

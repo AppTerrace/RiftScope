@@ -33,6 +33,10 @@ class NonDestructiveViolation(Exception):
     pass
 
 
+class ScanHalted(Exception):
+    """Raised when the global kill switch stops a scan mid-flight."""
+
+
 class RequestFailed(Exception):
     def __init__(self, url: str, detail: str) -> None:
         self.url = url
@@ -99,6 +103,7 @@ class ScopedHttpClient:
         sender: Sender = _httpx_sender,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         timeout: float = 8.0,
+        halt_check: Callable[[], bool] | None = None,
     ) -> None:
         self.ctx = ctx
         self.rate_limiter = rate_limiter
@@ -106,6 +111,7 @@ class ScopedHttpClient:
         self.sender = sender
         self.now = now
         self.timeout = timeout
+        self.halt_check = halt_check
         self.records: list[RequestRecord] = []
 
     @property
@@ -114,6 +120,8 @@ class ScopedHttpClient:
 
     def request(self, method: str, url: str) -> ScopedResponse:
         method = method.upper()
+        if self.halt_check is not None and self.halt_check():
+            raise ScanHalted("Scanning halted by the kill switch")
         if method not in SAFE_METHODS:
             raise NonDestructiveViolation(
                 f"{method} is not allowed — RiftScope is non-destructive by default"

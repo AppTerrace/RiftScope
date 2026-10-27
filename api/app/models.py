@@ -32,6 +32,7 @@ from app.enums import (
     FindingStatus,
     ScanEngine,
     ScanIntensity,
+    ScanProfile,
     ScanStatus,
     Severity,
     TargetStatus,
@@ -269,9 +270,20 @@ class Scan(TimestampMixin, Base):
         pg_enum(ScanStatus, "scan_status"), nullable=False, default=ScanStatus.QUEUED
     )
     intensity: Mapped[ScanIntensity] = mapped_column(
-        pg_enum(ScanIntensity, "scan_intensity"), nullable=False, default=ScanIntensity.SAFE
+        pg_enum(ScanIntensity, "scan_intensity"), nullable=False, default=ScanIntensity.ACTIVE
+    )
+    profile: Mapped[ScanProfile] = mapped_column(
+        pg_enum(ScanProfile, "scan_profile"), nullable=False, default=ScanProfile.FULL
+    )
+    severity_floor: Mapped[Severity] = mapped_column(
+        pg_enum(Severity, "finding_severity"), nullable=False, default=Severity.INFO
     )
     test_classes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    plan: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decision_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     engines: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     requests_made: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     requests_blocked: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -330,3 +342,15 @@ class Finding(TimestampMixin, Base):
     )
     triaged_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     triage_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class SystemState(Base):
+    """Single-row operational state. Currently the global scanning kill switch."""
+
+    __tablename__ = "system_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    scanning_halted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    halted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    halted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    halt_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")

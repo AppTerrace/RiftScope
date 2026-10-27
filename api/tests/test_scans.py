@@ -36,6 +36,27 @@ def _ready_scannable_target(db, make_engagement, vuln_server):
     return t
 
 
+def _run_full_scan(client, target_id, profile="full", intensity="thorough", timeout=20.0):
+    """Plan -> approve -> poll until terminal, returning the final scan dict."""
+    import time
+
+    r = client.post(
+        f"/api/targets/{target_id}/scans", json={"profile": profile, "intensity": intensity}
+    )
+    assert r.status_code == 201, r.text
+    scan = r.json()
+    assert scan["status"] == "awaiting_approval"
+    r = client.post(f"/api/scans/{scan['id']}/approve", json={})
+    assert r.status_code == 200, r.text
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        s = client.get(f"/api/scans/{scan['id']}").json()
+        if s["status"] in ("completed", "awaiting_triage", "failed", "killed", "blocked"):
+            return s
+        time.sleep(0.2)
+    raise AssertionError(f"scan did not finish: {s['status']}")
+
+
 def test_scan_blocked_when_target_not_actionable(client, make_user, login, make_target) -> None:
     target = make_target(verified=False)  # not ready, not verified
     login(make_user(Role.TESTER))
@@ -59,10 +80,7 @@ def test_full_scan_finds_baseline_issues(
 ) -> None:
     target = _ready_scannable_target(db, make_engagement, vuln_server)
     login(make_user(Role.TESTER))
-    r = client.post(f"/api/targets/{target.id}/scans", json={"intensity": "thorough"})
-    assert r.status_code == 201, r.text
-    scan = r.json()
-    assert scan["status"] == "completed"
+    scan = _run_full_scan(client, target.id)
     assert scan["requests_made"] > 0
     assert scan["findings_total"] >= 4
 
@@ -83,12 +101,11 @@ def test_rescan_deduplicates_by_fingerprint(
 ) -> None:
     target = _ready_scannable_target(db, make_engagement, vuln_server)
     login(make_user(Role.TESTER))
-    first = client.post(f"/api/targets/{target.id}/scans", json={}).json()
-    second = client.post(f"/api/targets/{target.id}/scans", json={}).json()
+    first = _run_full_scan(client, target.id)
+    second = _run_full_scan(client, target.id)
     assert first["findings_new"] > 0
     assert second["findings_new"] == 0  # same issues, deduped
     assert second["findings_total"] == first["findings_total"]
-    # total distinct findings unchanged
     findings = client.get(f"/api/targets/{target.id}/findings").json()
     assert len(findings) == first["findings_total"]
 
@@ -99,7 +116,7 @@ def test_triage_preserved_across_rescan(
     target = _ready_scannable_target(db, make_engagement, vuln_server)
     lead = make_user(Role.LEAD)
     login(lead)
-    client.post(f"/api/targets/{target.id}/scans", json={})
+    _run_full_scan(client, target.id)
     findings = client.get(f"/api/targets/{target.id}/findings").json()
     fid = findings[0]["id"]
     r = client.patch(
@@ -107,7 +124,7 @@ def test_triage_preserved_across_rescan(
     )
     assert r.status_code == 200 and r.json()["status"] == "false_positive"
     # rescan; triage must survive
-    client.post(f"/api/targets/{target.id}/scans", json={})
+    _run_full_scan(client, target.id)
     again = client.get(f"/api/findings/{fid}").json()
     assert again["status"] == "false_positive"
     assert again["times_seen"] >= 2
@@ -116,7 +133,7 @@ def test_triage_preserved_across_rescan(
 def test_tester_cannot_triage(client, make_user, login, make_engagement, db, vuln_server) -> None:
     target = _ready_scannable_target(db, make_engagement, vuln_server)
     login(make_user(Role.TESTER))
-    client.post(f"/api/targets/{target.id}/scans", json={})
+    _run_full_scan(client, target.id)
     findings = client.get(f"/api/targets/{target.id}/findings").json()
     r = client.patch(f"/api/findings/{findings[0]['id']}", json={"status": "confirmed"})
     assert r.status_code == 403  # Tester lacks findings:triage
@@ -125,23 +142,25 @@ def test_tester_cannot_triage(client, make_user, login, make_engagement, db, vul
 def test_scan_audit_trail(client, make_user, login, make_engagement, db, vuln_server) -> None:
     target = _ready_scannable_target(db, make_engagement, vuln_server)
     login(make_user(Role.ADMIN))
-    client.post(f"/api/targets/{target.id}/scans", json={})
+    _run_full_scan(client, target.id)
     actions = [e["action"] for e in client.get("/api/audit?limit=50").json()]
-    assert "scan.start" in actions and "scan.complete" in actions
+    assert "scan.plan" in actions and "scan.approve" in actions
 
 
 def test_global_findings_queue(client, make_user, login, make_engagement, db, vuln_server) -> None:
     target = _ready_scannable_target(db, make_engagement, vuln_server)
     login(make_user(Role.DEVELOPER))  # can read + triage findings
     # developer can't run scans; use a tester session to scan
-    from app.main import create_app
     from fastapi.testclient import TestClient
+
+    from app.main import create_app
     from tests.conftest import PASSWORD
 
     tester = make_user(Role.TESTER, email="t2@example.test")
-    tc = TestClient(create_app()); tc.headers["X-RiftScope-CSRF"] = "1"
+    tc = TestClient(create_app())
+    tc.headers["X-RiftScope-CSRF"] = "1"
     tc.post("/api/auth/login", json={"email": tester.email, "password": PASSWORD})
-    tc.post(f"/api/targets/{target.id}/scans", json={})
+    _run_full_scan(tc, target.id)
     rows = client.get("/api/findings").json()
     assert len(rows) >= 4 and all("target_hostname" in r for r in rows)
     meds = client.get("/api/findings?severity=medium").json()

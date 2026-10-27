@@ -8,13 +8,16 @@ from sqlalchemy import select
 from app import audit
 from app.db import get_sessionmaker
 from app.deps import DbSession, client_ip, require
-from app.enums import ScanStatus
+from app.enums import TERMINAL_SCAN_STATUSES, ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, User
 from app.rbac import Permission
-from app.scanning.runner import execute
-from app.schemas import ScanOut, ScanRowOut, ScanStartIn
-from app.scoping import get_engagement_or_404, get_target_or_404
+from app.scanning import killswitch
+from app.scanning.focus import focus_scope_endpoints
+from app.scanning.planner import build_plan
+from app.scanning.runner import launch_background
+from app.schemas import ScanDecisionIn, ScanOut, ScanRowOut, ScanStartIn
+from app.scoping import get_engagement_or_404, get_target_or_404, visible_engagements
 from app.serializers import scan_out, scan_row_out
 
 router = APIRouter(tags=["scans"])
@@ -23,50 +26,18 @@ Reader = Annotated[User, Depends(require(Permission.TARGETS_READ))]
 Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 
 
-def _run_scan_job(scan_id: uuid.UUID, actor_id: uuid.UUID, ip: str) -> None:
-    """Run the scan in its own session, off the request path, and audit the result."""
-    with get_sessionmaker()() as db:
-        scan = db.get(Scan, scan_id)
-        if scan is None:
-            return
-        execute(db, scan)
-        actor = db.get(User, actor_id)
-        action = "scan.complete" if scan.status == ScanStatus.COMPLETED else "scan.failed"
-        audit.record(
-            db,
-            actor=actor,
-            action=action,
-            entity_type="scan",
-            entity_id=scan.id,
-            engagement_id=scan.engagement_id,
-            target_id=scan.target_id,
-            ip=ip,
-            details={
-                "status": scan.status.value,
-                "findings_new": scan.findings_new,
-                "findings_total": scan.findings_total,
-                "requests_made": scan.requests_made,
-                "requests_blocked": scan.requests_blocked,
-                "engines": scan.engines,
-                "error": scan.error,
-            },
-        )
-        db.commit()
-
-
 @router.post(
     "/targets/{target_id}/scans", response_model=ScanOut, status_code=status.HTTP_201_CREATED
 )
-def start_scan(
-    target_id: uuid.UUID,
-    body: ScanStartIn,
-    actor: Runner,
-    db: DbSession,
-    request: Request,
+def plan_scan(
+    target_id: uuid.UUID, body: ScanStartIn, actor: Runner, db: DbSession, request: Request
 ) -> ScanOut:
+    """Step 1: build a plan. It AWAITS HUMAN APPROVAL before anything runs."""
+    if killswitch.is_halted():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     target = get_target_or_404(db, actor, target_id)
 
-    # The hard gate: the engine never acts on a target that is not authorized.
+    # The hard gate: refuse to even plan a scan on an unauthorized target.
     try:
         assert_actionable(target)
     except TargetNotActionable as e:
@@ -75,8 +46,8 @@ def start_scan(
             target_id=target.id,
             requested_by=actor.id,
             status=ScanStatus.BLOCKED,
+            profile=body.profile,
             intensity=body.intensity,
-            test_classes=[t.value for t in body.test_classes],
             blocked_reasons=e.reasons,
             finished_at=datetime.now(UTC),
         )
@@ -99,39 +70,164 @@ def start_scan(
             {"message": "Target is not actionable; scan refused", "reasons": e.reasons},
         ) from e
 
+    scoped = _scoped_endpoints(db, target, body)
+    plan = build_plan(body.profile, body.intensity, target, scoped)
     scan = Scan(
         engagement_id=target.engagement_id,
         target_id=target.id,
         requested_by=actor.id,
-        status=ScanStatus.QUEUED,
+        status=ScanStatus.AWAITING_APPROVAL,
+        profile=body.profile,
         intensity=body.intensity,
-        test_classes=[t.value for t in body.test_classes],
+        severity_floor=plan.severity_floor,
+        test_classes=[t.value for t in plan.test_classes],
+        plan=plan.as_dict(),
     )
     db.add(scan)
     db.flush()
     audit.record(
         db,
         actor=actor,
-        action="scan.start",
+        action="scan.plan",
         entity_type="scan",
         entity_id=scan.id,
         engagement_id=target.engagement_id,
         target_id=target.id,
         ip=client_ip(request),
-        details={"test_classes": scan.test_classes, "intensity": scan.intensity.value},
+        details={
+            "profile": body.profile.value,
+            "intensity": body.intensity.value,
+            "estimated_requests": plan.estimated_requests,
+        },
     )
     db.commit()
+    return scan_out(scan)
 
-    # Run synchronously in a fresh session; fast for baseline checks. A real
-    # deployment would hand this to Celery/Temporal — the entrypoint is the same.
-    scan_id = scan.id
-    _run_scan_job(scan_id, actor.id, client_ip(request))
 
-    done = db.get(Scan, scan_id)
-    if done is None:
+def _scoped_endpoints(db: DbSession, target, body: ScanStartIn) -> list[str]:
+    """Resolve approved spec-function endpoints for a Focus scan (Phase 4)."""
+    if not body.function_ids:
+        return []
+    return focus_scope_endpoints(db, target, body.function_ids)
+
+
+def _get_scan(db: DbSession, user: User, scan_id: uuid.UUID) -> Scan:
+    scan = db.get(Scan, scan_id)
+    if scan is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan not found")
-    db.refresh(done)
-    return scan_out(done)
+    get_target_or_404(db, user, scan.target_id)  # scope check
+    return scan
+
+
+@router.post("/scans/{scan_id}/approve", response_model=ScanOut)
+def approve_scan(
+    scan_id: uuid.UUID, body: ScanDecisionIn, actor: Runner, db: DbSession, request: Request
+) -> ScanOut:
+    """Step 2: a human approves. Execution then starts in the background."""
+    if killswitch.is_halted():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
+    scan = _get_scan(db, actor, scan_id)
+    if scan.status != ScanStatus.AWAITING_APPROVAL:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not awaiting approval")
+    # Re-check the gate at approval time — the window may have closed since planning.
+    try:
+        assert_actionable(scan.target)
+    except TargetNotActionable as e:
+        scan.status = ScanStatus.BLOCKED
+        scan.blocked_reasons = e.reasons
+        scan.finished_at = datetime.now(UTC)
+        audit.record(
+            db,
+            actor=actor,
+            action="scan.blocked",
+            entity_type="scan",
+            entity_id=scan.id,
+            engagement_id=scan.engagement_id,
+            target_id=scan.target_id,
+            ip=client_ip(request),
+            details={"reasons": e.reasons, "at": "approval"},
+        )
+        db.commit()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"message": "Target is no longer actionable", "reasons": e.reasons},
+        ) from e
+    scan.status = ScanStatus.APPROVED
+    scan.approved_by = actor.id
+    scan.approved_at = datetime.now(UTC)
+    scan.decision_note = body.note
+    audit.record(
+        db,
+        actor=actor,
+        action="scan.approve",
+        entity_type="scan",
+        entity_id=scan.id,
+        engagement_id=scan.engagement_id,
+        target_id=scan.target_id,
+        ip=client_ip(request),
+        details={"note": body.note},
+    )
+    db.commit()
+    launch_background(scan.id, get_sessionmaker())
+    return scan_out(db.get(Scan, scan.id))
+
+
+@router.post("/scans/{scan_id}/reject", response_model=ScanOut)
+def reject_scan(
+    scan_id: uuid.UUID, body: ScanDecisionIn, actor: Runner, db: DbSession, request: Request
+) -> ScanOut:
+    scan = _get_scan(db, actor, scan_id)
+    if scan.status != ScanStatus.AWAITING_APPROVAL:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not awaiting approval")
+    scan.status = ScanStatus.REJECTED
+    scan.decided_by = actor.id
+    scan.decision_note = body.note
+    scan.finished_at = datetime.now(UTC)
+    audit.record(
+        db,
+        actor=actor,
+        action="scan.reject",
+        entity_type="scan",
+        entity_id=scan.id,
+        engagement_id=scan.engagement_id,
+        target_id=scan.target_id,
+        ip=client_ip(request),
+        details={"note": body.note},
+    )
+    db.commit()
+    return scan_out(scan)
+
+
+@router.post("/scans/{scan_id}/triage-complete", response_model=ScanOut)
+def complete_triage(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request) -> ScanOut:
+    """Step 4: a human closes out triage once findings are reviewed."""
+    scan = _get_scan(db, actor, scan_id)
+    if scan.status != ScanStatus.AWAITING_TRIAGE:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not awaiting triage")
+    scan.status = ScanStatus.COMPLETED
+    audit.record(
+        db,
+        actor=actor,
+        action="scan.triage_complete",
+        entity_type="scan",
+        entity_id=scan.id,
+        engagement_id=scan.engagement_id,
+        target_id=scan.target_id,
+        ip=client_ip(request),
+        details={},
+    )
+    db.commit()
+    return scan_out(scan)
+
+
+@router.get("/scans", response_model=list[ScanRowOut])
+def list_all_scans(user: Reader, db: DbSession) -> list[ScanRowOut]:
+    """Dashboard: every scan across visible engagements, newest first."""
+    from app.models import Engagement
+
+    eng_ids = select(visible_engagements(select(Engagement.id), user).subquery().c.id)
+    stmt = select(Scan).where(Scan.engagement_id.in_(eng_ids)).order_by(Scan.created_at.desc())
+    return [scan_row_out(s) for s in db.scalars(stmt)]
 
 
 @router.get("/targets/{target_id}/scans", response_model=list[ScanOut])
@@ -152,8 +248,8 @@ def list_engagement_scans(
 
 @router.get("/scans/{scan_id}", response_model=ScanOut)
 def get_scan(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanOut:
-    scan = db.get(Scan, scan_id)
-    if scan is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan not found")
-    get_target_or_404(db, user, scan.target_id)  # scope check
-    return scan_out(scan)
+    return scan_out(_get_scan(db, user, scan_id))
+
+
+# Unused import guard for terminal statuses (referenced by the dashboard UI).
+_ = TERMINAL_SCAN_STATUSES

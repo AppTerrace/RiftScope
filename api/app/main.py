@@ -16,6 +16,7 @@ from app.routers import (
     oidc,
     organizations,
     scans,
+    system,
     targets,
     users,
 )
@@ -66,6 +67,20 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.on_event("startup")
+    def _sync_kill_switch() -> None:
+        import logging
+
+        from app.db import get_sessionmaker
+        from app.scanning import killswitch
+
+        try:
+            with get_sessionmaker()() as db:
+                killswitch.sync_from_db(db)
+                db.commit()
+        except Exception as e:  # DB may not be ready in some contexts
+            logging.getLogger("riftscope").warning("kill-switch sync skipped: %s", e)
+
     for r in (
         health.router,
         auth.router,
@@ -76,6 +91,7 @@ def create_app() -> FastAPI:
         targets.router,
         scans.router,
         findings.router,
+        system.router,
         documents.router,
         audit.router,
     ):
