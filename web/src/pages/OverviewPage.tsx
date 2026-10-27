@@ -4,7 +4,20 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
-import { Badge, Panel, PanelHeader, Skeleton, StatusDot, Table, Tbody, Td, Th, Thead, Tr } from "@/components/ui";
+import {
+  Badge,
+  ErrorState,
+  Panel,
+  PanelHeader,
+  Skeleton,
+  StatusDot,
+  Table,
+  Tbody,
+  Td,
+  Th,
+  Thead,
+  Tr,
+} from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -293,6 +306,15 @@ export function OverviewPage() {
         {canUsers &&
           (roles.data ? (
             <RoleMatrix roles={roles.data} current={user.role} />
+          ) : roles.isError ? (
+            <Panel>
+              <PanelHeader eyebrow="RBAC" title="Role matrix" />
+              <ErrorState
+                title="Couldn't load the role matrix"
+                message={(roles.error as Error).message}
+                onRetry={() => void roles.refetch()}
+              />
+            </Panel>
           ) : (
             <Panel className="space-y-3 p-4" aria-busy>
               <Skeleton className="w-40" />
