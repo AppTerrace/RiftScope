@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, FileCheck2, Globe, Radar, ScanLine, ShieldCheck, X } from "lucide-react";
+import { Check, Copy, FileCheck2, Globe, ListChecks, Radar, ScanLine, ShieldCheck, X } from "lucide-react";
 import { useRef, useState } from "react";
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
@@ -19,6 +19,7 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { RunScanDialog } from "@/features/scans/RunScanDialog";
+import { SpecCatalogDialog } from "@/features/specs/SpecCatalogDialog";
 import { cn } from "@/lib/cn";
 import { absoluteTime, relativeTime } from "@/lib/format";
 import { VERIFICATION_METHOD, VERIFICATION_STATUS } from "@/lib/labels";
@@ -26,6 +27,7 @@ import { toast } from "@/lib/toast";
 import type {
   FindingRow,
   GateDecision,
+  SpecDocument,
   Target,
   VerificationAttempt,
   VerificationInstructions,
@@ -81,7 +83,14 @@ export function TargetVerifyDialog({
   const [method, setMethod] = useState<VerificationMethod>(
     target.verification_method ?? "dns_txt",
   );
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const specs = useQuery({
+    queryKey: ["specs", target.id],
+    queryFn: () => api.get<SpecDocument[]>(`/targets/${target.id}/specs`),
+    enabled: open && canRun,
+  });
 
   const instructions = useQuery({
     queryKey: ["target", target.id, "verification"],
@@ -232,6 +241,23 @@ export function TargetVerifyDialog({
                   </DialogPrimitive.Trigger>
                 }
               />
+            </div>
+          )}
+
+          {/* Function catalog — Focus scan scope (Phase 4) */}
+          {canRun && (
+            <div className="flex items-center justify-between rounded-[var(--radius-md)] border border-border px-3 py-2.5">
+              <div>
+                <div className="text-sm font-medium text-fg">Function catalog</div>
+                <div className="text-xs text-fg-subtle">
+                  {specs.data && specs.data.length > 0
+                    ? `${specs.data.reduce((n, s) => n + s.approved_count, 0)} approved · ${specs.data.length} spec${specs.data.length !== 1 ? "s" : ""}`
+                    : "Ingest a spec to scope a Focus scan"}
+                </div>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => setCatalogOpen(true)}>
+                <ListChecks /> {specs.data?.length ? "Manage catalog" : "Build catalog"}
+              </Button>
             </div>
           )}
 
@@ -408,6 +434,7 @@ export function TargetVerifyDialog({
           </div>
         </div>
       </DialogContent>
+      <SpecCatalogDialog target={target} open={catalogOpen} onOpenChange={setCatalogOpen} />
     </Dialog>
   );
 }

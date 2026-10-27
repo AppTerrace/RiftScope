@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Check, Radar, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { Ban, Check, ListChecks, Radar, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 
 import {
   Badge,
   Button,
+  Checkbox,
   Dialog,
   DialogClose,
   DialogContent,
@@ -14,9 +15,16 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError, errorReasons } from "@/lib/api";
-import { SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
+import { DATA_SENSITIVITY, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
 import { toast } from "@/lib/toast";
-import type { Scan, ScanIntensity, ScanProfile, SystemState, Target } from "@/lib/types";
+import type {
+  CatalogFunction,
+  Scan,
+  ScanIntensity,
+  ScanProfile,
+  SystemState,
+  Target,
+} from "@/lib/types";
 
 type Phase = "configure" | "review";
 
@@ -29,6 +37,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
   const [intensity, setIntensity] = useState<ScanIntensity>("active");
   const [scan, setScan] = useState<Scan | null>(null);
   const [note, setNote] = useState("");
+  const [functionIds, setFunctionIds] = useState<string[]>([]);
 
   const halted = useQuery({
     queryKey: ["scan-state"],
@@ -36,8 +45,28 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     enabled: open,
   });
 
+  const catalog = useQuery({
+    queryKey: ["target-catalog", target.id],
+    queryFn: () => api.get<CatalogFunction[]>(`/targets/${target.id}/catalog`),
+    enabled: open && profile === "focus",
+  });
+
+  // Default the Focus scope to the whole approved pool; re-sync when it changes
+  // (render-time state adjustment — the documented alternative to an effect).
+  const poolKey = profile === "focus" ? (catalog.data?.map((f) => f.id).join(",") ?? "") : "";
+  const [syncedPool, setSyncedPool] = useState("");
+  if (poolKey !== syncedPool) {
+    setSyncedPool(poolKey);
+    setFunctionIds(profile === "focus" && catalog.data ? catalog.data.map((f) => f.id) : []);
+  }
+
   const plan = useMutation({
-    mutationFn: () => api.post<Scan>(`/targets/${target.id}/scans`, { profile, intensity }),
+    mutationFn: () =>
+      api.post<Scan>(`/targets/${target.id}/scans`, {
+        profile,
+        intensity,
+        function_ids: profile === "focus" ? functionIds : [],
+      }),
     onSuccess: (s) => {
       setScan(s);
       setPhase("review");
@@ -83,8 +112,17 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setNote("");
     setProfile("full");
     setIntensity("active");
+    setFunctionIds([]);
+    setSyncedPool("");
     plan.reset();
   }
+
+  function toggleFn(id: string) {
+    setFunctionIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  }
+
+  const focusEmpty = profile === "focus" && (catalog.data?.length ?? 0) === 0;
+  const focusUnselected = profile === "focus" && functionIds.length === 0;
 
   const blocked = plan.error instanceof ApiError && plan.error.status === 409;
   const blockReasons = blocked ? errorReasons(plan.error) : [];
@@ -128,7 +166,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
                 size="sm"
                 variant="primary"
                 loading={plan.isPending}
-                disabled={halted.data?.scanning_halted}
+                disabled={halted.data?.scanning_halted || focusUnselected}
                 onClick={() => plan.mutate()}
               >
                 <Radar /> Build plan
@@ -174,6 +212,45 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
               />
               <p className="mt-1.5 text-xs text-fg-subtle">{SCAN_INTENSITY[intensity].hint}</p>
             </div>
+
+            {profile === "focus" && (
+              <div>
+                <Label className="mb-2 block">Scope — approved functions</Label>
+                {focusEmpty ? (
+                  <div className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-dashed border-border-strong/60 bg-bg-subtle p-3">
+                    <ListChecks className="mt-0.5 size-4 shrink-0 text-fg-subtle" />
+                    <div className="text-xs text-fg-muted">
+                      No approved functions for this target yet. Build and approve a Function
+                      Catalog from the target's panel first.
+                    </div>
+                  </div>
+                ) : (
+                  <div className="max-h-44 space-y-1 overflow-y-auto rounded-[var(--radius-md)] border border-border p-1.5">
+                    {catalog.data?.map((fn) => (
+                      <label
+                        key={fn.id}
+                        className="flex cursor-pointer items-center gap-2 rounded-[var(--radius-sm)] px-1.5 py-1 hover:bg-surface-hover"
+                      >
+                        <Checkbox
+                          checked={functionIds.includes(fn.id)}
+                          onCheckedChange={() => toggleFn(fn.id)}
+                          aria-label={`Scope ${fn.path}`}
+                        />
+                        <Badge tone="outline" mono>{fn.method}</Badge>
+                        <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">{fn.path}</span>
+                        <span className="text-2xs text-fg-subtle">{DATA_SENSITIVITY[fn.data_sensitivity].label}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {!focusEmpty && (
+                  <p className="mt-1.5 text-xs text-fg-subtle">
+                    {functionIds.length} of {catalog.data?.length ?? 0} functions in scope.
+                    Findings trace back to their function and spec section.
+                  </p>
+                )}
+              </div>
+            )}
 
             <DestructiveStub />
 

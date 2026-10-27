@@ -130,3 +130,33 @@ export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine
   nuclei: { label: "Nuclei", hint: "External engine (non-destructive templates)", engine: true },
   zap: { label: "ZAP baseline", hint: "External engine (passive scan)", engine: true },
 };
+
+
+// ── Phase 4 ──────────────────────────────────────────────────────────────
+
+import type { CatalogFunctionStatus, DataSensitivity, SpecFormat } from "./types";
+
+// Data sensitivity is NOT severity — keep it to neutral chrome, never severity color.
+export const DATA_SENSITIVITY: Record<DataSensitivity, { label: string; hint: string; dots: number }> = {
+  public: { label: "Public", hint: "No sensitive data", dots: 1 },
+  internal: { label: "Internal", hint: "Internal-only data", dots: 2 },
+  confidential: { label: "Confidential", hint: "PII / user data", dots: 3 },
+  restricted: { label: "Restricted", hint: "Credentials, payment, secrets", dots: 4 },
+};
+
+export const CATALOG_STATUS: Record<
+  CatalogFunctionStatus,
+  { label: string; tone: "accent" | "neutral" | "pending" }
+> = {
+  pending: { label: "Pending", tone: "pending" },
+  approved: { label: "Approved", tone: "accent" },
+  excluded: { label: "Excluded", tone: "neutral" },
+};
+
+export const SPEC_FORMAT: Record<SpecFormat, string> = {
+  markdown: "Markdown",
+  openapi: "OpenAPI",
+  postman: "Postman",
+  docx: "DOCX",
+  pdf: "PDF",
+};

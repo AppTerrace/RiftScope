@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Crosshair } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -79,6 +80,27 @@ export function FindingDetailDialog({
         ) : (
           <div className="space-y-4">
             <p className="text-sm text-fg-muted">{f.description}</p>
+
+            {f.trace && (
+              <div className="rounded-[var(--radius-md)] border border-accent-line/40 bg-accent-weak/40 p-3">
+                <div className="flex items-center gap-1.5">
+                  <Crosshair className="size-3.5 text-accent-text" />
+                  <span className="label-mono text-accent-text">Focus scan · traced to function</span>
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <Badge tone="outline" mono>{f.trace.method}</Badge>
+                  <span className="font-mono text-xs text-fg">{f.trace.path}</span>
+                </div>
+                <p className="mt-1 text-xs text-fg-muted">
+                  {f.trace.function_name}
+                </p>
+                <p className="mt-1 text-xs text-fg-subtle">
+                  Spec section <span className="text-fg-muted">{f.trace.source_section || "—"}</span>
+                  {" · "}
+                  <span className="font-mono">{f.trace.spec_filename}</span>
+                </p>
+              </div>
+            )}
 
             <dl className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
               <Meta label="Location">

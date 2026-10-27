@@ -107,6 +107,22 @@ export function ScanDetailDialog({
                   ))}
                 </div>
               </div>
+              {scan.plan.scoped_endpoints.length > 0 && (
+                <div className="border-t border-border px-3 py-2">
+                  <div className="label-mono mb-1.5">
+                    Focus scope · {scan.plan.scoped_endpoints.length} function
+                    {scan.plan.scoped_endpoints.length !== 1 ? "s" : ""}
+                  </div>
+                  <ul className="space-y-1">
+                    {scan.plan.scoped_endpoints.map((ep) => (
+                      <li key={ep.function_id} className="flex items-center gap-1.5 text-xs">
+                        <Badge tone="outline" mono>{ep.method}</Badge>
+                        <span className="font-mono text-fg">{ep.path}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </div>
 

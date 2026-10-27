@@ -188,13 +188,20 @@ export interface Scan {
   created_at: string;
 }
 
+export interface ScopedEndpoint {
+  function_id: string;
+  path: string;
+  method: string;
+  name: string;
+}
+
 export interface ScanPlan {
   test_classes: string[];
   severity_floor: Severity;
   scope_hosts: string[];
   estimated_requests: number;
   rate_per_second: number;
-  scoped_endpoints: string[];
+  scoped_endpoints: ScopedEndpoint[];
   notes: string[];
 }
 
@@ -230,6 +237,8 @@ export interface Finding {
   last_seen_at: string;
   triage_note: string;
   created_at: string;
+  catalog_function_id: string | null;
+  trace: FindingTrace | null;
 }
 
 export interface FindingRow {
@@ -247,4 +256,60 @@ export interface FindingRow {
   status: FindingStatus;
   last_seen_at: string;
   target_hostname: string;
+}
+
+// ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────
+
+export type SpecFormat = "markdown" | "openapi" | "postman" | "docx" | "pdf";
+export type DataSensitivity = "public" | "internal" | "confidential" | "restricted";
+export type CatalogFunctionStatus = "pending" | "approved" | "excluded";
+
+export interface CatalogParam {
+  name: string;
+  in: string;
+  required: boolean;
+}
+
+export interface CatalogFunction {
+  id: string;
+  spec_document_id: string;
+  target_id: string;
+  name: string;
+  method: string;
+  path: string;
+  params: CatalogParam[];
+  role_required: string;
+  data_sensitivity: DataSensitivity;
+  business_rules: string;
+  source_section: string;
+  status: CatalogFunctionStatus;
+  created_at: string;
+}
+
+export interface SpecDocument {
+  id: string;
+  engagement_id: string;
+  target_id: string;
+  filename: string;
+  source_format: SpecFormat;
+  size: number;
+  sha256: string;
+  function_count: number;
+  approved_count: number;
+  approved_at: string | null;
+  created_at: string;
+}
+
+export interface SpecDocumentDetail extends SpecDocument {
+  functions: CatalogFunction[];
+}
+
+export interface FindingTrace {
+  function_id: string;
+  function_name: string;
+  method: string;
+  path: string;
+  source_section: string;
+  spec_document_id: string;
+  spec_filename: string;
 }

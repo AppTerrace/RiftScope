@@ -81,4 +81,5 @@ export const api = {
   patch: <T>(p: string, b?: unknown) => request<T>("PATCH", p, b),
   del: <T>(p: string) => request<T>("DELETE", p),
   put: <T>(p: string, f: File) => upload<T>("PUT", p, f),
+  postFile: <T>(p: string, f: File) => upload<T>("POST", p, f),
 };
