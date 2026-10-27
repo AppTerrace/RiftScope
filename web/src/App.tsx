@@ -7,6 +7,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { EngagementDetailPage } from "@/features/engagements/EngagementDetailPage";
 import { EngagementsPage } from "@/features/engagements/EngagementsPage";
 import { FindingsPage } from "@/features/findings/FindingsPage";
+import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
 import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
 import { UsersPage } from "@/features/users/UsersPage";
@@ -61,6 +62,14 @@ export function App() {
           element={
             <ProtectedRoute permission="findings:read">
               <FindingsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="scans"
+          element={
+            <ProtectedRoute permission="targets:read">
+              <ScansDashboardPage />
             </ProtectedRoute>
           }
         />

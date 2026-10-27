@@ -76,17 +76,30 @@ import type {
 export const SEVERITY_ORDER: Severity[] = ["critical", "high", "medium", "low", "info"];
 
 export const SCAN_STATUS: Record<ScanStatus, { label: string; tone: "accent" | "neutral" | "danger" | "pending" }> = {
-  queued: { label: "Queued", tone: "pending" },
+  awaiting_approval: { label: "Awaiting approval", tone: "pending" },
+  approved: { label: "Approved", tone: "accent" },
   running: { label: "Running", tone: "pending" },
+  awaiting_triage: { label: "Awaiting triage", tone: "pending" },
   completed: { label: "Completed", tone: "accent" },
+  rejected: { label: "Rejected", tone: "neutral" },
+  cancelled: { label: "Cancelled", tone: "neutral" },
+  killed: { label: "Killed", tone: "danger" },
   failed: { label: "Failed", tone: "danger" },
   blocked: { label: "Blocked by gate", tone: "danger" },
+  queued: { label: "Queued", tone: "pending" },
+};
+
+export const SCAN_PROFILE: Record<import("./types").ScanProfile, { label: string; hint: string }> = {
+  quick: { label: "Quick", hint: "Report High/Critical findings only" },
+  full: { label: "Full", hint: "Report findings at every severity" },
+  focus: { label: "Focus", hint: "Scope to approved spec functions" },
 };
 
 export const SCAN_INTENSITY: Record<ScanIntensity, { label: string; hint: string }> = {
-  passive: { label: "Passive", hint: "Header inspection only — a handful of requests" },
-  safe: { label: "Safe", hint: "Baseline checks, low request volume (default)" },
-  thorough: { label: "Thorough", hint: "All baseline checks, higher request rate" },
+  passive: { label: "Passive", hint: "Header reads only — a handful of requests" },
+  active: { label: "Active", hint: "Adds error and reflection probes (default)" },
+  thorough: { label: "Thorough", hint: "Adds directory enumeration, higher rate" },
+  safe: { label: "Active", hint: "Adds error and reflection probes" },
 };
 
 export const CONFIDENCE: Record<Confidence, string> = { low: "Low", medium: "Medium", high: "High" };

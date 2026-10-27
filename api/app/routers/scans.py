@@ -168,7 +168,25 @@ def approve_scan(
         details={"note": body.note},
     )
     db.commit()
-    launch_background(scan.id, get_sessionmaker())
+
+    actor_id, ip = actor.id, client_ip(request)
+
+    def _audit_done(scan_id: uuid.UUID) -> None:
+        with get_sessionmaker()() as adb:
+            done = adb.get(Scan, scan_id)
+            if done is None:
+                return
+            a = adb.get(User, actor_id)
+            audit.record(
+                adb, actor=a, action="scan.executed", entity_type="scan", entity_id=done.id,
+                engagement_id=done.engagement_id, target_id=done.target_id, ip=ip,
+                details={"status": done.status.value, "findings_total": done.findings_total,
+                         "findings_new": done.findings_new, "requests_made": done.requests_made,
+                         "requests_blocked": done.requests_blocked, "error": done.error},
+            )
+            adb.commit()
+
+    launch_background(scan.id, get_sessionmaker(), on_done=_audit_done)
     return scan_out(db.get(Scan, scan.id))
 
 

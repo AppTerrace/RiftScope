@@ -7,6 +7,7 @@ import {
   ShieldAlert,
   Gauge,
   ScrollText,
+  Radar,
   UsersRound,
 } from "lucide-react";
 
@@ -36,6 +37,9 @@ export const NAV: NavItem[] = [
   { id: "findings", label: "Findings", to: "/findings", icon: ShieldAlert, group: "Assess", key: "f",
     permission: "findings:read",
     description: "Everything the deterministic engine surfaced, ranked by severity" },
+  { id: "scans", label: "Scans", to: "/scans", icon: Radar, group: "Assess", key: "s",
+    permission: "targets:read",
+    description: "Plan, approve and track scans; the kill switch lives here" },
   { id: "organizations", label: "Organizations", to: "/organizations", icon: Building2,
     group: "Govern", key: "c", permission: "orgs:manage",
     description: "Client organizations you assess for" },

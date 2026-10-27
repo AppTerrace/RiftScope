@@ -1,12 +1,11 @@
-import {
-  Badge,
-  Dialog,
-  DialogContent,
-  StatusDot,
-} from "@/components/ui";
+import { useQuery } from "@tanstack/react-query";
+
+import { Badge, Dialog, DialogContent, Spinner, StatusDot } from "@/components/ui";
 import { absoluteTime } from "@/lib/format";
-import { SCAN_INTENSITY, SCAN_STATUS, TEST_CLASS } from "@/lib/labels";
+import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/labels";
+import { api } from "@/lib/api";
 import type { Scan, TestClass } from "@/lib/types";
+import { ScanActions } from "./ScanActions";
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "danger" }) {
   return (
@@ -20,7 +19,7 @@ function Stat({ label, value, tone }: { label: string; value: React.ReactNode; t
 }
 
 export function ScanDetailDialog({
-  scan,
+  scan: initial,
   open,
   onOpenChange,
 }: {
@@ -28,9 +27,21 @@ export function ScanDetailDialog({
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
+  // Keep the detail fresh (and live while running) from the id of the selected row.
+  const live = useQuery({
+    queryKey: ["scan", initial?.id],
+    queryFn: () => api.get<Scan>(`/scans/${initial!.id}`),
+    enabled: open && !!initial,
+    initialData: initial ?? undefined,
+    refetchInterval: (q) =>
+      ["approved", "running"].includes((q.state.data as Scan | undefined)?.status ?? "") ? 1200 : false,
+  });
+  const scan = live.data ?? initial;
   if (!scan) return null;
+
   const st = SCAN_STATUS[scan.status];
   const blocked = scan.status === "blocked";
+  const ran = ["completed", "awaiting_triage"].includes(scan.status);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -39,12 +50,20 @@ export function ScanDetailDialog({
         title="Scan detail"
         description={
           <span className="flex items-center gap-2">
-            <StatusDot tone={st.tone} label={st.label} />
-            <span className="font-mono text-xs">· {SCAN_INTENSITY[scan.intensity].label}</span>
+            <StatusDot tone={st.tone} label={st.label} pulse={scan.status === "running"} />
+            <span className="font-mono text-xs">
+              · {SCAN_PROFILE[scan.profile].label} · {SCAN_INTENSITY[scan.intensity].label}
+            </span>
           </span>
         }
       >
         <div className="space-y-4">
+          {(scan.status === "awaiting_approval" || scan.status === "awaiting_triage") && (
+            <div className="flex justify-end">
+              <ScanActions scan={scan} />
+            </div>
+          )}
+
           {blocked ? (
             <div className="rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-danger-weak p-3">
               <div className="text-sm font-medium text-fg">The gate refused this scan</div>
@@ -54,42 +73,49 @@ export function ScanDetailDialog({
                 ))}
               </ul>
             </div>
-          ) : (
+          ) : ran ? (
             <div className="grid grid-cols-4 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border">
               <Stat label="Findings" value={scan.findings_total} />
               <Stat label="New" value={scan.findings_new} />
               <Stat label="Requests" value={scan.requests_made} />
               <Stat label="Blocked" value={scan.requests_blocked} tone={scan.requests_blocked > 0 ? "danger" : undefined} />
             </div>
-          )}
+          ) : scan.status === "running" || scan.status === "approved" ? (
+            <div className="flex items-center justify-center gap-2 rounded-[var(--radius-md)] border border-border py-6 text-sm text-fg-muted">
+              <Spinner /> Scanning… {scan.requests_made} requests so far
+            </div>
+          ) : null}
 
+          {/* The plan the human approved */}
           <div>
-            <div className="label-mono mb-1.5">Checks run</div>
-            <div className="flex flex-wrap gap-1">
-              {scan.test_classes.map((tc) => (
-                <Badge key={tc} tone="outline" mono>
-                  {TEST_CLASS[tc as TestClass]?.label ?? tc}
-                </Badge>
-              ))}
+            <div className="label-mono mb-1.5">Plan</div>
+            <div className="rounded-[var(--radius-md)] border border-border">
+              <div className="flex items-center justify-between border-b border-border px-3 py-2 text-xs">
+                <span className="text-fg-muted">Severity floor</span>
+                <Badge tone="outline" mono>{scan.severity_floor}</Badge>
+              </div>
+              <div className="flex items-center justify-between border-b border-border px-3 py-2 text-xs">
+                <span className="text-fg-muted">Estimated requests</span>
+                <span className="font-mono text-fg tabular-nums">{scan.plan.estimated_requests}</span>
+              </div>
+              <div className="px-3 py-2">
+                <div className="flex flex-wrap gap-1">
+                  {scan.plan.test_classes.map((tc) => (
+                    <Badge key={tc} tone="outline" mono>
+                      {TEST_CLASS[tc as TestClass]?.label ?? tc}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
 
-          {Object.keys(scan.engines).length > 0 && (
-            <div>
-              <div className="label-mono mb-1.5">External engines</div>
-              <dl className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
-                {Object.entries(scan.engines).map(([name, info]) => (
-                  <div key={name} className="flex items-center justify-between px-3 py-2 text-xs">
-                    <dt className="text-fg capitalize">{name}</dt>
-                    <dd className={info.available ? "text-fg-muted" : "text-fg-subtle"}>
-                      {info.available ? `${info.findings} findings` : info.detail}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
+          {scan.approved_at && (
+            <p className="text-xs text-fg-muted">
+              Approved {absoluteTime(scan.approved_at)}
+              {scan.decision_note && ` — "${scan.decision_note}"`}
+            </p>
           )}
-
           {scan.error && (
             <p className="rounded-[var(--radius-md)] border border-border bg-bg-subtle p-2.5 font-mono text-xs text-danger">
               {scan.error}

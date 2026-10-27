@@ -134,8 +134,20 @@ export interface AuditVerification {
 
 export type Severity = "info" | "low" | "medium" | "high" | "critical";
 export type Confidence = "low" | "medium" | "high";
-export type ScanStatus = "queued" | "running" | "completed" | "failed" | "blocked";
-export type ScanIntensity = "passive" | "safe" | "thorough";
+export type ScanStatus =
+  | "awaiting_approval"
+  | "approved"
+  | "running"
+  | "awaiting_triage"
+  | "completed"
+  | "rejected"
+  | "cancelled"
+  | "killed"
+  | "failed"
+  | "blocked"
+  | "queued";
+export type ScanIntensity = "passive" | "active" | "thorough" | "safe";
+export type ScanProfile = "quick" | "full" | "focus";
 export type ScanEngine = "baseline" | "nuclei" | "zap";
 export type FindingStatus =
   | "open"
@@ -157,8 +169,11 @@ export interface Scan {
   engagement_id: string;
   target_id: string;
   status: ScanStatus;
+  profile: ScanProfile;
   intensity: ScanIntensity;
+  severity_floor: Severity;
   test_classes: string[];
+  plan: ScanPlan;
   engines: Record<string, { available: boolean; findings: number; detail: string }>;
   requests_made: number;
   requests_blocked: number;
@@ -166,13 +181,31 @@ export interface Scan {
   findings_total: number;
   blocked_reasons: string[];
   error: string;
+  approved_at: string | null;
+  decision_note: string;
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
 }
 
+export interface ScanPlan {
+  test_classes: string[];
+  severity_floor: Severity;
+  scope_hosts: string[];
+  estimated_requests: number;
+  rate_per_second: number;
+  scoped_endpoints: string[];
+  notes: string[];
+}
+
 export interface ScanRow extends Scan {
   target_hostname: string;
+}
+
+export interface SystemState {
+  scanning_halted: boolean;
+  halted_at: string | null;
+  halt_reason: string;
 }
 
 export interface Finding {
