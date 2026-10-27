@@ -35,3 +35,11 @@ def require(permission: Permission) -> Callable[[User], User]:
         return user
 
     return checker
+
+
+def client_ip(request: Request) -> str:
+    """Best-effort client IP for audit records (first X-Forwarded-For hop)."""
+    fwd = request.headers.get("x-forwarded-for")
+    if fwd:
+        return fwd.split(",")[0].strip()[:64]
+    return (request.client.host if request.client else "")[:64]

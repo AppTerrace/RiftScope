@@ -37,11 +37,20 @@ def _database() -> Iterator[None]:
     yield
 
 
+_ALL_TABLES = (
+    "verification_attempts, targets, engagements, documents, audit_log, organizations, users"
+)
+
+
 @pytest.fixture(autouse=True)
 def _clean() -> Iterator[None]:
     yield
     with get_sessionmaker()() as db:
-        db.execute(text("TRUNCATE users CASCADE"))
+        # audit_log is append-only in production; disable its guard triggers only
+        # to reset state between tests.
+        db.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
+        db.execute(text(f"TRUNCATE {_ALL_TABLES} RESTART IDENTITY CASCADE"))
+        db.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))
         db.commit()
 
 
@@ -83,3 +92,112 @@ def login(client: TestClient):
         return client
 
     return _login
+
+
+# ── Phase 1 fixtures ─────────────────────────────────────────────────────────
+
+from datetime import UTC, datetime, timedelta  # noqa: E402
+
+from app.enums import EngagementStatus, TargetStatus, VerificationMethod, VerificationStatus  # noqa: E402
+from app.models import Document, Engagement, Organization, Target  # noqa: E402
+
+
+@pytest.fixture
+def org(db: Session) -> Organization:
+    o = Organization(name="Acme Corp", notes="")
+    db.add(o)
+    db.commit()
+    return o
+
+
+@pytest.fixture
+def make_engagement(db: Session, org: Organization, make_user):
+    def _make(
+        *,
+        status: EngagementStatus = EngagementStatus.DRAFT,
+        with_roe: bool = False,
+        window_start: datetime | None = None,
+        window_end: datetime | None = None,
+    ) -> Engagement:
+        creator = db.query(__import__("app.models", fromlist=["User"]).User).first() or make_user(
+            Role.LEAD, email="creator@example.test"
+        )
+        now = datetime.now(UTC)
+        eng = Engagement(
+            organization_id=org.id,
+            name="Q4 External Assessment",
+            window_start=window_start or now - timedelta(hours=1),
+            window_end=window_end or now + timedelta(days=7),
+            created_by=creator.id,
+            status=status,
+        )
+        if with_roe or status == EngagementStatus.ACTIVE:
+            doc = Document(
+                kind="roe",
+                filename="roe.pdf",
+                content_type="application/pdf",
+                size=3,
+                sha256="x" * 64,
+                data=b"roe",
+                uploaded_by=creator.id,
+            )
+            db.add(doc)
+            db.flush()
+            eng.roe_document_id = doc.id
+            eng.roe_signed_by = "Jane Client, CISO"
+            eng.roe_signed_on = now.date()
+        db.add(eng)
+        db.commit()
+        return eng
+
+    return _make
+
+
+@pytest.fixture
+def make_target(db: Session, make_engagement, make_user):
+    def _make(
+        *,
+        engagement: Engagement | None = None,
+        verified: bool = False,
+        ready: bool = False,
+        created_by=None,
+    ) -> Target:
+        eng = engagement or make_engagement(status=EngagementStatus.ACTIVE)
+        creator = created_by or db.query(__import__("app.models", fromlist=["User"]).User).first()
+        t = Target(
+            engagement_id=eng.id,
+            type="web_app",
+            label="API",
+            base_url="https://api.example.test",
+            hostname="api.example.test",
+            verification_token="riftscope-site-verification=TESTTOKEN",
+            created_by=creator.id,
+        )
+        if verified or ready:
+            t.verification_status = VerificationStatus.VERIFIED
+            t.verification_method = VerificationMethod.SIGNED_LETTER
+            t.verified_at = datetime.now(UTC)
+            t.verified_by = creator.id
+        if ready:
+            t.status = TargetStatus.READY
+        db.add(t)
+        db.commit()
+        return t
+
+    return _make
+
+
+class FakeResolver:
+    def __init__(self, records: dict[str, list[str]] | None = None) -> None:
+        self.records = records or {}
+
+    def txt_records(self, name: str) -> list[str]:
+        return self.records.get(name, [])
+
+
+class FakeFetcher:
+    def __init__(self, responses: dict[str, tuple[int, str]] | None = None) -> None:
+        self.responses = responses or {}
+
+    def get_text(self, url: str) -> tuple[int, str]:
+        return self.responses.get(url, (404, "not found"))

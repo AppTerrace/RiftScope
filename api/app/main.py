@@ -6,7 +6,17 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import get_settings
-from app.routers import auth, health, oidc, users
+from app.routers import (
+    audit,
+    auth,
+    documents,
+    engagements,
+    health,
+    oidc,
+    organizations,
+    targets,
+    users,
+)
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 CSRF_HEADER = "x-riftscope-csrf"
@@ -54,7 +64,17 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    for r in (health.router, auth.router, oidc.router, users.router):
+    for r in (
+        health.router,
+        auth.router,
+        oidc.router,
+        users.router,
+        organizations.router,
+        engagements.router,
+        targets.router,
+        documents.router,
+        audit.router,
+    ):
         app.include_router(r, prefix="/api")
     return app
 

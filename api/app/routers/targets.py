@@ -1,0 +1,400 @@
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app import audit, verification
+from app.deps import DbSession, client_ip, require
+from app.documents import store_upload
+from app.enums import (
+    DocumentKind,
+    EngagementStatus,
+    TargetStatus,
+    VerificationMethod,
+    VerificationStatus,
+)
+from app.gate import TargetNotActionable, assert_actionable, evaluate_target
+from app.models import Target, User, VerificationAttempt
+from app.rbac import Permission
+from app.schemas import (
+    GateDecisionOut,
+    TargetCreateIn,
+    TargetOut,
+    TargetUpdateIn,
+    VerificationAttemptOut,
+    VerificationInstructionsOut,
+)
+from app.scoping import get_engagement_or_404, get_target_or_404
+from app.serializers import attempt_out, target_out
+from app.urls import InvalidTargetUrl, normalize_base_url
+
+router = APIRouter(tags=["targets"])
+
+TReader = Annotated[User, Depends(require(Permission.TARGETS_READ))]
+TManager = Annotated[User, Depends(require(Permission.TARGETS_MANAGE))]
+TVerifier = Annotated[User, Depends(require(Permission.TARGETS_VERIFY))]
+Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
+
+
+@router.get("/engagements/{engagement_id}/targets", response_model=list[TargetOut])
+def list_targets(engagement_id: uuid.UUID, user: TReader, db: DbSession) -> list[TargetOut]:
+    get_engagement_or_404(db, user, engagement_id)
+    stmt = select(Target).where(Target.engagement_id == engagement_id).order_by(Target.created_at)
+    return [target_out(t) for t in db.scalars(stmt)]
+
+
+@router.post(
+    "/engagements/{engagement_id}/targets",
+    response_model=TargetOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_target(
+    engagement_id: uuid.UUID, body: TargetCreateIn, actor: TManager, db: DbSession, request: Request
+) -> TargetOut:
+    eng = get_engagement_or_404(db, actor, engagement_id)
+    if eng.status == EngagementStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed engagement")
+    try:
+        base_url, hostname = normalize_base_url(body.base_url)
+    except InvalidTargetUrl as e:
+        raise HTTPException(422, str(e)) from e
+    target = Target(
+        engagement_id=engagement_id,
+        type=body.type,
+        label=body.label,
+        base_url=base_url,
+        hostname=hostname,
+        verification_token=verification.new_token(),
+        created_by=actor.id,
+    )
+    db.add(target)
+    try:
+        db.flush()
+    except IntegrityError as e:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "That base URL is already a target here"
+        ) from e
+    audit.record(
+        db,
+        actor=actor,
+        action="target.create",
+        entity_type="target",
+        entity_id=target.id,
+        engagement_id=engagement_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={"base_url": base_url, "type": target.type.value},
+    )
+    db.commit()
+    return target_out(target)
+
+
+@router.get("/targets/{target_id}", response_model=TargetOut)
+def get_target(target_id: uuid.UUID, user: TReader, db: DbSession) -> TargetOut:
+    return target_out(get_target_or_404(db, user, target_id))
+
+
+@router.patch("/targets/{target_id}", response_model=TargetOut)
+def update_target(
+    target_id: uuid.UUID, body: TargetUpdateIn, actor: TManager, db: DbSession, request: Request
+) -> TargetOut:
+    target = get_target_or_404(db, actor, target_id)
+    if body.label is not None:
+        target.label = body.label
+    if body.type is not None:
+        target.type = body.type
+    audit.record(
+        db,
+        actor=actor,
+        action="target.update",
+        entity_type="target",
+        entity_id=target.id,
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details=body.model_dump(exclude_unset=True, mode="json"),
+    )
+    db.commit()
+    return target_out(target)
+
+
+# ── Verification ─────────────────────────────────────────────────────────────
+
+
+@router.get("/targets/{target_id}/verification", response_model=VerificationInstructionsOut)
+def verification_instructions(
+    target_id: uuid.UUID, user: TReader, db: DbSession
+) -> VerificationInstructionsOut:
+    target = get_target_or_404(db, user, target_id)
+    token = target.verification_token or ""
+    return VerificationInstructionsOut(
+        method=VerificationMethod.DNS_TXT,
+        token=token,
+        dns_record_name=verification.dns_record_name(target.hostname),
+        dns_record_value=token,
+        well_known_url=verification.well_known_url(target.base_url),
+        well_known_body=token,
+    )
+
+
+@router.get("/targets/{target_id}/attempts", response_model=list[VerificationAttemptOut])
+def list_attempts(
+    target_id: uuid.UUID, user: TReader, db: DbSession
+) -> list[VerificationAttemptOut]:
+    get_target_or_404(db, user, target_id)
+    stmt = (
+        select(VerificationAttempt)
+        .where(VerificationAttempt.target_id == target_id)
+        .order_by(VerificationAttempt.created_at.desc())
+    )
+    return [attempt_out(a) for a in db.scalars(stmt)]
+
+
+def _log_attempt(
+    db: Session, target: Target, method: VerificationMethod, outcome: str, detail: str, actor: User
+) -> None:
+    db.add(
+        VerificationAttempt(
+            target_id=target.id, method=method, outcome=outcome, detail=detail, actor_id=actor.id
+        )
+    )
+
+
+def _mark_verified(target: Target, method: VerificationMethod, actor: User) -> None:
+    target.verification_status = VerificationStatus.VERIFIED
+    target.verification_method = method
+    target.verified_at = datetime.now(UTC)
+    target.verified_by = actor.id
+
+
+def _run_check(
+    target_id: uuid.UUID, method: VerificationMethod, actor: User, db: DbSession, request: Request
+) -> TargetOut:
+    target = get_target_or_404(db, actor, target_id)
+    if target.verification_status == VerificationStatus.VERIFIED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Target is already verified")
+    token = target.verification_token or ""
+
+    if method == VerificationMethod.DNS_TXT:
+        result = verification.check_dns_txt(target.hostname, token, verification.default_resolver)
+    else:
+        result = verification.check_well_known(target.base_url, token, verification.default_fetcher)
+
+    outcome = "verified" if result.ok else "failed"
+    if result.ok:
+        _mark_verified(target, method, actor)
+    else:
+        target.verification_status = VerificationStatus.PENDING
+    _log_attempt(db, target, method, outcome, result.detail, actor)
+    audit.record(
+        db,
+        actor=actor,
+        action=f"target.verify.{method.value}",
+        entity_type="target",
+        entity_id=target.id,
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={"outcome": outcome, "detail": result.detail},
+    )
+    db.commit()
+    if not result.ok:
+        raise HTTPException(422, result.detail)
+    return target_out(target)
+
+
+@router.post("/targets/{target_id}/verify/dns", response_model=TargetOut)
+def verify_dns(
+    target_id: uuid.UUID, actor: TVerifier, db: DbSession, request: Request
+) -> TargetOut:
+    return _run_check(target_id, VerificationMethod.DNS_TXT, actor, db, request)
+
+
+@router.post("/targets/{target_id}/verify/well-known", response_model=TargetOut)
+def verify_well_known(
+    target_id: uuid.UUID, actor: TVerifier, db: DbSession, request: Request
+) -> TargetOut:
+    return _run_check(target_id, VerificationMethod.WELL_KNOWN, actor, db, request)
+
+
+@router.put("/targets/{target_id}/verify/letter", response_model=TargetOut)
+async def upload_letter(
+    target_id: uuid.UUID,
+    actor: TVerifier,
+    db: DbSession,
+    request: Request,
+    file: UploadFile = File(...),
+) -> TargetOut:
+    target = get_target_or_404(db, actor, target_id)
+    if target.verification_status == VerificationStatus.VERIFIED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Target is already verified")
+    doc = await store_upload(file, DocumentKind.AUTHORIZATION_LETTER, actor)
+    db.add(doc)
+    db.flush()
+    target.letter_document_id = doc.id
+    target.verification_status = VerificationStatus.PENDING_REVIEW
+    _log_attempt(
+        db,
+        target,
+        VerificationMethod.SIGNED_LETTER,
+        "submitted",
+        f"Letter uploaded: {doc.filename} ({doc.sha256[:12]}…)",
+        actor,
+    )
+    audit.record(
+        db,
+        actor=actor,
+        action="target.verify.letter_upload",
+        entity_type="target",
+        entity_id=target.id,
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={"document_id": str(doc.id), "sha256": doc.sha256},
+    )
+    db.commit()
+    return target_out(target)
+
+
+@router.post("/targets/{target_id}/verify/letter/approve", response_model=TargetOut)
+def approve_letter(
+    target_id: uuid.UUID, actor: TVerifier, db: DbSession, request: Request
+) -> TargetOut:
+    target = get_target_or_404(db, actor, target_id)
+    if target.verification_status != VerificationStatus.PENDING_REVIEW:
+        raise HTTPException(status.HTTP_409_CONFLICT, "No letter is awaiting review")
+    if target.created_by == actor.id:
+        # Four-eyes: the person who registered the target can't approve its own letter.
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "A different reviewer must approve the authorization letter"
+        )
+    _mark_verified(target, VerificationMethod.SIGNED_LETTER, actor)
+    _log_attempt(
+        db,
+        target,
+        VerificationMethod.SIGNED_LETTER,
+        "verified",
+        "Authorization letter approved",
+        actor,
+    )
+    audit.record(
+        db,
+        actor=actor,
+        action="target.verify.letter_approve",
+        entity_type="target",
+        entity_id=target.id,
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={"document_id": str(target.letter_document_id)},
+    )
+    db.commit()
+    return target_out(target)
+
+
+@router.post("/targets/{target_id}/verification/revoke", response_model=TargetOut)
+def revoke_verification(
+    target_id: uuid.UUID, actor: TVerifier, db: DbSession, request: Request
+) -> TargetOut:
+    target = get_target_or_404(db, actor, target_id)
+    # Drop out of 'ready' first so the ready-requires-verified constraint holds.
+    target.status = TargetStatus.DRAFT
+    target.verification_status = VerificationStatus.REVOKED
+    target.verification_method = None
+    target.verified_at = None
+    target.verified_by = None
+    _log_attempt(
+        db, target, VerificationMethod.SIGNED_LETTER, "revoked", "Verification revoked", actor
+    )
+    audit.record(
+        db,
+        actor=actor,
+        action="target.verification_revoke",
+        entity_type="target",
+        entity_id=target.id,
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={},
+    )
+    db.commit()
+    return target_out(target)
+
+
+# ── Readiness & the gate ─────────────────────────────────────────────────────
+
+
+@router.post("/targets/{target_id}/ready", response_model=TargetOut)
+def mark_ready(target_id: uuid.UUID, actor: TManager, db: DbSession, request: Request) -> TargetOut:
+    target = get_target_or_404(db, actor, target_id)
+    if target.verification_status != VerificationStatus.VERIFIED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Ownership must be verified before a target is ready"
+        )
+    target.status = TargetStatus.READY
+    audit.record(
+        db,
+        actor=actor,
+        action="target.ready",
+        entity_type="target",
+        entity_id=target.id,
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={},
+    )
+    db.commit()
+    return target_out(target)
+
+
+@router.get("/targets/{target_id}/gate", response_model=GateDecisionOut)
+def target_gate(target_id: uuid.UUID, user: TReader, db: DbSession) -> GateDecisionOut:
+    target = get_target_or_404(db, user, target_id)
+    decision = evaluate_target(target)
+    return GateDecisionOut(actionable=decision.actionable, reasons=decision.reasons)
+
+
+@router.post("/targets/{target_id}/preflight", response_model=GateDecisionOut)
+def preflight(
+    target_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+) -> GateDecisionOut:
+    """Representative downstream action. Everything the engine will ever do passes
+    through assert_actionable first, so an unverified or out-of-window target is
+    unreachable regardless of what the caller asks for."""
+    target = get_target_or_404(db, actor, target_id)
+    try:
+        assert_actionable(target)
+    except TargetNotActionable as e:
+        audit.record(
+            db,
+            actor=actor,
+            action="target.preflight.blocked",
+            entity_type="target",
+            entity_id=target.id,
+            engagement_id=target.engagement_id,
+            target_id=target.id,
+            ip=client_ip(request),
+            details={"reasons": e.reasons},
+        )
+        db.commit()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"message": "Target is not actionable", "reasons": e.reasons}
+        ) from e
+    audit.record(
+        db,
+        actor=actor,
+        action="target.preflight.allowed",
+        entity_type="target",
+        entity_id=target.id,
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={},
+    )
+    db.commit()
+    return GateDecisionOut(actionable=True, reasons=[])

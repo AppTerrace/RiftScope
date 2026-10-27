@@ -72,3 +72,160 @@ class AuthConfigOut(BaseModel):
 class RoleOut(BaseModel):
     role: Role
     permissions: list[Permission]
+
+
+# ── Phase 1: engagements & authorization ────────────────────────────────────
+
+import uuid as _uuid  # noqa: E402
+from datetime import date, datetime  # noqa: E402
+
+from app.enums import (  # noqa: E402
+    Criticality,
+    DocumentKind,
+    EngagementStatus,
+    TargetStatus,
+    TargetType,
+    VerificationMethod,
+    VerificationStatus,
+)
+
+
+class OrganizationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    name: str
+    notes: str
+    created_at: datetime
+
+
+class OrganizationCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    notes: str = Field(default="", max_length=5000)
+
+
+class OrganizationUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=5000)
+
+
+class DocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    kind: DocumentKind
+    filename: str
+    content_type: str
+    size: int
+    sha256: str
+    uploaded_at: datetime
+
+
+class EngagementOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    organization_id: _uuid.UUID
+    organization_name: str
+    name: str
+    description: str
+    status: EngagementStatus
+    criticality: Criticality
+    window_start: datetime
+    window_end: datetime
+    roe_document: DocumentOut | None
+    roe_signed_by: str
+    roe_signed_on: date | None
+    window_open: bool
+    created_at: datetime
+
+
+class EngagementCreateIn(BaseModel):
+    organization_id: _uuid.UUID
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=5000)
+    criticality: Criticality = Criticality.MEDIUM
+    window_start: datetime
+    window_end: datetime
+
+
+class EngagementUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=5000)
+    criticality: Criticality | None = None
+    window_start: datetime | None = None
+    window_end: datetime | None = None
+    roe_signed_by: str | None = Field(default=None, max_length=200)
+    roe_signed_on: date | None = None
+
+
+class TargetOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    engagement_id: _uuid.UUID
+    type: TargetType
+    label: str
+    base_url: str
+    hostname: str
+    status: TargetStatus
+    verification_status: VerificationStatus
+    verification_method: VerificationMethod | None
+    verified_at: datetime | None
+    created_at: datetime
+
+
+class TargetCreateIn(BaseModel):
+    type: TargetType
+    label: str = Field(default="", max_length=200)
+    base_url: str = Field(min_length=1, max_length=2048)
+
+
+class TargetUpdateIn(BaseModel):
+    label: str | None = Field(default=None, max_length=200)
+    type: TargetType | None = None
+
+
+class VerificationInstructionsOut(BaseModel):
+    method: VerificationMethod
+    token: str
+    dns_record_name: str | None = None
+    dns_record_value: str | None = None
+    well_known_url: str | None = None
+    well_known_body: str | None = None
+
+
+class VerificationAttemptOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    method: VerificationMethod
+    outcome: str
+    detail: str
+    created_at: datetime
+
+
+class GateDecisionOut(BaseModel):
+    actionable: bool
+    reasons: list[str]
+
+
+class AuditLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    created_at: datetime
+    actor_email: str
+    action: str
+    entity_type: str
+    entity_id: str
+    engagement_id: _uuid.UUID | None
+    target_id: _uuid.UUID | None
+    details: dict
+    hash: str
+
+
+class AuditVerifyOut(BaseModel):
+    ok: bool
+    entries: int
+    first_bad_id: int | None
