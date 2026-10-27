@@ -118,9 +118,14 @@ The `/gallery` page renders every token and component.
 - **Phase 0 — Foundation** *(current)*: scaffold, Docker Compose, CI, token-based
   design system + component gallery, app shell, SSO + password auth, RBAC,
   seeded admin.
-- **Phase 1 — Engagement & authorization core**: Organization / Engagement /
-  Target / append-only AuditLog schema, per-target ownership verification, and a
-  hard data-layer gate so nothing acts on an unverified or out-of-window target.
+- **Phase 1 — Engagement & authorization core** *(done)*: Organization,
+  Engagement (RoE document, authorization window, criticality), Target and an
+  append-only, hash-chained AuditLog. Per-target ownership verification by DNS
+  TXT, /.well-known token, or a four-eyes signed letter. A target cannot reach
+  `ready` until verified (enforced by a DB CHECK constraint), and a hard gate
+  (`api/app/gate.py`) refuses any downstream action on a target that is not
+  verified, ready, inside an active engagement with a signed RoE, and within
+  its authorization window.
 
 ## Repository layout
 
