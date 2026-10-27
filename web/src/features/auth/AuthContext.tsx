@@ -1,0 +1,34 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+
+import { api, ApiError } from "@/lib/api";
+import type { Me } from "@/lib/types";
+import { AuthContext, type AuthValue } from "./auth-context";
+
+async function fetchMe(): Promise<Me | null> {
+  try {
+    return await api.get<Me>("/auth/me");
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) return null;
+    throw e;
+  }
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const qc = useQueryClient();
+  const query = useQuery({ queryKey: ["me"], queryFn: fetchMe, retry: false, staleTime: 30_000 });
+  const user = query.data ?? null;
+
+  const value: AuthValue = {
+    user,
+    isLoading: query.isLoading,
+    can: (permission) => user?.permissions.includes(permission) ?? false,
+    refetch: query.refetch,
+    logout: async () => {
+      await api.post("/auth/logout");
+      qc.setQueryData(["me"], null);
+      await qc.invalidateQueries();
+    },
+  };
+  return <AuthContext value={value}>{children}</AuthContext>;
+}

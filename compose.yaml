@@ -1,0 +1,48 @@
+name: riftscope
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: riftscope
+      POSTGRES_PASSWORD: ${RS_DB_PASSWORD:-riftscope}
+      POSTGRES_DB: riftscope
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U riftscope -d riftscope"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  api:
+    build: ./api
+    environment:
+      RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:-riftscope}@db:5432/riftscope
+      RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
+      RS_ENV: ${RS_ENV:-development}
+      RS_PUBLIC_URL: ${RS_PUBLIC_URL:-http://localhost:8080}
+      RS_CORS_ORIGINS: '["${RS_PUBLIC_URL:-http://localhost:8080}"]'
+      RS_ADMIN_EMAIL: ${RS_ADMIN_EMAIL:-admin@riftscope.local}
+      RS_ADMIN_PASSWORD: ${RS_ADMIN_PASSWORD:-}
+      RS_OIDC_ISSUER: ${RS_OIDC_ISSUER:-}
+      RS_OIDC_CLIENT_ID: ${RS_OIDC_CLIENT_ID:-}
+      RS_OIDC_CLIENT_SECRET: ${RS_OIDC_CLIENT_SECRET:-}
+      RS_OIDC_PROVIDER_NAME: ${RS_OIDC_PROVIDER_NAME:-SSO}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"
+
+  web:
+    build: ./web
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+
+volumes:
+  db-data:

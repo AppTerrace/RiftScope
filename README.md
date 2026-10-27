@@ -1,0 +1,119 @@
+# RiftScope
+
+A web platform for **authorized** penetration testing and security assessment.
+RiftScope is *manual-first*: a human tester drives, while automated scanners and
+optional AI only assist.
+
+> **Authorized use only.** Nothing is scanned until target ownership is verified
+> and a signed Rules of Engagement is on file. Unauthorized scanning is illegal.
+
+## Non-negotiable invariants
+
+These hold in every phase of the build:
+
+1. **Authorized targets only** — ownership is verified and a signed RoE is on
+   file before any target can be acted on.
+2. **AI proposes, human approves, engine acts** — the AI never sends traffic to
+   a target.
+3. **Non-destructive by default** — data-modifying and brute-force tests require
+   an explicit, separately-authorized opt-in.
+4. **Scope enforced below the AI** — an egress proxy constrains the engine; it
+   cannot reach anything the proxy does not allow.
+
+## Stack
+
+| Layer     | Technology                                        |
+| --------- | ------------------------------------------------- |
+| Frontend  | React + Vite + TypeScript + Tailwind v4 + Radix   |
+| Backend   | Python FastAPI, SQLAlchemy 2, Alembic             |
+| Database  | PostgreSQL 16                                     |
+| Packaging | Docker Compose                                    |
+
+## Quick start (Docker)
+
+```bash
+cp .env.example .env
+# Set a strong RS_SECRET_KEY, e.g.  openssl rand -hex 32
+docker compose up --build
+```
+
+- Web UI: http://localhost:8080
+- API docs: http://localhost:8080/api/docs
+
+On first boot an administrator is seeded from `RS_ADMIN_EMAIL`. If
+`RS_ADMIN_PASSWORD` is blank, a random password is generated and printed **once**
+in the `api` container logs (`docker compose logs api`).
+
+## Local development
+
+**Backend** (needs a running Postgres; `uv` installs dependencies):
+
+```bash
+cd api
+uv sync
+export RS_SECRET_KEY=dev RS_DATABASE_URL=postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope
+uv run alembic upgrade head
+uv run python -m app.seed
+uv run uvicorn app.main:app --reload
+```
+
+**Frontend** (proxies `/api` to `http://localhost:8000`):
+
+```bash
+cd web
+pnpm install
+pnpm dev
+```
+
+Visit http://localhost:5173. The **Design system** page (`/gallery`) renders every
+base component and token.
+
+## Checks
+
+```bash
+# API
+cd api && uv run ruff check . && uv run mypy app && uv run pytest
+
+# Web
+cd web && pnpm lint && pnpm exec tsc -b && pnpm test && pnpm build
+```
+
+CI (`.github/workflows/ci.yml`) runs all of the above plus a Docker Compose smoke
+test on every push and pull request.
+
+## Authentication & authorization
+
+- **Email/password** (Argon2 hashing, account lockout) and **OIDC SSO**
+  (authorization-code flow with PKCE). SSO is enabled when `RS_OIDC_ISSUER`,
+  `RS_OIDC_CLIENT_ID`, and `RS_OIDC_CLIENT_SECRET` are set.
+- **RBAC** with five roles — Admin, Lead, Tester, Developer, ClientViewer. The
+  permission matrix lives in `api/app/rbac.py` and is enforced server-side; the
+  frontend mirrors it (read-only) to hide what a user cannot do.
+- Sessions are signed, HTTP-only cookies with a per-user version so password
+  changes, role changes, and deactivation revoke outstanding sessions. A custom
+  header guards against CSRF.
+
+## Build phases
+
+- **Phase 0 — Foundation** *(current)*: scaffold, Docker Compose, CI, token-based
+  design system + component gallery, app shell, SSO + password auth, RBAC,
+  seeded admin.
+- **Phase 1 — Engagement & authorization core**: Organization / Engagement /
+  Target / append-only AuditLog schema, per-target ownership verification, and a
+  hard data-layer gate so nothing acts on an unverified or out-of-window target.
+
+## Repository layout
+
+```
+api/            FastAPI backend
+  app/          application code (config, models, rbac, routers, security)
+  alembic/      database migrations
+  tests/        pytest suite
+web/            React frontend
+  src/
+    components/ ui/ (design system) and layout/
+    features/   auth, users
+    lib/        api client, theme, types
+    pages/      routed pages (overview, gallery, …)
+compose.yaml    web + api + db
+```

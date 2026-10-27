@@ -1,0 +1,57 @@
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime configuration. Every value can be overridden with an RS_-prefixed env var."""
+
+    model_config = SettingsConfigDict(env_prefix="RS_", env_file=".env", extra="ignore")
+
+    env: str = "development"
+    database_url: str = "postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope"
+
+    # Session signing. MUST be overridden outside development.
+    secret_key: str = "dev-insecure-change-me"  # noqa: S105  (rejected in production)
+    session_cookie: str = "rs_session"
+    session_ttl_minutes: int = 60 * 8
+    cookie_secure: bool = False
+
+    # Public URL of the web app; used for OIDC redirects.
+    public_url: str = "http://localhost:5173"
+
+    # Seeded administrator (created once if no admin exists).
+    admin_email: str = "admin@riftscope.local"
+    admin_password: str | None = None
+    admin_name: str = "Administrator"
+
+    # Email/password fallback can be disabled once SSO is live.
+    password_login_enabled: bool = True
+    max_failed_logins: int = 10
+    lockout_minutes: int = 15
+
+    # OIDC SSO. Enabled when issuer + client id + secret are all set.
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    oidc_client_secret: str | None = None
+    oidc_provider_name: str = "SSO"
+    oidc_scopes: str = "openid email profile"
+    # Unknown SSO users are rejected unless auto-provisioning is turned on.
+    oidc_auto_provision: bool = False
+    oidc_default_role: str = "Developer"
+
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+
+    @property
+    def oidc_enabled(self) -> bool:
+        return bool(self.oidc_issuer and self.oidc_client_id and self.oidc_client_secret)
+
+    @property
+    def is_production(self) -> bool:
+        return self.env == "production"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
