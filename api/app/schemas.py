@@ -549,3 +549,43 @@ class ReportOut(BaseModel):
     base_report_id: _uuid.UUID | None
     generated_by_name: str
     created_at: datetime
+
+
+# ── Phase 7: on-prem & offline ───────────────────────────────────────────────
+
+
+class LicenseStatusOut(BaseModel):
+    installed: bool
+    state: str  # valid | grace | expired | invalid | unlicensed
+    org: str | None = None
+    license_id: str | None = None
+    target_cap: int | None = None
+    targets_used: int = 0
+    modules: list[str] = Field(default_factory=list)
+    issued_at: date | None = None
+    expires_at: date | None = None
+    days_to_expiry: int | None = None
+    grace_days_left: int | None = None
+    message: str = ""
+
+
+class OfflineBundleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    bundle_version: str
+    bundle_date: date
+    key_id: str
+    sha256: str
+    counts: dict
+    kinds: list[str]
+    active: bool
+    created_at: datetime
+
+
+class OfflineStatusOut(BaseModel):
+    air_gapped: bool
+    vendor_key_id: str
+    dev_vendor_key: bool
+    license: LicenseStatusOut
+    active_bundle: OfflineBundleOut | None = None

@@ -13,6 +13,7 @@ from app.routers import (
     engagements,
     findings,
     health,
+    offline,
     oidc,
     organizations,
     reports,
@@ -31,6 +32,8 @@ def create_app() -> FastAPI:
     settings = get_settings()
     if settings.is_production and settings.secret_key.startswith("dev-"):
         raise RuntimeError("RS_SECRET_KEY must be set in production")
+    if settings.is_production and settings.is_dev_vendor_key:
+        raise RuntimeError("RS_VENDOR_PUBLIC_KEY must be set to the real key in production")
 
     app = FastAPI(
         title="RiftScope API",
@@ -38,6 +41,14 @@ def create_app() -> FastAPI:
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
+
+    from app.offline.service import LicenseBlock
+
+    @app.exception_handler(LicenseBlock)
+    async def _license_block(request: Request, exc: LicenseBlock) -> Response:
+        return JSONResponse(
+            {"detail": {"message": exc.message, "code": exc.code}}, status_code=403
+        )
 
     @app.middleware("http")
     async def csrf_and_headers(
@@ -97,6 +108,7 @@ def create_app() -> FastAPI:
         specs.router,
         findings.router,
         reports.router,
+        offline.router,
         system.router,
         documents.router,
         audit.router,

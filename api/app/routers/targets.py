@@ -19,6 +19,7 @@ from app.enums import (
 )
 from app.gate import TargetNotActionable, assert_actionable, evaluate_target
 from app.models import Engagement, Target, User, VerificationAttempt
+from app.offline import service as offline_service
 from app.rbac import Permission
 from app.schemas import (
     GateDecisionOut,
@@ -69,6 +70,9 @@ def create_target(
     eng = get_engagement_or_404(db, actor, engagement_id)
     if eng.status == EngagementStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed engagement")
+    # License: respect expiry grace and the target cap (no-op when unlicensed).
+    offline_service.assert_mutations(db)
+    offline_service.assert_capacity(db)
     try:
         base_url, hostname = normalize_base_url(body.base_url)
     except InvalidTargetUrl as e:

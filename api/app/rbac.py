@@ -30,6 +30,7 @@ class Permission(StrEnum):
     FINDINGS_TRIAGE = "findings:triage"
     REPORTS_READ = "reports:read"
     AUDIT_READ = "audit:read"
+    SYSTEM_MANAGE = "system:manage"  # licenses, offline bundles (Admin only)
 
 
 _ALL = frozenset(Permission)

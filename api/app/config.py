@@ -43,6 +43,29 @@ class Settings(BaseSettings):
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
 
+    # ── Phase 7: on-prem & offline ──────────────────────────────────────────
+    # The trusted vendor Ed25519 public key that verifies content bundles and
+    # licenses. The default is a DEVELOPMENT key (its private half is in the repo
+    # under deploy/dev-keys); production MUST override RS_VENDOR_PUBLIC_KEY with
+    # the real key whose private half lives in a KMS/HSM.
+    vendor_public_key: str = (
+        "-----BEGIN PUBLIC KEY-----\n"
+        "MCowBQYDK2VwAyEAIbjpZ6sIY+vrS7qai9Pd+Dr9FiOHEiA3Qs8NAsjaZM4=\n"
+        "-----END PUBLIC KEY-----\n"
+    )
+    # Where verified offline bundle content is written on import.
+    offline_data_dir: str = "offline-data"
+    # Marks an air-gapped deployment (purely informational for the UI).
+    air_gapped: bool = False
+
+    @property
+    def vendor_public_key_bytes(self) -> bytes:
+        return self.vendor_public_key.encode("utf-8")
+
+    @property
+    def is_dev_vendor_key(self) -> bool:
+        return "IbjpZ6sIY" in self.vendor_public_key
+
     @property
     def oidc_enabled(self) -> bool:
         return bool(self.oidc_issuer and self.oidc_client_id and self.oidc_client_secret)

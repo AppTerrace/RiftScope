@@ -12,6 +12,7 @@ from app import audit
 from app.deps import DbSession, client_ip, require
 from app.enums import ReportKind
 from app.models import Report, User
+from app.offline import service as offline_service
 from app.rbac import Permission
 from app.reporting.generate import ReportFormatError, generate
 from app.reporting.pdf import PdfUnavailable
@@ -48,6 +49,8 @@ def create_report(
     request: Request,
 ) -> ReportOut:
     eng = get_engagement_or_404(db, actor, engagement_id)
+    offline_service.assert_mutations(db)
+    offline_service.assert_module(db, "reporting")
 
     base: Report | None = None
     if body.kind == ReportKind.DELTA:

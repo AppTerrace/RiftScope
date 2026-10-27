@@ -23,6 +23,7 @@ dependencies = [
   "pypdf>=4.0",
   "cvss>=3.0",
   "openpyxl>=3.1",
+  "cryptography>=42",
 ]
 
 [dependency-groups]

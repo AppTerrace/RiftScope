@@ -7,7 +7,6 @@ from app.enums import (
     Confidence,
     DataSensitivity,
     EngagementStatus,
-    FindingStatus,
     Priority,
     Severity,
 )
@@ -42,7 +41,10 @@ def _ready_scannable_target(db, make_engagement, vuln_server):
 
 
 def _run_full_scan(client, target_id, timeout=20.0):
-    r = client.post(f"/api/targets/{target_id}/scans", json={"profile": "full", "intensity": "thorough"})
+    r = client.post(
+        f"/api/targets/{target_id}/scans",
+        json={"profile": "full", "intensity": "thorough"},
+    )
     assert r.status_code == 201, r.text
     scan = r.json()
     assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
@@ -90,7 +92,9 @@ def test_priority_proposal() -> None:
 
     assert propose_priority(Severity.CRITICAL, Confidence.LOW) == Priority.P1
     assert propose_priority(Severity.HIGH, Confidence.LOW) == Priority.P2
-    assert propose_priority(Severity.HIGH, Confidence.LOW, DataSensitivity.RESTRICTED) == Priority.P1
+    assert (
+        propose_priority(Severity.HIGH, Confidence.LOW, DataSensitivity.RESTRICTED) == Priority.P1
+    )
     assert propose_priority(Severity.MEDIUM, Confidence.HIGH) == Priority.P3
     assert propose_priority(Severity.INFO, Confidence.HIGH) == Priority.P4
 
@@ -210,7 +214,9 @@ def test_risk_accept(client, make_user, login, make_engagement, db, vuln_server)
     fid = _header_finding(client, target.id)["id"]
 
     until = (date.today() + timedelta(days=90)).isoformat()
-    r = client.post(f"/api/findings/{fid}/risk-accept", json={"until": until, "reason": "compensating control"})
+    r = client.post(
+        f"/api/findings/{fid}/risk-accept", json={"until": until, "reason": "control"}
+    )
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["status"] == "risk_accepted"

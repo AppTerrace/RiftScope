@@ -528,6 +528,41 @@ class Report(TimestampMixin, Base):
     generator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[generated_by])
 
 
+class OfflineBundle(TimestampMixin, Base):
+    """A verified, imported content bundle (NVD CVE feeds, Nuclei templates,
+    CWE/OWASP mappings). Signature and version were checked on import."""
+
+    __tablename__ = "offline_bundles"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    bundle_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    bundle_date: Mapped[date] = mapped_column(Date, nullable=False)
+    key_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    counts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    kinds: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    imported_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class LicenseRecord(TimestampMixin, Base):
+    """An installed, signature-verified license. The most recent is authoritative."""
+
+    __tablename__ = "license_records"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    license_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    org: Mapped[str] = mapped_column(String(200), nullable=False)
+    target_cap: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    modules: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    issued_at: Mapped[date] = mapped_column(Date, nullable=False)
+    expires_at: Mapped[date] = mapped_column(Date, nullable=False)
+    grace_days: Mapped[int] = mapped_column(Integer, nullable=False, default=14)
+    key_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    raw: Mapped[str] = deferred(mapped_column(Text, nullable=False))
+    installed_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
 class SystemState(Base):
     """Single-row operational state. Currently the global scanning kill switch."""
 

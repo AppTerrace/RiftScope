@@ -17,6 +17,7 @@ from app import audit
 from app.deps import DbSession, client_ip, require
 from app.enums import CatalogFunctionStatus
 from app.models import CatalogFunction, SpecDocument, Target, User
+from app.offline import service as offline_service
 from app.rbac import Permission
 from app.schemas import (
     CatalogApproveIn,
@@ -48,6 +49,8 @@ def _ingest(
     data: bytes,
     request: Request,
 ) -> SpecDocument:
+    offline_service.assert_mutations(db)
+    offline_service.assert_module(db, "focus")
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded spec is empty")
     if len(data) > MAX_BYTES:

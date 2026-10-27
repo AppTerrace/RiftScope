@@ -8,9 +8,10 @@ from sqlalchemy import select
 from app import audit
 from app.db import get_sessionmaker
 from app.deps import DbSession, client_ip, require
-from app.enums import TERMINAL_SCAN_STATUSES, ScanStatus
+from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, User
+from app.offline import service as offline_service
 from app.rbac import Permission
 from app.scanning import killswitch
 from app.scanning.focus import focus_scope_endpoints
@@ -35,6 +36,9 @@ def plan_scan(
     """Step 1: build a plan. It AWAITS HUMAN APPROVAL before anything runs."""
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
+    offline_service.assert_mutations(db)  # license expiry grace (no-op when unlicensed)
+    if body.profile == ScanProfile.FOCUS:
+        offline_service.assert_module(db, "focus")
     target = get_target_or_404(db, actor, target_id)
 
     # The hard gate: refuse to even plan a scan on an unauthorized target.
