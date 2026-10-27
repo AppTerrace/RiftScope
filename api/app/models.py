@@ -23,6 +23,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
 
+from app.ai.types import AgentKind, ProposalStatus
 from app.db import Base, TimestampMixin
 from app.enums import (
     CatalogFunctionStatus,
@@ -561,6 +562,47 @@ class LicenseRecord(TimestampMixin, Base):
     key_id: Mapped[str] = mapped_column(String(32), nullable=False)
     raw: Mapped[str] = deferred(mapped_column(Text, nullable=False))
     installed_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class AiProposal(TimestampMixin, Base):
+    """A propose-only AI suggestion awaiting a human decision.
+
+    The AI never acts: it writes a proposal here, a human approves or rejects, and
+    approval applies the suggestion through the same gated, deterministic mutations the
+    rest of RiftScope uses. ``redaction`` records (by kind, never values) what was
+    stripped from evidence before any model saw it.
+    """
+
+    __tablename__ = "ai_proposals"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    agent: Mapped[AgentKind] = mapped_column(pg_enum(AgentKind, "ai_agent_kind"), nullable=False)
+    status: Mapped[ProposalStatus] = mapped_column(
+        pg_enum(ProposalStatus, "ai_proposal_status"),
+        nullable=False,
+        default=ProposalStatus.PENDING,
+    )
+    subject_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    subject_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    engagement_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("engagements.id"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    proposed: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="heuristic")
+    model: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    redaction: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    usage: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    apply_ref: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+    creator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[created_by])
+    reviewer: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[reviewed_by])
 
 
 class SystemState(Base):

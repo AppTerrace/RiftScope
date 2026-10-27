@@ -1,0 +1,155 @@
+"""Phase 8: AI layer API — propose-only agents behind a human approval gate.
+
+Requesting a proposal needs ai:propose; approving/rejecting (which applies a change)
+needs ai:approve plus the permission the agent's apply would require. The AI never
+acts on its own: these endpoints write proposals and, on human approval, run the
+agent's apply through the same gated mutations used elsewhere.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from app.ai import service
+from app.ai.agents import REGISTRY, AgentError
+from app.ai.providers import AiConfigError, AiDisabled, ProviderError
+from app.ai.types import AgentKind, ProposalStatus
+from app.deps import DbSession, require
+from app.models import AiProposal, User
+from app.rbac import Permission, has_permission
+from app.schemas import (
+    AiAgentOut,
+    AiProposalOut,
+    AiProposeIn,
+    AiRejectIn,
+    AiStatusOut,
+)
+
+router = APIRouter(prefix="/ai", tags=["ai"])
+
+Proposer = Annotated[User, Depends(require(Permission.AI_PROPOSE))]
+Approver = Annotated[User, Depends(require(Permission.AI_APPROVE))]
+
+
+def _name(u: User | None) -> str | None:
+    if u is None:
+        return None
+    return u.name or u.email
+
+
+def _out(p: AiProposal) -> AiProposalOut:
+    return AiProposalOut(
+        id=p.id,
+        agent=p.agent,
+        status=p.status,
+        subject_type=p.subject_type,
+        subject_id=p.subject_id,
+        engagement_id=p.engagement_id,
+        title=p.title,
+        summary=p.summary,
+        proposed=p.proposed,
+        rationale=p.rationale,
+        mode=p.mode,
+        model=p.model,
+        redaction=p.redaction,
+        usage=p.usage,
+        apply_ref=p.apply_ref,
+        created_by_name=_name(p.creator) or "",
+        reviewed_by_name=_name(p.reviewer),
+        reviewed_at=p.reviewed_at,
+        decision_note=p.decision_note,
+        created_at=p.created_at,
+    )
+
+
+@router.get("", response_model=AiStatusOut)
+def ai_status(user: Proposer) -> AiStatusOut:
+    return AiStatusOut(**service.status())
+
+
+@router.get("/agents", response_model=list[AiAgentOut])
+def list_agents(user: Proposer) -> list[AiAgentOut]:
+    return [
+        AiAgentOut(
+            kind=a.kind, title=a.title, description=a.description, subject_type=a.subject_type
+        )
+        for a in REGISTRY.values()
+    ]
+
+
+@router.get("/proposals", response_model=list[AiProposalOut])
+def list_proposals(
+    user: Proposer,
+    db: DbSession,
+    status_filter: Annotated[ProposalStatus | None, Query(alias="status")] = None,
+    agent: AgentKind | None = None,
+    engagement_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+) -> list[AiProposalOut]:
+    rows = service.list_proposals(
+        db,
+        status_filter=status_filter,
+        agent_filter=agent,
+        engagement_id=engagement_id,
+        limit=limit,
+    )
+    return [_out(p) for p in rows]
+
+
+@router.post("/proposals", response_model=AiProposalOut, status_code=status.HTTP_201_CREATED)
+def create_proposal(body: AiProposeIn, actor: Proposer, db: DbSession) -> AiProposalOut:
+    try:
+        proposal = service.propose(db, body.agent, body.subject_id, actor)
+    except AiDisabled as e:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(e)) from e
+    except AiConfigError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    except ProviderError as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+    except AgentError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    return _out(proposal)
+
+
+@router.get("/proposals/{proposal_id}", response_model=AiProposalOut)
+def get_proposal(proposal_id: uuid.UUID, user: Proposer, db: DbSession) -> AiProposalOut:
+    proposal = service.get(db, proposal_id)
+    if proposal is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+    return _out(proposal)
+
+
+@router.post("/proposals/{proposal_id}/approve", response_model=AiProposalOut)
+def approve_proposal(proposal_id: uuid.UUID, actor: Approver, db: DbSession) -> AiProposalOut:
+    proposal = service.get(db, proposal_id)
+    if proposal is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+    agent = REGISTRY[AgentKind(proposal.agent)]
+    # Applying requires the same permission the underlying action requires.
+    if not has_permission(actor.role, agent.apply_permission):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"Approving this proposal requires {agent.apply_permission.value}",
+        )
+    try:
+        proposal = service.approve(db, proposal, actor)
+    except AgentError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    return _out(proposal)
+
+
+@router.post("/proposals/{proposal_id}/reject", response_model=AiProposalOut)
+def reject_proposal(
+    proposal_id: uuid.UUID, body: AiRejectIn, actor: Approver, db: DbSession
+) -> AiProposalOut:
+    proposal = service.get(db, proposal_id)
+    if proposal is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+    try:
+        proposal = service.reject(db, proposal, actor, body.note)
+    except AgentError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    return _out(proposal)

@@ -1,0 +1,26 @@
+"""Agent registry — the five propose-only agents, keyed by kind."""
+
+from __future__ import annotations
+
+from app.ai.agents.base import Agent, AgentError, AgentInput
+from app.ai.agents.planner import PlannerAgent
+from app.ai.agents.remediation import RemediationAgent
+from app.ai.agents.reporter import ReporterAgent
+from app.ai.agents.spec import SpecAgent
+from app.ai.agents.triage import TriageAgent
+from app.ai.types import AgentKind
+
+REGISTRY: dict[AgentKind, Agent] = {
+    AgentKind.SPEC: SpecAgent(),
+    AgentKind.PLANNER: PlannerAgent(),
+    AgentKind.TRIAGE: TriageAgent(),
+    AgentKind.REPORTER: ReporterAgent(),
+    AgentKind.REMEDIATION: RemediationAgent(),
+}
+
+
+def get_agent(kind: AgentKind) -> Agent:
+    return REGISTRY[kind]
+
+
+__all__ = ["REGISTRY", "Agent", "AgentError", "AgentInput", "get_agent"]

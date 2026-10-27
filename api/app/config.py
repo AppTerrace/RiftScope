@@ -58,6 +58,22 @@ class Settings(BaseSettings):
     # Marks an air-gapped deployment (purely informational for the UI).
     air_gapped: bool = False
 
+    # ── Phase 8: AI layer (optional, propose-only) ──────────────────────────
+    # The AI layer only ever PROPOSES; a human approves and the deterministic
+    # engine acts. It can be turned off entirely (ai_enabled=False or mode
+    # "disabled"). Default mode is the built-in deterministic proposer, which
+    # needs no external model and makes no network calls — a safe air-gapped
+    # default. Switch to a self-hosted OpenAI-compatible endpoint for an
+    # offline model, or to hosted Claude on a connected install.
+    ai_enabled: bool = True
+    ai_mode: str = "heuristic"  # heuristic | self_hosted | anthropic | disabled
+    ai_model: str = "claude-opus-5-5"  # hosted model id, or the self-hosted served name
+    ai_base_url: str | None = None  # self-hosted OpenAI-compatible base, e.g. http://llm:8000/v1
+    ai_api_key: str | None = None  # hosted key, or self-hosted key if required
+    ai_timeout_s: int = 60
+    ai_max_evidence_chars: int = 6000  # evidence is truncated to this before redaction
+    ai_redact_pii: bool = True  # redact emails/PII in addition to secrets
+
     @property
     def vendor_public_key_bytes(self) -> bytes:
         return self.vendor_public_key.encode("utf-8")

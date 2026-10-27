@@ -589,3 +589,59 @@ class OfflineStatusOut(BaseModel):
     dev_vendor_key: bool
     license: LicenseStatusOut
     active_bundle: OfflineBundleOut | None = None
+
+
+# ── Phase 8: AI layer (propose-only) ─────────────────────────────────────────
+
+from app.ai.types import AgentKind, ProposalStatus  # noqa: E402
+
+
+class AiStatusOut(BaseModel):
+    enabled: bool
+    mode: str  # heuristic | self_hosted | anthropic | disabled | misconfigured
+    configured_mode: str
+    model_label: str
+    offline: bool
+    air_gapped: bool
+    redact_pii: bool
+    base_url_set: bool
+    error: str | None = None
+
+
+class AiAgentOut(BaseModel):
+    kind: AgentKind
+    title: str
+    description: str
+    subject_type: str
+
+
+class AiProposeIn(BaseModel):
+    agent: AgentKind
+    subject_id: _uuid.UUID
+
+
+class AiRejectIn(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+class AiProposalOut(BaseModel):
+    id: _uuid.UUID
+    agent: AgentKind
+    status: ProposalStatus
+    subject_type: str
+    subject_id: _uuid.UUID
+    engagement_id: _uuid.UUID | None = None
+    title: str
+    summary: str
+    proposed: dict
+    rationale: str
+    mode: str
+    model: str
+    redaction: dict
+    usage: dict
+    apply_ref: str
+    created_by_name: str
+    reviewed_by_name: str | None = None
+    reviewed_at: datetime | None = None
+    decision_note: str
+    created_at: datetime

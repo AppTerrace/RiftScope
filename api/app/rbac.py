@@ -31,6 +31,8 @@ class Permission(StrEnum):
     REPORTS_READ = "reports:read"
     AUDIT_READ = "audit:read"
     SYSTEM_MANAGE = "system:manage"  # licenses, offline bundles (Admin only)
+    AI_PROPOSE = "ai:propose"  # request an AI proposal (read + model call)
+    AI_APPROVE = "ai:approve"  # approve/reject a proposal (applies the change)
 
 
 _ALL = frozenset(Permission)
@@ -51,6 +53,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FINDINGS_TRIAGE,
             Permission.REPORTS_READ,
             Permission.AUDIT_READ,
+            Permission.AI_PROPOSE,
+            Permission.AI_APPROVE,
         }
     ),
     Role.TESTER: frozenset(
@@ -61,6 +65,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FINDINGS_READ,
             Permission.FINDINGS_WRITE,
             Permission.REPORTS_READ,
+            Permission.AI_PROPOSE,
         }
     ),
     Role.DEVELOPER: frozenset(
@@ -70,6 +75,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FINDINGS_READ,
             Permission.FINDINGS_TRIAGE,
             Permission.REPORTS_READ,
+            Permission.AI_PROPOSE,
         }
     ),
     Role.CLIENT_VIEWER: frozenset(

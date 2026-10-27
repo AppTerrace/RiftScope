@@ -7,6 +7,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import get_settings
 from app.routers import (
+    ai,
     audit,
     auth,
     documents,
@@ -112,6 +113,7 @@ def create_app() -> FastAPI:
         system.router,
         documents.router,
         audit.router,
+        ai.router,
     ):
         app.include_router(r, prefix="/api")
     return app
