@@ -44,6 +44,7 @@ import {
   Tr,
 } from "@/components/ui";
 import { EngagementFindingsPanel } from "@/features/findings/EngagementFindingsPanel";
+import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { ScansPanel } from "@/features/scans/ScansPanel";
 import { TargetVerifyDialog } from "@/features/targets/TargetVerifyDialog";
 import { useAuth } from "@/features/auth/useAuth";
@@ -132,6 +133,7 @@ export function EngagementDetailPage() {
           <TargetsPanel engagement={e} />
           {can("findings:read") && <EngagementFindingsPanel engagementId={e.id} />}
           {can("targets:read") && <ScansPanel engagementId={e.id} />}
+          {can("reports:read") && <ReportsPanel engagementId={e.id} />}
         </div>
 
         {/* Engagement facts + RoE (side column) */}

@@ -142,6 +142,43 @@ export const RESOLUTION_STACK: Record<import("./types").ResolutionStack, string>
   ruby: "Ruby",
 };
 
+
+// ── Phase 6 ────────────────────────────────────────────────────────────────
+
+import type { ReportFormat, ReportKind, ReportLang } from "./types";
+
+export const REPORT_KIND: Record<ReportKind, { label: string; hint: string }> = {
+  executive: { label: "Executive summary", hint: "Risk posture for leadership" },
+  technical: { label: "Technical report", hint: "Every finding, in full" },
+  tracker: { label: "Tracker export", hint: "Spreadsheet or issue tracker" },
+  delta: { label: "Delta report", hint: "Change since a prior report" },
+  closure: { label: "Closure letter", hint: "Formal end-of-assessment letter" },
+};
+
+export const REPORT_FORMAT: Record<ReportFormat, string> = {
+  pdf: "PDF",
+  docx: "Word (DOCX)",
+  sarif: "SARIF",
+  json: "JSON",
+  csv: "CSV",
+  xlsx: "Excel (XLSX)",
+  jira: "Jira JSON",
+};
+
+export const REPORT_LANG: Record<ReportLang, string> = {
+  en: "English",
+  id: "Bahasa Indonesia",
+};
+
+// Mirrors the backend REPORT_FORMATS matrix.
+export const REPORT_FORMATS: Record<ReportKind, ReportFormat[]> = {
+  executive: ["pdf", "docx", "json"],
+  technical: ["pdf", "docx", "sarif", "json"],
+  tracker: ["csv", "xlsx", "jira", "json"],
+  delta: ["pdf", "docx", "json"],
+  closure: ["pdf", "docx"],
+};
+
 export const ENGINE_LABEL: Record<ScanEngine, string> = {
   baseline: "Baseline",
   nuclei: "Nuclei",

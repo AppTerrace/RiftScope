@@ -314,6 +314,28 @@ export interface ResolutionGuide {
   references: string[];
 }
 
+// ── Phase 6: reporting ─────────────────────────────────────────────────────
+
+export type ReportKind = "executive" | "technical" | "tracker" | "delta" | "closure";
+export type ReportFormat = "pdf" | "docx" | "sarif" | "json" | "csv" | "xlsx" | "jira";
+export type ReportLang = "en" | "id";
+
+export interface Report {
+  id: string;
+  engagement_id: string;
+  kind: ReportKind;
+  format: ReportFormat;
+  lang: ReportLang;
+  title: string;
+  filename: string;
+  content_type: string;
+  size: number;
+  finding_count: number;
+  base_report_id: string | null;
+  generated_by_name: string;
+  created_at: string;
+}
+
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────
 
 export type SpecFormat = "markdown" | "openapi" | "postman" | "docx" | "pdf";
