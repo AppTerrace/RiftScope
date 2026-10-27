@@ -110,9 +110,36 @@ export const FINDING_STATUS: Record<
 > = {
   open: { label: "Open", tone: "pending" },
   confirmed: { label: "Confirmed", tone: "danger" },
+  assigned: { label: "Assigned", tone: "pending" },
+  in_progress: { label: "In progress", tone: "pending" },
+  fix_claimed: { label: "Fix claimed", tone: "pending" },
+  retest: { label: "Retesting", tone: "pending" },
+  closed: { label: "Closed", tone: "accent" },
+  reopened: { label: "Reopened", tone: "danger" },
+  risk_accepted: { label: "Risk accepted", tone: "neutral" },
   false_positive: { label: "False positive", tone: "neutral" },
   remediated: { label: "Remediated", tone: "accent" },
-  risk_accepted: { label: "Risk accepted", tone: "neutral" },
+};
+
+export const PRIORITY: Record<
+  import("./types").Priority,
+  { label: string; hint: string; tone: "danger" | "pending" | "neutral" }
+> = {
+  p1: { label: "P1", hint: "Urgent — fix now", tone: "danger" },
+  p2: { label: "P2", hint: "High — fix this cycle", tone: "danger" },
+  p3: { label: "P3", hint: "Medium — scheduled", tone: "pending" },
+  p4: { label: "P4", hint: "Low — backlog", tone: "neutral" },
+};
+
+export const RESOLUTION_STACK: Record<import("./types").ResolutionStack, string> = {
+  generic: "Generic",
+  node: "Node.js",
+  python: "Python",
+  java: "Java",
+  dotnet: ".NET",
+  php: "PHP",
+  go: "Go",
+  ruby: "Ruby",
 };
 
 export const ENGINE_LABEL: Record<ScanEngine, string> = {

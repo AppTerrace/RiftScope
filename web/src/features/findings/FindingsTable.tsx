@@ -14,7 +14,7 @@ import {
   Tr,
 } from "@/components/ui";
 import { relativeTime } from "@/lib/format";
-import { CONFIDENCE, FINDING_STATUS } from "@/lib/labels";
+import { CONFIDENCE, FINDING_STATUS, PRIORITY } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
 import { FindingDetailDialog } from "./FindingDetailDialog";
 
@@ -49,10 +49,11 @@ export function FindingsTable({
       <Table framed={false}>
         <Thead>
           <Tr>
+            <Th className="w-14">Prio</Th>
             <Th className="w-24">Severity</Th>
             <Th>Finding</Th>
             {showHost && <Th>Target</Th>}
-            <Th>CVSS</Th>
+            <Th>CVSS 4.0</Th>
             <Th>Status</Th>
             <Th className="text-right">Seen</Th>
           </Tr>
@@ -61,10 +62,22 @@ export function FindingsTable({
           {rows.map((f) => (
             <Tr key={f.id} className="cursor-pointer" onClick={() => setOpenId(f.id)}>
               <Td>
+                {f.priority ? (
+                  <Badge tone={PRIORITY[f.priority].tone === "danger" ? "danger" : "outline"} mono>
+                    {PRIORITY[f.priority].label}
+                  </Badge>
+                ) : (
+                  <span className="text-fg-subtle">—</span>
+                )}
+              </Td>
+              <Td>
                 <SeverityBadge severity={f.severity} />
               </Td>
               <Td>
-                <div className="font-medium text-fg">{f.title}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-medium text-fg">{f.title}</span>
+                  {f.is_manual && <Badge tone="outline" mono>manual</Badge>}
+                </div>
                 <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
                   <span className="font-mono">{f.cwe}</span>
                   {f.endpoint && <span className="font-mono">· {f.endpoint}{f.param && `?${f.param}`}</span>}
@@ -73,10 +86,17 @@ export function FindingsTable({
               </Td>
               {showHost && <Td className="font-mono text-xs text-fg-muted">{f.target_hostname}</Td>}
               <Td className="font-mono text-xs tabular-nums text-fg">
-                {f.cvss_score > 0 ? f.cvss_score.toFixed(1) : "—"}
+                <span className="inline-flex items-center gap-1">
+                  {f.cvss4_score > 0 ? f.cvss4_score.toFixed(1) : "—"}
+                  <span
+                    aria-hidden
+                    title={f.severity_confirmed ? "Human-confirmed" : "Engine proposed"}
+                    className={`size-1.5 rounded-full ${f.severity_confirmed ? "bg-accent-line" : "border border-fg-subtle"}`}
+                  />
+                </span>
               </Td>
               <Td>
-                <Badge tone={FINDING_STATUS[f.status].tone === "accent" ? "accent" : "outline"} mono>
+                <Badge tone={FINDING_STATUS[f.status].tone === "accent" ? "accent" : FINDING_STATUS[f.status].tone === "danger" ? "danger" : "outline"} mono>
                   {FINDING_STATUS[f.status].label}
                 </Badge>
               </Td>

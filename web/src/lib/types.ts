@@ -152,9 +152,26 @@ export type ScanEngine = "baseline" | "nuclei" | "zap";
 export type FindingStatus =
   | "open"
   | "confirmed"
+  | "assigned"
+  | "in_progress"
+  | "fix_claimed"
+  | "retest"
+  | "closed"
+  | "reopened"
+  | "risk_accepted"
   | "false_positive"
-  | "remediated"
-  | "risk_accepted";
+  | "remediated";
+
+export type Priority = "p1" | "p2" | "p3" | "p4";
+export type ResolutionStack =
+  | "generic"
+  | "node"
+  | "python"
+  | "java"
+  | "dotnet"
+  | "php"
+  | "go"
+  | "ruby";
 export type TestClass =
   | "security_headers"
   | "banner_disclosure"
@@ -239,6 +256,28 @@ export interface Finding {
   created_at: string;
   catalog_function_id: string | null;
   trace: FindingTrace | null;
+  // Phase 5
+  cvss4_vector: string;
+  cvss4_score: number;
+  cvss4_proposed_vector: string;
+  severity_confirmed: boolean;
+  priority: Priority | null;
+  assignee: Assignee | null;
+  fix_note: string;
+  test_class: string;
+  is_manual: boolean;
+  last_retest_at: string | null;
+  retest_reproduced: boolean | null;
+  risk_accepted_until: string | null;
+  risk_accepted_by: string | null;
+  allowed_transitions: FindingStatus[];
+}
+
+export interface Assignee {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
 }
 
 export interface FindingRow {
@@ -248,14 +287,31 @@ export interface FindingRow {
   severity: Severity;
   confidence: Confidence;
   cvss_score: number;
+  cvss4_score: number;
+  severity_confirmed: boolean;
+  priority: Priority | null;
   cwe: string;
   owasp_category: string;
   endpoint: string;
   param: string;
   engine: ScanEngine;
   status: FindingStatus;
+  is_manual: boolean;
   last_seen_at: string;
   target_hostname: string;
+}
+
+export interface ResolutionGuide {
+  id: string;
+  cwe: string;
+  stack: ResolutionStack;
+  title: string;
+  summary: string;
+  short_term: string;
+  permanent_fix: string;
+  code_example: string;
+  code_language: string;
+  references: string[];
 }
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────

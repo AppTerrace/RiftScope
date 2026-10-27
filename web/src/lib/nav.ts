@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  BookOpen,
   Building2,
   Component,
   Crosshair,
@@ -36,10 +37,13 @@ export const NAV: NavItem[] = [
     description: "Ownership-verified assets inside an authorization window" },
   { id: "findings", label: "Findings", to: "/findings", icon: ShieldAlert, group: "Assess", key: "f",
     permission: "findings:read",
-    description: "Everything the deterministic engine surfaced, ranked by severity" },
+    description: "Triage, rate and drive findings to closed" },
   { id: "scans", label: "Scans", to: "/scans", icon: Radar, group: "Assess", key: "s",
     permission: "targets:read",
     description: "Plan, approve and track scans; the kill switch lives here" },
+  { id: "resolutions", label: "Resolutions", to: "/resolutions", icon: BookOpen, group: "Assess",
+    key: "r", permission: "findings:read",
+    description: "Remediation guidance keyed by CWE × stack" },
   { id: "organizations", label: "Organizations", to: "/organizations", icon: Building2,
     group: "Govern", key: "c", permission: "orgs:manage",
     description: "Client organizations you assess for" },
