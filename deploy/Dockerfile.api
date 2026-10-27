@@ -1,0 +1,43 @@
+# RiftScope API — self-contained image for air-gapped / on-prem deployment.
+#
+# The image is BUILT on a connected host; at RUNTIME it makes no outbound
+# internet connections for its own operation. Content updates arrive as signed
+# bundles (see riftbundle) and the license is a signed file — never fetched.
+# The only egress at runtime is the scan engine's traffic to AUTHORIZED targets,
+# which is scope-enforced at the app's egress proxy (and should also be pinned
+# by a host firewall allowlist — see deploy/README.md).
+FROM python:3.13-slim
+
+# System deps: psql client (migrations wait), Node (for HTML->PDF via Playwright),
+# and the Chromium runtime libraries Playwright needs.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl gnupg postgresql-client \
+ && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+ && apt-get install -y --no-install-recommends nodejs \
+ && rm -rf /var/lib/apt/lists/*
+
+# uv (pinned) for reproducible Python deps.
+COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /usr/local/bin/uv
+
+WORKDIR /app
+
+# Python dependencies first, for layer caching.
+COPY api/pyproject.toml api/uv.lock ./
+RUN uv sync --frozen --no-dev
+
+# Playwright + Chromium, baked into the image at build time (no runtime fetch).
+# Installed in /app so `node app/reporting/html_to_pdf.cjs` resolves it.
+RUN npm init -y >/dev/null \
+ && npm install playwright@1.49.1 \
+ && npx playwright install --with-deps chromium
+
+COPY api/ ./
+
+ENV RS_ENV=production \
+    RS_AIR_GAPPED=true \
+    PYTHONUNBUFFERED=1
+
+EXPOSE 8000
+
+# Apply migrations, seed the admin + resolution library, then serve.
+CMD ["sh", "-c", "uv run alembic upgrade head && uv run python -m app.seed && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000"]

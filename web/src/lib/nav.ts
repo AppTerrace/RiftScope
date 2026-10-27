@@ -7,6 +7,7 @@ import {
   FolderKanban,
   ShieldAlert,
   Gauge,
+  KeyRound,
   ScrollText,
   Radar,
   UsersRound,
@@ -51,6 +52,9 @@ export const NAV: NavItem[] = [
     permission: "audit:read", description: "Append-only record of privileged actions" },
   { id: "users", label: "Users", to: "/users", icon: UsersRound, group: "Govern", key: "u",
     permission: "users:read", description: "Team members, roles and access" },
+  { id: "offline", label: "Licensing & Offline", to: "/system/offline", icon: KeyRound, group: "System",
+    key: "l", permission: "system:manage",
+    description: "Signed licenses and offline content bundles" },
   { id: "gallery", label: "Design system", to: "/gallery", icon: Component, group: "System",
     key: "d", description: "Tokens and base components" },
 ];

@@ -10,6 +10,7 @@ import { FindingsPage } from "@/features/findings/FindingsPage";
 import { ResolutionLibraryPage } from "@/features/findings/ResolutionLibraryPage";
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
 import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
+import { OfflinePage } from "@/features/system/OfflinePage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
 import { UsersPage } from "@/features/users/UsersPage";
 import { GalleryPage } from "@/pages/GalleryPage";
@@ -103,6 +104,14 @@ export function App() {
           element={
             <ProtectedRoute permission="users:read">
               <UsersPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="system/offline"
+          element={
+            <ProtectedRoute permission="system:manage">
+              <OfflinePage />
             </ProtectedRoute>
           }
         />

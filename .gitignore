@@ -19,3 +19,9 @@ coverage/
 .idea/
 .vscode/
 *.tsbuildinfo
+
+# Deployment secrets & generated keys (dev vendor keys under deploy/dev-keys are tracked)
+deploy/offline.env
+deploy/keys/
+*.riftbundle
+*.riftlicense

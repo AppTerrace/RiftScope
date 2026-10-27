@@ -1,0 +1,87 @@
+# RiftScope — air-gapped / on-prem deployment.
+#
+# Three services on two networks:
+#   web  ── edge ──  api  ── data (internal) ──  db
+#
+#   • db  lives ONLY on the `data` network, which is `internal: true` — it has
+#     no route off the host and is unreachable from outside the compose.
+#   • api talks to db over `data` and is reachable by web over `edge`.
+#   • web publishes the only host port and reverse-proxies /api to api.
+#
+# The application needs NO outbound internet for its own operation: content
+# updates arrive as signed bundles imported through the UI/API, and the license
+# is a signed file. Scan-engine traffic to AUTHORIZED targets is the one egress
+# RiftScope makes; it is scope-enforced at the app's egress proxy and should be
+# further pinned by a host-firewall allowlist (see deploy/README.md). In a true
+# air-gap the host itself has no internet route.
+#
+#   docker compose -f deploy/docker-compose.offline.yml up -d --build
+#
+# Secrets (RS_SECRET_KEY, RS_VENDOR_PUBLIC_KEY, admin bootstrap) come from
+# deploy/offline.env — copy deploy/offline.env.example and fill it in first.
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: riftscope
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-riftscope}
+      POSTGRES_DB: riftscope
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U riftscope -d riftscope"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    image: riftscope/api:offline
+    restart: unless-stopped
+    env_file:
+      - offline.env
+    environment:
+      RS_ENV: production
+      RS_AIR_GAPPED: "true"
+      RS_DATABASE_URL: postgresql+psycopg://riftscope:${POSTGRES_PASSWORD:-riftscope}@db:5432/riftscope
+      RS_PUBLIC_URL: ${RS_PUBLIC_URL:-http://localhost:8080}
+      RS_CORS_ORIGINS: '["${RS_PUBLIC_URL:-http://localhost:8080}"]'
+      RS_COOKIE_SECURE: ${RS_COOKIE_SECURE:-false}
+      # Verified bundle content is written here; kept on a named volume.
+      RS_OFFLINE_DATA_DIR: /data/offline
+    volumes:
+      - offline-data:/data/offline
+    networks:
+      - data
+      - edge
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    image: riftscope/web:offline
+    restart: unless-stopped
+    ports:
+      - "${RS_HTTP_PORT:-8080}:80"
+    networks:
+      - edge
+    depends_on:
+      - api
+
+networks:
+  data:
+    internal: true   # db is isolated: no path off the host
+  edge:
+
+volumes:
+  db-data:
+  offline-data:
