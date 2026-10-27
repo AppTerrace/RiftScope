@@ -10,6 +10,7 @@ import {
   KeyRound,
   ScrollText,
   Radar,
+  Sparkles,
   UsersRound,
 } from "lucide-react";
 
@@ -52,6 +53,9 @@ export const NAV: NavItem[] = [
     permission: "audit:read", description: "Append-only record of privileged actions" },
   { id: "users", label: "Users", to: "/users", icon: UsersRound, group: "Govern", key: "u",
     permission: "users:read", description: "Team members, roles and access" },
+  { id: "ai", label: "AI Console", to: "/system/ai", icon: Sparkles, group: "System",
+    key: "i", permission: "ai:propose",
+    description: "Propose-only agents; review and approve suggestions" },
   { id: "offline", label: "Licensing & Offline", to: "/system/offline", icon: KeyRound, group: "System",
     key: "l", permission: "system:manage",
     description: "Signed licenses and offline content bundles" },

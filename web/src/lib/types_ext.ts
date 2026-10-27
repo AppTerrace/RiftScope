@@ -46,3 +46,50 @@ export interface OfflineStatus {
   license: LicenseStatus;
   active_bundle: OfflineBundle | null;
 }
+
+/* ── Phase 8: AI layer (propose-only) ──────────────────────────────────── */
+
+export type AgentKind = "spec" | "planner" | "triage" | "reporter" | "remediation";
+export type ProposalStatus = "pending" | "applied" | "approved" | "rejected";
+
+export interface AiStatus {
+  enabled: boolean;
+  mode: string; // heuristic | self_hosted | anthropic | disabled | misconfigured
+  configured_mode: string;
+  model_label: string;
+  offline: boolean;
+  air_gapped: boolean;
+  redact_pii: boolean;
+  base_url_set: boolean;
+  error: string | null;
+}
+
+export interface AiAgent {
+  kind: AgentKind;
+  title: string;
+  description: string;
+  subject_type: string;
+}
+
+export interface AiProposal {
+  id: string;
+  agent: AgentKind;
+  status: ProposalStatus;
+  subject_type: string;
+  subject_id: string;
+  engagement_id: string | null;
+  title: string;
+  summary: string;
+  proposed: Record<string, unknown>;
+  rationale: string;
+  mode: string;
+  model: string;
+  redaction: Record<string, number>;
+  usage: Record<string, number>;
+  apply_ref: string;
+  created_by_name: string;
+  reviewed_by_name: string | null;
+  reviewed_at: string | null;
+  decision_note: string;
+  created_at: string;
+}

@@ -9,6 +9,7 @@ import { EngagementsPage } from "@/features/engagements/EngagementsPage";
 import { FindingsPage } from "@/features/findings/FindingsPage";
 import { ResolutionLibraryPage } from "@/features/findings/ResolutionLibraryPage";
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
+import { AiConsolePage } from "@/features/ai/AiConsolePage";
 import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
 import { OfflinePage } from "@/features/system/OfflinePage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
@@ -112,6 +113,14 @@ export function App() {
           element={
             <ProtectedRoute permission="system:manage">
               <OfflinePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="system/ai"
+          element={
+            <ProtectedRoute permission="ai:propose">
+              <AiConsolePage />
             </ProtectedRoute>
           }
         />
