@@ -8,8 +8,9 @@
 FROM node:22-slim AS build
 WORKDIR /web
 
-# Enable the pinned pnpm via corepack (no network pull of a package manager).
-RUN corepack enable
+# Pin pnpm explicitly — corepack without a pinned version can pick a pnpm that
+# disagrees with the lockfile and breaks `--frozen-lockfile`.
+RUN npm install -g pnpm@10.28.0
 
 # Dependencies first, for layer caching.
 COPY web/package.json web/pnpm-lock.yaml ./
