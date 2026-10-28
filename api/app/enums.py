@@ -84,6 +84,10 @@ class TestClass(StrEnum):
     VERBOSE_ERRORS = "verbose_errors"
     DIRECTORY_LISTING = "directory_listing"
     INPUT_REFLECTION = "input_reflection"
+    INSECURE_COOKIES = "insecure_cookies"
+    SENSITIVE_FILES = "sensitive_files"
+    OPEN_REDIRECT = "open_redirect"
+    CORS_MISCONFIG = "cors_misconfig"
     NUCLEI = "nuclei"
     ZAP = "zap"
 
@@ -94,6 +98,10 @@ BASELINE_TEST_CLASSES = (
     TestClass.VERBOSE_ERRORS,
     TestClass.DIRECTORY_LISTING,
     TestClass.INPUT_REFLECTION,
+    TestClass.INSECURE_COOKIES,
+    TestClass.SENSITIVE_FILES,
+    TestClass.OPEN_REDIRECT,
+    TestClass.CORS_MISCONFIG,
 )
 
 

@@ -11,10 +11,12 @@ def test_planner_profiles_and_intensity(make_target) -> None:
     t = make_target(ready=True)
     quick = build_plan(ScanProfile.QUICK, ScanIntensity.PASSIVE, t)
     assert quick.severity_floor == Severity.HIGH
-    assert len(quick.test_classes) == 2  # passive = header reads only
+    assert len(quick.test_classes) == 4  # passive = response-header reads only
     full = build_plan(ScanProfile.FULL, ScanIntensity.THOROUGH, t)
     assert full.severity_floor == Severity.INFO
-    assert len(full.test_classes) == 5  # thorough adds directory listing
+    assert len(full.test_classes) == 9  # thorough adds active probes + enumeration
+    # passive is a strict subset of thorough, which probes strictly more.
+    assert set(quick.test_classes) < set(full.test_classes)
     assert full.estimated_requests > quick.estimated_requests
     assert t.hostname.lower() in full.scope_hosts
 
