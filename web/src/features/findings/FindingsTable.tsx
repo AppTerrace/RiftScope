@@ -46,7 +46,7 @@ export function FindingsTable({
 
   return (
     <>
-      <Table framed={false}>
+      <Table framed={false} minWidth="56rem">
         <Thead>
           <Tr>
             <Th className="w-14">Prio</Th>
@@ -79,9 +79,14 @@ export function FindingsTable({
                   {f.is_manual && <Badge tone="outline" mono>manual</Badge>}
                 </div>
                 <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
-                  <span className="font-mono">{f.cwe}</span>
-                  {f.cve && <span className="font-mono">· {f.cve}</span>}
-                  {f.endpoint && <span className="font-mono">· {f.endpoint}{f.param && `?${f.param}`}</span>}
+                  <span className="font-mono whitespace-nowrap">{f.cwe}</span>
+                  {f.cve && <span className="font-mono whitespace-nowrap">· {f.cve}</span>}
+                  {f.endpoint && (
+                    <span className="font-mono">
+                      · {f.endpoint}
+                      {f.param && f.param !== f.cve && `?${f.param}`}
+                    </span>
+                  )}
                   <span>· {CONFIDENCE[f.confidence]} confidence</span>
                 </div>
               </Td>

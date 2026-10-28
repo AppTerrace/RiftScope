@@ -95,7 +95,7 @@ export function GalleryPage() {
         title="Design system"
         description="Tokens first, components second. Every screen in RiftScope is assembled from what's on this page."
       />
-      <PageBody className="grid gap-10 lg:grid-cols-[160px_minmax(0,1fr)]">
+      <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[160px_minmax(0,1fr)]">
         <nav aria-label="Sections" className="hidden lg:block">
           <ul className="sticky top-6 space-y-px border-l border-border">
             {SECTIONS.map(([id, label]) => (
@@ -356,7 +356,7 @@ export function GalleryPage() {
           </Section>
 
           <Section id="states" title="States" note="Every view designs loading, empty, error and in-progress">
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2">
               <Panel>
                 <PanelHeader eyebrow="State" title="Loading (skeleton)" />
                 <TableSkeleton rows={3} cols={3} />

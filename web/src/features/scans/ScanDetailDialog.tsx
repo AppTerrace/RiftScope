@@ -206,7 +206,7 @@ function ScanFindings({ scan }: { scan: Scan }) {
                   <span className="block truncate font-mono text-xs text-fg-subtle">
                     {f.cwe}
                     {f.cve && ` · ${f.cve}`}
-                    {f.endpoint && ` · ${f.endpoint}${f.param ? `?${f.param}` : ""}`}
+                    {f.endpoint && ` · ${f.endpoint}${f.param && f.param !== f.cve ? `?${f.param}` : ""}`}
                   </span>
                 </span>
               </button>

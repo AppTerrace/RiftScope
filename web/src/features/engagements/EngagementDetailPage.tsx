@@ -105,7 +105,7 @@ export function EngagementDetailPage() {
   return (
     <div>
       {/* Header */}
-      <div className="border-b border-border bg-surface px-6 pt-4">
+      <div className="border-b border-border bg-surface px-4 pt-4 sm:px-6">
         <Link
           to="/engagements"
           className="inline-flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg"
@@ -129,7 +129,7 @@ export function EngagementDetailPage() {
         </div>
       </div>
 
-      <PageBody className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         {/* Targets + findings + scans (primary column, wide) */}
         <div className="space-y-5">
           <TargetsPanel engagement={e} />
@@ -155,6 +155,8 @@ export function EngagementDetailPage() {
               <Row label="Window state">
                 {e.window_open ? (
                   <Badge tone="accent">Open now</Badge>
+                ) : new Date(e.window_start) > new Date() ? (
+                  <Badge tone="outline">Not yet open</Badge>
                 ) : (
                   <Badge tone="outline">Closed</Badge>
                 )}

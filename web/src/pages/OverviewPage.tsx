@@ -21,7 +21,8 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { AuthConfig, Role, RoleInfo, User } from "@/lib/types";
+import type { AuthConfig, Engagement, FindingRow, FindingStatus, Organization, Role, RoleInfo, ScanRow, User } from "@/lib/types";
+import type { TargetRow } from "@/lib/types_ext";
 
 /* ── Readiness strip ─────────────────────────────────────────────── */
 
@@ -38,20 +39,26 @@ function Metric({ label, value, foot }: { label: string; value: ReactNode; foot:
 /* ── Authorization chain ─────────────────────────────────────────── */
 
 const GATES = [
-  { n: "01", title: "Ownership", body: "DNS TXT, /.well-known token, or signed letter", lands: "Phase 1" },
-  { n: "02", title: "Rules of Engagement", body: "Signed RoE with scope and criticality", lands: "Phase 1" },
-  { n: "03", title: "Window", body: "Inside the authorization window only", lands: "Phase 1" },
-  { n: "04", title: "Egress scope", body: "Proxy blocks anything out of scope", lands: "Planned" },
-  { n: "05", title: "Human approval", body: "AI proposes · human approves · engine acts", lands: "Planned" },
+  { n: "01", title: "Ownership", body: "DNS TXT, /.well-known token, or signed letter" },
+  { n: "02", title: "Rules of Engagement", body: "Signed RoE with scope and criticality" },
+  { n: "03", title: "Window", body: "Inside the authorization window only" },
+  { n: "04", title: "Egress scope", body: "Proxy blocks anything out of scope" },
+  { n: "05", title: "Human approval", body: "AI proposes · human approves · engine acts" },
 ];
 
-function AuthorizationChain() {
+function AuthorizationChain({ actionable }: { actionable: number | undefined }) {
   return (
     <Panel>
       <PanelHeader
         eyebrow="Gate"
         title="Authorization chain"
-        actions={<StatusDot tone="pending" label="Scanning locked" />}
+        actions={
+          actionable ? (
+            <StatusDot tone="accent" label={`${actionable} target${actionable !== 1 ? "s" : ""} actionable`} />
+          ) : (
+            <StatusDot tone="pending" label="Scanning locked" />
+          )
+        }
       />
       <ol className="grid grid-cols-1 divide-y divide-border sm:grid-cols-5 sm:divide-x sm:divide-y-0">
         {GATES.map((g) => (
@@ -59,13 +66,11 @@ function AuthorizationChain() {
             <div className="flex items-center justify-between">
               <span className="font-mono text-2xs text-fg-subtle">{g.n}</span>
               <Badge tone="outline" mono>
-                {g.lands}
+                Enforced
               </Badge>
             </div>
             <div className="mt-3 text-sm font-medium text-fg">{g.title}</div>
             <div className="mt-0.5 text-xs leading-relaxed text-fg-muted">{g.body}</div>
-            {/* progress rail: empty until the gate is implemented and satisfied */}
-            <div aria-hidden className="mt-3 h-[3px] rounded-full bg-surface-active" />
           </li>
         ))}
       </ol>
@@ -245,15 +250,46 @@ function RoleMatrix({ roles, current }: { roles: RoleInfo[]; current: Role }) {
 
 /* ── Page ────────────────────────────────────────────────────────── */
 
+// Findings still needing work; closed, accepted and false-positive ones are done.
+const OPEN: FindingStatus[] = ["open", "confirmed", "assigned", "in_progress", "fix_claimed", "retest", "reopened"];
+
+const count = (n: number | undefined) => (n === undefined ? <Skeleton className="h-7 w-10" /> : n);
+
 export function OverviewPage() {
   const { user, can } = useAuth();
   const canUsers = can("users:read");
+  const canEng = can("engagements:read");
+  const canTargets = can("targets:read");
+  const canFindings = can("findings:read");
+  const canOrgs = can("orgs:manage");
+  const engagements = useQuery({
+    queryKey: ["engagements"],
+    queryFn: () => api.get<Engagement[]>("/engagements"),
+    enabled: canEng,
+  });
+  const targets = useQuery({ queryKey: ["targets"], queryFn: () => api.get<TargetRow[]>("/targets"), enabled: canTargets });
+  const findings = useQuery({
+    queryKey: ["findings"],
+    queryFn: () => api.get<FindingRow[]>("/findings"),
+    enabled: canFindings,
+  });
+  const scans = useQuery({ queryKey: ["scans"], queryFn: () => api.get<ScanRow[]>("/scans"), enabled: canTargets });
+  const orgs = useQuery({
+    queryKey: ["organizations"],
+    queryFn: () => api.get<Organization[]>("/organizations"),
+    enabled: canOrgs,
+  });
   const roles = useQuery({ queryKey: ["roles"], queryFn: () => api.get<RoleInfo[]>("/roles"), enabled: canUsers });
   const users = useQuery({ queryKey: ["users"], queryFn: () => api.get<User[]>("/users"), enabled: canUsers });
   const config = useQuery({ queryKey: ["auth-config"], queryFn: () => api.get<AuthConfig>("/auth/config") });
 
   if (!user) return null;
   const teamSize = users.data?.length;
+  const activeEng = engagements.data?.filter((e) => e.status === "active").length;
+  const verified = targets.data?.filter((t) => t.verification_status === "verified").length;
+  const actionable = targets.data?.filter((t) => t.actionable).length;
+  const open = findings.data?.filter((f) => OPEN.includes(f.status));
+  const urgent = open?.filter((f) => f.severity === "critical" || f.severity === "high").length;
 
   const steps: Step[] = [
     { title: "Administrator account created", body: "Seeded on first boot.", done: true },
@@ -268,8 +304,30 @@ export function OverviewPage() {
       body: "Set RS_OIDC_ISSUER, client ID and secret on the API.",
       done: config.data?.oidc_enabled ?? false,
     },
-    { title: "Add a client organization", body: "Who you are assessing for.", done: false, locked: "Phase 1" },
-    { title: "Open an engagement", body: "Upload the signed RoE and set the window.", done: false, locked: "Phase 1" },
+    {
+      title: "Add a client organization",
+      body: "Who you are assessing for.",
+      done: (orgs.data?.length ?? 0) > 0,
+      to: canOrgs ? "/organizations" : undefined,
+    },
+    {
+      title: "Open an engagement",
+      body: "Upload the signed RoE and set the window.",
+      done: (activeEng ?? 0) > 0,
+      to: canEng ? "/engagements" : undefined,
+    },
+    {
+      title: "Verify a target",
+      body: "Prove ownership by DNS TXT, a /.well-known token or a signed letter.",
+      done: (verified ?? 0) > 0,
+      to: canTargets ? "/targets" : undefined,
+    },
+    {
+      title: "Run the first scan",
+      body: "Plan it, have it approved, and let the engine run.",
+      done: scans.data?.some((s) => s.status === "completed") ?? false,
+      to: canTargets ? "/scans" : undefined,
+    },
   ];
 
   return (
@@ -286,9 +344,44 @@ export function OverviewPage() {
       />
       <PageBody className="space-y-5">
         <Panel className="grid grid-cols-2 gap-px overflow-hidden bg-border lg:grid-cols-4">
-          <Metric label="Engagements" value="0" foot="None open" />
-          <Metric label="Verified targets" value={<>0<span className="text-fg-subtle">/0</span></>} foot="No targets registered" />
-          <Metric label="Open findings" value={<span className="text-fg-subtle">—</span>} foot="Scanning not yet enabled" />
+          <Metric
+            label="Engagements"
+            value={canEng ? count(activeEng) : "—"}
+            foot={
+              !canEng
+                ? "Not visible to your role"
+                : engagements.data
+                  ? `Active · ${engagements.data.length} in total`
+                  : "Active"
+            }
+          />
+          <Metric
+            label="Verified targets"
+            value={
+              !canTargets ? (
+                "—"
+              ) : targets.data ? (
+                <>
+                  {verified}
+                  <span className="text-fg-subtle">/{targets.data.length}</span>
+                </>
+              ) : (
+                count(undefined)
+              )
+            }
+            foot={
+              !canTargets
+                ? "Not visible to your role"
+                : targets.data?.length
+                  ? `${actionable} actionable now`
+                  : "No targets registered"
+            }
+          />
+          <Metric
+            label="Open findings"
+            value={canFindings ? count(open?.length) : "—"}
+            foot={!canFindings ? "Not visible to your role" : open ? `${urgent} critical or high` : "Needing work"}
+          />
           <Metric
             label="Team"
             value={teamSize === undefined ? (users.isPending && canUsers ? <Skeleton className="h-7 w-10" /> : "—") : teamSize}
@@ -296,9 +389,9 @@ export function OverviewPage() {
           />
         </Panel>
 
-        <AuthorizationChain />
+        <AuthorizationChain actionable={actionable} />
 
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
           <Checklist steps={steps} />
           <YourAccess role={user.role} permissions={user.permissions} />
         </div>
