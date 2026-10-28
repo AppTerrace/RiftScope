@@ -64,7 +64,7 @@ export function AuditPage() {
           ) : log.isError ? (
             <ErrorState message={(log.error as Error).message} onRetry={() => void log.refetch()} />
           ) : rows.length > 0 ? (
-            <Table framed={false}>
+            <Table className="@max-2xl:[&_tr>*:nth-child(4)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(1)]:hidden" framed={false}>
               <Thead>
                 <Tr>
                   <Th className="w-16">#</Th>

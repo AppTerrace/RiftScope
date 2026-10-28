@@ -197,7 +197,7 @@ export function UsersPage() {
               <EmptyState icon={UserRoundX} title="No users yet" description="Add your first teammate to get started." />
             )
           ) : (
-            <Table framed={false}>
+            <Table className="@max-2xl:[&_tr>*:nth-child(3)]:hidden @max-xl:[&_tr>*:nth-child(5)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden @max-sm:[&_tr>*:nth-child(2)]:hidden" framed={false}>
               <Thead>
                 <Tr>
                   <Th>Member</Th>

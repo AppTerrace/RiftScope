@@ -198,9 +198,13 @@ function RoleMatrix({ roles, current }: { roles: RoleInfo[]; current: Role }) {
   const all = [...new Set(roles.flatMap((r) => r.permissions))].sort();
   const byRole = new Map(roles.map((r) => [r.role, new Set(r.permissions)]));
   return (
-    <Panel>
+    // On a phone, "Your access" above already lists the viewer's own permissions.
+    <Panel className="hidden sm:block">
       <PanelHeader eyebrow="RBAC" title="Role matrix" actions={<span className="text-xs text-fg-subtle">Enforced server-side</span>} />
-      <Table framed={false}>
+      <Table
+        framed={false}
+        className="@max-lg:[&_td]:px-1.5 @max-lg:[&_th]:h-auto @max-lg:[&_th]:px-1.5 @max-lg:[&_th]:py-1.5 @max-lg:[&_th]:whitespace-normal"
+      >
         <Thead>
           <Tr>
             <Th className="w-[34%]">Permission</Th>
@@ -222,7 +226,7 @@ function RoleMatrix({ roles, current }: { roles: RoleInfo[]; current: Role }) {
             return (
               <Tr key={p} className={cn(first && "border-t border-t-border-strong/30")}>
                 <Td className="h-8">
-                  <span className="inline-block w-32 text-sm text-fg capitalize">
+                  <span className="block text-sm text-fg capitalize @lg:inline-block @lg:w-32">
                     {first ? resource : <span className="sr-only">{resource}</span>}
                   </span>
                   <span className="font-mono text-xs text-fg-muted">{verb}</span>

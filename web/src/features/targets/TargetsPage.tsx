@@ -68,7 +68,7 @@ export function TargetsPage() {
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
           ) : rows.length > 0 ? (
-            <Table framed={false}>
+            <Table className="@max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden" framed={false}>
               <Thead>
                 <Tr>
                   <Th>Target</Th>

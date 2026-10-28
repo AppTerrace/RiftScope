@@ -324,7 +324,7 @@ function Catalog({
         )}
       </div>
 
-      <Table>
+      <Table className="@max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden">
         <Thead>
           <Tr>
             <Th className="w-9">

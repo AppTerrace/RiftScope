@@ -227,7 +227,7 @@ export function OfflinePage() {
                   />
                 </PanelBody>
               ) : (
-                <Table framed={false}>
+                <Table className="@max-2xl:[&_tr>*:nth-child(3)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(2)]:hidden" framed={false}>
                   <Thead>
                     <Tr>
                       <Th>Version</Th>
