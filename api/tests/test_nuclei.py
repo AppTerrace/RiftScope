@@ -2,11 +2,15 @@
 per-scan opt-in in the planner, and the API's engine-availability report. The
 binary is never executed here — subprocess is faked."""
 
+import io
 import json
 import os
 import tarfile
 import tempfile
+import zipfile as _zip
 from types import SimpleNamespace
+
+import pytest
 
 from app.config import get_settings
 from app.enums import ScanEngine, ScanIntensity, ScanProfile
@@ -120,3 +124,79 @@ def test_scan_engines_endpoint(client, make_user, login) -> None:
     r = client.get("/api/system/scan-engines")
     assert r.status_code == 200
     assert r.json()["nuclei"]["available"] is False  # no binary in test image
+
+
+# ── direct templates upload ──────────────────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _isolated_offline(monkeypatch, tmp_path):
+    """Keep each test's uploaded/extracted templates in a fresh dir, and default the
+    bundle lookup to absent (tests that need it override this)."""
+    monkeypatch.setattr(get_settings(), "offline_data_dir", str(tmp_path))
+    monkeypatch.setattr(get_settings(), "nuclei_templates_dir", "")
+    monkeypatch.setattr(nuclei.offline_service, "active_content_path", lambda db, kind: None)
+
+
+def _templates_zip(entries=("http/cves/demo.yaml",)) -> bytes:
+    buf = io.BytesIO()
+    with _zip.ZipFile(buf, "w") as zf:
+        for e in entries:
+            zf.writestr(e, "id: demo\ninfo:\n  name: demo\n")
+    return buf.getvalue()
+
+
+def test_store_uploaded_archive_and_resolve() -> None:
+    meta = nuclei.store_uploaded_archive(_templates_zip(), "nuclei-templates.zip")
+    assert meta["count"] == 1 and meta["filename"] == "nuclei-templates.zip"
+    assert nuclei.resolve_templates_dir(db=None) == nuclei.uploaded_dir()
+    avail = nuclei.availability(db=None)
+    assert avail["templates"] is True and avail["source"] == "uploaded" and avail["count"] == 1
+
+
+def test_store_rejects_non_archive_and_empty() -> None:
+    with pytest.raises(ValueError, match="archive"):
+        nuclei.store_uploaded_archive(b"x", "notes.txt")
+    with pytest.raises(ValueError, match="templates"):
+        nuclei.store_uploaded_archive(_templates_zip(entries=("readme.md",)), "x.zip")
+
+
+def test_clear_uploaded() -> None:
+    nuclei.store_uploaded_archive(_templates_zip(), "t.zip")
+    assert nuclei.clear_uploaded() is True
+    assert nuclei.resolve_templates_dir(db=None) is None
+    assert nuclei.clear_uploaded() is False  # idempotent
+
+
+def test_upload_endpoint_requires_admin_and_works(client, make_user, login) -> None:
+    from app.rbac import Role
+
+    login(make_user(Role.LEAD))  # scans:run but not system:manage
+    deny = client.post(
+        "/api/system/nuclei-templates",
+        files={"file": ("t.zip", _templates_zip(), "application/zip")},
+    )
+    assert deny.status_code == 403
+
+    login(make_user(Role.ADMIN, email="admin2@example.test"))
+    ok = client.post(
+        "/api/system/nuclei-templates",
+        files={"file": ("nuclei-templates.zip", _templates_zip(), "application/zip")},
+    )
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert body["templates"] is True and body["source"] == "uploaded"
+
+    # Reflected by the engines endpoint (binary still absent here, so not "available").
+    engines_status = client.get("/api/system/scan-engines").json()["nuclei"]
+    assert engines_status["templates"] is True and engines_status["count"] == 1
+
+    # A non-archive upload is rejected.
+    bad = client.post(
+        "/api/system/nuclei-templates", files={"file": ("x.txt", b"nope", "text/plain")}
+    )
+    assert bad.status_code == 422
+
+    removed = client.delete("/api/system/nuclei-templates").json()
+    assert removed["templates"] is False
+    assert client.get("/api/audit/verify").json()["ok"] is True

@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi import status as http_status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -93,6 +93,62 @@ def get_scan_engines(_: Operator, db: DbSession) -> dict:
     from app.scanning import nuclei
 
     return {"nuclei": nuclei.availability(db)}
+
+
+# A generous cap: the full Nuclei template library is well under this.
+_MAX_TEMPLATES_BYTES = 300 * 1024 * 1024
+
+
+@router.post("/nuclei-templates")
+async def upload_nuclei_templates(
+    actor: Manager, db: DbSession, request: Request, file: UploadFile = File(...)
+) -> dict:
+    """Upload a Nuclei templates archive (.zip/.tar.gz/.tgz/.tar). It is extracted
+    and used by future scans — the easy alternative to a signed bundle or a mount."""
+    from app.scanning import nuclei
+
+    raw = await file.read()
+    if len(raw) > _MAX_TEMPLATES_BYTES:
+        raise HTTPException(
+            http_status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"Archive exceeds {_MAX_TEMPLATES_BYTES // (1024 * 1024)} MB",
+        )
+    try:
+        meta = nuclei.store_uploaded_archive(raw, file.filename or "templates")
+    except ValueError as e:
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    audit.record(
+        db,
+        actor=actor,
+        action="nuclei_templates.upload",
+        entity_type="system",
+        entity_id="nuclei-templates",
+        ip=client_ip(request),
+        details={"filename": meta["filename"], "count": meta["count"]},
+    )
+    db.commit()
+    return nuclei.availability(db)
+
+
+@router.delete("/nuclei-templates")
+def delete_nuclei_templates(actor: Manager, db: DbSession, request: Request) -> dict:
+    """Remove an uploaded Nuclei templates set (a mounted dir or bundle, if any,
+    then applies again)."""
+    from app.scanning import nuclei
+
+    removed = nuclei.clear_uploaded()
+    if removed:
+        audit.record(
+            db,
+            actor=actor,
+            action="nuclei_templates.remove",
+            entity_type="system",
+            entity_id="nuclei-templates",
+            ip=client_ip(request),
+            details={},
+        )
+        db.commit()
+    return nuclei.availability(db)
 
 
 @router.get("/scan-wordlists", response_model=WordlistsOut)
