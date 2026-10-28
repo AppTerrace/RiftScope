@@ -5,27 +5,27 @@ import {
   Badge,
   EmptyState,
   ErrorState,
+  Pagination,
   Panel,
   PanelHeader,
-  Table,
-  TableSkeleton,
-  Tbody,
-  Td,
-  Th,
-  Thead,
-  Tr,
+  Skeleton,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { REPORT_FORMAT, REPORT_KIND, REPORT_LANG } from "@/lib/labels";
 import type { Report } from "@/lib/types";
+import { usePagination } from "@/lib/usePagination";
 import { GenerateReportDialog } from "./GenerateReportDialog";
 
 function fmtBytes(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 }
 
+const PAGE_SIZE = 5;
+
+/** The engagement's deliverables, newest first: a compact list sized for the
+ *  page's side column. */
 export function ReportsPanel({ engagementId }: { engagementId: string }) {
   const { can } = useAuth();
   const canReport = can("reports:read");
@@ -34,6 +34,7 @@ export function ReportsPanel({ engagementId }: { engagementId: string }) {
     queryFn: () => api.get<Report[]>(`/engagements/${engagementId}/reports`),
     enabled: canReport,
   });
+  const paging = usePagination(query.data ?? [], PAGE_SIZE);
 
   if (!canReport) return null;
 
@@ -45,52 +46,51 @@ export function ReportsPanel({ engagementId }: { engagementId: string }) {
         actions={<GenerateReportDialog engagementId={engagementId} reports={query.data ?? []} />}
       />
       {query.isPending ? (
-        <TableSkeleton rows={3} cols={5} />
+        <div className="space-y-2 p-3.5">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-10" />
+          ))}
+        </div>
       ) : query.isError ? (
         <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
       ) : query.data && query.data.length > 0 ? (
-        <Table className="@max-3xl:[&_tr>*:nth-child(3)]:hidden @max-2xl:[&_tr>*:nth-child(4)]:hidden @max-xl:[&_tr>*:nth-child(5)]:hidden @max-lg:[&_tr>*:nth-child(2)]:hidden" framed={false}>
-          <Thead>
-            <Tr>
-              <Th>Report</Th>
-              <Th>Format</Th>
-              <Th>Language</Th>
-              <Th>Findings</Th>
-              <Th>Generated</Th>
-              <Th className="text-right">File</Th>
-            </Tr>
-          </Thead>
-          <Tbody>
-            {query.data.map((r) => (
-              <Tr key={r.id}>
-                <Td>
-                  <div className="text-fg">{REPORT_KIND[r.kind].label}</div>
-                  {r.base_report_id && <div className="text-xs text-fg-subtle">vs a prior report</div>}
-                </Td>
-                <Td><Badge tone="outline" mono>{REPORT_FORMAT[r.format]}</Badge></Td>
-                <Td className="text-fg-muted">{REPORT_LANG[r.lang]}</Td>
-                <Td className="font-mono text-xs tabular-nums text-fg-muted">{r.finding_count}</Td>
-                <Td className="text-xs text-fg-muted">
-                  {relativeTime(r.created_at)}
-                  <span className="text-fg-subtle"> · {r.generated_by_name}</span>
-                </Td>
-                <Td className="text-right">
-                  <a
-                    href={`/api/reports/${r.id}/download`}
-                    download={r.filename}
-                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-border px-2 py-1 text-xs text-fg hover:border-border-strong hover:bg-surface-hover"
-                  >
-                    <Download className="size-3" /> {fmtBytes(r.size)}
-                  </a>
-                </Td>
-              </Tr>
+        <>
+          <ul className="divide-y divide-border">
+            {paging.pageItems.map((r) => (
+              <li key={r.id} className="flex items-center gap-3 px-3.5 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate text-sm text-fg">{REPORT_KIND[r.kind].label}</span>
+                    <Badge tone="outline" mono title={REPORT_FORMAT[r.format]} className="shrink-0">
+                      {r.format.toUpperCase()}
+                    </Badge>
+                  </div>
+                  <div className="truncate text-xs text-fg-subtle">
+                    {REPORT_LANG[r.lang]} · {r.finding_count} {r.finding_count === 1 ? "finding" : "findings"}
+                    {r.base_report_id && " · delta"}
+                  </div>
+                  <div className="truncate text-xs text-fg-subtle">
+                    {relativeTime(r.created_at)} · {r.generated_by_name}
+                  </div>
+                </div>
+                <a
+                  href={`/api/reports/${r.id}/download`}
+                  download={r.filename}
+                  aria-label={`Download ${r.filename}`}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-sm)] border border-border px-2 py-1 font-mono text-xs text-fg tabular-nums hover:border-border-strong hover:bg-surface-hover"
+                >
+                  <Download className="size-3" /> {fmtBytes(r.size)}
+                </a>
+              </li>
             ))}
-          </Tbody>
-        </Table>
+          </ul>
+          <Pagination {...paging} />
+        </>
       ) : (
         <EmptyState
           icon={FileText}
           title="No reports yet"
+          className="px-4 py-10"
           description="Generate an executive summary, a technical report, a tracker export, a delta or a closure letter — all from the stored findings."
         />
       )}

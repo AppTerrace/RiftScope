@@ -180,7 +180,7 @@ def spec_detail_out(spec):
     )
 
 
-def finding_row_out(finding, hostname: str):
+def finding_row_out(finding, hostname: str, in_latest_scan: bool = True):
     from app.schemas import FindingRowOut
 
     return FindingRowOut(
@@ -203,6 +203,7 @@ def finding_row_out(finding, hostname: str):
         is_manual=finding.is_manual,
         last_seen_at=finding.last_seen_at,
         target_hostname=hostname,
+        in_latest_scan=in_latest_scan,
     )
 
 

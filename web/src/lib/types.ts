@@ -340,6 +340,8 @@ export interface FindingRow {
   is_manual: boolean;
   last_seen_at: string;
   target_hostname: string;
+  /** Reported by its target's latest completed scan (manual findings always are). */
+  in_latest_scan: boolean;
 }
 
 export interface ResolutionGuide {

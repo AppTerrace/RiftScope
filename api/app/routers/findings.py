@@ -17,7 +17,7 @@ from sqlalchemy import select
 from app import audit, triage
 from app.db import get_sessionmaker
 from app.deps import DbSession, client_ip, require
-from app.enums import FindingStatus, Priority, ResolutionStack, Severity
+from app.enums import FindingStatus, Priority, ResolutionStack, ScanStatus, Severity
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Finding, ResolutionGuide, Scan, Target, User
 from app.rbac import Permission
@@ -53,9 +53,32 @@ _SEVERITY_RANK = {
 _PRIORITY_RANK = {Priority.P1: 0, Priority.P2: 1, Priority.P3: 2, Priority.P4: 3}
 
 
+def _latest_scans(db: DbSession, target_ids: set[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+    """Each target's most recent completed scan."""
+    if not target_ids:
+        return {}
+    stmt = (
+        select(Scan.target_id, Scan.id)
+        .where(Scan.target_id.in_(target_ids), Scan.status == ScanStatus.COMPLETED)
+        .distinct(Scan.target_id)
+        .order_by(Scan.target_id, Scan.finished_at.desc().nulls_last(), Scan.created_at.desc())
+    )
+    return {target_id: scan_id for target_id, scan_id in db.execute(stmt)}
+
+
+def _in_latest_scan(f: Finding, latest: dict[uuid.UUID, uuid.UUID]) -> bool:
+    # A scan stamps last_scan_id on every finding it produces or re-observes, so a
+    # finding the newest run of its target didn't report has an older one.
+    scan_id = latest.get(f.target_id)
+    return f.is_manual or scan_id is None or f.last_scan_id == scan_id
+
+
 def _rows(db: DbSession, findings: list[Finding]) -> list[FindingRowOut]:
     hosts = {t.id: t.hostname for t in db.scalars(select(Target))}
-    out = [finding_row_out(f, hosts.get(f.target_id, "")) for f in findings]
+    latest = _latest_scans(db, {f.target_id for f in findings})
+    out = [
+        finding_row_out(f, hosts.get(f.target_id, ""), _in_latest_scan(f, latest)) for f in findings
+    ]
     out.sort(
         key=lambda f: (
             _PRIORITY_RANK.get(f.priority, 9),
