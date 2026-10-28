@@ -29,6 +29,10 @@ class EgressContext:
     window_end: datetime
     allow_private_ips: bool = False
     allow_metadata_ip: bool = False
+    # When False (default) the transport permits only GET/HEAD/OPTIONS. Set True
+    # only for a scan that cleared the two-key destructive authorization; scope
+    # and window enforcement are unchanged either way.
+    allow_destructive: bool = False
 
 
 @dataclass(frozen=True)

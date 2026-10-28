@@ -19,6 +19,9 @@ from app.scanning.policy import EgressContext, evaluate
 from app.scanning.ratelimit import RateLimiter
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# State-changing methods: refused by default, permitted only inside a scan whose
+# EgressContext carries allow_destructive (the two-key destructive authorization).
+DESTRUCTIVE_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
 MAX_BODY_BYTES = 64 * 1024
 
 
@@ -122,7 +125,10 @@ class ScopedHttpClient:
         method = method.upper()
         if self.halt_check is not None and self.halt_check():
             raise ScanHalted("Scanning halted by the kill switch")
-        if method not in SAFE_METHODS:
+        # A state-changing method is allowed only for an explicitly authorized
+        # destructive scan; everything else stays non-destructive by default.
+        authorized_destructive = method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
+        if method not in SAFE_METHODS and not authorized_destructive:
             raise NonDestructiveViolation(
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )

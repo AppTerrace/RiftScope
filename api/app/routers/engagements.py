@@ -170,6 +170,68 @@ def activate_engagement(
     return engagement_out(eng)
 
 
+@router.post("/{engagement_id}/destructive-authorization", response_model=EngagementOut)
+def authorize_destructive(
+    engagement_id: uuid.UUID, actor: Manager, db: DbSession, request: Request
+) -> EngagementOut:
+    """Grant the second, higher-risk authorization: destructive testing.
+
+    Only a manager can grant it, and only once a signed RoE is on file — the RoE
+    is what must actually authorize destructive techniques. Per-scan opt-in is
+    still required on top of this before any destructive traffic is sent.
+    """
+    eng = get_engagement_or_404(db, actor, engagement_id)
+    if eng.status == EngagementStatus.CLOSED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "A closed engagement cannot authorize destructive testing"
+        )
+    if eng.roe_document_id is None or not eng.roe_signed_by or eng.roe_signed_on is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Complete the signed Rules of Engagement before authorizing destructive testing",
+        )
+    eng.allow_destructive = True
+    eng.destructive_authorized_by = actor.id
+    eng.destructive_authorized_at = datetime.now(UTC)
+    audit.record(
+        db,
+        actor=actor,
+        action="engagement.destructive_authorize",
+        entity_type="engagement",
+        entity_id=eng.id,
+        engagement_id=eng.id,
+        ip=client_ip(request),
+        details={},
+    )
+    db.commit()
+    return engagement_out(eng)
+
+
+@router.delete("/{engagement_id}/destructive-authorization", response_model=EngagementOut)
+def revoke_destructive(
+    engagement_id: uuid.UUID, actor: Manager, db: DbSession, request: Request
+) -> EngagementOut:
+    """Withdraw destructive authorization. In-flight scans keep their own grant;
+    new destructive scans are refused once this is revoked."""
+    eng = get_engagement_or_404(db, actor, engagement_id)
+    if eng.allow_destructive:
+        eng.allow_destructive = False
+        eng.destructive_authorized_by = None
+        eng.destructive_authorized_at = None
+        audit.record(
+            db,
+            actor=actor,
+            action="engagement.destructive_revoke",
+            entity_type="engagement",
+            entity_id=eng.id,
+            engagement_id=eng.id,
+            ip=client_ip(request),
+            details={},
+        )
+        db.commit()
+    return engagement_out(eng)
+
+
 @router.post("/{engagement_id}/close", response_model=EngagementOut)
 def close_engagement(
     engagement_id: uuid.UUID, actor: Manager, db: DbSession, request: Request

@@ -64,6 +64,9 @@ def engagement_out(eng: Engagement, now: datetime | None = None) -> EngagementOu
         roe_signed_on=eng.roe_signed_on,
         allow_private_ips=eng.allow_private_ips,
         allow_metadata_ip=eng.allow_metadata_ip,
+        allow_destructive=eng.allow_destructive,
+        destructive_authorized_by=eng.destructive_authorized_by,
+        destructive_authorized_at=eng.destructive_authorized_at,
         window_open=eng.window_start <= now < eng.window_end,
         created_at=eng.created_at,
     )

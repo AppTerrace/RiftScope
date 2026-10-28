@@ -8,6 +8,7 @@ import {
   Plus,
   ShieldCheck,
   SquarePen,
+  Swords,
   Upload,
 } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
@@ -35,6 +36,7 @@ import {
   SelectValue,
   SeverityBadge,
   StatusDot,
+  Switch,
   Table,
   TableSkeleton,
   Tbody,
@@ -161,6 +163,7 @@ export function EngagementDetailPage() {
           </Panel>
 
           <RoePanel engagement={e} />
+          <DestructiveAuthPanel engagement={e} />
         </div>
       </PageBody>
     </div>
@@ -300,6 +303,79 @@ function RoePanel({ engagement: e }: { engagement: Engagement }) {
           <p className="text-xs text-fg-muted">
             Signed by <span className="text-fg">{e.roe_signed_by}</span>
             {e.roe_signed_on && ` on ${e.roe_signed_on}`}.
+          </p>
+        )}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function DestructiveAuthPanel({ engagement: e }: { engagement: Engagement }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const canManage = can("engagements:manage");
+  const roeComplete = !!e.roe_document && !!e.roe_signed_by && !!e.roe_signed_on;
+  const editable = canManage && e.status !== "closed" && roeComplete;
+
+  const toggle = useMutation({
+    mutationFn: (on: boolean) =>
+      on
+        ? api.post<Engagement>(`/engagements/${e.id}/destructive-authorization`)
+        : api.del<Engagement>(`/engagements/${e.id}/destructive-authorization`),
+    onSuccess: (_data, on) => {
+      qc.invalidateQueries({ queryKey: ["engagement", e.id] });
+      qc.invalidateQueries({ queryKey: ["engagements"] });
+      toast(on ? "Destructive testing authorized" : "Destructive authorization revoked", {
+        tone: on ? "success" : "default",
+      });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Authorization"
+        title="Destructive testing"
+        actions={
+          e.allow_destructive ? (
+            <Badge tone="danger" mono>
+              <Swords /> enabled
+            </Badge>
+          ) : (
+            <Badge tone="outline" mono>
+              off
+            </Badge>
+          )
+        }
+      />
+      <PanelBody className="space-y-3">
+        <p className="text-sm text-fg-muted">
+          State-changing checks (active injection, brute force, upload abuse) are off by default.
+          Enable only when the signed RoE authorizes destructive testing — each scan still opts in
+          and a reviewer approves the plan.
+        </p>
+        {editable ? (
+          <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2.5">
+            <span className="text-sm text-fg">Allow destructive scans</span>
+            <Switch
+              checked={e.allow_destructive}
+              onCheckedChange={(on) => toggle.mutate(on)}
+              disabled={toggle.isPending}
+              aria-label="Allow destructive scans"
+              className="data-[state=checked]:border-danger data-[state=checked]:bg-danger"
+            />
+          </div>
+        ) : !roeComplete ? (
+          <p className="text-xs text-fg-subtle">Complete the signed Rules of Engagement first.</p>
+        ) : !canManage ? (
+          <p className="text-xs text-fg-subtle">Only a manager can authorize destructive testing.</p>
+        ) : (
+          <p className="text-xs text-fg-subtle">A closed engagement can't be changed.</p>
+        )}
+        {e.allow_destructive && e.destructive_authorized_at && (
+          <p className="text-xs text-fg-muted">
+            Authorized on <span className="text-fg">{absoluteTime(e.destructive_authorized_at)}</span>.
           </p>
         )}
       </PanelBody>
