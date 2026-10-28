@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, CheckCheck, X } from "lucide-react";
 
 import { Button } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { Scan } from "@/lib/types";
@@ -9,6 +10,7 @@ import type { Scan } from "@/lib/types";
 /** Inline approve/reject/triage-complete actions, reused in the dashboard and detail. */
 export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) {
   const qc = useQueryClient();
+  const { can } = useAuth();
   function invalidate() {
     qc.invalidateQueries({ queryKey: ["scans"] });
     qc.invalidateQueries({ queryKey: ["scan", scan.id] });
@@ -30,6 +32,7 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
       invalidate();
       toast("Plan rejected");
     },
+    onError: (e) => toast("Couldn't reject", { tone: "error", description: (e as ApiError).message }),
   });
   const triage = useMutation({
     mutationFn: () => api.post<Scan>(`/scans/${scan.id}/triage-complete`),
@@ -37,7 +40,11 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
       invalidate();
       toast("Triage closed out", { tone: "success" });
     },
+    onError: (e) => toast("Couldn't close triage", { tone: "error", description: (e as ApiError).message }),
   });
+
+  // Both actions call scans:run endpoints; viewers without it would only get a 403.
+  if (!can("scans:run")) return null;
 
   if (scan.status === "awaiting_approval") {
     return (
