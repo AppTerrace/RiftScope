@@ -34,8 +34,10 @@ class EgressProxy:
         resolver: Callable[[str], list[str]] = _resolve,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         host: str = "127.0.0.1",
+        halt_check: Callable[[], bool] | None = None,
     ) -> None:
         self.ctx = ctx
+        self.halt_check = halt_check
         self.resolver = resolver
         self.now = now
         self.host = host
@@ -73,6 +75,10 @@ class EgressProxy:
                 await self._refuse(writer, 400, "Bad Request")
                 return
             method, target = parts[0], parts[1]
+            # The kill switch closes the proxy too: no new connection gets out.
+            if self.halt_check is not None and self.halt_check():
+                await self._refuse(writer, 403, "Scanning halted by the kill switch")
+                return
 
             if method == "CONNECT":
                 host, _, port_s = target.partition(":")

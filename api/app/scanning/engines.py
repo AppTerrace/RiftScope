@@ -12,11 +12,18 @@ and dast disabled; ZAP runs the passive/baseline profile (-I, no active attack).
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import re
 import shutil
 import subprocess
+import tempfile
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
+from app.config import get_settings
 from app.enums import Confidence, ScanEngine, Severity
 from app.scanning.normalize import RawFinding, canonical_cves
 
@@ -36,6 +43,7 @@ class EngineResult:
     available: bool
     findings: list[RawFinding]
     detail: str = ""
+    requests: int | None = None  # as the engine itself counted them, when it reports that
 
 
 class Engine:
@@ -51,7 +59,8 @@ class Engine:
         proxy_url: str,
         *,
         templates_dir: str | None = None,
-        timeout: int = 120,
+        timeout: int | None = None,
+        halt_check: Callable[[], bool] | None = None,
     ) -> EngineResult:
         raise NotImplementedError
 
@@ -82,7 +91,31 @@ class NucleiEngine(Engine):
             "8",
             "-severity",
             "info,low,medium,high,critical",
+            # Periodic JSON stats lines: the request and template counts for coverage.
+            "-stats",
+            "-stats-json",
+            "-stats-interval",
+            "5",
         ]
+
+    @staticmethod
+    def parse_stats(output: str) -> dict[str, int]:
+        """The last stats line Nuclei printed (values arrive as strings), or {}."""
+        for line in reversed(output.splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(item, dict) and "requests" in item and "templates" in item:
+                out: dict[str, int] = {}
+                for key in ("requests", "templates", "matched", "errors"):
+                    with contextlib.suppress(ValueError):
+                        out[key] = int(str(item.get(key, "")).strip())
+                return out
+        return {}
 
     def parse(self, stdout: str) -> list[RawFinding]:
         findings: list[RawFinding] = []
@@ -94,6 +127,8 @@ class NucleiEngine(Engine):
                 item = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(item, dict) or not ("info" in item or "template-id" in item):
+                continue  # a stats line, not a result
             info = item.get("info", {})
             classification = info.get("classification") or {}
             cwe_ids = classification.get("cwe-id") or []
@@ -128,7 +163,8 @@ class NucleiEngine(Engine):
         proxy_url: str,
         *,
         templates_dir: str | None = None,
-        timeout: int = 120,
+        timeout: int | None = None,
+        halt_check: Callable[[], bool] | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(self.engine, False, [], "nuclei is not installed on this host")
@@ -140,17 +176,80 @@ class NucleiEngine(Engine):
                 "no Nuclei templates available — import a nuclei_templates bundle "
                 "or set RS_NUCLEI_TEMPLATES_DIR",
             )
+        limit = timeout or get_settings().nuclei_timeout_seconds
+        with tempfile.TemporaryDirectory(prefix="rs-nuclei-") as home:
+            # The runtime user is a --system account without a home directory, and
+            # Nuclei exits at startup when it can't write its config under $HOME.
+            env = {
+                **os.environ,
+                "HOME": home,
+                "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+                "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+            }
+            try:
+                proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
+                    self.command(base_url, proxy_url, templates_dir),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env=env,
+                )
+            except OSError as e:
+                return EngineResult(self.engine, True, [], f"nuclei failed to start: {e}")
+            stdout, stderr, stopped = _wait(proc, limit, halt_check)
+
+        findings = self.parse(stdout)
+        stats = self.parse_stats(stdout + "\n" + stderr)
+        if stopped == "halted":
+            detail = "stopped by the kill switch"
+        elif stopped == "timeout":
+            detail = f"stopped after {limit}s (RS_NUCLEI_TIMEOUT_SECONDS); results are partial"
+        elif proc.returncode:
+            detail = f"nuclei exited with code {proc.returncode}: {_error_line(stderr)}"
+        elif "templates" in stats:
+            detail = f"{stats['templates']} templates run"
+        else:
+            detail = ""
+        return EngineResult(self.engine, True, findings, detail, stats.get("requests"))
+
+
+def _wait(
+    proc: subprocess.Popen, limit: float, halt_check: Callable[[], bool] | None
+) -> tuple[str, str, str]:
+    """Collect a process's output, stopping it early on the kill switch or the time
+    limit. Returns (stdout, stderr, "" | "halted" | "timeout")."""
+    deadline = time.monotonic() + limit
+    while True:
         try:
-            proc = subprocess.run(  # noqa: S603  (fixed argv, no shell)
-                self.command(base_url, proxy_url, templates_dir),
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-            )
-        except (subprocess.TimeoutExpired, OSError) as e:
-            return EngineResult(self.engine, True, [], f"nuclei failed: {e}")
-        return EngineResult(self.engine, True, self.parse(proc.stdout), "")
+            out, err = proc.communicate(timeout=0.5)
+            return out or "", err or "", ""
+        except subprocess.TimeoutExpired:
+            if halt_check is not None and halt_check():
+                reason = "halted"
+            elif time.monotonic() >= deadline:
+                reason = "timeout"
+            else:
+                continue
+        proc.terminate()
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err = proc.communicate()
+        return out or "", err or "", reason
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _error_line(stderr: str) -> str:
+    """The line likeliest to say why a run failed: the last [FTL]/[ERR] line, else the last."""
+    lines = [_ANSI.sub("", ln).strip() for ln in stderr.splitlines()]
+    lines = [ln for ln in lines if ln and not ln.startswith("{")]
+    for ln in reversed(lines):
+        if "[FTL]" in ln or "[ERR]" in ln:
+            return ln[:300]
+    return lines[-1][:300] if lines else "no error output"
 
 
 class ZapEngine(Engine):
@@ -167,7 +266,8 @@ class ZapEngine(Engine):
         proxy_url: str,
         *,
         templates_dir: str | None = None,
-        timeout: int = 180,
+        timeout: int | None = None,
+        halt_check: Callable[[], bool] | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(
