@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -61,6 +62,7 @@ class Engine:
         templates_dir: str | None = None,
         timeout: int | None = None,
         halt_check: Callable[[], bool] | None = None,
+        on_progress: Callable[[dict], None] | None = None,
     ) -> EngineResult:
         raise NotImplementedError
 
@@ -111,7 +113,7 @@ class NucleiEngine(Engine):
                 continue
             if isinstance(item, dict) and "requests" in item and "templates" in item:
                 out: dict[str, int] = {}
-                for key in ("requests", "templates", "matched", "errors"):
+                for key in ("requests", "total", "percent", "templates", "matched", "errors"):
                     with contextlib.suppress(ValueError):
                         out[key] = int(str(item.get(key, "")).strip())
                 return out
@@ -165,6 +167,7 @@ class NucleiEngine(Engine):
         templates_dir: str | None = None,
         timeout: int | None = None,
         halt_check: Callable[[], bool] | None = None,
+        on_progress: Callable[[dict], None] | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(self.engine, False, [], "nuclei is not installed on this host")
@@ -196,7 +199,12 @@ class NucleiEngine(Engine):
                 )
             except OSError as e:
                 return EngineResult(self.engine, True, [], f"nuclei failed to start: {e}")
-            stdout, stderr, stopped = _wait(proc, limit, halt_check)
+
+            def on_line(line: str) -> None:
+                if on_progress is not None and (stats := self.parse_stats(line)):
+                    on_progress(stats)
+
+            stdout, stderr, stopped = _wait(proc, limit, halt_check, on_line)
 
         findings = self.parse(stdout)
         stats = self.parse_stats(stdout + "\n" + stderr)
@@ -214,29 +222,48 @@ class NucleiEngine(Engine):
 
 
 def _wait(
-    proc: subprocess.Popen, limit: float, halt_check: Callable[[], bool] | None
+    proc: subprocess.Popen,
+    limit: float,
+    halt_check: Callable[[], bool] | None,
+    on_stderr_line: Callable[[str], None] | None = None,
 ) -> tuple[str, str, str]:
-    """Collect a process's output, stopping it early on the kill switch or the time
+    """Collect a process's output as it is written (stderr lines go to
+    ``on_stderr_line`` live), stopping it early on the kill switch or the time
     limit. Returns (stdout, stderr, "" | "halted" | "timeout")."""
+    out: list[str] = []
+    err: list[str] = []
+
+    def pump(stream, sink: list[str], each: Callable[[str], None] | None) -> None:
+        for line in stream:
+            sink.append(line)
+            if each is not None:
+                each(line)
+
+    readers = [
+        threading.Thread(target=pump, args=(proc.stdout, out, None), daemon=True),
+        threading.Thread(target=pump, args=(proc.stderr, err, on_stderr_line), daemon=True),
+    ]
+    for t in readers:
+        t.start()
     deadline = time.monotonic() + limit
-    while True:
-        try:
-            out, err = proc.communicate(timeout=0.5)
-            return out or "", err or "", ""
-        except subprocess.TimeoutExpired:
-            if halt_check is not None and halt_check():
-                reason = "halted"
-            elif time.monotonic() >= deadline:
-                reason = "timeout"
-            else:
-                continue
-        proc.terminate()
-        try:
-            out, err = proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            out, err = proc.communicate()
-        return out or "", err or "", reason
+    reason = ""
+    while proc.poll() is None:
+        if halt_check is not None and halt_check():
+            reason = "halted"
+        elif time.monotonic() >= deadline:
+            reason = "timeout"
+        if reason:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            break
+        time.sleep(0.5)
+    for t in readers:
+        t.join(timeout=5)
+    return "".join(out), "".join(err), reason
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -268,6 +295,7 @@ class ZapEngine(Engine):
         templates_dir: str | None = None,
         timeout: int | None = None,
         halt_check: Callable[[], bool] | None = None,
+        on_progress: Callable[[dict], None] | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(

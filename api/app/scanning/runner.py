@@ -47,6 +47,17 @@ from app.scanning.transport import RequestRecord, ScanHalted, ScopedHttpClient
 
 log = logging.getLogger("riftscope.scan")
 
+# Live progress of running scans, for the scan-detail poll: which check or engine
+# is running and, for Nuclei, its own request/percent counters. Process-local,
+# like the kill switch's event — the scan's transaction holds its row until the
+# run ends, so progress can't be written there.
+_PROGRESS: dict[uuid.UUID, dict] = {}
+
+
+def progress(scan_id: uuid.UUID) -> dict | None:
+    return _PROGRESS.get(scan_id)
+
+
 _SEVERITY_RANK = {
     s: i
     for i, s in enumerate(
@@ -98,11 +109,15 @@ def _run_engines(
     base_url: str,
     ctx: EgressContext,
     nuclei_templates_dir: str | None = None,
+    scan_id: uuid.UUID | None = None,
 ) -> tuple[list, dict]:
     raw: list = []
     report: dict = {}
     for tc in engine_classes:
         engine = ENGINES[ScanEngine(tc.value)]
+        live: dict = {"phase": tc.value, "started_at": datetime.now(UTC).isoformat()}
+        if scan_id is not None:
+            _PROGRESS[scan_id] = live
         refused: list[str] = []
         if engine.is_available():
             with ProxyThread(ctx, halt_check=killswitch.is_halted) as proxy:
@@ -111,6 +126,7 @@ def _run_engines(
                     proxy.proxy_url,
                     templates_dir=nuclei_templates_dir,
                     halt_check=killswitch.is_halted,
+                    on_progress=live.update,
                 )
                 refused = list(proxy.denials)
         else:
@@ -230,6 +246,7 @@ def run_scan(
     check_requests: dict[str, int] = {}
     for tc in baseline_classes:
         request_log.check = tc.value
+        _PROGRESS[scan.id] = {"phase": "checks", "check": tc.value}
         before = client.request_count
         for rf in checks.run_check(tc, client, target.base_url, check_ctx):
             raw_pairs.append((rf, None))
@@ -248,7 +265,7 @@ def run_scan(
         else None
     )
     engine_raw, engines_report = _run_engines(
-        engine_classes, target.base_url, ctx, nuclei_templates_dir
+        engine_classes, target.base_url, ctx, nuclei_templates_dir, scan.id
     )
     for rf in engine_raw:
         raw_pairs.append((rf, None))
@@ -390,6 +407,8 @@ def execute(
         scan.finished_at = datetime.now(UTC)
         db.flush()
         return scan
+    finally:
+        _PROGRESS.pop(scan.id, None)
     scan.requests_made = outcome.requests_made
     scan.requests_blocked = outcome.requests_blocked
     scan.findings_new = outcome.findings_new
