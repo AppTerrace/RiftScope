@@ -20,6 +20,7 @@ import {
   Tooltip,
   Tr,
 } from "@/components/ui";
+import { targetPath } from "@/lib/nav";
 import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { TARGET_TYPE, VERIFICATION_STATUS } from "@/lib/labels";
@@ -85,7 +86,7 @@ export function TargetsPage() {
                     <Tr key={t.id}>
                       <Td>
                         <Link
-                          to={`/projects/${t.project_id}`}
+                          to={targetPath(t.project_id, t.id)}
                           className="font-mono text-xs text-fg hover:underline"
                         >
                           {t.hostname}

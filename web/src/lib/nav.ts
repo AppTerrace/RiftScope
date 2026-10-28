@@ -73,3 +73,8 @@ export function navFor(pathname: string): NavItem | undefined {
   if (pathname === "/") return NAV[0];
   return NAV.find((n) => n.to !== "/" && pathname.startsWith(n.to));
 }
+
+/** The target page: one target's workspace inside its project. */
+export function targetPath(projectId: string, targetId: string): string {
+  return `/projects/${projectId}/targets/${targetId}`;
+}

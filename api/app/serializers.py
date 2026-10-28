@@ -185,6 +185,7 @@ def finding_row_out(finding, hostname: str, in_latest_scan: bool = True):
 
     return FindingRowOut(
         id=finding.id,
+        project_id=finding.project_id,
         target_id=finding.target_id,
         title=finding.title,
         severity=finding.severity,

@@ -96,6 +96,22 @@ def test_full_scan_finds_baseline_issues(
     )
 
 
+def test_project_target_summary_reflects_scans_and_findings(
+    client, make_user, login, make_project, db, vuln_server
+) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    login(make_user(Role.LEAD))
+    scan = _run_full_scan(client, target.id)
+    [row] = client.get(f"/api/projects/{target.project_id}/targets").json()
+    assert row["last_scan_status"] == "completed"
+    assert row["last_scan_at"] == scan["created_at"]
+    open_total = sum(row["open_findings"].values())
+    findings = client.get(f"/api/targets/{target.id}/findings").json()
+    assert open_total == len(findings) > 0
+    scans = client.get(f"/api/targets/{target.id}/scans").json()
+    assert scans[0]["target_hostname"] == target.hostname
+
+
 def test_thorough_scan_finds_new_check_classes(
     client, make_user, login, make_project, db, vuln_server
 ) -> None:

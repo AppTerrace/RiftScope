@@ -30,14 +30,7 @@ export function DeleteTargetButton({ target, onDeleted }: { target: Target; onDe
     onSuccess: () => {
       setOpen(false);
       onDeleted();
-      for (const key of [
-        "targets",
-        "project-targets",
-        "findings",
-        "project-findings",
-        "scans",
-        "project-scans",
-      ]) {
+      for (const key of ["targets", "project-targets", "findings", "scans"]) {
         qc.invalidateQueries({ queryKey: [key] });
       }
       qc.removeQueries({ queryKey: ["target", target.id] });

@@ -123,7 +123,8 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
 
   function invalidate() {
     qc.invalidateQueries({ queryKey: ["scans"] });
-    qc.invalidateQueries({ queryKey: ["project-scans"] });
+    qc.invalidateQueries({ queryKey: ["target", target.id, "scans"] });
+    qc.invalidateQueries({ queryKey: ["project-targets"] });
   }
 
   function reset() {

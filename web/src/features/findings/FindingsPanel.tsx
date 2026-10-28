@@ -26,19 +26,20 @@ import { FINDING_SORT } from "./findingSort";
 
 const PAGE_SIZE = 5;
 
-/** "latest": what each target's newest completed scan reported (plus manual
+/** "latest": what the target's newest completed scan reported (plus manual
  *  findings), so the results follow the latest run instead of accumulating.
  *  "all": every finding ever recorded, older ones marked "earlier scan". */
 type View = "latest" | "all";
 
-export function ProjectFindingsPanel({ projectId }: { projectId: string }) {
+/** One target's findings. */
+export function FindingsPanel({ targetId }: { targetId: string }) {
   const [view, setView] = useState<View>("latest");
   const [search, setSearch] = useState("");
   const [severity, setSeverity] = useState<Severity | "all">("all");
   const [status, setStatus] = useState<FindingStatus | "all">("all");
   const query = useQuery({
-    queryKey: ["project-findings", projectId],
-    queryFn: () => api.get<FindingRow[]>(`/projects/${projectId}/findings`),
+    queryKey: ["target", targetId, "findings"],
+    queryFn: () => api.get<FindingRow[]>(`/targets/${targetId}/findings`),
   });
 
   const all = useMemo(() => query.data ?? [], [query.data]);
@@ -52,7 +53,7 @@ export function ProjectFindingsPanel({ projectId }: { projectId: string }) {
         (severity === "all" || f.severity === severity) &&
         (status === "all" || f.status === status) &&
         (!q ||
-          [f.title, f.cwe, f.cve, f.endpoint, f.target_hostname].some((v) =>
+          [f.title, f.cwe, f.cve, f.endpoint].some((v) =>
             v.toLowerCase().includes(q),
           )),
     );
@@ -144,7 +145,7 @@ export function ProjectFindingsPanel({ projectId }: { projectId: string }) {
           narrowed
             ? "Try a different search or filter."
             : view === "latest" && all.length > 0
-              ? "The newest scan of each target reported nothing. Switch to All history for earlier findings."
+              ? "The newest scan of this target reported nothing. Switch to All history for earlier findings."
               : undefined
         }
       />

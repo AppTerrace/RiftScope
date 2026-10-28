@@ -179,6 +179,9 @@ class TargetOut(BaseModel):
     verification_status: VerificationStatus
     verification_method: VerificationMethod | None
     verified_at: datetime | None
+    # The signed letter submitted for (or that verified) this target; one letter
+    # can cover several targets of a project.
+    letter_document_id: _uuid.UUID | None
     created_at: datetime
 
 
@@ -491,6 +494,7 @@ class FindingRowOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
+    project_id: _uuid.UUID
     target_id: _uuid.UUID
     title: str
     severity: Severity
@@ -761,3 +765,13 @@ class AiProposalOut(BaseModel):
     reviewed_at: datetime | None = None
     decision_note: str
     created_at: datetime
+
+
+class TargetSummaryOut(TargetRowOut):
+    """A project's target with what the overview shows about it."""
+
+    # Findings still needing work (OPEN_FINDING_STATUSES), by severity; every
+    # severity is present, zero when there are none.
+    open_findings: dict[Severity, int]
+    last_scan_at: datetime | None
+    last_scan_status: ScanStatus | None

@@ -52,6 +52,14 @@ export const VERIFICATION_METHOD: Record<VerificationMethod, string> = {
   signed_letter: "Signed letter",
 };
 
+/** One-line summary of an audit entry's details, e.g. `profile=full  intensity=active`. */
+export function summarizeAuditDetails(d: Record<string, unknown>): string {
+  return Object.entries(d)
+    .slice(0, 3)
+    .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join("/") : String(v)}`)
+    .join("  ");
+}
+
 /** Entity types as shown; pre-rename "engagement" entries read as projects. */
 export function auditEntityLabel(entityType: string): string {
   return entityType === "engagement" ? "project" : entityType;

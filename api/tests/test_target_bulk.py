@@ -1,4 +1,4 @@
-"""Projects with many targets: adding them in bulk."""
+"""Projects with many targets: bulk add and the per-target summary."""
 
 from app.models import AuditLog, Target
 from app.rbac import Role
@@ -105,3 +105,25 @@ def test_bulk_needs_target_manage_and_an_open_project(client, make_user, login, 
     assert _bulk(client, p.id, ["203.0.113.10"]).status_code == 409
     login(make_user(Role.TESTER, email="tester@example.test"))
     assert _bulk(client, make_project().id, ["203.0.113.10"]).status_code == 403
+
+
+# ── Per-target summary on the project ────────────────────────────────────────
+
+
+def test_project_targets_carry_a_summary(client, make_user, login, make_target):
+    login(make_user(Role.LEAD))
+    t = make_target()
+    rows = client.get(f"/api/projects/{t.project_id}/targets").json()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["open_findings"] == {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+    assert row["last_scan_at"] is None and row["last_scan_status"] is None
+    assert row["actionable"] is False and row["gate_reasons"]
+
+
+def test_get_target_includes_project_and_gate(client, make_user, login, make_target):
+    login(make_user(Role.LEAD))
+    t = make_target(ready=True)
+    body = client.get(f"/api/targets/{t.id}").json()
+    assert body["project_name"] == "Q4 External Assessment"
+    assert body["actionable"] is True and body["gate_reasons"] == []

@@ -13,9 +13,11 @@ from app import audit, verification
 from app.deps import DbSession, client_ip, require
 from app.documents import store_upload
 from app.enums import (
+    OPEN_FINDING_STATUSES,
     DocumentKind,
     ProjectStatus,
     ScanStatus,
+    Severity,
     TargetStatus,
     VerificationMethod,
     VerificationStatus,
@@ -44,6 +46,7 @@ from app.schemas import (
     TargetCreateIn,
     TargetOut,
     TargetRowOut,
+    TargetSummaryOut,
     TargetUpdateIn,
     VerificationAttemptOut,
     VerificationInstructionsOut,
@@ -68,11 +71,46 @@ def list_all_targets(user: TReader, db: DbSession) -> list[TargetRowOut]:
     return [target_row_out(t) for t in db.scalars(stmt)]
 
 
-@router.get("/projects/{project_id}/targets", response_model=list[TargetOut])
-def list_targets(project_id: uuid.UUID, user: TReader, db: DbSession) -> list[TargetOut]:
+@router.get("/projects/{project_id}/targets", response_model=list[TargetSummaryOut])
+def list_targets(project_id: uuid.UUID, user: TReader, db: DbSession) -> list[TargetSummaryOut]:
+    """The project's targets, oldest first, each with its gate decision, open
+    findings by severity and latest scan. Three queries, however many targets."""
     get_project_or_404(db, user, project_id)
-    stmt = select(Target).where(Target.project_id == project_id).order_by(Target.created_at)
-    return [target_out(t) for t in db.scalars(stmt)]
+    targets = db.scalars(
+        select(Target).where(Target.project_id == project_id).order_by(Target.created_at)
+    ).all()
+
+    open_counts: dict[uuid.UUID, dict[Severity, int]] = {}
+    for target_id, severity, n in db.execute(
+        select(Finding.target_id, Finding.severity, func.count())
+        .where(Finding.project_id == project_id, Finding.status.in_(OPEN_FINDING_STATUSES))
+        .group_by(Finding.target_id, Finding.severity)
+    ):
+        open_counts.setdefault(target_id, {})[severity] = n
+    # Newest scan per target (DISTINCT ON keeps the first row of each target).
+    last_scans = {
+        row.target_id: row
+        for row in db.execute(
+            select(Scan.target_id, Scan.status, Scan.created_at)
+            .where(Scan.project_id == project_id)
+            .distinct(Scan.target_id)
+            .order_by(Scan.target_id, Scan.created_at.desc())
+        )
+    }
+
+    out = []
+    for t in targets:
+        counts = open_counts.get(t.id, {})
+        last = last_scans.get(t.id)
+        out.append(
+            TargetSummaryOut(
+                **target_row_out(t).model_dump(),
+                open_findings={sev: counts.get(sev, 0) for sev in Severity},
+                last_scan_at=last.created_at if last else None,
+                last_scan_status=last.status if last else None,
+            )
+        )
+    return out
 
 
 @router.post(
@@ -233,9 +271,10 @@ def bulk_create_targets(
     return TargetBulkOut(rows=rows, created=len(to_add))
 
 
-@router.get("/targets/{target_id}", response_model=TargetOut)
-def get_target(target_id: uuid.UUID, user: TReader, db: DbSession) -> TargetOut:
-    return target_out(get_target_or_404(db, user, target_id))
+@router.get("/targets/{target_id}", response_model=TargetRowOut)
+def get_target(target_id: uuid.UUID, user: TReader, db: DbSession) -> TargetRowOut:
+    """One target with its project and live gate decision, for the target page."""
+    return target_row_out(get_target_or_404(db, user, target_id))
 
 
 @router.patch("/targets/{target_id}", response_model=TargetOut)

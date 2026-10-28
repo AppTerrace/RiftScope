@@ -46,3 +46,38 @@ export function SeverityBadge({ severity, className }: { severity: Severity; cla
     </span>
   );
 }
+
+const ORDER: Severity[] = ["critical", "high", "medium", "low", "info"];
+
+/** Compact per-severity counts, e.g. [2 C] [5 H]; severities with none are left out. */
+export function SeverityCounts({
+  counts,
+  empty = "None",
+  className,
+}: {
+  counts: Record<Severity, number>;
+  empty?: string;
+  className?: string;
+}) {
+  const present = ORDER.filter((s) => counts[s] > 0);
+  if (present.length === 0) return <span className={cn("text-xs text-fg-subtle", className)}>{empty}</span>;
+  return (
+    <span className={cn("inline-flex flex-wrap items-center gap-1", className)}>
+      {present.map((s) => {
+        const { label, color } = LEVEL[s];
+        return (
+          <span
+            key={s}
+            title={`${counts[s]} ${label.toLowerCase()}`}
+            className="inline-flex h-5 items-center gap-1 rounded-[var(--radius-sm)] px-1.5 font-mono text-2xs font-medium tabular-nums"
+            style={{ color, background: `color-mix(in srgb, ${color} 12%, var(--surface))` }}
+          >
+            {counts[s]}
+            <span aria-hidden>{label[0]}</span>
+            <span className="sr-only">{label}</span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}

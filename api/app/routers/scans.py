@@ -289,11 +289,11 @@ def list_all_scans(user: Reader, db: DbSession) -> list[ScanRowOut]:
     return [scan_row_out(s) for s in db.scalars(stmt)]
 
 
-@router.get("/targets/{target_id}/scans", response_model=list[ScanOut])
-def list_target_scans(target_id: uuid.UUID, user: Reader, db: DbSession) -> list[ScanOut]:
+@router.get("/targets/{target_id}/scans", response_model=list[ScanRowOut])
+def list_target_scans(target_id: uuid.UUID, user: Reader, db: DbSession) -> list[ScanRowOut]:
     get_target_or_404(db, user, target_id)
     stmt = select(Scan).where(Scan.target_id == target_id).order_by(Scan.created_at.desc())
-    return [scan_out(s) for s in db.scalars(stmt)]
+    return [scan_row_out(s) for s in db.scalars(stmt)]
 
 
 @router.get("/projects/{project_id}/scans", response_model=list[ScanRowOut])

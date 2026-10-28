@@ -89,6 +89,8 @@ export interface Target {
   verification_status: VerificationStatus;
   verification_method: VerificationMethod | null;
   verified_at: string | null;
+  /** The signed letter submitted for this target; one letter can cover several. */
+  letter_document_id: string | null;
   created_at: string;
 }
 
@@ -356,6 +358,7 @@ export interface Assignee {
 
 export interface FindingRow {
   id: string;
+  project_id: string;
   target_id: string;
   title: string;
   severity: Severity;

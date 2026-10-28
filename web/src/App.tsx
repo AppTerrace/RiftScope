@@ -13,6 +13,7 @@ import { AiConsolePage } from "@/features/ai/AiConsolePage";
 import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
 import { OfflinePage } from "@/features/system/OfflinePage";
 import { ScanTuningPage } from "@/features/system/ScanTuningPage";
+import { TargetPage } from "@/features/targets/TargetPage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
 import { UsersPage } from "@/features/users/UsersPage";
 import { GalleryPage } from "@/pages/GalleryPage";
@@ -42,6 +43,14 @@ export function App() {
           element={
             <ProtectedRoute permission="projects:read">
               <ProjectsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="projects/:projectId/targets/:targetId"
+          element={
+            <ProtectedRoute permission="targets:read">
+              <TargetPage />
             </ProtectedRoute>
           }
         />

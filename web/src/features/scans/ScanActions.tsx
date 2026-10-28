@@ -14,9 +14,10 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
   function invalidate() {
     qc.invalidateQueries({ queryKey: ["scans"] });
     qc.invalidateQueries({ queryKey: ["scan", scan.id] });
-    qc.invalidateQueries({ queryKey: ["project-scans"] });
     qc.invalidateQueries({ queryKey: ["findings"] });
-    qc.invalidateQueries({ queryKey: ["project-findings"] });
+    // The target page's scans and findings, and the project's per-target summary.
+    qc.invalidateQueries({ queryKey: ["target", scan.target_id] });
+    qc.invalidateQueries({ queryKey: ["project-targets"] });
   }
   const approve = useMutation({
     mutationFn: () => api.post<Scan>(`/scans/${scan.id}/approve`, {}),

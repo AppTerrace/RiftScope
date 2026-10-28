@@ -11,7 +11,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { PageBody } from "@/components/layout/PageHeader";
 import {
@@ -28,7 +28,9 @@ import {
   Panel,
   PanelBody,
   PanelHeader,
+  Pagination,
   SeverityBadge,
+  SeverityCounts,
   StatusDot,
   Switch,
   Table,
@@ -37,24 +39,26 @@ import {
   Td,
   Th,
   Thead,
+  Tooltip,
   Tr,
 } from "@/components/ui";
-import { ProjectFindingsPanel } from "@/features/findings/ProjectFindingsPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
-import { ScansPanel } from "@/features/scans/ScansPanel";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
-import { TargetVerifyDialog } from "@/features/targets/TargetVerifyDialog";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime } from "@/lib/format";
+import { absoluteTime, relativeTime } from "@/lib/format";
 import {
   CRITICALITY,
   PROJECT_STATUS,
+  SCAN_STATUS,
   TARGET_TYPE,
   VERIFICATION_STATUS,
 } from "@/lib/labels";
 import { toast } from "@/lib/toast";
-import type { Project, Target } from "@/lib/types";
+import { targetPath } from "@/lib/nav";
+import type { Project } from "@/lib/types";
+import type { TargetSummary } from "@/lib/types_ext";
+import { usePagination } from "@/lib/usePagination";
 
 function fmtBytes(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -125,11 +129,9 @@ export function ProjectDetailPage() {
       </div>
 
       <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
-        {/* The work: what's in scope, what the scans found, and the runs themselves. */}
+        {/* What's in scope. Each target's scans and findings live on its own page. */}
         <div className="space-y-5">
           <TargetsPanel project={e} />
-          {can("findings:read") && <ProjectFindingsPanel projectId={e.id} />}
-          {can("targets:read") && <ScansPanel projectId={e.id} />}
         </div>
 
         {/* Side column: deliverables first, then the project facts and RoE. */}
@@ -492,18 +494,20 @@ function CloseButton({ project: e }: { project: Project }) {
 
 /* ── Targets ─────────────────────────────────────────────────────────────── */
 
+const TARGETS_PAGE_SIZE = 25;
+
 function TargetsPanel({ project: e }: { project: Project }) {
   const { can } = useAuth();
   const canManage = can("targets:manage");
-  const [selected, setSelected] = useState<Target | null>(null);
+  const navigate = useNavigate();
 
   const targets = useQuery({
     queryKey: ["project-targets", e.id],
-    queryFn: () => api.get<Target[]>(`/projects/${e.id}/targets`),
+    queryFn: () => api.get<TargetSummary[]>(`/projects/${e.id}/targets`),
   });
-
-  // Keep the open dialog's target fresh after mutations.
-  const current = selected && targets.data?.find((t) => t.id === selected.id);
+  const rows = targets.data ?? [];
+  const paging = usePagination(rows, TARGETS_PAGE_SIZE);
+  const actionable = rows.filter((t) => t.actionable).length;
 
   return (
     <Panel className="overflow-hidden">
@@ -511,73 +515,106 @@ function TargetsPanel({ project: e }: { project: Project }) {
         eyebrow="Assets"
         title="Targets"
         actions={
-          canManage && e.status !== "closed" ? (
-            <AddTargetsDialog project={e} />
-          ) : undefined
+          <div className="flex items-center gap-2">
+            {rows.length > 0 && (
+              <Badge tone="outline" mono>
+                {actionable}/{rows.length} actionable
+              </Badge>
+            )}
+            {canManage && e.status !== "closed" && <AddTargetsDialog project={e} />}
+          </div>
         }
       />
       {targets.isPending ? (
-        <TableSkeleton rows={3} cols={4} />
+        <TableSkeleton rows={3} cols={5} />
       ) : targets.isError ? (
         <ErrorState message={(targets.error as Error).message} onRetry={() => void targets.refetch()} />
-      ) : targets.data && targets.data.length > 0 ? (
-        <Table className="@max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden" framed={false}>
-          <Thead>
-            <Tr>
-              <Th>Target</Th>
-              <Th>Type</Th>
-              <Th>Verification</Th>
-              <Th>Status</Th>
-              <Th className="text-right">Gate</Th>
-            </Tr>
-          </Thead>
-          <Tbody>
-            {targets.data.map((t) => {
-              const vs = VERIFICATION_STATUS[t.verification_status];
-              return (
-                <Tr key={t.id} className="cursor-pointer" onClick={() => setSelected(t)}>
-                  <Td>
-                    <div className="font-mono text-xs text-fg">{t.hostname}</div>
-                    {t.label && <div className="text-xs text-fg-subtle">{t.label}</div>}
-                  </Td>
-                  <Td className="text-fg-muted">{TARGET_TYPE[t.type]}</Td>
-                  <Td>
-                    <StatusDot tone={vs.tone} label={vs.label} />
-                  </Td>
-                  <Td>
-                    <Badge tone={t.status === "ready" ? "accent" : "outline"} mono>
-                      {t.status}
-                    </Badge>
-                  </Td>
-                  <Td className="text-right">
-                    {t.status === "ready" && t.verification_status === "verified" && e.window_open ? (
-                      <Badge tone="accent">
-                        <ShieldCheck /> actionable
-                      </Badge>
-                    ) : (
-                      <Badge tone="outline">locked</Badge>
-                    )}
-                  </Td>
-                </Tr>
-              );
-            })}
-          </Tbody>
-        </Table>
+      ) : rows.length > 0 ? (
+        <>
+          <Table
+            className="@max-2xl:[&_tr>*:nth-child(4)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+            framed={false}
+          >
+            <Thead>
+              <Tr>
+                <Th>Target</Th>
+                <Th>Verification</Th>
+                <Th>Open findings</Th>
+                <Th>Last scan</Th>
+                <Th className="text-right">Gate</Th>
+              </Tr>
+            </Thead>
+            <Tbody>
+              {paging.pageItems.map((t) => {
+                const vs = VERIFICATION_STATUS[t.verification_status];
+                const to = targetPath(e.id, t.id);
+                return (
+                  <Tr key={t.id} className="cursor-pointer" onClick={() => navigate(to)}>
+                    <Td>
+                      {/* A real link too, so it can be opened in a new tab or reached by keyboard. */}
+                      <Link
+                        to={to}
+                        className="font-mono text-xs text-fg hover:underline"
+                        onClick={(ev) => ev.stopPropagation()}
+                      >
+                        {displayAddress(t.base_url)}
+                      </Link>
+                      <div className="text-xs text-fg-subtle">
+                        {t.label ? `${t.label} · ` : ""}
+                        {TARGET_TYPE[t.type]}
+                      </div>
+                    </Td>
+                    <Td>
+                      <StatusDot tone={vs.tone} label={vs.label} />
+                    </Td>
+                    <Td>
+                      <SeverityCounts counts={t.open_findings} />
+                    </Td>
+                    <Td>
+                      {t.last_scan_at && t.last_scan_status ? (
+                        <div>
+                          <div className="text-xs text-fg">{SCAN_STATUS[t.last_scan_status].label}</div>
+                          <div className="font-mono text-2xs text-fg-subtle tabular-nums">
+                            {relativeTime(t.last_scan_at)}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-fg-subtle">Never</span>
+                      )}
+                    </Td>
+                    <Td className="text-right">
+                      {t.actionable ? (
+                        <Badge tone="accent">
+                          <ShieldCheck /> actionable
+                        </Badge>
+                      ) : (
+                        <Tooltip content={t.gate_reasons.join(" · ")}>
+                          <span>
+                            <Badge tone="outline">locked</Badge>
+                          </span>
+                        </Tooltip>
+                      )}
+                    </Td>
+                  </Tr>
+                );
+              })}
+            </Tbody>
+          </Table>
+          <Pagination {...paging} />
+        </>
       ) : (
         <EmptyState
           icon={Crosshair}
           title="No targets yet"
-          description="Register an asset, then prove you're authorized to test it."
+          description="Add the IPs and hosts in scope, then prove you're authorized to test them."
           action={canManage && e.status !== "closed" ? <AddTargetsDialog project={e} /> : undefined}
-        />
-      )}
-      {current && (
-        <TargetVerifyDialog
-          target={current}
-          open={!!selected}
-          onOpenChange={(o) => !o && setSelected(null)}
         />
       )}
     </Panel>
   );
+}
+
+/** The base URL without its default scheme, so IPs and ports read at a glance. */
+function displayAddress(baseUrl: string): string {
+  return baseUrl.replace(/^https:\/\//, "");
 }

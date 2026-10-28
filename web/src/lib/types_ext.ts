@@ -1,4 +1,4 @@
-import type { Target } from "./types";
+import type { ScanStatus, Severity, Target } from "./types";
 
 export interface TargetRow extends Target {
   project_name: string;
@@ -6,6 +6,14 @@ export interface TargetRow extends Target {
   window_open: boolean;
   actionable: boolean;
   gate_reasons: string[];
+}
+
+/** A project's target with what the project overview shows about it. */
+export interface TargetSummary extends TargetRow {
+  /** Findings still needing work, by severity (every severity present). */
+  open_findings: Record<Severity, number>;
+  last_scan_at: string | null;
+  last_scan_status: ScanStatus | null;
 }
 
 /* ── Phase 7: on-prem & offline ────────────────────────────────────────── */

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import {
   Badge,
@@ -14,6 +15,7 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
+import { targetPath } from "@/lib/nav";
 import { relativeTime } from "@/lib/format";
 import { CONFIDENCE, FINDING_STATUS, PRIORITY } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
@@ -119,7 +121,17 @@ export function FindingsTable({
                   <span>· {CONFIDENCE[f.confidence]} confidence</span>
                 </div>
               </Td>
-              {showHost && <Td className="font-mono text-xs text-fg-muted">{f.target_hostname}</Td>}
+              {showHost && (
+                <Td>
+                  <Link
+                    to={targetPath(f.project_id, f.target_id)}
+                    className="font-mono text-xs text-fg-muted hover:text-fg hover:underline"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {f.target_hostname}
+                  </Link>
+                </Td>
+              )}
               <Td className="font-mono text-xs tabular-nums text-fg">
                 <span className="inline-flex items-center gap-1">
                   {f.cvss4_score > 0 ? f.cvss4_score.toFixed(1) : "—"}

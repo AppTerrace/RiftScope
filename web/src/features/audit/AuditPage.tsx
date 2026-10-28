@@ -32,7 +32,7 @@ import {
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { absoluteTime, relativeTime } from "@/lib/format";
-import { auditActionLabel, auditEntityLabel } from "@/lib/labels";
+import { auditActionLabel, auditEntityLabel, summarizeAuditDetails } from "@/lib/labels";
 import type { AuditEntry, AuditFacets, AuditPage as AuditPageData, AuditVerification } from "@/lib/types";
 
 const PAGE_SIZES = [25, 50, 100, 200] as const;
@@ -390,7 +390,7 @@ function AuditRow({ entry: e }: { entry: AuditEntry }) {
       <Td className="font-mono text-2xs text-fg-subtle tabular-nums">{e.id}</Td>
       <Td>
         <div className="font-medium text-fg">{auditActionLabel(e.action)}</div>
-        {hasDetail(e.details) && <code className="font-mono text-2xs text-fg-subtle">{summarize(e.details)}</code>}
+        {hasDetail(e.details) && <code className="font-mono text-2xs text-fg-subtle">{summarizeAuditDetails(e.details)}</code>}
       </Td>
       <Td>
         {e.actor_email ? (
@@ -491,11 +491,4 @@ function ChainStatus({
 
 function hasDetail(d: Record<string, unknown>): boolean {
   return Object.keys(d).length > 0;
-}
-
-function summarize(d: Record<string, unknown>): string {
-  return Object.entries(d)
-    .slice(0, 3)
-    .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join("/") : String(v)}`)
-    .join("  ");
 }
