@@ -75,6 +75,7 @@ def _finding_dict(f: Finding, hostname: str, stack: ResolutionStack, idx) -> dic
         "priority": f.priority.value if f.priority else None,
         "status": f.status.value,
         "cwe": f.cwe,
+        "cve": f.cve,
         "owasp_category": f.owasp_category,
         "endpoint": f.endpoint,
         "param": f.param,

@@ -159,6 +159,7 @@ def _findings_table(findings: list[dict], lang: str) -> str:
         body += (
             f"<tr><td>{_sev_chip(lang, f['severity'])}</td><td>{_e(prio)}</td>"
             f"<td>{_e(f['title'])}<br><span class='muted mono'>{_e(f['cwe'])}"
+            f"{(' · ' + _e(f['cve'])) if f['cve'] else ''}"
             f"{(' · ' + _e(f['endpoint'])) if f['endpoint'] else ''}</span></td>"
             f"<td class='mono'>{_e(f['target_hostname'])}</td>"
             f"<td>{_e(status_label(lang, f['status']))}</td></tr>"
@@ -181,6 +182,8 @@ def _finding_detail(f: dict, lang: str) -> str:
         ("CWE / OWASP", f"{f['cwe'] or '—'} · {f['owasp_category'] or '—'}"),
         (t(lang, "fld.confidence"), f["confidence"].capitalize()),
     ]
+    if f["cve"]:
+        kv.insert(4, ("CVE", f["cve"]))
     if f["assignee"]:
         kv.append((t(lang, "fld.assignee"), f["assignee"]))
     if f["risk_accepted_until"]:

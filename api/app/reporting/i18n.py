@@ -152,6 +152,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "col.status": {"en": "Status", "id": "Status"},
     "col.cvss": {"en": "CVSS 4.0", "id": "CVSS 4.0"},
     "col.cwe": {"en": "CWE", "id": "CWE"},
+    "col.cve": {"en": "CVE", "id": "CVE"},
     "col.owasp": {"en": "OWASP", "id": "OWASP"},
     "col.target": {"en": "Target", "id": "Target"},
     "col.endpoint": {"en": "Endpoint", "id": "Endpoint"},

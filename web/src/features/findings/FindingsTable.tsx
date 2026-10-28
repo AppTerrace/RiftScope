@@ -80,6 +80,7 @@ export function FindingsTable({
                 </div>
                 <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
                   <span className="font-mono">{f.cwe}</span>
+                  {f.cve && <span className="font-mono">· {f.cve}</span>}
                   {f.endpoint && <span className="font-mono">· {f.endpoint}{f.param && `?${f.param}`}</span>}
                   <span>· {CONFIDENCE[f.confidence]} confidence</span>
                 </div>

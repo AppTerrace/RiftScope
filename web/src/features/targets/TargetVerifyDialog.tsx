@@ -273,7 +273,7 @@ export function TargetVerifyDialog({
                   <li key={f.id} className="flex items-center gap-2 px-3 py-1.5">
                     <SeverityBadge severity={f.severity} />
                     <span className="min-w-0 flex-1 truncate text-xs text-fg">{f.title}</span>
-                    <span className="font-mono text-2xs text-fg-subtle">{f.cwe}</span>
+                    <span className="font-mono text-2xs text-fg-subtle">{f.cve || f.cwe}</span>
                   </li>
                 ))}
               </ul>

@@ -191,6 +191,7 @@ def finding_row_out(finding, hostname: str):
         severity_confirmed=finding.severity_confirmed,
         priority=finding.priority,
         cwe=finding.cwe,
+        cve=finding.cve,
         owasp_category=finding.owasp_category,
         endpoint=finding.endpoint,
         param=finding.param,

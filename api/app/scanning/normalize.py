@@ -4,7 +4,8 @@ Responsibilities:
   - compute a stable fingerprint = sha256(target + endpoint + param + CWE),
     so the same issue dedupes across scans and engines;
   - compute a CVSS 3.1 base score from the vector;
-  - redact secrets from evidence before it is stored.
+  - redact secrets from evidence before it is stored;
+  - canonicalize CVE identifiers.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ class RawFinding:
     evidence: str = ""
     engine: ScanEngine = ScanEngine.BASELINE
     test_class: str = ""  # which check produced it — carried through for retest
+    cve: str = ""  # CVE ids, e.g. "CVE-2021-41773" — raw input, canonicalized by normalize()
 
 
 @dataclass
@@ -50,12 +52,33 @@ class NormalizedFinding:
     evidence: str
     engine: ScanEngine
     test_class: str = ""
+    cve: str = ""
     extra: dict = field(default_factory=dict)
 
 
 def fingerprint(target_id: str, endpoint: str, param: str, cwe: str) -> str:
     raw = f"{target_id}|{endpoint}|{param}|{cwe}"
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+# ── CVE identifiers ──────────────────────────────────────────────────────────
+
+_CVE_RE = re.compile(r"(?i)\bCVE-(\d{4})-(\d{4,})\b")
+MAX_CVE = 200  # Finding.cve column width
+
+
+def canonical_cves(value: str | list | tuple | None) -> str:
+    """CVE ids found in a string or list (as engines report them), upper-cased,
+    de-duplicated in order and joined with ", " — or "" when there are none."""
+    if not value:
+        return ""
+    text = " ".join(str(v) for v in value) if isinstance(value, (list, tuple)) else str(value)
+    out: list[str] = []
+    for year, num in _CVE_RE.findall(text):
+        cve = f"CVE-{year}-{num}"
+        if cve not in out and len(", ".join([*out, cve])) <= MAX_CVE:
+            out.append(cve)
+    return ", ".join(out)
 
 
 # ── Evidence redaction ───────────────────────────────────────────────────────
@@ -147,4 +170,5 @@ def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
         evidence=redact(raw.evidence),
         engine=raw.engine,
         test_class=raw.test_class,
+        cve=canonical_cves(raw.cve),
     )

@@ -93,6 +93,7 @@ def test_banner_check_uses_feed_and_dedupes_builtin() -> None:
     # Built-in already knows CVE-2021-41773 for Apache 2.4.49; the feed adds a new one.
     assert "CVE-2021-41773" in cves
     assert "CVE-2099-0001" in cves
+    assert all(f.cve == f.param for f in out if f.param.startswith("CVE-"))
 
     # Without a matcher, only the built-in CVE is reported.
     plain = run_check(_TC.BANNER_DISCLOSURE, client, "http://t/", CheckContext())
