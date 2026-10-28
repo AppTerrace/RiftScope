@@ -39,6 +39,22 @@ RUN if npx playwright install --with-deps chromium; then \
       echo "WARNING: Playwright Chromium was not installed (no build-time egress to the Playwright CDN?). PDF export will be unavailable until the image is rebuilt with network access; other report formats are unaffected."; \
     fi
 
+# Nuclei engine (optional, non-destructive config). Only the binary is baked in;
+# templates arrive at runtime (an uploaded archive, a signed nuclei_templates
+# bundle, or RS_NUCLEI_TEMPLATES_DIR), so nothing is fetched at scan time.
+# Best-effort on egress: without it the engine reports unavailable and the
+# baseline checks still run. Mirrors deploy/Dockerfile.api.
+ARG NUCLEI_VERSION=3.11.1
+RUN set -eux; \
+    if curl -fsSL -o /tmp/nuclei.zip \
+      "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip"; then \
+        python3 -c "import zipfile; zipfile.ZipFile('/tmp/nuclei.zip').extract('nuclei','/usr/local/bin')"; \
+        chmod +x /usr/local/bin/nuclei; \
+        rm -f /tmp/nuclei.zip; \
+    else \
+        echo "WARNING: Nuclei was not installed (no build-time egress). The Nuclei engine will be unavailable until the image is rebuilt with network access; baseline checks are unaffected."; \
+    fi
+
 COPY . .
 
 RUN useradd --system --uid 10001 riftscope && chown -R riftscope /app
