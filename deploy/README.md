@@ -13,6 +13,37 @@ Everything here uses the same Ed25519 trust root: a **vendor private key** (in a
 KMS/HSM) signs bundles and licenses; the running RiftScope holds only the
 **vendor public key** and verifies. It never signs, and never phones home.
 
+> **Just want it running on a server?** For a connected, self-hosted install,
+> [deploy on Coolify](#deploy-on-coolify) — it builds the images, provisions the
+> database, generates the secrets and handles TLS for you. The rest of this
+> document covers the fully air-gapped path.
+
+---
+
+## Deploy on Coolify
+
+[`docker-compose.coolify.yml`](docker-compose.coolify.yml) is a ready-made
+[Coolify](https://coolify.io) deployment. Coolify builds both images from this
+repo, provisions PostgreSQL, generates every secret, and fronts the `web` service
+with its reverse proxy and automatic TLS. Only `web` gets a public domain — it
+serves the SPA and reverse-proxies `/api` to the api container, so the api and
+database stay internal.
+
+1. In Coolify, add a **Docker Compose** resource pointing at this repo, with
+   **Base directory** `/` and **Compose file** `deploy/docker-compose.coolify.yml`.
+2. Set one environment variable before the first deploy: **`RS_VENDOR_PUBLIC_KEY`**
+   — your vendor Ed25519 **public** key (full PEM). Production refuses to start on
+   the bundled development key. Keep the private half in a KMS/HSM (see
+   [§8](#8-keys-in-a-kmshsm)).
+3. Deploy. Coolify generates the session secret, database credentials and the
+   first admin password (`SERVICE_*` magic variables) and shows them in its UI.
+   Sign in as `RS_ADMIN_EMAIL` with that generated password.
+
+The AI layer defaults to the built-in offline proposer; set `RS_AI_MODE` to
+`self_hosted` (with `RS_AI_BASE_URL`) or `anthropic` (with `RS_AI_API_KEY`) to use
+a model. Install licenses and content bundles afterwards from **System →
+Licensing & Offline**, exactly as in the air-gapped flow below.
+
 ---
 
 ## 1. What you build vs. what you run
