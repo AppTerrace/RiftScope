@@ -255,8 +255,9 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
         )
 
     def _count(model) -> int:
-        return db.scalar(
-            select(func.count()).select_from(model).where(model.target_id == target.id)
+        return (
+            db.scalar(select(func.count()).select_from(model).where(model.target_id == target.id))
+            or 0
         )
 
     removed = {
