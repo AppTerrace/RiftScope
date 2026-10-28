@@ -5,6 +5,7 @@ import {
   EmptyState,
   ErrorState,
   SeverityBadge,
+  SortTh,
   Table,
   TableSkeleton,
   Tbody,
@@ -16,7 +17,10 @@ import {
 import { relativeTime } from "@/lib/format";
 import { CONFIDENCE, FINDING_STATUS, PRIORITY } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
+import type { SortState } from "@/lib/useSort";
 import { FindingDetailDialog } from "./FindingDetailDialog";
+import type { FindingSortKey } from "./findingSort";
+
 
 export function FindingsTable({
   rows,
@@ -27,6 +31,8 @@ export function FindingsTable({
   showHost = true,
   emptyTitle = "No findings",
   emptyDescription = "Run a scan on a verified, ready target to surface findings.",
+  sort,
+  onSort,
 }: {
   rows: FindingRow[] | undefined;
   isPending: boolean;
@@ -36,8 +42,19 @@ export function FindingsTable({
   showHost?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
+  /** With both, the headers sort; the caller passes rows already sorted. */
+  sort?: SortState<FindingSortKey>;
+  onSort?: (key: FindingSortKey) => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const head = (key: FindingSortKey, label: string, className?: string) =>
+    sort && onSort ? (
+      <SortTh sortKey={key} sort={sort} onSort={onSort} className={className}>
+        {label}
+      </SortTh>
+    ) : (
+      <Th className={className}>{label}</Th>
+    );
 
   if (isPending) return <TableSkeleton rows={5} cols={showHost ? 5 : 4} />;
   if (isError) return <ErrorState message={(error as Error)?.message} onRetry={onRetry} />;
@@ -56,13 +73,13 @@ export function FindingsTable({
       >
         <Thead>
           <Tr>
-            <Th className="w-14">Prio</Th>
-            <Th className="w-24">Severity</Th>
-            <Th>Finding</Th>
-            {showHost && <Th>Target</Th>}
-            <Th>CVSS 4.0</Th>
-            <Th>Status</Th>
-            <Th className="text-right">Seen</Th>
+            {head("prio", "Prio", "w-14")}
+            {head("severity", "Severity", "w-24")}
+            {head("finding", "Finding")}
+            {showHost && head("host", "Target")}
+            {head("cvss", "CVSS 4.0")}
+            {head("status", "Status")}
+            {head("seen", "Seen", "text-right")}
           </Tr>
         </Thead>
         <Tbody>
@@ -84,6 +101,11 @@ export function FindingsTable({
                 <div className="flex items-center gap-1.5">
                   <span className="font-medium text-fg">{f.title}</span>
                   {f.is_manual && <Badge tone="outline" mono>manual</Badge>}
+                  {!f.in_latest_scan && (
+                    <Badge tone="outline" mono title="The latest scan of this target did not report it">
+                      earlier scan
+                    </Badge>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-subtle">
                   <span className="font-mono whitespace-nowrap">{f.cwe}</span>

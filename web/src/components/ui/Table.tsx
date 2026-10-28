@@ -1,6 +1,8 @@
-import type { HTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
+import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
+import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from "react";
 
 import { cn } from "@/lib/cn";
+import type { SortState } from "@/lib/useSort";
 
 /** Dense data table. Wrap in a Panel or use `framed` for its own border.
  *  The wrapper is a size container: a table fits its panel by hiding its least
@@ -54,6 +56,43 @@ export function Th({ className, ...props }: ThHTMLAttributes<HTMLTableCellElemen
       )}
       {...props}
     />
+  );
+}
+
+/** A header cell that sorts its column (see useSort). Click toggles direction. */
+export function SortTh<K extends string>({
+  sortKey,
+  sort,
+  onSort,
+  children,
+  className,
+}: {
+  sortKey: K;
+  sort: SortState<K>;
+  onSort: (key: K) => void;
+  children: ReactNode;
+  className?: string;
+}) {
+  const active = sort.key === sortKey;
+  const Icon = !active ? ChevronsUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <Th
+      className={className}
+      aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={cn(
+          "-mx-1 inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-1 uppercase",
+          "hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
+          active && "text-fg",
+        )}
+      >
+        {children}
+        <Icon aria-hidden className={cn("size-3", !active && "opacity-40")} />
+      </button>
+    </Th>
   );
 }
 

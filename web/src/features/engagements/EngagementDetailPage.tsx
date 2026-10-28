@@ -129,17 +129,17 @@ export function EngagementDetailPage() {
         </div>
       </div>
 
-      <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-        {/* Targets + findings + scans (primary column, wide) */}
+      <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
+        {/* The work: what's in scope, what the scans found, and the runs themselves. */}
         <div className="space-y-5">
           <TargetsPanel engagement={e} />
           {can("findings:read") && <EngagementFindingsPanel engagementId={e.id} />}
           {can("targets:read") && <ScansPanel engagementId={e.id} />}
-          {can("reports:read") && <ReportsPanel engagementId={e.id} />}
         </div>
 
-        {/* Engagement facts + RoE (side column) */}
+        {/* Side column: deliverables first, then the engagement facts and RoE. */}
         <div className="space-y-5">
+          {can("reports:read") && <ReportsPanel engagementId={e.id} />}
           <Panel>
             <PanelHeader eyebrow="Scope" title="Details" />
             <dl className="divide-y divide-border text-sm">

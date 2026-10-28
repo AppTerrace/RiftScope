@@ -39,6 +39,19 @@ export function PanelHeader({
   );
 }
 
+/** Filters and search for the table below, between the header and the rows. */
+export function PanelToolbar({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3.5 py-2",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
 export function PanelBody({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("p-3.5", className)} {...props} />;
 }

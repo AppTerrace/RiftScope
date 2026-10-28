@@ -460,6 +460,9 @@ class FindingRowOut(BaseModel):
     is_manual: bool
     last_seen_at: datetime
     target_hostname: str
+    # Reported by its target's latest completed scan (manual findings always are).
+    # False once a newer run of that target no longer observes it.
+    in_latest_scan: bool = True
 
 
 class FindingTriageIn(BaseModel):

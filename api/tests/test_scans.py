@@ -135,6 +135,27 @@ def test_scan_reports_per_check_coverage_and_its_findings(
     assert {f["target_id"] for f in findings} == {str(target.id)}
 
 
+def test_engagement_findings_flag_what_the_latest_scan_reported(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    """Findings a newer run of the target no longer reports are flagged, so the
+    Results panel can follow the latest scan instead of accumulating."""
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.TESTER))
+    _run_full_scan(client, target.id, profile="full")
+    url = f"/api/engagements/{target.engagement_id}/findings"
+    first = client.get(url).json()
+    assert first and all(r["in_latest_scan"] for r in first)
+
+    # A Quick run keeps only High/Critical, so the lower findings go unobserved.
+    latest = _run_full_scan(client, target.id, profile="quick")
+    reported = {f["id"] for f in client.get(f"/api/scans/{latest['id']}/findings").json()}
+    rows = client.get(url).json()
+    assert len(rows) == len(first)  # history is kept
+    assert {r["id"] for r in rows if r["in_latest_scan"]} == reported
+    assert any(not r["in_latest_scan"] for r in rows)
+
+
 def test_quick_scan_reports_findings_dropped_by_floor(
     client, make_user, login, make_engagement, db, vuln_server
 ) -> None:
