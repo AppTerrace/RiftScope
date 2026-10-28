@@ -93,7 +93,9 @@ const readable = (s: string) => {
   }
 };
 
-const LOG_COLS = "grid grid-cols-[2rem_7.5rem_1fr_3.5rem_2.5rem] gap-2 px-2 py-1";
+// On narrow screens the check moves under the request so the URL keeps the width.
+const LOG_COLS =
+  "grid grid-cols-[1.75rem_minmax(0,1fr)_3.25rem_2.5rem] gap-2 px-2 py-1 sm:grid-cols-[2rem_7.5rem_minmax(0,1fr)_3.5rem_2.5rem]";
 
 /** Every request the scan sent, in order — follows along live while it runs. */
 function RequestLog({
@@ -139,19 +141,20 @@ function RequestLog({
         <div className="overflow-hidden rounded-[var(--radius-md)] border border-border text-xs">
           <div className={cn(LOG_COLS, "border-b border-border bg-bg-subtle text-fg-subtle")}>
             <span>#</span>
-            <span>Check</span>
+            <span className="hidden sm:block">Check</span>
             <span>Request</span>
             <span className="text-right">Status</span>
             <span className="text-right">ms</span>
           </div>
-          <div ref={box} className="max-h-80 divide-y divide-border overflow-auto">
+          <div ref={box} className="max-h-80 divide-y divide-border overflow-auto overscroll-contain">
             {rows.map((r) => {
               const u = new URL(r.url);
               return (
                 <div key={r.seq} className={LOG_COLS}>
                   <span className="font-mono tabular-nums text-fg-subtle">{r.seq}</span>
-                  <span className="truncate text-fg-muted">{checkLabel(r.check)}</span>
+                  <span className="hidden truncate text-fg-muted sm:block">{checkLabel(r.check)}</span>
                   <span className="min-w-0 font-mono break-all text-fg" title={r.url}>
+                    <span className="block font-sans text-fg-muted sm:hidden">{checkLabel(r.check)}</span>
                     <span className="text-fg-subtle">{r.method} </span>
                     {readable(u.pathname + u.search)}
                     {r.reasons.length > 0 && <span className="block text-danger">{r.reasons.join("; ")}</span>}
@@ -261,7 +264,7 @@ export function ScanDetailDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-2xl"
+        style={{ maxWidth: "48rem" }}
         title="Scan detail"
         description={
           <span className="flex items-center gap-2">

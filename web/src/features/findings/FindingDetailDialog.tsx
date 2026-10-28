@@ -65,7 +65,6 @@ export function FindingDetailDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         style={{ maxWidth: "46rem" }}
-        className="max-h-[90vh] overflow-y-auto"
         title={f?.title ?? "Finding"}
         description={
           f ? (
