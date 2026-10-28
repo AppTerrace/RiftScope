@@ -6,8 +6,10 @@ import { cn } from "@/lib/cn";
 export function Table({
   className,
   framed = true,
+  minWidth = "40rem",
+  style,
   ...props
-}: HTMLAttributes<HTMLTableElement> & { framed?: boolean }) {
+}: HTMLAttributes<HTMLTableElement> & { framed?: boolean; minWidth?: string }) {
   return (
     <div
       className={cn(
@@ -15,7 +17,8 @@ export function Table({
         framed && "rounded-[var(--radius-lg)] border border-border bg-surface",
       )}
     >
-      <table className={cn("w-full border-collapse text-sm", className)} {...props} />
+      {/* A floor width: on a phone the table scrolls sideways instead of crushing its columns. */}
+      <table className={cn("w-full border-collapse text-sm", className)} style={{ minWidth, ...style }} {...props} />
     </div>
   );
 }

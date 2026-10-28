@@ -18,7 +18,7 @@ import subprocess
 from dataclasses import dataclass
 
 from app.enums import Confidence, ScanEngine, Severity
-from app.scanning.normalize import RawFinding
+from app.scanning.normalize import RawFinding, canonical_cves
 
 _NUCLEI_SEVERITY = {
     "info": Severity.INFO,
@@ -116,6 +116,8 @@ class NucleiEngine(Engine):
                         :1000
                     ],
                     engine=ScanEngine.NUCLEI,
+                    # A list in templates; a comma-separated string in older ones.
+                    cve=canonical_cves(classification.get("cve-id")),
                 )
             )
         return findings

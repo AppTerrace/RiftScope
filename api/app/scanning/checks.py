@@ -240,6 +240,7 @@ def check_banner_disclosure(
                     endpoint=urlsplit(base_url).path or "/",
                     param=cve,
                     evidence=f"{header}: {value}",
+                    cve=cve,
                 )
         # Widen with the imported NVD feed, skipping CVEs the built-in list already hit.
         if ctx.cve_matcher is not None and value:
@@ -258,6 +259,7 @@ def check_banner_disclosure(
                     endpoint=urlsplit(base_url).path or "/",
                     param=hit.cve,
                     evidence=f"{header}: {value}",
+                    cve=hit.cve,
                 )
         if value and _VERSION_RE.search(value):
             yield RawFinding(

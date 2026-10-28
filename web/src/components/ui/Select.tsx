@@ -52,6 +52,7 @@ export function SelectContent({
           "z-50 max-h-[var(--radix-select-content-available-height)] min-w-[var(--radix-select-trigger-width)] overflow-hidden",
           "rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-pop)]",
           "animate-[rs-drop-in_var(--dur-base)_var(--ease-out)]",
+          "data-[state=closed]:animate-[rs-drop-out_var(--dur-fast)_var(--ease-in)_forwards]",
           className,
         )}
         {...props}

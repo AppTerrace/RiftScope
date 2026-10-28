@@ -191,16 +191,21 @@ def test_manual_entry(client, make_user, login, make_target) -> None:
             "severity": "high",
             "confidence": "high",
             "cwe": "CWE-639",
+            "cve": "cve-2024-0001 CVE-2024-0002, cve-2024-0001",
             "endpoint": "/api/invoices/export",
         },
     )
     assert r.status_code == 201, r.text
     out = r.json()
+    assert out["cve"] == "CVE-2024-0001, CVE-2024-0002"
     assert out["is_manual"] is True
     assert out["status"] == "open"
     assert out["priority"] == "p1"  # high + high-confidence
     rows = client.get(f"/api/targets/{target.id}/findings").json()
-    assert any(f["id"] == out["id"] and f["is_manual"] for f in rows)
+    assert any(f["id"] == out["id"] and f["is_manual"] and f["cve"] == out["cve"] for f in rows)
+
+    bad = client.post(f"/api/targets/{target.id}/findings", json={"title": "x", "cve": "not-a-cve"})
+    assert bad.status_code == 422
 
 
 # ── Risk acceptance (expiry + approver) ──────────────────────────────────────

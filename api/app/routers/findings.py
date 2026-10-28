@@ -23,6 +23,7 @@ from app.models import Finding, ResolutionGuide, Scan, Target, User
 from app.rbac import Permission
 from app.scanning import cvss4, killswitch
 from app.scanning import retest as retest_mod
+from app.scanning.normalize import canonical_cves
 from app.schemas import (
     AssigneeOut,
     FindingOut,
@@ -174,6 +175,11 @@ def create_manual_finding(
     if body.cvss4_vector and not cvss4.is_valid(body.cvss4_vector):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid CVSS 4.0 vector")
     score4, _ = cvss4.score(vector)
+    cve = canonical_cves(body.cve)
+    if body.cve.strip() and not cve:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "CVE ids look like CVE-2021-41773"
+        )
     unique = hashlib.sha256(f"manual|{target_id}|{body.title}|{uuid.uuid4()}".encode()).hexdigest()
     finding = Finding(
         engagement_id=target.engagement_id,
@@ -184,6 +190,7 @@ def create_manual_finding(
         severity=body.severity,
         confidence=body.confidence,
         cwe=body.cwe,
+        cve=cve,
         owasp_category=body.owasp_category,
         endpoint=body.endpoint,
         param=body.param,

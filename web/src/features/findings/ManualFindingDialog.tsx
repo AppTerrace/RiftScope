@@ -29,6 +29,7 @@ const EMPTY = {
   severity: "medium" as Severity,
   confidence: "medium" as Confidence,
   cwe: "",
+  cve: "",
   owasp_category: "",
   endpoint: "",
   evidence: "",
@@ -124,10 +125,13 @@ export function ManualFindingDialog() {
             <Field id="mf-cwe" label="CWE" aside={<span className="text-xs text-fg-subtle">Optional</span>}>
               <Input id="mf-cwe" className="font-mono" placeholder="CWE-639" value={form.cwe} onChange={(e) => set("cwe", e.target.value)} />
             </Field>
-            <Field id="mf-endpoint" label="Endpoint" aside={<span className="text-xs text-fg-subtle">Optional</span>}>
-              <Input id="mf-endpoint" className="font-mono" placeholder="/api/invoices/export" value={form.endpoint} onChange={(e) => set("endpoint", e.target.value)} />
+            <Field id="mf-cve" label="CVE" aside={<span className="text-xs text-fg-subtle">Optional</span>}>
+              <Input id="mf-cve" className="font-mono" placeholder="CVE-2021-41773" value={form.cve} onChange={(e) => set("cve", e.target.value)} />
             </Field>
           </div>
+          <Field id="mf-endpoint" label="Endpoint" aside={<span className="text-xs text-fg-subtle">Optional</span>}>
+            <Input id="mf-endpoint" className="font-mono" placeholder="/api/invoices/export" value={form.endpoint} onChange={(e) => set("endpoint", e.target.value)} />
+          </Field>
           {create.isError && (
             <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
               {(create.error as ApiError).message}

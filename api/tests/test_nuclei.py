@@ -49,7 +49,11 @@ def test_run_parses_jsonl(monkeypatch) -> None:
             "info": {
                 "name": "Apache 2.4.49 Path Traversal",
                 "severity": "critical",
-                "classification": {"cwe-id": ["CWE-22"], "cvss-metrics": "CVSS:3.1/.."},
+                "classification": {
+                    "cwe-id": ["CWE-22"],
+                    "cve-id": ["cve-2021-41773"],
+                    "cvss-metrics": "CVSS:3.1/..",
+                },
             },
             "matched-at": "http://t/cgi-bin/.%2e/",
         }
@@ -61,6 +65,7 @@ def test_run_parses_jsonl(monkeypatch) -> None:
     assert result.available is True and len(result.findings) == 1
     f = result.findings[0]
     assert f.engine == ScanEngine.NUCLEI and f.cwe == "CWE-22"
+    assert f.cve == "CVE-2021-41773"
     assert f.severity.value == "critical" and f.endpoint.startswith("/cgi-bin")
 
 

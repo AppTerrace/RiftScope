@@ -17,6 +17,7 @@ export function Toaster() {
             "flex w-[340px] items-start gap-2.5 rounded-[var(--radius-lg)] border border-border bg-surface p-3",
             "shadow-[var(--shadow-pop)] animate-[rs-slide-in_var(--dur-base)_var(--ease-out)]",
             "data-[swipe=move]:translate-x-[var(--radix-toast-swipe-move-x)]",
+            "data-[state=closed]:animate-[rs-slide-out_var(--dur-fast)_var(--ease-in)_forwards]",
           )}
         >
           {t.tone === "success" && <CircleCheck className="mt-0.5 size-4 shrink-0 text-accent-text" />}

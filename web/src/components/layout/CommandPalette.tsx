@@ -87,11 +87,11 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       }}
     >
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--overlay)] animate-[rs-fade-in_var(--dur-fast)_var(--ease-out)]" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--overlay)] animate-[rs-fade-in_var(--dur-fast)_var(--ease-out)] data-[state=closed]:animate-[rs-fade-out_var(--dur-fast)_var(--ease-in)_forwards]" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
           onKeyDown={onKeyDown}
-          className="fixed top-[14vh] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-[560px] -translate-x-1/2 overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-pop)] animate-[rs-drop-in_var(--dur-base)_var(--ease-out)] focus:outline-none"
+          className="fixed top-[14vh] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-[560px] -translate-x-1/2 overflow-hidden rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-pop)] animate-[rs-drop-in_var(--dur-base)_var(--ease-out)] focus:outline-none data-[state=closed]:animate-[rs-drop-out_var(--dur-fast)_var(--ease-in)_forwards]"
         >
           <DialogPrimitive.Title className="sr-only">Command menu</DialogPrimitive.Title>
           <div className="flex h-12 items-center gap-2.5 border-b border-border px-3.5">

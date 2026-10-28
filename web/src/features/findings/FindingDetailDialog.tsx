@@ -25,6 +25,8 @@ import { toast } from "@/lib/toast";
 import type { Assignee, Finding, FindingStatus, Priority, ResolutionGuide } from "@/lib/types";
 import { Cvss4Builder } from "./Cvss4Builder";
 
+const cveList = (cve: string) => (cve ? cve.split(", ") : []);
+
 // Verb labels for lifecycle transition buttons.
 const ACTION_LABEL: Partial<Record<FindingStatus, string>> = {
   confirmed: "Confirm",
@@ -65,7 +67,6 @@ export function FindingDetailDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         style={{ maxWidth: "46rem" }}
-        className="max-h-[90vh] overflow-y-auto"
         title={f?.title ?? "Finding"}
         description={
           f ? (
@@ -73,6 +74,7 @@ export function FindingDetailDialog({
               <SeverityBadge severity={f.severity} />
               {f.priority && <Badge tone={PRIORITY[f.priority].tone === "danger" ? "danger" : "outline"} mono>{PRIORITY[f.priority].label}</Badge>}
               <Badge tone="outline" mono>{f.cwe}</Badge>
+              {cveList(f.cve).map((c) => <Badge key={c} tone="outline" mono>{c}</Badge>)}
               {f.owasp_category && <Badge tone="outline" mono>{f.owasp_category}</Badge>}
               <Badge tone="outline" mono>{ENGINE_LABEL[f.engine]}</Badge>
               {f.is_manual && <Badge tone="outline" mono>manual</Badge>}

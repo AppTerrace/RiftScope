@@ -93,18 +93,31 @@
   }
 }
 
+/* Enter on --ease-out at --dur-base; exit faster on --ease-in at --dur-fast with
+   `forwards`, so the element holds its end state until Radix unmounts it.
+   Keyframes animate `transform` only as a nudge: centering uses the separate
+   `translate` property (Tailwind's translate-*), which composes with it. */
 @keyframes rs-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rs-fade-out { to { opacity: 0; } }
 @keyframes rs-pop-in {
-  from { opacity: 0; transform: translate(-50%, -48%) scale(0.98); }
-  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
 }
+@keyframes rs-pop-out { to { opacity: 0; transform: translateY(4px) scale(0.98); } }
 @keyframes rs-drop-in {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
 }
+@keyframes rs-drop-out { to { opacity: 0; transform: translateY(-4px); } }
 @keyframes rs-slide-in {
   from { opacity: 0; transform: translateX(12px); }
   to { opacity: 1; transform: translateX(0); }
+}
+@keyframes rs-slide-out { to { opacity: 0; transform: translateX(12px); } }
+/* Route change: the new page rises in. No fill mode, so no transform lingers. */
+@keyframes rs-page-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes rs-shimmer {
   from { background-position: 100% 0; }

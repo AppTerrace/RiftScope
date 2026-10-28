@@ -271,6 +271,8 @@ export interface Finding {
   cvss_score: number;
   owasp_category: string;
   cwe: string;
+  /** CVE ids, ", "-separated ("CVE-2021-41773, CVE-2021-42013"); "" when none. */
+  cve: string;
   endpoint: string;
   param: string;
   evidence: string;
@@ -317,6 +319,7 @@ export interface FindingRow {
   severity_confirmed: boolean;
   priority: Priority | null;
   cwe: string;
+  cve: string;
   owasp_category: string;
   endpoint: string;
   param: string;

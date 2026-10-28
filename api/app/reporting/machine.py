@@ -30,6 +30,10 @@ def _rule_id(f: dict) -> str:
     return f"riftscope-{slug or 'finding'}"
 
 
+def _cves(f: dict) -> list[str]:
+    return [c for c in f.get("cve", "").split(", ") if c]
+
+
 def sarif_bytes(dataset: dict) -> bytes:
     rules: dict[str, dict] = {}
     results: list[dict] = []
@@ -43,7 +47,9 @@ def sarif_bytes(dataset: dict) -> bytes:
                 "shortDescription": {"text": f["title"]},
                 "properties": {
                     "security-severity": f"{f['cvss4_score']:.1f}",
-                    "tags": [t for t in ("security", f["cwe"], f["owasp_category"]) if t],
+                    "tags": [
+                        t for t in ("security", f["cwe"], f["owasp_category"], *_cves(f)) if t
+                    ],
                 },
             }
             if f["cwe"]:
@@ -82,6 +88,7 @@ def sarif_bytes(dataset: dict) -> bytes:
                     "status": f["status"],
                     "confidence": f["confidence"],
                     "cwe": f["cwe"],
+                    "cve": _cves(f),
                     "severity_confirmed": f["severity_confirmed"],
                 },
             }

@@ -19,7 +19,7 @@ export function Tooltip({
         <TooltipPrimitive.Content
           side={side}
           sideOffset={6}
-          className="z-50 max-w-xs rounded-[var(--radius-sm)] bg-inverse px-2 py-1 text-xs text-inverse-fg shadow-[var(--shadow-pop)] animate-[rs-fade-in_var(--dur-fast)_var(--ease-out)]"
+          className="z-50 max-w-xs rounded-[var(--radius-sm)] bg-inverse px-2 py-1 text-xs text-inverse-fg shadow-[var(--shadow-pop)] animate-[rs-fade-in_var(--dur-fast)_var(--ease-out)] data-[state=closed]:animate-[rs-fade-out_var(--dur-fast)_var(--ease-in)_forwards]"
         >
           {content}
         </TooltipPrimitive.Content>

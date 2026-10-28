@@ -8,6 +8,7 @@ import {
   Badge,
   EmptyState,
   ErrorState,
+  Pagination,
   Panel,
   Segmented,
   StatusDot,
@@ -23,6 +24,7 @@ import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanRow } from "@/lib/types";
+import { usePagination } from "@/lib/usePagination";
 import { KillSwitch } from "./KillSwitch";
 import { ScanActions } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
@@ -54,6 +56,7 @@ export function ScansDashboardPage() {
   const rows = (query.data ?? []).filter((s) =>
     filter === "all" ? true : filter === "active" ? ACTIVE.has(s.status) : s.status === "awaiting_approval",
   );
+  const paging = usePagination(rows, 15);
 
   return (
     <div>
@@ -67,7 +70,10 @@ export function ScansDashboardPage() {
         <Segmented<Filter>
           label="Filter scans"
           value={filter}
-          onChange={setFilter}
+          onChange={(f) => {
+            setFilter(f);
+            paging.setPage(1);
+          }}
           options={[
             { value: "all", label: "All", count: counts.all },
             { value: "active", label: "In progress", count: counts.active },
@@ -80,6 +86,7 @@ export function ScansDashboardPage() {
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
           ) : rows.length > 0 ? (
+            <>
             <Table framed={false}>
               <Thead>
                 <Tr>
@@ -92,7 +99,7 @@ export function ScansDashboardPage() {
                 </Tr>
               </Thead>
               <Tbody>
-                {rows.map((s) => {
+                {paging.pageItems.map((s) => {
                   const st = SCAN_STATUS[s.status];
                   const live = ACTIVE.has(s.status);
                   return (
@@ -132,6 +139,8 @@ export function ScansDashboardPage() {
                 })}
               </Tbody>
             </Table>
+            <Pagination {...paging} />
+            </>
           ) : query.data && query.data.length > 0 ? (
             <EmptyState title="No scans match" description="Try a different filter." />
           ) : (

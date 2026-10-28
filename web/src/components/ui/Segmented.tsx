@@ -29,7 +29,9 @@ export function Segmented<T extends string>({
       onValueChange={(v) => v && onChange(v as T)}
       aria-label={label}
       className={cn(
-        "inline-flex h-8 items-center gap-0.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-0.5",
+        "inline-flex h-8 max-w-full items-center gap-0.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-0.5",
+        // Too many options for a phone: scroll the strip, not the page.
+        "overflow-x-auto [scrollbar-width:none]",
         className,
       )}
     >
@@ -38,7 +40,7 @@ export function Segmented<T extends string>({
           key={o.value}
           value={o.value}
           className={cn(
-            "inline-flex h-full items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 text-xs text-fg-muted",
+            "inline-flex h-full shrink-0 items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 text-xs text-fg-muted",
             "transition-colors duration-[var(--dur-fast)] hover:text-fg",
             "data-[state=on]:bg-surface data-[state=on]:text-fg data-[state=on]:shadow-[0_0_0_1px_var(--border),0_1px_2px_rgb(0_0_0/0.06)]",
           )}

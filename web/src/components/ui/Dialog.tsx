@@ -18,18 +18,21 @@ export const DialogContent = forwardRef<
 >(function DialogContent({ className, children, title, description, footer, ...props }, ref) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--overlay)] animate-[rs-fade-in_var(--dur-base)_var(--ease-out)]" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--overlay)] animate-[rs-fade-in_var(--dur-base)_var(--ease-out)] data-[state=closed]:animate-[rs-fade-out_var(--dur-fast)_var(--ease-in)_forwards]" />
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-[440px] -translate-x-1/2 -translate-y-1/2",
+          // Never taller than the viewport: header and footer stay put, the body scrolls.
+          "flex max-h-[calc(100dvh-2rem)] flex-col",
           "rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-pop)]",
           "animate-[rs-pop-in_var(--dur-base)_var(--ease-out)] focus:outline-none",
+          "data-[state=closed]:animate-[rs-pop-out_var(--dur-fast)_var(--ease-in)_forwards]",
           className,
         )}
         {...props}
       >
-        <div className="px-4 pt-4 pr-12">
+        <div className="shrink-0 px-4 pt-4 pr-12 pb-3">
           <div className="min-w-0">
             <DialogPrimitive.Title className="text-base font-medium text-fg">{title}</DialogPrimitive.Title>
             {description ? (
@@ -41,9 +44,9 @@ export const DialogContent = forwardRef<
             )}
           </div>
         </div>
-        <div className="px-4 pt-4 pb-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-4">{children}</div>
         {footer && (
-          <div className="flex items-center justify-end gap-2 border-t border-border bg-bg-subtle px-4 py-2.5 rounded-b-[var(--radius-lg)]">
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-bg-subtle px-4 py-2.5 rounded-b-[var(--radius-lg)]">
             {footer}
           </div>
         )}

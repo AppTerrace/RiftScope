@@ -406,6 +406,7 @@ class FindingOut(BaseModel):
     cvss_score: float
     owasp_category: str
     cwe: str
+    cve: str
     endpoint: str
     param: str
     evidence: str
@@ -448,6 +449,7 @@ class FindingRowOut(BaseModel):
     severity_confirmed: bool
     priority: Priority | None
     cwe: str
+    cve: str
     owasp_category: str
     endpoint: str
     param: str
@@ -485,6 +487,8 @@ class ManualFindingIn(BaseModel):
     severity: Severity = Severity.MEDIUM
     confidence: Confidence = Confidence.MEDIUM
     cwe: str = Field(default="", max_length=32)
+    # One or more CVE ids, comma- or space-separated.
+    cve: str = Field(default="", max_length=200)
     owasp_category: str = Field(default="", max_length=32)
     endpoint: str = Field(default="", max_length=2048)
     param: str = Field(default="", max_length=200)

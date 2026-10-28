@@ -8,10 +8,10 @@
 # by a host firewall allowlist — see deploy/README.md).
 FROM python:3.13-slim
 
-# System deps: psql client (migrations wait), Node (for HTML->PDF via Playwright),
-# and the Chromium runtime libraries Playwright needs.
+# System deps: psql client (migrations wait), and Node + Chromium (from the Debian
+# archive) for HTML->PDF via Playwright.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl gnupg postgresql-client \
+      ca-certificates curl gnupg postgresql-client chromium fonts-liberation \
  && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
  && apt-get install -y --no-install-recommends nodejs \
  && rm -rf /var/lib/apt/lists/*
@@ -25,11 +25,12 @@ WORKDIR /app
 COPY api/pyproject.toml api/uv.lock ./
 RUN uv sync --frozen --no-dev
 
-# Playwright + Chromium, baked into the image at build time (no runtime fetch).
-# Installed in /app so `node app/reporting/html_to_pdf.cjs` resolves it.
+# Playwright drives the system Chromium above (RS_CHROMIUM_PATH), baked in at
+# build time (no runtime fetch). Installed in /app so
+# `node app/reporting/html_to_pdf.cjs` resolves it.
+ENV RS_CHROMIUM_PATH=/usr/bin/chromium
 RUN npm init -y >/dev/null \
- && npm install playwright@1.49.1 \
- && npx playwright install --with-deps chromium
+ && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install playwright@1.49.1
 
 # Nuclei engine (optional, non-destructive config). The binary is baked in; its
 # templates are NOT — they arrive at runtime as a signed nuclei_templates bundle

@@ -408,6 +408,8 @@ class Finding(TimestampMixin, Base):
     cvss_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     owasp_category: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     cwe: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    # CVE ids ("CVE-2021-41773, …") from Nuclei templates or version-banner matches.
+    cve: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
     endpoint: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
     param: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     evidence: Mapped[str] = mapped_column(Text, nullable=False, default="")

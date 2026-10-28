@@ -82,8 +82,10 @@ def _findings_table(doc, findings: list[dict], lang: str) -> None:
         cells = table.add_row().cells
         _sev_run(cells[0].paragraphs[0], lang, f["severity"])
         cells[1].text = (f["priority"] or "").upper()
-        cells[2].text = f"{f['title']}\n{f['cwe']}" + (
-            f" · {f['endpoint']}" if f["endpoint"] else ""
+        cells[2].text = (
+            f"{f['title']}\n{f['cwe']}"
+            + (f" · {f['cve']}" if f["cve"] else "")
+            + (f" · {f['endpoint']}" if f["endpoint"] else "")
         )
         cells[3].text = f["target_hostname"]
         cells[4].text = status_label(lang, f["status"])
@@ -113,6 +115,8 @@ def _finding_block(doc, f: dict, lang: str) -> None:
         ("CWE / OWASP", f"{f['cwe'] or '—'} · {f['owasp_category'] or '—'}"),
         (t(lang, "fld.confidence"), f["confidence"].capitalize()),
     ]
+    if f["cve"]:
+        kv.insert(4, ("CVE", f["cve"]))
     if f["trace"]:
         tr = f["trace"]
         kv.append((t(lang, "fld.trace"), f"{tr['method']} {tr['path']} · {tr['source_section']}"))

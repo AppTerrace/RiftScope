@@ -21,6 +21,7 @@ _COLS = [
     ("col.status", "status"),
     ("col.cvss", "cvss4_score"),
     ("col.cwe", "cwe"),
+    ("col.cve", "cve"),
     ("col.owasp", "owasp_category"),
     ("col.target", "target_hostname"),
     ("col.endpoint", "endpoint"),
@@ -93,6 +94,7 @@ def jira_bytes(dataset: dict) -> bytes:
         labels = ["riftscope", f"severity-{f['severity']}", f"status-{f['status']}"]
         if f["cwe"]:
             labels.append(f["cwe"])
+        labels += [c for c in f.get("cve", "").split(", ") if c]
         if f["priority"]:
             labels.append(f["priority"])
         lines = [
@@ -102,6 +104,7 @@ def jira_bytes(dataset: dict) -> bytes:
             f"Location: {f['endpoint'] or '/'}{(' ?' + f['param']) if f['param'] else ''}",
             f"CVSS 4.0: {f['cvss4_score']:.1f} ({f['cvss4_vector']})",
             f"CWE: {f['cwe'] or '-'}   OWASP: {f['owasp_category'] or '-'}",
+            *([f"CVE: {f['cve']}"] if f.get("cve") else []),
         ]
         res = f.get("resolution")
         if res:

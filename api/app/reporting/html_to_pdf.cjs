@@ -1,5 +1,7 @@
 // Render an HTML file to PDF using the pre-installed Playwright + Chromium.
 // Usage: node html_to_pdf.cjs <input.html> <output.pdf>
+// RS_CHROMIUM_PATH points at a system Chromium (the images set it); without it,
+// Playwright's own downloaded browser is used.
 const { chromium } = require("playwright");
 const fs = require("fs");
 
@@ -10,7 +12,10 @@ const fs = require("fs");
     process.exit(2);
   }
   const html = fs.readFileSync(htmlPath, "utf8");
-  const browser = await chromium.launch();
+  const executablePath = process.env.RS_CHROMIUM_PATH;
+  const browser = await chromium.launch(
+    executablePath && fs.existsSync(executablePath) ? { executablePath } : {},
+  );
   try {
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: "networkidle" });

@@ -2,7 +2,14 @@
 
 from app.enums import Confidence, ScanEngine, Severity
 from app.scanning.engines import NucleiEngine
-from app.scanning.normalize import RawFinding, cvss_base_score, fingerprint, normalize, redact
+from app.scanning.normalize import (
+    RawFinding,
+    canonical_cves,
+    cvss_base_score,
+    fingerprint,
+    normalize,
+    redact,
+)
 
 
 def test_fingerprint_is_stable_and_specific() -> None:
@@ -64,3 +71,30 @@ def test_nuclei_parse() -> None:
 def test_engines_report_unavailable_gracefully() -> None:
     result = NucleiEngine().run("https://t.example", "http://127.0.0.1:9", timeout=1)
     assert result.available is False and result.findings == []
+
+
+def test_canonical_cves() -> None:
+    assert canonical_cves("") == "" and canonical_cves(None) == ""
+    assert canonical_cves(["cve-2021-41773", "CVE-2021-42013"]) == "CVE-2021-41773, CVE-2021-42013"
+    assert canonical_cves("CVE-2021-41773,cve-2021-41773 CVE-2014-0160") == (
+        "CVE-2021-41773, CVE-2014-0160"
+    )
+    assert canonical_cves("CWE-79 / not a cve") == ""
+    # Capped to the column width without cutting an id in half.
+    many = canonical_cves([f"CVE-2024-{n:05d}" for n in range(40)])
+    assert len(many) <= 200 and many.endswith(many.split(", ")[-1])
+
+
+def test_normalize_canonicalizes_cve() -> None:
+    raw = RawFinding(
+        title="t",
+        description="d",
+        severity=Severity.HIGH,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-22",
+        owasp_category="",
+        cvss_vector="",
+        endpoint="/",
+        cve="cve-2021-41773",
+    )
+    assert normalize(raw, "t1").cve == "CVE-2021-41773"
