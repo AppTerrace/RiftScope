@@ -19,7 +19,7 @@ import {
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
-import { SCAN_INTENSITY, SCAN_STATUS } from "@/lib/labels";
+import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanRow } from "@/lib/types";
 import { ScanActions } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
@@ -57,7 +57,9 @@ export function ScansPanel({ engagementId }: { engagementId: string }) {
                 <Tr key={s.id} className="cursor-pointer" onClick={() => setSelected(s)}>
                   <Td>
                     <div className="font-mono text-xs text-fg">{s.target_hostname}</div>
-                    <div className="text-xs text-fg-subtle">{SCAN_INTENSITY[s.intensity].label}</div>
+                    <div className="text-xs text-fg-subtle">
+                      {SCAN_PROFILE[s.profile].label} · {SCAN_INTENSITY[s.intensity].label}
+                    </div>
                   </Td>
                   <Td>
                     <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />

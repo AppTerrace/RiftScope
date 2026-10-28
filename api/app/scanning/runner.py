@@ -9,7 +9,10 @@ Execution:
   2. run the plan's checks through the scoped client, which checks the kill
      switch before every request;
   3. normalize, apply the profile's severity floor, dedupe by fingerprint,
-     persist, preserving triage across re-scans.
+     persist, preserving triage across re-scans;
+  4. record per-check coverage (requests sent, findings kept, findings dropped
+     by the floor) and which findings this run produced, so the scan reports
+     exactly what it did and what it found.
 """
 
 from __future__ import annotations
@@ -56,6 +59,7 @@ class ScanOutcome:
     findings_total: int
     engines: dict
     raw: list[NormalizedFinding] = field(default_factory=list)
+    finding_ids: list[str] = field(default_factory=list)
 
 
 def build_context(
@@ -136,7 +140,10 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
 
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
+    # Requests each baseline check sent, for the per-check coverage report.
+    check_requests: dict[str, int] = {}
     for tc in baseline_classes:
+        before = client.request_count
         for rf in checks.run_check(tc, client, target.base_url):
             raw_pairs.append((rf, None))
         for ep in scoped:
@@ -146,6 +153,7 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
             func_id = uuid.UUID(fid) if fid else None
             for rf in checks.run_check(tc, client, url):
                 raw_pairs.append((rf, func_id))
+        check_requests[tc.value] = client.request_count - before
 
     engine_raw, engines_report = _run_engines(engine_classes, target.base_url, ctx)
     for rf in engine_raw:
@@ -159,8 +167,10 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
 
     floor = Severity(scan.severity_floor)
     normalized: list[NormalizedFinding] = []
+    below_floor: dict[str, int] = {}
     for rf, func_id in raw_pairs:
         if not _meets_floor(rf.severity, floor):
+            below_floor[rf.test_class] = below_floor.get(rf.test_class, 0) + 1
             continue
         n = normalize(rf, str(target.id))
         if func_id is not None:
@@ -171,7 +181,23 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
     for n in normalized:
         by_fp.setdefault(n.fingerprint, n)
 
-    new_count = _persist(db, scan, list(by_fp.values()))
+    new_count, finding_ids = _persist(db, scan, list(by_fp.values()))
+
+    kept: dict[str, int] = {}
+    for n in by_fp.values():
+        kept[n.test_class] = kept.get(n.test_class, 0) + 1
+    coverage: dict = {}
+    for tc in baseline_classes:
+        coverage[tc.value] = {
+            "available": True,
+            "requests": check_requests[tc.value],
+            "findings": kept.get(tc.value, 0),
+            "below_floor": below_floor.get(tc.value, 0),
+            "detail": "",
+        }
+    for name, entry in engines_report.items():
+        coverage[name] = {**entry, "findings": kept.get(name, 0)}
+        coverage[name]["below_floor"] = below_floor.get(name, 0)
 
     requests_blocked = sum(1 for r in client.records if not r.allowed)
     return ScanOutcome(
@@ -179,13 +205,16 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
         requests_blocked=requests_blocked,
         findings_new=new_count,
         findings_total=len(by_fp),
-        engines=engines_report,
+        engines=coverage,
         raw=list(by_fp.values()),
+        finding_ids=finding_ids,
     )
 
 
-def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> int:
+def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tuple[int, list[str]]:
+    """Insert new findings, refresh re-seen ones; return (new count, ids this run hit)."""
     new_count = 0
+    hit: list[Finding] = []
     now = datetime.now(UTC)
     for n in findings:
         existing = db.scalar(
@@ -198,34 +227,34 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> int:
             proposed4 = cvss4.propose_from_cvss31(n.cvss_vector, n.severity)
             score4, _ = cvss4.score(proposed4)
             priority = triage.propose_priority(n.severity, n.confidence)
-            db.add(
-                Finding(
-                    engagement_id=scan.engagement_id,
-                    target_id=scan.target_id,
-                    fingerprint=n.fingerprint,
-                    title=n.title,
-                    description=n.description,
-                    severity=n.severity,
-                    confidence=n.confidence,
-                    cvss_vector=n.cvss_vector,
-                    cvss_score=n.cvss_score,
-                    cvss4_vector=proposed4,
-                    cvss4_proposed_vector=proposed4,
-                    cvss4_score=score4,
-                    priority=priority,
-                    owasp_category=n.owasp_category,
-                    cwe=n.cwe,
-                    endpoint=n.endpoint,
-                    param=n.param,
-                    evidence=n.evidence,
-                    engine=n.engine,
-                    test_class=n.test_class,
-                    first_scan_id=scan.id,
-                    last_scan_id=scan.id,
-                    last_seen_at=now,
-                    **n.extra,
-                )
+            finding = Finding(
+                engagement_id=scan.engagement_id,
+                target_id=scan.target_id,
+                fingerprint=n.fingerprint,
+                title=n.title,
+                description=n.description,
+                severity=n.severity,
+                confidence=n.confidence,
+                cvss_vector=n.cvss_vector,
+                cvss_score=n.cvss_score,
+                cvss4_vector=proposed4,
+                cvss4_proposed_vector=proposed4,
+                cvss4_score=score4,
+                priority=priority,
+                owasp_category=n.owasp_category,
+                cwe=n.cwe,
+                endpoint=n.endpoint,
+                param=n.param,
+                evidence=n.evidence,
+                engine=n.engine,
+                test_class=n.test_class,
+                first_scan_id=scan.id,
+                last_scan_id=scan.id,
+                last_seen_at=now,
+                **n.extra,
             )
+            db.add(finding)
+            hit.append(finding)
             new_count += 1
         else:
             existing.last_scan_id = scan.id
@@ -234,8 +263,9 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> int:
             existing.severity = n.severity
             existing.cvss_score = n.cvss_score
             existing.evidence = n.evidence
+            hit.append(existing)
     db.flush()
-    return new_count
+    return new_count, [str(f.id) for f in hit]
 
 
 def execute(db: Session, scan: Scan) -> Scan:
@@ -262,6 +292,7 @@ def execute(db: Session, scan: Scan) -> Scan:
     scan.findings_new = outcome.findings_new
     scan.findings_total = outcome.findings_total
     scan.engines = outcome.engines
+    scan.finding_ids = outcome.finding_ids
     # Findings now await human triage; a reviewer closes the run out.
     scan.status = ScanStatus.AWAITING_TRIAGE if outcome.findings_total > 0 else ScanStatus.COMPLETED
     scan.finished_at = datetime.now(UTC)

@@ -115,6 +115,41 @@ def test_thorough_scan_finds_new_check_classes(
     assert "CWE-942" in cwes and "cors" in titles  # wildcard CORS
 
 
+def test_scan_reports_per_check_coverage_and_its_findings(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    """Every planned check reports the requests it sent and what it found, and
+    the scan lists exactly the findings it produced."""
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.TESTER))
+    scan = _run_full_scan(client, target.id, profile="full", intensity="thorough")
+
+    coverage = scan["engines"]
+    assert set(coverage) == set(scan["plan"]["test_classes"])
+    assert sum(c["requests"] for c in coverage.values()) == scan["requests_made"]
+    assert all(c["requests"] >= 1 for c in coverage.values())
+    assert sum(c["findings"] for c in coverage.values()) == scan["findings_total"]
+
+    findings = client.get(f"/api/scans/{scan['id']}/findings").json()
+    assert len(findings) == scan["findings_total"]
+    assert {f["target_id"] for f in findings} == {str(target.id)}
+
+
+def test_quick_scan_reports_findings_dropped_by_floor(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    """Quick keeps High/Critical only; what it filtered out is still counted, so
+    a run with zero findings shows why."""
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.TESTER))
+    scan = _run_full_scan(client, target.id, profile="quick", intensity="thorough")
+
+    coverage = scan["engines"]
+    assert sum(c["below_floor"] for c in coverage.values()) > 0
+    assert coverage["security_headers"]["findings"] == 0
+    assert coverage["security_headers"]["below_floor"] > 0
+
+
 def test_passive_scan_skips_active_probes(
     client, make_user, login, make_engagement, db, vuln_server
 ) -> None:
