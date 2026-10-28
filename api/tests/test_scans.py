@@ -1,6 +1,8 @@
 """End-to-end scan flow: gate enforcement, real checks against a local server,
 deduplication, and findings triage."""
 
+import json
+
 from app.enums import EngagementStatus
 from app.rbac import Role
 
@@ -351,3 +353,104 @@ def test_request_log_is_visible_while_scan_runs(
     final = client.get(f"/api/scans/{plan['id']}").json()
     assert final["status"] == "completed"
     assert len(client.get(f"/api/scans/{plan['id']}/requests").json()) == final["requests_made"]
+
+
+_NUCLEI_SAME_SPOT = "\n".join(
+    json.dumps(
+        {
+            "template-id": tid,
+            "info": {"name": name, "severity": "info"},
+            "matched-at": "http://t/",
+            **extra,
+        }
+    )
+    for tid, name, extra in [
+        ("google-floc-disabled", "Google FLoC Disabled", {}),
+        ("tech-detect", "Wappalyzer Technology Detection", {"matcher-name": "nginx"}),
+        ("tech-detect", "Wappalyzer Technology Detection", {"matcher-name": "php"}),
+    ]
+)
+
+
+def _nuclei_scan(db, target, monkeypatch):
+    """Run a Nuclei-only scan whose engine output is the three results above: one
+    endpoint, CWE-0 throughout, distinct templates and matchers."""
+    from app.enums import ScanStatus
+    from app.models import Scan, User
+    from app.scanning.engines import EngineResult, NucleiEngine
+    from app.scanning.runner import execute
+
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    monkeypatch.setattr(
+        NucleiEngine,
+        "run",
+        lambda self, *a, **kw: EngineResult(
+            self.engine, True, self.parse(_NUCLEI_SAME_SPOT), requests=3
+        ),
+    )
+    scan = Scan(
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        requested_by=db.query(User).first().id,
+        status=ScanStatus.APPROVED,
+        test_classes=["nuclei"],
+    )
+    db.add(scan)
+    db.commit()
+    execute(db, scan)
+    db.commit()
+    assert scan.status == ScanStatus.COMPLETED, scan.error
+    return scan
+
+
+def test_nuclei_templates_at_one_spot_stay_distinct(
+    make_engagement, db, vuln_server, monkeypatch
+) -> None:
+    from app.models import Finding
+
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    first = _nuclei_scan(db, target, monkeypatch)
+    assert first.findings_total == first.findings_new == 3
+    rows = db.query(Finding).filter(Finding.target_id == target.id).all()
+    assert len(rows) == 3
+    assert all(r.endpoint == "/" and r.param == "" and r.cwe == "CWE-0" for r in rows)
+    assert len({r.fingerprint for r in rows}) == 3
+
+    second = _nuclei_scan(db, target, monkeypatch)
+    assert second.findings_new == 0 and second.findings_total == 3
+
+
+def test_nuclei_rescan_adopts_rows_keyed_before_templates(
+    make_engagement, db, vuln_server, monkeypatch
+) -> None:
+    """A finding stored under the old (template-less) fingerprint keeps its row and
+    triage; the templates that had collapsed into it get rows of their own."""
+    from app.enums import Confidence, FindingStatus, ScanEngine, Severity
+    from app.models import Finding
+    from app.scanning.normalize import fingerprint
+
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    legacy = Finding(
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        fingerprint=fingerprint(str(target.id), "/", "", "CWE-0"),
+        title="Google FLoC Disabled",
+        severity=Severity.INFO,
+        confidence=Confidence.MEDIUM,
+        endpoint="/",
+        cwe="CWE-0",
+        engine=ScanEngine.NUCLEI,
+        status=FindingStatus.FALSE_POSITIVE,
+        triage_note="expected",
+    )
+    db.add(legacy)
+    db.commit()
+
+    scan = _nuclei_scan(db, target, monkeypatch)
+    assert scan.findings_total == 3 and scan.findings_new == 2
+    db.refresh(legacy)
+    assert legacy.fingerprint == fingerprint(
+        str(target.id), "/", "", "CWE-0", "google-floc-disabled"
+    )
+    assert legacy.status == FindingStatus.FALSE_POSITIVE and legacy.times_seen == 2
+    assert db.query(Finding).filter(Finding.target_id == target.id).count() == 3

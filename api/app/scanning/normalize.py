@@ -2,7 +2,9 @@
 
 Responsibilities:
   - compute a stable fingerprint = sha256(target + endpoint + param + CWE),
-    so the same issue dedupes across scans and engines;
+    so the same issue dedupes across scans and engines — plus the engine rule
+    (a Nuclei template[:matcher]) when the engine reports one, so distinct
+    rules at one location stay distinct findings;
   - compute a CVSS 3.1 base score from the vector;
   - redact secrets from evidence before it is stored;
   - canonicalize CVE identifiers.
@@ -34,6 +36,9 @@ class RawFinding:
     engine: ScanEngine = ScanEngine.BASELINE
     test_class: str = ""  # which check produced it — carried through for retest
     cve: str = ""  # CVE ids, e.g. "CVE-2021-41773" — raw input, canonicalized by normalize()
+    # The engine rule that matched (Nuclei "template-id[:matcher-name]"). Part of
+    # the fingerprint only — never shown, unlike param.
+    rule_id: str = ""
 
 
 @dataclass
@@ -54,10 +59,15 @@ class NormalizedFinding:
     test_class: str = ""
     cve: str = ""
     extra: dict = field(default_factory=dict)
+    # The fingerprint without rule_id, as findings were keyed before rules were
+    # folded in; lets a rescan adopt such a row instead of duplicating it.
+    legacy_fingerprint: str = ""
 
 
-def fingerprint(target_id: str, endpoint: str, param: str, cwe: str) -> str:
+def fingerprint(target_id: str, endpoint: str, param: str, cwe: str, rule_id: str = "") -> str:
     raw = f"{target_id}|{endpoint}|{param}|{cwe}"
+    if rule_id:  # without one, the hash is unchanged from before rules were added
+        raw += f"|{rule_id}"
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -156,7 +166,7 @@ def cvss_base_score(vector: str) -> float:
 
 def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
     return NormalizedFinding(
-        fingerprint=fingerprint(target_id, raw.endpoint, raw.param, raw.cwe),
+        fingerprint=fingerprint(target_id, raw.endpoint, raw.param, raw.cwe, raw.rule_id),
         title=raw.title,
         description=raw.description,
         severity=raw.severity,
@@ -171,4 +181,7 @@ def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
         engine=raw.engine,
         test_class=raw.test_class,
         cve=canonical_cves(raw.cve),
+        legacy_fingerprint=(
+            fingerprint(target_id, raw.endpoint, raw.param, raw.cwe) if raw.rule_id else ""
+        ),
     )

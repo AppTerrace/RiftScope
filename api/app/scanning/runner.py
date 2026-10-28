@@ -323,6 +323,25 @@ def run_scan(
     )
 
 
+def _adopt_legacy(db: Session, scan: Scan, n: NormalizedFinding) -> Finding | None:
+    """A row this finding was stored as before its rule joined the fingerprint.
+
+    Several rules could have collapsed into that row; it belongs to the one whose
+    title it kept. Re-keying it keeps its triage, and since it then no longer
+    carries the legacy fingerprint, the other rules get rows of their own."""
+    legacy = db.scalar(
+        select(Finding).where(
+            Finding.target_id == scan.target_id,
+            Finding.fingerprint == n.legacy_fingerprint,
+            Finding.engine == n.engine,
+            Finding.title == n.title,
+        )
+    )
+    if legacy is not None:
+        legacy.fingerprint = n.fingerprint
+    return legacy
+
+
 def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tuple[int, list[str]]:
     """Insert new findings, refresh re-seen ones; return (new count, ids this run hit)."""
     new_count = 0
@@ -334,6 +353,8 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tupl
                 Finding.target_id == scan.target_id, Finding.fingerprint == n.fingerprint
             )
         )
+        if existing is None and n.legacy_fingerprint:
+            existing = _adopt_legacy(db, scan, n)
         if existing is None:
             # AI/engine proposes a CVSS 4.0 vector and a priority; a human confirms.
             proposed4 = cvss4.propose_from_cvss31(n.cvss_vector, n.severity)

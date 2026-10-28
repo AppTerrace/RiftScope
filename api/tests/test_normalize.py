@@ -98,3 +98,28 @@ def test_normalize_canonicalizes_cve() -> None:
         cve="cve-2021-41773",
     )
     assert normalize(raw, "t1").cve == "CVE-2021-41773"
+
+
+def test_rule_id_splits_fingerprint_only_when_present() -> None:
+    base = fingerprint("t1", "/", "", "CWE-0")
+    assert fingerprint("t1", "/", "", "CWE-0", "") == base  # pre-existing keys unchanged
+    assert fingerprint("t1", "/", "", "CWE-0", "a") not in (
+        base,
+        fingerprint("t1", "/", "", "CWE-0", "b"),
+    )
+
+
+def test_nuclei_template_and_matcher_key_the_finding() -> None:
+    out = "\n".join(
+        [
+            '{"template-id":"google-floc-disabled","info":{"name":"FLoC"},"matched-at":"https://t/"}',
+            '{"template-id":"tech-detect","matcher-name":"nginx","info":{"name":"Tech"},'
+            '"matched-at":"https://t/"}',
+        ]
+    )
+    floc, tech = NucleiEngine().parse(out)
+    assert floc.rule_id == "google-floc-disabled" and floc.param == ""
+    assert tech.rule_id == "tech-detect:nginx" and tech.param == ""
+    a, b = normalize(floc, "t1"), normalize(tech, "t1")
+    assert a.fingerprint != b.fingerprint
+    assert a.legacy_fingerprint == b.legacy_fingerprint == fingerprint("t1", "/", "", "CWE-0")

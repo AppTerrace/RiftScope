@@ -136,6 +136,11 @@ class NucleiEngine(Engine):
             cwe_ids = classification.get("cwe-id") or []
             cwe = (cwe_ids[0] if cwe_ids else "CWE-0").upper().replace("CWE-", "CWE-")
             cvss = classification.get("cvss-metrics", "") or ""
+            # Many templates share an endpoint and CWE (every CWE-0 info template at
+            # "/"), so the template and matcher keep their results apart.
+            rule_id = str(item.get("template-id") or "")
+            if rule_id and item.get("matcher-name"):
+                rule_id += f":{item['matcher-name']}"
             findings.append(
                 RawFinding(
                     title=info.get("name", item.get("template-id", "Nuclei finding")),
@@ -155,6 +160,7 @@ class NucleiEngine(Engine):
                     engine=ScanEngine.NUCLEI,
                     # A list in templates; a comma-separated string in older ones.
                     cve=canonical_cves(classification.get("cve-id")),
+                    rule_id=rule_id,
                 )
             )
         return findings

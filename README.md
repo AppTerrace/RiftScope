@@ -135,8 +135,9 @@ The `/gallery` page renders every token and component.
   (169.254.169.254) by default unless the RoE authorizes them; a forward proxy
   applies the same policy to external engines and pins to the vetted IP.
   Findings normalize into one model (fingerprint = hash of
-  target+endpoint+param+CWE, CVSS 3.1, severity/confidence/OWASP/CWE, redacted
-  evidence), dedupe by fingerprint, and are rate-limited per target. Baseline
+  target+endpoint+param+CWE, plus the Nuclei template[:matcher] for Nuclei
+  results, CVSS 3.1, severity/confidence/OWASP/CWE, redacted evidence), dedupe
+  by fingerprint, and are rate-limited per target. Baseline
   checks: missing security headers, version/banner disclosure, verbose errors,
   directory listing, and an input-reflection probe that only flags for a human
   to confirm. The engine runs only on gate-cleared targets.
