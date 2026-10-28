@@ -39,7 +39,7 @@ def _css() -> str:
     return """
 @page { size: A4; margin: 20mm 16mm 18mm 16mm;
   @bottom-center { content: counter(page) " / " counter(pages); font-size: 8px; color: #9aa0a6; } }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body { font: 11px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   color: #1a1d21; margin: 0; }
 h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }

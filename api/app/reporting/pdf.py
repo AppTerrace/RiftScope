@@ -44,7 +44,8 @@ def html_to_pdf(html: str, timeout: float = 90.0) -> bytes:
         except subprocess.TimeoutExpired as e:
             raise PdfUnavailable("PDF rendering timed out") from e
         except subprocess.CalledProcessError as e:
-            detail = (e.stderr or b"").decode(errors="replace")[:600]
+            # The renderer puts Chromium's own error lines last; keep the tail.
+            detail = (e.stderr or b"").decode(errors="replace").strip()[-1200:]
             raise PdfUnavailable(f"PDF rendering failed: {detail}") from e
         with open(pdf_path, "rb") as fh:
             return fh.read()
