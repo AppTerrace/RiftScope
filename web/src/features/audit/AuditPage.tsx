@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { CircleCheck, ScrollText, Search, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { CircleCheck, ScrollText, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -38,6 +38,7 @@ import type { AuditEntry, AuditFacets, AuditPage as AuditPageData, AuditVerifica
 const PAGE_SIZES = [25, 50, 100, 200] as const;
 const DEFAULT_PAGE_SIZE = 50;
 const PAGE_SIZE_KEY = "rs.audit.pageSize";
+const SHOW_FILTERS_KEY = "rs.audit.showFilters";
 const SEARCH_DEBOUNCE_MS = 300;
 
 /** Select items can't carry an empty value, so "no filter" and the system actor get sentinels. */
@@ -67,6 +68,14 @@ function storedPageSize(): number {
     return (PAGE_SIZES as readonly number[]).includes(n) ? n : DEFAULT_PAGE_SIZE;
   } catch {
     return DEFAULT_PAGE_SIZE;
+  }
+}
+
+function storedShowFilters(): boolean {
+  try {
+    return localStorage.getItem(SHOW_FILTERS_KEY) !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -120,6 +129,7 @@ function auditQuery(f: Filters, page: number, pageSize: number): string {
 export function AuditPage() {
   const { filters, page, pageSize, update } = useAuditParams();
   const [search, setSearch] = useState(filters.q);
+  const [showFilters, setShowFilters] = useState(storedShowFilters);
   const searchRef = useRef<HTMLInputElement>(null);
   const debounce = useRef<number | undefined>(undefined);
 
@@ -146,12 +156,9 @@ export function AuditPage() {
   const total = log.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const rows = log.data?.items ?? [];
-  const filtered =
-    filters.q !== "" ||
-    filters.action !== ANY ||
-    filters.entity !== ANY ||
-    filters.actor !== ANY ||
-    filters.period !== ANY;
+  // Dropdown filters only; search stays visible, so it isn't counted on the toggle.
+  const activeFilters = [filters.action, filters.entity, filters.actor, filters.period].filter((v) => v !== ANY).length;
+  const filtered = filters.q !== "" || activeFilters > 0;
 
   // Landed past the end (the log shrank under a filter, or a stale link): go to the last page.
   const overshot = !log.isPlaceholderData && log.data !== undefined && page > pageCount;
@@ -186,6 +193,16 @@ export function AuditPage() {
     update({ q: "", action: ANY, entity: ANY, actor: ANY, period: ANY });
   };
 
+  const toggleFilters = () =>
+    setShowFilters((shown) => {
+      try {
+        localStorage.setItem(SHOW_FILTERS_KEY, shown ? "0" : "1");
+      } catch {
+        // Storage unavailable (private mode): the choice lasts for this visit.
+      }
+      return !shown;
+    });
+
   const setPageSize = (size: number) => {
     try {
       localStorage.setItem(PAGE_SIZE_KEY, String(size));
@@ -213,75 +230,95 @@ export function AuditPage() {
       />
       <PageBody className="space-y-3">
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-full sm:w-72">
-            <Input
-              ref={searchRef}
-              type="search"
-              aria-label="Search the audit log"
-              placeholder="Search action, actor, entity, details…"
-              leading={<Search />}
-              trailing={
-                search ? (
-                  <button
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => onSearch("")}
-                    className="grid size-6 place-items-center rounded-[var(--radius-sm)] text-fg-subtle hover:text-fg"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                ) : (
-                  <Kbd className="mr-1.5">/</Kbd>
-                )
-              }
-              value={search}
-              onChange={(e) => onSearch(e.target.value)}
-            />
-          </div>
-          <FilterSelect
-            label="Filter by action"
-            className="w-[calc(50%-0.25rem)] sm:w-48"
-            value={filters.action}
-            onChange={(action) => update({ action })}
-            options={[
-              { value: ANY, label: "All actions" },
-              ...(facets.data?.actions ?? []).map((a) => ({ value: a, label: auditActionLabel(a) })),
-            ]}
-          />
-          <FilterSelect
-            label="Filter by entity"
-            className="w-[calc(50%-0.25rem)] sm:w-36"
-            value={filters.entity}
-            onChange={(entity) => update({ entity })}
-            options={[
-              { value: ANY, label: "All entities" },
-              ...(facets.data?.entity_types ?? []).map((t) => ({ value: t, label: t })),
-            ]}
-          />
-          <FilterSelect
-            label="Filter by actor"
-            className="w-[calc(50%-0.25rem)] sm:w-56"
-            value={filters.actor}
-            onChange={(actor) => update({ actor })}
-            options={[
-              { value: ANY, label: "All actors" },
-              ...(facets.data?.actors ?? []).map((a) => ({ value: a || SYSTEM, label: a || "system" })),
-            ]}
-          />
-          <FilterSelect
-            label="Filter by time"
-            className="w-[calc(50%-0.25rem)] sm:w-36"
-            value={filters.period}
-            onChange={(period) => update({ period: period as Period })}
-            options={Object.entries(PERIODS).map(([value, p]) => ({ value, label: p.label }))}
-          />
-          {filtered && (
-            <Button size="sm" variant="ghost" onClick={clearFilters}>
-              <X /> Clear
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1 sm:w-72 sm:flex-none">
+              <Input
+                ref={searchRef}
+                type="search"
+                aria-label="Search the audit log"
+                placeholder="Search action, actor, entity, details…"
+                leading={<Search />}
+                trailing={
+                  search ? (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => onSearch("")}
+                      className="grid size-6 place-items-center rounded-[var(--radius-sm)] text-fg-subtle hover:text-fg"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  ) : (
+                    <Kbd className="mr-1.5">/</Kbd>
+                  )
+                }
+                value={search}
+                onChange={(e) => onSearch(e.target.value)}
+              />
+            </div>
+            <Button
+              size="md"
+              variant={showFilters ? "secondary" : "ghost"}
+              aria-expanded={showFilters}
+              aria-controls="audit-filters"
+              onClick={toggleFilters}
+            >
+              <SlidersHorizontal /> {showFilters ? "Hide filters" : "Filters"}
+              {activeFilters > 0 && (
+                <span className="rounded-full bg-accent px-1.5 font-mono text-2xs text-accent-fg tabular-nums">
+                  {activeFilters}
+                </span>
+              )}
             </Button>
+            {filtered && (
+              <Button size="md" variant="ghost" onClick={clearFilters}>
+                <X /> Clear
+              </Button>
+            )}
+            {log.isFetching && !log.isPending && <Spinner className="ml-1" />}
+          </div>
+          {showFilters && (
+            <div id="audit-filters" className="flex flex-wrap items-center gap-2">
+              <FilterSelect
+                label="Filter by action"
+                className="w-[calc(50%-0.25rem)] sm:w-48"
+                value={filters.action}
+                onChange={(action) => update({ action })}
+                options={[
+                  { value: ANY, label: "All actions" },
+                  ...(facets.data?.actions ?? []).map((a) => ({ value: a, label: auditActionLabel(a) })),
+                ]}
+              />
+              <FilterSelect
+                label="Filter by entity"
+                className="w-[calc(50%-0.25rem)] sm:w-36"
+                value={filters.entity}
+                onChange={(entity) => update({ entity })}
+                options={[
+                  { value: ANY, label: "All entities" },
+                  ...(facets.data?.entity_types ?? []).map((t) => ({ value: t, label: t })),
+                ]}
+              />
+              <FilterSelect
+                label="Filter by actor"
+                className="w-[calc(50%-0.25rem)] sm:w-56"
+                value={filters.actor}
+                onChange={(actor) => update({ actor })}
+                options={[
+                  { value: ANY, label: "All actors" },
+                  ...(facets.data?.actors ?? []).map((a) => ({ value: a || SYSTEM, label: a || "system" })),
+                ]}
+              />
+              <FilterSelect
+                label="Filter by time"
+                className="w-[calc(50%-0.25rem)] sm:w-36"
+                value={filters.period}
+                onChange={(period) => update({ period: period as Period })}
+                options={Object.entries(PERIODS).map(([value, p]) => ({ value, label: p.label }))}
+              />
+            </div>
           )}
-          {log.isFetching && !log.isPending && <Spinner className="ml-1" />}
         </div>
 
         <Panel className="overflow-hidden">
@@ -444,9 +481,7 @@ function ChainStatus({
           <ShieldAlert /> Broken at #{verify.first_bad_id}
         </Badge>
       )}
-      <span className="font-mono text-2xs text-fg-subtle tabular-nums">
-        {verify.entries.toLocaleString()} entries
-      </span>
+      <span className="font-mono text-2xs text-fg-subtle tabular-nums">{verify.entries.toLocaleString()} entries</span>
       <Button size="sm" variant="secondary" loading={checking} onClick={onRecheck}>
         {!checking && <CircleCheck />} Re-verify
       </Button>
