@@ -1,3 +1,5 @@
+import ipaddress
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
@@ -32,8 +34,13 @@ from app.models import (
 )
 from app.offline import service as offline_service
 from app.rbac import Permission
+from app.scanning.policy import ip_category
 from app.schemas import (
+    MAX_BULK_TARGETS,
     GateDecisionOut,
+    TargetBulkIn,
+    TargetBulkOut,
+    TargetBulkRowOut,
     TargetCreateIn,
     TargetOut,
     TargetRowOut,
@@ -43,7 +50,7 @@ from app.schemas import (
 )
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import attempt_out, target_out, target_row_out
-from app.urls import InvalidTargetUrl, normalize_base_url
+from app.urls import InvalidTargetUrl, normalize_base_url, parse_target_entry
 
 router = APIRouter(tags=["targets"])
 
@@ -116,6 +123,114 @@ def create_target(
     )
     db.commit()
     return target_out(target)
+
+
+def _address_warning(hostname: str, project: Project) -> str | None:
+    """Why scans of a literal IP would be blocked by egress policy, if they would be."""
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        return None  # a hostname; what it resolves to is checked at scan time
+    category = ip_category(hostname)
+    if category == "metadata" and not project.allow_metadata_ip:
+        return "Cloud metadata address: scans are blocked unless the project allows it"
+    if category in ("private", "loopback", "link-local", "reserved") and not (
+        project.allow_private_ips
+    ):
+        return (
+            f"{category.capitalize()} address: scans are blocked unless the project "
+            "allows private IPs"
+        )
+    return None
+
+
+@router.post("/projects/{project_id}/targets/bulk", response_model=TargetBulkOut)
+def bulk_create_targets(
+    project_id: uuid.UUID, body: TargetBulkIn, actor: TManager, db: DbSession, request: Request
+) -> TargetBulkOut:
+    """Add many targets from pasted lines: ``<target> [label]``, where target is a URL,
+    IP, IP:port or hostname. Every line is checked first; with ``dry_run`` nothing is
+    written, otherwise the valid lines are added and the rest reported as skipped."""
+    project = get_project_or_404(db, actor, project_id)
+    if project.status == ProjectStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
+
+    entries = [
+        (n, line.strip())
+        for n, line in enumerate(body.lines, start=1)
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if not entries:
+        raise HTTPException(422, "Paste at least one target")
+    if len(entries) > MAX_BULK_TARGETS:
+        raise HTTPException(422, f"At most {MAX_BULK_TARGETS} targets per paste")
+
+    existing = set(db.scalars(select(Target.base_url).where(Target.project_id == project_id)))
+    seen: dict[str, int] = {}
+    rows: list[TargetBulkRowOut] = []
+    to_add: list[tuple[TargetBulkRowOut, str, str]] = []  # (row, base_url, hostname)
+    for n, line in entries:
+        # The target, then an optional label after whitespace or a comma (CSV pastes).
+        raw, *rest = re.split(r"[\s,]+", line, maxsplit=1)
+        label = (rest[0] if rest else "").strip()[:200]
+        row = TargetBulkRowOut(
+            line=n, input=line, base_url=None, hostname=None, label=label, outcome="ok"
+        )
+        rows.append(row)
+        try:
+            base_url, hostname = parse_target_entry(raw, body.default_scheme)
+        except InvalidTargetUrl as e:
+            row.outcome, row.message = "invalid", str(e)
+            continue
+        row.base_url, row.hostname = base_url, hostname
+        if base_url in existing:
+            row.outcome, row.message = "exists", "Already a target in this project"
+        elif base_url in seen:
+            row.outcome, row.message = "duplicate", f"Same as line {seen[base_url]}"
+        else:
+            seen[base_url] = n
+            row.warning = _address_warning(hostname, project)
+            to_add.append((row, base_url, hostname))
+
+    if body.dry_run or not to_add:
+        return TargetBulkOut(rows=rows, created=0)
+
+    offline_service.assert_mutations(db)
+    offline_service.assert_capacity(db, adding=len(to_add))
+    ip = client_ip(request)
+    for row, base_url, hostname in to_add:
+        target = Target(
+            project_id=project_id,
+            type=body.type,
+            label=row.label,
+            base_url=base_url,
+            hostname=hostname,
+            verification_token=verification.new_token(),
+            created_by=actor.id,
+        )
+        db.add(target)
+        db.flush()
+        # One entry per target, so each target's activity starts complete.
+        audit.record(
+            db,
+            actor=actor,
+            action="target.create",
+            entity_type="target",
+            entity_id=target.id,
+            project_id=project_id,
+            target_id=target.id,
+            ip=ip,
+            details={"base_url": base_url, "type": target.type.value, "bulk": True},
+        )
+        row.outcome, row.target_id = "created", target.id
+    try:
+        db.commit()
+    except IntegrityError as e:  # someone added one of these in the meantime
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Targets changed while adding; check again and retry"
+        ) from e
+    return TargetBulkOut(rows=rows, created=len(to_add))
 
 
 @router.get("/targets/{target_id}", response_model=TargetOut)

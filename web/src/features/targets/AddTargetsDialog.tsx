@@ -1,0 +1,241 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Plus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  Field,
+  inputClass,
+  Segmented,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Spinner,
+} from "@/components/ui";
+import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
+import { TARGET_TYPE } from "@/lib/labels";
+import { toast } from "@/lib/toast";
+import type { Project, TargetBulkOutcome, TargetBulkResult, TargetType } from "@/lib/types";
+
+/** Matches the API's per-paste limit. */
+const MAX_LINES = 256;
+const PREVIEW_DEBOUNCE_MS = 400;
+
+const OUTCOME: Record<TargetBulkOutcome, { label: string; tone: "accent" | "outline" | "danger" }> = {
+  ok: { label: "Ready to add", tone: "accent" },
+  created: { label: "Added", tone: "accent" },
+  duplicate: { label: "Repeated", tone: "outline" },
+  exists: { label: "Already here", tone: "outline" },
+  invalid: { label: "Invalid", tone: "danger" },
+};
+
+type Scheme = "https" | "http";
+
+function entryLines(text: string): string[] {
+  return text.split(/\r?\n/);
+}
+
+/** Paste many targets at once: IPs, IP:port, hostnames or URLs, one per line,
+ *  each optionally followed by a label. The API checks every line first (a dry
+ *  run) so the preview shows exactly what will be added and what will be skipped. */
+export function AddTargetsDialog({ project }: { project: Project }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [type, setType] = useState<TargetType>("web_app");
+  const [scheme, setScheme] = useState<Scheme>("https");
+  const [text, setText] = useState("");
+  const timer = useRef<number | undefined>(undefined);
+
+  const lines = useMemo(() => entryLines(text), [text]);
+  const entries = lines.filter((l) => l.trim() && !l.trim().startsWith("#")).length;
+  const tooMany = entries > MAX_LINES;
+
+  const body = (dryRun: boolean) => ({ type, default_scheme: scheme, lines, dry_run: dryRun });
+  const preview = useMutation({
+    mutationFn: () => api.post<TargetBulkResult>(`/projects/${project.id}/targets/bulk`, body(true)),
+  });
+  const create = useMutation({
+    mutationFn: () => api.post<TargetBulkResult>(`/projects/${project.id}/targets/bulk`, body(false)),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ["project-targets", project.id] });
+      qc.invalidateQueries({ queryKey: ["targets"] });
+      const skipped = r.rows.length - r.created;
+      toast(`Added ${r.created} target${r.created === 1 ? "" : "s"}`, {
+        tone: "success",
+        description: skipped
+          ? `${skipped} line${skipped === 1 ? "" : "s"} skipped. Verify ownership before marking targets ready.`
+          : "Verify ownership before marking them ready.",
+      });
+      close();
+    },
+  });
+
+  // Re-check the paste shortly after typing stops, so the preview tracks the text.
+  const { mutate: runPreview, reset: resetPreview } = preview;
+  useEffect(() => {
+    window.clearTimeout(timer.current);
+    if (!open || entries === 0 || tooMany) {
+      resetPreview();
+      return;
+    }
+    timer.current = window.setTimeout(() => runPreview(), PREVIEW_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer.current);
+  }, [open, text, type, scheme, entries, tooMany, runPreview, resetPreview]);
+
+  function close() {
+    setOpen(false);
+    setText("");
+    preview.reset();
+    create.reset();
+  }
+
+  const rows = preview.data?.rows ?? [];
+  const addable = rows.filter((r) => r.outcome === "ok").length;
+  // The preview is stale while a re-check is pending; don't let a submit act on it.
+  const ready = !preview.isPending && preview.isSuccess && addable > 0;
+
+  function onSubmit(ev: FormEvent) {
+    ev.preventDefault();
+    if (ready) create.mutate();
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
+      <Button variant="primary" size="sm" onClick={() => setOpen(true)}>
+        <Plus /> Add targets
+      </Button>
+      <DialogContent
+        className="max-w-2xl"
+        title="Add targets"
+        description="Paste one target per line. Each starts unverified: nothing can act on it until ownership is proven."
+        footer={
+          <>
+            <span className="mr-auto text-xs text-fg-subtle tabular-nums">
+              {tooMany
+                ? `${entries} lines; the limit is ${MAX_LINES} per paste`
+                : entries > 0
+                  ? `${entries} line${entries === 1 ? "" : "s"}`
+                  : null}
+            </span>
+            <DialogClose asChild>
+              <Button size="sm">Cancel</Button>
+            </DialogClose>
+            <Button type="submit" form="add-targets" size="sm" variant="primary" disabled={!ready} loading={create.isPending}>
+              {addable > 0 ? `Add ${addable} target${addable === 1 ? "" : "s"}` : "Add targets"}
+            </Button>
+          </>
+        }
+      >
+        <form id="add-targets" className="space-y-4" onSubmit={onSubmit}>
+          <div className="flex flex-wrap items-end gap-4">
+            <Field id="bt-type" label="Type">
+              <div className="w-40">
+                <Select value={type} onValueChange={(v) => setType(v as TargetType)}>
+                  <SelectTrigger id="bt-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(TARGET_TYPE) as TargetType[]).map((t) => (
+                      <SelectItem key={t} value={t}>
+                        {TARGET_TYPE[t]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </Field>
+            <div className="space-y-1.5">
+              <div className="text-sm font-medium text-fg">Scheme for bare IPs and hosts</div>
+              <Segmented<Scheme>
+                label="Scheme for bare IPs and hosts"
+                value={scheme}
+                onChange={setScheme}
+                options={[
+                  { value: "https", label: "https://" },
+                  { value: "http", label: "http://" },
+                ]}
+              />
+            </div>
+          </div>
+          <Field
+            id="bt-lines"
+            label="Targets"
+            hint="An IP, IP:port, hostname or full URL per line, optionally followed by a label. Lines starting with # are ignored."
+          >
+            <textarea
+              id="bt-lines"
+              rows={8}
+              spellCheck={false}
+              className={cn(inputClass, "h-auto min-h-40 resize-y py-2 font-mono text-xs leading-5")}
+              placeholder={"10.0.0.5  db-server\n10.0.0.6:8443\n203.0.113.9  Edge proxy\nhttps://api.example.com"}
+              value={text}
+              onChange={(ev) => setText(ev.target.value)}
+            />
+          </Field>
+
+          {(rows.length > 0 || preview.isPending || preview.isError) && (
+            <div className="rounded-[var(--radius-md)] border border-border">
+              <div className="flex items-center justify-between border-b border-border px-3 py-2">
+                <span className="label-mono">Preview</span>
+                {preview.isPending ? (
+                  <Spinner />
+                ) : (
+                  <span className="font-mono text-2xs text-fg-subtle tabular-nums">
+                    {addable} to add · {rows.length - addable} skipped
+                  </span>
+                )}
+              </div>
+              {preview.isError ? (
+                <p role="alert" className="px-3 py-2 text-sm text-danger">
+                  {(preview.error as ApiError).message}
+                </p>
+              ) : (
+                <ul
+                  className={cn("max-h-64 divide-y divide-border overflow-y-auto", preview.isPending && "opacity-60")}
+                >
+                  {rows.map((r) => {
+                    const o = OUTCOME[r.outcome];
+                    return (
+                      <li key={r.line} className="flex items-start gap-3 px-3 py-1.5 text-xs">
+                        <span className="w-6 shrink-0 pt-0.5 text-right font-mono text-2xs text-fg-subtle tabular-nums">
+                          {r.line}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-mono text-fg">{r.base_url ?? r.input}</div>
+                          {r.label && <div className="truncate text-fg-subtle">{r.label}</div>}
+                          {r.message && <div className="text-fg-muted">{r.message}</div>}
+                          {r.warning && (
+                            <div className="flex items-start gap-1 text-fg-muted">
+                              <AlertTriangle className="mt-0.5 size-3 shrink-0 text-danger" />
+                              {r.warning}
+                            </div>
+                          )}
+                        </div>
+                        <Badge tone={o.tone} className="shrink-0">
+                          {o.label}
+                        </Badge>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {create.isError && (
+            <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
+              {(create.error as ApiError).message}
+            </p>
+          )}
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

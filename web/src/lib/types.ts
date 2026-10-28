@@ -92,6 +92,26 @@ export interface Target {
   created_at: string;
 }
 
+export type TargetBulkOutcome = "ok" | "created" | "duplicate" | "exists" | "invalid";
+
+export interface TargetBulkRow {
+  /** 1-based line in the paste, blank lines included. */
+  line: number;
+  input: string;
+  base_url: string | null;
+  hostname: string | null;
+  label: string;
+  outcome: TargetBulkOutcome;
+  message: string;
+  warning: string | null;
+  target_id: string | null;
+}
+
+export interface TargetBulkResult {
+  rows: TargetBulkRow[];
+  created: number;
+}
+
 export interface VerificationInstructions {
   method: VerificationMethod;
   token: string;

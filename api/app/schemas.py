@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -186,6 +186,40 @@ class TargetCreateIn(BaseModel):
     type: TargetType
     label: str = Field(default="", max_length=200)
     base_url: str = Field(min_length=1, max_length=2048)
+
+
+# Most targets one paste may add; bigger scopes go in several pastes.
+MAX_BULK_TARGETS = 256
+
+
+class TargetBulkIn(BaseModel):
+    """Pasted lines, each a target (URL, IP, IP:port or hostname) and optional label."""
+
+    type: TargetType
+    default_scheme: Literal["https", "http"] = "https"
+    # Blank and "#" lines don't count toward MAX_BULK_TARGETS, so allow some slack here.
+    lines: list[Annotated[str, Field(max_length=2300)]] = Field(max_length=MAX_BULK_TARGETS * 4)
+    dry_run: bool = False
+
+
+TargetBulkOutcome = Literal["ok", "created", "duplicate", "exists", "invalid"]
+
+
+class TargetBulkRowOut(BaseModel):
+    line: int  # 1-based position in the paste, blank lines included
+    input: str
+    base_url: str | None
+    hostname: str | None
+    label: str
+    outcome: TargetBulkOutcome
+    message: str = ""
+    warning: str | None = None
+    target_id: _uuid.UUID | None = None
+
+
+class TargetBulkOut(BaseModel):
+    rows: list[TargetBulkRowOut]
+    created: int
 
 
 class TargetUpdateIn(BaseModel):

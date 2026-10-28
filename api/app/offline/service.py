@@ -174,12 +174,12 @@ def assert_mutations(db: Session, today: date | None = None) -> None:
         raise LicenseBlock(status.message, "expired")
 
 
-def assert_capacity(db: Session) -> None:
+def assert_capacity(db: Session, adding: int = 1) -> None:
     rec = active_license(db)
     if rec is None or rec.target_cap <= 0:
         return
     current = db.scalar(select(func.count()).select_from(Target)) or 0
-    if current >= rec.target_cap:
+    if current + adding > rec.target_cap:
         raise LicenseBlock(
             f"Target cap reached — this license covers {rec.target_cap} target(s)", "cap"
         )

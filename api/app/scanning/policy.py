@@ -41,7 +41,7 @@ class EgressDecision:
     reasons: list[str] = field(default_factory=list)
 
 
-def _ip_category(ip: str) -> str | None:
+def ip_category(ip: str) -> str | None:
     """Return the blocking category for an IP, or None if it is a public address."""
     try:
         addr = ipaddress.ip_address(ip)
@@ -74,7 +74,7 @@ def evaluate(
         reasons.append(f"{host} did not resolve to any address")
 
     for ip in resolved_ips:
-        category = _ip_category(ip)
+        category = ip_category(ip)
         if category == "metadata" and not ctx.allow_metadata_ip:
             reasons.append(f"cloud metadata address {ip} is blocked (RoE does not authorize it)")
         elif (

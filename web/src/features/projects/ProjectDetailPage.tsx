@@ -5,13 +5,12 @@ import {
   Crosshair,
   FileText,
   Play,
-  Plus,
   ShieldCheck,
   SquarePen,
   Swords,
   Upload,
 } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { PageBody } from "@/components/layout/PageHeader";
@@ -29,11 +28,6 @@ import {
   Panel,
   PanelBody,
   PanelHeader,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   SeverityBadge,
   StatusDot,
   Switch,
@@ -48,6 +42,7 @@ import {
 import { ProjectFindingsPanel } from "@/features/findings/ProjectFindingsPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { ScansPanel } from "@/features/scans/ScansPanel";
+import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
 import { TargetVerifyDialog } from "@/features/targets/TargetVerifyDialog";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
@@ -59,7 +54,7 @@ import {
   VERIFICATION_STATUS,
 } from "@/lib/labels";
 import { toast } from "@/lib/toast";
-import type { Project, Target, TargetType } from "@/lib/types";
+import type { Project, Target } from "@/lib/types";
 
 function fmtBytes(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -517,7 +512,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
         title="Targets"
         actions={
           canManage && e.status !== "closed" ? (
-            <AddTargetDialog project={e} />
+            <AddTargetsDialog project={e} />
           ) : undefined
         }
       />
@@ -573,7 +568,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
           icon={Crosshair}
           title="No targets yet"
           description="Register an asset, then prove you're authorized to test it."
-          action={canManage && e.status !== "closed" ? <AddTargetDialog project={e} /> : undefined}
+          action={canManage && e.status !== "closed" ? <AddTargetsDialog project={e} /> : undefined}
         />
       )}
       {current && (
@@ -584,87 +579,5 @@ function TargetsPanel({ project: e }: { project: Project }) {
         />
       )}
     </Panel>
-  );
-}
-
-function AddTargetDialog({ project: e }: { project: Project }) {
-  const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ type: "web_app" as TargetType, label: "", base_url: "" });
-  const create = useMutation({
-    mutationFn: () => api.post<Target>(`/projects/${e.id}/targets`, form),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["project-targets", e.id] });
-      setOpen(false);
-      setForm({ type: "web_app", label: "", base_url: "" });
-      toast("Target registered", { tone: "success", description: "Verify ownership before marking it ready." });
-    },
-  });
-
-  function onSubmit(ev: FormEvent) {
-    ev.preventDefault();
-    create.mutate();
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) create.reset(); }}>
-      <Button variant="primary" size="sm" onClick={() => setOpen(true)}>
-        <Plus /> Add target
-      </Button>
-      <DialogContent
-        title="Add target"
-        description="Register an asset in scope. It starts unverified — nothing can act on it until you prove ownership."
-        footer={
-          <>
-            <DialogClose asChild>
-              <Button size="sm">Cancel</Button>
-            </DialogClose>
-            <Button type="submit" form="add-target" size="sm" variant="primary" loading={create.isPending}>
-              Add target
-            </Button>
-          </>
-        }
-      >
-        <form id="add-target" className="space-y-4" onSubmit={onSubmit}>
-          <Field id="t-type" label="Type">
-            <Select value={form.type} onValueChange={(v) => setForm({ ...form, type: v as TargetType })}>
-              <SelectTrigger id="t-type">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {(Object.keys(TARGET_TYPE) as TargetType[]).map((t) => (
-                  <SelectItem key={t} value={t}>
-                    {TARGET_TYPE[t]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field id="t-url" label="Base URL" hint="https:// origin. Query strings and fragments are dropped.">
-            <Input
-              id="t-url"
-              required
-              className="font-mono"
-              placeholder="https://api.example.com"
-              value={form.base_url}
-              onChange={(ev) => setForm({ ...form, base_url: ev.target.value })}
-            />
-          </Field>
-          <Field id="t-label" label="Label" aside={<span className="text-xs text-fg-subtle">Optional</span>}>
-            <Input
-              id="t-label"
-              placeholder="Customer API"
-              value={form.label}
-              onChange={(ev) => setForm({ ...form, label: ev.target.value })}
-            />
-          </Field>
-          {create.isError && (
-            <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
-              {(create.error as ApiError).message}
-            </p>
-          )}
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
