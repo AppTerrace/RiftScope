@@ -64,6 +64,7 @@ class RequestRecord:
     allowed: bool
     status: int | None
     reasons: list[str] = field(default_factory=list)
+    elapsed_ms: int | None = None
 
 
 def _resolve(host: str) -> list[str]:
@@ -107,6 +108,7 @@ class ScopedHttpClient:
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         timeout: float = 8.0,
         halt_check: Callable[[], bool] | None = None,
+        on_record: Callable[[RequestRecord], None] | None = None,
     ) -> None:
         self.ctx = ctx
         self.rate_limiter = rate_limiter
@@ -115,7 +117,13 @@ class ScopedHttpClient:
         self.now = now
         self.timeout = timeout
         self.halt_check = halt_check
+        self.on_record = on_record  # e.g. a scan's live request log
         self.records: list[RequestRecord] = []
+
+    def _record(self, rec: RequestRecord) -> None:
+        self.records.append(rec)
+        if self.on_record is not None:
+            self.on_record(rec)
 
     @property
     def request_count(self) -> int:
@@ -136,7 +144,7 @@ class ScopedHttpClient:
         ips = self.resolver(host)
         decision = evaluate(self.ctx, host, ips, self.now())
         if not decision.allowed:
-            self.records.append(RequestRecord(url, method, False, None, decision.reasons))
+            self._record(RequestRecord(url, method, False, None, decision.reasons))
             raise EgressDenied(url, decision.reasons)
 
         self.rate_limiter.acquire(host)
@@ -146,10 +154,11 @@ class ScopedHttpClient:
         try:
             status, headers, text = self.sender(method, url, self.timeout)
         except Exception as e:  # network error, timeout, TLS failure
-            self.records.append(RequestRecord(url, method, True, None, [str(e)[:200]]))
+            elapsed = int((_time.monotonic() - t0) * 1000)
+            self._record(RequestRecord(url, method, True, None, [str(e)[:200]], elapsed))
             raise RequestFailed(url, str(e)) from e
         elapsed = int((_time.monotonic() - t0) * 1000)
-        self.records.append(RequestRecord(url, method, True, status))
+        self._record(RequestRecord(url, method, True, status, elapsed_ms=elapsed))
         return ScopedResponse(
             url=url,
             status=status,

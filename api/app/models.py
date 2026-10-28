@@ -336,6 +336,29 @@ class Scan(TimestampMixin, Base):
     target: Mapped[Target] = relationship(lazy="joined")
 
 
+class ScanRequest(Base):
+    """One HTTP request a scan sent (or the egress policy refused), in order."""
+
+    __tablename__ = "scan_requests"
+    __table_args__ = (UniqueConstraint("scan_id", "seq", name="uq_scan_request_seq"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    check: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    method: Mapped[str] = mapped_column(String(16), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    allowed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reasons: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    elapsed_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class Finding(TimestampMixin, Base):
     """A normalized, deduplicated finding. One row per (target, fingerprint)."""
 

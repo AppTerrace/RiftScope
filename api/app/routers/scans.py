@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 
 from app import audit
@@ -10,14 +10,14 @@ from app.db import get_sessionmaker
 from app.deps import DbSession, client_ip, require
 from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
-from app.models import Scan, User
+from app.models import Scan, ScanRequest, User
 from app.offline import service as offline_service
 from app.rbac import Permission
 from app.scanning import killswitch
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
 from app.scanning.runner import launch_background
-from app.schemas import ScanDecisionIn, ScanOut, ScanRowOut, ScanStartIn
+from app.schemas import ScanDecisionIn, ScanOut, ScanRequestOut, ScanRowOut, ScanStartIn
 from app.scoping import get_engagement_or_404, get_target_or_404, visible_engagements
 from app.serializers import scan_out, scan_row_out
 
@@ -132,6 +132,26 @@ def _get_scan(db: DbSession, user: User, scan_id: uuid.UUID) -> Scan:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan not found")
     get_target_or_404(db, user, scan.target_id)  # scope check
     return scan
+
+
+@router.get("/scans/{scan_id}/requests", response_model=list[ScanRequestOut])
+def list_scan_requests(
+    scan_id: uuid.UUID,
+    user: Reader,
+    db: DbSession,
+    after: int = Query(default=0, ge=0),
+    limit: int = Query(default=500, ge=1, le=2000),
+) -> list[ScanRequestOut]:
+    """The scan's request log in send order. Poll with ``after`` = the last seq
+    seen to follow a running scan."""
+    scan = _get_scan(db, user, scan_id)
+    rows = db.scalars(
+        select(ScanRequest)
+        .where(ScanRequest.scan_id == scan.id, ScanRequest.seq > after)
+        .order_by(ScanRequest.seq)
+        .limit(limit)
+    )
+    return [ScanRequestOut.model_validate(r) for r in rows]
 
 
 @router.post("/scans/{scan_id}/approve", response_model=ScanOut)

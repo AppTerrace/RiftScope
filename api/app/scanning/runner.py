@@ -17,8 +17,10 @@ Execution:
 
 from __future__ import annotations
 
+import logging
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -34,14 +36,16 @@ from app.enums import (
     Severity,
     TestClass,
 )
-from app.models import Engagement, Finding, Scan, Target
+from app.models import Engagement, Finding, Scan, ScanRequest, Target
 from app.scanning import checks, cvss4, destructive, killswitch
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.ratelimit import RateLimiter
-from app.scanning.transport import ScanHalted, ScopedHttpClient
+from app.scanning.transport import RequestRecord, ScanHalted, ScopedHttpClient
+
+log = logging.getLogger("riftscope.scan")
 
 _SEVERITY_RANK = {
     s: i
@@ -116,7 +120,52 @@ def _run_engines(
     return raw, report
 
 
-def run_scan(db: Session, scan: Scan) -> ScanOutcome:
+class RequestLog:
+    """Turns each request the scan's client makes into a ScanRequest row, tagged
+    with the check that sent it, and hands it to ``write`` as it happens."""
+
+    def __init__(self, scan_id: uuid.UUID, write: Callable[[ScanRequest], None]) -> None:
+        self.scan_id = scan_id
+        self.check = ""
+        self.seq = 0
+        self._write = write
+
+    def __call__(self, rec: RequestRecord) -> None:
+        self.seq += 1
+        self._write(
+            ScanRequest(
+                scan_id=self.scan_id,
+                seq=self.seq,
+                check=self.check,
+                method=rec.method,
+                url=rec.url,
+                allowed=rec.allowed,
+                status=rec.status,
+                reasons=rec.reasons,
+                elapsed_ms=rec.elapsed_ms,
+            )
+        )
+
+
+def live_request_writer(sessionmaker) -> tuple[Callable[[ScanRequest], None], Callable[[], None]]:
+    """A writer that commits each request in its own session, so the log can be
+    watched while the scan's own transaction is still open. Returns (write, close)."""
+    ldb = sessionmaker()
+
+    def write(row: ScanRequest) -> None:
+        try:
+            ldb.add(row)
+            ldb.commit()
+        except Exception:  # the log must never break the scan
+            ldb.rollback()
+            log.exception("could not record scan request %s#%s", row.scan_id, row.seq)
+
+    return write, ldb.close
+
+
+def run_scan(
+    db: Session, scan: Scan, write_request: Callable[[ScanRequest], None] | None = None
+) -> ScanOutcome:
     """Execute a scan that has already passed the gate and been approved."""
     target = db.get(Target, scan.target_id)
     engagement = db.get(Engagement, scan.engagement_id)
@@ -128,7 +177,13 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
     allow_destructive = bool(scan.destructive and engagement.allow_destructive)
     ctx = build_context(target, engagement, allow_destructive=allow_destructive)
     rate = float(scan.plan.get("rate_per_second", 4.0))
-    client = ScopedHttpClient(ctx, rate_limiter=RateLimiter(rate), halt_check=killswitch.is_halted)
+    request_log = RequestLog(scan.id, write_request or db.add)
+    client = ScopedHttpClient(
+        ctx,
+        rate_limiter=RateLimiter(rate),
+        halt_check=killswitch.is_halted,
+        on_record=request_log,
+    )
 
     requested = [TestClass(t) for t in scan.test_classes]
     baseline_classes: list[TestClass] = [t for t in requested if t in BASELINE_TEST_CLASSES]
@@ -143,6 +198,7 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
     # Requests each baseline check sent, for the per-check coverage report.
     check_requests: dict[str, int] = {}
     for tc in baseline_classes:
+        request_log.check = tc.value
         before = client.request_count
         for rf in checks.run_check(tc, client, target.base_url):
             raw_pairs.append((rf, None))
@@ -162,6 +218,7 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
     # Destructive classes run only when the two-key authorization held above.
     if allow_destructive:
         for dc in _destructive_classes(scan):
+            request_log.check = dc.value
             for rf in destructive.run_destructive_check(dc, client, target.base_url):
                 raw_pairs.append((rf, None))
 
@@ -268,13 +325,18 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tupl
     return new_count, [str(f.id) for f in hit]
 
 
-def execute(db: Session, scan: Scan) -> Scan:
-    """Run an approved scan: running -> completed (or killed/failed)."""
+def execute(
+    db: Session, scan: Scan, write_request: Callable[[ScanRequest], None] | None = None
+) -> Scan:
+    """Run an approved scan: running -> completed (or killed/failed).
+
+    Requests are logged through ``write_request``; by default they join ``db``'s
+    transaction, so they appear when the scan commits."""
     scan.status = ScanStatus.RUNNING
-    scan.started_at = datetime.now(UTC)
+    scan.started_at = scan.started_at or datetime.now(UTC)
     db.flush()
     try:
-        outcome = run_scan(db, scan)
+        outcome = run_scan(db, scan, write_request)
     except ScanHalted:
         scan.status = ScanStatus.KILLED
         scan.error = "Halted by the kill switch"
@@ -308,7 +370,15 @@ def launch_background(scan_id, sessionmaker, on_done=None) -> threading.Thread:
             scan = db.get(Scan, scan_id)
             if scan is None or scan.status != ScanStatus.APPROVED:
                 return
-            execute(db, scan)
+            # Publish 'running' now so the dashboard shows it while requests stream in.
+            scan.status = ScanStatus.RUNNING
+            scan.started_at = datetime.now(UTC)
+            db.commit()
+            write, close = live_request_writer(sessionmaker)
+            try:
+                execute(db, scan, write)
+            finally:
+                close()
             db.commit()
         if on_done is not None:
             on_done(scan_id)

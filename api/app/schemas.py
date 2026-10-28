@@ -313,6 +313,20 @@ class ScanRowOut(ScanOut):
     target_hostname: str
 
 
+class ScanRequestOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    seq: int
+    check: str
+    method: str
+    url: str
+    allowed: bool
+    status: int | None
+    reasons: list[str]
+    elapsed_ms: int | None
+    created_at: datetime
+
+
 class SystemStateOut(BaseModel):
     scanning_halted: bool
     halted_at: datetime | None
