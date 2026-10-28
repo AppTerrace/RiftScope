@@ -10,8 +10,8 @@ from app.rbac import Permission
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-# RoE and authorization letters are read by anyone who can read engagements.
-DocReader = Annotated[User, Depends(require(Permission.ENGAGEMENTS_READ))]
+# RoE and authorization letters are read by anyone who can read projects.
+DocReader = Annotated[User, Depends(require(Permission.PROJECTS_READ))]
 
 
 @router.get("/{document_id}")

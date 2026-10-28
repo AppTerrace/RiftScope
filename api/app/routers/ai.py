@@ -47,7 +47,7 @@ def _out(p: AiProposal) -> AiProposalOut:
         status=p.status,
         subject_type=p.subject_type,
         subject_id=p.subject_id,
-        engagement_id=p.engagement_id,
+        project_id=p.project_id,
         title=p.title,
         summary=p.summary,
         proposed=p.proposed,
@@ -86,14 +86,14 @@ def list_proposals(
     db: DbSession,
     status_filter: Annotated[ProposalStatus | None, Query(alias="status")] = None,
     agent: AgentKind | None = None,
-    engagement_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
 ) -> list[AiProposalOut]:
     rows = service.list_proposals(
         db,
         status_filter=status_filter,
         agent_filter=agent,
-        engagement_id=engagement_id,
+        project_id=project_id,
         limit=limit,
     )
     return [_out(p) for p in rows]

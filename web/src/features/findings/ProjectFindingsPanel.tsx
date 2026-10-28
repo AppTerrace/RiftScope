@@ -31,14 +31,14 @@ const PAGE_SIZE = 5;
  *  "all": every finding ever recorded, older ones marked "earlier scan". */
 type View = "latest" | "all";
 
-export function EngagementFindingsPanel({ engagementId }: { engagementId: string }) {
+export function ProjectFindingsPanel({ projectId }: { projectId: string }) {
   const [view, setView] = useState<View>("latest");
   const [search, setSearch] = useState("");
   const [severity, setSeverity] = useState<Severity | "all">("all");
   const [status, setStatus] = useState<FindingStatus | "all">("all");
   const query = useQuery({
-    queryKey: ["engagement-findings", engagementId],
-    queryFn: () => api.get<FindingRow[]>(`/engagements/${engagementId}/findings`),
+    queryKey: ["project-findings", projectId],
+    queryFn: () => api.get<FindingRow[]>(`/projects/${projectId}/findings`),
   });
 
   const all = useMemo(() => query.data ?? [], [query.data]);

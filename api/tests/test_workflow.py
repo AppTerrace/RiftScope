@@ -21,10 +21,8 @@ def test_planner_profiles_and_intensity(make_target) -> None:
     assert t.hostname.lower() in full.scope_hosts
 
 
-def test_scan_pauses_for_approval(
-    client, make_user, login, make_engagement, db, vuln_server
-) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def test_scan_pauses_for_approval(client, make_user, login, make_project, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     r = client.post(
         f"/api/targets/{target.id}/scans", json={"profile": "full", "intensity": "active"}
@@ -38,8 +36,8 @@ def test_scan_pauses_for_approval(
     assert client.get(f"/api/targets/{target.id}/findings").json() == []
 
 
-def test_reject_scan(client, make_user, login, make_engagement, db, vuln_server) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def test_reject_scan(client, make_user, login, make_project, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     scan = client.post(f"/api/targets/{target.id}/scans", json={}).json()
     r = client.post(f"/api/scans/{scan['id']}/reject", json={"note": "out of window today"})
@@ -50,9 +48,9 @@ def test_reject_scan(client, make_user, login, make_engagement, db, vuln_server)
 
 
 def test_quick_profile_reports_only_high_and_critical(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     # The vuln server advertises Apache/2.4.49 -> Critical CVE; Quick keeps only High+.
     scan = _run_full_scan(client, target.id, profile="quick", intensity="active")
@@ -62,9 +60,9 @@ def test_quick_profile_reports_only_high_and_critical(
 
 
 def test_full_profile_reports_all_severities(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     scan = _run_full_scan(client, target.id, profile="full", intensity="thorough")
     sevs = {f["severity"] for f in client.get(f"/api/targets/{target.id}/findings").json()}
@@ -73,11 +71,11 @@ def test_full_profile_reports_all_severities(
 
 
 def test_scan_with_findings_completes_on_its_own(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     """No scan-level triage gate: the run completes and its findings stay open
     for review one by one."""
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     scan = _run_full_scan(client, target.id)
     assert scan["status"] == "completed" and scan["findings_total"] > 0
@@ -86,9 +84,9 @@ def test_scan_with_findings_completes_on_its_own(
 
 
 def test_kill_switch_blocks_new_scans(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     try:
         r = client.post("/api/system/kill-switch", json={"reason": "incident"})
@@ -104,17 +102,17 @@ def test_kill_switch_blocks_new_scans(
         killswitch._HALT.clear()
 
 
-def test_kill_switch_halts_in_flight_scan(db, make_engagement, make_user, vuln_server) -> None:
+def test_kill_switch_halts_in_flight_scan(db, make_project, make_user, vuln_server) -> None:
     """A scan aborts at its next request when the kill switch engages."""
     from app.enums import ScanStatus
     from app.models import Scan
     from app.scanning.runner import execute
 
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     actor = db.query(__import__("app.models", fromlist=["User"]).User).first()
     plan = build_plan(ScanProfile.FULL, ScanIntensity.THOROUGH, target)
     scan = Scan(
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         requested_by=actor.id,
         status=ScanStatus.APPROVED,
@@ -137,9 +135,9 @@ def test_kill_switch_halts_in_flight_scan(db, make_engagement, make_user, vuln_s
 
 
 def test_scans_dashboard_lists_runs(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     client.post(f"/api/targets/{target.id}/scans", json={})  # awaiting_approval
     rows = client.get("/api/scans").json()

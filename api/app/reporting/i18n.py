@@ -21,7 +21,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "common.generated": {"en": "Generated", "id": "Dibuat"},
     "common.by": {"en": "by", "id": "oleh"},
     "common.prepared_for": {"en": "Prepared for", "id": "Disiapkan untuk"},
-    "common.engagement": {"en": "Engagement", "id": "Penugasan"},
+    "common.project": {"en": "Project", "id": "Proyek"},
     "common.organization": {"en": "Organization", "id": "Organisasi"},
     "common.window": {"en": "Assessment window", "id": "Jendela penilaian"},
     "common.authorized_by": {"en": "Authorized by", "id": "Diotorisasi oleh"},
@@ -91,8 +91,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "ditindaklanjuti telah diperbaiki atau diterima sebagai risiko secara formal.",
     },
     "exec.clean": {
-        "en": "No open findings remain for this engagement.",
-        "id": "Tidak ada temuan terbuka yang tersisa untuk penugasan ini.",
+        "en": "No open findings remain for this project.",
+        "id": "Tidak ada temuan terbuka yang tersisa untuk proyek ini.",
     },
     "method.text": {
         "en": "RiftScope performed authorized, non-destructive testing against ownership-verified "
@@ -124,17 +124,17 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "closure.body1": {
         "en": "This letter confirms that RiftScope has completed the authorized security "
-        "assessment of {org}, conducted under the engagement “{eng}” during {window}.",
+        "assessment of {org}, conducted under the project “{eng}” during {window}.",
         "id": "Surat ini mengonfirmasi bahwa RiftScope telah menyelesaikan penilaian keamanan "
-        "yang terotorisasi atas {org}, yang dilaksanakan dalam penugasan “{eng}” selama {window}.",
+        "yang terotorisasi atas {org}, yang dilaksanakan dalam proyek “{eng}” selama {window}.",
     },
     "closure.body2": {
         "en": "A total of {total} finding(s) were identified. {resolved} have been remediated and "
         "verified, and {accepted} were formally risk-accepted by the client. No further testing is "
-        "authorized under this engagement.",
+        "authorized under this project.",
         "id": "Sebanyak {total} temuan telah diidentifikasi. {resolved} telah diperbaiki dan "
         "diverifikasi, dan {accepted} diterima sebagai risiko secara formal oleh klien. Tidak ada "
-        "pengujian lebih lanjut yang diotorisasi dalam penugasan ini.",
+        "pengujian lebih lanjut yang diotorisasi dalam proyek ini.",
     },
     "closure.body3": {
         "en": "All testing was conducted against ownership-verified targets within the authorized "

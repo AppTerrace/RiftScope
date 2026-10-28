@@ -106,7 +106,7 @@ export function ScansDashboardPage() {
                     <Tr key={s.id} className="cursor-pointer" onClick={() => setSelected(s)}>
                       <Td>
                         <Link
-                          to={`/engagements/${s.engagement_id}`}
+                          to={`/projects/${s.project_id}`}
                           className="font-mono text-xs text-fg hover:underline"
                           onClick={(e) => e.stopPropagation()}
                         >

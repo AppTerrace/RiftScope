@@ -30,7 +30,7 @@ export interface RoleInfo {
 // ── Phase 1 ──────────────────────────────────────────────────────────────
 
 export type Criticality = "low" | "medium" | "high" | "critical";
-export type EngagementStatus = "draft" | "active" | "closed";
+export type ProjectStatus = "draft" | "active" | "closed";
 export type TargetType = "web_app" | "api" | "host";
 export type TargetStatus = "draft" | "ready" | "retired";
 export type VerificationStatus =
@@ -58,13 +58,13 @@ export interface DocumentMeta {
   uploaded_at: string;
 }
 
-export interface Engagement {
+export interface Project {
   id: string;
   organization_id: string;
   organization_name: string;
   name: string;
   description: string;
-  status: EngagementStatus;
+  status: ProjectStatus;
   criticality: Criticality;
   window_start: string;
   window_end: string;
@@ -80,7 +80,7 @@ export interface Engagement {
 
 export interface Target {
   id: string;
-  engagement_id: string;
+  project_id: string;
   type: TargetType;
   label: string;
   base_url: string;
@@ -121,7 +121,7 @@ export interface AuditEntry {
   action: string;
   entity_type: string;
   entity_id: string;
-  engagement_id: string | null;
+  project_id: string | null;
   target_id: string | null;
   details: Record<string, unknown>;
   hash: string;
@@ -204,7 +204,7 @@ export type TestClass =
 
 export interface Scan {
   id: string;
-  engagement_id: string;
+  project_id: string;
   target_id: string;
   status: ScanStatus;
   profile: ScanProfile;
@@ -286,7 +286,7 @@ export interface SystemState {
 
 export interface Finding {
   id: string;
-  engagement_id: string;
+  project_id: string;
   target_id: string;
   fingerprint: string;
   title: string;
@@ -379,7 +379,7 @@ export type ReportLang = "en" | "id";
 
 export interface Report {
   id: string;
-  engagement_id: string;
+  project_id: string;
   kind: ReportKind;
   format: ReportFormat;
   lang: ReportLang;
@@ -423,7 +423,7 @@ export interface CatalogFunction {
 
 export interface SpecDocument {
   id: string;
-  engagement_id: string;
+  project_id: string;
   target_id: string;
   filename: string;
   source_format: SpecFormat;

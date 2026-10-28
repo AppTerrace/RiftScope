@@ -19,14 +19,14 @@ OrgManager = Annotated[User, Depends(require(Permission.ORGS_MANAGE))]
 
 @router.get("", response_model=list[OrganizationOut])
 def list_orgs(user: CurrentUser, db: DbSession) -> list[OrganizationOut]:
-    # Engagement readers may need the org list to make sense of engagements.
+    # Project readers may need the org list to make sense of projects.
     from app.rbac import has_permission
 
     if not (
         has_permission(user.role, Permission.ORGS_MANAGE)
-        or has_permission(user.role, Permission.ENGAGEMENTS_READ)
+        or has_permission(user.role, Permission.PROJECTS_READ)
     ):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission: engagements:read")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission: projects:read")
     stmt = select(Organization).order_by(Organization.name)
     if user.organization_id is not None:
         stmt = stmt.where(Organization.id == user.organization_id)

@@ -8,14 +8,14 @@ would refuse.
 
 A target is actionable only when ALL hold:
   - the target is 'ready' and ownership is 'verified';
-  - its engagement is 'active' with a signed RoE on file;
-  - the current time is inside the engagement's authorization window.
+  - its project is 'active' with a signed RoE on file;
+  - the current time is inside the project's authorization window.
 """
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from app.enums import EngagementStatus, TargetStatus, VerificationStatus
+from app.enums import ProjectStatus, TargetStatus, VerificationStatus
 from app.models import Target
 
 
@@ -34,20 +34,20 @@ class GateDecision:
 
 
 def evaluate_target(target: Target, now: datetime | None = None) -> GateDecision:
-    """Pure decision function. Requires target.engagement to be loaded."""
+    """Pure decision function. Requires target.project to be loaded."""
     now = now or datetime.now(UTC)
     reasons: list[str] = []
-    eng = target.engagement
+    eng = target.project
 
     if target.status != TargetStatus.READY:
         reasons.append("Target is not marked ready")
     if target.verification_status != VerificationStatus.VERIFIED:
         reasons.append("Target ownership is not verified")
     if eng is None:
-        reasons.append("Target has no engagement")
+        reasons.append("Target has no project")
     else:
-        if eng.status != EngagementStatus.ACTIVE:
-            reasons.append("Engagement is not active")
+        if eng.status != ProjectStatus.ACTIVE:
+            reasons.append("Project is not active")
         if eng.roe_document_id is None:
             reasons.append("No signed Rules of Engagement on file")
         if now < eng.window_start:

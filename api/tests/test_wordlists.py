@@ -83,13 +83,13 @@ def test_wordlist_admin_crud_roundtrip(client, make_user, login) -> None:
 
 
 def test_custom_dir_is_probed_during_a_scan(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     """A custom directory entry makes the scan send a request to it — evidence the
     probe list actually drives traffic."""
     from app.models import ScanWordlistEntry, User
 
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     actor = db.query(User).first()
     db.add(ScanWordlistEntry(category="dir", value="/riftscope-custom/", created_by=actor.id))
     db.commit()

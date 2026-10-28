@@ -27,7 +27,7 @@ class AgentInput:
     """Everything an agent needs to propose — already loaded and redacted."""
 
     subject_id: uuid.UUID
-    engagement_id: uuid.UUID | None
+    project_id: uuid.UUID | None
     data_blocks: list[tuple[str, str]] = field(default_factory=list)  # (label, redacted text)
     context: dict = field(default_factory=dict)  # trusted structured facts
     redaction: dict[str, int] = field(default_factory=dict)  # by-kind counts

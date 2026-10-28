@@ -32,8 +32,8 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { id: "overview", label: "Overview", to: "/", icon: Gauge, group: "Workspace", key: "o",
     description: "Readiness and your access" },
-  { id: "engagements", label: "Engagements", to: "/engagements", icon: FolderKanban, group: "Assess",
-    key: "e", permission: "engagements:read",
+  { id: "projects", label: "Projects", to: "/projects", icon: FolderKanban, group: "Assess",
+    key: "p", permission: "projects:read",
     description: "Scoped assessments under signed Rules of Engagement" },
   { id: "targets", label: "Targets", to: "/targets", icon: Crosshair, group: "Assess", key: "t",
     permission: "targets:read",

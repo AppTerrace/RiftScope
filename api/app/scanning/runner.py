@@ -5,7 +5,7 @@ only executes once a human approves it. Execution runs in the background so the
 dashboard shows live status and the kill switch can halt traffic mid-flight.
 
 Execution:
-  1. build the egress context from the (gate-cleared) target and its engagement;
+  1. build the egress context from the (gate-cleared) target and its project;
   2. run the plan's checks through the scoped client, which checks the kill
      switch before every request;
   3. normalize, apply the profile's severity floor, dedupe by fingerprint,
@@ -36,7 +36,7 @@ from app.enums import (
     Severity,
     TestClass,
 )
-from app.models import Engagement, Finding, Scan, ScanRequest, Target
+from app.models import Finding, Project, Scan, ScanRequest, Target
 from app.scanning import checks, cve_feed, cvss4, destructive, killswitch, nuclei, wordlists
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
@@ -78,14 +78,14 @@ class ScanOutcome:
 
 
 def build_context(
-    target: Target, engagement: Engagement, allow_destructive: bool = False
+    target: Target, project: Project, allow_destructive: bool = False
 ) -> EgressContext:
     return EgressContext(
         allowed_hosts=frozenset({target.hostname.lower()}),
-        window_start=engagement.window_start,
-        window_end=engagement.window_end,
-        allow_private_ips=engagement.allow_private_ips,
-        allow_metadata_ip=engagement.allow_metadata_ip,
+        window_start=project.window_start,
+        window_end=project.window_end,
+        allow_private_ips=project.allow_private_ips,
+        allow_metadata_ip=project.allow_metadata_ip,
         allow_destructive=allow_destructive,
     )
 
@@ -207,14 +207,14 @@ def run_scan(
 ) -> ScanOutcome:
     """Execute a scan that has already passed the gate and been approved."""
     target = db.get(Target, scan.target_id)
-    engagement = db.get(Engagement, scan.engagement_id)
-    if target is None or engagement is None:
-        raise RuntimeError("scan references a missing target or engagement")
+    project = db.get(Project, scan.project_id)
+    if target is None or project is None:
+        raise RuntimeError("scan references a missing target or project")
 
-    # Two-key rule: destructive traffic needs both the engagement grant and the
+    # Two-key rule: destructive traffic needs both the project grant and the
     # per-scan opt-in. Either missing => a strictly non-destructive run.
-    allow_destructive = bool(scan.destructive and engagement.allow_destructive)
-    ctx = build_context(target, engagement, allow_destructive=allow_destructive)
+    allow_destructive = bool(scan.destructive and project.allow_destructive)
+    ctx = build_context(target, project, allow_destructive=allow_destructive)
     rate = float(scan.plan.get("rate_per_second", 4.0))
     request_log = RequestLog(scan.id, write_request or db.add)
     client = ScopedHttpClient(
@@ -340,7 +340,7 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tupl
             score4, _ = cvss4.score(proposed4)
             priority = triage.propose_priority(n.severity, n.confidence)
             finding = Finding(
-                engagement_id=scan.engagement_id,
+                project_id=scan.project_id,
                 target_id=scan.target_id,
                 fingerprint=n.fingerprint,
                 title=n.title,

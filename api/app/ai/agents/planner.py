@@ -87,7 +87,7 @@ class PlannerAgent(Agent):
         }
         return AgentInput(
             subject_id=target.id,
-            engagement_id=target.engagement_id,
+            project_id=target.project_id,
             data_blocks=[],
             context=context,
             redaction={},
@@ -155,7 +155,7 @@ class PlannerAgent(Agent):
 
         plan = build_plan(profile, intensity, target, scoped)
         scan = Scan(
-            engagement_id=target.engagement_id,
+            project_id=target.project_id,
             target_id=target.id,
             requested_by=actor.id,
             status=ScanStatus.AWAITING_APPROVAL,

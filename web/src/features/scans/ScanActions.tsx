@@ -14,9 +14,9 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
   function invalidate() {
     qc.invalidateQueries({ queryKey: ["scans"] });
     qc.invalidateQueries({ queryKey: ["scan", scan.id] });
-    qc.invalidateQueries({ queryKey: ["engagement-scans"] });
+    qc.invalidateQueries({ queryKey: ["project-scans"] });
     qc.invalidateQueries({ queryKey: ["findings"] });
-    qc.invalidateQueries({ queryKey: ["engagement-findings"] });
+    qc.invalidateQueries({ queryKey: ["project-findings"] });
   }
   const approve = useMutation({
     mutationFn: () => api.post<Scan>(`/scans/${scan.id}/approve`, {}),

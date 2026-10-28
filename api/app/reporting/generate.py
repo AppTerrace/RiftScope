@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from app.enums import REPORT_FORMATS, ReportFormat, ReportKind, ReportLang
-from app.models import Engagement, Report, User
+from app.models import Project, Report, User
 from app.reporting import dataset as ds
 from app.reporting import delta as delta_mod
 from app.reporting import docx_report, machine, tracker
@@ -53,12 +53,12 @@ class Rendered:
 
 
 def _slug(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-") or "engagement"
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-") or "project"
 
 
 def generate(
     db: Session,
-    engagement: Engagement,
+    project: Project,
     kind: ReportKind,
     fmt: ReportFormat,
     lang: ReportLang,
@@ -69,7 +69,7 @@ def generate(
         allowed = ", ".join(f.value for f in REPORT_FORMATS[kind])
         raise ReportFormatError(f"{kind.value} reports support: {allowed}")
 
-    data = ds.build_dataset(db, engagement, lang.value, generated_by)
+    data = ds.build_dataset(db, project, lang.value, generated_by)
 
     delta_result = None
     base_meta = None
@@ -82,7 +82,7 @@ def generate(
         if kind == ReportKind.DELTA:
             payload = {
                 "meta": data["meta"],
-                "engagement": data["engagement"],
+                "project": data["project"],
                 "base": base_meta,
                 "delta": delta_result,
             }
@@ -105,7 +105,7 @@ def generate(
     else:  # pragma: no cover - guarded above
         raise ReportFormatError(fmt.value)
 
-    filename = f"riftscope-{_slug(engagement.name)}-{kind.value}-{lang.value}.{_EXT[fmt]}"
+    filename = f"riftscope-{_slug(project.name)}-{kind.value}-{lang.value}.{_EXT[fmt]}"
     return Rendered(
         filename=filename,
         content_type=_CONTENT_TYPE[fmt],

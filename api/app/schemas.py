@@ -74,7 +74,7 @@ class RoleOut(BaseModel):
     permissions: list[Permission]
 
 
-# ── Phase 1: engagements & authorization ────────────────────────────────────
+# ── Phase 1: projects & authorization ────────────────────────────────────
 
 import uuid as _uuid  # noqa: E402
 from datetime import date, datetime  # noqa: E402
@@ -82,7 +82,7 @@ from datetime import date, datetime  # noqa: E402
 from app.enums import (  # noqa: E402
     Criticality,
     DocumentKind,
-    EngagementStatus,
+    ProjectStatus,
     TargetStatus,
     TargetType,
     VerificationMethod,
@@ -121,7 +121,7 @@ class DocumentOut(BaseModel):
     uploaded_at: datetime
 
 
-class EngagementOut(BaseModel):
+class ProjectOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
@@ -129,7 +129,7 @@ class EngagementOut(BaseModel):
     organization_name: str
     name: str
     description: str
-    status: EngagementStatus
+    status: ProjectStatus
     criticality: Criticality
     window_start: datetime
     window_end: datetime
@@ -145,7 +145,7 @@ class EngagementOut(BaseModel):
     created_at: datetime
 
 
-class EngagementCreateIn(BaseModel):
+class ProjectCreateIn(BaseModel):
     organization_id: _uuid.UUID
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
@@ -154,7 +154,7 @@ class EngagementCreateIn(BaseModel):
     window_end: datetime
 
 
-class EngagementUpdateIn(BaseModel):
+class ProjectUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
     criticality: Criticality | None = None
@@ -170,7 +170,7 @@ class TargetOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
-    engagement_id: _uuid.UUID
+    project_id: _uuid.UUID
     type: TargetType
     label: str
     base_url: str
@@ -226,7 +226,7 @@ class AuditLogOut(BaseModel):
     action: str
     entity_type: str
     entity_id: str
-    engagement_id: _uuid.UUID | None
+    project_id: _uuid.UUID | None
     target_id: _uuid.UUID | None
     details: dict
     hash: str
@@ -254,8 +254,8 @@ class AuditVerifyOut(BaseModel):
 
 
 class TargetRowOut(TargetOut):
-    engagement_name: str
-    engagement_status: EngagementStatus
+    project_name: str
+    project_status: ProjectStatus
     window_open: bool
     actionable: bool
     gate_reasons: list[str]
@@ -284,7 +284,7 @@ class ScanStartIn(BaseModel):
     intensity: ScanIntensity = ScanIntensity.ACTIVE
     # Phase 4: restrict a Focus scan to these approved spec functions.
     function_ids: list[_uuid.UUID] = Field(default_factory=list)
-    # Opt in to destructive checks. Honored only when the engagement is also
+    # Opt in to destructive checks. Honored only when the project is also
     # authorized for destructive testing; rejected otherwise at scan creation.
     destructive: bool = False
     # Opt in to the Nuclei template engine. Honored only when Nuclei is runnable
@@ -304,7 +304,7 @@ class ScanOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
-    engagement_id: _uuid.UUID
+    project_id: _uuid.UUID
     target_id: _uuid.UUID
     status: ScanStatus
     profile: ScanProfile
@@ -412,7 +412,7 @@ class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
-    engagement_id: _uuid.UUID
+    project_id: _uuid.UUID
     target_id: _uuid.UUID
     fingerprint: str
     title: str
@@ -548,7 +548,7 @@ class SpecDocumentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
-    engagement_id: _uuid.UUID
+    project_id: _uuid.UUID
     target_id: _uuid.UUID
     filename: str
     source_format: SpecFormat
@@ -619,7 +619,7 @@ class ReportOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
-    engagement_id: _uuid.UUID
+    project_id: _uuid.UUID
     kind: ReportKind
     format: ReportFormat
     lang: ReportLang
@@ -712,7 +712,7 @@ class AiProposalOut(BaseModel):
     status: ProposalStatus
     subject_type: str
     subject_id: _uuid.UUID
-    engagement_id: _uuid.UUID | None = None
+    project_id: _uuid.UUID | None = None
     title: str
     summary: str
     proposed: dict

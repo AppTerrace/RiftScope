@@ -5,10 +5,10 @@ pure and deterministic so it can be exhaustively tested; the transport layer and
 the forward proxy both consult it before a byte leaves the host.
 
 Deny-by-default:
-  - the host must be in the engagement's scope allowlist;
+  - the host must be in the project's scope allowlist;
   - the current time must be inside the authorization window;
   - any resolved IP in a private / loopback / link-local / reserved range is
-    refused unless the engagement records that the RoE authorizes it;
+    refused unless the project records that the RoE authorizes it;
   - the cloud metadata address 169.254.169.254 is refused unless the RoE
     separately authorizes it.
 """
@@ -67,7 +67,7 @@ def evaluate(
     host_l = host.lower().rstrip(".")
 
     if host_l not in ctx.allowed_hosts:
-        reasons.append(f"{host} is not in the engagement scope")
+        reasons.append(f"{host} is not in the project scope")
     if not (ctx.window_start <= now < ctx.window_end):
         reasons.append("outside the authorization window")
     if not resolved_ips:

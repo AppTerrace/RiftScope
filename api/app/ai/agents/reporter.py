@@ -1,4 +1,4 @@
-"""Reporter agent — proposes an executive summary for an engagement.
+"""Reporter agent — proposes an executive summary for a project.
 
 Works from AGGREGATES only: finding counts by severity and status, remediation
 progress, the worst open severity. It never sees raw evidence. The proposal is
@@ -20,7 +20,7 @@ from app.ai.redaction import redact
 from app.ai.types import AgentKind
 from app.config import get_settings
 from app.enums import OPEN_FINDING_STATUSES, FindingStatus, Severity
-from app.models import Engagement, Finding, Organization
+from app.models import Finding, Organization, Project
 from app.rbac import Permission
 
 _SEV_ORDER = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
@@ -35,26 +35,26 @@ class ReporterOut(BaseModel):
 class ReporterAgent(Agent):
     kind = AgentKind.REPORTER
     title = "Reporter"
-    description = "Draft an executive summary from the engagement's findings."
-    subject_type = "engagement"
+    description = "Draft an executive summary from the project's findings."
+    subject_type = "project"
     apply_permission = Permission.REPORTS_READ
     output_model = ReporterOut
     max_output_tokens = 1800
     task_instructions = (
         "Draft a concise executive summary for an authorized penetration-test "
-        "engagement, written for a non-technical leadership audience. Use only the "
+        "project, written for a non-technical leadership audience. Use only the "
         "aggregate statistics provided — do not invent specific findings. State the "
         "overall risk posture, the key risks, and the recommended next steps."
     )
     schema_hint = '{"executive_summary": "…", "key_risks": ["…"], "recommended_next_steps": ["…"]}'
 
     def gather(self, db: Session, subject_id: uuid.UUID) -> AgentInput:
-        engagement = db.get(Engagement, subject_id)
-        if engagement is None:
-            raise AgentError("engagement not found")
+        project = db.get(Project, subject_id)
+        if project is None:
+            raise AgentError("project not found")
         settings = get_settings()
-        org = db.get(Organization, engagement.organization_id)
-        findings = list(db.scalars(select(Finding).where(Finding.engagement_id == engagement.id)))
+        org = db.get(Organization, project.organization_id)
+        findings = list(db.scalars(select(Finding).where(Finding.project_id == project.id)))
 
         by_sev: Counter[str] = Counter()
         open_by_sev: Counter[str] = Counter()
@@ -86,9 +86,9 @@ class ReporterAgent(Agent):
 
         context = {
             "organization": org.name if org else "the client",
-            "engagement": engagement.name,
-            "criticality": engagement.criticality.value,
-            "status": engagement.status.value,
+            "project": project.name,
+            "criticality": project.criticality.value,
+            "status": project.status.value,
             "totals": {
                 "total": total,
                 "open": open_count,
@@ -100,8 +100,8 @@ class ReporterAgent(Agent):
             "sample_open_titles": top_titles,
         }
         return AgentInput(
-            subject_id=engagement.id,
-            engagement_id=engagement.id,
+            subject_id=project.id,
+            project_id=project.id,
             data_blocks=[],
             context=context,
             redaction={},
@@ -111,7 +111,7 @@ class ReporterAgent(Agent):
         t = inp.context["totals"]
         org = inp.context["organization"]
         parts = [
-            f'RiftScope assessed {org} during the "{inp.context["engagement"]}" engagement. '
+            f'RiftScope assessed {org} during the "{inp.context["project"]}" project. '
             f"{t['total']} findings were identified, of which {t['open']} remain open; "
             f"{t['remediation_pct']}% have been remediated."
         ]
@@ -130,7 +130,7 @@ class ReporterAgent(Agent):
         steps = [
             "Remediate open critical and high findings first, then re-test.",
             "Confirm fixes via targeted re-tests before closure.",
-            "Track remaining items to closure against the engagement timeline.",
+            "Track remaining items to closure against the project timeline.",
         ]
         return {
             "executive_summary": " ".join(parts),
@@ -140,7 +140,7 @@ class ReporterAgent(Agent):
 
     def summarize(self, payload: dict, inp: AgentInput) -> tuple[str, str]:
         return (
-            f"Executive summary — {inp.context['engagement']}",
+            f"Executive summary — {inp.context['project']}",
             payload.get("executive_summary", "")[:200],
         )
 

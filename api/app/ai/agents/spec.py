@@ -117,7 +117,7 @@ class SpecAgent(Agent):
         }
         return AgentInput(
             subject_id=spec.id,
-            engagement_id=spec.engagement_id,
+            project_id=spec.project_id,
             data_blocks=[("pending_functions", data_block)],
             context=context,
             redaction=dict(counts),

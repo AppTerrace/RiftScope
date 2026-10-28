@@ -132,7 +132,7 @@ export function GalleryPage() {
                 {[
                   ["3xl · 36", "text-3xl font-medium tracking-[-0.03em] tabular-nums", "1,284 findings"],
                   ["2xl · 26", "text-2xl font-semibold tracking-[-0.02em]", "Sign in to RiftScope"],
-                  ["xl · 20", "text-xl font-semibold tracking-[-0.015em]", "Engagement overview"],
+                  ["xl · 20", "text-xl font-semibold tracking-[-0.015em]", "Project overview"],
                   ["base · 14", "text-base", "Readable body for longer descriptions."],
                   ["sm · 13", "text-sm", "Default interface text — tables, forms, menus."],
                   ["xs · 12", "text-xs text-fg-muted", "Hints, secondary metadata, footnotes."],
@@ -169,7 +169,7 @@ export function GalleryPage() {
           <Section id="actions" title="Actions" note="One primary per view. Destructive actions confirm.">
             <Panel className="space-y-4 p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <Button variant="primary">Start engagement</Button>
+                <Button variant="primary">Start project</Button>
                 <Button>Export</Button>
                 <Button variant="ghost">Cancel</Button>
                 <Button variant="danger">
@@ -254,7 +254,7 @@ export function GalleryPage() {
                   </SelectContent>
                 </Select>
               </Field>
-              <Field id="g-url" label="Base URL" error="Must be https:// and inside the engagement scope.">
+              <Field id="g-url" label="Base URL" error="Must be https:// and inside the project scope.">
                 <Input id="g-url" aria-invalid defaultValue="http://staging.example.com" aria-describedby="g-url-error" className="font-mono" />
               </Field>
               <Field id="g-switch" label="Testing mode" hint="Destructive tests need a separate, signed opt-in.">
@@ -308,7 +308,7 @@ export function GalleryPage() {
               <Tooltip content="Tooltips use the inverse surface">
                 <Button>Hover me</Button>
               </Tooltip>
-              <Button onClick={() => toast("Engagement saved", { tone: "success", description: "Window opens Mon 09:00 UTC." })}>
+              <Button onClick={() => toast("Project saved", { tone: "success", description: "Window opens Mon 09:00 UTC." })}>
                 Success toast
               </Button>
               <Button onClick={() => toast("Verification failed", { tone: "error", description: "TXT record not found for _riftscope.example.com" })}>

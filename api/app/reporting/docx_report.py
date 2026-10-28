@@ -41,10 +41,10 @@ def _sev_run(p, lang: str, sev: str) -> None:
 
 
 def _meta(doc, dataset: dict, lang: str) -> None:
-    eng, meta = dataset["engagement"], dataset["meta"]
+    eng, meta = dataset["project"], dataset["meta"]
     rows = [
         (t(lang, "common.organization"), eng["organization"]),
-        (t(lang, "common.engagement"), eng["name"]),
+        (t(lang, "common.project"), eng["name"]),
         (t(lang, "common.window"), _window(eng)),
         (t(lang, "common.authorized_by"), eng["roe_signed_by"] or "—"),
         (t(lang, "common.generated"), f"{_fmt_dt(meta['generated_at'])} · {meta['generated_by']}"),
@@ -197,7 +197,7 @@ def render_docx(
                 doc.add_heading(f"{t(lang, key)} ({len(items)})", level=1)
                 _findings_table(doc, items, lang)
     elif kind == "closure":
-        eng = dataset["engagement"]
+        eng = dataset["project"]
         doc.add_paragraph()
         doc.add_paragraph(t(lang, "closure.subject", eng=eng["name"])).runs[0].bold = True
         for key in ("closure.body1", "closure.body2", "closure.body3"):

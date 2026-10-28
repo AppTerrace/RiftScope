@@ -1,24 +1,24 @@
 """End-to-end scan flow: gate enforcement, real checks against a local server,
 deduplication, and findings triage."""
 
-from app.enums import EngagementStatus
+from app.enums import ProjectStatus
 from app.rbac import Role
 
 
-def _ready_scannable_target(db, make_engagement, vuln_server):
+def _ready_scannable_target(db, make_project, vuln_server):
     """A verified, ready target pointing at the local vulnerable server, inside an
-    active engagement whose RoE authorizes the loopback host."""
+    active project whose RoE authorizes the loopback host."""
     from datetime import UTC, datetime
 
     from app.enums import TargetStatus, VerificationMethod, VerificationStatus
     from app.models import Target, User
 
-    eng = make_engagement(status=EngagementStatus.ACTIVE)
+    eng = make_project(status=ProjectStatus.ACTIVE)
     eng.allow_private_ips = True  # the RoE authorizes the internal/loopback host
     db.commit()
     creator = db.query(User).first()
     t = Target(
-        engagement_id=eng.id,
+        project_id=eng.id,
         type="web_app",
         label="Local test app",
         base_url=f"http://localhost:{vuln_server}",
@@ -76,9 +76,9 @@ def test_scan_requires_scans_run(client, make_user, login, make_target) -> None:
 
 
 def test_full_scan_finds_baseline_issues(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     scan = _run_full_scan(client, target.id)
     assert scan["requests_made"] > 0
@@ -97,11 +97,11 @@ def test_full_scan_finds_baseline_issues(
 
 
 def test_thorough_scan_finds_new_check_classes(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     """The added baseline checks (cookies, sensitive files, open redirect, CORS)
     all fire against the deliberately-vulnerable server."""
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     _run_full_scan(client, target.id, profile="full", intensity="thorough")
 
@@ -116,11 +116,11 @@ def test_thorough_scan_finds_new_check_classes(
 
 
 def test_scan_reports_per_check_coverage_and_its_findings(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     """Every planned check reports the requests it sent and what it found, and
     the scan lists exactly the findings it produced."""
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     scan = _run_full_scan(client, target.id, profile="full", intensity="thorough")
 
@@ -135,15 +135,15 @@ def test_scan_reports_per_check_coverage_and_its_findings(
     assert {f["target_id"] for f in findings} == {str(target.id)}
 
 
-def test_engagement_findings_flag_what_the_latest_scan_reported(
-    client, make_user, login, make_engagement, db, vuln_server
+def test_project_findings_flag_what_the_latest_scan_reported(
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     """Findings a newer run of the target no longer reports are flagged, so the
     Results panel can follow the latest scan instead of accumulating."""
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     _run_full_scan(client, target.id, profile="full")
-    url = f"/api/engagements/{target.engagement_id}/findings"
+    url = f"/api/projects/{target.project_id}/findings"
     first = client.get(url).json()
     assert first and all(r["in_latest_scan"] for r in first)
 
@@ -157,11 +157,11 @@ def test_engagement_findings_flag_what_the_latest_scan_reported(
 
 
 def test_quick_scan_reports_findings_dropped_by_floor(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     """Quick keeps High/Critical only; what it filtered out is still counted, so
     a run with zero findings shows why."""
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     scan = _run_full_scan(client, target.id, profile="quick", intensity="thorough")
 
@@ -172,11 +172,11 @@ def test_quick_scan_reports_findings_dropped_by_floor(
 
 
 def test_passive_scan_skips_active_probes(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     """Passive intensity reads headers only: it surfaces cookie/CORS issues but
     never the sensitive-file or open-redirect probes (those are active)."""
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     _run_full_scan(client, target.id, profile="full", intensity="passive")
 
@@ -188,9 +188,9 @@ def test_passive_scan_skips_active_probes(
 
 
 def test_rescan_deduplicates_by_fingerprint(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     first = _run_full_scan(client, target.id)
     second = _run_full_scan(client, target.id)
@@ -202,9 +202,9 @@ def test_rescan_deduplicates_by_fingerprint(
 
 
 def test_triage_preserved_across_rescan(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     lead = make_user(Role.LEAD)
     login(lead)
     _run_full_scan(client, target.id)
@@ -221,8 +221,8 @@ def test_triage_preserved_across_rescan(
     assert again["times_seen"] >= 2
 
 
-def test_tester_cannot_triage(client, make_user, login, make_engagement, db, vuln_server) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def test_tester_cannot_triage(client, make_user, login, make_project, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     _run_full_scan(client, target.id)
     findings = client.get(f"/api/targets/{target.id}/findings").json()
@@ -230,16 +230,16 @@ def test_tester_cannot_triage(client, make_user, login, make_engagement, db, vul
     assert r.status_code == 403  # Tester lacks findings:triage
 
 
-def test_scan_audit_trail(client, make_user, login, make_engagement, db, vuln_server) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def test_scan_audit_trail(client, make_user, login, make_project, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.ADMIN))
     _run_full_scan(client, target.id)
     actions = [e["action"] for e in client.get("/api/audit?limit=50").json()["items"]]
     assert "scan.plan" in actions and "scan.approve" in actions
 
 
-def test_global_findings_queue(client, make_user, login, make_engagement, db, vuln_server) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def test_global_findings_queue(client, make_user, login, make_project, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.DEVELOPER))  # can read + triage findings
     # developer can't run scans; use a tester session to scan
     from fastapi.testclient import TestClient
@@ -259,11 +259,11 @@ def test_global_findings_queue(client, make_user, login, make_engagement, db, vu
 
 
 def test_delete_target_removes_it_and_its_records(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     from app.models import AuditLog, Finding, Scan, VerificationAttempt
 
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     target_id = target.id
     login(make_user(Role.LEAD))
     scan = _run_full_scan(client, target_id)
@@ -283,12 +283,12 @@ def test_delete_target_removes_it_and_its_records(
 
 
 def test_delete_target_refused_while_scan_in_flight(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     from app.enums import ScanStatus
     from app.models import Scan
 
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     plan = client.post(f"/api/targets/{target.id}/scans", json={}).json()
     db.get(Scan, plan["id"]).status = ScanStatus.RUNNING
@@ -305,9 +305,9 @@ def test_delete_target_requires_targets_manage(client, make_user, login, make_ta
 
 
 def test_scan_logs_every_request_in_order(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     scan = _run_full_scan(client, target.id, profile="full", intensity="thorough")
 
@@ -327,12 +327,12 @@ def test_scan_logs_every_request_in_order(
 
 
 def test_request_log_is_visible_while_scan_runs(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     """Requests are committed as they're sent, before the scan itself finishes."""
     import time
 
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     plan = client.post(
         f"/api/targets/{target.id}/scans", json={"profile": "full", "intensity": "thorough"}

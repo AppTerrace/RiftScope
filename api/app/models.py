@@ -32,9 +32,9 @@ from app.enums import (
     Criticality,
     DataSensitivity,
     DocumentKind,
-    EngagementStatus,
     FindingStatus,
     Priority,
+    ProjectStatus,
     ReportFormat,
     ReportKind,
     ReportLang,
@@ -80,7 +80,7 @@ class User(TimestampMixin, Base):
         pg_enum(Role, "user_role"), nullable=False, default=Role.TESTER
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    # Client viewers only see engagements for this organization.
+    # Client viewers only see projects for this organization.
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=True
     )
@@ -118,19 +118,19 @@ class Document(Base):
     )
 
 
-class Engagement(TimestampMixin, Base):
-    __tablename__ = "engagements"
+class Project(TimestampMixin, Base):
+    __tablename__ = "projects"
     __table_args__ = (
-        CheckConstraint("window_end > window_start", name="ck_engagement_window_order"),
+        CheckConstraint("window_end > window_start", name="ck_project_window_order"),
         CheckConstraint(
-            "status <> 'active' OR roe_document_id IS NOT NULL", name="ck_engagement_active_has_roe"
+            "status <> 'active' OR roe_document_id IS NOT NULL", name="ck_project_active_has_roe"
         ),
         # Destructive testing is the second, higher-risk authorization: it can only
         # be granted once a signed RoE is on file. Enforced at the DB level so no
         # code path can set the flag without the paperwork.
         CheckConstraint(
             "NOT allow_destructive OR roe_document_id IS NOT NULL",
-            name="ck_engagement_destructive_requires_roe",
+            name="ck_project_destructive_requires_roe",
         ),
     )
 
@@ -140,10 +140,10 @@ class Engagement(TimestampMixin, Base):
     )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    status: Mapped[EngagementStatus] = mapped_column(
-        pg_enum(EngagementStatus, "engagement_status"),
+    status: Mapped[ProjectStatus] = mapped_column(
+        pg_enum(ProjectStatus, "project_status"),
         nullable=False,
-        default=EngagementStatus.DRAFT,
+        default=ProjectStatus.DRAFT,
     )
     criticality: Mapped[Criticality] = mapped_column(
         pg_enum(Criticality, "criticality"), nullable=False, default=Criticality.MEDIUM
@@ -161,7 +161,7 @@ class Engagement(TimestampMixin, Base):
     roe_signed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     # Second authorization: destructive testing. Off by default; granted only when
-    # the RoE explicitly authorizes it (see ck_engagement_destructive_requires_roe),
+    # the RoE explicitly authorizes it (see ck_project_destructive_requires_roe),
     # and recorded with who granted it and when.
     allow_destructive: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     destructive_authorized_by: Mapped[uuid.UUID | None] = mapped_column(
@@ -182,7 +182,7 @@ class Engagement(TimestampMixin, Base):
 class Target(TimestampMixin, Base):
     __tablename__ = "targets"
     __table_args__ = (
-        UniqueConstraint("engagement_id", "base_url", name="uq_target_engagement_url"),
+        UniqueConstraint("project_id", "base_url", name="uq_target_project_url"),
         # The core Phase 1 invariant: nothing is 'ready' unless ownership is verified.
         CheckConstraint(
             "status <> 'ready' OR verification_status = 'verified'", name="ck_target_ready_verified"
@@ -195,8 +195,8 @@ class Target(TimestampMixin, Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    engagement_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     type: Mapped[TargetType] = mapped_column(pg_enum(TargetType, "target_type"), nullable=False)
     label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
@@ -229,7 +229,7 @@ class Target(TimestampMixin, Base):
         default=ResolutionStack.GENERIC,
     )
 
-    engagement: Mapped[Engagement] = relationship(lazy="joined")
+    project: Mapped[Project] = relationship(lazy="joined")
     letter_document: Mapped[Document | None] = relationship(lazy="joined")
 
 
@@ -285,7 +285,7 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
     entity_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    engagement_id: Mapped[uuid.UUID | None] = mapped_column(
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True, index=True
     )
     target_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -303,8 +303,8 @@ class Scan(TimestampMixin, Base):
     __tablename__ = "scans"
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    engagement_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     target_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
@@ -323,7 +323,7 @@ class Scan(TimestampMixin, Base):
         pg_enum(Severity, "finding_severity"), nullable=False, default=Severity.INFO
     )
     test_classes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
-    # Per-scan opt-in to destructive checks. Only honored when the engagement also
+    # Per-scan opt-in to destructive checks. Only honored when the project also
     # carries allow_destructive (the two-key rule); enforced at scan creation.
     destructive: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     plan: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
@@ -398,8 +398,8 @@ class Finding(TimestampMixin, Base):
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    engagement_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     target_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
@@ -511,8 +511,8 @@ class SpecDocument(TimestampMixin, Base):
     __tablename__ = "spec_documents"
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    engagement_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     target_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
@@ -548,8 +548,8 @@ class CatalogFunction(TimestampMixin, Base):
     spec_document_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("spec_documents.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    engagement_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     target_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
@@ -585,8 +585,8 @@ class Report(TimestampMixin, Base):
     __tablename__ = "reports"
 
     id: Mapped[uuid.UUID] = uuid_pk()
-    engagement_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("engagements.id", ondelete="RESTRICT"), nullable=False, index=True
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     kind: Mapped[ReportKind] = mapped_column(pg_enum(ReportKind, "report_kind"), nullable=False)
     format: Mapped[ReportFormat] = mapped_column(
@@ -666,8 +666,8 @@ class AiProposal(TimestampMixin, Base):
     )
     subject_type: Mapped[str] = mapped_column(String(40), nullable=False)
     subject_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
-    engagement_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("engagements.id"), nullable=True, index=True
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id"), nullable=True, index=True
     )
     title: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     summary: Mapped[str] = mapped_column(Text, nullable=False, default="")

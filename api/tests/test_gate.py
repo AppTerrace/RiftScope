@@ -1,11 +1,11 @@
 """The hard authorization gate: nothing acts on a target that is not verified,
-ready, inside an active engagement, and within its authorization window."""
+ready, inside an active project, and within its authorization window."""
 
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.enums import EngagementStatus
+from app.enums import ProjectStatus
 from app.gate import GateDecision, TargetNotActionable, assert_actionable, evaluate_target
 from app.rbac import Role
 
@@ -31,37 +31,37 @@ def test_verified_but_not_ready_is_blocked(make_target) -> None:
     assert decision.reasons == ["Target is not marked ready"]
 
 
-def test_window_not_yet_open_is_blocked(make_engagement, make_target) -> None:
+def test_window_not_yet_open_is_blocked(make_project, make_target) -> None:
     now = datetime.now(UTC)
-    eng = make_engagement(
-        status=EngagementStatus.ACTIVE,
+    eng = make_project(
+        status=ProjectStatus.ACTIVE,
         window_start=now + timedelta(days=1),
         window_end=now + timedelta(days=2),
     )
-    target = make_target(engagement=eng, ready=True)
+    target = make_target(project=eng, ready=True)
     decision = evaluate_target(target)
     assert not decision.actionable
     assert "Before the authorization window opens" in decision.reasons
 
 
-def test_window_closed_is_blocked(make_engagement, make_target) -> None:
+def test_window_closed_is_blocked(make_project, make_target) -> None:
     now = datetime.now(UTC)
-    eng = make_engagement(
-        status=EngagementStatus.ACTIVE,
+    eng = make_project(
+        status=ProjectStatus.ACTIVE,
         window_start=now - timedelta(days=2),
         window_end=now - timedelta(days=1),
     )
-    target = make_target(engagement=eng, ready=True)
+    target = make_target(project=eng, ready=True)
     assert "After the authorization window has closed" in evaluate_target(target).reasons
 
 
-def test_closed_engagement_blocks_even_a_ready_target(make_engagement, make_target, db) -> None:
-    eng = make_engagement(status=EngagementStatus.ACTIVE)
-    target = make_target(engagement=eng, ready=True)
-    eng.status = EngagementStatus.CLOSED
+def test_closed_project_blocks_even_a_ready_target(make_project, make_target, db) -> None:
+    eng = make_project(status=ProjectStatus.ACTIVE)
+    target = make_target(project=eng, ready=True)
+    eng.status = ProjectStatus.CLOSED
     db.commit()
     db.refresh(target)
-    assert "Engagement is not active" in evaluate_target(target).reasons
+    assert "Project is not active" in evaluate_target(target).reasons
 
 
 def test_assert_actionable_raises_with_reasons(make_target) -> None:

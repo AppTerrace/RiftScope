@@ -45,7 +45,7 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
-import { EngagementFindingsPanel } from "@/features/findings/EngagementFindingsPanel";
+import { ProjectFindingsPanel } from "@/features/findings/ProjectFindingsPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { ScansPanel } from "@/features/scans/ScansPanel";
 import { TargetVerifyDialog } from "@/features/targets/TargetVerifyDialog";
@@ -54,31 +54,31 @@ import { api, ApiError } from "@/lib/api";
 import { absoluteTime } from "@/lib/format";
 import {
   CRITICALITY,
-  ENGAGEMENT_STATUS,
+  PROJECT_STATUS,
   TARGET_TYPE,
   VERIFICATION_STATUS,
 } from "@/lib/labels";
 import { toast } from "@/lib/toast";
-import type { Engagement, Target, TargetType } from "@/lib/types";
+import type { Project, Target, TargetType } from "@/lib/types";
 
 function fmtBytes(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 }
 
-export function EngagementDetailPage() {
+export function ProjectDetailPage() {
   const { id = "" } = useParams();
   const { can } = useAuth();
-  const canManage = can("engagements:manage");
+  const canManage = can("projects:manage");
 
   const eng = useQuery({
-    queryKey: ["engagement", id],
-    queryFn: () => api.get<Engagement>(`/engagements/${id}`),
+    queryKey: ["project", id],
+    queryFn: () => api.get<Project>(`/projects/${id}`),
   });
 
   if (eng.isPending) {
     return (
       <PageBody>
-        <LoadingState label="Loading engagement" />
+        <LoadingState label="Loading project" />
       </PageBody>
     );
   }
@@ -86,13 +86,13 @@ export function EngagementDetailPage() {
     return (
       <PageBody>
         <ErrorState
-          title="Engagement not found"
+          title="Project not found"
           message={(eng.error as ApiError).message}
           onRetry={() => void eng.refetch()}
         />
         <div className="mt-4 text-center">
           <Button asChild variant="secondary" size="sm">
-            <Link to="/engagements">Back to engagements</Link>
+            <Link to="/projects">Back to projects</Link>
           </Button>
         </div>
       </PageBody>
@@ -100,17 +100,17 @@ export function EngagementDetailPage() {
   }
 
   const e = eng.data;
-  const st = ENGAGEMENT_STATUS[e.status];
+  const st = PROJECT_STATUS[e.status];
 
   return (
     <div>
       {/* Header */}
       <div className="border-b border-border bg-surface px-4 pt-4 sm:px-6">
         <Link
-          to="/engagements"
+          to="/projects"
           className="inline-flex items-center gap-1.5 text-xs text-fg-muted hover:text-fg"
         >
-          <ArrowLeft className="size-3.5" /> Engagements
+          <ArrowLeft className="size-3.5" /> Projects
         </Link>
         <div className="mt-2 flex flex-wrap items-start justify-between gap-4 pb-4">
           <div className="min-w-0">
@@ -122,8 +122,8 @@ export function EngagementDetailPage() {
           </div>
           {canManage && (
             <div className="flex items-center gap-2">
-              {e.status === "draft" && <ActivateButton engagement={e} />}
-              {e.status !== "closed" && <CloseButton engagement={e} />}
+              {e.status === "draft" && <ActivateButton project={e} />}
+              {e.status !== "closed" && <CloseButton project={e} />}
             </div>
           )}
         </div>
@@ -132,14 +132,14 @@ export function EngagementDetailPage() {
       <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
         {/* The work: what's in scope, what the scans found, and the runs themselves. */}
         <div className="space-y-5">
-          <TargetsPanel engagement={e} />
-          {can("findings:read") && <EngagementFindingsPanel engagementId={e.id} />}
-          {can("targets:read") && <ScansPanel engagementId={e.id} />}
+          <TargetsPanel project={e} />
+          {can("findings:read") && <ProjectFindingsPanel projectId={e.id} />}
+          {can("targets:read") && <ScansPanel projectId={e.id} />}
         </div>
 
-        {/* Side column: deliverables first, then the engagement facts and RoE. */}
+        {/* Side column: deliverables first, then the project facts and RoE. */}
         <div className="space-y-5">
-          {can("reports:read") && <ReportsPanel engagementId={e.id} />}
+          {can("reports:read") && <ReportsPanel projectId={e.id} />}
           <Panel>
             <PanelHeader eyebrow="Scope" title="Details" />
             <dl className="divide-y divide-border text-sm">
@@ -164,8 +164,8 @@ export function EngagementDetailPage() {
             </dl>
           </Panel>
 
-          <RoePanel engagement={e} />
-          <DestructiveAuthPanel engagement={e} />
+          <RoePanel project={e} />
+          <DestructiveAuthPanel project={e} />
         </div>
       </PageBody>
     </div>
@@ -183,19 +183,19 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 /* ── Rules of Engagement ─────────────────────────────────────────────────── */
 
-function RoePanel({ engagement: e }: { engagement: Engagement }) {
+function RoePanel({ project: e }: { project: Project }) {
   const { can } = useAuth();
   const qc = useQueryClient();
-  const canManage = can("engagements:manage");
+  const canManage = can("projects:manage");
   const editable = canManage && e.status !== "closed";
   const fileRef = useRef<HTMLInputElement>(null);
   const [signer, setSigner] = useState(e.roe_signed_by);
   const [signedOn, setSignedOn] = useState(e.roe_signed_on ?? "");
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["engagement", e.id] });
+  const invalidate = () => qc.invalidateQueries({ queryKey: ["project", e.id] });
 
   const upload = useMutation({
-    mutationFn: (file: File) => api.put(`/engagements/${e.id}/roe`, file),
+    mutationFn: (file: File) => api.put(`/projects/${e.id}/roe`, file),
     onSuccess: () => {
       invalidate();
       toast("RoE uploaded", { tone: "success" });
@@ -204,7 +204,7 @@ function RoePanel({ engagement: e }: { engagement: Engagement }) {
   });
   const saveSigner = useMutation({
     mutationFn: () =>
-      api.patch(`/engagements/${e.id}`, { roe_signed_by: signer, roe_signed_on: signedOn || null }),
+      api.patch(`/projects/${e.id}`, { roe_signed_by: signer, roe_signed_on: signedOn || null }),
     onSuccess: () => {
       invalidate();
       toast("Signer details saved", { tone: "success" });
@@ -245,7 +245,7 @@ function RoePanel({ engagement: e }: { engagement: Engagement }) {
           </a>
         ) : (
           <p className="text-sm text-fg-muted">
-            Upload the signed Rules of Engagement. An engagement can't be activated without it.
+            Upload the signed Rules of Engagement. A project can't be activated without it.
           </p>
         )}
 
@@ -312,21 +312,21 @@ function RoePanel({ engagement: e }: { engagement: Engagement }) {
   );
 }
 
-function DestructiveAuthPanel({ engagement: e }: { engagement: Engagement }) {
+function DestructiveAuthPanel({ project: e }: { project: Project }) {
   const { can } = useAuth();
   const qc = useQueryClient();
-  const canManage = can("engagements:manage");
+  const canManage = can("projects:manage");
   const roeComplete = !!e.roe_document && !!e.roe_signed_by && !!e.roe_signed_on;
   const editable = canManage && e.status !== "closed" && roeComplete;
 
   const toggle = useMutation({
     mutationFn: (on: boolean) =>
       on
-        ? api.post<Engagement>(`/engagements/${e.id}/destructive-authorization`)
-        : api.del<Engagement>(`/engagements/${e.id}/destructive-authorization`),
+        ? api.post<Project>(`/projects/${e.id}/destructive-authorization`)
+        : api.del<Project>(`/projects/${e.id}/destructive-authorization`),
     onSuccess: (_data, on) => {
-      qc.invalidateQueries({ queryKey: ["engagement", e.id] });
-      qc.invalidateQueries({ queryKey: ["engagements"] });
+      qc.invalidateQueries({ queryKey: ["project", e.id] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
       toast(on ? "Destructive testing authorized" : "Destructive authorization revoked", {
         tone: on ? "success" : "default",
       });
@@ -373,7 +373,7 @@ function DestructiveAuthPanel({ engagement: e }: { engagement: Engagement }) {
         ) : !canManage ? (
           <p className="text-xs text-fg-subtle">Only a manager can authorize destructive testing.</p>
         ) : (
-          <p className="text-xs text-fg-subtle">A closed engagement can't be changed.</p>
+          <p className="text-xs text-fg-subtle">A closed project can't be changed.</p>
         )}
         {e.allow_destructive && e.destructive_authorized_at && (
           <p className="text-xs text-fg-muted">
@@ -385,15 +385,15 @@ function DestructiveAuthPanel({ engagement: e }: { engagement: Engagement }) {
   );
 }
 
-function ActivateButton({ engagement: e }: { engagement: Engagement }) {
+function ActivateButton({ project: e }: { project: Project }) {
   const qc = useQueryClient();
   const ready = !!e.roe_document && !!e.roe_signed_by && !!e.roe_signed_on;
   const activate = useMutation({
-    mutationFn: () => api.post<Engagement>(`/engagements/${e.id}/activate`),
+    mutationFn: () => api.post<Project>(`/projects/${e.id}/activate`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["engagement", e.id] });
-      qc.invalidateQueries({ queryKey: ["engagements"] });
-      toast("Engagement activated", { tone: "success", description: "Targets can now be acted on once verified and in-window." });
+      qc.invalidateQueries({ queryKey: ["project", e.id] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      toast("Project activated", { tone: "success", description: "Targets can now be acted on once verified and in-window." });
     },
     onError: (err) => toast("Can't activate", { tone: "error", description: (err as ApiError).message }),
   });
@@ -405,8 +405,8 @@ function ActivateButton({ engagement: e }: { engagement: Engagement }) {
         <Play /> Activate
       </Button>
       <DialogContent
-        title="Activate engagement?"
-        description="Testing is only ever possible inside an active engagement's window, and only for verified targets."
+        title="Activate project?"
+        description="Testing is only ever possible inside an active project's window, and only for verified targets."
         footer={
           <>
             <DialogClose asChild>
@@ -453,22 +453,22 @@ function Precondition({ met, label }: { met: boolean; label: string }) {
   );
 }
 
-function CloseButton({ engagement: e }: { engagement: Engagement }) {
+function CloseButton({ project: e }: { project: Project }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const close = useMutation({
-    mutationFn: () => api.post<Engagement>(`/engagements/${e.id}/close`),
+    mutationFn: () => api.post<Project>(`/projects/${e.id}/close`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["engagement", e.id] });
-      qc.invalidateQueries({ queryKey: ["engagements"] });
-      toast("Engagement closed", { tone: "success" });
+      qc.invalidateQueries({ queryKey: ["project", e.id] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      toast("Project closed", { tone: "success" });
     },
   });
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <Button onClick={() => setOpen(true)}>Close</Button>
       <DialogContent
-        title="Close engagement?"
+        title="Close project?"
         description="No further testing will be possible. This can't be reopened."
         footer={
           <>
@@ -484,7 +484,7 @@ function CloseButton({ engagement: e }: { engagement: Engagement }) {
                 setOpen(false);
               }}
             >
-              Close engagement
+              Close project
             </Button>
           </>
         }
@@ -497,14 +497,14 @@ function CloseButton({ engagement: e }: { engagement: Engagement }) {
 
 /* ── Targets ─────────────────────────────────────────────────────────────── */
 
-function TargetsPanel({ engagement: e }: { engagement: Engagement }) {
+function TargetsPanel({ project: e }: { project: Project }) {
   const { can } = useAuth();
   const canManage = can("targets:manage");
   const [selected, setSelected] = useState<Target | null>(null);
 
   const targets = useQuery({
-    queryKey: ["engagement-targets", e.id],
-    queryFn: () => api.get<Target[]>(`/engagements/${e.id}/targets`),
+    queryKey: ["project-targets", e.id],
+    queryFn: () => api.get<Target[]>(`/projects/${e.id}/targets`),
   });
 
   // Keep the open dialog's target fresh after mutations.
@@ -517,7 +517,7 @@ function TargetsPanel({ engagement: e }: { engagement: Engagement }) {
         title="Targets"
         actions={
           canManage && e.status !== "closed" ? (
-            <AddTargetDialog engagement={e} />
+            <AddTargetDialog project={e} />
           ) : undefined
         }
       />
@@ -573,7 +573,7 @@ function TargetsPanel({ engagement: e }: { engagement: Engagement }) {
           icon={Crosshair}
           title="No targets yet"
           description="Register an asset, then prove you're authorized to test it."
-          action={canManage && e.status !== "closed" ? <AddTargetDialog engagement={e} /> : undefined}
+          action={canManage && e.status !== "closed" ? <AddTargetDialog project={e} /> : undefined}
         />
       )}
       {current && (
@@ -587,14 +587,14 @@ function TargetsPanel({ engagement: e }: { engagement: Engagement }) {
   );
 }
 
-function AddTargetDialog({ engagement: e }: { engagement: Engagement }) {
+function AddTargetDialog({ project: e }: { project: Project }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ type: "web_app" as TargetType, label: "", base_url: "" });
   const create = useMutation({
-    mutationFn: () => api.post<Target>(`/engagements/${e.id}/targets`, form),
+    mutationFn: () => api.post<Target>(`/projects/${e.id}/targets`, form),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["engagement-targets", e.id] });
+      qc.invalidateQueries({ queryKey: ["project-targets", e.id] });
       setOpen(false);
       setForm({ type: "web_app", label: "", base_url: "" });
       toast("Target registered", { tone: "success", description: "Verify ownership before marking it ready." });

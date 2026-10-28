@@ -12,7 +12,7 @@ from app.deps import DbSession, client_ip, require
 from app.documents import store_upload
 from app.enums import (
     DocumentKind,
-    EngagementStatus,
+    ProjectStatus,
     ScanStatus,
     TargetStatus,
     VerificationMethod,
@@ -22,8 +22,8 @@ from app.gate import TargetNotActionable, assert_actionable, evaluate_target
 from app.models import (
     CatalogFunction,
     Document,
-    Engagement,
     Finding,
+    Project,
     Scan,
     SpecDocument,
     Target,
@@ -41,7 +41,7 @@ from app.schemas import (
     VerificationAttemptOut,
     VerificationInstructionsOut,
 )
-from app.scoping import get_engagement_or_404, get_target_or_404, visible_engagements
+from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import attempt_out, target_out, target_row_out
 from app.urls import InvalidTargetUrl, normalize_base_url
 
@@ -56,31 +56,29 @@ Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 @router.get("/targets", response_model=list[TargetRowOut])
 def list_all_targets(user: TReader, db: DbSession) -> list[TargetRowOut]:
     """Flat list of every target the user can see, with its live gate decision."""
-    eng_ids = select(visible_engagements(select(Engagement.id), user).subquery().c.id)
-    stmt = (
-        select(Target).where(Target.engagement_id.in_(eng_ids)).order_by(Target.created_at.desc())
-    )
+    eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
+    stmt = select(Target).where(Target.project_id.in_(eng_ids)).order_by(Target.created_at.desc())
     return [target_row_out(t) for t in db.scalars(stmt)]
 
 
-@router.get("/engagements/{engagement_id}/targets", response_model=list[TargetOut])
-def list_targets(engagement_id: uuid.UUID, user: TReader, db: DbSession) -> list[TargetOut]:
-    get_engagement_or_404(db, user, engagement_id)
-    stmt = select(Target).where(Target.engagement_id == engagement_id).order_by(Target.created_at)
+@router.get("/projects/{project_id}/targets", response_model=list[TargetOut])
+def list_targets(project_id: uuid.UUID, user: TReader, db: DbSession) -> list[TargetOut]:
+    get_project_or_404(db, user, project_id)
+    stmt = select(Target).where(Target.project_id == project_id).order_by(Target.created_at)
     return [target_out(t) for t in db.scalars(stmt)]
 
 
 @router.post(
-    "/engagements/{engagement_id}/targets",
+    "/projects/{project_id}/targets",
     response_model=TargetOut,
     status_code=status.HTTP_201_CREATED,
 )
 def create_target(
-    engagement_id: uuid.UUID, body: TargetCreateIn, actor: TManager, db: DbSession, request: Request
+    project_id: uuid.UUID, body: TargetCreateIn, actor: TManager, db: DbSession, request: Request
 ) -> TargetOut:
-    eng = get_engagement_or_404(db, actor, engagement_id)
-    if eng.status == EngagementStatus.CLOSED:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed engagement")
+    eng = get_project_or_404(db, actor, project_id)
+    if eng.status == ProjectStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
     # License: respect expiry grace and the target cap (no-op when unlicensed).
     offline_service.assert_mutations(db)
     offline_service.assert_capacity(db)
@@ -89,7 +87,7 @@ def create_target(
     except InvalidTargetUrl as e:
         raise HTTPException(422, str(e)) from e
     target = Target(
-        engagement_id=engagement_id,
+        project_id=project_id,
         type=body.type,
         label=body.label,
         base_url=base_url,
@@ -111,7 +109,7 @@ def create_target(
         action="target.create",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=engagement_id,
+        project_id=project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"base_url": base_url, "type": target.type.value},
@@ -140,7 +138,7 @@ def update_target(
         action="target.update",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details=body.model_dump(exclude_unset=True, mode="json"),
@@ -223,7 +221,7 @@ def _run_check(
         action=f"target.verify.{method.value}",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"outcome": outcome, "detail": result.detail},
@@ -239,8 +237,8 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
     """Permanently delete a target with its scans, findings, specs and verification
     history. The audit log keeps the record of the target and of this deletion."""
     target = get_target_or_404(db, actor, target_id)
-    if target.engagement.status == EngagementStatus.CLOSED:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Targets of a closed engagement are frozen")
+    if target.project.status == ProjectStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Targets of a closed project are frozen")
     in_flight = db.scalar(
         select(func.count())
         .select_from(Scan)
@@ -276,7 +274,7 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
         action="target.delete",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"base_url": target.base_url, "label": target.label, "removed": removed},
@@ -332,7 +330,7 @@ async def upload_letter(
         action="target.verify.letter_upload",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"document_id": str(doc.id), "sha256": doc.sha256},
@@ -368,7 +366,7 @@ def approve_letter(
         action="target.verify.letter_approve",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"document_id": str(target.letter_document_id)},
@@ -397,7 +395,7 @@ def revoke_verification(
         action="target.verification_revoke",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={},
@@ -423,7 +421,7 @@ def mark_ready(target_id: uuid.UUID, actor: TManager, db: DbSession, request: Re
         action="target.ready",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={},
@@ -456,7 +454,7 @@ def preflight(
             action="target.preflight.blocked",
             entity_type="target",
             entity_id=target.id,
-            engagement_id=target.engagement_id,
+            project_id=target.project_id,
             target_id=target.id,
             ip=client_ip(request),
             details={"reasons": e.reasons},
@@ -471,7 +469,7 @@ def preflight(
         action="target.preflight.allowed",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={},

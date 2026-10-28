@@ -28,12 +28,12 @@ def me_out(user: User) -> MeOut:
 
 from datetime import UTC, datetime  # noqa: E402
 
-from app.models import AuditLog, Document, Engagement, Organization, Target, VerificationAttempt  # noqa: E402
+from app.models import AuditLog, Document, Organization, Project, Target, VerificationAttempt  # noqa: E402
 from app.schemas import (  # noqa: E402
     AuditLogOut,
     DocumentOut,
-    EngagementOut,
     OrganizationOut,
+    ProjectOut,
     TargetOut,
     VerificationAttemptOut,
 )
@@ -47,9 +47,9 @@ def document_out(doc: Document) -> DocumentOut:
     return DocumentOut.model_validate(doc)
 
 
-def engagement_out(eng: Engagement, now: datetime | None = None) -> EngagementOut:
+def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
     now = now or datetime.now(UTC)
-    return EngagementOut(
+    return ProjectOut(
         id=eng.id,
         organization_id=eng.organization_id,
         organization_name=eng.organization.name,
@@ -90,11 +90,11 @@ def target_row_out(target: Target):
 
     decision = evaluate_target(target)
     base = target_out(target).model_dump()
-    eng = target.engagement
+    eng = target.project
     return TargetRowOut(
         **base,
-        engagement_name=eng.name,
-        engagement_status=eng.status,
+        project_name=eng.name,
+        project_status=eng.status,
         window_open=_window_open(eng),
         actionable=decision.actionable,
         gate_reasons=decision.reasons,
@@ -158,7 +158,7 @@ def spec_document_out(spec):
     fns = spec.functions
     return SpecDocumentOut(
         id=spec.id,
-        engagement_id=spec.engagement_id,
+        project_id=spec.project_id,
         target_id=spec.target_id,
         filename=spec.filename,
         source_format=spec.source_format,
@@ -219,7 +219,7 @@ def report_out(report):
     gen = report.generator
     return ReportOut(
         id=report.id,
-        engagement_id=report.engagement_id,
+        project_id=report.project_id,
         kind=report.kind,
         format=report.format,
         lang=report.lang,

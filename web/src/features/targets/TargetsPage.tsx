@@ -49,7 +49,7 @@ export function TargetsPage() {
       <PageHeader
         eyebrow="Assess"
         title="Targets"
-        description="Every asset across your engagements, with its live authorization-gate decision."
+        description="Every asset across your projects, with its live authorization-gate decision."
       />
       <PageBody className="space-y-3">
         <Segmented<Filter>
@@ -72,7 +72,7 @@ export function TargetsPage() {
               <Thead>
                 <Tr>
                   <Th>Target</Th>
-                  <Th>Engagement</Th>
+                  <Th>Project</Th>
                   <Th>Verification</Th>
                   <Th>Status</Th>
                   <Th className="text-right">Gate</Th>
@@ -85,7 +85,7 @@ export function TargetsPage() {
                     <Tr key={t.id}>
                       <Td>
                         <Link
-                          to={`/engagements/${t.engagement_id}`}
+                          to={`/projects/${t.project_id}`}
                           className="font-mono text-xs text-fg hover:underline"
                         >
                           {t.hostname}
@@ -93,8 +93,8 @@ export function TargetsPage() {
                         <div className="text-xs text-fg-subtle">{TARGET_TYPE[t.type]}</div>
                       </Td>
                       <Td>
-                        <Link to={`/engagements/${t.engagement_id}`} className="text-fg-muted hover:text-fg">
-                          {t.engagement_name}
+                        <Link to={`/projects/${t.project_id}`} className="text-fg-muted hover:text-fg">
+                          {t.project_name}
                         </Link>
                       </Td>
                       <Td>
@@ -129,7 +129,7 @@ export function TargetsPage() {
             <EmptyState
               icon={Crosshair}
               title="No targets yet"
-              description="Targets are registered inside an engagement."
+              description="Targets are registered inside a project."
             />
           )}
         </Panel>

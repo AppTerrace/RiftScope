@@ -107,7 +107,7 @@ def sarif_bytes(dataset: dict) -> bytes:
                         "rules": list(rules.values()),
                     }
                 },
-                "automationDetails": {"id": dataset["engagement"]["name"]},
+                "automationDetails": {"id": dataset["project"]["name"]},
                 "results": results,
             }
         ],

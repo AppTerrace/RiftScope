@@ -17,7 +17,7 @@ from app.rbac import Permission
 from app.reporting.generate import ReportFormatError, generate
 from app.reporting.pdf import PdfUnavailable
 from app.schemas import ReportGenerateIn, ReportOut
-from app.scoping import get_engagement_or_404
+from app.scoping import get_project_or_404
 from app.serializers import report_out
 
 router = APIRouter(tags=["reports"])
@@ -25,30 +25,26 @@ router = APIRouter(tags=["reports"])
 Reader = Annotated[User, Depends(require(Permission.REPORTS_READ))]
 
 
-@router.get("/engagements/{engagement_id}/reports", response_model=list[ReportOut])
-def list_reports(engagement_id: uuid.UUID, user: Reader, db: DbSession) -> list[ReportOut]:
-    get_engagement_or_404(db, user, engagement_id)
-    stmt = (
-        select(Report)
-        .where(Report.engagement_id == engagement_id)
-        .order_by(Report.created_at.desc())
-    )
+@router.get("/projects/{project_id}/reports", response_model=list[ReportOut])
+def list_reports(project_id: uuid.UUID, user: Reader, db: DbSession) -> list[ReportOut]:
+    get_project_or_404(db, user, project_id)
+    stmt = select(Report).where(Report.project_id == project_id).order_by(Report.created_at.desc())
     return [report_out(r) for r in db.scalars(stmt)]
 
 
 @router.post(
-    "/engagements/{engagement_id}/reports",
+    "/projects/{project_id}/reports",
     response_model=ReportOut,
     status_code=status.HTTP_201_CREATED,
 )
 def create_report(
-    engagement_id: uuid.UUID,
+    project_id: uuid.UUID,
     body: ReportGenerateIn,
     actor: Reader,
     db: DbSession,
     request: Request,
 ) -> ReportOut:
-    eng = get_engagement_or_404(db, actor, engagement_id)
+    eng = get_project_or_404(db, actor, project_id)
     offline_service.assert_mutations(db)
     offline_service.assert_module(db, "reporting")
 
@@ -56,13 +52,13 @@ def create_report(
     if body.kind == ReportKind.DELTA:
         if body.base_report_id:
             base = db.get(Report, body.base_report_id)
-            if base is None or base.engagement_id != eng.id:
+            if base is None or base.project_id != eng.id:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "Base report not found")
         else:
-            # Diff against the most recent prior report for this engagement.
+            # Diff against the most recent prior report for this project.
             base = db.scalar(
                 select(Report)
-                .where(Report.engagement_id == eng.id)
+                .where(Report.project_id == eng.id)
                 .order_by(Report.created_at.desc())
                 .limit(1)
             )
@@ -77,7 +73,7 @@ def create_report(
         ) from e
 
     report = Report(
-        engagement_id=eng.id,
+        project_id=eng.id,
         kind=body.kind,
         format=body.format,
         lang=body.lang,
@@ -99,7 +95,7 @@ def create_report(
         action="report.generate",
         entity_type="report",
         entity_id=report.id,
-        engagement_id=eng.id,
+        project_id=eng.id,
         ip=client_ip(request),
         details={
             "kind": body.kind.value,
@@ -119,7 +115,7 @@ def _get_report(db: DbSession, user: User, report_id: uuid.UUID, with_data: bool
     report = q.filter(Report.id == report_id).first()
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found")
-    get_engagement_or_404(db, user, report.engagement_id)  # scope check
+    get_project_or_404(db, user, report.project_id)  # scope check
     return report
 
 

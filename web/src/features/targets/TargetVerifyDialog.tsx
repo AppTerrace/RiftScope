@@ -117,7 +117,7 @@ export function TargetVerifyDialog({
   function invalidate() {
     qc.invalidateQueries({ queryKey: ["targets"] });
     qc.invalidateQueries({ queryKey: ["target", target.id] });
-    qc.invalidateQueries({ queryKey: ["engagement-targets"] });
+    qc.invalidateQueries({ queryKey: ["project-targets"] });
   }
 
   const runCheck = useMutation({

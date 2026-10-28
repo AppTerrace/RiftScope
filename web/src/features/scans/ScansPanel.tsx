@@ -47,14 +47,14 @@ const SORT: Record<SortKey, (s: ScanRow) => string | number | null> = {
   when: (s) => Date.parse(s.created_at),
 };
 
-export function ScansPanel({ engagementId }: { engagementId: string }) {
+export function ScansPanel({ projectId }: { projectId: string }) {
   const [selected, setSelected] = useState<Scan | null>(null);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<ScanStatus | "all">("all");
   const [profile, setProfile] = useState<ScanProfile | "all">("all");
   const query = useQuery({
-    queryKey: ["engagement-scans", engagementId],
-    queryFn: () => api.get<ScanRow[]>(`/engagements/${engagementId}/scans`),
+    queryKey: ["project-scans", projectId],
+    queryFn: () => api.get<ScanRow[]>(`/projects/${projectId}/scans`),
   });
 
   const all = useMemo(() => query.data ?? [], [query.data]);

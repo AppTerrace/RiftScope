@@ -32,7 +32,7 @@ import {
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { absoluteTime, relativeTime } from "@/lib/format";
-import { auditActionLabel } from "@/lib/labels";
+import { auditActionLabel, auditEntityLabel } from "@/lib/labels";
 import type { AuditEntry, AuditFacets, AuditPage as AuditPageData, AuditVerification } from "@/lib/types";
 
 const PAGE_SIZES = [25, 50, 100, 200] as const;
@@ -404,7 +404,7 @@ function AuditRow({ entry: e }: { entry: AuditEntry }) {
       </Td>
       <Td>
         <Badge tone="outline" mono>
-          {e.entity_type}
+          {auditEntityLabel(e.entity_type)}
         </Badge>
       </Td>
       <Td className="text-right">

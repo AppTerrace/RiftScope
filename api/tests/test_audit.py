@@ -173,3 +173,43 @@ def test_audit_requires_permission(client, make_user, login) -> None:
 def test_developer_cannot_read_audit(client, make_user, login) -> None:
     login(make_user(Role.DEVELOPER))
     assert client.get("/api/audit").status_code == 403
+
+
+def test_hash_format_is_frozen() -> None:
+    """Rows written by every earlier release must keep verifying.
+
+    The expected value was computed with the pre-rename code (when the column was
+    still engagement_id). If this fails, the hashed content changed shape and
+    every existing audit row would now read as tampered.
+    """
+    import uuid
+    from datetime import UTC, datetime
+
+    fields = {
+        "created_at": datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+        "actor_id": uuid.UUID(int=1),
+        "actor_email": "a@b.c",
+        "action": "engagement.activate",
+        "entity_type": "engagement",
+        "entity_id": str(uuid.UUID(int=2)),
+        "project_id": uuid.UUID(int=2),
+        "target_id": uuid.UUID(int=3),
+        "ip": "10.0.0.1",
+        "details": {"k": [1, "v"]},
+    }
+    assert (
+        audit._hash(audit.GENESIS, audit._content(fields))
+        == "96a14745bb847847e99d3c306b6a10b06bff1d089c3bf7a1a361ea4069a85ae8"
+    )
+
+
+def test_entries_from_before_the_project_rename_still_filter(client, make_user, login, db) -> None:
+    login(make_user(Role.ADMIN))
+    _seed(db, 1, action="engagement.close", entity_type="engagement")
+    _seed(db, 1, action="project.close", entity_type="project")
+    by_action = client.get("/api/audit", params={"action": "project.close"}).json()
+    assert by_action["total"] == 2
+    assert client.get("/api/audit", params={"entity_type": "project"}).json()["total"] == 2
+    assert client.get("/api/audit", params={"q": "project close"}).json()["total"] == 2
+    facets = client.get("/api/audit/facets").json()
+    assert facets["actions"] == ["project.close"] and facets["entity_types"] == ["project"]

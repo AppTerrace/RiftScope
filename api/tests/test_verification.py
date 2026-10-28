@@ -75,11 +75,11 @@ def test_verification_requires_verify_permission(client, make_user, login, make_
 
 
 def test_letter_flow_with_four_eyes(
-    client, make_user, login, make_target, db, make_engagement
+    client, make_user, login, make_target, db, make_project
 ) -> None:
     lead_a = make_user(Role.LEAD, email="lead.a@example.test")
-    eng = make_engagement(status="active")
-    target = make_target(engagement=eng, created_by=lead_a)
+    eng = make_project(status="active")
+    target = make_target(project=eng, created_by=lead_a)
 
     # lead_a uploads the letter.
     login(lead_a)
@@ -129,11 +129,11 @@ def test_attempts_are_recorded(client, make_user, login, make_target, monkeypatc
     assert len(attempts) == 1 and attempts[0]["outcome"] == "failed"
 
 
-def test_create_target_rejects_bad_url(client, make_user, login, make_engagement) -> None:
-    eng = make_engagement(status="active")
+def test_create_target_rejects_bad_url(client, make_user, login, make_project) -> None:
+    eng = make_project(status="active")
     login(make_user(Role.LEAD))
     r = client.post(
-        f"/api/engagements/{eng.id}/targets",
+        f"/api/projects/{eng.id}/targets",
         json={"type": "web_app", "base_url": "ftp://x.example"},
     )
     assert r.status_code == 422
@@ -146,4 +146,4 @@ def test_list_all_targets_includes_gate(client, make_user, login, make_target) -
     rows = client.get("/api/targets").json()
     assert len(rows) == 2
     assert {r["actionable"] for r in rows} == {True, False}
-    assert all("engagement_name" in r for r in rows)
+    assert all("project_name" in r for r in rows)

@@ -44,9 +44,7 @@ def _database() -> Iterator[None]:
     yield
 
 
-_ALL_TABLES = (
-    "verification_attempts, targets, engagements, documents, audit_log, organizations, users"
-)
+_ALL_TABLES = "verification_attempts, targets, projects, documents, audit_log, organizations, users"
 
 
 @pytest.fixture(autouse=True)
@@ -105,8 +103,8 @@ def login(client: TestClient):
 
 from datetime import UTC, datetime, timedelta  # noqa: E402
 
-from app.enums import EngagementStatus, TargetStatus, VerificationMethod, VerificationStatus  # noqa: E402
-from app.models import Document, Engagement, Organization, Target  # noqa: E402
+from app.enums import ProjectStatus, TargetStatus, VerificationMethod, VerificationStatus  # noqa: E402
+from app.models import Document, Organization, Project, Target  # noqa: E402
 
 
 @pytest.fixture
@@ -118,19 +116,19 @@ def org(db: Session) -> Organization:
 
 
 @pytest.fixture
-def make_engagement(db: Session, org: Organization, make_user):
+def make_project(db: Session, org: Organization, make_user):
     def _make(
         *,
-        status: EngagementStatus = EngagementStatus.DRAFT,
+        status: ProjectStatus = ProjectStatus.DRAFT,
         with_roe: bool = False,
         window_start: datetime | None = None,
         window_end: datetime | None = None,
-    ) -> Engagement:
+    ) -> Project:
         creator = db.query(__import__("app.models", fromlist=["User"]).User).first() or make_user(
             Role.LEAD, email="creator@example.test"
         )
         now = datetime.now(UTC)
-        eng = Engagement(
+        eng = Project(
             organization_id=org.id,
             name="Q4 External Assessment",
             window_start=window_start or now - timedelta(hours=1),
@@ -138,7 +136,7 @@ def make_engagement(db: Session, org: Organization, make_user):
             created_by=creator.id,
             status=status,
         )
-        if with_roe or status == EngagementStatus.ACTIVE:
+        if with_roe or status == ProjectStatus.ACTIVE:
             doc = Document(
                 kind="roe",
                 filename="roe.pdf",
@@ -161,18 +159,18 @@ def make_engagement(db: Session, org: Organization, make_user):
 
 
 @pytest.fixture
-def make_target(db: Session, make_engagement, make_user):
+def make_target(db: Session, make_project, make_user):
     def _make(
         *,
-        engagement: Engagement | None = None,
+        project: Project | None = None,
         verified: bool = False,
         ready: bool = False,
         created_by=None,
     ) -> Target:
-        eng = engagement or make_engagement(status=EngagementStatus.ACTIVE)
+        eng = project or make_project(status=ProjectStatus.ACTIVE)
         creator = created_by or db.query(__import__("app.models", fromlist=["User"]).User).first()
         t = Target(
-            engagement_id=eng.id,
+            project_id=eng.id,
             type="web_app",
             label="API",
             base_url="https://api.example.test",

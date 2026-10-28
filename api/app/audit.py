@@ -38,9 +38,9 @@ def _content(entry_fields: Mapping[Any, Any]) -> dict[str, Any]:
         "action": entry_fields["action"],
         "entity_type": entry_fields["entity_type"],
         "entity_id": entry_fields["entity_id"],
-        "engagement_id": str(entry_fields["engagement_id"])
-        if entry_fields["engagement_id"]
-        else None,
+        # Hashed under the column's original name: renaming the key would change
+        # every existing row's hash and break the chain. Do not rename.
+        "engagement_id": str(entry_fields["project_id"]) if entry_fields["project_id"] else None,
         "target_id": str(entry_fields["target_id"]) if entry_fields["target_id"] else None,
         "ip": entry_fields["ip"],
         "details": entry_fields["details"],
@@ -58,7 +58,7 @@ def record(
     entity_type: str,
     entity_id: str | uuid.UUID = "",
     actor: User | None = None,
-    engagement_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
     target_id: uuid.UUID | None = None,
     ip: str = "",
     details: dict[str, Any] | None = None,
@@ -74,7 +74,7 @@ def record(
         "action": action,
         "entity_type": entity_type,
         "entity_id": str(entity_id),
-        "engagement_id": engagement_id,
+        "project_id": project_id,
         "target_id": target_id,
         "ip": ip,
         "details": details or {},
@@ -94,7 +94,7 @@ _HASHED_COLUMNS = (
     AuditLog.action,
     AuditLog.entity_type,
     AuditLog.entity_id,
-    AuditLog.engagement_id,
+    AuditLog.project_id,
     AuditLog.target_id,
     AuditLog.ip,
     AuditLog.details,

@@ -34,21 +34,21 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
-import { CRITICALITY, ENGAGEMENT_STATUS } from "@/lib/labels";
+import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
-import type { Criticality, Engagement, EngagementStatus, Organization } from "@/lib/types";
+import type { Criticality, Project, ProjectStatus, Organization } from "@/lib/types";
 
-type StatusFilter = EngagementStatus | "all";
+type StatusFilter = ProjectStatus | "all";
 
-export function EngagementsPage() {
+export function ProjectsPage() {
   const { can } = useAuth();
   const navigate = useNavigate();
-  const canManage = can("engagements:manage");
+  const canManage = can("projects:manage");
   const [filter, setFilter] = useState<StatusFilter>("all");
 
   const query = useQuery({
-    queryKey: ["engagements"],
-    queryFn: () => api.get<Engagement[]>("/engagements"),
+    queryKey: ["projects"],
+    queryFn: () => api.get<Project[]>("/projects"),
   });
 
   const counts = useMemo(() => {
@@ -63,9 +63,9 @@ export function EngagementsPage() {
     <div>
       <PageHeader
         eyebrow="Assess"
-        title="Engagements"
-        description="Scoped assessments under a signed Rules of Engagement. Nothing runs outside an active engagement's window."
-        actions={canManage && <CreateEngagementDialog />}
+        title="Projects"
+        description="Scoped assessments under a signed Rules of Engagement. Nothing runs outside an active project's window."
+        actions={canManage && <CreateProjectDialog />}
       />
       <PageBody className="space-y-3">
         <Segmented<StatusFilter>
@@ -88,7 +88,7 @@ export function EngagementsPage() {
             <Table className="@max-3xl:[&_tr>*:nth-child(6)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden" framed={false}>
               <Thead>
                 <Tr>
-                  <Th>Engagement</Th>
+                  <Th>Project</Th>
                   <Th>Status</Th>
                   <Th>Criticality</Th>
                   <Th>Window</Th>
@@ -98,12 +98,12 @@ export function EngagementsPage() {
               </Thead>
               <Tbody>
                 {rows.map((e) => {
-                  const st = ENGAGEMENT_STATUS[e.status];
+                  const st = PROJECT_STATUS[e.status];
                   return (
                     <Tr
                       key={e.id}
                       className="cursor-pointer"
-                      onClick={() => navigate(`/engagements/${e.id}`)}
+                      onClick={() => navigate(`/projects/${e.id}`)}
                     >
                       <Td>
                         <div className="font-medium text-fg">{e.name}</div>
@@ -148,13 +148,13 @@ export function EngagementsPage() {
               </Tbody>
             </Table>
           ) : query.data && query.data.length > 0 ? (
-            <EmptyState title="No engagements match" description="Try a different status filter." />
+            <EmptyState title="No projects match" description="Try a different status filter." />
           ) : (
             <EmptyState
               icon={FolderKanban}
-              title="No engagements yet"
-              description="Open an engagement for a client organization to get started."
-              action={canManage ? <CreateEngagementDialog /> : undefined}
+              title="No projects yet"
+              description="Open a project for a client organization to get started."
+              action={canManage ? <CreateProjectDialog /> : undefined}
             />
           )}
         </Panel>
@@ -168,7 +168,7 @@ function toLocalInput(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function CreateEngagementDialog() {
+function CreateProjectDialog() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -191,7 +191,7 @@ function CreateEngagementDialog() {
 
   const create = useMutation({
     mutationFn: () =>
-      api.post<Engagement>("/engagements", {
+      api.post<Project>("/projects", {
         organization_id: form.organization_id,
         name: form.name,
         description: form.description,
@@ -200,13 +200,13 @@ function CreateEngagementDialog() {
         window_end: new Date(form.window_end).toISOString(),
       }),
     onSuccess: (e) => {
-      qc.invalidateQueries({ queryKey: ["engagements"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
       setOpen(false);
       toast(`${e.name} created as draft`, {
         tone: "success",
         description: "Upload the signed RoE, then activate it.",
       });
-      navigate(`/engagements/${e.id}`);
+      navigate(`/projects/${e.id}`);
     },
   });
 
@@ -220,10 +220,10 @@ function CreateEngagementDialog() {
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) create.reset(); }}>
       <Button variant="primary" onClick={() => setOpen(true)}>
         <Plus />
-        New engagement
+        New project
       </Button>
       <DialogContent
-        title="New engagement"
+        title="New project"
         description="It starts as a draft. You'll add the signed RoE before activating."
         footer={
           <>
@@ -232,18 +232,18 @@ function CreateEngagementDialog() {
             </DialogClose>
             <Button
               type="submit"
-              form="create-engagement"
+              form="create-project"
               size="sm"
               variant="primary"
               loading={create.isPending}
               disabled={!form.organization_id}
             >
-              Create engagement
+              Create project
             </Button>
           </>
         }
       >
-        <form id="create-engagement" className="space-y-4" onSubmit={onSubmit}>
+        <form id="create-project" className="space-y-4" onSubmit={onSubmit}>
           <Field
             id="eng-org"
             label="Organization"

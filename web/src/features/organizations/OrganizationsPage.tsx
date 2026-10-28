@@ -40,7 +40,7 @@ export function OrganizationsPage() {
       <PageHeader
         eyebrow="Govern"
         title="Organizations"
-        description="The client organizations you run engagements for. Client viewers only ever see their own."
+        description="The client organizations you run projects for. Client viewers only ever see their own."
         actions={canManage && <CreateOrgDialog />}
       />
       <PageBody>
@@ -74,7 +74,7 @@ export function OrganizationsPage() {
             <EmptyState
               icon={Building2}
               title="No organizations yet"
-              description="Add a client organization before opening an engagement for it."
+              description="Add a client organization before opening a project for it."
               action={canManage ? <CreateOrgDialog /> : undefined}
             />
           )}

@@ -19,8 +19,8 @@ class Permission(StrEnum):
     USERS_READ = "users:read"
     USERS_MANAGE = "users:manage"
     ORGS_MANAGE = "orgs:manage"
-    ENGAGEMENTS_READ = "engagements:read"
-    ENGAGEMENTS_MANAGE = "engagements:manage"
+    PROJECTS_READ = "projects:read"
+    PROJECTS_MANAGE = "projects:manage"
     TARGETS_READ = "targets:read"
     TARGETS_MANAGE = "targets:manage"
     TARGETS_VERIFY = "targets:verify"
@@ -42,8 +42,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     Role.LEAD: frozenset(
         {
             Permission.USERS_READ,
-            Permission.ENGAGEMENTS_READ,
-            Permission.ENGAGEMENTS_MANAGE,
+            Permission.PROJECTS_READ,
+            Permission.PROJECTS_MANAGE,
             Permission.TARGETS_READ,
             Permission.TARGETS_MANAGE,
             Permission.TARGETS_VERIFY,
@@ -59,7 +59,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     ),
     Role.TESTER: frozenset(
         {
-            Permission.ENGAGEMENTS_READ,
+            Permission.PROJECTS_READ,
             Permission.TARGETS_READ,
             Permission.SCANS_RUN,
             Permission.FINDINGS_READ,
@@ -70,7 +70,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     ),
     Role.DEVELOPER: frozenset(
         {
-            Permission.ENGAGEMENTS_READ,
+            Permission.PROJECTS_READ,
             Permission.TARGETS_READ,
             Permission.FINDINGS_READ,
             Permission.FINDINGS_TRIAGE,
@@ -80,7 +80,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     ),
     Role.CLIENT_VIEWER: frozenset(
         {
-            Permission.ENGAGEMENTS_READ,
+            Permission.PROJECTS_READ,
             Permission.FINDINGS_READ,
             Permission.REPORTS_READ,
         }

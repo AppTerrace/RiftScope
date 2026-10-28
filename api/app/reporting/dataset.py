@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app import triage
 from app.enums import FindingStatus, Priority, ResolutionStack, ScanStatus, Severity
 from app.findings_scope import in_latest_scan, latest_scans
-from app.models import Engagement, Finding, ResolutionGuide, Scan, Target, User
+from app.models import Finding, Project, ResolutionGuide, Scan, Target, User
 from app.reporting.mitigation import mitigation_for
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
@@ -304,7 +304,7 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
     }
 
 
-def build_dataset(db: Session, engagement: Engagement, lang: str, generated_by: User) -> dict:
+def build_dataset(db: Session, project: Project, lang: str, generated_by: User) -> dict:
     """The single source every renderer consumes.
 
     Findings follow each target's latest completed scan: a finding the newest run
@@ -313,13 +313,13 @@ def build_dataset(db: Session, engagement: Engagement, lang: str, generated_by: 
     (resolved, accepted, false positive), which stays part of the record."""
     targets = list(
         db.scalars(
-            select(Target).where(Target.engagement_id == engagement.id).order_by(Target.hostname)
+            select(Target).where(Target.project_id == project.id).order_by(Target.hostname)
         ).all()
     )
     host_by_id = {t.id: t.hostname for t in targets}
     stack_by_id = {t.id: t.tech_stack for t in targets}
 
-    findings = db.scalars(select(Finding).where(Finding.engagement_id == engagement.id)).all()
+    findings = db.scalars(select(Finding).where(Finding.project_id == project.id)).all()
     idx = _resolution_index(db, {f.cwe for f in findings if f.cwe})
     latest = latest_scans(db, {t.id for t in targets})
 
@@ -367,19 +367,17 @@ def build_dataset(db: Session, engagement: Engagement, lang: str, generated_by: 
             "generated_at": datetime.now(UTC).isoformat(),
             "generated_by": generated_by.name or generated_by.email,
         },
-        "engagement": {
-            "id": str(engagement.id),
-            "name": engagement.name,
-            "description": engagement.description,
-            "status": engagement.status.value,
-            "criticality": engagement.criticality.value,
-            "organization": engagement.organization.name,
-            "window_start": engagement.window_start.isoformat(),
-            "window_end": engagement.window_end.isoformat(),
-            "roe_signed_by": engagement.roe_signed_by,
-            "roe_signed_on": engagement.roe_signed_on.isoformat()
-            if engagement.roe_signed_on
-            else None,
+        "project": {
+            "id": str(project.id),
+            "name": project.name,
+            "description": project.description,
+            "status": project.status.value,
+            "criticality": project.criticality.value,
+            "organization": project.organization.name,
+            "window_start": project.window_start.isoformat(),
+            "window_end": project.window_end.isoformat(),
+            "roe_signed_by": project.roe_signed_by,
+            "roe_signed_on": project.roe_signed_on.isoformat() if project.roe_signed_on else None,
         },
         "targets": [
             {

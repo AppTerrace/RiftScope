@@ -7,23 +7,23 @@ import json
 import time
 from datetime import UTC, datetime
 
-from app.enums import EngagementStatus
+from app.enums import ProjectStatus
 from app.rbac import Role
 
 DOCX_CT = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XLSX_CT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-def _ready_scannable_target(db, make_engagement, vuln_server):
+def _ready_scannable_target(db, make_project, vuln_server):
     from app.enums import TargetStatus, VerificationMethod, VerificationStatus
     from app.models import Target, User
 
-    eng = make_engagement(status=EngagementStatus.ACTIVE)
+    eng = make_project(status=ProjectStatus.ACTIVE)
     eng.allow_private_ips = True
     db.commit()
     creator = db.query(User).first()
     t = Target(
-        engagement_id=eng.id,
+        project_id=eng.id,
         type="web_app",
         label="Local test app",
         base_url=f"http://localhost:{vuln_server}",
@@ -57,27 +57,27 @@ def _scan(client, target_id):
     raise AssertionError("scan did not finish")
 
 
-def _scanned_engagement(client, db, make_engagement, vuln_server):
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def _scanned_project(client, db, make_project, vuln_server):
+    target = _ready_scannable_target(db, make_project, vuln_server)
     _scan(client, target.id)
-    return target.engagement_id, target.id
+    return target.project_id, target.id
 
 
 def _gen(client, eng_id, kind, fmt, lang="en", base=None):
     body = {"kind": kind, "format": fmt, "lang": lang}
     if base:
         body["base_report_id"] = base
-    return client.post(f"/api/engagements/{eng_id}/reports", json=body)
+    return client.post(f"/api/projects/{eng_id}/reports", json=body)
 
 
 # ── Formats & single source ──────────────────────────────────────────────────
 
 
 def test_generate_and_download_formats(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     login(make_user(Role.LEAD))
-    eng_id, _ = _scanned_engagement(client, db, make_engagement, vuln_server)
+    eng_id, _ = _scanned_project(client, db, make_project, vuln_server)
 
     cases = [
         ("executive", "pdf", b"%PDF-", "application/pdf"),
@@ -98,20 +98,18 @@ def test_generate_and_download_formats(
         assert meta["filename"] in dl.headers["content-disposition"]
 
 
-def test_invalid_kind_format_combo(
-    client, make_user, login, make_engagement, db, vuln_server
-) -> None:
+def test_invalid_kind_format_combo(client, make_user, login, make_project, db, vuln_server) -> None:
     login(make_user(Role.LEAD))
-    eng_id, _ = _scanned_engagement(client, db, make_engagement, vuln_server)
+    eng_id, _ = _scanned_project(client, db, make_project, vuln_server)
     # Closure letters don't come as a spreadsheet.
     r = _gen(client, eng_id, "closure", "csv")
     assert r.status_code == 400
     assert "closure" in r.json()["detail"].lower()
 
 
-def test_sarif_is_single_source(client, make_user, login, make_engagement, db, vuln_server) -> None:
+def test_sarif_is_single_source(client, make_user, login, make_project, db, vuln_server) -> None:
     login(make_user(Role.LEAD))
-    eng_id, target_id = _scanned_engagement(client, db, make_engagement, vuln_server)
+    eng_id, target_id = _scanned_project(client, db, make_project, vuln_server)
     findings = client.get(f"/api/targets/{target_id}/findings").json()
 
     meta = _gen(client, eng_id, "technical", "sarif").json()
@@ -123,10 +121,10 @@ def test_sarif_is_single_source(client, make_user, login, make_engagement, db, v
 
 
 def test_tracker_csv_rows_match_findings(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     login(make_user(Role.LEAD))
-    eng_id, target_id = _scanned_engagement(client, db, make_engagement, vuln_server)
+    eng_id, target_id = _scanned_project(client, db, make_project, vuln_server)
     findings = client.get(f"/api/targets/{target_id}/findings").json()
 
     meta = _gen(client, eng_id, "tracker", "csv").json()
@@ -139,10 +137,10 @@ def test_tracker_csv_rows_match_findings(
 
 
 def test_bilingual_from_one_template(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     login(make_user(Role.LEAD))
-    eng_id, _ = _scanned_engagement(client, db, make_engagement, vuln_server)
+    eng_id, _ = _scanned_project(client, db, make_project, vuln_server)
 
     en_id = _gen(client, eng_id, "tracker", "csv", "en").json()["id"]
     id_id = _gen(client, eng_id, "tracker", "csv", "id").json()["id"]
@@ -162,11 +160,11 @@ def test_bilingual_from_one_template(
 # ── Delta (diff against a prior report) ──────────────────────────────────────
 
 
-def test_delta_detects_changes(client, make_user, login, make_engagement, db, vuln_server) -> None:
+def test_delta_detects_changes(client, make_user, login, make_project, db, vuln_server) -> None:
     from datetime import date, timedelta
 
     login(make_user(Role.LEAD))
-    eng_id, target_id = _scanned_engagement(client, db, make_engagement, vuln_server)
+    eng_id, target_id = _scanned_project(client, db, make_project, vuln_server)
 
     base = _gen(client, eng_id, "tracker", "json").json()  # snapshot of the baseline
     # Accept the risk on one finding, so the next delta sees a change.
@@ -184,22 +182,22 @@ def test_delta_detects_changes(client, make_user, login, make_engagement, db, vu
 # ── API basics ───────────────────────────────────────────────────────────────
 
 
-def test_list_and_audit(client, make_user, login, make_engagement, db, vuln_server) -> None:
+def test_list_and_audit(client, make_user, login, make_project, db, vuln_server) -> None:
     login(make_user(Role.ADMIN))
-    eng_id, _ = _scanned_engagement(client, db, make_engagement, vuln_server)
+    eng_id, _ = _scanned_project(client, db, make_project, vuln_server)
     _gen(client, eng_id, "executive", "json")
     _gen(client, eng_id, "technical", "sarif")
 
-    reports = client.get(f"/api/engagements/{eng_id}/reports").json()
+    reports = client.get(f"/api/projects/{eng_id}/reports").json()
     assert len(reports) == 2
     assert all(r["generated_by_name"] for r in reports)
     actions = [e["action"] for e in client.get("/api/audit?limit=50").json()["items"]]
     assert "report.generate" in actions
 
 
-def test_download_requires_auth(client, make_user, login, make_engagement, db, vuln_server) -> None:
+def test_download_requires_auth(client, make_user, login, make_project, db, vuln_server) -> None:
     login(make_user(Role.LEAD))
-    eng_id, _ = _scanned_engagement(client, db, make_engagement, vuln_server)
+    eng_id, _ = _scanned_project(client, db, make_project, vuln_server)
     rid = _gen(client, eng_id, "executive", "json").json()["id"]
 
     from fastapi.testclient import TestClient

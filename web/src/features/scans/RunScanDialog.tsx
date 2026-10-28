@@ -20,7 +20,7 @@ import { DATA_SENSITIVITY, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type {
   CatalogFunction,
-  Engagement,
+  Project,
   Scan,
   ScanIntensity,
   ScanProfile,
@@ -48,12 +48,12 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     enabled: open,
   });
 
-  const engagement = useQuery({
-    queryKey: ["engagement", target.engagement_id],
-    queryFn: () => api.get<Engagement>(`/engagements/${target.engagement_id}`),
+  const project = useQuery({
+    queryKey: ["project", target.project_id],
+    queryFn: () => api.get<Project>(`/projects/${target.project_id}`),
     enabled: open,
   });
-  const destructiveAuthorized = engagement.data?.allow_destructive ?? false;
+  const destructiveAuthorized = project.data?.allow_destructive ?? false;
 
   const engines = useQuery({
     queryKey: ["scan-engines"],
@@ -123,7 +123,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
 
   function invalidate() {
     qc.invalidateQueries({ queryKey: ["scans"] });
-    qc.invalidateQueries({ queryKey: ["engagement-scans"] });
+    qc.invalidateQueries({ queryKey: ["project-scans"] });
   }
 
   function reset() {
@@ -404,7 +404,7 @@ function DestructiveOptIn({
   onChange: (v: boolean) => void;
   canRun: boolean;
 }) {
-  // Not authorized at the engagement level: show the gate, no toggle.
+  // Not authorized at the project level: show the gate, no toggle.
   if (!authorized) {
     return (
       <div className="rounded-[var(--radius-md)] border border-dashed border-border-strong/60 bg-bg-subtle p-3 opacity-80">
@@ -415,7 +415,7 @@ function DestructiveOptIn({
         </div>
         <p className="mt-1.5 text-xs text-fg-subtle">
           Active SQL injection, brute force and similar require a second authorization. A manager
-          must enable destructive testing on the engagement (after the RoE authorizes it) first.
+          must enable destructive testing on the project (after the RoE authorizes it) first.
         </p>
       </div>
     );
