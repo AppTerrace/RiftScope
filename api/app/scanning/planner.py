@@ -13,8 +13,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from app.enums import ScanIntensity, ScanProfile, Severity, TestClass
+from app.enums import (
+    DESTRUCTIVE_TEST_CLASSES,
+    DestructiveClass,
+    ScanIntensity,
+    ScanProfile,
+    Severity,
+    TestClass,
+)
 from app.models import Target
+
+# Destructive checks are stubs; this is only a per-reviewer traffic estimate.
+_DESTRUCTIVE_REQUESTS: dict[DestructiveClass, int] = {
+    DestructiveClass.ACTIVE_SQL_INJECTION: 10,
+    DestructiveClass.BRUTE_FORCE: 25,
+    DestructiveClass.COMMAND_INJECTION: 10,
+    DestructiveClass.FILE_UPLOAD_ABUSE: 5,
+}
 
 # intensity -> which baseline checks run
 # Passive = response-header reads only (one GET of the base URL).
@@ -82,6 +97,8 @@ class ScanPlan:
     rate_per_second: float
     # Focus profile: list of {function_id, path, method, name}; empty otherwise.
     scoped_endpoints: list[dict] = field(default_factory=list)
+    # Destructive classes, only populated when a destructive scan is authorized.
+    destructive_classes: list[DestructiveClass] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
@@ -92,6 +109,7 @@ class ScanPlan:
             "estimated_requests": self.estimated_requests,
             "rate_per_second": self.rate_per_second,
             "scoped_endpoints": self.scoped_endpoints,
+            "destructive_classes": [d.value for d in self.destructive_classes],
             "notes": self.notes,
         }
 
@@ -105,20 +123,33 @@ def build_plan(
     intensity: ScanIntensity,
     target: Target,
     scoped_endpoints: list[dict] | None = None,
+    destructive: bool = False,
 ) -> ScanPlan:
     checks = _INTENSITY_CHECKS[intensity]
     floor = _PROFILE_FLOOR[profile]
     scoped = scoped_endpoints or []
     est = sum(_CHECK_REQUESTS.get(c, 1) for c in checks)
+    # Destructive classes ride on top of the baseline plan and are only ever added
+    # here when the caller has already verified the two-key authorization.
+    destructive_classes = list(DESTRUCTIVE_TEST_CLASSES) if destructive else []
+    method_note = (
+        "DESTRUCTIVE: state-changing methods permitted — requires explicit "
+        "engagement + scan authorization; still scope- and window-enforced"
+        if destructive
+        else "Non-destructive: GET/HEAD/OPTIONS only, all traffic scope-enforced"
+    )
     notes = [
         f"{profile.value.title()} profile — "
         + ("report High/Critical only" if floor == Severity.HIGH else "report all severities"),
         f"{normalize_intensity(intensity).value.title()} intensity — {len(checks)} check types",
-        "Non-destructive: GET/HEAD/OPTIONS only, all traffic scope-enforced",
+        method_note,
     ]
     if profile == ScanProfile.FOCUS and scoped:
         notes.append(f"Focus: scoped to {len(scoped)} approved spec function(s)")
         est += len(scoped)
+    if destructive_classes:
+        notes.append(f"Destructive: {len(destructive_classes)} authorized attack class(es)")
+        est += sum(_DESTRUCTIVE_REQUESTS.get(d, 1) for d in destructive_classes)
     return ScanPlan(
         test_classes=checks,
         severity_floor=floor,
@@ -126,5 +157,6 @@ def build_plan(
         estimated_requests=est,
         rate_per_second=_RATE[intensity],
         scoped_endpoints=scoped,
+        destructive_classes=destructive_classes,
         notes=notes,
     )

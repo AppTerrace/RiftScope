@@ -74,8 +74,17 @@ def plan_scan(
             {"message": "Target is not actionable; scan refused", "reasons": e.reasons},
         ) from e
 
+    # Second-key check: a destructive scan requires the engagement to carry the
+    # destructive grant (itself RoE-gated and manager-only). Without it, refuse.
+    if body.destructive and not target.engagement.allow_destructive:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Destructive testing is not authorized for this engagement; grant it on the "
+            "engagement (after the RoE authorizes destructive testing) before requesting it",
+        )
+
     scoped = _scoped_endpoints(db, target, body)
-    plan = build_plan(body.profile, body.intensity, target, scoped)
+    plan = build_plan(body.profile, body.intensity, target, scoped, destructive=body.destructive)
     scan = Scan(
         engagement_id=target.engagement_id,
         target_id=target.id,
@@ -85,6 +94,7 @@ def plan_scan(
         intensity=body.intensity,
         severity_floor=plan.severity_floor,
         test_classes=[t.value for t in plan.test_classes],
+        destructive=body.destructive,
         plan=plan.as_dict(),
     )
     db.add(scan)
@@ -102,6 +112,7 @@ def plan_scan(
             "profile": body.profile.value,
             "intensity": body.intensity.value,
             "estimated_requests": plan.estimated_requests,
+            "destructive": body.destructive,
         },
     )
     db.commit()
@@ -156,6 +167,14 @@ def approve_scan(
             status.HTTP_409_CONFLICT,
             {"message": "Target is no longer actionable", "reasons": e.reasons},
         ) from e
+    # Re-check the destructive grant at approval: it may have been revoked since
+    # planning. A revoked grant turns an approved destructive scan into a no-op at
+    # run time anyway (the two-key check in the runner), but refuse it up front.
+    if scan.destructive and not scan.target.engagement.allow_destructive:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Destructive testing is no longer authorized for this engagement",
+        )
     scan.status = ScanStatus.APPROVED
     scan.approved_by = actor.id
     scan.approved_at = datetime.now(UTC)

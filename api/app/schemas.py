@@ -138,6 +138,9 @@ class EngagementOut(BaseModel):
     roe_signed_on: date | None
     allow_private_ips: bool
     allow_metadata_ip: bool
+    allow_destructive: bool
+    destructive_authorized_by: _uuid.UUID | None
+    destructive_authorized_at: datetime | None
     window_open: bool
     created_at: datetime
 
@@ -266,6 +269,9 @@ class ScanStartIn(BaseModel):
     intensity: ScanIntensity = ScanIntensity.ACTIVE
     # Phase 4: restrict a Focus scan to these approved spec functions.
     function_ids: list[_uuid.UUID] = Field(default_factory=list)
+    # Opt in to destructive checks. Honored only when the engagement is also
+    # authorized for destructive testing; rejected otherwise at scan creation.
+    destructive: bool = False
 
 
 class ScanDecisionIn(BaseModel):
@@ -287,6 +293,7 @@ class ScanOut(BaseModel):
     intensity: ScanIntensity
     severity_floor: Severity
     test_classes: list[str]
+    destructive: bool
     plan: dict
     engines: dict
     requests_made: int
