@@ -238,6 +238,21 @@ class _VulnHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if parts.path == "/.env":
+            # Deliberately exposed secrets file (plain text, not HTML).
+            body = b"APP_KEY=base64:Zm9vYmFy\nDB_PASSWORD=s3cr3t\nAWS_SECRET=xyz\n"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        # Deliberately vulnerable: unvalidated redirect parameters.
+        for redirect_field in ("next", "url", "redirect", "return", "dest", "continue"):
+            if redirect_field in qs:
+                self.send_response(302)
+                self.send_header("Location", qs[redirect_field][0])
+                self.end_headers()
+                return
         reflected = ""
         for field in ("q", "search", "name", "id"):
             if field in qs:
@@ -245,9 +260,12 @@ class _VulnHandler(http.server.BaseHTTPRequestHandler):
                 break
         body = f"<html><body>home {reflected}</body></html>".encode()
         self.send_response(200)
-        # Deliberately vulnerable: version banner, no security headers.
+        # Deliberately vulnerable: version banner, no security headers,
+        # a cookie with no Secure/HttpOnly/SameSite, and wildcard CORS.
         self.send_header("Server", "Apache/2.4.49 (Unix)")
         self.send_header("X-Powered-By", "PHP/7.4.3")
+        self.send_header("Set-Cookie", "sid=abc123; Path=/")
+        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Type", "text/html")
         self.end_headers()
         self.wfile.write(body)

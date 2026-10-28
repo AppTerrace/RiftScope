@@ -17,27 +17,32 @@ from app.enums import ScanIntensity, ScanProfile, Severity, TestClass
 from app.models import Target
 
 # intensity -> which baseline checks run
+# Passive = response-header reads only (one GET of the base URL).
+_PASSIVE_CHECKS = [
+    TestClass.SECURITY_HEADERS,
+    TestClass.BANNER_DISCLOSURE,
+    TestClass.INSECURE_COOKIES,
+    TestClass.CORS_MISCONFIG,
+]
+# Active = passive plus benign probes that send crafted parameters/paths.
+_ACTIVE_CHECKS = [
+    *_PASSIVE_CHECKS,
+    TestClass.VERBOSE_ERRORS,
+    TestClass.INPUT_REFLECTION,
+    TestClass.OPEN_REDIRECT,
+]
+# Thorough = active plus wider enumeration (directories, sensitive files).
+_THOROUGH_CHECKS = [
+    *_ACTIVE_CHECKS,
+    TestClass.DIRECTORY_LISTING,
+    TestClass.SENSITIVE_FILES,
+]
+
 _INTENSITY_CHECKS: dict[ScanIntensity, list[TestClass]] = {
-    ScanIntensity.PASSIVE: [TestClass.SECURITY_HEADERS, TestClass.BANNER_DISCLOSURE],
-    ScanIntensity.ACTIVE: [
-        TestClass.SECURITY_HEADERS,
-        TestClass.BANNER_DISCLOSURE,
-        TestClass.VERBOSE_ERRORS,
-        TestClass.INPUT_REFLECTION,
-    ],
-    ScanIntensity.THOROUGH: [
-        TestClass.SECURITY_HEADERS,
-        TestClass.BANNER_DISCLOSURE,
-        TestClass.VERBOSE_ERRORS,
-        TestClass.INPUT_REFLECTION,
-        TestClass.DIRECTORY_LISTING,
-    ],
-    ScanIntensity.SAFE: [  # back-compat alias for ACTIVE
-        TestClass.SECURITY_HEADERS,
-        TestClass.BANNER_DISCLOSURE,
-        TestClass.VERBOSE_ERRORS,
-        TestClass.INPUT_REFLECTION,
-    ],
+    ScanIntensity.PASSIVE: _PASSIVE_CHECKS,
+    ScanIntensity.ACTIVE: _ACTIVE_CHECKS,
+    ScanIntensity.THOROUGH: _THOROUGH_CHECKS,
+    ScanIntensity.SAFE: _ACTIVE_CHECKS,  # back-compat alias for ACTIVE
 }
 
 # profile -> only findings at or above this severity are kept
@@ -52,8 +57,12 @@ _CHECK_REQUESTS: dict[TestClass, int] = {
     TestClass.SECURITY_HEADERS: 1,
     TestClass.BANNER_DISCLOSURE: 1,
     TestClass.VERBOSE_ERRORS: 1,
-    TestClass.INPUT_REFLECTION: 4,
-    TestClass.DIRECTORY_LISTING: 7,
+    TestClass.INPUT_REFLECTION: 8,
+    TestClass.DIRECTORY_LISTING: 12,
+    TestClass.INSECURE_COOKIES: 1,
+    TestClass.CORS_MISCONFIG: 1,
+    TestClass.OPEN_REDIRECT: 6,
+    TestClass.SENSITIVE_FILES: 12,
 }
 
 _RATE: dict[ScanIntensity, float] = {

@@ -96,6 +96,41 @@ def test_full_scan_finds_baseline_issues(
     )
 
 
+def test_thorough_scan_finds_new_check_classes(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    """The added baseline checks (cookies, sensitive files, open redirect, CORS)
+    all fire against the deliberately-vulnerable server."""
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.TESTER))
+    _run_full_scan(client, target.id, profile="full", intensity="thorough")
+
+    findings = client.get(f"/api/targets/{target.id}/findings").json()
+    cwes = {f["cwe"] for f in findings}
+    titles = " ".join(f["title"].lower() for f in findings)
+
+    assert "CWE-614" in cwes and "cookie" in titles  # insecure cookie flags
+    assert "CWE-538" in cwes and "/.env" in titles  # sensitive file exposure
+    assert "CWE-601" in cwes and "open redirect" in titles  # open redirect
+    assert "CWE-942" in cwes and "cors" in titles  # wildcard CORS
+
+
+def test_passive_scan_skips_active_probes(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    """Passive intensity reads headers only: it surfaces cookie/CORS issues but
+    never the sensitive-file or open-redirect probes (those are active)."""
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.TESTER))
+    _run_full_scan(client, target.id, profile="full", intensity="passive")
+
+    findings = client.get(f"/api/targets/{target.id}/findings").json()
+    cwes = {f["cwe"] for f in findings}
+    assert "CWE-614" in cwes  # passive: cookie flags from the base response
+    assert "CWE-538" not in cwes  # active-only: sensitive files not probed
+    assert "CWE-601" not in cwes  # active-only: open redirect not probed
+
+
 def test_rescan_deduplicates_by_fingerprint(
     client, make_user, login, make_engagement, db, vuln_server
 ) -> None:

@@ -50,6 +50,30 @@ SECURITY_HEADERS = [
         "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
         "No Referrer-Policy, so full URLs may leak to third parties via the Referer header.",
     ),
+    (
+        "permissions-policy",
+        Severity.LOW,
+        "CWE-693",
+        "A05:2021",
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        "No Permissions-Policy, so powerful browser features (camera, geolocation) are open.",
+    ),
+    (
+        "cross-origin-opener-policy",
+        Severity.LOW,
+        "CWE-1021",
+        "A05:2021",
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        "No Cross-Origin-Opener-Policy, so cross-origin openers share the browsing-context group.",
+    ),
+    (
+        "cross-origin-resource-policy",
+        Severity.LOW,
+        "CWE-1021",
+        "A05:2021",
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        "No Cross-Origin-Resource-Policy, so the resource can be embedded cross-origin.",
+    ),
 ]
 HSTS = (
     "strict-transport-security",
@@ -89,6 +113,22 @@ _KNOWN_VULNERABLE = [
         "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
         "OpenSSL 1.0.1 before 1.0.1g is vulnerable to Heartbleed (CVE-2014-0160).",
     ),
+    (
+        "nginx/1.3.9",
+        "CVE-2013-2028",
+        Severity.HIGH,
+        "CWE-120",
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:H",
+        "nginx 1.3.9-1.4.0 has a stack buffer overflow in chunked decoding (CVE-2013-2028).",
+    ),
+    (
+        "PHP/5.4.1",
+        "CVE-2012-1823",
+        Severity.CRITICAL,
+        "CWE-78",
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "PHP CGI before 5.3.12/5.4.2 allows argument injection leading to RCE (CVE-2012-1823).",
+    ),
 ]
 _ERROR_SIGNATURES = [
     "Traceback (most recent call last)",
@@ -108,9 +148,52 @@ _ERROR_SIGNATURES = [
     "psycopg2.",
     "MongoError",
     "StackTrace",
+    "NullPointerException",
+    "undefined method",
+    "Uncaught Error",
+    "nginx/",
+    "Whitelabel Error Page",
+    "DEBUG = True",
 ]
 _DIRLIST_SIGNATURES = ["<title>Index of /", "<h1>Index of /", "Directory listing for"]
-COMMON_DIRS = ["/", "/images/", "/static/", "/assets/", "/uploads/", "/files/", "/backup/"]
+COMMON_DIRS = [
+    "/",
+    "/images/",
+    "/static/",
+    "/assets/",
+    "/uploads/",
+    "/files/",
+    "/backup/",
+    "/admin/",
+    "/.git/",
+    "/config/",
+    "/tmp/",  # noqa: S108 — a URL path to probe, not a filesystem temp dir
+    "/old/",
+]
+
+# Static paths that should never be publicly served; a 200 that looks like the
+# real file (not an HTML error page) is flagged for a human to confirm. Each entry
+# is (path, signature | None): with a signature we require it in the body; with
+# None we accept any non-HTML 200, so a framework error page doesn't false-positive.
+SENSITIVE_FILES: list[tuple[str, str | None]] = [
+    ("/.env", None),
+    ("/.git/HEAD", "ref: refs/"),
+    ("/.git/config", "[core]"),
+    ("/.htaccess", "RewriteEngine"),
+    ("/.htpasswd", None),
+    ("/.aws/credentials", "aws_access_key_id"),
+    ("/server-status", "Apache Server Status"),
+    ("/config.php.bak", "<?php"),
+    ("/wp-config.php.bak", "<?php"),
+    ("/.DS_Store", None),
+    ("/backup.sql", "INSERT INTO"),
+    ("/phpinfo.php", "phpinfo()"),
+]
+
+# Parameter names commonly used to carry a redirect destination.
+REDIRECT_PARAMS = ("next", "url", "redirect", "return", "dest", "continue")
+# A benign off-site marker; a Location pointing here proves an open redirect.
+_REDIRECT_MARKER = "riftscope-oob.example"
 
 
 def _safe_get(client: ScopedHttpClient, url: str) -> ScopedResponse | None:
@@ -245,7 +328,7 @@ def check_directory_listing(client: ScopedHttpClient, base_url: str) -> Iterator
 def check_input_reflection(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
     marker = f"rsRefl{secrets.token_hex(3)}"
     probe = f'{marker}"<x>'  # benign marker with telltale specials; no script
-    for field in ("q", "search", "name", "id"):
+    for field in ("q", "search", "name", "id", "query", "s", "keyword", "message"):
         url = _with_query(base_url, {field: probe})
         resp = _safe_get(client, url)
         if resp is None:
@@ -287,12 +370,147 @@ def check_input_reflection(client: ScopedHttpClient, base_url: str) -> Iterator[
             return
 
 
+def check_insecure_cookies(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+    resp = _safe_get(client, base_url)
+    if resp is None:
+        return
+    raw = resp.headers.get("set-cookie", "")
+    if not raw:
+        return
+    low = raw.lower()
+    missing = [flag for flag in ("secure", "httponly") if flag not in low]
+    if not missing and "samesite" in low:
+        return
+    if "samesite" not in low:
+        missing.append("samesite")
+    on_https = base_url.lower().startswith("https://")
+    # Missing Secure on an HTTPS origin is the worst case (cleartext leak).
+    sev = Severity.MEDIUM if (on_https and "secure" not in low) else Severity.LOW
+    yield RawFinding(
+        title="Cookie set without Secure/HttpOnly/SameSite flags",
+        description=(
+            "A Set-Cookie response is missing " + ", ".join(missing) + ". "
+            "Without HttpOnly a cookie is readable from JavaScript (XSS → session theft); "
+            "without Secure it can travel over cleartext; without SameSite it rides CSRF requests."
+        ),
+        severity=sev,
+        confidence=Confidence.HIGH,
+        cwe="CWE-614",
+        owasp_category="A05:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        endpoint=urlsplit(base_url).path or "/",
+        param="set-cookie",
+        evidence=f"Set-Cookie: {raw[:200]}; missing: {', '.join(missing)}",
+    )
+
+
+def check_sensitive_files(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+    parts = urlsplit(base_url)
+    for path, signature in SENSITIVE_FILES:
+        url = urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+        resp = _safe_get(client, url)
+        if resp is None or resp.status != 200:
+            continue
+        body = resp.text or ""
+        if signature is not None:
+            if signature not in body:
+                continue
+        else:
+            # No signature: accept any non-empty, non-HTML 200 so an app's catch-all
+            # HTML page (which serves a 200 for every path) doesn't false-positive.
+            head = body[:256].lower()
+            if not body.strip() or "<html" in head or "<!doctype" in head:
+                continue
+        yield RawFinding(
+            title=f"Sensitive file exposed: {path}",
+            description=(
+                f"{path} is reachable and returns its real contents. Such files routinely "
+                "leak credentials, source, or VCS history and should never be web-served."
+            ),
+            severity=Severity.HIGH,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-538",
+            owasp_category="A05:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            endpoint=path,
+            param="",
+            evidence=f"GET {path} -> HTTP 200; body starts: {body[:120]!r}",
+        )
+
+
+def check_open_redirect(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+    target = f"https://{_REDIRECT_MARKER}/"
+    for field in REDIRECT_PARAMS:
+        url = _with_query(base_url, {field: target})
+        resp = _safe_get(client, url)
+        if resp is None:
+            continue
+        location = resp.headers.get("location", "")
+        if 300 <= resp.status < 400 and _REDIRECT_MARKER in location:
+            yield RawFinding(
+                title=f"Open redirect via parameter '{field}'",
+                description=(
+                    f"Supplying an absolute off-site URL in '{field}' makes the server issue an "
+                    f"HTTP {resp.status} redirect to it. Attackers abuse open redirects for "
+                    "phishing and to bypass allow-list-based SSO/OAuth return checks."
+                ),
+                severity=Severity.MEDIUM,
+                confidence=Confidence.HIGH,
+                cwe="CWE-601",
+                owasp_category="A01:2021",
+                cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+                endpoint=urlsplit(base_url).path or "/",
+                param=field,
+                evidence=f"GET ?{field}={target} -> HTTP {resp.status}; Location: {location[:200]}",
+            )
+            return
+
+
+def check_cors_misconfig(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+    resp = _safe_get(client, base_url)
+    if resp is None:
+        return
+    acao = resp.headers.get("access-control-allow-origin", "").strip()
+    if acao != "*":
+        return
+    acac = resp.headers.get("access-control-allow-credentials", "").strip().lower()
+    credentialed = acac == "true"
+    # Wildcard + credentials is the dangerous combination (any site reads authed data).
+    sev = Severity.HIGH if credentialed else Severity.LOW
+    extra = (
+        " It is also sent with Access-Control-Allow-Credentials: true, so any origin can read "
+        "authenticated responses."
+        if credentialed
+        else ""
+    )
+    yield RawFinding(
+        title="Permissive CORS policy (Access-Control-Allow-Origin: *)",
+        description=(
+            "The response advertises a wildcard CORS policy, letting any website issue "
+            "cross-origin reads against this origin." + extra
+        ),
+        severity=sev,
+        confidence=Confidence.HIGH,
+        cwe="CWE-942",
+        owasp_category="A05:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        endpoint=urlsplit(base_url).path or "/",
+        param="access-control-allow-origin",
+        evidence=f"Access-Control-Allow-Origin: {acao}"
+        + ("; Access-Control-Allow-Credentials: true" if credentialed else ""),
+    )
+
+
 CHECKS = {
     TestClass.SECURITY_HEADERS: check_security_headers,
     TestClass.BANNER_DISCLOSURE: check_banner_disclosure,
     TestClass.VERBOSE_ERRORS: check_verbose_errors,
     TestClass.DIRECTORY_LISTING: check_directory_listing,
     TestClass.INPUT_REFLECTION: check_input_reflection,
+    TestClass.INSECURE_COOKIES: check_insecure_cookies,
+    TestClass.SENSITIVE_FILES: check_sensitive_files,
+    TestClass.OPEN_REDIRECT: check_open_redirect,
+    TestClass.CORS_MISCONFIG: check_cors_misconfig,
 }
 
 
