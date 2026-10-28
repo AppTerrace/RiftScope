@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Plus, Radar, Trash2, Upload } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
@@ -18,6 +18,15 @@ import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { WordlistCategory, Wordlists } from "@/lib/types_ext";
+
+interface NucleiStatus {
+  binary: boolean;
+  templates: boolean;
+  available: boolean;
+  source: string | null;
+  count: number;
+  uploaded: { filename: string; uploaded_at: string; count: number } | null;
+}
 
 const PLACEHOLDER: Record<string, string> = {
   dir: "/private/",
@@ -44,6 +53,7 @@ export function ScanTuningPage() {
         description="The directory, file and parameter lists every scan probes. Extend a list to widen coverage, or disable a built-in you don't want sent. Changes apply to the next scan."
       />
       <PageBody className="space-y-3">
+        <NucleiTemplatesPanel canManage={canManage} />
         {query.isPending ? (
           <TableSkeleton rows={4} cols={3} />
         ) : query.isError ? (
@@ -55,6 +65,122 @@ export function ScanTuningPage() {
         )}
       </PageBody>
     </div>
+  );
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  uploaded: "Uploaded",
+  mounted: "Mounted directory",
+  bundle: "Content bundle",
+};
+
+/** Upload the Nuclei template library so the CVE engine can run — the easy
+ *  alternative to a signed bundle or a mounted directory. */
+function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
+  const qc = useQueryClient();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const status = useQuery({
+    queryKey: ["scan-engines"],
+    queryFn: () => api.get<{ nuclei: NucleiStatus }>("/system/scan-engines"),
+  });
+  const n = status.data?.nuclei;
+
+  const upload = useMutation({
+    mutationFn: (file: File) => api.postFile<NucleiStatus>("/system/nuclei-templates", file),
+    onSuccess: (s) => {
+      qc.invalidateQueries({ queryKey: ["scan-engines"] });
+      toast(`Templates uploaded — ${s.count} template${s.count === 1 ? "" : "s"}`, { tone: "success" });
+    },
+    onError: (e) => toast("Upload failed", { tone: "error", description: (e as ApiError).message }),
+  });
+  const remove = useMutation({
+    mutationFn: () => api.del("/system/nuclei-templates"),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["scan-engines"] });
+      toast("Uploaded templates removed");
+    },
+    onError: (e) => toast("Couldn't remove", { tone: "error", description: (e as ApiError).message }),
+  });
+
+  return (
+    <Panel className="overflow-hidden">
+      <PanelHeader
+        eyebrow="Engine"
+        title="Nuclei templates"
+        actions={
+          n?.available ? (
+            <Badge tone="accent" mono>engine ready</Badge>
+          ) : n?.templates ? (
+            <Badge tone="outline" mono>templates only</Badge>
+          ) : (
+            <Badge tone="outline" mono>not configured</Badge>
+          )
+        }
+      />
+      <PanelBody className="space-y-3">
+        <p className="flex items-center gap-1.5 text-sm text-fg-muted">
+          <Radar className="size-3.5 shrink-0 text-fg-subtle" />
+          Upload the Nuclei template library (a .zip or .tar.gz) to run thousands of non-destructive
+          CVE and misconfiguration checks. All traffic stays scope-enforced.
+        </p>
+
+        {n && (
+          <div className="rounded-[var(--radius-md)] border border-border px-3 py-2 text-xs">
+            {n.templates ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-fg">
+                  <span className="font-mono tabular-nums">{n.count.toLocaleString()}</span> templates ·{" "}
+                  {SOURCE_LABEL[n.source ?? ""] ?? n.source}
+                  {n.uploaded && n.source === "uploaded" && (
+                    <span className="text-fg-subtle"> · {n.uploaded.filename}</span>
+                  )}
+                </span>
+                {canManage && n.source === "uploaded" && (
+                  <Button size="sm" variant="ghost" loading={remove.isPending} onClick={() => remove.mutate()}>
+                    <Trash2 /> Remove
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <span className="text-fg-subtle">No templates yet.</span>
+            )}
+            {!n.binary && (
+              <p className="mt-1.5 text-fg-subtle">
+                The Nuclei binary isn't installed in this image, so the engine can't run yet even with
+                templates. Rebuild the API image (it bakes the binary in) to enable it.
+              </p>
+            )}
+          </div>
+        )}
+
+        {canManage && (
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".zip,.tar.gz,.tgz,.tar"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) upload.mutate(f);
+                e.target.value = "";
+              }}
+            />
+            <Button size="sm" variant="primary" loading={upload.isPending} onClick={() => fileRef.current?.click()}>
+              <Upload /> {n?.templates ? "Replace templates" : "Upload templates"}
+            </Button>
+            <a
+              href="https://github.com/projectdiscovery/nuclei-templates/archive/refs/heads/main.zip"
+              className="text-xs text-fg-muted underline hover:text-fg"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Get the template library
+            </a>
+          </div>
+        )}
+      </PanelBody>
+    </Panel>
   );
 }
 
