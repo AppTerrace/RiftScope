@@ -215,6 +215,18 @@ export interface Scan {
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
+  /** While running: the check or engine at work; Nuclei adds its own counters. */
+  progress?: ScanProgress | null;
+}
+
+export interface ScanProgress {
+  phase: string; // "checks" or an engine ("nuclei", "zap")
+  check?: string;
+  started_at?: string;
+  requests?: number;
+  total?: number;
+  percent?: number;
+  templates?: number;
 }
 
 export interface ScopedEndpoint {

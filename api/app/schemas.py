@@ -310,6 +310,8 @@ class ScanOut(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime
+    # While running: the check or engine at work, and an engine's own counters.
+    progress: dict | None = None
 
 
 class ScanRowOut(ScanOut):

@@ -107,9 +107,12 @@ def _window_open(eng) -> bool:
 
 
 def scan_out(scan):
+    from app.scanning.runner import progress
     from app.schemas import ScanOut
 
-    return ScanOut.model_validate(scan)
+    out = ScanOut.model_validate(scan)
+    out.progress = progress(scan.id)
+    return out
 
 
 def scan_row_out(scan):

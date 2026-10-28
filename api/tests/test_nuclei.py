@@ -74,25 +74,46 @@ def test_run_parses_jsonl(monkeypatch) -> None:
     assert fake.kwargs["env"]["HOME"] != os.environ.get("HOME")
 
 
+def test_run_reports_progress_live(monkeypatch) -> None:
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    lines = [
+        json.dumps({"requests": "40", "total": "400", "percent": "10", "templates": "12"}),
+        "[INF] some log line",
+        json.dumps({"requests": "400", "total": "400", "percent": "100", "templates": "12"}),
+    ]
+    monkeypatch.setattr(engines.subprocess, "Popen", _FakePopen(stderr="\n".join(lines) + "\n"))
+    seen: list[dict] = []
+    NucleiEngine().run(
+        "http://t/", "http://127.0.0.1:9", templates_dir="/tpl", on_progress=seen.append
+    )
+    assert [s["percent"] for s in seen] == [10, 100]
+    assert seen[0] == {"requests": 40, "total": 400, "percent": 10, "templates": 12}
+
+
 class _FakePopen:
-    """Stands in for subprocess.Popen: finishes with the given output, or keeps
-    running (communicate times out) until terminated."""
+    """Stands in for subprocess.Popen: its output is readable at once and it
+    exits, or (hang) it keeps running until terminated."""
 
     def __init__(self, stdout: str = "", stderr: str = "", returncode: int = 0, hang=False):
         self.out, self.err, self.code, self.hang = stdout, stderr, returncode, hang
         self.terminated = False
+        self.returncode: int | None = None
         self.kwargs: dict = {}
 
     def __call__(self, argv, **kwargs):
         self.argv, self.kwargs = argv, kwargs
         assert os.path.isdir(kwargs["env"]["HOME"])
+        self.stdout, self.stderr = io.StringIO(self.out), io.StringIO(self.err)
         return self
 
-    def communicate(self, timeout=None):
+    def poll(self):
         if self.hang and not self.terminated:
-            raise engines.subprocess.TimeoutExpired("nuclei", timeout)
+            return None
         self.returncode = -15 if self.terminated else self.code
-        return self.out, self.err
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.poll()
 
     def terminate(self) -> None:
         self.terminated = True

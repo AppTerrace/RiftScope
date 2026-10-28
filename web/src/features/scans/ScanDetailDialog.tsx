@@ -7,7 +7,7 @@ import { absoluteTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/labels";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { FindingRow, Scan, ScanRequest, TestClass } from "@/lib/types";
+import type { FindingRow, Scan, ScanProgress, ScanRequest, TestClass } from "@/lib/types";
 import { ScanActions } from "./ScanActions";
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "danger" }) {
@@ -22,6 +22,68 @@ function Stat({ label, value, tone }: { label: string; value: React.ReactNode; t
 }
 
 const checkLabel = (tc: string) => TEST_CLASS[tc as TestClass]?.label ?? tc;
+
+/** A clock that ticks every second, for elapsed times. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+}
+
+const elapsed = (from: string, now: number) => {
+  const s = Math.max(0, Math.floor((now - new Date(from).getTime()) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+/** What the run is doing right now: the built-in check at work, or an engine
+ *  with its own counters (Nuclei can take minutes, so it shows how far along it is). */
+function Running({ progress, sent }: { progress: ScanProgress | null | undefined; sent: number }) {
+  const now = useNow();
+  const engine = progress && progress.phase !== "checks" ? progress : null;
+  const title = engine
+    ? `Running ${checkLabel(engine.phase)}`
+    : progress?.check
+      ? `Running ${checkLabel(progress.check)}`
+      : "Scanning…";
+  return (
+    <div className="rounded-[var(--radius-md)] border border-border px-4 py-5">
+      <div className="flex items-center justify-center gap-2 text-sm text-fg">
+        <Spinner /> {title}
+      </div>
+      {engine ? (
+        <div className="mx-auto mt-3 max-w-md">
+          <div aria-hidden className="h-1 overflow-hidden rounded-full bg-surface-active">
+            {engine.percent !== undefined ? (
+              <div
+                className="h-full bg-accent-line transition-[width] duration-[var(--dur-page)]"
+                style={{ width: `${Math.min(100, engine.percent)}%` }}
+              />
+            ) : (
+              <div className="h-full w-full animate-[rs-shimmer_1.4s_linear_infinite] bg-[linear-gradient(90deg,transparent,var(--accent-line),transparent)] bg-[length:200%_100%]" />
+            )}
+          </div>
+          <p className="mt-2 text-center font-mono text-xs text-fg-muted tabular-nums">
+            {engine.requests !== undefined
+              ? `${engine.requests.toLocaleString()}${engine.total ? ` of ${engine.total.toLocaleString()}` : ""} requests`
+              : "Starting"}
+            {engine.templates !== undefined && ` · ${engine.templates.toLocaleString()} templates`}
+            {engine.percent !== undefined && ` · ${engine.percent}%`}
+            {engine.started_at && ` · ${elapsed(engine.started_at, now)}`}
+          </p>
+          <p className="mt-1 text-center text-xs text-fg-subtle">
+            Built-in checks done ({sent} requests). {checkLabel(engine.phase)} can take several minutes; the
+            kill switch stops it at once.
+          </p>
+        </div>
+      ) : (
+        <p className="mt-1 text-center text-xs text-fg-muted tabular-nums">{sent} requests so far</p>
+      )}
+    </div>
+  );
+}
 
 /** What each check did: requests sent, findings kept, findings the profile filtered out.
  *  Clicking a check filters the request log to it. */
@@ -305,9 +367,7 @@ export function ScanDetailDialog({
               <Stat label="Blocked" value={scan.requests_blocked} tone={scan.requests_blocked > 0 ? "danger" : undefined} />
             </div>
           ) : scan.status === "running" || scan.status === "approved" ? (
-            <div className="flex items-center justify-center gap-2 rounded-[var(--radius-md)] border border-border py-6 text-sm text-fg-muted">
-              <Spinner /> Scanning… {requests.data?.length ?? 0} requests so far
-            </div>
+            <Running progress={scan.progress} sent={requests.data?.length ?? 0} />
           ) : null}
 
           {ran && <ScanFindings scan={scan} />}
