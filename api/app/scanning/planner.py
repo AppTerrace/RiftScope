@@ -81,6 +81,10 @@ _CHECK_REQUESTS: dict[TestClass, int] = {
     TestClass.SENSITIVE_FILES: 12,
 }
 
+# Nuclei is template-driven; its real request count can't be known ahead of time.
+# A nominal figure keeps the reviewer's estimate sane and above a baseline scan.
+_NUCLEI_NOMINAL_REQUESTS = 150
+
 _RATE: dict[ScanIntensity, float] = {
     ScanIntensity.PASSIVE: 2.0,
     ScanIntensity.ACTIVE: 4.0,
@@ -126,8 +130,16 @@ def build_plan(
     scoped_endpoints: list[dict] | None = None,
     destructive: bool = False,
     wordlists: Wordlists | None = None,
+    use_nuclei: bool = False,
+    nuclei_available: bool = False,
 ) -> ScanPlan:
-    checks = _INTENSITY_CHECKS[intensity]
+    # Copy: _INTENSITY_CHECKS holds shared module lists we must not mutate.
+    checks = list(_INTENSITY_CHECKS[intensity])
+    # The Nuclei engine is added only when requested AND actually runnable
+    # (binary present and templates imported).
+    run_nuclei = use_nuclei and nuclei_available
+    if run_nuclei:
+        checks.append(TestClass.NUCLEI)
     floor = _PROFILE_FLOOR[profile]
     scoped = scoped_endpoints or []
     # The list-driven checks send one request per wordlist entry; when the resolved
@@ -160,6 +172,9 @@ def build_plan(
     if destructive_classes:
         notes.append(f"Destructive: {len(destructive_classes)} authorized attack class(es)")
         est += sum(_DESTRUCTIVE_REQUESTS.get(d, 1) for d in destructive_classes)
+    if run_nuclei:
+        notes.append("Nuclei: template-driven CVE checks — request volume varies with templates")
+        est += _NUCLEI_NOMINAL_REQUESTS
     return ScanPlan(
         test_classes=checks,
         severity_floor=floor,

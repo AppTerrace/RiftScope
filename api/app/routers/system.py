@@ -87,6 +87,14 @@ def _wordlists_payload(db: DbSession) -> WordlistsOut:
     return WordlistsOut(categories=cats)
 
 
+@router.get("/scan-engines")
+def get_scan_engines(_: Operator, db: DbSession) -> dict:
+    """Which optional scan engines can actually run here (binary + content)."""
+    from app.scanning import nuclei
+
+    return {"nuclei": nuclei.availability(db)}
+
+
 @router.get("/scan-wordlists", response_model=WordlistsOut)
 def get_scan_wordlists(_: Operator, db: DbSession) -> WordlistsOut:
     """The probe lists each scan uses: built-in defaults, operator edits, and the

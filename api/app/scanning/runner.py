@@ -37,7 +37,7 @@ from app.enums import (
     TestClass,
 )
 from app.models import Engagement, Finding, Scan, ScanRequest, Target
-from app.scanning import checks, cve_feed, cvss4, destructive, killswitch, wordlists
+from app.scanning import checks, cve_feed, cvss4, destructive, killswitch, nuclei, wordlists
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext
@@ -94,7 +94,10 @@ def _destructive_classes(scan: Scan) -> list[DestructiveClass]:
 
 
 def _run_engines(
-    engine_classes: list[TestClass], base_url: str, ctx: EgressContext
+    engine_classes: list[TestClass],
+    base_url: str,
+    ctx: EgressContext,
+    nuclei_templates_dir: str | None = None,
 ) -> tuple[list, dict]:
     raw: list = []
     report: dict = {}
@@ -102,7 +105,7 @@ def _run_engines(
         engine = ENGINES[ScanEngine(tc.value)]
         if engine.is_available():
             with ProxyThread(ctx) as proxy:
-                result = engine.run(base_url, proxy.proxy_url)
+                result = engine.run(base_url, proxy.proxy_url, templates_dir=nuclei_templates_dir)
         else:
             from app.scanning.engines import EngineResult
 
@@ -219,7 +222,14 @@ def run_scan(
                 raw_pairs.append((rf, func_id))
         check_requests[tc.value] = client.request_count - before
 
-    engine_raw, engines_report = _run_engines(engine_classes, target.base_url, ctx)
+    nuclei_templates_dir = (
+        nuclei.resolve_templates_dir(db)
+        if any(t == TestClass.NUCLEI for t in engine_classes)
+        else None
+    )
+    engine_raw, engines_report = _run_engines(
+        engine_classes, target.base_url, ctx, nuclei_templates_dir
+    )
     for rf in engine_raw:
         raw_pairs.append((rf, None))
 

@@ -31,6 +31,22 @@ RUN npm init -y >/dev/null \
  && npm install playwright@1.49.1 \
  && npx playwright install --with-deps chromium
 
+# Nuclei engine (optional, non-destructive config). The binary is baked in; its
+# templates are NOT — they arrive at runtime as a signed nuclei_templates bundle
+# or via a mounted RS_NUCLEI_TEMPLATES_DIR, so nothing is fetched at scan time.
+# Best-effort: without build egress the binary is skipped and the engine simply
+# reports itself unavailable; the baseline checks still run.
+ARG NUCLEI_VERSION=3.11.1
+RUN set -eux; \
+    if curl -fsSL -o /tmp/nuclei.zip \
+      "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip"; then \
+        python3 -c "import zipfile; zipfile.ZipFile('/tmp/nuclei.zip').extract('nuclei','/usr/local/bin')"; \
+        chmod +x /usr/local/bin/nuclei; \
+        rm -f /tmp/nuclei.zip; \
+    else \
+        echo "WARNING: Nuclei was not installed (no build-time egress). The Nuclei engine will be unavailable until the image is rebuilt with network access; baseline checks are unaffected."; \
+    fi
+
 COPY api/ ./
 
 ENV RS_ENV=production \

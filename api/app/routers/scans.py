@@ -13,7 +13,7 @@ from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
 from app.offline import service as offline_service
 from app.rbac import Permission
-from app.scanning import killswitch, wordlists
+from app.scanning import killswitch, nuclei, wordlists
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
 from app.scanning.runner import launch_background
@@ -91,6 +91,8 @@ def plan_scan(
         scoped,
         destructive=body.destructive,
         wordlists=wordlists.load(db),
+        use_nuclei=body.use_nuclei,
+        nuclei_available=nuclei.availability(db)["available"],
     )
     scan = Scan(
         engagement_id=target.engagement_id,

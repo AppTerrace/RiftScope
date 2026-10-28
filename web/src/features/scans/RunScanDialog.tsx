@@ -55,6 +55,14 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
   });
   const destructiveAuthorized = engagement.data?.allow_destructive ?? false;
 
+  const engines = useQuery({
+    queryKey: ["scan-engines"],
+    queryFn: () => api.get<{ nuclei: { available: boolean; templates: boolean } }>("/system/scan-engines"),
+    enabled: open,
+  });
+  const nucleiAvailable = engines.data?.nuclei.available ?? false;
+  const [useNuclei, setUseNuclei] = useState(false);
+
   const catalog = useQuery({
     queryKey: ["target-catalog", target.id],
     queryFn: () => api.get<CatalogFunction[]>(`/targets/${target.id}/catalog`),
@@ -77,6 +85,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
         intensity,
         function_ids: profile === "focus" ? functionIds : [],
         destructive: destructive && destructiveAuthorized,
+        use_nuclei: useNuclei && nucleiAvailable,
       }),
     onSuccess: (s) => {
       setScan(s);
@@ -261,6 +270,30 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
                     Findings trace back to their function and spec section.
                   </p>
                 )}
+              </div>
+            )}
+
+            {nucleiAvailable && (
+              <div className="rounded-[var(--radius-md)] border border-border p-3">
+                <div className="flex items-start gap-2.5">
+                  <Switch
+                    checked={useNuclei}
+                    onCheckedChange={setUseNuclei}
+                    disabled={!canApprove}
+                    aria-label="Include Nuclei templates"
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                      <Radar className="size-3.5 text-fg-muted" /> Include Nuclei templates (CVE)
+                    </span>
+                    <span className="mt-1 block text-xs text-fg-muted">
+                      Runs the imported Nuclei template library on top of the baseline — thousands of
+                      non-destructive CVE and misconfiguration checks. All traffic goes through the
+                      same scope-enforced egress proxy.
+                    </span>
+                  </span>
+                </div>
               </div>
             )}
 

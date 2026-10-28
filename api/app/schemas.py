@@ -272,6 +272,9 @@ class ScanStartIn(BaseModel):
     # Opt in to destructive checks. Honored only when the engagement is also
     # authorized for destructive testing; rejected otherwise at scan creation.
     destructive: bool = False
+    # Opt in to the Nuclei template engine. Honored only when Nuclei is runnable
+    # (binary installed and templates imported); silently ignored otherwise.
+    use_nuclei: bool = False
 
 
 class ScanDecisionIn(BaseModel):

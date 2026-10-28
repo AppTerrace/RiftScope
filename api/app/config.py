@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     offline_data_dir: str = "offline-data"
     # Marks an air-gapped deployment (purely informational for the UI).
     air_gapped: bool = False
+    # Optional path to a Nuclei templates directory mounted into the container.
+    # Takes precedence over a nuclei_templates bundle. Empty => use the bundle (if any).
+    nuclei_templates_dir: str = ""
 
     # ── Phase 8: AI layer (optional, propose-only) ──────────────────────────
     # The AI layer only ever PROPOSES; a human approves and the deterministic
