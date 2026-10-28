@@ -22,6 +22,7 @@ from app.enums import (
     TestClass,
 )
 from app.models import Target
+from app.scanning.wordlists import Wordlists
 
 # Destructive checks are stubs; this is only a per-reviewer traffic estimate.
 _DESTRUCTIVE_REQUESTS: dict[DestructiveClass, int] = {
@@ -124,11 +125,20 @@ def build_plan(
     target: Target,
     scoped_endpoints: list[dict] | None = None,
     destructive: bool = False,
+    wordlists: Wordlists | None = None,
 ) -> ScanPlan:
     checks = _INTENSITY_CHECKS[intensity]
     floor = _PROFILE_FLOOR[profile]
     scoped = scoped_endpoints or []
-    est = sum(_CHECK_REQUESTS.get(c, 1) for c in checks)
+    # The list-driven checks send one request per wordlist entry; when the resolved
+    # lists are known (operator-tuned), the estimate reflects their sizes.
+    per_check = dict(_CHECK_REQUESTS)
+    if wordlists is not None:
+        per_check[TestClass.DIRECTORY_LISTING] = len(wordlists.dirs)
+        per_check[TestClass.SENSITIVE_FILES] = len(wordlists.sensitive_files)
+        per_check[TestClass.OPEN_REDIRECT] = len(wordlists.redirect_params)
+        per_check[TestClass.INPUT_REFLECTION] = len(wordlists.reflection_params)
+    est = sum(per_check.get(c, 1) for c in checks)
     # Destructive classes ride on top of the baseline plan and are only ever added
     # here when the caller has already verified the two-key authorization.
     destructive_classes = list(DESTRUCTIVE_TEST_CLASSES) if destructive else []

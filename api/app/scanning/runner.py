@@ -37,7 +37,7 @@ from app.enums import (
     TestClass,
 )
 from app.models import Engagement, Finding, Scan, ScanRequest, Target
-from app.scanning import checks, cvss4, destructive, killswitch
+from app.scanning import checks, cvss4, destructive, killswitch, wordlists
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext
@@ -193,6 +193,9 @@ def run_scan(
     # Focus profile: list of {function_id, path, method, name}; empty otherwise.
     scoped: list[dict] = scan.plan.get("scoped_endpoints", [])
 
+    # Resolve the (possibly operator-tuned) probe wordlists once for the whole run.
+    check_ctx = checks.CheckContext(wordlists=wordlists.load(db))
+
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
     # Requests each baseline check sent, for the per-check coverage report.
@@ -200,14 +203,14 @@ def run_scan(
     for tc in baseline_classes:
         request_log.check = tc.value
         before = client.request_count
-        for rf in checks.run_check(tc, client, target.base_url):
+        for rf in checks.run_check(tc, client, target.base_url, check_ctx):
             raw_pairs.append((rf, None))
         for ep in scoped:
             path = ep.get("path", "") if isinstance(ep, dict) else str(ep)
             fid = ep.get("function_id") if isinstance(ep, dict) else None
             url = target.base_url.rstrip("/") + "/" + path.lstrip("/")
             func_id = uuid.UUID(fid) if fid else None
-            for rf in checks.run_check(tc, client, url):
+            for rf in checks.run_check(tc, client, url, check_ctx):
                 raw_pairs.append((rf, func_id))
         check_requests[tc.value] = client.request_count - before
 

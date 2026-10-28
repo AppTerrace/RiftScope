@@ -333,6 +333,40 @@ class SystemStateOut(BaseModel):
     halt_reason: str
 
 
+class WordlistEntryIn(BaseModel):
+    category: str
+    value: str
+    signature: str | None = None
+    enabled: bool = True
+
+
+class WordlistEntryPatch(BaseModel):
+    enabled: bool
+
+
+class WordlistEntryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    category: str
+    value: str
+    signature: str | None
+    enabled: bool
+    created_at: datetime
+
+
+class WordlistCategoryOut(BaseModel):
+    category: str
+    label: str
+    defaults: list[str]
+    effective: list[str]
+    entries: list[WordlistEntryOut]
+
+
+class WordlistsOut(BaseModel):
+    categories: list[WordlistCategoryOut]
+
+
 class FindingTraceOut(BaseModel):
     """Traces a Focus-scan finding back to its spec function and section."""
 

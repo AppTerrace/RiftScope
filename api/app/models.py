@@ -359,6 +359,26 @@ class ScanRequest(Base):
     )
 
 
+class ScanWordlistEntry(Base):
+    """An operator-managed probe list entry. Extends (enabled) or trims (disabled,
+    matching a built-in default) the directory / sensitive-file / redirect-param /
+    reflection-param lists the deterministic checks use. See scanning/wordlists.py."""
+
+    __tablename__ = "scan_wordlist_entries"
+    __table_args__ = (UniqueConstraint("category", "value", name="uq_wordlist_category_value"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    value: Mapped[str] = mapped_column(String(2048), nullable=False)
+    # Only meaningful for sensitive_file: a body substring required to flag a hit.
+    signature: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class Finding(TimestampMixin, Base):
     """A normalized, deduplicated finding. One row per (target, fingerprint)."""
 

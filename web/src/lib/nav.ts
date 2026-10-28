@@ -11,6 +11,7 @@ import {
   ScrollText,
   Radar,
   Sparkles,
+  SlidersHorizontal,
   UsersRound,
 } from "lucide-react";
 
@@ -53,6 +54,9 @@ export const NAV: NavItem[] = [
     permission: "audit:read", description: "Append-only record of privileged actions" },
   { id: "users", label: "Users", to: "/users", icon: UsersRound, group: "Govern", key: "u",
     permission: "users:read", description: "Team members, roles and access" },
+  { id: "scan-tuning", label: "Scan tuning", to: "/system/scan-tuning", icon: SlidersHorizontal,
+    group: "System", key: "n", permission: "scans:run",
+    description: "Edit the probe lists every scan uses" },
   { id: "ai", label: "AI Console", to: "/system/ai", icon: Sparkles, group: "System",
     key: "i", permission: "ai:propose",
     description: "Propose-only agents; review and approve suggestions" },

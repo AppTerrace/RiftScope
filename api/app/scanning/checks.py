@@ -10,11 +10,24 @@ from __future__ import annotations
 import re
 import secrets
 from collections.abc import Iterator
+from dataclasses import dataclass
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from app.enums import Confidence, Severity, TestClass
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import EgressDenied, RequestFailed, ScopedHttpClient, ScopedResponse
+from app.scanning.wordlists import DEFAULTS, Wordlists
+
+
+@dataclass(frozen=True)
+class CheckContext:
+    """Per-scan knobs the deterministic checks read: the (possibly operator-tuned)
+    probe wordlists, and more as other checks gain tunables."""
+
+    wordlists: Wordlists = DEFAULTS
+
+
+DEFAULT_CONTEXT = CheckContext()
 
 # (header, severity, cwe, owasp, cvss, why)
 SECURITY_HEADERS = [
@@ -156,42 +169,6 @@ _ERROR_SIGNATURES = [
     "DEBUG = True",
 ]
 _DIRLIST_SIGNATURES = ["<title>Index of /", "<h1>Index of /", "Directory listing for"]
-COMMON_DIRS = [
-    "/",
-    "/images/",
-    "/static/",
-    "/assets/",
-    "/uploads/",
-    "/files/",
-    "/backup/",
-    "/admin/",
-    "/.git/",
-    "/config/",
-    "/tmp/",  # noqa: S108 — a URL path to probe, not a filesystem temp dir
-    "/old/",
-]
-
-# Static paths that should never be publicly served; a 200 that looks like the
-# real file (not an HTML error page) is flagged for a human to confirm. Each entry
-# is (path, signature | None): with a signature we require it in the body; with
-# None we accept any non-HTML 200, so a framework error page doesn't false-positive.
-SENSITIVE_FILES: list[tuple[str, str | None]] = [
-    ("/.env", None),
-    ("/.git/HEAD", "ref: refs/"),
-    ("/.git/config", "[core]"),
-    ("/.htaccess", "RewriteEngine"),
-    ("/.htpasswd", None),
-    ("/.aws/credentials", "aws_access_key_id"),
-    ("/server-status", "Apache Server Status"),
-    ("/config.php.bak", "<?php"),
-    ("/wp-config.php.bak", "<?php"),
-    ("/.DS_Store", None),
-    ("/backup.sql", "INSERT INTO"),
-    ("/phpinfo.php", "phpinfo()"),
-]
-
-# Parameter names commonly used to carry a redirect destination.
-REDIRECT_PARAMS = ("next", "url", "redirect", "return", "dest", "continue")
 # A benign off-site marker; a Location pointing here proves an open redirect.
 _REDIRECT_MARKER = "riftscope-oob.example"
 
@@ -208,7 +185,9 @@ def _with_query(base_url: str, params: dict[str, str]) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", urlencode(params), ""))
 
 
-def check_security_headers(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+def check_security_headers(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
     resp = _safe_get(client, base_url)
     if resp is None:
         return
@@ -236,7 +215,9 @@ def check_security_headers(client: ScopedHttpClient, base_url: str) -> Iterator[
             )
 
 
-def check_banner_disclosure(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+def check_banner_disclosure(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
     resp = _safe_get(client, base_url)
     if resp is None:
         return
@@ -274,7 +255,9 @@ def check_banner_disclosure(client: ScopedHttpClient, base_url: str) -> Iterator
             )
 
 
-def check_verbose_errors(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+def check_verbose_errors(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
     probe_path = f"/riftscope-probe-{secrets.token_hex(4)}"
     parts = urlsplit(base_url)
     probe_url = urlunsplit((parts.scheme, parts.netloc, probe_path, "id=%27%22", ""))
@@ -303,9 +286,11 @@ def check_verbose_errors(client: ScopedHttpClient, base_url: str) -> Iterator[Ra
             return
 
 
-def check_directory_listing(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+def check_directory_listing(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
     parts = urlsplit(base_url)
-    for d in COMMON_DIRS:
+    for d in ctx.wordlists.dirs:
         url = urlunsplit((parts.scheme, parts.netloc, d, "", ""))
         resp = _safe_get(client, url)
         if resp is None or resp.status != 200:
@@ -325,10 +310,12 @@ def check_directory_listing(client: ScopedHttpClient, base_url: str) -> Iterator
             )
 
 
-def check_input_reflection(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+def check_input_reflection(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
     marker = f"rsRefl{secrets.token_hex(3)}"
     probe = f'{marker}"<x>'  # benign marker with telltale specials; no script
-    for field in ("q", "search", "name", "id", "query", "s", "keyword", "message"):
+    for field in ctx.wordlists.reflection_params:
         url = _with_query(base_url, {field: probe})
         resp = _safe_get(client, url)
         if resp is None:
@@ -370,7 +357,9 @@ def check_input_reflection(client: ScopedHttpClient, base_url: str) -> Iterator[
             return
 
 
-def check_insecure_cookies(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+def check_insecure_cookies(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
     resp = _safe_get(client, base_url)
     if resp is None:
         return
@@ -404,9 +393,11 @@ def check_insecure_cookies(client: ScopedHttpClient, base_url: str) -> Iterator[
     )
 
 
-def check_sensitive_files(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+def check_sensitive_files(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
     parts = urlsplit(base_url)
-    for path, signature in SENSITIVE_FILES:
+    for path, signature in ctx.wordlists.sensitive_files:
         url = urlunsplit((parts.scheme, parts.netloc, path, "", ""))
         resp = _safe_get(client, url)
         if resp is None or resp.status != 200:
@@ -438,9 +429,11 @@ def check_sensitive_files(client: ScopedHttpClient, base_url: str) -> Iterator[R
         )
 
 
-def check_open_redirect(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+def check_open_redirect(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
     target = f"https://{_REDIRECT_MARKER}/"
-    for field in REDIRECT_PARAMS:
+    for field in ctx.wordlists.redirect_params:
         url = _with_query(base_url, {field: target})
         resp = _safe_get(client, url)
         if resp is None:
@@ -466,7 +459,9 @@ def check_open_redirect(client: ScopedHttpClient, base_url: str) -> Iterator[Raw
             return
 
 
-def check_cors_misconfig(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+def check_cors_misconfig(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
     resp = _safe_get(client, base_url)
     if resp is None:
         return
@@ -514,11 +509,16 @@ CHECKS = {
 }
 
 
-def run_check(test_class: TestClass, client: ScopedHttpClient, base_url: str) -> list[RawFinding]:
+def run_check(
+    test_class: TestClass,
+    client: ScopedHttpClient,
+    base_url: str,
+    ctx: CheckContext = DEFAULT_CONTEXT,
+) -> list[RawFinding]:
     fn = CHECKS.get(test_class)
     if fn is None:
         return []
-    out = list(fn(client, base_url))
+    out = list(fn(client, base_url, ctx))
     for rf in out:
         rf.test_class = test_class.value  # stamp so a retest can re-run just this check
     return out

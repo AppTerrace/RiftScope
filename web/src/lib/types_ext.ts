@@ -93,3 +93,25 @@ export interface AiProposal {
   decision_note: string;
   created_at: string;
 }
+
+// ── Scan tuning: operator-editable probe wordlists ──────────────────────────
+export interface WordlistEntry {
+  id: string;
+  category: string;
+  value: string;
+  signature: string | null;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface WordlistCategory {
+  category: string;
+  label: string;
+  defaults: string[];
+  effective: string[];
+  entries: WordlistEntry[];
+}
+
+export interface Wordlists {
+  categories: WordlistCategory[];
+}
