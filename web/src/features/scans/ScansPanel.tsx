@@ -6,6 +6,7 @@ import {
   Badge,
   EmptyState,
   ErrorState,
+  Pagination,
   Panel,
   PanelHeader,
   StatusDot,
@@ -21,6 +22,7 @@ import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanRow } from "@/lib/types";
+import { usePagination } from "@/lib/usePagination";
 import { ScanActions } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
 
@@ -30,6 +32,7 @@ export function ScansPanel({ engagementId }: { engagementId: string }) {
     queryKey: ["engagement-scans", engagementId],
     queryFn: () => api.get<ScanRow[]>(`/engagements/${engagementId}/scans`),
   });
+  const paging = usePagination(query.data ?? [], 10);
 
   return (
     <Panel className="overflow-hidden">
@@ -39,6 +42,7 @@ export function ScansPanel({ engagementId }: { engagementId: string }) {
       ) : query.isError ? (
         <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
       ) : query.data && query.data.length > 0 ? (
+        <>
         <Table framed={false}>
           <Thead>
             <Tr>
@@ -51,7 +55,7 @@ export function ScansPanel({ engagementId }: { engagementId: string }) {
             </Tr>
           </Thead>
           <Tbody>
-            {query.data.map((s) => {
+            {paging.pageItems.map((s) => {
               const st = SCAN_STATUS[s.status];
               return (
                 <Tr key={s.id} className="cursor-pointer" onClick={() => setSelected(s)}>
@@ -86,6 +90,8 @@ export function ScansPanel({ engagementId }: { engagementId: string }) {
             })}
           </Tbody>
         </Table>
+        <Pagination {...paging} />
+        </>
       ) : (
         <EmptyState
           icon={Radar}
