@@ -322,6 +322,8 @@ class Scan(TimestampMixin, Base):
     decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     decision_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     engines: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # Ids of the findings this run produced or re-observed (its findings report).
+    finding_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     requests_made: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     requests_blocked: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     findings_new: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

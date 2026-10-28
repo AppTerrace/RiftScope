@@ -51,7 +51,7 @@ def _run_full_scan(client, target_id, profile="full", intensity="thorough", time
     deadline = time.time() + timeout
     while time.time() < deadline:
         s = client.get(f"/api/scans/{scan['id']}").json()
-        if s["status"] in ("completed", "awaiting_triage", "failed", "killed", "blocked"):
+        if s["status"] in ("completed", "failed", "killed", "blocked"):
             return s
         time.sleep(0.2)
     raise AssertionError(f"scan did not finish: {s['status']}")
@@ -113,6 +113,41 @@ def test_thorough_scan_finds_new_check_classes(
     assert "CWE-538" in cwes and "/.env" in titles  # sensitive file exposure
     assert "CWE-601" in cwes and "open redirect" in titles  # open redirect
     assert "CWE-942" in cwes and "cors" in titles  # wildcard CORS
+
+
+def test_scan_reports_per_check_coverage_and_its_findings(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    """Every planned check reports the requests it sent and what it found, and
+    the scan lists exactly the findings it produced."""
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.TESTER))
+    scan = _run_full_scan(client, target.id, profile="full", intensity="thorough")
+
+    coverage = scan["engines"]
+    assert set(coverage) == set(scan["plan"]["test_classes"])
+    assert sum(c["requests"] for c in coverage.values()) == scan["requests_made"]
+    assert all(c["requests"] >= 1 for c in coverage.values())
+    assert sum(c["findings"] for c in coverage.values()) == scan["findings_total"]
+
+    findings = client.get(f"/api/scans/{scan['id']}/findings").json()
+    assert len(findings) == scan["findings_total"]
+    assert {f["target_id"] for f in findings} == {str(target.id)}
+
+
+def test_quick_scan_reports_findings_dropped_by_floor(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    """Quick keeps High/Critical only; what it filtered out is still counted, so
+    a run with zero findings shows why."""
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.TESTER))
+    scan = _run_full_scan(client, target.id, profile="quick", intensity="thorough")
+
+    coverage = scan["engines"]
+    assert sum(c["below_floor"] for c in coverage.values()) > 0
+    assert coverage["security_headers"]["findings"] == 0
+    assert coverage["security_headers"]["below_floor"] > 0
 
 
 def test_passive_scan_skips_active_probes(
@@ -200,3 +235,49 @@ def test_global_findings_queue(client, make_user, login, make_engagement, db, vu
     assert len(rows) >= 4 and all("target_hostname" in r for r in rows)
     meds = client.get("/api/findings?severity=medium").json()
     assert all(r["severity"] == "medium" for r in meds)
+
+
+def test_delete_target_removes_it_and_its_records(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    from app.models import AuditLog, Finding, Scan, VerificationAttempt
+
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target_id = target.id
+    login(make_user(Role.LEAD))
+    scan = _run_full_scan(client, target_id)
+    assert scan["findings_total"] > 0
+
+    r = client.delete(f"/api/targets/{target_id}")
+    assert r.status_code == 204, r.text
+    assert client.get(f"/api/targets/{target_id}").status_code == 404
+    db.expire_all()
+    for model in (Finding, Scan, VerificationAttempt):
+        assert db.query(model).filter(model.target_id == target_id).count() == 0
+    # The audit trail outlives the target and records what went with it.
+    entry = db.query(AuditLog).filter(AuditLog.action == "target.delete").one()
+    assert entry.target_id == target_id
+    assert entry.details["removed"]["findings"] == scan["findings_total"]
+    assert client.get("/api/audit/verify").json()["ok"] is True
+
+
+def test_delete_target_refused_while_scan_in_flight(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    from app.enums import ScanStatus
+    from app.models import Scan
+
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.LEAD))
+    plan = client.post(f"/api/targets/{target.id}/scans", json={}).json()
+    db.get(Scan, plan["id"]).status = ScanStatus.RUNNING
+    db.commit()
+    r = client.delete(f"/api/targets/{target.id}")
+    assert r.status_code == 409
+    assert client.get(f"/api/targets/{target.id}").status_code == 200
+
+
+def test_delete_target_requires_targets_manage(client, make_user, login, make_target) -> None:
+    target = make_target()
+    login(make_user(Role.TESTER))
+    assert client.delete(f"/api/targets/{target.id}").status_code == 403

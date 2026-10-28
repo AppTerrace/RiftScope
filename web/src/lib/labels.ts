@@ -191,6 +191,10 @@ export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine
   verbose_errors: { label: "Verbose errors", hint: "Stack traces on error paths" },
   directory_listing: { label: "Directory listing", hint: "Auto-indexed directories" },
   input_reflection: { label: "Input reflection", hint: "Unescaped reflection — flag only" },
+  insecure_cookies: { label: "Cookie flags", hint: "Secure / HttpOnly / SameSite" },
+  sensitive_files: { label: "Sensitive files", hint: "/.env, /.git, backups, phpinfo" },
+  open_redirect: { label: "Open redirect", hint: "Unvalidated redirect parameters" },
+  cors_misconfig: { label: "CORS policy", hint: "Wildcard Access-Control-Allow-Origin" },
   nuclei: { label: "Nuclei", hint: "External engine (non-destructive templates)", engine: true },
   zap: { label: "ZAP baseline", hint: "External engine (passive scan)", engine: true },
 };

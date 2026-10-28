@@ -72,15 +72,17 @@ def test_full_profile_reports_all_severities(
     assert scan["findings_total"] > 4
 
 
-def test_triage_completion_closes_the_run(
+def test_scan_with_findings_completes_on_its_own(
     client, make_user, login, make_engagement, db, vuln_server
 ) -> None:
+    """No scan-level triage gate: the run completes and its findings stay open
+    for review one by one."""
     target = _ready_scannable_target(db, make_engagement, vuln_server)
     login(make_user(Role.LEAD))
     scan = _run_full_scan(client, target.id)
-    assert scan["status"] == "awaiting_triage"
-    r = client.post(f"/api/scans/{scan['id']}/triage-complete")
-    assert r.status_code == 200 and r.json()["status"] == "completed"
+    assert scan["status"] == "completed" and scan["findings_total"] > 0
+    findings = client.get(f"/api/scans/{scan['id']}/findings").json()
+    assert findings and all(f["status"] == "open" for f in findings)
 
 
 def test_kill_switch_blocks_new_scans(

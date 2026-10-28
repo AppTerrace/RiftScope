@@ -19,7 +19,7 @@ from app.db import get_sessionmaker
 from app.deps import DbSession, client_ip, require
 from app.enums import FindingStatus, Priority, ResolutionStack, Severity
 from app.gate import TargetNotActionable, assert_actionable
-from app.models import Finding, ResolutionGuide, Target, User
+from app.models import Finding, ResolutionGuide, Scan, Target, User
 from app.rbac import Permission
 from app.scanning import cvss4, killswitch
 from app.scanning import retest as retest_mod
@@ -119,6 +119,24 @@ def list_engagement_findings(
 def list_target_findings(target_id: uuid.UUID, user: Reader, db: DbSession) -> list[FindingRowOut]:
     get_target_or_404(db, user, target_id)
     stmt = select(Finding).where(Finding.target_id == target_id)
+    return _rows(db, list(db.scalars(stmt)))
+
+
+@router.get("/scans/{scan_id}/findings", response_model=list[FindingRowOut])
+def list_scan_findings(scan_id: uuid.UUID, user: Reader, db: DbSession) -> list[FindingRowOut]:
+    """The findings one scan run produced or re-observed — that run's report."""
+    scan = db.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan not found")
+    get_target_or_404(db, user, scan.target_id)  # scope check
+    if scan.finding_ids:
+        ids = [uuid.UUID(i) for i in scan.finding_ids]
+        stmt = select(Finding).where(Finding.id.in_(ids))
+    else:
+        # Runs from before finding_ids was recorded: best effort from the lineage.
+        stmt = select(Finding).where(
+            (Finding.first_scan_id == scan.id) | (Finding.last_scan_id == scan.id)
+        )
     return _rows(db, list(db.scalars(stmt)))
 
 

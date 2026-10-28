@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -13,12 +13,23 @@ from app.documents import store_upload
 from app.enums import (
     DocumentKind,
     EngagementStatus,
+    ScanStatus,
     TargetStatus,
     VerificationMethod,
     VerificationStatus,
 )
 from app.gate import TargetNotActionable, assert_actionable, evaluate_target
-from app.models import Engagement, Target, User, VerificationAttempt
+from app.models import (
+    CatalogFunction,
+    Document,
+    Engagement,
+    Finding,
+    Scan,
+    SpecDocument,
+    Target,
+    User,
+    VerificationAttempt,
+)
 from app.offline import service as offline_service
 from app.rbac import Permission
 from app.schemas import (
@@ -221,6 +232,59 @@ def _run_check(
     if not result.ok:
         raise HTTPException(422, result.detail)
     return target_out(target)
+
+
+@router.delete("/targets/{target_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request: Request) -> None:
+    """Permanently delete a target with its scans, findings, specs and verification
+    history. The audit log keeps the record of the target and of this deletion."""
+    target = get_target_or_404(db, actor, target_id)
+    if target.engagement.status == EngagementStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Targets of a closed engagement are frozen")
+    in_flight = db.scalar(
+        select(func.count())
+        .select_from(Scan)
+        .where(
+            Scan.target_id == target.id,
+            Scan.status.in_([ScanStatus.APPROVED, ScanStatus.RUNNING]),
+        )
+    )
+    if in_flight:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "A scan is running on this target; wait for it or kill it"
+        )
+
+    def _count(model) -> int:
+        return db.scalar(
+            select(func.count()).select_from(model).where(model.target_id == target.id)
+        )
+
+    removed = {
+        "findings": _count(Finding),
+        "scans": _count(Scan),
+        "specs": _count(SpecDocument),
+        "verification_attempts": _count(VerificationAttempt),
+    }
+    # Children first: findings point at scans and catalog functions, which point at specs.
+    for model in (Finding, Scan, CatalogFunction, SpecDocument, VerificationAttempt):
+        db.execute(delete(model).where(model.target_id == target.id))
+    letter_id = target.letter_document_id
+    audit.record(
+        db,
+        actor=actor,
+        action="target.delete",
+        entity_type="target",
+        entity_id=target.id,
+        engagement_id=target.engagement_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={"base_url": target.base_url, "label": target.label, "removed": removed},
+    )
+    db.delete(target)
+    db.flush()
+    if letter_id is not None:
+        db.execute(delete(Document).where(Document.id == letter_id))
+    db.commit()
 
 
 @router.post("/targets/{target_id}/verify/dns", response_model=TargetOut)

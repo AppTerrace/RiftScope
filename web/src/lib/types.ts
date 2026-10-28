@@ -181,6 +181,10 @@ export type TestClass =
   | "verbose_errors"
   | "directory_listing"
   | "input_reflection"
+  | "insecure_cookies"
+  | "sensitive_files"
+  | "open_redirect"
+  | "cors_misconfig"
   | "nuclei"
   | "zap";
 
@@ -195,7 +199,11 @@ export interface Scan {
   test_classes: string[];
   destructive: boolean;
   plan: ScanPlan;
-  engines: Record<string, { available: boolean; findings: number; detail: string }>;
+  /** Per-check coverage, keyed by test class. requests/below_floor are absent on older runs. */
+  engines: Record<
+    string,
+    { available: boolean; findings: number; detail: string; requests?: number; below_floor?: number }
+  >;
   requests_made: number;
   requests_blocked: number;
   findings_new: number;
