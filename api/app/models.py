@@ -124,6 +124,13 @@ class Engagement(TimestampMixin, Base):
         CheckConstraint(
             "status <> 'active' OR roe_document_id IS NOT NULL", name="ck_engagement_active_has_roe"
         ),
+        # Destructive testing is the second, higher-risk authorization: it can only
+        # be granted once a signed RoE is on file. Enforced at the DB level so no
+        # code path can set the flag without the paperwork.
+        CheckConstraint(
+            "NOT allow_destructive OR roe_document_id IS NOT NULL",
+            name="ck_engagement_destructive_requires_roe",
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -151,6 +158,17 @@ class Engagement(TimestampMixin, Base):
     )
     roe_signed_by: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     roe_signed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    # Second authorization: destructive testing. Off by default; granted only when
+    # the RoE explicitly authorizes it (see ck_engagement_destructive_requires_roe),
+    # and recorded with who granted it and when.
+    allow_destructive: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    destructive_authorized_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    destructive_authorized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -295,6 +313,9 @@ class Scan(TimestampMixin, Base):
         pg_enum(Severity, "finding_severity"), nullable=False, default=Severity.INFO
     )
     test_classes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    # Per-scan opt-in to destructive checks. Only honored when the engagement also
+    # carries allow_destructive (the two-key rule); enforced at scan creation.
+    destructive: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     plan: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

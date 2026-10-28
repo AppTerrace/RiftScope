@@ -223,13 +223,19 @@ class ScanProfile(StrEnum):
     FOCUS = "focus"  # scoped to approved spec functions (Phase 4)
 
 
-# Destructive test classes are defined but NEVER included in any profile. They
-# require a separate, explicit second authorization that is not yet implemented.
+# Destructive test classes are NEVER part of a normal profile. They run only
+# behind a separate, explicit second authorization: the engagement must carry
+# allow_destructive (RoE-gated) AND the individual scan must opt in. The checks
+# themselves are stubs — each deployment implements only the techniques its RoE
+# authorizes. See app/scanning/destructive.py.
 class DestructiveClass(StrEnum):
     ACTIVE_SQL_INJECTION = "active_sql_injection"
     BRUTE_FORCE = "brute_force"
     COMMAND_INJECTION = "command_injection"
     FILE_UPLOAD_ABUSE = "file_upload_abuse"
+
+
+DESTRUCTIVE_TEST_CLASSES = tuple(DestructiveClass)
 
 
 # ── Phase 4: Focus Scan — spec ingest & Function Catalog ─────────────────────

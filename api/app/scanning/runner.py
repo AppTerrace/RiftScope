@@ -25,13 +25,14 @@ from sqlalchemy.orm import Session
 from app import triage
 from app.enums import (
     BASELINE_TEST_CLASSES,
+    DestructiveClass,
     ScanEngine,
     ScanStatus,
     Severity,
     TestClass,
 )
 from app.models import Engagement, Finding, Scan, Target
-from app.scanning import checks, cvss4, killswitch
+from app.scanning import checks, cvss4, destructive, killswitch
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext
@@ -57,18 +58,31 @@ class ScanOutcome:
     raw: list[NormalizedFinding] = field(default_factory=list)
 
 
-def build_context(target: Target, engagement: Engagement) -> EgressContext:
+def build_context(
+    target: Target, engagement: Engagement, allow_destructive: bool = False
+) -> EgressContext:
     return EgressContext(
         allowed_hosts=frozenset({target.hostname.lower()}),
         window_start=engagement.window_start,
         window_end=engagement.window_end,
         allow_private_ips=engagement.allow_private_ips,
         allow_metadata_ip=engagement.allow_metadata_ip,
+        allow_destructive=allow_destructive,
     )
 
 
 def _meets_floor(sev: Severity, floor: Severity) -> bool:
     return _SEVERITY_RANK[sev] >= _SEVERITY_RANK[floor]
+
+
+def _destructive_classes(scan: Scan) -> list[DestructiveClass]:
+    out: list[DestructiveClass] = []
+    for v in scan.plan.get("destructive_classes", []):
+        try:
+            out.append(DestructiveClass(v))
+        except ValueError:
+            continue
+    return out
 
 
 def _run_engines(
@@ -105,7 +119,10 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
     if target is None or engagement is None:
         raise RuntimeError("scan references a missing target or engagement")
 
-    ctx = build_context(target, engagement)
+    # Two-key rule: destructive traffic needs both the engagement grant and the
+    # per-scan opt-in. Either missing => a strictly non-destructive run.
+    allow_destructive = bool(scan.destructive and engagement.allow_destructive)
+    ctx = build_context(target, engagement, allow_destructive=allow_destructive)
     rate = float(scan.plan.get("rate_per_second", 4.0))
     client = ScopedHttpClient(ctx, rate_limiter=RateLimiter(rate), halt_check=killswitch.is_halted)
 
@@ -133,6 +150,12 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
     engine_raw, engines_report = _run_engines(engine_classes, target.base_url, ctx)
     for rf in engine_raw:
         raw_pairs.append((rf, None))
+
+    # Destructive classes run only when the two-key authorization held above.
+    if allow_destructive:
+        for dc in _destructive_classes(scan):
+            for rf in destructive.run_destructive_check(dc, client, target.base_url):
+                raw_pairs.append((rf, None))
 
     floor = Severity(scan.severity_floor)
     normalized: list[NormalizedFinding] = []
