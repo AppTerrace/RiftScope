@@ -17,8 +17,10 @@ Execution:
 
 from __future__ import annotations
 
+import logging
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -34,14 +36,16 @@ from app.enums import (
     Severity,
     TestClass,
 )
-from app.models import Engagement, Finding, Scan, Target
-from app.scanning import checks, cvss4, destructive, killswitch
+from app.models import Engagement, Finding, Scan, ScanRequest, Target
+from app.scanning import checks, cve_feed, cvss4, destructive, killswitch, nuclei, wordlists
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.ratelimit import RateLimiter
-from app.scanning.transport import ScanHalted, ScopedHttpClient
+from app.scanning.transport import RequestRecord, ScanHalted, ScopedHttpClient
+
+log = logging.getLogger("riftscope.scan")
 
 _SEVERITY_RANK = {
     s: i
@@ -90,7 +94,10 @@ def _destructive_classes(scan: Scan) -> list[DestructiveClass]:
 
 
 def _run_engines(
-    engine_classes: list[TestClass], base_url: str, ctx: EgressContext
+    engine_classes: list[TestClass],
+    base_url: str,
+    ctx: EgressContext,
+    nuclei_templates_dir: str | None = None,
 ) -> tuple[list, dict]:
     raw: list = []
     report: dict = {}
@@ -98,7 +105,7 @@ def _run_engines(
         engine = ENGINES[ScanEngine(tc.value)]
         if engine.is_available():
             with ProxyThread(ctx) as proxy:
-                result = engine.run(base_url, proxy.proxy_url)
+                result = engine.run(base_url, proxy.proxy_url, templates_dir=nuclei_templates_dir)
         else:
             from app.scanning.engines import EngineResult
 
@@ -116,7 +123,52 @@ def _run_engines(
     return raw, report
 
 
-def run_scan(db: Session, scan: Scan) -> ScanOutcome:
+class RequestLog:
+    """Turns each request the scan's client makes into a ScanRequest row, tagged
+    with the check that sent it, and hands it to ``write`` as it happens."""
+
+    def __init__(self, scan_id: uuid.UUID, write: Callable[[ScanRequest], None]) -> None:
+        self.scan_id = scan_id
+        self.check = ""
+        self.seq = 0
+        self._write = write
+
+    def __call__(self, rec: RequestRecord) -> None:
+        self.seq += 1
+        self._write(
+            ScanRequest(
+                scan_id=self.scan_id,
+                seq=self.seq,
+                check=self.check,
+                method=rec.method,
+                url=rec.url,
+                allowed=rec.allowed,
+                status=rec.status,
+                reasons=rec.reasons,
+                elapsed_ms=rec.elapsed_ms,
+            )
+        )
+
+
+def live_request_writer(sessionmaker) -> tuple[Callable[[ScanRequest], None], Callable[[], None]]:
+    """A writer that commits each request in its own session, so the log can be
+    watched while the scan's own transaction is still open. Returns (write, close)."""
+    ldb = sessionmaker()
+
+    def write(row: ScanRequest) -> None:
+        try:
+            ldb.add(row)
+            ldb.commit()
+        except Exception:  # the log must never break the scan
+            ldb.rollback()
+            log.exception("could not record scan request %s#%s", row.scan_id, row.seq)
+
+    return write, ldb.close
+
+
+def run_scan(
+    db: Session, scan: Scan, write_request: Callable[[ScanRequest], None] | None = None
+) -> ScanOutcome:
     """Execute a scan that has already passed the gate and been approved."""
     target = db.get(Target, scan.target_id)
     engagement = db.get(Engagement, scan.engagement_id)
@@ -128,7 +180,13 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
     allow_destructive = bool(scan.destructive and engagement.allow_destructive)
     ctx = build_context(target, engagement, allow_destructive=allow_destructive)
     rate = float(scan.plan.get("rate_per_second", 4.0))
-    client = ScopedHttpClient(ctx, rate_limiter=RateLimiter(rate), halt_check=killswitch.is_halted)
+    request_log = RequestLog(scan.id, write_request or db.add)
+    client = ScopedHttpClient(
+        ctx,
+        rate_limiter=RateLimiter(rate),
+        halt_check=killswitch.is_halted,
+        on_record=request_log,
+    )
 
     requested = [TestClass(t) for t in scan.test_classes]
     baseline_classes: list[TestClass] = [t for t in requested if t in BASELINE_TEST_CLASSES]
@@ -138,30 +196,47 @@ def run_scan(db: Session, scan: Scan) -> ScanOutcome:
     # Focus profile: list of {function_id, path, method, name}; empty otherwise.
     scoped: list[dict] = scan.plan.get("scoped_endpoints", [])
 
+    # Resolve the (possibly operator-tuned) probe wordlists and the imported CVE
+    # feed once for the whole run.
+    feed = cve_feed.load_active(db)
+    check_ctx = checks.CheckContext(
+        wordlists=wordlists.load(db),
+        cve_matcher=feed.match if feed is not None else None,
+    )
+
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
     # Requests each baseline check sent, for the per-check coverage report.
     check_requests: dict[str, int] = {}
     for tc in baseline_classes:
+        request_log.check = tc.value
         before = client.request_count
-        for rf in checks.run_check(tc, client, target.base_url):
+        for rf in checks.run_check(tc, client, target.base_url, check_ctx):
             raw_pairs.append((rf, None))
         for ep in scoped:
             path = ep.get("path", "") if isinstance(ep, dict) else str(ep)
             fid = ep.get("function_id") if isinstance(ep, dict) else None
             url = target.base_url.rstrip("/") + "/" + path.lstrip("/")
             func_id = uuid.UUID(fid) if fid else None
-            for rf in checks.run_check(tc, client, url):
+            for rf in checks.run_check(tc, client, url, check_ctx):
                 raw_pairs.append((rf, func_id))
         check_requests[tc.value] = client.request_count - before
 
-    engine_raw, engines_report = _run_engines(engine_classes, target.base_url, ctx)
+    nuclei_templates_dir = (
+        nuclei.resolve_templates_dir(db)
+        if any(t == TestClass.NUCLEI for t in engine_classes)
+        else None
+    )
+    engine_raw, engines_report = _run_engines(
+        engine_classes, target.base_url, ctx, nuclei_templates_dir
+    )
     for rf in engine_raw:
         raw_pairs.append((rf, None))
 
     # Destructive classes run only when the two-key authorization held above.
     if allow_destructive:
         for dc in _destructive_classes(scan):
+            request_log.check = dc.value
             for rf in destructive.run_destructive_check(dc, client, target.base_url):
                 raw_pairs.append((rf, None))
 
@@ -268,13 +343,18 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tupl
     return new_count, [str(f.id) for f in hit]
 
 
-def execute(db: Session, scan: Scan) -> Scan:
-    """Run an approved scan: running -> completed (or killed/failed)."""
+def execute(
+    db: Session, scan: Scan, write_request: Callable[[ScanRequest], None] | None = None
+) -> Scan:
+    """Run an approved scan: running -> completed (or killed/failed).
+
+    Requests are logged through ``write_request``; by default they join ``db``'s
+    transaction, so they appear when the scan commits."""
     scan.status = ScanStatus.RUNNING
-    scan.started_at = datetime.now(UTC)
+    scan.started_at = scan.started_at or datetime.now(UTC)
     db.flush()
     try:
-        outcome = run_scan(db, scan)
+        outcome = run_scan(db, scan, write_request)
     except ScanHalted:
         scan.status = ScanStatus.KILLED
         scan.error = "Halted by the kill switch"
@@ -308,7 +388,15 @@ def launch_background(scan_id, sessionmaker, on_done=None) -> threading.Thread:
             scan = db.get(Scan, scan_id)
             if scan is None or scan.status != ScanStatus.APPROVED:
                 return
-            execute(db, scan)
+            # Publish 'running' now so the dashboard shows it while requests stream in.
+            scan.status = ScanStatus.RUNNING
+            scan.started_at = datetime.now(UTC)
+            db.commit()
+            write, close = live_request_writer(sessionmaker)
+            try:
+                execute(db, scan, write)
+            finally:
+                close()
             db.commit()
         if on_done is not None:
             on_done(scan_id)

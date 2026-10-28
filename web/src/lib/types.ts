@@ -239,6 +239,19 @@ export interface ScanRow extends Scan {
   target_hostname: string;
 }
 
+/** One request a scan sent (or the egress policy refused), in send order. */
+export interface ScanRequest {
+  seq: number;
+  check: string;
+  method: string;
+  url: string;
+  allowed: boolean;
+  status: number | null;
+  reasons: string[];
+  elapsed_ms: number | null;
+  created_at: string;
+}
+
 export interface SystemState {
   scanning_halted: boolean;
   halted_at: string | null;

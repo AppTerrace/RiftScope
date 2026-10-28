@@ -12,6 +12,7 @@ import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
 import { AiConsolePage } from "@/features/ai/AiConsolePage";
 import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
 import { OfflinePage } from "@/features/system/OfflinePage";
+import { ScanTuningPage } from "@/features/system/ScanTuningPage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
 import { UsersPage } from "@/features/users/UsersPage";
 import { GalleryPage } from "@/pages/GalleryPage";
@@ -113,6 +114,14 @@ export function App() {
           element={
             <ProtectedRoute permission="system:manage">
               <OfflinePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="system/scan-tuning"
+          element={
+            <ProtectedRoute permission="scans:run">
+              <ScanTuningPage />
             </ProtectedRoute>
           }
         />

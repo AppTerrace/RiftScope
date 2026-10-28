@@ -1,0 +1,166 @@
+"""Match disclosed version banners against an imported CVE feed.
+
+The banner check knows a handful of critical versions by heart; this widens that
+to the NVD CVE feed an operator imports as a signed bundle (kind ``nvd_cve``).
+The feed is a RiftScope-normalized JSON the bundle packer produces — a list of
+entries (or ``{"vulnerabilities": [...]}``) shaped like::
+
+    {
+      "product": "apache httpd",          # or "match_tokens": ["apache"]
+      "cve": "CVE-2021-41773",
+      "severity": "critical",             # info|low|medium|high|critical
+      "cwe": "CWE-22",
+      "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+      "summary": "Path traversal and RCE in Apache 2.4.49.",
+      "affected": ["2.4.49"],             # exact versions, and/or a range:
+      "version_start_including": "2.4.0",
+      "version_end_excluding": "2.4.51"
+    }
+
+Everything here is read-only pattern matching over a local file; it never reaches
+the network and emits no traffic of its own.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+
+from app.enums import Severity
+
+log = logging.getLogger("riftscope.cve_feed")
+
+_SEVERITY = {
+    "info": Severity.INFO,
+    "low": Severity.LOW,
+    "medium": Severity.MEDIUM,
+    "high": Severity.HIGH,
+    "critical": Severity.CRITICAL,
+}
+# "Apache/2.4.49 (Unix)" -> [("apache", "2.4.49")]; also bare "nginx 1.2.3".
+_TOKEN_RE = re.compile(r"([A-Za-z][A-Za-z0-9_+-]*)[/ ]v?(\d+(?:\.\d+)*)")
+
+
+@dataclass(frozen=True)
+class CveHit:
+    cve: str
+    severity: Severity
+    cwe: str
+    cvss: str
+    summary: str
+    product: str
+    version: str
+    needle: str
+
+
+def _vtuple(v: str) -> tuple[int, ...]:
+    """Dotted version -> comparable tuple of ints (non-numeric parts dropped)."""
+    return tuple(int(p) for p in re.findall(r"\d+", v)) or (0,)
+
+
+def _in_range(version: str, entry: dict) -> bool:
+    exact = entry.get("affected") or entry.get("versions")
+    if exact and version in exact:
+        return True
+    v = _vtuple(version)
+    bounded = False
+    for key, ok in (
+        ("version_start_including", lambda b: v >= _vtuple(b)),
+        ("version_start_excluding", lambda b: v > _vtuple(b)),
+        ("version_end_including", lambda b: v <= _vtuple(b)),
+        ("version_end_excluding", lambda b: v < _vtuple(b)),
+    ):
+        bound = entry.get(key)
+        if bound is not None:
+            bounded = True
+            if not ok(bound):
+                return False
+    # A bounded range with every bound satisfied is a hit; an entry with no range
+    # and no exact list isn't matched on version alone (avoids over-reporting).
+    return bounded
+
+
+def _product_tokens(entry: dict) -> list[str]:
+    tokens = [t.lower() for t in (entry.get("match_tokens") or []) if t]
+    product = (entry.get("product") or "").lower()
+    if product:
+        # First word of the product name, e.g. "apache httpd" -> "apache".
+        tokens.append(product.split()[0])
+    return tokens
+
+
+class CveFeed:
+    """A loaded, queryable CVE feed."""
+
+    def __init__(self, entries: list[dict]) -> None:
+        self.entries = [e for e in entries if isinstance(e, dict) and e.get("cve")]
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+    def match(self, banner_value: str) -> list[CveHit]:
+        """CVEs affecting the product/version disclosed in a banner value."""
+        if not banner_value:
+            return []
+        hits: list[CveHit] = []
+        seen: set[str] = set()
+        for name, version in _TOKEN_RE.findall(banner_value):
+            product = name.lower()
+            for entry in self.entries:
+                cve = entry["cve"]
+                if cve in seen:
+                    continue
+                if product not in _product_tokens(entry):
+                    continue
+                if not _in_range(version, entry):
+                    continue
+                seen.add(cve)
+                hits.append(
+                    CveHit(
+                        cve=cve,
+                        severity=_SEVERITY.get(
+                            str(entry.get("severity", "")).lower(), Severity.HIGH
+                        ),
+                        cwe=str(entry.get("cwe", "") or ""),
+                        cvss=str(entry.get("cvss", "") or ""),
+                        summary=str(
+                            entry.get("summary", "") or f"{product} {version} is affected by {cve}."
+                        ),
+                        product=product,
+                        version=version,
+                        needle=f"{name}/{version}",
+                    )
+                )
+        return hits
+
+
+def _entries_from(obj) -> list[dict]:
+    if isinstance(obj, list):
+        return obj
+    if isinstance(obj, dict):
+        for key in ("vulnerabilities", "entries", "items", "CVE_Items"):
+            if isinstance(obj.get(key), list):
+                return obj[key]
+    return []
+
+
+def load_path(path: str | None) -> CveFeed | None:
+    """Load a CVE feed from a JSON file, or None if absent/unreadable."""
+    if not path:
+        return None
+    try:
+        with open(path) as fh:
+            obj = json.load(fh)
+    except (OSError, ValueError) as e:
+        log.warning("could not load CVE feed %s: %s", path, e)
+        return None
+    return CveFeed(_entries_from(obj))
+
+
+def load_active(db) -> CveFeed | None:
+    """The active bundle's imported NVD CVE feed, or None when none is imported."""
+    from app.offline import service as offline_service
+
+    return load_path(offline_service.active_content_path(db, "nvd_cve"))

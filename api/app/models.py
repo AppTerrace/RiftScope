@@ -336,6 +336,49 @@ class Scan(TimestampMixin, Base):
     target: Mapped[Target] = relationship(lazy="joined")
 
 
+class ScanRequest(Base):
+    """One HTTP request a scan sent (or the egress policy refused), in order."""
+
+    __tablename__ = "scan_requests"
+    __table_args__ = (UniqueConstraint("scan_id", "seq", name="uq_scan_request_seq"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    check: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    method: Mapped[str] = mapped_column(String(16), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    allowed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reasons: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    elapsed_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ScanWordlistEntry(Base):
+    """An operator-managed probe list entry. Extends (enabled) or trims (disabled,
+    matching a built-in default) the directory / sensitive-file / redirect-param /
+    reflection-param lists the deterministic checks use. See scanning/wordlists.py."""
+
+    __tablename__ = "scan_wordlist_entries"
+    __table_args__ = (UniqueConstraint("category", "value", name="uq_wordlist_category_value"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    value: Mapped[str] = mapped_column(String(2048), nullable=False)
+    # Only meaningful for sensitive_file: a body substring required to flag a hit.
+    signature: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class Finding(TimestampMixin, Base):
     """A normalized, deduplicated finding. One row per (target, fingerprint)."""
 

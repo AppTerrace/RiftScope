@@ -9,6 +9,7 @@ until an org installs their signed license.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import tempfile
@@ -95,6 +96,28 @@ def active_bundle(db: Session) -> OfflineBundle | None:
     )
 
 
+def active_content_path(db: Session, kind: str) -> str | None:
+    """On-disk path to the active bundle's content file for a kind (e.g. 'nvd_cve',
+    'nuclei_templates'), or None when there is no active bundle or no such kind."""
+    rec = active_bundle(db)
+    if rec is None:
+        return None
+    base = os.path.join(get_settings().offline_data_dir, rec.bundle_version)
+    manifest_path = os.path.join(base, "_manifest.json")
+    if not os.path.exists(manifest_path):
+        return None
+    try:
+        with open(manifest_path) as fh:
+            manifest = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    for content in manifest.get("contents", []):
+        if content.get("kind") == kind:
+            path = os.path.join(base, content.get("path", ""))
+            return path if os.path.exists(path) else None
+    return None
+
+
 def import_bundle(db: Session, data: bytes, actor: User) -> OfflineBundle:
     """Verify a bundle air-gapped and import its content. Raises OfflineError."""
     current = active_bundle(db)
@@ -116,6 +139,10 @@ def import_bundle(db: Session, data: bytes, actor: User) -> OfflineBundle:
                 shutil.rmtree(dest)
             shutil.copytree(verified.content_dir, dest)
             manifest = verified.manifest
+            # Persist the (already signature-verified) manifest beside the content so
+            # the scanner can resolve a content kind to its file on disk later.
+            with open(os.path.join(dest, "_manifest.json"), "w") as mh:
+                json.dump(manifest, mh)
             if current:
                 current.active = False
             rec = OfflineBundle(

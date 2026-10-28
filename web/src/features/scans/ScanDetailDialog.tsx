@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Badge, Dialog, DialogContent, SeverityBadge, Spinner, StatusDot } from "@/components/ui";
 import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
 import { absoluteTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/labels";
 import { api } from "@/lib/api";
-import type { FindingRow, Scan, TestClass } from "@/lib/types";
+import { cn } from "@/lib/cn";
+import type { FindingRow, Scan, ScanRequest, TestClass } from "@/lib/types";
 import { ScanActions } from "./ScanActions";
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "danger" }) {
@@ -20,8 +21,19 @@ function Stat({ label, value, tone }: { label: string; value: React.ReactNode; t
   );
 }
 
-/** What each check did: requests sent, findings kept, findings the profile filtered out. */
-function Coverage({ scan }: { scan: Scan }) {
+const checkLabel = (tc: string) => TEST_CLASS[tc as TestClass]?.label ?? tc;
+
+/** What each check did: requests sent, findings kept, findings the profile filtered out.
+ *  Clicking a check filters the request log to it. */
+function Coverage({
+  scan,
+  selected,
+  onSelect,
+}: {
+  scan: Scan;
+  selected: string | null;
+  onSelect: (tc: string | null) => void;
+}) {
   const rows = scan.plan.test_classes.map((tc) => ({ tc, c: scan.engines[tc] }));
   const filtered = rows.reduce((n, r) => n + (r.c?.below_floor ?? 0), 0);
   return (
@@ -35,15 +47,24 @@ function Coverage({ scan }: { scan: Scan }) {
           <span className="text-right">Filtered</span>
         </div>
         {rows.map(({ tc, c }) => (
-          <div key={tc} className="grid grid-cols-[1fr_4.5rem_4.5rem_4.5rem] gap-2 px-3 py-1.5">
+          <button
+            type="button"
+            key={tc}
+            title="Show this check's requests"
+            onClick={() => onSelect(selected === tc ? null : tc)}
+            className={cn(
+              "grid w-full grid-cols-[1fr_4.5rem_4.5rem_4.5rem] gap-2 px-3 py-1.5 text-left hover:bg-bg-subtle",
+              selected === tc && "bg-bg-subtle",
+            )}
+          >
             <span className="text-fg">
-              {TEST_CLASS[tc as TestClass]?.label ?? tc}
+              {checkLabel(tc)}
               {c && !c.available && <span className="ml-1.5 text-fg-subtle">· {c.detail || "unavailable"}</span>}
             </span>
             <span className="text-right font-mono tabular-nums text-fg-muted">{c?.requests ?? "—"}</span>
             <span className="text-right font-mono tabular-nums text-fg">{c ? c.findings : "—"}</span>
             <span className="text-right font-mono tabular-nums text-fg-subtle">{c?.below_floor ?? "—"}</span>
-          </div>
+          </button>
         ))}
       </div>
       {filtered > 0 && (
@@ -51,6 +72,99 @@ function Coverage({ scan }: { scan: Scan }) {
           {filtered} issue{filtered !== 1 ? "s" : ""} below the <span className="font-mono">{scan.severity_floor}</span>{" "}
           severity floor {filtered !== 1 ? "were" : "was"} detected but not reported. Run a Full profile to keep them.
         </p>
+      )}
+    </div>
+  );
+}
+
+function statusTone(r: ScanRequest): string {
+  if (!r.allowed || r.status === null || r.status >= 500) return "text-danger";
+  if (r.status >= 400) return "text-fg-subtle";
+  if (r.status >= 300) return "text-fg-muted";
+  return "text-fg";
+}
+
+// Probes are percent-encoded on the wire; show them the way a person would type them.
+const readable = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+const LOG_COLS = "grid grid-cols-[2rem_7.5rem_1fr_3.5rem_2.5rem] gap-2 px-2 py-1";
+
+/** Every request the scan sent, in order — follows along live while it runs. */
+function RequestLog({
+  requests,
+  live,
+  filter,
+  onClearFilter,
+}: {
+  requests: ScanRequest[] | undefined;
+  live: boolean;
+  filter: string | null;
+  onClearFilter: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const rows = (requests ?? []).filter((r) => !filter || r.check === filter);
+  // Keep the newest request in view while the scan is running.
+  useEffect(() => {
+    if (live && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [live, rows.length]);
+
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <div className="label-mono flex items-center gap-1.5">
+          Requests · {rows.length}
+          {live && <Spinner />}
+        </div>
+        {filter && (
+          <button type="button" className="text-xs text-fg-muted hover:text-fg" onClick={onClearFilter}>
+            {checkLabel(filter)} only · show all
+          </button>
+        )}
+      </div>
+      {requests === undefined ? (
+        <div className="flex items-center gap-2 py-2 text-xs text-fg-muted">
+          <Spinner /> Loading requests…
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="text-xs text-fg-muted">
+          {live ? "Waiting for the first request…" : "No requests were recorded for this run."}
+        </p>
+      ) : (
+        <div className="overflow-hidden rounded-[var(--radius-md)] border border-border text-xs">
+          <div className={cn(LOG_COLS, "border-b border-border bg-bg-subtle text-fg-subtle")}>
+            <span>#</span>
+            <span>Check</span>
+            <span>Request</span>
+            <span className="text-right">Status</span>
+            <span className="text-right">ms</span>
+          </div>
+          <div ref={box} className="max-h-80 divide-y divide-border overflow-auto">
+            {rows.map((r) => {
+              const u = new URL(r.url);
+              return (
+                <div key={r.seq} className={LOG_COLS}>
+                  <span className="font-mono tabular-nums text-fg-subtle">{r.seq}</span>
+                  <span className="truncate text-fg-muted">{checkLabel(r.check)}</span>
+                  <span className="min-w-0 font-mono break-all text-fg" title={r.url}>
+                    <span className="text-fg-subtle">{r.method} </span>
+                    {readable(u.pathname + u.search)}
+                    {r.reasons.length > 0 && <span className="block text-danger">{r.reasons.join("; ")}</span>}
+                  </span>
+                  <span className={cn("text-right font-mono tabular-nums", statusTone(r))}>
+                    {!r.allowed ? "blocked" : (r.status ?? "error")}
+                  </span>
+                  <span className="text-right font-mono tabular-nums text-fg-subtle">{r.elapsed_ms ?? "—"}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -120,11 +234,29 @@ export function ScanDetailDialog({
       ["approved", "running"].includes((q.state.data as Scan | undefined)?.status ?? "") ? 1200 : false,
   });
   const scan = live.data ?? initial;
+  // The filter belongs to one scan; switching scans drops it.
+  const [filterState, setFilterState] = useState<{ scanId: string; check: string } | null>(null);
+  const checkFilter = filterState && filterState.scanId === scan?.id ? filterState.check : null;
+  const setCheckFilter = (check: string | null) =>
+    setFilterState(check && scan ? { scanId: scan.id, check } : null);
+  const running = ["approved", "running"].includes(scan?.status ?? "");
+  const requests = useQuery({
+    queryKey: ["scan-requests", scan?.id],
+    queryFn: () => api.get<ScanRequest[]>(`/scans/${scan!.id}/requests?limit=2000`),
+    enabled: open && !!scan && !["awaiting_approval", "blocked", "rejected", "cancelled"].includes(scan.status),
+    refetchInterval: running ? 1000 : false,
+  });
+  // One last read once the run finishes, so the log matches the final counts.
+  useEffect(() => {
+    if (!running) void requests.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running]);
   if (!scan) return null;
 
   const st = SCAN_STATUS[scan.status];
   const blocked = scan.status === "blocked";
   const ran = scan.status === "completed";
+  const sent = ran || running || scan.status === "killed" || scan.status === "failed";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -165,12 +297,22 @@ export function ScanDetailDialog({
             </div>
           ) : scan.status === "running" || scan.status === "approved" ? (
             <div className="flex items-center justify-center gap-2 rounded-[var(--radius-md)] border border-border py-6 text-sm text-fg-muted">
-              <Spinner /> Scanning… {scan.requests_made} requests so far
+              <Spinner /> Scanning… {requests.data?.length ?? 0} requests so far
             </div>
           ) : null}
 
           {ran && <ScanFindings scan={scan} />}
-          {ran && Object.keys(scan.engines).length > 0 && <Coverage scan={scan} />}
+          {ran && Object.keys(scan.engines).length > 0 && (
+            <Coverage scan={scan} selected={checkFilter} onSelect={setCheckFilter} />
+          )}
+          {sent && (
+            <RequestLog
+              requests={requests.data}
+              live={running}
+              filter={checkFilter}
+              onClearFilter={() => setCheckFilter(null)}
+            />
+          )}
 
           {/* The plan the human approved */}
           <div>

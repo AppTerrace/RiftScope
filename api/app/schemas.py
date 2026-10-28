@@ -272,6 +272,9 @@ class ScanStartIn(BaseModel):
     # Opt in to destructive checks. Honored only when the engagement is also
     # authorized for destructive testing; rejected otherwise at scan creation.
     destructive: bool = False
+    # Opt in to the Nuclei template engine. Honored only when Nuclei is runnable
+    # (binary installed and templates imported); silently ignored otherwise.
+    use_nuclei: bool = False
 
 
 class ScanDecisionIn(BaseModel):
@@ -313,10 +316,58 @@ class ScanRowOut(ScanOut):
     target_hostname: str
 
 
+class ScanRequestOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    seq: int
+    check: str
+    method: str
+    url: str
+    allowed: bool
+    status: int | None
+    reasons: list[str]
+    elapsed_ms: int | None
+    created_at: datetime
+
+
 class SystemStateOut(BaseModel):
     scanning_halted: bool
     halted_at: datetime | None
     halt_reason: str
+
+
+class WordlistEntryIn(BaseModel):
+    category: str
+    value: str
+    signature: str | None = None
+    enabled: bool = True
+
+
+class WordlistEntryPatch(BaseModel):
+    enabled: bool
+
+
+class WordlistEntryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    category: str
+    value: str
+    signature: str | None
+    enabled: bool
+    created_at: datetime
+
+
+class WordlistCategoryOut(BaseModel):
+    category: str
+    label: str
+    defaults: list[str]
+    effective: list[str]
+    entries: list[WordlistEntryOut]
+
+
+class WordlistsOut(BaseModel):
+    categories: list[WordlistCategoryOut]
 
 
 class FindingTraceOut(BaseModel):

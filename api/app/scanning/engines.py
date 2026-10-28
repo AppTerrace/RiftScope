@@ -45,7 +45,14 @@ class Engine:
     def is_available(self) -> bool:
         return shutil.which(self.binary) is not None
 
-    def run(self, base_url: str, proxy_url: str, timeout: int = 120) -> EngineResult:
+    def run(
+        self,
+        base_url: str,
+        proxy_url: str,
+        *,
+        templates_dir: str | None = None,
+        timeout: int = 120,
+    ) -> EngineResult:
         raise NotImplementedError
 
 
@@ -53,7 +60,7 @@ class NucleiEngine(Engine):
     engine = ScanEngine.NUCLEI
     binary = "nuclei"
 
-    def command(self, base_url: str, proxy_url: str) -> list[str]:
+    def command(self, base_url: str, proxy_url: str, templates_dir: str) -> list[str]:
         return [
             self.binary,
             "-u",
@@ -62,6 +69,10 @@ class NucleiEngine(Engine):
             "-silent",
             "-proxy",
             proxy_url,  # all traffic through the scope proxy
+            "-templates",
+            templates_dir,  # operator-imported templates; never fetched at runtime
+            "-disable-update-check",  # air-gapped: never phone home for template updates
+            "-no-interactsh",  # no external OOB server; stays within the scope proxy
             "-etags",
             "intrusive,dos,fuzz",  # non-destructive only
             "-dast=false",
@@ -109,12 +120,27 @@ class NucleiEngine(Engine):
             )
         return findings
 
-    def run(self, base_url: str, proxy_url: str, timeout: int = 120) -> EngineResult:
+    def run(
+        self,
+        base_url: str,
+        proxy_url: str,
+        *,
+        templates_dir: str | None = None,
+        timeout: int = 120,
+    ) -> EngineResult:
         if not self.is_available():
             return EngineResult(self.engine, False, [], "nuclei is not installed on this host")
+        if not templates_dir:
+            return EngineResult(
+                self.engine,
+                False,
+                [],
+                "no Nuclei templates available — import a nuclei_templates bundle "
+                "or set RS_NUCLEI_TEMPLATES_DIR",
+            )
         try:
             proc = subprocess.run(  # noqa: S603  (fixed argv, no shell)
-                self.command(base_url, proxy_url),
+                self.command(base_url, proxy_url, templates_dir),
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -133,7 +159,14 @@ class ZapEngine(Engine):
         # -I: do not fail on warnings; baseline = passive scan only (non-destructive).
         return [self.binary, "-t", base_url, "-I", "-j", "-J", report]
 
-    def run(self, base_url: str, proxy_url: str, timeout: int = 180) -> EngineResult:
+    def run(
+        self,
+        base_url: str,
+        proxy_url: str,
+        *,
+        templates_dir: str | None = None,
+        timeout: int = 180,
+    ) -> EngineResult:
         if not self.is_available():
             return EngineResult(
                 self.engine, False, [], "ZAP (zap-baseline.py) is not installed on this host"

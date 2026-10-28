@@ -281,3 +281,52 @@ def test_delete_target_requires_targets_manage(client, make_user, login, make_ta
     target = make_target()
     login(make_user(Role.TESTER))
     assert client.delete(f"/api/targets/{target.id}").status_code == 403
+
+
+def test_scan_logs_every_request_in_order(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.TESTER))
+    scan = _run_full_scan(client, target.id, profile="full", intensity="thorough")
+
+    reqs = client.get(f"/api/scans/{scan['id']}/requests").json()
+    assert len(reqs) == scan["requests_made"]
+    assert [r["seq"] for r in reqs] == list(range(1, len(reqs) + 1))
+    assert all(r["method"] == "GET" and r["url"].startswith(target.base_url) for r in reqs)
+    # Each request is attributed to the check that sent it, matching the coverage.
+    per_check: dict[str, int] = {}
+    for r in reqs:
+        per_check[r["check"]] = per_check.get(r["check"], 0) + 1
+    assert per_check == {k: v["requests"] for k, v in scan["engines"].items()}
+    assert any(r["url"].endswith("/.env") and r["status"] == 200 for r in reqs)
+
+    tail = client.get(f"/api/scans/{scan['id']}/requests?after={len(reqs) - 2}").json()
+    assert [r["seq"] for r in tail] == [len(reqs) - 1, len(reqs)]
+
+
+def test_request_log_is_visible_while_scan_runs(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    """Requests are committed as they're sent, before the scan itself finishes."""
+    import time
+
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.TESTER))
+    plan = client.post(
+        f"/api/targets/{target.id}/scans", json={"profile": "full", "intensity": "thorough"}
+    ).json()
+    client.post(f"/api/scans/{plan['id']}/approve", json={})
+    seen_mid_run = 0
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        n = len(client.get(f"/api/scans/{plan['id']}/requests").json())
+        status = client.get(f"/api/scans/{plan['id']}").json()["status"]
+        if status == "completed":
+            break
+        seen_mid_run = max(seen_mid_run, n)
+        time.sleep(0.1)
+    assert seen_mid_run > 0
+    final = client.get(f"/api/scans/{plan['id']}").json()
+    assert final["status"] == "completed"
+    assert len(client.get(f"/api/scans/{plan['id']}/requests").json()) == final["requests_made"]
