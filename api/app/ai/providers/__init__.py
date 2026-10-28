@@ -66,9 +66,7 @@ def model_provider(settings) -> Provider:
     """Build the model backend for a model-backed mode."""
     mode = current_mode(settings)
     if mode == AiMode.SELF_HOSTED:
-        return SelfHostedProvider(
-            settings.ai_base_url, settings.ai_model, settings.ai_api_key
-        )
+        return SelfHostedProvider(settings.ai_base_url, settings.ai_model, settings.ai_api_key)
     if mode == AiMode.ANTHROPIC:
         return AnthropicProvider(settings.ai_api_key, settings.ai_model)
     raise AiConfigError(f"mode {mode} has no model provider")

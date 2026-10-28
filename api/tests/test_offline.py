@@ -32,10 +32,16 @@ def _write(path: str, data: bytes) -> str:
 
 def _make_bundle(tmp: str, version: str, signer=None) -> str:
     signer = signer or _dev_signer()
-    nvd = _write(os.path.join(tmp, "nvd.json"), json.dumps(
-        {"vulnerabilities": [{"id": "CVE-2021-41773"}, {"id": "CVE-2014-0160"}]}).encode())
-    cwe = _write(os.path.join(tmp, "cwe.json"), json.dumps(
-        {"mappings": [{"cwe": "CWE-79", "owasp": "A03:2021"}]}).encode())
+    nvd = _write(
+        os.path.join(tmp, "nvd.json"),
+        json.dumps(
+            {"vulnerabilities": [{"id": "CVE-2021-41773"}, {"id": "CVE-2014-0160"}]}
+        ).encode(),
+    )
+    cwe = _write(
+        os.path.join(tmp, "cwe.json"),
+        json.dumps({"mappings": [{"cwe": "CWE-79", "owasp": "A03:2021"}]}).encode(),
+    )
     out = os.path.join(tmp, f"bundle-{version}.riftbundle")
     bundle.pack({"nvd_cve": nvd, "cwe_owasp": cwe}, version, signer, out, created_at="2026-10-27")
     return out
@@ -116,8 +122,13 @@ def test_bundle_content_tamper_detected() -> None:
 
 def _license(signer, *, cap=0, modules=None, expires, grace=14):
     lic = lic_mod.License(
-        license_id="RS-TEST", org="Acme Corp", target_cap=cap, modules=modules or [],
-        issued_at="2026-01-01", expires_at=expires, grace_days=grace,
+        license_id="RS-TEST",
+        org="Acme Corp",
+        target_cap=cap,
+        modules=modules or [],
+        issued_at="2026-01-01",
+        expires_at=expires,
+        grace_days=grace,
     )
     return lic_mod.issue(lic, signer)
 
@@ -138,12 +149,16 @@ def test_license_states() -> None:
     assert lic_mod.verify(expired, pub, today).state == lic_mod.LicenseState.EXPIRED
 
     # wrong key / tampered payload -> INVALID
-    assert lic_mod.verify(valid, signing.LocalSigner.generate().public_key_pem(), today).state \
+    assert (
+        lic_mod.verify(valid, signing.LocalSigner.generate().public_key_pem(), today).state
         == lic_mod.LicenseState.INVALID
+    )
     wrapper = json.loads(valid)
     wrapper["payload"] = wrapper["payload"].replace("Acme Corp", "Evil Corp")
-    assert lic_mod.verify(json.dumps(wrapper).encode(), pub, today).state \
+    assert (
+        lic_mod.verify(json.dumps(wrapper).encode(), pub, today).state
         == lic_mod.LicenseState.INVALID
+    )
 
 
 def test_license_helpers() -> None:

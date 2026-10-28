@@ -20,12 +20,12 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     bind = op.get_bind()
-    sa.Enum(
-        "spec", "planner", "triage", "reporter", "remediation", name="ai_agent_kind"
-    ).create(bind, checkfirst=True)
-    sa.Enum(
-        "pending", "applied", "approved", "rejected", name="ai_proposal_status"
-    ).create(bind, checkfirst=True)
+    sa.Enum("spec", "planner", "triage", "reporter", "remediation", name="ai_agent_kind").create(
+        bind, checkfirst=True
+    )
+    sa.Enum("pending", "applied", "approved", "rejected", name="ai_proposal_status").create(
+        bind, checkfirst=True
+    )
 
     op.create_table(
         "ai_proposals",

@@ -105,7 +105,11 @@ def jira_bytes(dataset: dict) -> bytes:
         ]
         res = f.get("resolution")
         if res:
-            lines += ["", f"Short-term: {res['short_term']}", f"Permanent fix: {res['permanent_fix']}"]
+            lines += [
+                "",
+                f"Short-term: {res['short_term']}",
+                f"Permanent fix: {res['permanent_fix']}",
+            ]
         issues.append(
             {
                 "summary": f"[{f['severity'].capitalize()}] {f['title']}",

@@ -201,11 +201,22 @@ def approve_scan(
                 return
             a = adb.get(User, actor_id)
             audit.record(
-                adb, actor=a, action="scan.executed", entity_type="scan", entity_id=done.id,
-                engagement_id=done.engagement_id, target_id=done.target_id, ip=ip,
-                details={"status": done.status.value, "findings_total": done.findings_total,
-                         "findings_new": done.findings_new, "requests_made": done.requests_made,
-                         "requests_blocked": done.requests_blocked, "error": done.error},
+                adb,
+                actor=a,
+                action="scan.executed",
+                entity_type="scan",
+                entity_id=done.id,
+                engagement_id=done.engagement_id,
+                target_id=done.target_id,
+                ip=ip,
+                details={
+                    "status": done.status.value,
+                    "findings_total": done.findings_total,
+                    "findings_new": done.findings_new,
+                    "requests_made": done.requests_made,
+                    "requests_blocked": done.requests_blocked,
+                    "error": done.error,
+                },
             )
             adb.commit()
 

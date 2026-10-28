@@ -145,9 +145,7 @@ def build_dataset(db: Session, engagement: Engagement, lang: str, generated_by: 
     host_by_id = {t.id: t.hostname for t in targets}
     stack_by_id = {t.id: t.tech_stack for t in targets}
 
-    findings = db.scalars(
-        select(Finding).where(Finding.engagement_id == engagement.id)
-    ).all()
+    findings = db.scalars(select(Finding).where(Finding.engagement_id == engagement.id)).all()
     idx = _resolution_index(db, {f.cwe for f in findings if f.cwe})
 
     fdicts = [
@@ -159,8 +157,13 @@ def build_dataset(db: Session, engagement: Engagement, lang: str, generated_by: 
         )
         for f in findings
     ]
-    fdicts.sort(key=lambda f: (_PRIO_RANK[Priority(f["priority"]) if f["priority"] else None],
-                               _SEV_RANK[Severity(f["severity"])], -f["cvss4_score"]))
+    fdicts.sort(
+        key=lambda f: (
+            _PRIO_RANK[Priority(f["priority"]) if f["priority"] else None],
+            _SEV_RANK[Severity(f["severity"])],
+            -f["cvss4_score"],
+        )
+    )
 
     return {
         "meta": {
@@ -180,7 +183,9 @@ def build_dataset(db: Session, engagement: Engagement, lang: str, generated_by: 
             "window_start": engagement.window_start.isoformat(),
             "window_end": engagement.window_end.isoformat(),
             "roe_signed_by": engagement.roe_signed_by,
-            "roe_signed_on": engagement.roe_signed_on.isoformat() if engagement.roe_signed_on else None,
+            "roe_signed_on": engagement.roe_signed_on.isoformat()
+            if engagement.roe_signed_on
+            else None,
         },
         "targets": [
             {

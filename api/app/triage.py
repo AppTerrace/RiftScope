@@ -25,21 +25,38 @@ _ACTIVE = (
 )
 
 ALLOWED_TRANSITIONS: dict[FindingStatus, set[FindingStatus]] = {
-    FindingStatus.OPEN: {FindingStatus.CONFIRMED, FindingStatus.FALSE_POSITIVE,
-                         FindingStatus.RISK_ACCEPTED},
-    FindingStatus.CONFIRMED: {FindingStatus.ASSIGNED, FindingStatus.OPEN,
-                              FindingStatus.FALSE_POSITIVE, FindingStatus.RISK_ACCEPTED},
-    FindingStatus.ASSIGNED: {FindingStatus.IN_PROGRESS, FindingStatus.CONFIRMED,
-                             FindingStatus.RISK_ACCEPTED, FindingStatus.FALSE_POSITIVE},
-    FindingStatus.IN_PROGRESS: {FindingStatus.FIX_CLAIMED, FindingStatus.ASSIGNED,
-                                FindingStatus.RISK_ACCEPTED},
+    FindingStatus.OPEN: {
+        FindingStatus.CONFIRMED,
+        FindingStatus.FALSE_POSITIVE,
+        FindingStatus.RISK_ACCEPTED,
+    },
+    FindingStatus.CONFIRMED: {
+        FindingStatus.ASSIGNED,
+        FindingStatus.OPEN,
+        FindingStatus.FALSE_POSITIVE,
+        FindingStatus.RISK_ACCEPTED,
+    },
+    FindingStatus.ASSIGNED: {
+        FindingStatus.IN_PROGRESS,
+        FindingStatus.CONFIRMED,
+        FindingStatus.RISK_ACCEPTED,
+        FindingStatus.FALSE_POSITIVE,
+    },
+    FindingStatus.IN_PROGRESS: {
+        FindingStatus.FIX_CLAIMED,
+        FindingStatus.ASSIGNED,
+        FindingStatus.RISK_ACCEPTED,
+    },
     FindingStatus.FIX_CLAIMED: {FindingStatus.RETEST, FindingStatus.IN_PROGRESS},
     # RETEST transitions to CLOSED / REOPENED are driven by the retest result,
     # but a human may also resolve manually.
-    FindingStatus.RETEST: {FindingStatus.CLOSED, FindingStatus.REOPENED,
-                           FindingStatus.IN_PROGRESS},
-    FindingStatus.REOPENED: {FindingStatus.ASSIGNED, FindingStatus.IN_PROGRESS,
-                             FindingStatus.RISK_ACCEPTED, FindingStatus.FALSE_POSITIVE},
+    FindingStatus.RETEST: {FindingStatus.CLOSED, FindingStatus.REOPENED, FindingStatus.IN_PROGRESS},
+    FindingStatus.REOPENED: {
+        FindingStatus.ASSIGNED,
+        FindingStatus.IN_PROGRESS,
+        FindingStatus.RISK_ACCEPTED,
+        FindingStatus.FALSE_POSITIVE,
+    },
     FindingStatus.CLOSED: {FindingStatus.REOPENED},
     FindingStatus.REMEDIATED: {FindingStatus.REOPENED},  # back-compat alias of CLOSED
     FindingStatus.RISK_ACCEPTED: {FindingStatus.OPEN, FindingStatus.REOPENED},

@@ -47,9 +47,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(LicenseBlock)
     async def _license_block(request: Request, exc: LicenseBlock) -> Response:
-        return JSONResponse(
-            {"detail": {"message": exc.message, "code": exc.code}}, status_code=403
-        )
+        return JSONResponse({"detail": {"message": exc.message, "code": exc.code}}, status_code=403)
 
     @app.middleware("http")
     async def csrf_and_headers(

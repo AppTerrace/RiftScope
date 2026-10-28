@@ -74,13 +74,17 @@ def _findings_table(doc, findings: list[dict], lang: str) -> None:
     table = doc.add_table(rows=1, cols=5)
     table.style = "Table Grid"
     hdr = table.rows[0].cells
-    for i, key in enumerate(["fld.severity", "fld.priority", "fld.finding", "fld.target", "fld.status"]):
+    for i, key in enumerate(
+        ["fld.severity", "fld.priority", "fld.finding", "fld.target", "fld.status"]
+    ):
         hdr[i].paragraphs[0].add_run(t(lang, key)).bold = True
     for f in findings:
         cells = table.add_row().cells
         _sev_run(cells[0].paragraphs[0], lang, f["severity"])
         cells[1].text = (f["priority"] or "").upper()
-        cells[2].text = f"{f['title']}\n{f['cwe']}" + (f" · {f['endpoint']}" if f["endpoint"] else "")
+        cells[2].text = f"{f['title']}\n{f['cwe']}" + (
+            f" · {f['endpoint']}" if f["endpoint"] else ""
+        )
         cells[3].text = f["target_hostname"]
         cells[4].text = status_label(lang, f["status"])
 
@@ -96,10 +100,16 @@ def _finding_block(doc, f: dict, lang: str) -> None:
     table = doc.add_table(rows=0, cols=2)
     table.style = "Table Grid"
     kv = [
-        (t(lang, "fld.severity"), f"{sev_label(lang, f['severity'])} · CVSS 4.0 {f['cvss4_score']:.1f}"),
+        (
+            t(lang, "fld.severity"),
+            f"{sev_label(lang, f['severity'])} · CVSS 4.0 {f['cvss4_score']:.1f}",
+        ),
         (t(lang, "fld.priority"), (f["priority"] or "—").upper()),
         (t(lang, "fld.status"), status_label(lang, f["status"])),
-        (t(lang, "fld.location"), (f["endpoint"] or "—") + (f" · {f['param']}" if f["param"] else "")),
+        (
+            t(lang, "fld.location"),
+            (f["endpoint"] or "—") + (f" · {f['param']}" if f["param"] else ""),
+        ),
         ("CWE / OWASP", f"{f['cwe'] or '—'} · {f['owasp_category'] or '—'}"),
         (t(lang, "fld.confidence"), f["confidence"].capitalize()),
     ]
@@ -123,8 +133,9 @@ def _finding_block(doc, f: dict, lang: str) -> None:
     doc.add_paragraph()
 
 
-def render_docx(dataset: dict, kind: str, lang: str, delta: dict | None = None,
-                base_meta: dict | None = None) -> bytes:
+def render_docx(
+    dataset: dict, kind: str, lang: str, delta: dict | None = None, base_meta: dict | None = None
+) -> bytes:
     doc = Document()
     doc.add_paragraph(t(lang, "common.tool_by") + " · " + t(lang, "common.confidential"))
     doc.add_heading(t(lang, f"title.{kind}"), level=0)
@@ -135,9 +146,14 @@ def render_docx(dataset: dict, kind: str, lang: str, delta: dict | None = None,
         if stats["open"] == 0:
             intro = t(lang, "exec.clean")
         else:
-            intro = t(lang, "exec.intro", open=stats["open"], targets=len(dataset["targets"]),
-                      sev=sev_label(lang, stats["highest_open_severity"] or "info"),
-                      pct=stats["remediation_pct"])
+            intro = t(
+                lang,
+                "exec.intro",
+                open=stats["open"],
+                targets=len(dataset["targets"]),
+                sev=sev_label(lang, stats["highest_open_severity"] or "info"),
+                pct=stats["remediation_pct"],
+            )
         doc.add_paragraph()
         doc.add_paragraph(intro)
         _stat_line(doc, dataset, lang)
@@ -182,14 +198,24 @@ def render_docx(dataset: dict, kind: str, lang: str, delta: dict | None = None,
         doc.add_paragraph(t(lang, "closure.subject", eng=eng["name"])).runs[0].bold = True
         for key in ("closure.body1", "closure.body2", "closure.body3"):
             doc.add_paragraph(
-                t(lang, key, org=eng["organization"], eng=eng["name"], window=_window(eng),
-                  total=stats["total"], resolved=stats["resolved"], accepted=stats["risk_accepted"])
+                t(
+                    lang,
+                    key,
+                    org=eng["organization"],
+                    eng=eng["name"],
+                    window=_window(eng),
+                    total=stats["total"],
+                    resolved=stats["resolved"],
+                    accepted=stats["risk_accepted"],
+                )
             )
         doc.add_paragraph()
         doc.add_paragraph(t(lang, "closure.regards"))
         sp = doc.add_paragraph()
         sp.add_run("RiftScope").bold = True
-        sp.add_run(f"\n{t(lang, 'closure.prepared_by')}: {dataset['meta']['generated_by']}\n{_fmt_dt(date.today().isoformat())}")
+        sp.add_run(
+            f"\n{t(lang, 'closure.prepared_by')}: {dataset['meta']['generated_by']}\n{_fmt_dt(date.today().isoformat())}"
+        )
 
     out = io.BytesIO()
     doc.save(out)

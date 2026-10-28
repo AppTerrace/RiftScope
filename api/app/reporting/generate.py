@@ -75,15 +75,17 @@ def generate(
     base_meta = None
     if kind == ReportKind.DELTA:
         base_snapshot = dict(base_report.snapshot) if base_report else {}
-        base_meta = (
-            {"generated_at": base_report.created_at.isoformat()} if base_report else None
-        )
+        base_meta = {"generated_at": base_report.created_at.isoformat()} if base_report else None
         delta_result = delta_mod.compute_delta(data, base_snapshot)
 
     if fmt == ReportFormat.JSON:
         if kind == ReportKind.DELTA:
-            payload = {"meta": data["meta"], "engagement": data["engagement"],
-                       "base": base_meta, "delta": delta_result}
+            payload = {
+                "meta": data["meta"],
+                "engagement": data["engagement"],
+                "base": base_meta,
+                "delta": delta_result,
+            }
             body = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
         else:
             body = machine.json_bytes(data)

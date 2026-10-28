@@ -214,9 +214,7 @@ def test_risk_accept(client, make_user, login, make_engagement, db, vuln_server)
     fid = _header_finding(client, target.id)["id"]
 
     until = (date.today() + timedelta(days=90)).isoformat()
-    r = client.post(
-        f"/api/findings/{fid}/risk-accept", json={"until": until, "reason": "control"}
-    )
+    r = client.post(f"/api/findings/{fid}/risk-accept", json={"until": until, "reason": "control"})
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["status"] == "risk_accepted"

@@ -89,7 +89,10 @@ def verify(data: bytes, public_key_pem: bytes, today: date | None = None) -> Lic
 
     if not signing.verify(public_key_pem, payload_str.encode("utf-8"), signature):
         return LicenseStatus(
-            LicenseState.INVALID, None, None, None,
+            LicenseState.INVALID,
+            None,
+            None,
+            None,
             "License signature does not verify against the trusted vendor key",
         )
     try:
@@ -111,17 +114,26 @@ def verify(data: bytes, public_key_pem: bytes, today: date | None = None) -> Lic
     grace_end = expires + timedelta(days=lic.grace_days)
     if today <= expires:
         return LicenseStatus(
-            LicenseState.VALID, lic, days_to_expiry, lic.grace_days,
+            LicenseState.VALID,
+            lic,
+            days_to_expiry,
+            lic.grace_days,
             f"Licensed to {lic.org}; {days_to_expiry} day(s) remaining",
         )
     if today <= grace_end:
         grace_left = (grace_end - today).days
         return LicenseStatus(
-            LicenseState.GRACE, lic, days_to_expiry, grace_left,
+            LicenseState.GRACE,
+            lic,
+            days_to_expiry,
+            grace_left,
             f"License expired; {grace_left} day(s) of grace left — renew soon",
         )
     return LicenseStatus(
-        LicenseState.EXPIRED, lic, days_to_expiry, 0,
+        LicenseState.EXPIRED,
+        lic,
+        days_to_expiry,
+        0,
         "License expired and past its grace period; renew to resume testing",
     )
 

@@ -16,9 +16,7 @@ from app.enums import CatalogFunctionStatus
 from app.models import CatalogFunction, Target
 
 
-def focus_scope_endpoints(
-    db: Session, target: Target, function_ids: list[uuid.UUID]
-) -> list[dict]:
+def focus_scope_endpoints(db: Session, target: Target, function_ids: list[uuid.UUID]) -> list[dict]:
     """Resolve approved catalog functions for this target into scoped endpoints.
 
     Only APPROVED functions belonging to the target are scoped; anything else

@@ -47,7 +47,9 @@ def sarif_bytes(dataset: dict) -> bytes:
                 },
             }
             if f["cwe"]:
-                rule["helpUri"] = f"https://cwe.mitre.org/data/definitions/{f['cwe'].split('-')[-1]}.html"
+                rule["helpUri"] = (
+                    f"https://cwe.mitre.org/data/definitions/{f['cwe'].split('-')[-1]}.html"
+                )
             res = f.get("resolution")
             if res:
                 rule["help"] = {

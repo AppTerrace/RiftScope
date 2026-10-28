@@ -33,8 +33,10 @@ def _issue(args: argparse.Namespace) -> int:
     data = lic_mod.issue(lic, signer)
     with open(args.out, "wb") as fh:
         fh.write(data)
-    print(f"Issued {args.out}  id={lic.license_id} org={lic.org!r} cap={lic.target_cap} "
-          f"modules={lic.modules or 'all'} expires={lic.expires_at} key_id={signer.key_id()}")
+    print(
+        f"Issued {args.out}  id={lic.license_id} org={lic.org!r} cap={lic.target_cap} "
+        f"modules={lic.modules or 'all'} expires={lic.expires_at} key_id={signer.key_id()}"
+    )
     return 0
 
 

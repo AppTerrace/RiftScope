@@ -233,9 +233,7 @@ def test_reporter_propose_and_approve(client, make_user, login, make_target, db)
 def test_planner_approve_creates_awaiting_scan(client, make_user, login, make_target, db):
     c = login(make_user(Role.LEAD))
     target = make_target(ready=True)
-    p = c.post(
-        "/api/ai/proposals", json={"agent": "planner", "subject_id": str(target.id)}
-    ).json()
+    p = c.post("/api/ai/proposals", json={"agent": "planner", "subject_id": str(target.id)}).json()
     assert p["proposed"]["profile"] in ("quick", "full", "focus")
     a = c.post(f"/api/ai/proposals/{p['id']}/approve").json()
     assert a["status"] == "applied" and a["apply_ref"].startswith("scan:")
@@ -284,9 +282,7 @@ def test_spec_approve_applies_dispositions(client, make_user, login, make_target
     c = login(make_user(Role.LEAD))
     target = make_target(ready=True)
     spec = _spec_with_functions(db, target)
-    p = c.post(
-        "/api/ai/proposals", json={"agent": "spec", "subject_id": str(spec.id)}
-    ).json()
+    p = c.post("/api/ai/proposals", json={"agent": "spec", "subject_id": str(spec.id)}).json()
     assert len(p["proposed"]["dispositions"]) == 3
     assert c.post(f"/api/ai/proposals/{p['id']}/approve").status_code == 200
 
@@ -318,9 +314,7 @@ def test_developer_can_propose_but_not_approve(client, make_user, login, make_ta
 
 def test_disabled_blocks_propose(client, make_user, login, make_target, db, monkeypatch):
     finding = _finding(db, make_target(ready=True))
-    monkeypatch.setattr(
-        service, "get_settings", lambda: _settings(ai_enabled=False)
-    )
+    monkeypatch.setattr(service, "get_settings", lambda: _settings(ai_enabled=False))
     c = login(make_user(Role.LEAD))
     r = c.post("/api/ai/proposals", json={"agent": "triage", "subject_id": str(finding.id)})
     assert r.status_code == 403
