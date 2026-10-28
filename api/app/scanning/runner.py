@@ -103,20 +103,40 @@ def _run_engines(
     report: dict = {}
     for tc in engine_classes:
         engine = ENGINES[ScanEngine(tc.value)]
+        refused: list[str] = []
         if engine.is_available():
-            with ProxyThread(ctx) as proxy:
-                result = engine.run(base_url, proxy.proxy_url, templates_dir=nuclei_templates_dir)
+            with ProxyThread(ctx, halt_check=killswitch.is_halted) as proxy:
+                result = engine.run(
+                    base_url,
+                    proxy.proxy_url,
+                    templates_dir=nuclei_templates_dir,
+                    halt_check=killswitch.is_halted,
+                )
+                refused = list(proxy.denials)
         else:
             from app.scanning.engines import EngineResult
 
             result = EngineResult(
                 engine.engine, False, [], f"{tc.value} is not installed on this host"
             )
+        detail = result.detail
+        if refused:
+            # Out-of-scope traffic the engine tried; otherwise these fail silently.
+            detail = "; ".join(
+                d
+                for d in (
+                    detail,
+                    f"{len(refused)} connection(s) refused by the scope proxy: {refused[0]}",
+                )
+                if d
+            )
         report[tc.value] = {
             "available": result.available,
             "findings": len(result.findings),
-            "detail": result.detail,
+            "detail": detail,
         }
+        if result.requests is not None:
+            report[tc.value]["requests"] = result.requests
         for rf in result.findings:
             rf.test_class = tc.value
         raw.extend(result.findings)

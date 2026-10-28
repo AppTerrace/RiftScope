@@ -50,7 +50,7 @@ export function OrganizationsPage() {
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
           ) : query.data && query.data.length > 0 ? (
-            <Table framed={false}>
+            <Table className="@max-lg:[&_tr>*:nth-child(2)]:hidden" framed={false}>
               <Thead>
                 <Tr>
                   <Th>Organization</Th>

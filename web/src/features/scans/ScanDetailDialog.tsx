@@ -59,7 +59,12 @@ function Coverage({
           >
             <span className="text-fg">
               {checkLabel(tc)}
-              {c && !c.available && <span className="ml-1.5 text-fg-subtle">· {c.detail || "unavailable"}</span>}
+              {/* Engines report what happened here: unavailable, failed, stopped, or templates run. */}
+              {c && (c.detail || !c.available) && (
+                <span className={cn("ml-1.5", c.available ? "text-fg-subtle" : "text-danger")}>
+                  · {c.detail || "unavailable"}
+                </span>
+              )}
             </span>
             <span className="text-right font-mono tabular-nums text-fg-muted">{c?.requests ?? "—"}</span>
             <span className="text-right font-mono tabular-nums text-fg">{c ? c.findings : "—"}</span>

@@ -43,6 +43,12 @@ jobs:
         run: |
           uv run alembic upgrade head
           uv run alembic downgrade base
+      # The report tests render real PDFs through app/reporting/html_to_pdf.cjs,
+      # the same Node + Playwright + Chromium path the API image ships.
+      - name: PDF toolchain (Playwright + Chromium)
+        run: |
+          npm install --no-save --no-package-lock playwright@1.49.1
+          npx playwright install --with-deps chromium
       - name: Pytest
         run: uv run pytest -q
 

@@ -40,7 +40,7 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
 
   if (scan.status === "awaiting_approval") {
     return (
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
         <Button
           size={size}
           variant="danger"

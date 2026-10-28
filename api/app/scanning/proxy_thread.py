@@ -5,14 +5,16 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable
 
 from app.scanning.egress_proxy import EgressProxy
 from app.scanning.policy import EgressContext
 
 
 class ProxyThread:
-    def __init__(self, ctx: EgressContext) -> None:
+    def __init__(self, ctx: EgressContext, halt_check: Callable[[], bool] | None = None) -> None:
         self.ctx = ctx
+        self.halt_check = halt_check
         self.proxy: EgressProxy | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -29,7 +31,7 @@ class ProxyThread:
     def _run(self) -> None:
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
-        self.proxy = EgressProxy(self.ctx)
+        self.proxy = EgressProxy(self.ctx, halt_check=self.halt_check)
         self._loop.run_until_complete(self.proxy.start())
         self._ready.set()
         self._loop.run_forever()

@@ -2,23 +2,23 @@ import type { HTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
 
 import { cn } from "@/lib/cn";
 
-/** Dense data table. Wrap in a Panel or use `framed` for its own border. */
+/** Dense data table. Wrap in a Panel or use `framed` for its own border.
+ *  The wrapper is a size container: a table fits its panel by hiding its least
+ *  important columns with container-query classes on the table, e.g.
+ *  `@max-3xl:[&_tr>*:nth-child(5)]:hidden`, instead of scrolling sideways. */
 export function Table({
   className,
   framed = true,
-  minWidth = "40rem",
-  style,
   ...props
-}: HTMLAttributes<HTMLTableElement> & { framed?: boolean; minWidth?: string }) {
+}: HTMLAttributes<HTMLTableElement> & { framed?: boolean }) {
   return (
     <div
       className={cn(
-        "overflow-x-auto",
+        "@container overflow-x-auto",
         framed && "rounded-[var(--radius-lg)] border border-border bg-surface",
       )}
     >
-      {/* A floor width: on a phone the table scrolls sideways instead of crushing its columns. */}
-      <table className={cn("w-full border-collapse text-sm", className)} style={{ minWidth, ...style }} {...props} />
+      <table className={cn("w-full border-collapse text-sm", className)} {...props} />
     </div>
   );
 }
@@ -60,7 +60,7 @@ export function Th({ className, ...props }: ThHTMLAttributes<HTMLTableCellElemen
 export function Td({ className, ...props }: TdHTMLAttributes<HTMLTableCellElement>) {
   return (
     <td
-      className={cn("h-11 px-3 align-middle text-fg first:pl-3.5 last:pr-3.5", className)}
+      className={cn("h-11 px-3 py-2 align-middle text-fg first:pl-3.5 last:pr-3.5", className)}
       {...props}
     />
   );

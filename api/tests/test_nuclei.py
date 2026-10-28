@@ -27,6 +27,7 @@ def test_command_is_airgapped_and_proxied() -> None:
     assert "-disable-update-check" in cmd  # never fetch templates at runtime
     assert "-no-interactsh" in cmd  # no external OOB server
     assert "-dast=false" in cmd  # non-destructive only
+    assert "-stats-json" in cmd  # request/template counts for coverage
 
 
 def test_run_unavailable_without_binary() -> None:
@@ -58,15 +59,99 @@ def test_run_parses_jsonl(monkeypatch) -> None:
             "matched-at": "http://t/cgi-bin/.%2e/",
         }
     )
-    monkeypatch.setattr(
-        engines.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=line + "\n", stderr="")
-    )
+    stats = json.dumps({"requests": "240", "templates": "12", "matched": "1", "errors": "0"})
+    fake = _FakePopen(stdout=line + "\n", stderr=stats + "\n")
+    monkeypatch.setattr(engines.subprocess, "Popen", fake)
     result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir="/tpl")
-    assert result.available is True and len(result.findings) == 1
+    assert result.available is True and len(result.findings) == 1  # the stats line isn't one
     f = result.findings[0]
     assert f.engine == ScanEngine.NUCLEI and f.cwe == "CWE-22"
     assert f.cve == "CVE-2021-41773"
     assert f.severity.value == "critical" and f.endpoint.startswith("/cgi-bin")
+    # Request count comes from Nuclei's own stats.
+    assert result.requests == 240 and result.detail == "12 templates run"
+    # Nuclei gets a writable home: the runtime user has none.
+    assert fake.kwargs["env"]["HOME"] != os.environ.get("HOME")
+
+
+class _FakePopen:
+    """Stands in for subprocess.Popen: finishes with the given output, or keeps
+    running (communicate times out) until terminated."""
+
+    def __init__(self, stdout: str = "", stderr: str = "", returncode: int = 0, hang=False):
+        self.out, self.err, self.code, self.hang = stdout, stderr, returncode, hang
+        self.terminated = False
+        self.kwargs: dict = {}
+
+    def __call__(self, argv, **kwargs):
+        self.argv, self.kwargs = argv, kwargs
+        assert os.path.isdir(kwargs["env"]["HOME"])
+        return self
+
+    def communicate(self, timeout=None):
+        if self.hang and not self.terminated:
+            raise engines.subprocess.TimeoutExpired("nuclei", timeout)
+        self.returncode = -15 if self.terminated else self.code
+        return self.out, self.err
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    def kill(self) -> None:
+        self.terminated = True
+
+
+def test_run_surfaces_a_failed_start(monkeypatch) -> None:
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    err = "\x1b[31m[FTL]\x1b[0m Could not create runner: no such file or directory\n"
+    monkeypatch.setattr(engines.subprocess, "Popen", _FakePopen(stderr=err, returncode=1))
+    result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir="/tpl")
+    assert result.findings == []
+    assert result.detail == (
+        "nuclei exited with code 1: [FTL] Could not create runner: no such file or directory"
+    )
+
+
+def test_run_stops_on_the_kill_switch_and_keeps_partial_results(monkeypatch) -> None:
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    line = json.dumps({"template-id": "x", "info": {"name": "X", "severity": "low"}})
+    fake = _FakePopen(stdout=line + "\n", hang=True)
+    monkeypatch.setattr(engines.subprocess, "Popen", fake)
+    result = NucleiEngine().run(
+        "http://t/", "http://127.0.0.1:9", templates_dir="/tpl", halt_check=lambda: True
+    )
+    assert fake.terminated and result.detail == "stopped by the kill switch"
+    assert len(result.findings) == 1
+
+
+def test_run_stops_at_the_time_limit(monkeypatch) -> None:
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    fake = _FakePopen(hang=True)
+    monkeypatch.setattr(engines.subprocess, "Popen", fake)
+    result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir="/tpl", timeout=1)
+    assert fake.terminated and result.detail.startswith("stopped after 1s")
+
+
+def test_scope_proxy_refuses_everything_once_halted() -> None:
+    import socket
+    from datetime import UTC, datetime, timedelta
+
+    from app.scanning.policy import EgressContext
+    from app.scanning.proxy_thread import ProxyThread
+
+    now = datetime.now(UTC)
+    ctx = EgressContext(
+        allowed_hosts=frozenset({"api.example.test"}),
+        window_start=now - timedelta(hours=1),
+        window_end=now + timedelta(hours=1),
+    )
+    with (
+        ProxyThread(ctx, halt_check=lambda: True) as proxy,
+        socket.create_connection((proxy.host, proxy.port), timeout=5) as s,
+    ):
+        s.sendall(b"CONNECT api.example.test:443 HTTP/1.1\r\n\r\n")
+        reply = s.recv(1024).decode()
+    assert reply.startswith("HTTP/1.1 403") and "kill switch" in reply
 
 
 def test_resolve_templates_from_configured_dir(monkeypatch) -> None:

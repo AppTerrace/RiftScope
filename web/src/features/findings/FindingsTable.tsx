@@ -46,7 +46,14 @@ export function FindingsTable({
 
   return (
     <>
-      <Table framed={false} minWidth="56rem">
+      <Table
+        framed={false}
+        className={
+          showHost
+            ? "@max-4xl:[&_tr>*:nth-child(7)]:hidden @max-3xl:[&_tr>*:nth-child(4)]:hidden @max-2xl:[&_tr>*:nth-child(1)]:hidden @max-xl:[&_tr>*:nth-child(5)]:hidden @max-lg:[&_tr>*:nth-child(6)]:hidden"
+            : "@max-3xl:[&_tr>*:nth-child(6)]:hidden @max-2xl:[&_tr>*:nth-child(1)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(5)]:hidden"
+        }
+      >
         <Thead>
           <Tr>
             <Th className="w-14">Prio</Th>
@@ -78,11 +85,11 @@ export function FindingsTable({
                   <span className="font-medium text-fg">{f.title}</span>
                   {f.is_manual && <Badge tone="outline" mono>manual</Badge>}
                 </div>
-                <div className="flex items-center gap-1.5 text-xs text-fg-subtle">
+                <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-subtle">
                   <span className="font-mono whitespace-nowrap">{f.cwe}</span>
                   {f.cve && <span className="font-mono whitespace-nowrap">· {f.cve}</span>}
                   {f.endpoint && (
-                    <span className="font-mono">
+                    <span className="min-w-0 font-mono [overflow-wrap:anywhere]">
                       · {f.endpoint}
                       {f.param && f.param !== f.cve && `?${f.param}`}
                     </span>
@@ -106,7 +113,7 @@ export function FindingsTable({
                   {FINDING_STATUS[f.status].label}
                 </Badge>
               </Td>
-              <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
+              <Td className="text-right font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
                 {relativeTime(f.last_seen_at)}
               </Td>
             </Tr>

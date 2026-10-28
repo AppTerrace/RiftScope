@@ -43,7 +43,7 @@ export function ScansPanel({ engagementId }: { engagementId: string }) {
         <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
       ) : query.data && query.data.length > 0 ? (
         <>
-        <Table framed={false}>
+        <Table className="@max-3xl:[&_tr>*:nth-child(4)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-sm:[&_tr>*:nth-child(2)]:hidden" framed={false}>
           <Thead>
             <Tr>
               <Th>Target</Th>
@@ -63,6 +63,10 @@ export function ScansPanel({ engagementId }: { engagementId: string }) {
                     <div className="font-mono text-xs text-fg">{s.target_hostname}</div>
                     <div className="text-xs text-fg-subtle">
                       {SCAN_PROFILE[s.profile].label} · {SCAN_INTENSITY[s.intensity].label}
+                    </div>
+                    {/* The Status column folds in here when the table is narrow. */}
+                    <div className="mt-1 @sm:hidden">
+                      <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />
                     </div>
                   </Td>
                   <Td>

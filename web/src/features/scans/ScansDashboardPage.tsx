@@ -87,7 +87,7 @@ export function ScansDashboardPage() {
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
           ) : rows.length > 0 ? (
             <>
-            <Table framed={false}>
+            <Table className="@max-3xl:[&_tr>*:nth-child(5)]:hidden @max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-sm:[&_tr>*:nth-child(3)]:hidden" framed={false}>
               <Thead>
                 <Tr>
                   <Th>Target</Th>
@@ -112,6 +112,10 @@ export function ScansDashboardPage() {
                         >
                           {s.target_hostname}
                         </Link>
+                        {/* The Status column folds in here when the table is narrow. */}
+                        <div className="mt-1 @sm:hidden">
+                          <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />
+                        </div>
                       </Td>
                       <Td>
                         <span className="text-sm text-fg">{SCAN_PROFILE[s.profile].label}</span>
