@@ -32,8 +32,15 @@ def upgrade() -> None:
         sa.Column("id", sa.UUID(), nullable=False),
         sa.Column("engagement_id", sa.UUID(), nullable=False),
         sa.Column("kind", postgresql.ENUM(name="report_kind", create_type=False), nullable=False),
-        sa.Column("format", postgresql.ENUM(name="report_format", create_type=False), nullable=False),
-        sa.Column("lang", postgresql.ENUM(name="report_lang", create_type=False), nullable=False, server_default="en"),
+        sa.Column(
+            "format", postgresql.ENUM(name="report_format", create_type=False), nullable=False
+        ),
+        sa.Column(
+            "lang",
+            postgresql.ENUM(name="report_lang", create_type=False),
+            nullable=False,
+            server_default="en",
+        ),
         sa.Column("title", sa.String(length=300), nullable=False, server_default=""),
         sa.Column("filename", sa.String(length=255), nullable=False),
         sa.Column("content_type", sa.String(length=100), nullable=False),
@@ -43,8 +50,12 @@ def upgrade() -> None:
         sa.Column("finding_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("base_report_id", sa.UUID(), nullable=True),
         sa.Column("generated_by", sa.UUID(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
+        sa.Column(
+            "updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.ForeignKeyConstraint(["engagement_id"], ["engagements.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["base_report_id"], ["reports.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["generated_by"], ["users.id"]),

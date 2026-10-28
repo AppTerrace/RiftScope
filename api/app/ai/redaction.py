@@ -37,6 +37,7 @@ def _mask(kind: str) -> str:
 # most specific / highest-entropy patterns run first so a broad rule can't shadow a
 # precise one.
 
+
 def _repl_header(kind: str):
     def _fn(m: re.Match[str]) -> str:
         return f"{m.group('name')}: {_mask(kind)}"

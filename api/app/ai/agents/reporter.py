@@ -46,9 +46,7 @@ class ReporterAgent(Agent):
         "aggregate statistics provided — do not invent specific findings. State the "
         "overall risk posture, the key risks, and the recommended next steps."
     )
-    schema_hint = (
-        '{"executive_summary": "…", "key_risks": ["…"], "recommended_next_steps": ["…"]}'
-    )
+    schema_hint = '{"executive_summary": "…", "key_risks": ["…"], "recommended_next_steps": ["…"]}'
 
     def gather(self, db: Session, subject_id: uuid.UUID) -> AgentInput:
         engagement = db.get(Engagement, subject_id)
@@ -113,7 +111,7 @@ class ReporterAgent(Agent):
         t = inp.context["totals"]
         org = inp.context["organization"]
         parts = [
-            f"RiftScope assessed {org} during the \"{inp.context['engagement']}\" engagement. "
+            f'RiftScope assessed {org} during the "{inp.context["engagement"]}" engagement. '
             f"{t['total']} findings were identified, of which {t['open']} remain open; "
             f"{t['remediation_pct']}% have been remediated."
         ]

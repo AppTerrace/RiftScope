@@ -88,7 +88,9 @@ pre { background: #f6f7f8; border: 1px solid #e3e6ea; border-radius: 5px; paddin
 
 
 def _sev_chip(lang: str, sev: str) -> str:
-    return f'<span class="chip" style="background:{_SEV_COLOR[sev]}">{_e(sev_label(lang, sev))}</span>'
+    return (
+        f'<span class="chip" style="background:{_SEV_COLOR[sev]}">{_e(sev_label(lang, sev))}</span>'
+    )
 
 
 def _cover(dataset: dict, lang: str, title_key: str) -> str:
@@ -103,8 +105,8 @@ def _cover(dataset: dict, lang: str, title_key: str) -> str:
     ]
     rowhtml = "".join(f"<tr><td>{_e(k)}</td><td>{_e(str(v))}</td></tr>" for k, v in rows)
     return f"""<div class="cover">
-  <span class="conf">{_e(t(lang, 'common.confidential'))}</span>
-  <div class="eyebrow">{_e(t(lang, 'common.tool_by'))}</div>
+  <span class="conf">{_e(t(lang, "common.confidential"))}</span>
+  <div class="eyebrow">{_e(t(lang, "common.tool_by"))}</div>
   <h1>{_e(t(lang, title_key))}</h1>
   <table class="meta">{rowhtml}</table>
 </div>"""
@@ -135,17 +137,21 @@ def _stat_cards(dataset: dict, lang: str) -> str:
         (s["risk_accepted"], t(lang, "stat.accepted")),
         (f"{s['remediation_pct']}%", t(lang, "stat.remediation")),
     ]
-    return '<div class="cards">' + "".join(
-        f'<div class="card"><div class="n">{_e(str(n))}</div><div class="l">{_e(lbl)}</div></div>'
-        for n, lbl in cards
-    ) + "</div>"
+    return (
+        '<div class="cards">'
+        + "".join(
+            f'<div class="card"><div class="n">{_e(str(n))}</div><div class="l">{_e(lbl)}</div></div>'
+            for n, lbl in cards
+        )
+        + "</div>"
+    )
 
 
 def _findings_table(findings: list[dict], lang: str) -> str:
     head = (
-        f"<tr><th>{_e(t(lang,'fld.severity'))}</th><th>{_e(t(lang,'fld.priority'))}</th>"
-        f"<th>{_e(t(lang,'fld.finding'))}</th><th>{_e(t(lang,'fld.target'))}</th>"
-        f"<th>{_e(t(lang,'fld.status'))}</th></tr>"
+        f"<tr><th>{_e(t(lang, 'fld.severity'))}</th><th>{_e(t(lang, 'fld.priority'))}</th>"
+        f"<th>{_e(t(lang, 'fld.finding'))}</th><th>{_e(t(lang, 'fld.target'))}</th>"
+        f"<th>{_e(t(lang, 'fld.status'))}</th></tr>"
     )
     body = ""
     for f in findings:
@@ -162,10 +168,16 @@ def _findings_table(findings: list[dict], lang: str) -> str:
 
 def _finding_detail(f: dict, lang: str) -> str:
     kv = [
-        (t(lang, "fld.severity"), f"{sev_label(lang, f['severity'])} · CVSS 4.0 {f['cvss4_score']:.1f}"),
+        (
+            t(lang, "fld.severity"),
+            f"{sev_label(lang, f['severity'])} · CVSS 4.0 {f['cvss4_score']:.1f}",
+        ),
         (t(lang, "fld.priority"), (f["priority"] or "—").upper()),
         (t(lang, "fld.status"), status_label(lang, f["status"])),
-        (t(lang, "fld.location"), (f["endpoint"] or "—") + (f" · {f['param']}" if f["param"] else "")),
+        (
+            t(lang, "fld.location"),
+            (f["endpoint"] or "—") + (f" · {f['param']}" if f["param"] else ""),
+        ),
         ("CWE / OWASP", f"{f['cwe'] or '—'} · {f['owasp_category'] or '—'}"),
         (t(lang, "fld.confidence"), f["confidence"].capitalize()),
     ]
@@ -175,7 +187,12 @@ def _finding_detail(f: dict, lang: str) -> str:
         kv.append((t(lang, "fld.risk_until"), _fmt_dt(f["risk_accepted_until"])))
     if f["trace"]:
         tr = f["trace"]
-        kv.append((t(lang, "fld.trace"), f"{tr['method']} {tr['path']} · {tr['source_section']} ({tr['spec_filename']})"))
+        kv.append(
+            (
+                t(lang, "fld.trace"),
+                f"{tr['method']} {tr['path']} · {tr['source_section']} ({tr['spec_filename']})",
+            )
+        )
     kvhtml = "".join(f"<tr><td>{_e(k)}</td><td>{_e(str(v))}</td></tr>" for k, v in kv)
 
     res = f.get("resolution")
@@ -184,14 +201,18 @@ def _finding_detail(f: dict, lang: str) -> str:
         refs = " · ".join(_e(r) for r in res["references"])
         code = f"<pre>{_e(res['code_example'])}</pre>" if res["code_example"] else ""
         reshtml = (
-            f'<div class="res"><div class="lbl">{_e(t(lang,"res.title"))}: {_e(res["title"])}</div>'
-            f'<div class="lbl">{_e(t(lang,"res.short_term"))}</div><div>{_e(res["short_term"])}</div>'
-            f'<div class="lbl">{_e(t(lang,"res.permanent"))}</div><div>{_e(res["permanent_fix"])}</div>'
+            f'<div class="res"><div class="lbl">{_e(t(lang, "res.title"))}: {_e(res["title"])}</div>'
+            f'<div class="lbl">{_e(t(lang, "res.short_term"))}</div><div>{_e(res["short_term"])}</div>'
+            f'<div class="lbl">{_e(t(lang, "res.permanent"))}</div><div>{_e(res["permanent_fix"])}</div>'
             f"{code}"
-            + (f'<div class="lbl">{_e(t(lang,"res.references"))}</div><div class="muted">{refs}</div>' if refs else "")
+            + (
+                f'<div class="lbl">{_e(t(lang, "res.references"))}</div><div class="muted">{refs}</div>'
+                if refs
+                else ""
+            )
             + "</div>"
         )
-    evidence = f"<div class='muted' style='margin-top:6px'>{_e(t(lang,'fld.evidence'))}</div><pre>{_e(f['evidence'] or '—')}</pre>"
+    evidence = f"<div class='muted' style='margin-top:6px'>{_e(t(lang, 'fld.evidence'))}</div><pre>{_e(f['evidence'] or '—')}</pre>"
     return (
         f'<div class="finding"><div class="h">{_sev_chip(lang, f["severity"])}'
         f'<span class="t">{_e(f["title"])}</span>'
@@ -205,8 +226,9 @@ def _doc(css_body: str, inner: str) -> str:
     return f"<!doctype html><html><head><meta charset='utf-8'><style>{css_body}</style></head><body>{inner}</body></html>"
 
 
-def render_html(dataset: dict, kind: str, lang: str, delta: dict | None = None,
-                base_meta: dict | None = None) -> str:
+def render_html(
+    dataset: dict, kind: str, lang: str, delta: dict | None = None, base_meta: dict | None = None
+) -> str:
     title_key = f"title.{kind}"
     cover = _cover(dataset, lang, title_key)
     stats = dataset["stats"]
@@ -216,25 +238,34 @@ def render_html(dataset: dict, kind: str, lang: str, delta: dict | None = None,
             intro = t(lang, "exec.clean")
         else:
             intro = t(
-                lang, "exec.intro",
-                open=stats["open"], targets=len(dataset["targets"]),
+                lang,
+                "exec.intro",
+                open=stats["open"],
+                targets=len(dataset["targets"]),
                 sev=sev_label(lang, stats["highest_open_severity"] or "info"),
                 pct=stats["remediation_pct"],
             )
         top = [f for f in dataset["findings"] if f["priority"] in ("p1", "p2")][:10]
         inner = (
-            cover + f"<p>{_e(intro)}</p>" + _stat_cards(dataset, lang)
-            + f"<h2>{_e(t(lang,'sec.by_severity'))}</h2>" + _severity_breakdown(dataset, lang)
-            + (f"<h2>{_e(t(lang,'sec.key_findings'))}</h2>" + _findings_table(top, lang) if top else "")
+            cover
+            + f"<p>{_e(intro)}</p>"
+            + _stat_cards(dataset, lang)
+            + f"<h2>{_e(t(lang, 'sec.by_severity'))}</h2>"
+            + _severity_breakdown(dataset, lang)
+            + (
+                f"<h2>{_e(t(lang, 'sec.key_findings'))}</h2>" + _findings_table(top, lang)
+                if top
+                else ""
+            )
         )
     elif kind == "technical":
         tgt = ", ".join(_e(x["hostname"]) for x in dataset["targets"])
         inner = (
             cover
-            + f"<h2>{_e(t(lang,'sec.scope_auth'))}</h2><p class='mono'>{tgt}</p>"
-            + f"<p class='muted'>{_e(t(lang,'method.text'))}</p>"
+            + f"<h2>{_e(t(lang, 'sec.scope_auth'))}</h2><p class='mono'>{tgt}</p>"
+            + f"<p class='muted'>{_e(t(lang, 'method.text'))}</p>"
             + _stat_cards(dataset, lang)
-            + f"<h2>{_e(t(lang,'sec.all_findings'))} ({stats['total']})</h2>"
+            + f"<h2>{_e(t(lang, 'sec.all_findings'))} ({stats['total']})</h2>"
             + "".join(_finding_detail(f, lang) for f in dataset["findings"])
         )
     elif kind == "delta":
@@ -250,25 +281,38 @@ def render_html(dataset: dict, kind: str, lang: str, delta: dict | None = None,
         ]
         any_change = any(items for _, items in groups[:4])
         if not any_change and not d:
-            sections = f"<p>{_e(t(lang,'delta.none'))}</p>"
+            sections = f"<p>{_e(t(lang, 'delta.none'))}</p>"
         else:
             for key, items in groups:
                 if items:
-                    sections += f"<h2>{_e(t(lang,key))} ({len(items)})</h2>" + _findings_table(items, lang)
-        inner = cover + f"<p class='muted'>{_e(t(lang,'delta.since'))}: {_e(since)}</p>" + _stat_cards(dataset, lang) + sections
+                    sections += f"<h2>{_e(t(lang, key))} ({len(items)})</h2>" + _findings_table(
+                        items, lang
+                    )
+        inner = (
+            cover
+            + f"<p class='muted'>{_e(t(lang, 'delta.since'))}: {_e(since)}</p>"
+            + _stat_cards(dataset, lang)
+            + sections
+        )
     elif kind == "closure":
         eng = dataset["engagement"]
         p = [
             t(lang, "closure.subject", eng=eng["name"]),
             t(lang, "closure.body1", org=eng["organization"], eng=eng["name"], window=_window(eng)),
-            t(lang, "closure.body2", total=stats["total"], resolved=stats["resolved"], accepted=stats["risk_accepted"]),
+            t(
+                lang,
+                "closure.body2",
+                total=stats["total"],
+                resolved=stats["resolved"],
+                accepted=stats["risk_accepted"],
+            ),
             t(lang, "closure.body3"),
         ]
         body = "".join(f"<p>{_e(x)}</p>" for x in p)
         sign = (
-            f'<div class="sign"><p>{_e(t(lang,"closure.regards"))}</p>'
-            f'<p><strong>RiftScope</strong><br><span class="muted">{_e(t(lang,"closure.prepared_by"))}: '
-            f'{_e(dataset["meta"]["generated_by"])}</span><br>'
+            f'<div class="sign"><p>{_e(t(lang, "closure.regards"))}</p>'
+            f'<p><strong>RiftScope</strong><br><span class="muted">{_e(t(lang, "closure.prepared_by"))}: '
+            f"{_e(dataset['meta']['generated_by'])}</span><br>"
             f'<span class="muted">{_fmt_dt(date.today().isoformat())}</span></p></div>'
         )
         inner = cover + f'<div class="letter">{body}{sign}</div>'

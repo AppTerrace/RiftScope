@@ -26,9 +26,7 @@ DEFAULT_MODEL = "claude-opus-5-5"
 class AnthropicProvider(Provider):
     def __init__(self, api_key: str | None, model: str | None = None) -> None:
         self._api_key = api_key
-        self.info = ProviderInfo(
-            mode=AiMode.ANTHROPIC, model=model or DEFAULT_MODEL, offline=False
-        )
+        self.info = ProviderInfo(mode=AiMode.ANTHROPIC, model=model or DEFAULT_MODEL, offline=False)
 
     def generate(self, system: str, user: str, *, max_tokens: int, timeout_s: int) -> Generation:
         try:

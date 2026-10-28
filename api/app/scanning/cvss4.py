@@ -57,9 +57,7 @@ def score(vector: str) -> tuple[float, Severity]:
 
 
 def _parse_31(vector: str) -> dict[str, str]:
-    return {
-        k: v for part in vector.split("/") if ":" in part for k, v in [part.split(":", 1)]
-    }
+    return {k: v for part in vector.split("/") if ":" in part for k, v in [part.split(":", 1)]}
 
 
 def propose_from_cvss31(vector_31: str, severity: Severity) -> str:

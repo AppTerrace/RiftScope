@@ -48,17 +48,19 @@ def upgrade() -> None:
         sa.Column("uploaded_by", sa.UUID(), nullable=False),
         sa.Column("approved_by", sa.UUID(), nullable=True),
         sa.Column("approved_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
+        sa.Column(
+            "updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.ForeignKeyConstraint(["engagement_id"], ["engagements.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["target_id"], ["targets.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["uploaded_by"], ["users.id"]),
         sa.ForeignKeyConstraint(["approved_by"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(
-        "ix_spec_documents_engagement_id", "spec_documents", ["engagement_id"]
-    )
+    op.create_index("ix_spec_documents_engagement_id", "spec_documents", ["engagement_id"])
     op.create_index("ix_spec_documents_target_id", "spec_documents", ["target_id"])
 
     op.create_table(
@@ -88,21 +90,25 @@ def upgrade() -> None:
         ),
         sa.Column("decided_by", sa.UUID(), nullable=True),
         sa.Column("decided_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
+        sa.Column(
+            "updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.ForeignKeyConstraint(["spec_document_id"], ["spec_documents.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["engagement_id"], ["engagements.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["target_id"], ["targets.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["decided_by"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("spec_document_id", "method", "path", name="uq_catalog_fn_spec_endpoint"),
+        sa.UniqueConstraint(
+            "spec_document_id", "method", "path", name="uq_catalog_fn_spec_endpoint"
+        ),
     )
     op.create_index(
         "ix_catalog_functions_spec_document_id", "catalog_functions", ["spec_document_id"]
     )
-    op.create_index(
-        "ix_catalog_functions_engagement_id", "catalog_functions", ["engagement_id"]
-    )
+    op.create_index("ix_catalog_functions_engagement_id", "catalog_functions", ["engagement_id"])
     op.create_index("ix_catalog_functions_target_id", "catalog_functions", ["target_id"])
 
     # A Focus-scan finding traces back to its spec function.
@@ -118,9 +124,7 @@ def upgrade() -> None:
         ["id"],
         ondelete="SET NULL",
     )
-    op.create_index(
-        "ix_findings_catalog_function_id", "findings", ["catalog_function_id"]
-    )
+    op.create_index("ix_findings_catalog_function_id", "findings", ["catalog_function_id"])
 
 
 def downgrade() -> None:

@@ -45,17 +45,45 @@ _SENSITIVITY_RULES: list[tuple[DataSensitivity, tuple[str, ...]]] = [
     (
         DataSensitivity.RESTRICTED,
         (
-            "password", "passwd", "secret", "token", "credential", "api-key", "apikey",
-            "payment", "card", "ssn", "social security", "billing", "bank", "iban",
-            "private key", "mfa", "otp",
+            "password",
+            "passwd",
+            "secret",
+            "token",
+            "credential",
+            "api-key",
+            "apikey",
+            "payment",
+            "card",
+            "ssn",
+            "social security",
+            "billing",
+            "bank",
+            "iban",
+            "private key",
+            "mfa",
+            "otp",
         ),
     ),
     (
         DataSensitivity.CONFIDENTIAL,
         (
-            "user", "profile", "email", "address", "phone", "pii", "personal",
-            "account", "customer", "order", "invoice", "patient", "medical", "dob",
-            "date of birth", "identity", "passport",
+            "user",
+            "profile",
+            "email",
+            "address",
+            "phone",
+            "pii",
+            "personal",
+            "account",
+            "customer",
+            "order",
+            "invoice",
+            "patient",
+            "medical",
+            "dob",
+            "date of birth",
+            "identity",
+            "passport",
         ),
     ),
     (
@@ -290,9 +318,13 @@ def parse_prose(text: str, default_section: str = "Specification") -> list[Parse
             if method_cell and path_cell:
                 context = " ".join(c for c in cells if c not in (method_cell, path_cell))
                 _add(
-                    out, seen, method_cell.upper(), path_cell,
+                    out,
+                    seen,
+                    method_cell.upper(),
+                    path_cell,
                     name=context[:300] or f"{method_cell.upper()} {_clean_path(path_cell)}",
-                    desc=context, section=section,
+                    desc=context,
+                    section=section,
                 )
                 continue
 
@@ -302,9 +334,13 @@ def parse_prose(text: str, default_section: str = "Specification") -> list[Parse
             remainder = _METHOD_PATH_RE.sub("", line).strip(" -–:\t")
             for method, path in matches:
                 _add(
-                    out, seen, method.upper(), path,
+                    out,
+                    seen,
+                    method.upper(),
+                    path,
                     name=remainder[:300] or f"{method.upper()} {_clean_path(path)}",
-                    desc=remainder, section=section,
+                    desc=remainder,
+                    section=section,
                 )
     return out
 

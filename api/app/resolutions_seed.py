@@ -16,17 +16,22 @@ from app.models import ResolutionGuide
 # Each entry: cwe, stack, title, summary, short_term, permanent_fix, code, lang, refs
 _GUIDES: list[dict] = [
     {
-        "cwe": "CWE-79", "stack": ResolutionStack.GENERIC,
+        "cwe": "CWE-79",
+        "stack": ResolutionStack.GENERIC,
         "title": "Reflected / stored cross-site scripting (XSS)",
         "summary": "Untrusted input is rendered into a page without contextual output encoding, letting an attacker run script in a victim's browser.",
         "short_term": "Add a strict Content-Security-Policy (no 'unsafe-inline') to blunt exploitation, and WAF-filter the obvious payloads. This contains, it does not fix.",
         "permanent_fix": "Encode every piece of untrusted data for the exact context it lands in (HTML body, attribute, JS, URL). Prefer a templating engine with contextual auto-escaping; never build HTML by string concatenation.",
         "code_example": "// Don't: innerHTML with untrusted input\nel.innerHTML = user.name;            // XSS\n\n// Do: assign as text, or encode per context\nel.textContent = user.name;          // safe for HTML body context",
         "code_language": "javascript",
-        "references": ["https://owasp.org/www-community/attacks/xss/", "https://cwe.mitre.org/data/definitions/79.html"],
+        "references": [
+            "https://owasp.org/www-community/attacks/xss/",
+            "https://cwe.mitre.org/data/definitions/79.html",
+        ],
     },
     {
-        "cwe": "CWE-79", "stack": ResolutionStack.NODE,
+        "cwe": "CWE-79",
+        "stack": ResolutionStack.NODE,
         "title": "XSS in an Express / React app",
         "summary": "Untrusted input reaches the DOM without encoding. React escapes by default — the risk is dangerouslySetInnerHTML and server-rendered strings.",
         "short_term": "Send a CSP via helmet and audit every dangerouslySetInnerHTML usage.",
@@ -36,17 +41,22 @@ _GUIDES: list[dict] = [
         "references": ["https://helmetjs.github.io/", "https://github.com/cure53/DOMPurify"],
     },
     {
-        "cwe": "CWE-79", "stack": ResolutionStack.PYTHON,
+        "cwe": "CWE-79",
+        "stack": ResolutionStack.PYTHON,
         "title": "XSS in a Django / Flask app",
         "summary": "Jinja2 and Django templates auto-escape by default; XSS creeps in via |safe, mark_safe, or hand-built HTML responses.",
         "short_term": "Set a CSP response header and grep the codebase for |safe / mark_safe / autoescape off.",
         "permanent_fix": "Keep auto-escaping on. Never mark untrusted data safe. For rich text, sanitize with a library like nh3/bleach before storing or rendering.",
         "code_example": "import nh3\n# Store sanitized HTML, render it normally (auto-escaped contexts stay safe):\nclean = nh3.clean(user_html)  # allowlist-based sanitizer\n\n# Flask response headers:\nresp.headers['Content-Security-Policy'] = \"default-src 'self'\"",
         "code_language": "python",
-        "references": ["https://flask.palletsprojects.com/en/latest/security/", "https://pypi.org/project/nh3/"],
+        "references": [
+            "https://flask.palletsprojects.com/en/latest/security/",
+            "https://pypi.org/project/nh3/",
+        ],
     },
     {
-        "cwe": "CWE-1021", "stack": ResolutionStack.GENERIC,
+        "cwe": "CWE-1021",
+        "stack": ResolutionStack.GENERIC,
         "title": "Clickjacking / missing framing protection",
         "summary": "The page can be embedded in a hostile iframe and used for UI-redress attacks because framing is not restricted.",
         "short_term": "Add X-Frame-Options: DENY at the edge (reverse proxy) for an immediate, app-agnostic fix.",
@@ -56,7 +66,8 @@ _GUIDES: list[dict] = [
         "references": ["https://owasp.org/www-community/attacks/Clickjacking"],
     },
     {
-        "cwe": "CWE-693", "stack": ResolutionStack.GENERIC,
+        "cwe": "CWE-693",
+        "stack": ResolutionStack.GENERIC,
         "title": "Missing MIME-sniffing protection",
         "summary": "Without X-Content-Type-Options: nosniff, browsers may MIME-sniff a response and execute it as a different, more dangerous type.",
         "short_term": "Add the header at the reverse proxy.",
@@ -66,7 +77,8 @@ _GUIDES: list[dict] = [
         "references": ["https://owasp.org/www-project-secure-headers/"],
     },
     {
-        "cwe": "CWE-200", "stack": ResolutionStack.GENERIC,
+        "cwe": "CWE-200",
+        "stack": ResolutionStack.GENERIC,
         "title": "Sensitive information disclosure",
         "summary": "The application leaks data useful to an attacker — software versions, internal paths, or full URLs via the Referer header.",
         "short_term": "Strip Server / X-Powered-By banners at the proxy and set Referrer-Policy: no-referrer-when-downgrade.",
@@ -76,7 +88,8 @@ _GUIDES: list[dict] = [
         "references": ["https://cwe.mitre.org/data/definitions/200.html"],
     },
     {
-        "cwe": "CWE-209", "stack": ResolutionStack.GENERIC,
+        "cwe": "CWE-209",
+        "stack": ResolutionStack.GENERIC,
         "title": "Verbose error messages leak internals",
         "summary": "An unhandled error returned a stack trace or framework error, exposing implementation details (file paths, libraries, SQL).",
         "short_term": "Put a generic error page in front of the app and stop returning 5xx bodies to clients.",
@@ -86,7 +99,8 @@ _GUIDES: list[dict] = [
         "references": ["https://cwe.mitre.org/data/definitions/209.html"],
     },
     {
-        "cwe": "CWE-548", "stack": ResolutionStack.GENERIC,
+        "cwe": "CWE-548",
+        "stack": ResolutionStack.GENERIC,
         "title": "Directory listing enabled",
         "summary": "The server returns an automatic index of files, exposing names and contents never meant to be browsable.",
         "short_term": "Disable auto-indexing at the web server.",
@@ -96,7 +110,8 @@ _GUIDES: list[dict] = [
         "references": ["https://cwe.mitre.org/data/definitions/548.html"],
     },
     {
-        "cwe": "CWE-319", "stack": ResolutionStack.GENERIC,
+        "cwe": "CWE-319",
+        "stack": ResolutionStack.GENERIC,
         "title": "Cleartext transmission / missing HSTS",
         "summary": "Traffic can be downgraded to HTTP because HTTP Strict Transport Security is not enforced.",
         "short_term": "Redirect all HTTP to HTTPS at the edge.",
@@ -106,7 +121,8 @@ _GUIDES: list[dict] = [
         "references": ["https://hstspreload.org/"],
     },
     {
-        "cwe": "CWE-22", "stack": ResolutionStack.GENERIC,
+        "cwe": "CWE-22",
+        "stack": ResolutionStack.GENERIC,
         "title": "Path traversal",
         "summary": "User-controlled input reaches a filesystem path, letting an attacker escape the intended directory (../) to read or write arbitrary files.",
         "short_term": "If this is a known-vulnerable server version (e.g. the Apache 2.4.49 CVE), patch or upgrade immediately — that is the fix, not a mitigation.",
@@ -116,7 +132,8 @@ _GUIDES: list[dict] = [
         "references": ["https://owasp.org/www-community/attacks/Path_Traversal"],
     },
     {
-        "cwe": "CWE-125", "stack": ResolutionStack.GENERIC,
+        "cwe": "CWE-125",
+        "stack": ResolutionStack.GENERIC,
         "title": "Out-of-bounds read (vulnerable dependency)",
         "summary": "A known-vulnerable library version (e.g. OpenSSL Heartbleed) can leak memory contents to a remote attacker.",
         "short_term": "Restrict network exposure of the affected service while you schedule the upgrade.",
@@ -126,7 +143,8 @@ _GUIDES: list[dict] = [
         "references": ["https://cwe.mitre.org/data/definitions/125.html"],
     },
     {
-        "cwe": "CWE-20", "stack": ResolutionStack.GENERIC,
+        "cwe": "CWE-20",
+        "stack": ResolutionStack.GENERIC,
         "title": "Improper input validation",
         "summary": "Input is used without validating type, length, format or range, which can trigger errors or downstream injection.",
         "short_term": "Add boundary checks at the entry point for the offending parameter.",

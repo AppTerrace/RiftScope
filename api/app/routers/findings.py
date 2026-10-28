@@ -352,9 +352,7 @@ def retest_finding_endpoint(
             "This finding has no automated check to retest (manual or engine finding)",
         )
     if not triage.is_active(finding.status):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "Only an open finding can be retested"
-        )
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only an open finding can be retested")
     target = get_target_or_404(db, actor, finding.target_id)
     try:
         assert_actionable(target)

@@ -422,9 +422,7 @@ class ResolutionGuide(TimestampMixin, Base):
     permanent fix with a code example. GENERIC guidance applies to any stack."""
 
     __tablename__ = "resolution_guides"
-    __table_args__ = (
-        UniqueConstraint("cwe", "stack", name="uq_resolution_cwe_stack"),
-    )
+    __table_args__ = (UniqueConstraint("cwe", "stack", name="uq_resolution_cwe_stack"),)
 
     id: Mapped[uuid.UUID] = uuid_pk()
     cwe: Mapped[str] = mapped_column(String(32), nullable=False, index=True)

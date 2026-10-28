@@ -49,8 +49,10 @@ def _pack(args: argparse.Namespace) -> int:
         print("Nothing to pack — provide at least one of --nvd/--nuclei/--cwe", file=sys.stderr)
         return 2
     manifest = bundle.pack(inputs, args.version, signer, args.out, created_at=args.date)
-    print(f"Packed {args.out}  version={manifest['bundle_version']} "
-          f"key_id={manifest['key_id']} counts={manifest['counts']}")
+    print(
+        f"Packed {args.out}  version={manifest['bundle_version']} "
+        f"key_id={manifest['key_id']} counts={manifest['counts']}"
+    )
     return 0
 
 
@@ -62,8 +64,10 @@ def _verify(args: argparse.Namespace) -> int:
     except bundle.BundleError as e:
         print(f"REJECTED: {e}", file=sys.stderr)
         return 1
-    print(f"OK  version={vb.bundle_version}  date={vb.manifest['created_at']}  "
-          f"counts={vb.manifest['counts']}")
+    print(
+        f"OK  version={vb.bundle_version}  date={vb.manifest['created_at']}  "
+        f"counts={vb.manifest['counts']}"
+    )
     vb.close()
     return 0
 
