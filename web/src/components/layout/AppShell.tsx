@@ -1,5 +1,5 @@
 import { ChevronRight, ChevronsUpDown, Keyboard, LogOut, Monitor, Moon, Search, Sun } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { Wordmark, LogoMark } from "@/components/brand/Logo";
@@ -34,6 +34,11 @@ export function AppShell() {
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
+  // <main> is the scroll container, so a new page would otherwise open where the last one was scrolled to.
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [location.pathname]);
   const [commandOpen, setCommandOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
@@ -212,8 +217,11 @@ export function AppShell() {
               </Tooltip>
             </div>
           </header>
-          <main id="main" className="min-h-0 flex-1 overflow-y-auto">
-            <Outlet />
+          <main ref={mainRef} id="main" className="min-h-0 flex-1 overflow-y-auto">
+            {/* Keyed by path: each page enters fresh (and starts at the top, below). */}
+            <div key={location.pathname} className="animate-[rs-page-in_var(--dur-page)_var(--ease-out)]">
+              <Outlet />
+            </div>
           </main>
         </div>
       </div>

@@ -26,6 +26,7 @@ export function DropdownMenuContent({
         className={cn(
           "z-50 min-w-48 rounded-[var(--radius-lg)] border border-border bg-surface p-1 shadow-[var(--shadow-pop)]",
           "animate-[rs-drop-in_var(--dur-base)_var(--ease-out)]",
+          "data-[state=closed]:animate-[rs-drop-out_var(--dur-fast)_var(--ease-in)_forwards]",
           className,
         )}
         {...props}

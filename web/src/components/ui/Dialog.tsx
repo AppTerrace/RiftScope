@@ -18,7 +18,7 @@ export const DialogContent = forwardRef<
 >(function DialogContent({ className, children, title, description, footer, ...props }, ref) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--overlay)] animate-[rs-fade-in_var(--dur-base)_var(--ease-out)]" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--overlay)] animate-[rs-fade-in_var(--dur-base)_var(--ease-out)] data-[state=closed]:animate-[rs-fade-out_var(--dur-fast)_var(--ease-in)_forwards]" />
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
@@ -27,6 +27,7 @@ export const DialogContent = forwardRef<
           "flex max-h-[calc(100dvh-2rem)] flex-col",
           "rounded-[var(--radius-lg)] border border-border bg-surface shadow-[var(--shadow-pop)]",
           "animate-[rs-pop-in_var(--dur-base)_var(--ease-out)] focus:outline-none",
+          "data-[state=closed]:animate-[rs-pop-out_var(--dur-fast)_var(--ease-in)_forwards]",
           className,
         )}
         {...props}
