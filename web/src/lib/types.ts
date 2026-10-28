@@ -127,6 +127,20 @@ export interface AuditEntry {
   hash: string;
 }
 
+export interface AuditPage {
+  items: AuditEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AuditFacets {
+  actions: string[];
+  entity_types: string[];
+  /** Actor emails; "" is the system actor. */
+  actors: string[];
+}
+
 export interface AuditVerification {
   ok: boolean;
   entries: number;

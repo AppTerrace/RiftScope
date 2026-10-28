@@ -1,6 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
-import { CircleCheck, ScrollText, ShieldAlert, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { CircleCheck, ScrollText, Search, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
@@ -10,7 +11,14 @@ import {
   EmptyState,
   ErrorState,
   Input,
+  Kbd,
+  Pagination,
   Panel,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Spinner,
   Table,
   TableSkeleton,
@@ -22,23 +30,171 @@ import {
   Tr,
 } from "@/components/ui";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { absoluteTime, relativeTime } from "@/lib/format";
 import { auditActionLabel } from "@/lib/labels";
-import type { AuditEntry, AuditVerification } from "@/lib/types";
+import type { AuditEntry, AuditFacets, AuditPage as AuditPageData, AuditVerification } from "@/lib/types";
+
+const PAGE_SIZES = [25, 50, 100, 200] as const;
+const DEFAULT_PAGE_SIZE = 50;
+const PAGE_SIZE_KEY = "rs.audit.pageSize";
+const SEARCH_DEBOUNCE_MS = 300;
+
+/** Select items can't carry an empty value, so "no filter" and the system actor get sentinels. */
+const ANY = "any";
+const SYSTEM = "system";
+
+const PERIODS = {
+  any: { label: "Any time", hours: 0 },
+  "24h": { label: "Last 24 hours", hours: 24 },
+  "7d": { label: "Last 7 days", hours: 24 * 7 },
+  "30d": { label: "Last 30 days", hours: 24 * 30 },
+  "90d": { label: "Last 90 days", hours: 24 * 90 },
+} as const;
+type Period = keyof typeof PERIODS;
+
+interface Filters {
+  q: string;
+  action: string;
+  entity: string;
+  actor: string;
+  period: Period;
+}
+
+function storedPageSize(): number {
+  try {
+    const n = Number(localStorage.getItem(PAGE_SIZE_KEY));
+    return (PAGE_SIZES as readonly number[]).includes(n) ? n : DEFAULT_PAGE_SIZE;
+  } catch {
+    return DEFAULT_PAGE_SIZE;
+  }
+}
+
+/** Filters, page and page size live in the URL, so a filtered view can be
+ *  bookmarked or shared and survives a reload. */
+function useAuditParams() {
+  const [params, setParams] = useSearchParams();
+  const period = params.get("period") ?? ANY;
+  const filters: Filters = {
+    q: params.get("q") ?? "",
+    action: params.get("action") ?? ANY,
+    entity: params.get("entity") ?? ANY,
+    actor: params.get("actor") ?? ANY,
+    period: period in PERIODS ? (period as Period) : ANY,
+  };
+  const size = Number(params.get("size"));
+  const pageSize = (PAGE_SIZES as readonly number[]).includes(size) ? size : storedPageSize();
+  const page = Math.max(1, Math.floor(Number(params.get("page"))) || 1);
+
+  /** Apply changes; anything other than a page change goes back to page 1. */
+  const update = (patch: Partial<Filters> & { page?: number; size?: number }) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [k, v] of Object.entries(patch)) {
+          const isDefault = v === "" || v === ANY || (k === "page" && v === 1);
+          if (isDefault) next.delete(k);
+          else next.set(k, String(v));
+        }
+        if (patch.page === undefined) next.delete("page");
+        return next;
+      },
+      { replace: true },
+    );
+
+  return { filters, page, pageSize, update };
+}
+
+function auditQuery(f: Filters, page: number, pageSize: number): string {
+  const qs = new URLSearchParams({ limit: String(pageSize), offset: String((page - 1) * pageSize) });
+  if (f.q) qs.set("q", f.q);
+  if (f.action !== ANY) qs.set("action", f.action);
+  if (f.entity !== ANY) qs.set("entity_type", f.entity);
+  if (f.actor !== ANY) qs.set("actor", f.actor === SYSTEM ? "" : f.actor);
+  const { hours } = PERIODS[f.period];
+  // Computed at fetch time, so a refetch slides the window forward.
+  if (hours) qs.set("since", new Date(Date.now() - hours * 3600_000).toISOString());
+  return `/audit?${qs}`;
+}
 
 export function AuditPage() {
-  const [q, setQ] = useState("");
-  const log = useQuery({ queryKey: ["audit"], queryFn: () => api.get<AuditEntry[]>("/audit?limit=200") });
+  const { filters, page, pageSize, update } = useAuditParams();
+  const [search, setSearch] = useState(filters.q);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const debounce = useRef<number | undefined>(undefined);
+
+  const log = useQuery({
+    queryKey: ["audit", filters, page, pageSize],
+    queryFn: () => api.get<AuditPageData>(auditQuery(filters, page, pageSize)),
+    // Keep the current page on screen while the next one loads, instead of a skeleton flash.
+    placeholderData: keepPreviousData,
+  });
+  const facets = useQuery({
+    queryKey: ["audit-facets"],
+    queryFn: () => api.get<AuditFacets>("/audit/facets"),
+    staleTime: 60_000,
+  });
+  // Verification re-hashes the whole chain, so it runs once per visit and on
+  // demand, not on every window focus.
   const verify = useQuery({
     queryKey: ["audit-verify"],
     queryFn: () => api.get<AuditVerification>("/audit/verify"),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 
-  const rows = (log.data ?? []).filter((e) => {
-    if (!q) return true;
-    const hay = `${e.action} ${e.actor_email} ${e.entity_type} ${JSON.stringify(e.details)}`.toLowerCase();
-    return hay.includes(q.toLowerCase());
-  });
+  const total = log.data?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const rows = log.data?.items ?? [];
+  const filtered =
+    filters.q !== "" ||
+    filters.action !== ANY ||
+    filters.entity !== ANY ||
+    filters.actor !== ANY ||
+    filters.period !== ANY;
+
+  // Landed past the end (the log shrank under a filter, or a stale link): go to the last page.
+  const overshot = !log.isPlaceholderData && log.data !== undefined && page > pageCount;
+  useEffect(() => {
+    if (overshot) update({ page: pageCount });
+  }, [overshot, pageCount]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => window.clearTimeout(debounce.current), []);
+
+  // "/" focuses search, like most data tools.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement;
+      if (e.key === "/" && !["INPUT", "TEXTAREA"].includes(t.tagName) && !document.querySelector("[role=dialog]")) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const onSearch = (value: string) => {
+    setSearch(value);
+    window.clearTimeout(debounce.current);
+    debounce.current = window.setTimeout(() => update({ q: value.trim() }), SEARCH_DEBOUNCE_MS);
+  };
+
+  const clearFilters = () => {
+    window.clearTimeout(debounce.current);
+    setSearch("");
+    update({ q: "", action: ANY, entity: ANY, actor: ANY, period: ANY });
+  };
+
+  const setPageSize = (size: number) => {
+    try {
+      localStorage.setItem(PAGE_SIZE_KEY, String(size));
+    } catch {
+      // Storage unavailable (private mode): the URL still carries the choice.
+    }
+    // Keep the first row on screen in view rather than jumping back to the start.
+    update({ size, page: Math.floor(((page - 1) * pageSize) / size) + 1 });
+  };
 
   return (
     <div>
@@ -46,72 +202,138 @@ export function AuditPage() {
         eyebrow="Govern"
         title="Audit log"
         description="Append-only, hash-chained record of every privileged action. Rows cannot be edited or deleted."
-        actions={<ChainStatus verify={verify.data} pending={verify.isPending} onRecheck={() => verify.refetch()} />}
+        actions={
+          <ChainStatus
+            verify={verify.data}
+            pending={verify.isPending}
+            checking={verify.isFetching}
+            onRecheck={() => verify.refetch()}
+          />
+        }
       />
       <PageBody className="space-y-3">
-        <div className="w-full sm:w-72">
-          <Input
-            type="search"
-            aria-label="Search the audit log"
-            placeholder="Filter by action, actor, entity…"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-full sm:w-72">
+            <Input
+              ref={searchRef}
+              type="search"
+              aria-label="Search the audit log"
+              placeholder="Search action, actor, entity, details…"
+              leading={<Search />}
+              trailing={
+                search ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => onSearch("")}
+                    className="grid size-6 place-items-center rounded-[var(--radius-sm)] text-fg-subtle hover:text-fg"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : (
+                  <Kbd className="mr-1.5">/</Kbd>
+                )
+              }
+              value={search}
+              onChange={(e) => onSearch(e.target.value)}
+            />
+          </div>
+          <FilterSelect
+            label="Filter by action"
+            className="w-[calc(50%-0.25rem)] sm:w-48"
+            value={filters.action}
+            onChange={(action) => update({ action })}
+            options={[
+              { value: ANY, label: "All actions" },
+              ...(facets.data?.actions ?? []).map((a) => ({ value: a, label: auditActionLabel(a) })),
+            ]}
           />
+          <FilterSelect
+            label="Filter by entity"
+            className="w-[calc(50%-0.25rem)] sm:w-36"
+            value={filters.entity}
+            onChange={(entity) => update({ entity })}
+            options={[
+              { value: ANY, label: "All entities" },
+              ...(facets.data?.entity_types ?? []).map((t) => ({ value: t, label: t })),
+            ]}
+          />
+          <FilterSelect
+            label="Filter by actor"
+            className="w-[calc(50%-0.25rem)] sm:w-56"
+            value={filters.actor}
+            onChange={(actor) => update({ actor })}
+            options={[
+              { value: ANY, label: "All actors" },
+              ...(facets.data?.actors ?? []).map((a) => ({ value: a || SYSTEM, label: a || "system" })),
+            ]}
+          />
+          <FilterSelect
+            label="Filter by time"
+            className="w-[calc(50%-0.25rem)] sm:w-36"
+            value={filters.period}
+            onChange={(period) => update({ period: period as Period })}
+            options={Object.entries(PERIODS).map(([value, p]) => ({ value, label: p.label }))}
+          />
+          {filtered && (
+            <Button size="sm" variant="ghost" onClick={clearFilters}>
+              <X /> Clear
+            </Button>
+          )}
+          {log.isFetching && !log.isPending && <Spinner className="ml-1" />}
         </div>
+
         <Panel className="overflow-hidden">
           {log.isPending ? (
             <TableSkeleton rows={6} cols={4} />
           ) : log.isError ? (
             <ErrorState message={(log.error as Error).message} onRetry={() => void log.refetch()} />
           ) : rows.length > 0 ? (
-            <Table className="@max-2xl:[&_tr>*:nth-child(4)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(1)]:hidden" framed={false}>
-              <Thead>
-                <Tr>
-                  <Th className="w-16">#</Th>
-                  <Th>Action</Th>
-                  <Th>Actor</Th>
-                  <Th>Entity</Th>
-                  <Th className="text-right">When</Th>
-                </Tr>
-              </Thead>
-              <Tbody>
-                {rows.map((e) => (
-                  <Tr key={e.id}>
-                    <Td className="font-mono text-2xs text-fg-subtle tabular-nums">{e.id}</Td>
-                    <Td>
-                      <div className="font-medium text-fg">{auditActionLabel(e.action)}</div>
-                      {hasDetail(e.details) && (
-                        <code className="font-mono text-2xs text-fg-subtle">{summarize(e.details)}</code>
-                      )}
-                    </Td>
-                    <Td>
-                      {e.actor_email ? (
-                        <span className="flex items-center gap-2">
-                          <Avatar name={e.actor_email} size="sm" />
-                          <span className="text-fg-muted">{e.actor_email}</span>
-                        </span>
-                      ) : (
-                        <span className="text-fg-subtle">system</span>
-                      )}
-                    </Td>
-                    <Td>
-                      <Badge tone="outline" mono>
-                        {e.entity_type}
-                      </Badge>
-                    </Td>
-                    <Td className="text-right">
-                      <Tooltip content={`${absoluteTime(e.created_at)} · hash ${e.hash.slice(0, 12)}…`}>
-                        <button type="button" className="cursor-default font-mono text-xs text-fg-muted tabular-nums">
-                          {relativeTime(e.created_at)}
-                        </button>
-                      </Tooltip>
-                    </Td>
+            <>
+              <Table
+                className={cn(
+                  "@max-2xl:[&_tr>*:nth-child(4)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(1)]:hidden",
+                  log.isPlaceholderData && "opacity-60 transition-opacity",
+                )}
+                framed={false}
+              >
+                <Thead>
+                  <Tr>
+                    <Th className="w-16">#</Th>
+                    <Th>Action</Th>
+                    <Th>Actor</Th>
+                    <Th>Entity</Th>
+                    <Th className="text-right">When</Th>
                   </Tr>
-                ))}
-              </Tbody>
-            </Table>
-          ) : log.data && log.data.length > 0 ? (
-            <EmptyState title="No matching entries" description="Try a different search." />
+                </Thead>
+                <Tbody>
+                  {rows.map((e) => (
+                    <AuditRow key={e.id} entry={e} />
+                  ))}
+                </Tbody>
+              </Table>
+              <Pagination
+                page={Math.min(page, pageCount)}
+                pageCount={pageCount}
+                total={total}
+                pageSize={pageSize}
+                setPage={(p) => update({ page: p })}
+                pageSizeOptions={PAGE_SIZES}
+                onPageSizeChange={setPageSize}
+              />
+            </>
+          ) : filtered ? (
+            <EmptyState
+              icon={Search}
+              title="No matching entries"
+              description="Try a different search, action, actor or time range."
+              action={
+                <Button size="sm" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              }
+            />
           ) : (
             <EmptyState
               icon={ScrollText}
@@ -125,13 +347,83 @@ export function AuditPage() {
   );
 }
 
+function AuditRow({ entry: e }: { entry: AuditEntry }) {
+  return (
+    <Tr>
+      <Td className="font-mono text-2xs text-fg-subtle tabular-nums">{e.id}</Td>
+      <Td>
+        <div className="font-medium text-fg">{auditActionLabel(e.action)}</div>
+        {hasDetail(e.details) && <code className="font-mono text-2xs text-fg-subtle">{summarize(e.details)}</code>}
+      </Td>
+      <Td>
+        {e.actor_email ? (
+          <span className="flex items-center gap-2">
+            <Avatar name={e.actor_email} size="sm" />
+            <span className="text-fg-muted">{e.actor_email}</span>
+          </span>
+        ) : (
+          <span className="text-fg-subtle">system</span>
+        )}
+      </Td>
+      <Td>
+        <Badge tone="outline" mono>
+          {e.entity_type}
+        </Badge>
+      </Td>
+      <Td className="text-right">
+        <Tooltip content={`${absoluteTime(e.created_at)} · hash ${e.hash.slice(0, 12)}…`}>
+          <button type="button" className="cursor-default font-mono text-xs text-fg-muted tabular-nums">
+            {relativeTime(e.created_at)}
+          </button>
+        </Tooltip>
+      </Td>
+    </Tr>
+  );
+}
+
+function FilterSelect({
+  label,
+  value,
+  onChange,
+  options,
+  className,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: { value: string; label: string }[];
+  className?: string;
+}) {
+  // A value from the URL that the facets don't list (yet) still needs an item to render.
+  const known = options.some((o) => o.value === value);
+  return (
+    <div className={className}>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger aria-label={label}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent className="max-h-72">
+          {options.map((o) => (
+            <SelectItem key={o.value} value={o.value}>
+              {o.label}
+            </SelectItem>
+          ))}
+          {!known && <SelectItem value={value}>{value}</SelectItem>}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
 function ChainStatus({
   verify,
   pending,
+  checking,
   onRecheck,
 }: {
   verify: AuditVerification | undefined;
   pending: boolean;
+  checking: boolean;
   onRecheck: () => void;
 }) {
   if (pending || !verify) {
@@ -152,9 +444,11 @@ function ChainStatus({
           <ShieldAlert /> Broken at #{verify.first_bad_id}
         </Badge>
       )}
-      <span className="font-mono text-2xs text-fg-subtle tabular-nums">{verify.entries} entries</span>
-      <Button size="sm" variant="secondary" onClick={onRecheck}>
-        <CircleCheck /> Re-verify
+      <span className="font-mono text-2xs text-fg-subtle tabular-nums">
+        {verify.entries.toLocaleString()} entries
+      </span>
+      <Button size="sm" variant="secondary" loading={checking} onClick={onRecheck}>
+        {!checking && <CircleCheck />} Re-verify
       </Button>
     </div>
   );

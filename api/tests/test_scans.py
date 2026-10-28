@@ -234,7 +234,7 @@ def test_scan_audit_trail(client, make_user, login, make_engagement, db, vuln_se
     target = _ready_scannable_target(db, make_engagement, vuln_server)
     login(make_user(Role.ADMIN))
     _run_full_scan(client, target.id)
-    actions = [e["action"] for e in client.get("/api/audit?limit=50").json()]
+    actions = [e["action"] for e in client.get("/api/audit?limit=50").json()["items"]]
     assert "scan.plan" in actions and "scan.approve" in actions
 
 

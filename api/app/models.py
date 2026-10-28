@@ -13,6 +13,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Identity,
+    Index,
     Integer,
     LargeBinary,
     String,
@@ -265,14 +266,23 @@ class AuditLog(Base):
     """
 
     __tablename__ = "audit_log"
+    # The list endpoint always orders by id DESC, so filter columns pair with id.
+    # The trigram search index is expression-based and lives in migration 0017.
+    __table_args__ = (
+        Index("ix_audit_log_action_id", "action", "id"),
+        Index("ix_audit_log_entity_type_id", "entity_type", "id"),
+        Index("ix_audit_log_actor_email_id", "actor_email", "id"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True, index=True
     )
     actor_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
-    action: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(100), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
     entity_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     engagement_id: Mapped[uuid.UUID | None] = mapped_column(

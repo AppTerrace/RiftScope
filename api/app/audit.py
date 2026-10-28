@@ -9,10 +9,11 @@ log is a tamper-evident chain. The database also blocks UPDATE/DELETE/TRUNCATE
 import hashlib
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, String, Text, cast, func, literal_column, select
 from sqlalchemy.orm import Session
 
 from app.models import AuditLog, User
@@ -20,13 +21,15 @@ from app.models import AuditLog, User
 GENESIS = "genesis"
 # Serialises concurrent audit writes within a transaction so the chain stays linear.
 _LOCK_KEY = 0x52696674  # "Rift"
+# Rows per round trip when walking the chain; keeps memory flat however long the log is.
+_VERIFY_BATCH = 5000
 
 
 def _canonical(content: dict[str, Any]) -> str:
     return json.dumps(content, sort_keys=True, separators=(",", ":"), default=str)
 
 
-def _content(entry_fields: dict[str, Any]) -> dict[str, Any]:
+def _content(entry_fields: Mapping[Any, Any]) -> dict[str, Any]:
     """The exact, ordered field set the hash is computed over."""
     return {
         "created_at": entry_fields["created_at"].astimezone(UTC).isoformat(),
@@ -62,8 +65,7 @@ def record(
 ) -> AuditLog:
     """Append one entry. Must run inside a transaction; the caller commits."""
     db.execute(select(func.pg_advisory_xact_lock(_LOCK_KEY)))
-    last = db.scalar(select(AuditLog).order_by(AuditLog.id.desc()).limit(1))
-    prev_hash = last.hash if last else GENESIS
+    prev_hash = db.scalar(select(AuditLog.hash).order_by(AuditLog.id.desc()).limit(1)) or GENESIS
 
     fields: dict[str, Any] = {
         "created_at": datetime.now(UTC),
@@ -84,27 +86,63 @@ def record(
     return entry
 
 
-def verify_chain(db: Session) -> tuple[bool, int | None]:
-    """Recompute the whole chain. Returns (ok, first_bad_id)."""
+# The columns _content reads; verify_chain fetches only these plus the hashes.
+_HASHED_COLUMNS = (
+    AuditLog.created_at,
+    AuditLog.actor_id,
+    AuditLog.actor_email,
+    AuditLog.action,
+    AuditLog.entity_type,
+    AuditLog.entity_id,
+    AuditLog.engagement_id,
+    AuditLog.target_id,
+    AuditLog.ip,
+    AuditLog.details,
+)
+
+
+def verify_chain(db: Session) -> tuple[bool, int | None, int]:
+    """Recompute the whole chain. Returns (ok, first_bad_id, entries).
+
+    Walks the log in id-ordered batches of plain rows (keyset, not OFFSET) rather
+    than loading every entry as an ORM object: the log only grows, and holding
+    it all in the session made this the slowest request in the app.
+    """
+    cols = select(AuditLog.id, AuditLog.prev_hash, AuditLog.hash, *_HASHED_COLUMNS)
     prev = GENESIS
-    for entry in db.scalars(select(AuditLog).order_by(AuditLog.id)):
-        expected = _hash(prev, _content(_entry_to_fields(entry)))
-        if entry.prev_hash != prev or entry.hash != expected:
-            return False, entry.id
-        prev = entry.hash
-    return True, None
+    entries = 0
+    last_id = 0
+    while batch := db.execute(
+        cols.where(AuditLog.id > last_id).order_by(AuditLog.id).limit(_VERIFY_BATCH)
+    ).all():
+        for row in batch:
+            expected = _hash(prev, _content(row._mapping))
+            if row.prev_hash != prev or row.hash != expected:
+                total = db.scalar(select(func.count()).select_from(AuditLog)) or 0
+                return False, row.id, total
+            prev = row.hash
+        entries += len(batch)
+        last_id = batch[-1].id
+    return True, None, entries
 
 
-def _entry_to_fields(e: AuditLog) -> dict[str, Any]:
-    return {
-        "created_at": e.created_at,
-        "actor_id": e.actor_id,
-        "actor_email": e.actor_email,
-        "action": e.action,
-        "entity_type": e.entity_type,
-        "entity_id": e.entity_id,
-        "engagement_id": e.engagement_id,
-        "target_id": e.target_id,
-        "ip": e.ip,
-        "details": e.details,
-    }
+def search_text() -> ColumnElement[str]:
+    """The text the audit list's free-text search matches against.
+
+    Must stay identical to the expression migration 0017 indexes with pg_trgm,
+    or substring searches fall back to scanning the whole table.
+    """
+    # A literal, not a bind parameter: the planner only matches an expression
+    # index when the query's expression is the same tree, constants included.
+    sep = literal_column("' '", String)
+    return (
+        AuditLog.action
+        + sep
+        + AuditLog.actor_email
+        + sep
+        + AuditLog.entity_type
+        + sep
+        + AuditLog.entity_id
+        + sep
+        + cast(AuditLog.details, Text)
+    )

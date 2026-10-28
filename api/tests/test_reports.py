@@ -193,7 +193,7 @@ def test_list_and_audit(client, make_user, login, make_engagement, db, vuln_serv
     reports = client.get(f"/api/engagements/{eng_id}/reports").json()
     assert len(reports) == 2
     assert all(r["generated_by_name"] for r in reports)
-    actions = [e["action"] for e in client.get("/api/audit?limit=50").json()]
+    actions = [e["action"] for e in client.get("/api/audit?limit=50").json()["items"]]
     assert "report.generate" in actions
 
 

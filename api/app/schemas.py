@@ -232,6 +232,21 @@ class AuditLogOut(BaseModel):
     hash: str
 
 
+class AuditPageOut(BaseModel):
+    items: list[AuditLogOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class AuditFacetsOut(BaseModel):
+    """The distinct values present in the log, for the filter dropdowns."""
+
+    actions: list[str]
+    entity_types: list[str]
+    actors: list[str]
+
+
 class AuditVerifyOut(BaseModel):
     ok: bool
     entries: int

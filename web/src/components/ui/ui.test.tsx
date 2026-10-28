@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { Badge, Button, Segmented, SeverityBadge, StatusDot, Switch } from "./index";
+import { Badge, Button, Pagination, Segmented, SeverityBadge, StatusDot, Switch } from "./index";
 
 describe("Button", () => {
   it("renders and handles clicks", async () => {
@@ -84,5 +84,29 @@ describe("Segmented", () => {
     expect(lead).toHaveAttribute("aria-checked", "true");
     await userEvent.click(lead); // clicking the active option must not clear selection
     expect(lead).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("Pagination", () => {
+  const base = { page: 1, pageCount: 1, total: 10, pageSize: 25, setPage: () => {} };
+
+  it("hides when one page fits and no page size can be chosen", () => {
+    const { container } = render(<Pagination {...base} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("keeps the rows-per-page choice visible on a single page", () => {
+    render(<Pagination {...base} pageSizeOptions={[25, 50]} onPageSizeChange={() => {}} />);
+    expect(screen.getByRole("combobox", { name: "Rows per page" })).toHaveTextContent("25");
+    expect(screen.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
+  });
+
+  it("jumps to the first and last page", async () => {
+    const setPage = vi.fn();
+    render(<Pagination page={2} pageCount={5} total={120} pageSize={25} setPage={setPage} />);
+    expect(screen.getByText("26–50 of 120")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Last page" }));
+    await userEvent.click(screen.getByRole("button", { name: "First page" }));
+    expect(setPage.mock.calls).toEqual([[5], [1]]);
   });
 });

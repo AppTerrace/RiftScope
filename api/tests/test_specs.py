@@ -224,5 +224,5 @@ def test_spec_audit_trail(client, make_user, login, make_target) -> None:
     login(make_user(Role.ADMIN))
     spec = _ingest_text(client, target.id, "shop.md", MARKDOWN_SPEC)
     client.post(f"/api/specs/{spec['id']}/approve", json={"approved_function_ids": []})
-    actions = [e["action"] for e in client.get("/api/audit?limit=50").json()]
+    actions = [e["action"] for e in client.get("/api/audit?limit=50").json()["items"]]
     assert "spec.ingest" in actions and "spec.approve" in actions

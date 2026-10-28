@@ -11,7 +11,7 @@ from app.rbac import Role
 def test_actions_are_recorded_with_a_chain(client, make_user, login, org) -> None:
     login(make_user(Role.ADMIN))
     client.post("/api/organizations", json={"name": "Globex"})
-    entries = client.get("/api/audit").json()
+    entries = client.get("/api/audit").json()["items"]
     actions = [e["action"] for e in entries]
     assert "organization.create" in actions
 
@@ -63,16 +63,111 @@ def test_filtering_by_target_and_action(client, make_user, login, make_target, m
     monkeypatch.setattr(verification, "default_resolver", FakeResolver({}))
     login(make_user(Role.LEAD))
     client.post(f"/api/targets/{target.id}/verify/dns")  # records target.verify.dns_txt
-    by_target = client.get(f"/api/audit?target_id={target.id}").json()
+    by_target = client.get(f"/api/audit?target_id={target.id}").json()["items"]
     assert by_target and all(e["target_id"] == str(target.id) for e in by_target)
-    filtered = client.get("/api/audit?action=target.verify.dns_txt").json()
+    filtered = client.get("/api/audit?action=target.verify.dns_txt").json()["items"]
     assert all(e["action"] == "target.verify.dns_txt" for e in filtered)
+
+
+def _seed(db, n: int, **kw) -> None:
+    for i in range(n):
+        audit.record(
+            db,
+            action=kw.get("action", "test.event"),
+            entity_type=kw.get("entity_type", "test"),
+            entity_id=str(i),
+            details=kw.get("details", {"n": i}),
+        )
+    db.commit()
+
+
+def test_offset_paging_is_newest_first_with_a_total(client, make_user, login, db) -> None:
+    login(make_user(Role.ADMIN))
+    _seed(db, 7)
+    first = client.get("/api/audit?limit=3").json()
+    second = client.get("/api/audit?limit=3&offset=3").json()
+    last = client.get("/api/audit?limit=3&offset=6").json()
+    assert first["total"] == second["total"] == last["total"] == 7
+    ids = [e["id"] for page in (first, second, last) for e in page["items"]]
+    assert ids == sorted(ids, reverse=True) and len(set(ids)) == 7
+    assert (first["limit"], second["offset"]) == (3, 3)
+
+
+def test_keyset_paging_with_before_id(client, make_user, login, db) -> None:
+    login(make_user(Role.ADMIN))
+    _seed(db, 5)
+    page = client.get("/api/audit?limit=2").json()["items"]
+    nxt = client.get(f"/api/audit?limit=2&before_id={page[-1]['id']}").json()["items"]
+    assert [e["id"] for e in nxt] == [page[-1]["id"] - 1, page[-1]["id"] - 2]
+
+
+def test_page_size_is_bounded(client, make_user, login) -> None:
+    login(make_user(Role.ADMIN))
+    assert client.get("/api/audit?limit=0").status_code == 422
+    assert client.get("/api/audit?limit=501").status_code == 422
+    assert client.get("/api/audit?offset=-1").status_code == 422
+
+
+def test_search_matches_every_term_across_fields(client, make_user, login, db) -> None:
+    login(make_user(Role.ADMIN))
+    _seed(db, 2, action="scan.executed", entity_type="scan", details={"status": "completed"})
+    _seed(db, 2, action="scan.plan", entity_type="scan", details={"profile": "full"})
+    # Terms match the action's words in any case, so the UI label works as a query.
+    r = client.get("/api/audit", params={"q": "Scan Executed"}).json()
+    assert r["total"] == 2 and all(e["action"] == "scan.executed" for e in r["items"])
+    # Detail values are searchable too, combined with structured filters.
+    r = client.get("/api/audit", params={"q": "full", "entity_type": "scan"}).json()
+    assert r["total"] == 2 and all(e["action"] == "scan.plan" for e in r["items"])
+
+
+def test_search_treats_like_wildcards_literally(client, make_user, login, db) -> None:
+    login(make_user(Role.ADMIN))
+    _seed(db, 1, details={"findings_new": 0})
+    _seed(db, 1, details={"findingsXnew": 0})
+    assert client.get("/api/audit", params={"q": "findings_new"}).json()["total"] == 1
+    assert client.get("/api/audit", params={"q": "100%"}).json()["total"] == 0
+
+
+def test_filters_by_actor_and_time(client, make_user, login, db) -> None:
+    admin = make_user(Role.ADMIN)
+    login(admin)
+    client.post("/api/organizations", json={"name": "Globex"})
+    _seed(db, 2)  # system entries, no actor
+    mine = client.get("/api/audit", params={"actor": admin.email}).json()
+    assert mine["total"] >= 1 and all(e["actor_email"] == admin.email for e in mine["items"])
+    assert client.get("/api/audit", params={"actor": ""}).json()["total"] == 2
+    assert client.get("/api/audit", params={"since": "2999-01-01T00:00:00Z"}).json()["total"] == 0
+    assert client.get("/api/audit", params={"until": "2000-01-01T00:00:00Z"}).json()["total"] == 0
+
+
+def test_facets_list_distinct_values(client, make_user, login, db) -> None:
+    login(make_user(Role.ADMIN))
+    _seed(db, 3, action="b.event", entity_type="scan")
+    _seed(db, 1, action="a.event", entity_type="report")
+    f = client.get("/api/audit/facets").json()
+    assert f["actions"] == ["a.event", "b.event"]
+    assert f["entity_types"] == ["report", "scan"]
+    assert f["actors"] == [""]
+
+
+def test_search_uses_the_trigram_index(db) -> None:
+    from sqlalchemy import select
+
+    from app.models import AuditLog
+
+    db.execute(text("SET LOCAL enable_seqscan = off"))
+    stmt = select(AuditLog.id).where(audit.search_text().ilike("%needle%"))
+    compiled = stmt.compile(db.get_bind(), compile_kwargs={"literal_binds": True})
+    plan = "\n".join(db.scalars(text(f"EXPLAIN {compiled}")))
+    db.rollback()
+    assert "ix_audit_log_search" in plan
 
 
 def test_audit_requires_permission(client, make_user, login) -> None:
     login(make_user(Role.TESTER))  # Tester lacks audit:read
     assert client.get("/api/audit").status_code == 403
     assert client.get("/api/audit/verify").status_code == 403
+    assert client.get("/api/audit/facets").status_code == 403
 
 
 def test_developer_cannot_read_audit(client, make_user, login) -> None:
