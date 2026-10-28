@@ -1,0 +1,12 @@
+# Local development overrides, auto-merged by `docker compose up`.
+#
+# These publish host ports for convenience when running on your own machine.
+# Coolify (and any `docker compose -f compose.yaml ...`) does NOT load this file,
+# so production deploys stay proxy-managed with no fixed host-port binds.
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
+  web:
+    ports:
+      - "8080:80"
