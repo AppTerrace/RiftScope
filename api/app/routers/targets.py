@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -435,7 +435,10 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
     )
     db.delete(target)
     db.flush()
-    if letter_id is not None:
+    # A letter can cover several targets; it goes only with the last one using it.
+    if letter_id is not None and not db.scalar(
+        select(func.count()).select_from(Target).where(Target.letter_document_id == letter_id)
+    ):
         db.execute(delete(Document).where(Document.id == letter_id))
     db.commit()
 
@@ -527,6 +530,130 @@ def approve_letter(
     )
     db.commit()
     return target_out(target)
+
+
+# ── One letter, many targets ─────────────────────────────────────────────────
+
+
+@router.put("/projects/{project_id}/verify/letter", response_model=list[TargetOut])
+async def upload_shared_letter(
+    project_id: uuid.UUID,
+    actor: TVerifier,
+    db: DbSession,
+    request: Request,
+    file: UploadFile = File(...),
+    target_ids: Annotated[list[uuid.UUID], Form()] = [],  # noqa: B006 - FastAPI copies defaults
+) -> list[TargetOut]:
+    """Submit one signed authorization letter for several of the project's targets.
+    Each goes to pending review, exactly as if the letter had been uploaded to it
+    alone; approving the letter verifies them all."""
+    project = get_project_or_404(db, actor, project_id)
+    if project.status == ProjectStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Targets of a closed project are frozen")
+    ids = list(dict.fromkeys(target_ids))
+    if not ids:
+        raise HTTPException(422, "Choose at least one target for the letter")
+    targets = db.scalars(
+        select(Target)
+        .where(Target.id.in_(ids), Target.project_id == project_id)
+        .order_by(Target.created_at)
+    ).all()
+    if len(targets) != len(ids):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Some targets aren't in this project")
+    already = [t.hostname for t in targets if t.verification_status == VerificationStatus.VERIFIED]
+    if already:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Already verified: {', '.join(already)}")
+
+    doc = await store_upload(file, DocumentKind.AUTHORIZATION_LETTER, actor)
+    db.add(doc)
+    db.flush()
+    ip = client_ip(request)
+    for target in targets:
+        target.letter_document_id = doc.id
+        target.verification_status = VerificationStatus.PENDING_REVIEW
+        _log_attempt(
+            db,
+            target,
+            VerificationMethod.SIGNED_LETTER,
+            "submitted",
+            f"Letter uploaded: {doc.filename} ({doc.sha256[:12]}…), "
+            f"covering {len(targets)} target(s)",
+            actor,
+        )
+        audit.record(
+            db,
+            actor=actor,
+            action="target.verify.letter_upload",
+            entity_type="target",
+            entity_id=target.id,
+            project_id=project_id,
+            target_id=target.id,
+            ip=ip,
+            details={"document_id": str(doc.id), "sha256": doc.sha256, "covers": len(targets)},
+        )
+    db.commit()
+    return [target_out(t) for t in targets]
+
+
+@router.post(
+    "/projects/{project_id}/verify/letter/{document_id}/approve", response_model=list[TargetOut]
+)
+def approve_shared_letter(
+    project_id: uuid.UUID,
+    document_id: uuid.UUID,
+    actor: TVerifier,
+    db: DbSession,
+    request: Request,
+) -> list[TargetOut]:
+    """Approve a letter once for every target it covers that's awaiting review."""
+    get_project_or_404(db, actor, project_id)
+    targets = db.scalars(
+        select(Target)
+        .where(
+            Target.project_id == project_id,
+            Target.letter_document_id == document_id,
+            Target.verification_status == VerificationStatus.PENDING_REVIEW,
+        )
+        .order_by(Target.created_at)
+    ).all()
+    if not targets:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "No targets are awaiting review on this letter"
+        )
+    doc = db.get(Document, document_id)
+    # Four-eyes, across the whole letter: whoever uploaded it, or registered any
+    # target it covers, can't be the one to approve it.
+    if (doc is not None and doc.uploaded_by == actor.id) or any(
+        t.created_by == actor.id for t in targets
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "A reviewer who neither uploaded the letter nor registered its targets must approve it",
+        )
+    ip = client_ip(request)
+    for target in targets:
+        _mark_verified(target, VerificationMethod.SIGNED_LETTER, actor)
+        _log_attempt(
+            db,
+            target,
+            VerificationMethod.SIGNED_LETTER,
+            "verified",
+            f"Authorization letter approved (covers {len(targets)} target(s))",
+            actor,
+        )
+        audit.record(
+            db,
+            actor=actor,
+            action="target.verify.letter_approve",
+            entity_type="target",
+            entity_id=target.id,
+            project_id=project_id,
+            target_id=target.id,
+            ip=ip,
+            details={"document_id": str(document_id), "covers": len(targets)},
+        )
+    db.commit()
+    return [target_out(t) for t in targets]
 
 
 @router.post("/targets/{target_id}/verification/revoke", response_model=TargetOut)

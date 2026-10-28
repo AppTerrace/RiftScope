@@ -30,3 +30,8 @@ export function initials(nameOrEmail: string): string {
   const chars = parts.length > 1 ? parts[0]![0]! + parts[1]![0]! : base.slice(0, 2);
   return chars.toUpperCase();
 }
+
+/** A target's base URL without the default https:// scheme, so IPs and ports read at a glance. */
+export function displayAddress(baseUrl: string): string {
+  return baseUrl.replace(/^https:\/\//, "");
+}

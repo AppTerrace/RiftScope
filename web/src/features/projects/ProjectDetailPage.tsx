@@ -17,6 +17,7 @@ import { PageBody } from "@/components/layout/PageHeader";
 import {
   Badge,
   Button,
+  Checkbox,
   Dialog,
   DialogClose,
   DialogContent,
@@ -28,6 +29,7 @@ import {
   Panel,
   PanelBody,
   PanelHeader,
+  PanelToolbar,
   Pagination,
   SeverityBadge,
   SeverityCounts,
@@ -44,9 +46,10 @@ import {
 } from "@/components/ui";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
+import { PendingLetters, VerifyWithLetterDialog } from "@/features/targets/SharedLetter";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, displayAddress, relativeTime } from "@/lib/format";
 import {
   CRITICALITY,
   PROJECT_STATUS,
@@ -499,7 +502,11 @@ const TARGETS_PAGE_SIZE = 25;
 function TargetsPanel({ project: e }: { project: Project }) {
   const { can } = useAuth();
   const canManage = can("targets:manage");
+  // Picking targets is for covering them with one authorization letter.
+  const canSelect = can("targets:verify") && e.status !== "closed";
   const navigate = useNavigate();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [letterOpen, setLetterOpen] = useState(false);
 
   const targets = useQuery({
     queryKey: ["project-targets", e.id],
@@ -508,6 +515,30 @@ function TargetsPanel({ project: e }: { project: Project }) {
   const rows = targets.data ?? [];
   const paging = usePagination(rows, TARGETS_PAGE_SIZE);
   const actionable = rows.filter((t) => t.actionable).length;
+
+  const selectable = (t: TargetSummary) => t.verification_status !== "verified";
+  // Rows can change under a selection (verified, deleted); only live, selectable ones count.
+  const chosen = rows.filter((t) => selected.has(t.id) && selectable(t));
+  const pageSelectable = paging.pageItems.filter(selectable);
+  const pageChosen = pageSelectable.filter((t) => selected.has(t.id)).length;
+  const headState =
+    pageChosen === 0 ? false : pageChosen === pageSelectable.length ? true : ("indeterminate" as const);
+  const toggle = (id: string, on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  const togglePage = () =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const t of pageSelectable) {
+        if (headState === true) next.delete(t.id);
+        else next.add(t.id);
+      }
+      return next;
+    });
 
   return (
     <Panel className="overflow-hidden">
@@ -531,12 +562,41 @@ function TargetsPanel({ project: e }: { project: Project }) {
         <ErrorState message={(targets.error as Error).message} onRetry={() => void targets.refetch()} />
       ) : rows.length > 0 ? (
         <>
+          <PendingLetters project={e} targets={rows} />
+          {chosen.length > 0 && (
+            <PanelToolbar>
+              <span className="text-sm text-fg tabular-nums">
+                {chosen.length} selected
+              </span>
+              <Button size="sm" variant="primary" onClick={() => setLetterOpen(true)}>
+                <FileText /> Verify with letter
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+                Clear
+              </Button>
+            </PanelToolbar>
+          )}
           <Table
-            className="@max-2xl:[&_tr>*:nth-child(4)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+            // Spelled out, not computed: Tailwind only generates classes it can read in the source.
+            className={
+              canSelect
+                ? "@max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden"
+                : "@max-2xl:[&_tr>*:nth-child(4)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+            }
             framed={false}
           >
             <Thead>
               <Tr>
+                {canSelect && (
+                  <Th className="w-8">
+                    <Checkbox
+                      checked={headState}
+                      disabled={pageSelectable.length === 0}
+                      onCheckedChange={togglePage}
+                      aria-label="Select all unverified targets on this page"
+                    />
+                  </Th>
+                )}
                 <Th>Target</Th>
                 <Th>Verification</Th>
                 <Th>Open findings</Th>
@@ -550,6 +610,16 @@ function TargetsPanel({ project: e }: { project: Project }) {
                 const to = targetPath(e.id, t.id);
                 return (
                   <Tr key={t.id} className="cursor-pointer" onClick={() => navigate(to)}>
+                    {canSelect && (
+                      <Td onClick={(ev) => ev.stopPropagation()}>
+                        <Checkbox
+                          checked={selected.has(t.id) && selectable(t)}
+                          disabled={!selectable(t)}
+                          onCheckedChange={(on) => toggle(t.id, on === true)}
+                          aria-label={`Select ${displayAddress(t.base_url)}`}
+                        />
+                      </Td>
+                    )}
                     <Td>
                       {/* A real link too, so it can be opened in a new tab or reached by keyboard. */}
                       <Link
@@ -601,6 +671,16 @@ function TargetsPanel({ project: e }: { project: Project }) {
             </Tbody>
           </Table>
           <Pagination {...paging} />
+          <VerifyWithLetterDialog
+            project={e}
+            targets={chosen}
+            open={letterOpen}
+            onOpenChange={setLetterOpen}
+            onDone={() => {
+              setLetterOpen(false);
+              setSelected(new Set());
+            }}
+          />
         </>
       ) : (
         <EmptyState
@@ -612,9 +692,4 @@ function TargetsPanel({ project: e }: { project: Project }) {
       )}
     </Panel>
   );
-}
-
-/** The base URL without its default scheme, so IPs and ports read at a glance. */
-function displayAddress(baseUrl: string): string {
-  return baseUrl.replace(/^https:\/\//, "");
 }

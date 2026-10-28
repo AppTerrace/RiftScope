@@ -1,12 +1,30 @@
-"""Projects with many targets: bulk add and the per-target summary."""
+"""Projects with many targets: bulk add, the per-target summary, and one
+authorization letter covering several targets."""
 
-from app.models import AuditLog, Target
+import io
+
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from app.models import AuditLog, Document, Target
 from app.rbac import Role
+from tests.conftest import PASSWORD
 
 
 def _bulk(client, project_id, lines, **kw):
     body = {"type": "web_app", "lines": lines, **kw}
     return client.post(f"/api/projects/{project_id}/targets/bulk", json=body)
+
+
+def _client_for(user) -> TestClient:
+    c = TestClient(create_app())
+    c.headers["X-RiftScope-CSRF"] = "1"
+    assert c.post("/api/auth/login", json={"email": user.email, "password": PASSWORD}).is_success
+    return c
+
+
+def _pdf() -> tuple[str, io.BytesIO, str]:
+    return ("letter.pdf", io.BytesIO(b"%PDF-1.4 signed letter"), "application/pdf")
 
 
 # ── Bulk add ─────────────────────────────────────────────────────────────────
@@ -127,3 +145,102 @@ def test_get_target_includes_project_and_gate(client, make_user, login, make_tar
     body = client.get(f"/api/targets/{t.id}").json()
     assert body["project_name"] == "Q4 External Assessment"
     assert body["actionable"] is True and body["gate_reasons"] == []
+
+
+# ── One letter, many targets ─────────────────────────────────────────────────
+
+
+def _three_targets(client, project_id) -> list[str]:
+    r = _bulk(client, project_id, ["203.0.113.10", "203.0.113.11", "203.0.113.12"])
+    return [row["target_id"] for row in r.json()["rows"]]
+
+
+def test_one_letter_covers_several_targets(client, make_user, login, make_project, db):
+    lead_a = make_user(Role.LEAD, email="lead.a@example.test")
+    lead_b = make_user(Role.LEAD, email="lead.b@example.test")
+    p = make_project(status="active")
+    login(lead_a)
+    ids = _three_targets(client, p.id)
+
+    r = client.put(
+        f"/api/projects/{p.id}/verify/letter",
+        files={"file": _pdf()},
+        data={"target_ids": ids[:2]},
+    )
+    assert r.status_code == 200, r.text
+    covered = r.json()
+    assert {t["id"] for t in covered} == set(ids[:2])
+    assert all(t["verification_status"] == "pending_review" for t in covered)
+    doc_id = covered[0]["letter_document_id"]
+    assert all(t["letter_document_id"] == doc_id for t in covered)
+    assert db.query(Document).count() == 2  # the RoE and this one letter
+
+    # Four-eyes: the uploader can't approve it.
+    assert client.post(f"/api/projects/{p.id}/verify/letter/{doc_id}/approve").status_code == 403
+    approved = _client_for(lead_b).post(f"/api/projects/{p.id}/verify/letter/{doc_id}/approve")
+    assert approved.status_code == 200, approved.text
+    assert [t["verification_status"] for t in approved.json()] == ["verified", "verified"]
+    third = client.get(f"/api/targets/{ids[2]}").json()
+    assert third["verification_status"] == "unverified"
+    approvals = db.query(AuditLog).filter_by(action="target.verify.letter_approve").count()
+    assert approvals == 2
+
+
+def test_letter_reviewer_must_not_have_registered_any_covered_target(
+    client, make_user, login, make_project
+):
+    lead_a = make_user(Role.LEAD, email="lead.a@example.test")
+    lead_b = make_user(Role.LEAD, email="lead.b@example.test")
+    p = make_project(status="active")
+    login(lead_a)
+    ids = _three_targets(client, p.id)
+    b = _client_for(lead_b)
+    # lead_b registers one more target and uploads the letter for all four.
+    extra = b.post(
+        f"/api/projects/{p.id}/targets/bulk", json={"type": "web_app", "lines": ["203.0.113.40"]}
+    ).json()["rows"][0]["target_id"]
+    r = b.put(
+        f"/api/projects/{p.id}/verify/letter",
+        files={"file": _pdf()},
+        data={"target_ids": [*ids, extra]},
+    )
+    doc_id = r.json()[0]["letter_document_id"]
+    # lead_a registered three of them, so lead_a can't approve either.
+    assert client.post(f"/api/projects/{p.id}/verify/letter/{doc_id}/approve").status_code == 403
+
+
+def test_letter_rejects_targets_from_another_project_or_already_verified(
+    client, make_user, login, make_project, make_target
+):
+    login(make_user(Role.LEAD))
+    p = make_project(status="active")
+    ids = _three_targets(client, p.id)
+    other = make_target()
+    verified = make_target(project=p, verified=True)
+    for bad in (str(other.id), str(verified.id)):
+        r = client.put(
+            f"/api/projects/{p.id}/verify/letter",
+            files={"file": _pdf()},
+            data={"target_ids": [ids[0], bad]},
+        )
+        assert r.status_code in (404, 409), r.text
+    no_targets = client.put(f"/api/projects/{p.id}/verify/letter", files={"file": _pdf()})
+    assert no_targets.status_code == 422
+
+
+def test_deleting_a_target_keeps_a_letter_other_targets_still_use(
+    client, make_user, login, make_project, db
+):
+    login(make_user(Role.LEAD))
+    p = make_project(status="active")
+    ids = _three_targets(client, p.id)
+    r = client.put(
+        f"/api/projects/{p.id}/verify/letter", files={"file": _pdf()}, data={"target_ids": ids}
+    )
+    doc_id = r.json()[0]["letter_document_id"]
+    assert client.delete(f"/api/targets/{ids[0]}").status_code == 204
+    assert db.get(Document, doc_id) is not None
+    for t in ids[1:]:
+        assert client.delete(f"/api/targets/{t}").status_code == 204
+    db.expire_all()
+    assert db.get(Document, doc_id) is None

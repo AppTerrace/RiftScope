@@ -87,6 +87,7 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
     qc.invalidateQueries({ queryKey: ["targets"] });
     qc.invalidateQueries({ queryKey: ["target", target.id] });
     qc.invalidateQueries({ queryKey: ["project-targets"] });
+    qc.invalidateQueries({ queryKey: ["audit", "target", target.id] });
   }
 
   const runCheck = useMutation({
