@@ -155,10 +155,10 @@ def test_destructive_scan_plans_and_runs_when_authorized(
     deadline = time.time() + 20
     while time.time() < deadline:
         s = client.get(f"/api/scans/{scan['id']}").json()
-        if s["status"] in ("completed", "awaiting_triage", "failed", "killed"):
+        if s["status"] in ("completed", "failed", "killed"):
             break
         time.sleep(0.2)
-    assert s["status"] in ("completed", "awaiting_triage")
+    assert s["status"] == "completed"
     assert s["error"] == ""
 
 

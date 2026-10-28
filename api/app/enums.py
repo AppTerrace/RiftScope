@@ -46,11 +46,11 @@ class DocumentKind(StrEnum):
 
 
 class ScanStatus(StrEnum):
-    # plan -> AWAIT HUMAN APPROVAL -> execute -> triage
+    # plan -> AWAIT HUMAN APPROVAL -> execute -> completed; review happens per finding.
     AWAITING_APPROVAL = "awaiting_approval"
     APPROVED = "approved"
     RUNNING = "running"
-    AWAITING_TRIAGE = "awaiting_triage"
+    AWAITING_TRIAGE = "awaiting_triage"  # legacy: no longer entered (migration 0012)
     COMPLETED = "completed"
     REJECTED = "rejected"
     CANCELLED = "cancelled"

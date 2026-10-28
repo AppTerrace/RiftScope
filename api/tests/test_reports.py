@@ -51,7 +51,7 @@ def _scan(client, target_id):
     deadline = time.time() + 20
     while time.time() < deadline:
         s = client.get(f"/api/scans/{scan['id']}").json()
-        if s["status"] in ("completed", "awaiting_triage", "failed"):
+        if s["status"] in ("completed", "failed"):
             return
         time.sleep(0.2)
     raise AssertionError("scan did not finish")

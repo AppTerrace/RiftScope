@@ -65,7 +65,7 @@ export function ScansPanel({ engagementId }: { engagementId: string }) {
                     <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />
                   </Td>
                   <Td className="font-mono text-xs tabular-nums text-fg">
-                    {["completed", "awaiting_triage"].includes(s.status) ? s.findings_total : "—"}
+                    {s.status === "completed" ? s.findings_total : "—"}
                   </Td>
                   <Td className="font-mono text-xs tabular-nums text-fg-muted">
                     {s.requests_made}

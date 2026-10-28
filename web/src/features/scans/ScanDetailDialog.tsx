@@ -124,7 +124,7 @@ export function ScanDetailDialog({
 
   const st = SCAN_STATUS[scan.status];
   const blocked = scan.status === "blocked";
-  const ran = ["completed", "awaiting_triage"].includes(scan.status);
+  const ran = scan.status === "completed";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -141,7 +141,7 @@ export function ScanDetailDialog({
         }
       >
         <div className="space-y-4">
-          {(scan.status === "awaiting_approval" || scan.status === "awaiting_triage") && (
+          {scan.status === "awaiting_approval" && (
             <div className="flex justify-end">
               <ScanActions scan={scan} />
             </div>

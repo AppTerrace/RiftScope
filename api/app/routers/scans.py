@@ -250,28 +250,6 @@ def reject_scan(
     return scan_out(scan)
 
 
-@router.post("/scans/{scan_id}/triage-complete", response_model=ScanOut)
-def complete_triage(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request) -> ScanOut:
-    """Step 4: a human closes out triage once findings are reviewed."""
-    scan = _get_scan(db, actor, scan_id)
-    if scan.status != ScanStatus.AWAITING_TRIAGE:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not awaiting triage")
-    scan.status = ScanStatus.COMPLETED
-    audit.record(
-        db,
-        actor=actor,
-        action="scan.triage_complete",
-        entity_type="scan",
-        entity_id=scan.id,
-        engagement_id=scan.engagement_id,
-        target_id=scan.target_id,
-        ip=client_ip(request),
-        details={},
-    )
-    db.commit()
-    return scan_out(scan)
-
-
 @router.get("/scans", response_model=list[ScanRowOut])
 def list_all_scans(user: Reader, db: DbSession) -> list[ScanRowOut]:
     """Dashboard: every scan across visible engagements, newest first."""

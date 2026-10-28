@@ -51,7 +51,7 @@ def _run_full_scan(client, target_id, profile="full", intensity="thorough", time
     deadline = time.time() + timeout
     while time.time() < deadline:
         s = client.get(f"/api/scans/{scan['id']}").json()
-        if s["status"] in ("completed", "awaiting_triage", "failed", "killed", "blocked"):
+        if s["status"] in ("completed", "failed", "killed", "blocked"):
             return s
         time.sleep(0.2)
     raise AssertionError(f"scan did not finish: {s['status']}")

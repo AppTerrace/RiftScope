@@ -269,7 +269,7 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tupl
 
 
 def execute(db: Session, scan: Scan) -> Scan:
-    """Run an approved scan: running -> awaiting_triage (or killed/failed)."""
+    """Run an approved scan: running -> completed (or killed/failed)."""
     scan.status = ScanStatus.RUNNING
     scan.started_at = datetime.now(UTC)
     db.flush()
@@ -293,8 +293,8 @@ def execute(db: Session, scan: Scan) -> Scan:
     scan.findings_total = outcome.findings_total
     scan.engines = outcome.engines
     scan.finding_ids = outcome.finding_ids
-    # Findings now await human triage; a reviewer closes the run out.
-    scan.status = ScanStatus.AWAITING_TRIAGE if outcome.findings_total > 0 else ScanStatus.COMPLETED
+    # The run is done; humans review each finding through its own status.
+    scan.status = ScanStatus.COMPLETED
     scan.finished_at = datetime.now(UTC)
     db.flush()
     return scan
