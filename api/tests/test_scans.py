@@ -235,3 +235,49 @@ def test_global_findings_queue(client, make_user, login, make_engagement, db, vu
     assert len(rows) >= 4 and all("target_hostname" in r for r in rows)
     meds = client.get("/api/findings?severity=medium").json()
     assert all(r["severity"] == "medium" for r in meds)
+
+
+def test_delete_target_removes_it_and_its_records(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    from app.models import AuditLog, Finding, Scan, VerificationAttempt
+
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target_id = target.id
+    login(make_user(Role.LEAD))
+    scan = _run_full_scan(client, target_id)
+    assert scan["findings_total"] > 0
+
+    r = client.delete(f"/api/targets/{target_id}")
+    assert r.status_code == 204, r.text
+    assert client.get(f"/api/targets/{target_id}").status_code == 404
+    db.expire_all()
+    for model in (Finding, Scan, VerificationAttempt):
+        assert db.query(model).filter(model.target_id == target_id).count() == 0
+    # The audit trail outlives the target and records what went with it.
+    entry = db.query(AuditLog).filter(AuditLog.action == "target.delete").one()
+    assert entry.target_id == target_id
+    assert entry.details["removed"]["findings"] == scan["findings_total"]
+    assert client.get("/api/audit/verify").json()["ok"] is True
+
+
+def test_delete_target_refused_while_scan_in_flight(
+    client, make_user, login, make_engagement, db, vuln_server
+) -> None:
+    from app.enums import ScanStatus
+    from app.models import Scan
+
+    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    login(make_user(Role.LEAD))
+    plan = client.post(f"/api/targets/{target.id}/scans", json={}).json()
+    db.get(Scan, plan["id"]).status = ScanStatus.RUNNING
+    db.commit()
+    r = client.delete(f"/api/targets/{target.id}")
+    assert r.status_code == 409
+    assert client.get(f"/api/targets/{target.id}").status_code == 200
+
+
+def test_delete_target_requires_targets_manage(client, make_user, login, make_target) -> None:
+    target = make_target()
+    login(make_user(Role.TESTER))
+    assert client.delete(f"/api/targets/{target.id}").status_code == 403

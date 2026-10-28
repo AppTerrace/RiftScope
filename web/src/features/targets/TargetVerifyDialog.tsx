@@ -20,6 +20,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { RunScanDialog } from "@/features/scans/RunScanDialog";
 import { SpecCatalogDialog } from "@/features/specs/SpecCatalogDialog";
+import { DeleteTargetButton } from "./DeleteTargetDialog";
 import { cn } from "@/lib/cn";
 import { absoluteTime, relativeTime } from "@/lib/format";
 import { VERIFICATION_METHOD, VERIFICATION_STATUS } from "@/lib/labels";
@@ -432,6 +433,16 @@ export function TargetVerifyDialog({
               <p className="text-xs text-fg-subtle">No verification attempts yet.</p>
             )}
           </div>
+
+          {canManage && (
+            <div className="flex items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] px-3 py-2.5">
+              <div>
+                <div className="text-sm font-medium text-fg">Delete target</div>
+                <div className="text-xs text-fg-subtle">Removes it with its scans, findings and history.</div>
+              </div>
+              <DeleteTargetButton target={target} onDeleted={() => onOpenChange(false)} />
+            </div>
+          )}
         </div>
       </DialogContent>
       <SpecCatalogDialog target={target} open={catalogOpen} onOpenChange={setCatalogOpen} />
