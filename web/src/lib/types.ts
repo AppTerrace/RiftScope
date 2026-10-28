@@ -71,6 +71,9 @@ export interface Engagement {
   roe_document: DocumentMeta | null;
   roe_signed_by: string;
   roe_signed_on: string | null;
+  allow_destructive: boolean;
+  destructive_authorized_by: string | null;
+  destructive_authorized_at: string | null;
   window_open: boolean;
   created_at: string;
 }
@@ -190,6 +193,7 @@ export interface Scan {
   intensity: ScanIntensity;
   severity_floor: Severity;
   test_classes: string[];
+  destructive: boolean;
   plan: ScanPlan;
   engines: Record<string, { available: boolean; findings: number; detail: string }>;
   requests_made: number;
@@ -219,6 +223,7 @@ export interface ScanPlan {
   estimated_requests: number;
   rate_per_second: number;
   scoped_endpoints: ScopedEndpoint[];
+  destructive_classes: string[];
   notes: string[];
 }
 

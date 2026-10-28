@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Check, ListChecks, Radar, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { Ban, Check, ListChecks, Radar, ShieldAlert, ShieldCheck, Swords, X } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -12,6 +12,7 @@ import {
   Input,
   Label,
   Segmented,
+  Switch,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError, errorReasons } from "@/lib/api";
@@ -19,6 +20,7 @@ import { DATA_SENSITIVITY, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type {
   CatalogFunction,
+  Engagement,
   Scan,
   ScanIntensity,
   ScanProfile,
@@ -38,12 +40,20 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
   const [scan, setScan] = useState<Scan | null>(null);
   const [note, setNote] = useState("");
   const [functionIds, setFunctionIds] = useState<string[]>([]);
+  const [destructive, setDestructive] = useState(false);
 
   const halted = useQuery({
     queryKey: ["scan-state"],
     queryFn: () => api.get<SystemState>("/system/scan-state"),
     enabled: open,
   });
+
+  const engagement = useQuery({
+    queryKey: ["engagement", target.engagement_id],
+    queryFn: () => api.get<Engagement>(`/engagements/${target.engagement_id}`),
+    enabled: open,
+  });
+  const destructiveAuthorized = engagement.data?.allow_destructive ?? false;
 
   const catalog = useQuery({
     queryKey: ["target-catalog", target.id],
@@ -66,6 +76,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
         profile,
         intensity,
         function_ids: profile === "focus" ? functionIds : [],
+        destructive: destructive && destructiveAuthorized,
       }),
     onSuccess: (s) => {
       setScan(s);
@@ -113,6 +124,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setProfile("full");
     setIntensity("active");
     setFunctionIds([]);
+    setDestructive(false);
     setSyncedPool("");
     plan.reset();
   }
@@ -252,7 +264,12 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
               </div>
             )}
 
-            <DestructiveStub />
+            <DestructiveOptIn
+              authorized={destructiveAuthorized}
+              value={destructive}
+              onChange={setDestructive}
+              canRun={canApprove}
+            />
 
             {blocked && (
               <div className="rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-danger-weak p-3">
@@ -269,7 +286,9 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
             )}
 
             <p className="border-t border-border pt-3 font-mono text-2xs text-fg-subtle uppercase">
-              Non-destructive · GET only · scope-enforced · awaits your approval
+              {destructive && destructiveAuthorized
+                ? "Destructive · state-changing · scope-enforced · awaits your approval"
+                : "Non-destructive · GET only · scope-enforced · awaits your approval"}
             </p>
           </div>
         )}
@@ -291,11 +310,17 @@ function PlanReview({
 }) {
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Badge tone="accent">
           <ShieldCheck /> Gate cleared
         </Badge>
         <Badge tone="outline" mono>awaiting approval</Badge>
+        {scan.destructive && (
+          <Badge tone="danger">
+            <Swords /> Destructive · {scan.plan.destructive_classes.length} class
+            {scan.plan.destructive_classes.length === 1 ? "" : "es"}
+          </Badge>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border">
@@ -335,18 +360,55 @@ function PlanReview({
   );
 }
 
-function DestructiveStub() {
-  return (
-    <div className="rounded-[var(--radius-md)] border border-dashed border-border-strong/60 bg-bg-subtle p-3 opacity-80">
-      <div className="flex items-center gap-2">
-        <Ban className="size-3.5 text-fg-subtle" />
-        <span className="text-sm font-medium text-fg-muted">Destructive tests</span>
-        <Badge tone="outline" mono>disabled</Badge>
+function DestructiveOptIn({
+  authorized,
+  value,
+  onChange,
+  canRun,
+}: {
+  authorized: boolean;
+  value: boolean;
+  onChange: (v: boolean) => void;
+  canRun: boolean;
+}) {
+  // Not authorized at the engagement level: show the gate, no toggle.
+  if (!authorized) {
+    return (
+      <div className="rounded-[var(--radius-md)] border border-dashed border-border-strong/60 bg-bg-subtle p-3 opacity-80">
+        <div className="flex items-center gap-2">
+          <Ban className="size-3.5 text-fg-subtle" />
+          <span className="text-sm font-medium text-fg-muted">Destructive tests</span>
+          <Badge tone="outline" mono>not authorized</Badge>
+        </div>
+        <p className="mt-1.5 text-xs text-fg-subtle">
+          Active SQL injection, brute force and similar require a second authorization. A manager
+          must enable destructive testing on the engagement (after the RoE authorizes it) first.
+        </p>
       </div>
-      <p className="mt-1.5 text-xs text-fg-subtle">
-        Active SQL injection, brute force and similar are not in any profile. They require a
-        separate second authorization, which isn't enabled.
-      </p>
+    );
+  }
+
+  return (
+    <div className="rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-danger-weak p-3">
+      <div className="flex items-start gap-2.5">
+        <Switch
+          checked={value}
+          onCheckedChange={onChange}
+          disabled={!canRun}
+          aria-label="Include destructive checks"
+          className="mt-0.5 data-[state=checked]:border-danger data-[state=checked]:bg-danger"
+        />
+        <span>
+          <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
+            <Swords className="size-3.5 text-danger" /> Include destructive checks
+          </span>
+          <span className="mt-1 block text-xs text-fg-muted">
+            State-changing techniques (injection, brute force, upload abuse) run on top of the
+            baseline. Still scope-, window- and kill-switch-enforced, and a reviewer must approve
+            the plan.
+          </span>
+        </span>
+      </div>
     </div>
   );
 }
