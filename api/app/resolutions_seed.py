@@ -155,6 +155,65 @@ _GUIDES: list[dict] = [
     },
 ]
 
+_GUIDES += [
+    {
+        "cwe": "CWE-614",
+        "stack": ResolutionStack.GENERIC,
+        "title": "Session cookie without Secure / HttpOnly / SameSite",
+        "summary": "A cookie is set without protective flags, so it can travel over plain HTTP, be read by script after an XSS, or ride along on cross-site requests.",
+        "short_term": "Rewrite Set-Cookie at the reverse proxy to add Secure; HttpOnly; SameSite=Lax for session cookies.",
+        "permanent_fix": "Issue every session or auth cookie with Secure, HttpOnly and SameSite=Lax (Strict where the flow allows), scoped to the narrowest Path and Domain. Configure it once in the framework's session settings, not per response.",
+        "code_example": "Set-Cookie: session=…; Path=/; Secure; HttpOnly; SameSite=Lax",
+        "code_language": "http",
+        "references": [
+            "https://owasp.org/www-community/controls/SecureCookieAttribute",
+            "https://cwe.mitre.org/data/definitions/614.html",
+        ],
+    },
+    {
+        "cwe": "CWE-538",
+        "stack": ResolutionStack.GENERIC,
+        "title": "Sensitive file exposed in the web root",
+        "summary": "A configuration, backup or source-control file (.env, .git, *.bak) is downloadable, exposing secrets or source code.",
+        "short_term": "Block the path at the web server or WAF now, and rotate every credential the file contained — assume it has been read.",
+        "permanent_fix": "Remove the file from the deployed artifact, serve only a dedicated public directory, and deny dotfiles and backup extensions at the web server. Add a CI check that fails the build if such files are packaged.",
+        "code_example": "# nginx: never serve dotfiles or backups\nlocation ~ /\\.(?!well-known) { deny all; }\nlocation ~* \\.(bak|old|swp|sql|zip)$ { deny all; }",
+        "code_language": "nginx",
+        "references": [
+            "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information",
+            "https://cwe.mitre.org/data/definitions/538.html",
+        ],
+    },
+    {
+        "cwe": "CWE-601",
+        "stack": ResolutionStack.GENERIC,
+        "title": "Open redirect",
+        "summary": "A redirect target is taken from user input without validation, so the site can bounce victims to an attacker's page under a trusted domain — a phishing and token-theft aid.",
+        "short_term": "Reject redirect parameters that are absolute URLs or start with // at the edge.",
+        "permanent_fix": "Redirect only to relative paths or to an allowlist of known destinations; map user input to an ID rather than accepting a URL. Show an interstitial for any external hop.",
+        "code_example": "from urllib.parse import urlsplit\n\ndef safe_next(url: str) -> str:\n    parts = urlsplit(url)\n    # same-site relative paths only\n    if parts.scheme or parts.netloc or not url.startswith('/') or url.startswith('//'):\n        return '/'\n    return url",
+        "code_language": "python",
+        "references": [
+            "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/601.html",
+        ],
+    },
+    {
+        "cwe": "CWE-942",
+        "stack": ResolutionStack.GENERIC,
+        "title": "Overly permissive CORS policy",
+        "summary": "The API answers cross-origin requests from any origin (or reflects the Origin header), letting other sites read responses in a user's browser.",
+        "short_term": "Restrict Access-Control-Allow-Origin to the known front-end origins at the gateway, and never combine a wildcard or reflected origin with credentials.",
+        "permanent_fix": "Keep an explicit allowlist of origins, return the matching origin only (with Vary: Origin), allow credentials only for those, and limit allowed methods and headers to what the front end uses.",
+        "code_example": "Access-Control-Allow-Origin: https://app.example.com\nAccess-Control-Allow-Credentials: true\nVary: Origin",
+        "code_language": "http",
+        "references": [
+            "https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#cross-origin-resource-sharing",
+            "https://cwe.mitre.org/data/definitions/942.html",
+        ],
+    },
+]
+
 
 def seed_resolutions(db: Session) -> int:
     """Insert any resolution guides that aren't present yet. Idempotent."""

@@ -14,14 +14,78 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import triage
-from app.enums import FindingStatus, Priority, ResolutionStack, Severity
-from app.models import Engagement, Finding, ResolutionGuide, Target, User
+from app.enums import FindingStatus, Priority, ResolutionStack, ScanStatus, Severity
+from app.findings_scope import in_latest_scan, latest_scans
+from app.models import Engagement, Finding, ResolutionGuide, Scan, Target, User
+from app.reporting.mitigation import mitigation_for
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
 _SEV_RANK = {s: i for i, s in enumerate(_SEVERITIES)}
 _PRIO_RANK = {Priority.P1: 0, Priority.P2: 1, Priority.P3: 2, Priority.P4: 3, None: 9}
 
 RESOLVED_STATUSES = (FindingStatus.CLOSED, FindingStatus.REMEDIATED)
+
+# Status groups for the remediation-progress chart, in reading order.
+STATUS_GROUPS: list[tuple[str, tuple[FindingStatus, ...]]] = [
+    ("open", (FindingStatus.OPEN, FindingStatus.CONFIRMED, FindingStatus.REOPENED)),
+    (
+        "in_remediation",
+        (
+            FindingStatus.ASSIGNED,
+            FindingStatus.IN_PROGRESS,
+            FindingStatus.FIX_CLAIMED,
+            FindingStatus.RETEST,
+        ),
+    ),
+    ("resolved", RESOLVED_STATUSES),
+    ("risk_accepted", (FindingStatus.RISK_ACCEPTED,)),
+    ("false_positive", (FindingStatus.FALSE_POSITIVE,)),
+]
+
+# Recommended remediation windows by priority (days). A recommendation printed in
+# the roadmap, not an enforced SLA.
+REMEDIATION_WINDOW_DAYS = {"p1": 7, "p2": 30, "p3": 90, "p4": 180}
+
+# Readable names for the weaknesses the engines report most.
+CWE_NAMES = {
+    "CWE-0": "Unclassified observation",
+    "CWE-16": "Security misconfiguration",
+    "CWE-20": "Improper input validation",
+    "CWE-22": "Path traversal",
+    "CWE-78": "OS command injection",
+    "CWE-79": "Cross-site scripting",
+    "CWE-89": "SQL injection",
+    "CWE-120": "Buffer overflow",
+    "CWE-125": "Out-of-bounds read",
+    "CWE-200": "Information exposure",
+    "CWE-209": "Error message information leak",
+    "CWE-319": "Cleartext transmission",
+    "CWE-326": "Inadequate encryption strength",
+    "CWE-327": "Broken or risky cryptography",
+    "CWE-352": "Cross-site request forgery",
+    "CWE-538": "Sensitive file exposure",
+    "CWE-548": "Directory listing",
+    "CWE-601": "Open redirect",
+    "CWE-614": "Insecure cookie attributes",
+    "CWE-693": "Missing protection mechanism",
+    "CWE-942": "Permissive CORS policy",
+    "CWE-1021": "Missing browser hardening header",
+    "CWE-1104": "Unmaintained third-party component",
+    "CWE-1395": "Vulnerable third-party component",
+}
+
+OWASP_2021 = {
+    "A01": "Broken Access Control",
+    "A02": "Cryptographic Failures",
+    "A03": "Injection",
+    "A04": "Insecure Design",
+    "A05": "Security Misconfiguration",
+    "A06": "Vulnerable and Outdated Components",
+    "A07": "Identification and Authentication Failures",
+    "A08": "Software and Data Integrity Failures",
+    "A09": "Security Logging and Monitoring Failures",
+    "A10": "Server-Side Request Forgery",
+}
 
 
 def _resolution_index(db: Session, cwes: set[str]) -> dict[tuple[str, str], ResolutionGuide]:
@@ -80,6 +144,8 @@ def _finding_dict(f: Finding, hostname: str, stack: ResolutionStack, idx) -> dic
         "endpoint": f.endpoint,
         "param": f.param,
         "evidence": f.evidence,
+        "remediation": f.remediation,
+        "references": list(f.reference_links or []),
         "engine": f.engine.value,
         "is_manual": f.is_manual,
         "assignee": f.assignee.name if f.assignee else None,
@@ -91,7 +157,7 @@ def _finding_dict(f: Finding, hostname: str, stack: ResolutionStack, idx) -> dic
         "created_at": f.created_at.isoformat() if f.created_at else None,
         "target_hostname": hostname,
         "trace": trace,
-        "resolution": _resolution_for(idx, f.cwe, stack) if f.cwe else None,
+        "guide": _resolution_for(idx, f.cwe, stack) if f.cwe else None,
     }
 
 
@@ -118,6 +184,12 @@ def _stats(findings: list[dict]) -> dict:
             open_count += 1
             open_by_sev[f["severity"]] += 1
 
+    by_group = {name: 0 for name, _ in STATUS_GROUPS}
+    for f in findings:
+        for name, statuses in STATUS_GROUPS:
+            if FindingStatus(f["status"]) in statuses:
+                by_group[name] += 1
+
     actionable = len(findings) - false_positive
     handled = resolved + risk_accepted
     remediation_pct = round(handled / actionable * 100) if actionable else 100
@@ -131,6 +203,7 @@ def _stats(findings: list[dict]) -> dict:
         "by_severity": by_sev,
         "open_by_severity": open_by_sev,
         "by_status": by_status,
+        "by_status_group": by_group,
         "by_priority": by_priority,
         "remediation_pct": remediation_pct,
         "highest_open_severity": highest,
@@ -138,33 +211,181 @@ def _stats(findings: list[dict]) -> dict:
     }
 
 
-def build_dataset(db: Session, engagement: Engagement, lang: str, generated_by: User) -> dict:
-    """The single source every renderer consumes."""
-    targets = db.scalars(
-        select(Target).where(Target.engagement_id == engagement.id).order_by(Target.hostname)
+def _owasp_label(code: str) -> str:
+    key = code[:3].upper()
+    return f"{key} {OWASP_2021[key]}" if key in OWASP_2021 else code
+
+
+def _risk_rating(stats: dict) -> str:
+    """Overall rating: the highest open severity; 'minimal' when only informational
+    observations (or nothing) remain open."""
+    highest = stats["highest_open_severity"]
+    return "minimal" if highest in (None, "info") else highest
+
+
+def _categories(findings: list[dict], limit: int = 6) -> list[dict]:
+    """Open, non-informational findings per weakness (CWE), most frequent first."""
+    counts: dict[str, dict] = {}
+    for f in findings:
+        # Informational observations and unclassified (CWE-0) items say little
+        # about weaknesses; leave them out of the ranking.
+        if (
+            not triage.is_active(FindingStatus(f["status"]))
+            or f["severity"] == Severity.INFO.value
+            or f["cwe"] in ("", "CWE-0")
+        ):
+            continue
+        cwe = f["cwe"]
+        c = counts.setdefault(
+            cwe, {"cwe": cwe, "name": CWE_NAMES.get(cwe, cwe), "count": 0, "worst": "info"}
+        )
+        c["count"] += 1
+        if _SEV_RANK[Severity(f["severity"])] < _SEV_RANK[Severity(c["worst"])]:
+            c["worst"] = f["severity"]
+    ranked = sorted(
+        counts.values(), key=lambda c: (-c["count"], _SEV_RANK[Severity(c["worst"])], c["cwe"])
+    )
+    return ranked[:limit]
+
+
+def _matrix(findings: list[dict]) -> dict:
+    """Open findings by severity x confidence — the risk matrix."""
+    grid = {s.value: {"high": 0, "medium": 0, "low": 0} for s in _SEVERITIES}
+    for f in findings:
+        if triage.is_active(FindingStatus(f["status"])):
+            grid[f["severity"]][f["confidence"]] = grid[f["severity"]].get(f["confidence"], 0) + 1
+    return grid
+
+
+def _roadmap(findings: list[dict]) -> list[dict]:
+    """Open work grouped by priority window, then by the action that fixes it, so
+    one fix covering several findings is listed once."""
+    out = []
+    for prio, days in REMEDIATION_WINDOW_DAYS.items():
+        actions: dict[str, dict] = {}
+        for f in findings:
+            if f["priority"] != prio or not triage.is_active(FindingStatus(f["status"])):
+                continue
+            m = f["mitigation"]
+            a = actions.setdefault(
+                m["action"],
+                {"action": m["action"], "title": m["title"], "refs": [], "worst": f["severity"]},
+            )
+            a["refs"].append(f["ref"])
+            if _SEV_RANK[Severity(f["severity"])] < _SEV_RANK[Severity(a["worst"])]:
+                a["worst"] = f["severity"]
+        if actions:
+            items = sorted(
+                actions.values(), key=lambda a: (_SEV_RANK[Severity(a["worst"])], a["refs"])
+            )
+            out.append({"priority": prio, "days": days, "items": items})
+    return out
+
+
+def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
+    """What was tested: completed scans per target and the latest run's reach."""
+    scans = db.scalars(
+        select(Scan).where(
+            Scan.target_id.in_([t.id for t in targets]), Scan.status == ScanStatus.COMPLETED
+        )
     ).all()
+    per_target = []
+    requests = checks = 0
+    first: datetime | None = None
+    last: datetime | None = None
+    for t in targets:
+        mine = [s for s in scans if s.target_id == t.id]
+        newest = next((s for s in mine if s.id == latest.get(t.id)), None)
+        reqs = n_checks = 0
+        if newest:
+            # Engine coverage counts each check's requests (Nuclei's included); runs
+            # from before coverage was recorded fall back to the scan's own totals.
+            reqs = sum(int(c.get("requests", 0) or 0) for c in newest.engines.values())
+            reqs = reqs or newest.requests_made
+            n_checks = len(newest.engines) or len(newest.plan.get("test_classes", []))
+        requests += reqs
+        checks = max(checks, n_checks)
+        for s in mine:
+            when = s.finished_at or s.created_at
+            first = when if first is None or when < first else first
+            last = when if last is None or when > last else last
+        per_target.append(
+            {
+                "hostname": t.hostname,
+                "scans": len(mine),
+                "last_scan_at": (newest.finished_at or newest.created_at).isoformat()
+                if newest
+                else None,
+                "latest_requests": reqs,
+                "latest_checks": n_checks,
+                "latest_profile": newest.profile.value if newest else None,
+                "latest_intensity": newest.intensity.value if newest else None,
+            }
+        )
+    return {
+        "scans_completed": len(scans),
+        "requests_latest": requests,
+        "checks": checks,
+        "first_scan_at": first.isoformat() if first else None,
+        "last_scan_at": last.isoformat() if last else None,
+        "targets": per_target,
+    }
+
+
+def build_dataset(db: Session, engagement: Engagement, lang: str, generated_by: User) -> dict:
+    """The single source every renderer consumes.
+
+    Findings follow each target's latest completed scan: a finding the newest run
+    no longer reports leaves the body and the statistics and is listed under
+    ``not_observed`` (to verify and close) unless its lifecycle already ended
+    (resolved, accepted, false positive), which stays part of the record."""
+    targets = list(
+        db.scalars(
+            select(Target).where(Target.engagement_id == engagement.id).order_by(Target.hostname)
+        ).all()
+    )
     host_by_id = {t.id: t.hostname for t in targets}
     stack_by_id = {t.id: t.tech_stack for t in targets}
 
     findings = db.scalars(select(Finding).where(Finding.engagement_id == engagement.id)).all()
     idx = _resolution_index(db, {f.cwe for f in findings if f.cwe})
+    latest = latest_scans(db, {t.id for t in targets})
 
-    fdicts = [
-        _finding_dict(
+    current: list[dict] = []
+    not_observed: list[dict] = []
+    for f in findings:
+        d = _finding_dict(
             f,
             host_by_id.get(f.target_id, ""),
             stack_by_id.get(f.target_id, ResolutionStack.GENERIC),
             idx,
         )
-        for f in findings
-    ]
-    fdicts.sort(
-        key=lambda f: (
+        if in_latest_scan(f, latest) or not triage.is_active(f.status):
+            current.append(d)
+        else:
+            not_observed.append(d)
+
+    def order(f: dict) -> tuple:
+        return (
             _PRIO_RANK[Priority(f["priority"]) if f["priority"] else None],
             _SEV_RANK[Severity(f["severity"])],
             -f["cvss4_score"],
+            f["title"],
         )
-    )
+
+    current.sort(key=order)
+    not_observed.sort(key=order)
+    for i, row in enumerate(current + not_observed, start=1):
+        row["ref"] = f"RS-{i:03d}"
+        row["mitigation"] = mitigation_for(row, row.pop("guide"), lang)
+        # Kept under its old name: the DOCX, tracker and machine renderers read it.
+        row["resolution"] = row["mitigation"]
+        row["cwe_name"] = CWE_NAMES.get(row["cwe"], "")
+        row["owasp_label"] = _owasp_label(row["owasp_category"]) if row["owasp_category"] else ""
+
+    stats = _stats(current)
+    stats["risk_rating"] = _risk_rating(stats)
+    stats["not_observed"] = len(not_observed)
 
     return {
         "meta": {
@@ -198,6 +419,11 @@ def build_dataset(db: Session, engagement: Engagement, lang: str, generated_by: 
             }
             for t in targets
         ],
-        "stats": _stats(fdicts),
-        "findings": fdicts,
+        "stats": stats,
+        "findings": current,
+        "not_observed": not_observed,
+        "categories": _categories(current),
+        "matrix": _matrix(current),
+        "roadmap": _roadmap(current),
+        "coverage": _coverage(db, targets, latest),
     }

@@ -413,6 +413,12 @@ class Finding(TimestampMixin, Base):
     endpoint: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
     param: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     evidence: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The engine's own fix advice and reference links (e.g. a Nuclei template's
+    # remediation), used when the resolution library has no guide for the CWE.
+    remediation: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    reference_links: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     engine: Mapped[ScanEngine] = mapped_column(pg_enum(ScanEngine, "scan_engine"), nullable=False)
     status: Mapped[FindingStatus] = mapped_column(
         pg_enum(FindingStatus, "finding_status"), nullable=False, default=FindingStatus.OPEN

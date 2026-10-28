@@ -34,6 +34,9 @@ class RawFinding:
     engine: ScanEngine = ScanEngine.BASELINE
     test_class: str = ""  # which check produced it — carried through for retest
     cve: str = ""  # CVE ids, e.g. "CVE-2021-41773" — raw input, canonicalized by normalize()
+    # The engine's own fix advice and links (Nuclei templates carry both).
+    remediation: str = ""
+    references: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -53,6 +56,8 @@ class NormalizedFinding:
     engine: ScanEngine
     test_class: str = ""
     cve: str = ""
+    remediation: str = ""
+    references: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
 
@@ -65,6 +70,7 @@ def fingerprint(target_id: str, endpoint: str, param: str, cwe: str) -> str:
 
 _CVE_RE = re.compile(r"(?i)\bCVE-(\d{4})-(\d{4,})\b")
 MAX_CVE = 200  # Finding.cve column width
+MAX_REMEDIATION = 4000
 
 
 def canonical_cves(value: str | list | tuple | None) -> str:
@@ -171,4 +177,6 @@ def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
         engine=raw.engine,
         test_class=raw.test_class,
         cve=canonical_cves(raw.cve),
+        remediation=raw.remediation.strip()[:MAX_REMEDIATION],
+        references=[r for r in raw.references if r.startswith(("http://", "https://"))][:10],
     )

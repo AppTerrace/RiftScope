@@ -67,6 +67,14 @@ class Engine:
         raise NotImplementedError
 
 
+def _as_list(value) -> list[str]:
+    """Template fields that may be a list, a string, or a comma/newline-separated string."""
+    if not value:
+        return []
+    items = value if isinstance(value, list) else re.split(r"[,\n]", str(value))
+    return [str(v).strip() for v in items if str(v).strip()]
+
+
 class NucleiEngine(Engine):
     engine = ScanEngine.NUCLEI
     binary = "nuclei"
@@ -155,6 +163,8 @@ class NucleiEngine(Engine):
                     engine=ScanEngine.NUCLEI,
                     # A list in templates; a comma-separated string in older ones.
                     cve=canonical_cves(classification.get("cve-id")),
+                    remediation=str(info.get("remediation") or ""),
+                    references=_as_list(info.get("reference")),
                 )
             )
         return findings
