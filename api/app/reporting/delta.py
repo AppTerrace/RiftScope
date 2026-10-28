@@ -46,8 +46,17 @@ def compute_delta(dataset: dict, base_snapshot: dict) -> dict:
         elif now_active:
             still_open.append(f)
 
+    # Active last time and still open, but the latest scan no longer reports them.
+    no_longer_observed = [
+        f
+        for f in dataset.get("not_observed", [])
+        if f["id"] in base_snapshot
+        and triage.is_active(FindingStatus(base_snapshot[f["id"]]["status"]))
+    ]
+
     counts = {
         "new": len(new),
+        "no_longer_observed": len(no_longer_observed),
         "newly_resolved": len(newly_resolved),
         "newly_accepted": len(newly_accepted),
         "reopened": len(reopened),
@@ -59,6 +68,7 @@ def compute_delta(dataset: dict, base_snapshot: dict) -> dict:
         "newly_accepted": newly_accepted,
         "reopened": reopened,
         "still_open": still_open,
+        "no_longer_observed": no_longer_observed,
         "counts": counts,
         "net_change": len(new) + len(reopened) - len(newly_resolved) - len(newly_accepted),
     }

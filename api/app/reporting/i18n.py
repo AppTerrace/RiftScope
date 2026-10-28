@@ -158,6 +158,316 @@ _STRINGS: dict[str, dict[str, str]] = {
     "col.endpoint": {"en": "Endpoint", "id": "Endpoint"},
     "col.assignee": {"en": "Assignee", "id": "Penanggung jawab"},
     "col.confidence": {"en": "Confidence", "id": "Keyakinan"},
+    # ── Report redesign ──────────────────────────────────────────────────────
+    "common.footer": {
+        "en": "RiftScope · Confidential — prepared for the named recipient only",
+        "id": "RiftScope · Rahasia — hanya untuk penerima yang disebutkan",
+    },
+    "common.distribution": {
+        "en": "This report contains security-sensitive information about the systems in scope. "
+        "Share it only with people responsible for their remediation.",
+        "id": "Laporan ini memuat informasi keamanan yang sensitif tentang sistem dalam ruang "
+        "lingkup. Bagikan hanya kepada pihak yang bertanggung jawab atas perbaikannya.",
+    },
+    "common.last_scan": {"en": "Latest scan", "id": "Pemindaian terakhir"},
+    "common.no_scan": {"en": "No completed scan", "id": "Belum ada pemindaian selesai"},
+    "n.finding.one": {"en": "{n} finding", "id": "{n} temuan"},
+    "n.finding.many": {"en": "{n} findings", "id": "{n} temuan"},
+    "n.target.one": {"en": "{n} target", "id": "{n} target"},
+    "n.target.many": {"en": "{n} targets", "id": "{n} target"},
+    "n.open.one": {"en": "{n} open", "id": "{n} terbuka"},
+    "n.open.many": {"en": "{n} open", "id": "{n} terbuka"},
+    "n.time.one": {"en": "seen {n} time", "id": "terlihat {n} kali"},
+    "n.time.many": {"en": "seen {n} times", "id": "terlihat {n} kali"},
+    # Overall rating
+    "rating.overall": {"en": "Overall risk", "id": "Risiko keseluruhan"},
+    "rating.minimal": {"en": "Minimal", "id": "Minimal"},
+    "rating.minimal.desc": {
+        "en": "Only informational observations remain open",
+        "id": "Hanya observasi informasional yang masih terbuka",
+    },
+    "rating.low.desc": {
+        "en": "Hardening gaps; no direct exploitation path found",
+        "id": "Celah penguatan; tidak ditemukan jalur eksploitasi langsung",
+    },
+    "rating.medium.desc": {
+        "en": "Weaknesses that need fixing within a quarter",
+        "id": "Kelemahan yang perlu diperbaiki dalam satu kuartal",
+    },
+    "rating.high.desc": {
+        "en": "Exploitable issues — fix within 30 days",
+        "id": "Masalah yang dapat dieksploitasi — perbaiki dalam 30 hari",
+    },
+    "rating.critical.desc": {
+        "en": "Severe exposure — act immediately",
+        "id": "Paparan berat — segera tindak lanjuti",
+    },
+    # Sections
+    "sec.overview": {"en": "Risk overview", "id": "Ikhtisar risiko"},
+    "sec.coverage": {"en": "Scope, method & coverage", "id": "Ruang lingkup, metode & cakupan"},
+    "sec.index": {"en": "Findings summary", "id": "Ringkasan temuan"},
+    "sec.details": {"en": "Detailed findings & remediation", "id": "Rincian temuan & perbaikan"},
+    "sec.not_observed": {
+        "en": "Not reported by the latest scan",
+        "id": "Tidak dilaporkan oleh pemindaian terakhir",
+    },
+    "sec.definitions": {"en": "Rating definitions", "id": "Definisi penilaian"},
+    "sec.contents": {"en": "Contents", "id": "Daftar isi"},
+    "sec.changes": {"en": "What changed", "id": "Apa yang berubah"},
+    # Executive narrative
+    "exec.rating": {
+        "en": "Overall risk is rated {rating}.",
+        "id": "Risiko keseluruhan dinilai {rating}.",
+    },
+    "exec.open": {
+        "en": "{open} remain open across {targets} ({breakdown}).",
+        "id": "{open} masih terbuka pada {targets} ({breakdown}).",
+    },
+    "exec.urgent": {
+        "en": "{n} critical or high severity issue(s) should be fixed first, within 7–30 days.",
+        "id": "{n} masalah dengan keparahan kritis atau tinggi harus diperbaiki terlebih dahulu, "
+        "dalam 7–30 hari.",
+    },
+    "exec.medium": {
+        "en": "No critical or high severity issues were found; fix the {n} medium finding(s) "
+        "within 90 days.",
+        "id": "Tidak ditemukan masalah dengan keparahan kritis atau tinggi; perbaiki {n} temuan "
+        "sedang dalam 90 hari.",
+    },
+    "exec.hardening": {
+        "en": "No critical or high severity issues were found; the open items are hardening "
+        "improvements.",
+        "id": "Tidak ditemukan masalah dengan keparahan kritis atau tinggi; butir yang terbuka "
+        "adalah perbaikan penguatan.",
+    },
+    "exec.theme": {
+        "en": "The most common weakness is {name} ({n}).",
+        "id": "Kelemahan yang paling sering adalah {name} ({n}).",
+    },
+    "exec.progress": {
+        "en": "{pct}% of actionable findings have been remediated or formally risk-accepted.",
+        "id": "{pct}% temuan yang dapat ditindaklanjuti telah diperbaiki atau diterima sebagai "
+        "risiko secara formal.",
+    },
+    "exec.not_observed": {
+        "en": "{n} earlier finding(s) were not reported by the latest scan; verify and close them "
+        "(see the last section).",
+        "id": "{n} temuan sebelumnya tidak dilaporkan oleh pemindaian terakhir; verifikasi dan "
+        "tutup (lihat bagian terakhir).",
+    },
+    "exec.more": {
+        "en": "{n} more open finding(s) are listed in the technical report.",
+        "id": "{n} temuan terbuka lainnya tercantum dalam laporan teknis.",
+    },
+    "exec.info_only": {
+        "en": "Only informational observations are open. Review them to confirm each is expected.",
+        "id": "Hanya observasi informasional yang terbuka. Tinjau untuk memastikan masing-masing "
+        "memang diharapkan.",
+    },
+    # Tiles
+    "tile.open": {"en": "Open findings", "id": "Temuan terbuka"},
+    "tile.of_total": {"en": "of {n} in this report", "id": "dari {n} dalam laporan ini"},
+    "tile.urgent": {"en": "Critical + high", "id": "Kritis + tinggi"},
+    "tile.urgent_sub": {"en": "open, fix first", "id": "terbuka, perbaiki dulu"},
+    "tile.remediated": {"en": "Remediated", "id": "Diperbaiki"},
+    "tile.remediated_sub": {"en": "or risk-accepted", "id": "atau risiko diterima"},
+    "tile.targets": {"en": "Targets", "id": "Target"},
+    "tile.targets_sub": {"en": "ownership verified", "id": "kepemilikan terverifikasi"},
+    "tile.scans": {"en": "Scans run", "id": "Pemindaian"},
+    "tile.requests": {"en": "{n} requests, latest run", "id": "{n} permintaan, terakhir"},
+    # Charts
+    "chart.by_severity": {"en": "Open findings by severity", "id": "Temuan terbuka per keparahan"},
+    "chart.by_severity_cap": {
+        "en": "Darker red is more severe; gray is informational.",
+        "id": "Merah lebih gelap berarti lebih parah; abu-abu berarti informasional.",
+    },
+    "chart.status": {"en": "Remediation status", "id": "Status perbaikan"},
+    "chart.status_cap": {
+        "en": "All {n} findings in this report.",
+        "id": "Seluruh {n} temuan dalam laporan ini.",
+    },
+    "chart.meter": {
+        "en": "{pct}% remediated or risk-accepted",
+        "id": "{pct}% diperbaiki atau risiko diterima",
+    },
+    "chart.categories": {"en": "Top weaknesses", "id": "Kelemahan teratas"},
+    "chart.categories_cap": {"en": "Open findings per CWE.", "id": "Temuan terbuka per CWE."},
+    "chart.none_open": {"en": "No open findings.", "id": "Tidak ada temuan terbuka."},
+    "chart.matrix": {"en": "Risk matrix", "id": "Matriks risiko"},
+    "chart.matrix_cap": {
+        "en": "Open findings by severity and confidence.",
+        "id": "Temuan terbuka per keparahan dan keyakinan.",
+    },
+    "conf.high": {"en": "High", "id": "Tinggi"},
+    "conf.medium": {"en": "Medium", "id": "Sedang"},
+    "conf.low": {"en": "Low", "id": "Rendah"},
+    # Status groups
+    "group.open": {"en": "Open", "id": "Terbuka"},
+    "group.in_remediation": {"en": "In remediation", "id": "Dalam perbaikan"},
+    "group.resolved": {"en": "Resolved", "id": "Selesai"},
+    "group.risk_accepted": {"en": "Risk accepted", "id": "Risiko diterima"},
+    "group.false_positive": {"en": "False positive", "id": "Positif palsu"},
+    # Fields
+    "fld.ref": {"en": "Ref", "id": "Ref"},
+    "fld.action": {"en": "Recommended action", "id": "Tindakan yang disarankan"},
+    "fld.due": {"en": "Fix by", "id": "Perbaiki dalam"},
+    "fld.seen": {"en": "Last seen", "id": "Terakhir terlihat"},
+    "fld.engine": {"en": "Found by", "id": "Ditemukan oleh"},
+    "fld.manual": {"en": "manual entry", "id": "entri manual"},
+    "fld.fix_note": {"en": "Remediation notes", "id": "Catatan perbaikan"},
+    "engine.baseline": {"en": "RiftScope checks", "id": "Pemeriksaan RiftScope"},
+    "engine.nuclei": {"en": "Nuclei", "id": "Nuclei"},
+    "engine.zap": {"en": "OWASP ZAP", "id": "OWASP ZAP"},
+    "profile.quick": {"en": "Quick", "id": "Cepat"},
+    "profile.full": {"en": "Full", "id": "Lengkap"},
+    "profile.focus": {"en": "Focus", "id": "Fokus"},
+    "intensity.passive": {"en": "Passive", "id": "Pasif"},
+    "intensity.active": {"en": "Active", "id": "Aktif"},
+    "intensity.thorough": {"en": "Thorough", "id": "Menyeluruh"},
+    "intensity.safe": {"en": "Active", "id": "Aktif"},
+    # Fix-by windows and urgency labels by priority
+    "due.p1": {"en": "7 days", "id": "7 hari"},
+    "due.p2": {"en": "30 days", "id": "30 hari"},
+    "due.p3": {"en": "90 days", "id": "90 hari"},
+    "due.p4": {"en": "180 days", "id": "180 hari"},
+    "urgency.p1": {"en": "Immediate", "id": "Segera"},
+    "urgency.p2": {"en": "Short term", "id": "Jangka pendek"},
+    "urgency.p3": {"en": "Medium term", "id": "Jangka menengah"},
+    "urgency.p4": {"en": "Planned hardening", "id": "Penguatan terencana"},
+    # Coverage
+    "cov.scans": {"en": "Scans", "id": "Pemindaian"},
+    "cov.last": {"en": "Latest scan", "id": "Pemindaian terakhir"},
+    "cov.profile": {"en": "Profile", "id": "Profil"},
+    "cov.checks": {"en": "Checks run", "id": "Pemeriksaan"},
+    "cov.requests": {"en": "Requests", "id": "Permintaan"},
+    "not_observed.text": {
+        "en": "These findings were reported by an earlier scan but not by the latest one. They "
+        "are excluded from the figures above. Confirm each is fixed (a retest closes it) or "
+        "find out why the latest scan could not reach it.",
+        "id": "Temuan ini dilaporkan oleh pemindaian sebelumnya tetapi tidak oleh pemindaian "
+        "terakhir, dan tidak dihitung dalam angka di atas. Pastikan masing-masing sudah "
+        "diperbaiki (uji ulang akan menutupnya) atau cari tahu mengapa pemindaian terakhir tidak "
+        "menjangkaunya.",
+    },
+    # Definitions
+    "def.sev_title": {"en": "Severity (CVSS 4.0)", "id": "Keparahan (CVSS 4.0)"},
+    "def.prio_title": {"en": "Priority & fix window", "id": "Prioritas & jendela perbaikan"},
+    "def.critical": {
+        "en": "9.0–10.0. Direct compromise of systems or data with little effort.",
+        "id": "9.0–10.0. Kompromi langsung atas sistem atau data dengan sedikit usaha.",
+    },
+    "def.high": {
+        "en": "7.0–8.9. Exploitable weakness with significant impact.",
+        "id": "7.0–8.9. Kelemahan yang dapat dieksploitasi dengan dampak signifikan.",
+    },
+    "def.medium": {
+        "en": "4.0–6.9. Weakness that needs conditions or chaining to exploit.",
+        "id": "4.0–6.9. Kelemahan yang memerlukan kondisi atau rangkaian untuk dieksploitasi.",
+    },
+    "def.low": {
+        "en": "0.1–3.9. Hardening gap with limited impact on its own.",
+        "id": "0.1–3.9. Celah penguatan dengan dampak terbatas bila berdiri sendiri.",
+    },
+    "def.info": {
+        "en": "No direct risk. An observation recorded for context.",
+        "id": "Tidak ada risiko langsung. Observasi yang dicatat sebagai konteks.",
+    },
+    "def.cvss": {
+        "en": "The engine proposes a CVSS 4.0 vector and a priority; a reviewer confirms both. "
+        "Priority also weighs confidence and data sensitivity.",
+        "id": "Mesin mengusulkan vektor CVSS 4.0 dan prioritas; peninjau mengonfirmasi keduanya. "
+        "Prioritas juga mempertimbangkan keyakinan dan sensitivitas data.",
+    },
+    # Mitigation sources
+    "src.header": {"en": "Header hardening", "id": "Penguatan header"},
+    "src.component": {"en": "Vulnerable component", "id": "Komponen rentan"},
+    "src.library": {"en": "Resolution library", "id": "Pustaka resolusi"},
+    "src.engine": {"en": "Scan engine guidance", "id": "Panduan mesin pemindai"},
+    "src.informational": {"en": "Informational", "id": "Informasional"},
+    "src.generic": {"en": "General guidance", "id": "Panduan umum"},
+    "mit.header.title": {"en": "Send the {header} header", "id": "Kirim header {header}"},
+    "mit.header.summary": {
+        "en": "{header} is missing. It {why}.",
+        "id": "{header} tidak ada. Header ini {why}.",
+    },
+    "mit.header.short": {
+        "en": "Add the header at the reverse proxy, load balancer or CDN so every response "
+        "carries it, without waiting for an application release.",
+        "id": "Tambahkan header di reverse proxy, load balancer, atau CDN agar setiap respons "
+        "membawanya, tanpa menunggu rilis aplikasi.",
+    },
+    "mit.header.permanent": {
+        "en": "Set {header}: {value} in the application's response middleware (or the server "
+        "configuration under version control), test it on staging, then deploy.",
+        "id": "Atur {header}: {value} di middleware respons aplikasi (atau konfigurasi server "
+        "yang dikelola versi), uji di staging, lalu terapkan.",
+    },
+    "mit.header.action": {
+        "en": "Send {header}: {value} on every response.",
+        "id": "Kirim {header}: {value} pada setiap respons.",
+    },
+    "mit.component.title": {
+        "en": "Upgrade the vulnerable component",
+        "id": "Perbarui komponen yang rentan",
+    },
+    "mit.component.summary": {
+        "en": "A component with known vulnerabilities is in use.",
+        "id": "Komponen dengan kerentanan yang diketahui sedang digunakan.",
+    },
+    "mit.component.short": {
+        "en": "Restrict exposure of the affected service (network allowlist, WAF virtual patch) "
+        "and hide version banners until the upgrade ships.",
+        "id": "Batasi paparan layanan yang terdampak (allowlist jaringan, virtual patch WAF) dan "
+        "sembunyikan banner versi hingga pembaruan diterapkan.",
+    },
+    "mit.component.permanent": {
+        "en": "Upgrade to a release that fixes {cves} (see the vendor advisory), then retest.",
+        "id": "Perbarui ke rilis yang memperbaiki {cves} (lihat advisori vendor), lalu uji ulang.",
+    },
+    "mit.component.action": {
+        "en": "Upgrade the component to a version that fixes {cves}.",
+        "id": "Perbarui komponen ke versi yang memperbaiki {cves}.",
+    },
+    "mit.engine.title": {"en": "Recommended fix", "id": "Perbaikan yang disarankan"},
+    "mit.informational.title": {"en": "No fix required", "id": "Tidak perlu perbaikan"},
+    "mit.informational.short": {
+        "en": "Confirm the observation is expected for this system.",
+        "id": "Pastikan observasi ini memang diharapkan untuk sistem ini.",
+    },
+    "mit.informational.permanent": {
+        "en": "If it reveals more than intended (technology, versions, infrastructure), reduce "
+        "what is exposed; otherwise record it as accepted.",
+        "id": "Jika mengungkap lebih dari yang dimaksud (teknologi, versi, infrastruktur), kurangi "
+        "yang terekspos; jika tidak, catat sebagai diterima.",
+    },
+    "mit.informational.action": {
+        "en": "Review and confirm it is expected; no fix required.",
+        "id": "Tinjau dan pastikan memang diharapkan; tidak perlu perbaikan.",
+    },
+    "mit.generic.title": {"en": "Investigate and fix", "id": "Selidiki dan perbaiki"},
+    "mit.generic.short": {
+        "en": "Validate the finding and limit exposure of the affected endpoint until it is fixed.",
+        "id": "Validasi temuan dan batasi paparan endpoint yang terdampak hingga diperbaiki.",
+    },
+    "mit.generic.permanent": {
+        "en": "Fix the root cause in the affected component following the CWE guidance and the "
+        "vendor's advice, then request a retest.",
+        "id": "Perbaiki akar masalah pada komponen yang terdampak mengikuti panduan CWE dan saran "
+        "vendor, lalu minta uji ulang.",
+    },
+    "mit.generic.action": {
+        "en": "Validate, fix the root cause, then retest.",
+        "id": "Validasi, perbaiki akar masalah, lalu uji ulang.",
+    },
+    # Delta additions
+    "delta.no_longer_observed": {
+        "en": "No longer observed",
+        "id": "Tidak lagi terlihat",
+    },
+    "delta.net": {
+        "en": "Net change in open findings since the previous report: {n}.",
+        "id": "Perubahan bersih temuan terbuka sejak laporan sebelumnya: {n}.",
+    },
 }
 
 

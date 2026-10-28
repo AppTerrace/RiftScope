@@ -356,6 +356,8 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tupl
                 owasp_category=n.owasp_category,
                 cwe=n.cwe,
                 cve=n.cve,
+                remediation=n.remediation,
+                reference_links=n.references,
                 endpoint=n.endpoint,
                 param=n.param,
                 evidence=n.evidence,
@@ -378,6 +380,9 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tupl
             existing.evidence = n.evidence
             if n.cve:
                 existing.cve = n.cve
+            if n.remediation:
+                existing.remediation = n.remediation
+                existing.reference_links = n.references
             hit.append(existing)
     db.flush()
     return new_count, [str(f.id) for f in hit]
