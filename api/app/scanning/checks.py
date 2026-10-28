@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import re
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from app.enums import Confidence, Severity, TestClass
+from app.scanning.cve_feed import CveHit
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import EgressDenied, RequestFailed, ScopedHttpClient, ScopedResponse
 from app.scanning.wordlists import DEFAULTS, Wordlists
@@ -22,9 +23,10 @@ from app.scanning.wordlists import DEFAULTS, Wordlists
 @dataclass(frozen=True)
 class CheckContext:
     """Per-scan knobs the deterministic checks read: the (possibly operator-tuned)
-    probe wordlists, and more as other checks gain tunables."""
+    probe wordlists, and an optional CVE matcher from the imported NVD feed."""
 
     wordlists: Wordlists = DEFAULTS
+    cve_matcher: Callable[[str], list[CveHit]] | None = None
 
 
 DEFAULT_CONTEXT = CheckContext()
@@ -223,8 +225,10 @@ def check_banner_disclosure(
         return
     for header in ("server", "x-powered-by", "x-aspnet-version", "x-generator"):
         value = resp.headers.get(header, "")
+        seen_cves: set[str] = set()
         for needle, cve, sev, cwe, cvss, why in _KNOWN_VULNERABLE:
             if needle in value:
+                seen_cves.add(cve)
                 yield RawFinding(
                     title=f"Known-vulnerable version: {needle} ({cve})",
                     description=why,
@@ -235,6 +239,24 @@ def check_banner_disclosure(
                     cvss_vector=cvss,
                     endpoint=urlsplit(base_url).path or "/",
                     param=cve,
+                    evidence=f"{header}: {value}",
+                )
+        # Widen with the imported NVD feed, skipping CVEs the built-in list already hit.
+        if ctx.cve_matcher is not None and value:
+            for hit in ctx.cve_matcher(value):
+                if hit.cve in seen_cves:
+                    continue
+                seen_cves.add(hit.cve)
+                yield RawFinding(
+                    title=f"Known-vulnerable version: {hit.needle} ({hit.cve})",
+                    description=hit.summary,
+                    severity=hit.severity,
+                    confidence=Confidence.MEDIUM,
+                    cwe=hit.cwe or "CWE-1395",
+                    owasp_category="A06:2021",
+                    cvss_vector=hit.cvss,
+                    endpoint=urlsplit(base_url).path or "/",
+                    param=hit.cve,
                     evidence=f"{header}: {value}",
                 )
         if value and _VERSION_RE.search(value):

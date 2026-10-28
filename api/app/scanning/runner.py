@@ -37,7 +37,7 @@ from app.enums import (
     TestClass,
 )
 from app.models import Engagement, Finding, Scan, ScanRequest, Target
-from app.scanning import checks, cvss4, destructive, killswitch, wordlists
+from app.scanning import checks, cve_feed, cvss4, destructive, killswitch, wordlists
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext
@@ -193,8 +193,13 @@ def run_scan(
     # Focus profile: list of {function_id, path, method, name}; empty otherwise.
     scoped: list[dict] = scan.plan.get("scoped_endpoints", [])
 
-    # Resolve the (possibly operator-tuned) probe wordlists once for the whole run.
-    check_ctx = checks.CheckContext(wordlists=wordlists.load(db))
+    # Resolve the (possibly operator-tuned) probe wordlists and the imported CVE
+    # feed once for the whole run.
+    feed = cve_feed.load_active(db)
+    check_ctx = checks.CheckContext(
+        wordlists=wordlists.load(db),
+        cve_matcher=feed.match if feed is not None else None,
+    )
 
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
