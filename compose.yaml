@@ -14,8 +14,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-    ports:
-      - "127.0.0.1:5432:5432"
+    # No host port: the api reaches the database over the compose network. Local
+    # dev publishes 5432 via docker-compose.override.yml.
 
   api:
     build: ./api
@@ -23,8 +23,9 @@ services:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:-riftscope}@db:5432/riftscope
       RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
       RS_ENV: ${RS_ENV:-development}
-      RS_PUBLIC_URL: ${RS_PUBLIC_URL:-http://localhost:8080}
-      RS_CORS_ORIGINS: '["${RS_PUBLIC_URL:-http://localhost:8080}"]'
+      # On Coolify, SERVICE_URL_WEB resolves to the web service's public URL.
+      RS_PUBLIC_URL: ${RS_PUBLIC_URL:-${SERVICE_URL_WEB:-http://localhost:8080}}
+      RS_CORS_ORIGINS: '["${RS_PUBLIC_URL:-${SERVICE_URL_WEB:-http://localhost:8080}}"]'
       RS_ADMIN_EMAIL: ${RS_ADMIN_EMAIL:-admin@riftscope.local}
       RS_ADMIN_PASSWORD: ${RS_ADMIN_PASSWORD:-}
       RS_OIDC_ISSUER: ${RS_OIDC_ISSUER:-}
@@ -39,10 +40,17 @@ services:
 
   web:
     build: ./web
+    environment:
+      # Coolify exposes this service on container port 80 and assigns it a domain
+      # with automatic TLS (SERVICE_FQDN_WEB / SERVICE_URL_WEB resolve from this).
+      # No fixed host port, so Coolify's rolling, proxy-managed deploys don't hit
+      # a "port already allocated" bind conflict. Local dev publishes 8080 via
+      # docker-compose.override.yml.
+      SERVICE_FQDN_WEB_80: "/"
     depends_on:
       - api
-    ports:
-      - "8080:80"
+    expose:
+      - "80"
 
 volumes:
   db-data:
