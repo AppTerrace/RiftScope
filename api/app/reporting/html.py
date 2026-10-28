@@ -163,15 +163,6 @@ table.data .ref { font: 9px "Liberation Mono", monospace; color: #5b616b; white-
 .pill { display: inline-block; font: 600 8.5px "Liberation Mono", monospace; border: 1px solid #c9ccd2;
   border-radius: 3px; padding: 0 4px; color: #3b4048; white-space: nowrap; }
 
-/* roadmap */
-.roadmap { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.lane { border: 1px solid #e3e6ea; border-radius: 6px; padding: 8px 9px; break-inside: avoid; }
-.lane .when { font-size: 8.5px; letter-spacing: 0.1em; text-transform: uppercase; color: #5b616b; }
-.lane .due { font-size: 13px; font-weight: 700; margin: 1px 0 6px; }
-.lane .item { border-top: 1px solid #eceef1; padding: 5px 0; font-size: 9px; line-height: 1.4; }
-.lane .item .refs { font: 8px "Liberation Mono", monospace; color: #8a8f98; margin-top: 2px; }
-.lane .none { font-size: 9px; color: #8a8f98; }
-
 /* finding cards */
 .finding { border: 1px solid #e3e6ea; border-radius: 6px; margin: 0 0 12px; overflow: hidden; break-inside: avoid; }
 .finding .fh { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center;
@@ -487,27 +478,6 @@ def _findings_index(findings: list[dict], lang: str) -> str:
     return f'<table class="data"><thead>{head}</thead><tbody>{body}</tbody></table>'
 
 
-def _roadmap(dataset: dict, lang: str) -> str:
-    by_prio = {lane["priority"]: lane for lane in dataset["roadmap"]}
-    lanes = ""
-    for prio in ("p1", "p2", "p3", "p4"):
-        lane = by_prio.get(prio)
-        items = (
-            "".join(
-                f'<div class="item">{_sev(lang, it["worst"])}<div style="margin-top:2px">{_e(it["action"])}</div>'
-                f'<div class="refs">{_e(", ".join(it["refs"]))}</div></div>'
-                for it in lane["items"]
-            )
-            if lane
-            else f'<div class="none">{_e(t(lang, "road.none"))}</div>'
-        )
-        lanes += (
-            f'<div class="lane"><div class="when">{_e(prio.upper())} · {_e(t(lang, f"road.{prio}"))}</div>'
-            f'<div class="due">{_e(t(lang, f"due.{prio}"))}</div>{items}</div>'
-        )
-    return f'<div class="roadmap">{lanes}</div><p class="subtle" style="margin-top:6px;font-size:8.5px">{_e(t(lang, "road.note"))}</p>'
-
-
 def _coverage(dataset: dict, lang: str) -> str:
     cov = dataset["coverage"]
     head = (
@@ -543,7 +513,7 @@ def _definitions(lang: str, num: str) -> str:
     )
     prio_rows = "".join(
         f"<tr><td class='mono'>{p.upper()}</td><td>{_e(t(lang, f'due.{p}'))}</td>"
-        f"<td>{_e(t(lang, f'road.{p}'))}</td></tr>"
+        f"<td>{_e(t(lang, f'urgency.{p}'))}</td></tr>"
         for p in ("p1", "p2", "p3", "p4")
     )
     return (
@@ -688,14 +658,12 @@ def _executive(dataset: dict, lang: str) -> str:
         + _overview(dataset, lang, "01")
         + '<div class="page-break"></div>'
         + key_html
-        + _sec("03", t(lang, "sec.roadmap"))
-        + _roadmap(dataset, lang)
         + '<div class="avoid">'
-        + _sec("04", t(lang, "sec.coverage"))
+        + _sec("03", t(lang, "sec.coverage"))
         + f'<p class="muted">{_e(t(lang, "method.text"))}</p>'
         + _coverage(dataset, lang)
         + "</div>"
-        + _not_observed(dataset, lang, "05")
+        + _not_observed(dataset, lang, "04")
     )
 
 
@@ -707,9 +675,8 @@ def _technical(dataset: dict, lang: str) -> str:
     sections = [
         ("01", t(lang, "sec.overview")),
         ("02", t(lang, "sec.coverage")),
-        ("03", t(lang, "sec.roadmap")),
-        ("04", t(lang, "sec.index")),
-        ("05", t(lang, "sec.details")),
+        ("03", t(lang, "sec.index")),
+        ("04", t(lang, "sec.details")),
     ]
     if dataset["not_observed"]:
         sections.append(("A", t(lang, "sec.not_observed")))
@@ -729,12 +696,10 @@ def _technical(dataset: dict, lang: str) -> str:
         + _sec("02", t(lang, "sec.coverage"))
         + f'<p class="muted">{_e(t(lang, "method.text"))}</p>'
         + _coverage(dataset, lang)
-        + _sec("03", t(lang, "sec.roadmap"))
-        + _roadmap(dataset, lang)
-        + _sec("04", t(lang, "sec.index"), _plural(lang, stats["total"], "n.finding"))
+        + _sec("03", t(lang, "sec.index"), _plural(lang, stats["total"], "n.finding"))
         + _findings_index(dataset["findings"], lang)
         + '<div class="page-break"></div>'
-        + _sec("05", t(lang, "sec.details"))
+        + _sec("04", t(lang, "sec.details"))
         + details
         + _not_observed(dataset, lang, "A")
         + _definitions(lang, "B")

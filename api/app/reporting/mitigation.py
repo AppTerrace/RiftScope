@@ -11,7 +11,7 @@ Every finding gets one, from the most specific source available:
   4. ``engine``   — the scan engine's own advice (a Nuclei template's remediation).
   5. ``informational`` / ``generic`` — a plain next step when nothing else fits.
 
-``action`` is the one-line recommendation used in summary tables and the roadmap.
+``action`` is the one-line recommendation used in the summary tables.
 """
 
 from __future__ import annotations

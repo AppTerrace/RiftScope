@@ -204,7 +204,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     # Sections
     "sec.overview": {"en": "Risk overview", "id": "Ikhtisar risiko"},
-    "sec.roadmap": {"en": "Remediation roadmap", "id": "Peta jalan perbaikan"},
     "sec.coverage": {"en": "Scope, method & coverage", "id": "Ruang lingkup, metode & cakupan"},
     "sec.index": {"en": "Findings summary", "id": "Ringkasan temuan"},
     "sec.details": {"en": "Detailed findings & remediation", "id": "Rincian temuan & perbaikan"},
@@ -326,22 +325,15 @@ _STRINGS: dict[str, dict[str, str]] = {
     "intensity.active": {"en": "Active", "id": "Aktif"},
     "intensity.thorough": {"en": "Thorough", "id": "Menyeluruh"},
     "intensity.safe": {"en": "Active", "id": "Aktif"},
-    # Due windows / roadmap
+    # Fix-by windows and urgency labels by priority
     "due.p1": {"en": "7 days", "id": "7 hari"},
     "due.p2": {"en": "30 days", "id": "30 hari"},
     "due.p3": {"en": "90 days", "id": "90 hari"},
     "due.p4": {"en": "180 days", "id": "180 hari"},
-    "road.p1": {"en": "Immediate", "id": "Segera"},
-    "road.p2": {"en": "Short term", "id": "Jangka pendek"},
-    "road.p3": {"en": "Medium term", "id": "Jangka menengah"},
-    "road.p4": {"en": "Planned hardening", "id": "Penguatan terencana"},
-    "road.none": {"en": "Nothing in this window.", "id": "Tidak ada pada jendela ini."},
-    "road.note": {
-        "en": "Windows are recommended remediation times from the finding's priority. One action "
-        "that fixes several findings is listed once, with every reference it covers.",
-        "id": "Jendela adalah waktu perbaikan yang disarankan berdasarkan prioritas temuan. Satu "
-        "tindakan yang memperbaiki beberapa temuan dicantumkan sekali, beserta semua referensinya.",
-    },
+    "urgency.p1": {"en": "Immediate", "id": "Segera"},
+    "urgency.p2": {"en": "Short term", "id": "Jangka pendek"},
+    "urgency.p3": {"en": "Medium term", "id": "Jangka menengah"},
+    "urgency.p4": {"en": "Planned hardening", "id": "Penguatan terencana"},
     # Coverage
     "cov.scans": {"en": "Scans", "id": "Pemindaian"},
     "cov.last": {"en": "Latest scan", "id": "Pemindaian terakhir"},

@@ -155,7 +155,7 @@ def test_pdf_and_docx_render_with_charts_and_fixes(
         page = html_r.render_html(data, kind, "en")
         assert "RIFTSCOPE" in page
     technical = html_r.render_html(data, "technical", "en")
-    assert "Remediation roadmap" in technical and "Risk matrix" in technical
+    assert "Risk matrix" in technical and "Remediation roadmap" not in technical
     assert technical.count('class="finding"') == len(data["findings"])
     assert technical.count('class="fix blk"') == len(data["findings"])
     assert "Ringkasan Eksekutif" in html_r.render_html(data, "executive", "id")

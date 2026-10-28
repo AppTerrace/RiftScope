@@ -42,9 +42,6 @@ STATUS_GROUPS: list[tuple[str, tuple[FindingStatus, ...]]] = [
     ("false_positive", (FindingStatus.FALSE_POSITIVE,)),
 ]
 
-# Recommended remediation windows by priority (days). A recommendation printed in
-# the roadmap, not an enforced SLA.
-REMEDIATION_WINDOW_DAYS = {"p1": 7, "p2": 30, "p3": 90, "p4": 180}
 
 # Readable names for the weaknesses the engines report most.
 CWE_NAMES = {
@@ -257,31 +254,6 @@ def _matrix(findings: list[dict]) -> dict:
     return grid
 
 
-def _roadmap(findings: list[dict]) -> list[dict]:
-    """Open work grouped by priority window, then by the action that fixes it, so
-    one fix covering several findings is listed once."""
-    out = []
-    for prio, days in REMEDIATION_WINDOW_DAYS.items():
-        actions: dict[str, dict] = {}
-        for f in findings:
-            if f["priority"] != prio or not triage.is_active(FindingStatus(f["status"])):
-                continue
-            m = f["mitigation"]
-            a = actions.setdefault(
-                m["action"],
-                {"action": m["action"], "title": m["title"], "refs": [], "worst": f["severity"]},
-            )
-            a["refs"].append(f["ref"])
-            if _SEV_RANK[Severity(f["severity"])] < _SEV_RANK[Severity(a["worst"])]:
-                a["worst"] = f["severity"]
-        if actions:
-            items = sorted(
-                actions.values(), key=lambda a: (_SEV_RANK[Severity(a["worst"])], a["refs"])
-            )
-            out.append({"priority": prio, "days": days, "items": items})
-    return out
-
-
 def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
     """What was tested: completed scans per target and the latest run's reach."""
     scans = db.scalars(
@@ -424,6 +396,5 @@ def build_dataset(db: Session, engagement: Engagement, lang: str, generated_by: 
         "not_observed": not_observed,
         "categories": _categories(current),
         "matrix": _matrix(current),
-        "roadmap": _roadmap(current),
         "coverage": _coverage(db, targets, latest),
     }
