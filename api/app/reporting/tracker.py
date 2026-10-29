@@ -124,8 +124,8 @@ def jira_bytes(dataset: dict) -> bytes:
         )
     payload = {
         "meta": {
-            "project": dataset["engagement"]["organization"],
-            "engagement": dataset["engagement"]["name"],
+            "organization": dataset["project"]["organization"],
+            "project": dataset["project"]["name"],
             "generated_at": dataset["meta"]["generated_at"],
             "note": "Import via Jira External System Import or map to the REST bulk-create API.",
         },

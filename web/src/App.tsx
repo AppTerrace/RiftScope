@@ -1,11 +1,11 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
 
 import { AppShell } from "@/components/layout/AppShell";
 import { AuditPage } from "@/features/audit/AuditPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { useAuth } from "@/features/auth/useAuth";
-import { EngagementDetailPage } from "@/features/engagements/EngagementDetailPage";
-import { EngagementsPage } from "@/features/engagements/EngagementsPage";
+import { ProjectDetailPage } from "@/features/projects/ProjectDetailPage";
+import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { FindingsPage } from "@/features/findings/FindingsPage";
 import { ResolutionLibraryPage } from "@/features/findings/ResolutionLibraryPage";
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
@@ -13,6 +13,7 @@ import { AiConsolePage } from "@/features/ai/AiConsolePage";
 import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
 import { OfflinePage } from "@/features/system/OfflinePage";
 import { ScanTuningPage } from "@/features/system/ScanTuningPage";
+import { TargetPage } from "@/features/targets/TargetPage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
 import { UsersPage } from "@/features/users/UsersPage";
 import { GalleryPage } from "@/pages/GalleryPage";
@@ -38,18 +39,29 @@ export function App() {
       >
         <Route index element={<OverviewPage />} />
         <Route
-          path="engagements"
+          path="projects"
           element={
-            <ProtectedRoute permission="engagements:read">
-              <EngagementsPage />
+            <ProtectedRoute permission="projects:read">
+              <ProjectsPage />
             </ProtectedRoute>
           }
         />
         <Route
-          path="engagements/:id"
+          path="projects/:projectId/targets/:targetId"
           element={
-            <ProtectedRoute permission="engagements:read">
-              <EngagementDetailPage />
+            <ProtectedRoute permission="targets:read">
+              <TargetPage />
+            </ProtectedRoute>
+          }
+        />
+        {/* Projects were called engagements; keep old links and bookmarks working. */}
+        <Route path="engagements" element={<Navigate to="/projects" replace />} />
+        <Route path="engagements/:id" element={<LegacyProjectRedirect />} />
+        <Route
+          path="projects/:id"
+          element={
+            <ProtectedRoute permission="projects:read">
+              <ProjectDetailPage />
             </ProtectedRoute>
           }
         />
@@ -138,4 +150,9 @@ export function App() {
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );
+}
+
+function LegacyProjectRedirect() {
+  const { id = "" } = useParams();
+  return <Navigate to={`/projects/${id}`} replace />;
 }

@@ -101,7 +101,7 @@ class RemediationAgent(Agent):
             }
         return AgentInput(
             subject_id=finding.id,
-            engagement_id=finding.engagement_id,
+            project_id=finding.project_id,
             data_blocks=blocks,
             context=context,
             redaction=dict(counts),

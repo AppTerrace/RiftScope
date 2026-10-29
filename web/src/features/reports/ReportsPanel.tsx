@@ -24,14 +24,14 @@ function fmtBytes(n: number): string {
 
 const PAGE_SIZE = 5;
 
-/** The engagement's deliverables, newest first: a compact list sized for the
+/** The project's deliverables, newest first: a compact list sized for the
  *  page's side column. */
-export function ReportsPanel({ engagementId }: { engagementId: string }) {
+export function ReportsPanel({ projectId }: { projectId: string }) {
   const { can } = useAuth();
   const canReport = can("reports:read");
   const query = useQuery({
-    queryKey: ["reports", engagementId],
-    queryFn: () => api.get<Report[]>(`/engagements/${engagementId}/reports`),
+    queryKey: ["reports", projectId],
+    queryFn: () => api.get<Report[]>(`/projects/${projectId}/reports`),
     enabled: canReport,
   });
   const paging = usePagination(query.data ?? [], PAGE_SIZE);
@@ -43,7 +43,7 @@ export function ReportsPanel({ engagementId }: { engagementId: string }) {
       <PanelHeader
         eyebrow="Deliverables"
         title="Reports"
-        actions={<GenerateReportDialog engagementId={engagementId} reports={query.data ?? []} />}
+        actions={<GenerateReportDialog projectId={projectId} reports={query.data ?? []} />}
       />
       {query.isPending ? (
         <div className="space-y-2 p-3.5">

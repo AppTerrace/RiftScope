@@ -93,7 +93,7 @@ def propose(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID, actor: Us
         status=ProposalStatus.PENDING,
         subject_type=agent.subject_type,
         subject_id=subject_id,
-        engagement_id=inp.engagement_id,
+        project_id=inp.project_id,
         title=title[:300],
         summary=summary,
         proposed=payload,
@@ -112,7 +112,7 @@ def propose(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID, actor: Us
         action="ai.propose",
         entity_type="ai_proposal",
         entity_id=proposal.id,
-        engagement_id=inp.engagement_id,
+        project_id=inp.project_id,
         details={
             "agent": agent_kind.value,
             "mode": mode.value,
@@ -134,7 +134,7 @@ def list_proposals(
     *,
     status_filter: ProposalStatus | None = None,
     agent_filter: AgentKind | None = None,
-    engagement_id: uuid.UUID | None = None,
+    project_id: uuid.UUID | None = None,
     limit: int = 100,
 ) -> list[AiProposal]:
     stmt = select(AiProposal).order_by(AiProposal.created_at.desc())
@@ -142,8 +142,8 @@ def list_proposals(
         stmt = stmt.where(AiProposal.status == status_filter)
     if agent_filter is not None:
         stmt = stmt.where(AiProposal.agent == agent_filter)
-    if engagement_id is not None:
-        stmt = stmt.where(AiProposal.engagement_id == engagement_id)
+    if project_id is not None:
+        stmt = stmt.where(AiProposal.project_id == project_id)
     return list(db.scalars(stmt.limit(limit)))
 
 
@@ -163,7 +163,7 @@ def approve(db: Session, proposal: AiProposal, actor: User) -> AiProposal:
         action="ai.approve",
         entity_type="ai_proposal",
         entity_id=proposal.id,
-        engagement_id=proposal.engagement_id,
+        project_id=proposal.project_id,
         details={
             "agent": str(proposal.agent),
             "apply_ref": ref,
@@ -188,7 +188,7 @@ def reject(db: Session, proposal: AiProposal, actor: User, note: str = "") -> Ai
         action="ai.reject",
         entity_type="ai_proposal",
         entity_id=proposal.id,
-        engagement_id=proposal.engagement_id,
+        project_id=proposal.project_id,
         details={"agent": str(proposal.agent)},
     )
     db.commit()

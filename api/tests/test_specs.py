@@ -3,7 +3,7 @@ guarantee — a Focus-scan finding traces back to its spec function and section.
 
 import time
 
-from app.enums import EngagementStatus
+from app.enums import ProjectStatus
 from app.rbac import Role
 
 MARKDOWN_SPEC = """# Shop API
@@ -32,18 +32,18 @@ OPENAPI_SPEC = """{
 }"""
 
 
-def _ready_scannable_target(db, make_engagement, vuln_server):
+def _ready_scannable_target(db, make_project, vuln_server):
     from datetime import UTC, datetime
 
     from app.enums import TargetStatus, VerificationMethod, VerificationStatus
     from app.models import Target, User
 
-    eng = make_engagement(status=EngagementStatus.ACTIVE)
+    eng = make_project(status=ProjectStatus.ACTIVE)
     eng.allow_private_ips = True
     db.commit()
     creator = db.query(User).first()
     t = Target(
-        engagement_id=eng.id,
+        project_id=eng.id,
         type="web_app",
         label="Local test app",
         base_url=f"http://localhost:{vuln_server}",
@@ -177,9 +177,9 @@ def test_update_function_refines_catalog(client, make_user, login, make_target) 
 
 
 def test_focus_scan_traces_findings_to_function(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     spec = _ingest_text(client, target.id, "shop.md", MARKDOWN_SPEC)
     orders = next(f for f in spec["functions"] if f["path"] == "/api/orders")
@@ -207,9 +207,9 @@ def test_focus_scan_traces_findings_to_function(
 
 
 def test_focus_scope_ignores_unapproved_functions(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     spec = _ingest_text(client, target.id, "shop.md", MARKDOWN_SPEC)
     # Approve nothing; try to scope to a (now pending/unapproved) function id.
@@ -224,5 +224,5 @@ def test_spec_audit_trail(client, make_user, login, make_target) -> None:
     login(make_user(Role.ADMIN))
     spec = _ingest_text(client, target.id, "shop.md", MARKDOWN_SPEC)
     client.post(f"/api/specs/{spec['id']}/approve", json={"approved_function_ids": []})
-    actions = [e["action"] for e in client.get("/api/audit?limit=50").json()]
+    actions = [e["action"] for e in client.get("/api/audit?limit=50").json()["items"]]
     assert "spec.ingest" in actions and "spec.approve" in actions

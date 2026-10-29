@@ -1,8 +1,10 @@
+import ipaddress
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -11,9 +13,11 @@ from app import audit, verification
 from app.deps import DbSession, client_ip, require
 from app.documents import store_upload
 from app.enums import (
+    OPEN_FINDING_STATUSES,
     DocumentKind,
-    EngagementStatus,
+    ProjectStatus,
     ScanStatus,
+    Severity,
     TargetStatus,
     VerificationMethod,
     VerificationStatus,
@@ -22,8 +26,8 @@ from app.gate import TargetNotActionable, assert_actionable, evaluate_target
 from app.models import (
     CatalogFunction,
     Document,
-    Engagement,
     Finding,
+    Project,
     Scan,
     SpecDocument,
     Target,
@@ -32,18 +36,24 @@ from app.models import (
 )
 from app.offline import service as offline_service
 from app.rbac import Permission
+from app.scanning.policy import ip_category
 from app.schemas import (
+    MAX_BULK_TARGETS,
     GateDecisionOut,
+    TargetBulkIn,
+    TargetBulkOut,
+    TargetBulkRowOut,
     TargetCreateIn,
     TargetOut,
     TargetRowOut,
+    TargetSummaryOut,
     TargetUpdateIn,
     VerificationAttemptOut,
     VerificationInstructionsOut,
 )
-from app.scoping import get_engagement_or_404, get_target_or_404, visible_engagements
+from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import attempt_out, target_out, target_row_out
-from app.urls import InvalidTargetUrl, normalize_base_url
+from app.urls import InvalidTargetUrl, normalize_base_url, parse_target_entry
 
 router = APIRouter(tags=["targets"])
 
@@ -56,31 +66,64 @@ Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 @router.get("/targets", response_model=list[TargetRowOut])
 def list_all_targets(user: TReader, db: DbSession) -> list[TargetRowOut]:
     """Flat list of every target the user can see, with its live gate decision."""
-    eng_ids = select(visible_engagements(select(Engagement.id), user).subquery().c.id)
-    stmt = (
-        select(Target).where(Target.engagement_id.in_(eng_ids)).order_by(Target.created_at.desc())
-    )
+    eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
+    stmt = select(Target).where(Target.project_id.in_(eng_ids)).order_by(Target.created_at.desc())
     return [target_row_out(t) for t in db.scalars(stmt)]
 
 
-@router.get("/engagements/{engagement_id}/targets", response_model=list[TargetOut])
-def list_targets(engagement_id: uuid.UUID, user: TReader, db: DbSession) -> list[TargetOut]:
-    get_engagement_or_404(db, user, engagement_id)
-    stmt = select(Target).where(Target.engagement_id == engagement_id).order_by(Target.created_at)
-    return [target_out(t) for t in db.scalars(stmt)]
+@router.get("/projects/{project_id}/targets", response_model=list[TargetSummaryOut])
+def list_targets(project_id: uuid.UUID, user: TReader, db: DbSession) -> list[TargetSummaryOut]:
+    """The project's targets, oldest first, each with its gate decision, open
+    findings by severity and latest scan. Three queries, however many targets."""
+    get_project_or_404(db, user, project_id)
+    targets = db.scalars(
+        select(Target).where(Target.project_id == project_id).order_by(Target.created_at)
+    ).all()
+
+    open_counts: dict[uuid.UUID, dict[Severity, int]] = {}
+    for target_id, severity, n in db.execute(
+        select(Finding.target_id, Finding.severity, func.count())
+        .where(Finding.project_id == project_id, Finding.status.in_(OPEN_FINDING_STATUSES))
+        .group_by(Finding.target_id, Finding.severity)
+    ):
+        open_counts.setdefault(target_id, {})[severity] = n
+    # Newest scan per target (DISTINCT ON keeps the first row of each target).
+    last_scans = {
+        row.target_id: row
+        for row in db.execute(
+            select(Scan.target_id, Scan.status, Scan.created_at)
+            .where(Scan.project_id == project_id)
+            .distinct(Scan.target_id)
+            .order_by(Scan.target_id, Scan.created_at.desc())
+        )
+    }
+
+    out = []
+    for t in targets:
+        counts = open_counts.get(t.id, {})
+        last = last_scans.get(t.id)
+        out.append(
+            TargetSummaryOut(
+                **target_row_out(t).model_dump(),
+                open_findings={sev: counts.get(sev, 0) for sev in Severity},
+                last_scan_at=last.created_at if last else None,
+                last_scan_status=last.status if last else None,
+            )
+        )
+    return out
 
 
 @router.post(
-    "/engagements/{engagement_id}/targets",
+    "/projects/{project_id}/targets",
     response_model=TargetOut,
     status_code=status.HTTP_201_CREATED,
 )
 def create_target(
-    engagement_id: uuid.UUID, body: TargetCreateIn, actor: TManager, db: DbSession, request: Request
+    project_id: uuid.UUID, body: TargetCreateIn, actor: TManager, db: DbSession, request: Request
 ) -> TargetOut:
-    eng = get_engagement_or_404(db, actor, engagement_id)
-    if eng.status == EngagementStatus.CLOSED:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed engagement")
+    eng = get_project_or_404(db, actor, project_id)
+    if eng.status == ProjectStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
     # License: respect expiry grace and the target cap (no-op when unlicensed).
     offline_service.assert_mutations(db)
     offline_service.assert_capacity(db)
@@ -89,7 +132,7 @@ def create_target(
     except InvalidTargetUrl as e:
         raise HTTPException(422, str(e)) from e
     target = Target(
-        engagement_id=engagement_id,
+        project_id=project_id,
         type=body.type,
         label=body.label,
         base_url=base_url,
@@ -111,7 +154,7 @@ def create_target(
         action="target.create",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=engagement_id,
+        project_id=project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"base_url": base_url, "type": target.type.value},
@@ -120,9 +163,118 @@ def create_target(
     return target_out(target)
 
 
-@router.get("/targets/{target_id}", response_model=TargetOut)
-def get_target(target_id: uuid.UUID, user: TReader, db: DbSession) -> TargetOut:
-    return target_out(get_target_or_404(db, user, target_id))
+def _address_warning(hostname: str, project: Project) -> str | None:
+    """Why scans of a literal IP would be blocked by egress policy, if they would be."""
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        return None  # a hostname; what it resolves to is checked at scan time
+    category = ip_category(hostname)
+    if category == "metadata" and not project.allow_metadata_ip:
+        return "Cloud metadata address: scans are blocked unless the project allows it"
+    if category in ("private", "loopback", "link-local", "reserved") and not (
+        project.allow_private_ips
+    ):
+        return (
+            f"{category.capitalize()} address: scans are blocked unless the project "
+            "allows private IPs"
+        )
+    return None
+
+
+@router.post("/projects/{project_id}/targets/bulk", response_model=TargetBulkOut)
+def bulk_create_targets(
+    project_id: uuid.UUID, body: TargetBulkIn, actor: TManager, db: DbSession, request: Request
+) -> TargetBulkOut:
+    """Add many targets from pasted lines: ``<target> [label]``, where target is a URL,
+    IP, IP:port or hostname. Every line is checked first; with ``dry_run`` nothing is
+    written, otherwise the valid lines are added and the rest reported as skipped."""
+    project = get_project_or_404(db, actor, project_id)
+    if project.status == ProjectStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
+
+    entries = [
+        (n, line.strip())
+        for n, line in enumerate(body.lines, start=1)
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if not entries:
+        raise HTTPException(422, "Paste at least one target")
+    if len(entries) > MAX_BULK_TARGETS:
+        raise HTTPException(422, f"At most {MAX_BULK_TARGETS} targets per paste")
+
+    existing = set(db.scalars(select(Target.base_url).where(Target.project_id == project_id)))
+    seen: dict[str, int] = {}
+    rows: list[TargetBulkRowOut] = []
+    to_add: list[tuple[TargetBulkRowOut, str, str]] = []  # (row, base_url, hostname)
+    for n, line in entries:
+        # The target, then an optional label after whitespace or a comma (CSV pastes).
+        raw, *rest = re.split(r"[\s,]+", line, maxsplit=1)
+        label = (rest[0] if rest else "").strip()[:200]
+        row = TargetBulkRowOut(
+            line=n, input=line, base_url=None, hostname=None, label=label, outcome="ok"
+        )
+        rows.append(row)
+        try:
+            base_url, hostname = parse_target_entry(raw, body.default_scheme)
+        except InvalidTargetUrl as e:
+            row.outcome, row.message = "invalid", str(e)
+            continue
+        row.base_url, row.hostname = base_url, hostname
+        if base_url in existing:
+            row.outcome, row.message = "exists", "Already a target in this project"
+        elif base_url in seen:
+            row.outcome, row.message = "duplicate", f"Same as line {seen[base_url]}"
+        else:
+            seen[base_url] = n
+            row.warning = _address_warning(hostname, project)
+            to_add.append((row, base_url, hostname))
+
+    if body.dry_run or not to_add:
+        return TargetBulkOut(rows=rows, created=0)
+
+    offline_service.assert_mutations(db)
+    offline_service.assert_capacity(db, adding=len(to_add))
+    ip = client_ip(request)
+    for row, base_url, hostname in to_add:
+        target = Target(
+            project_id=project_id,
+            type=body.type,
+            label=row.label,
+            base_url=base_url,
+            hostname=hostname,
+            verification_token=verification.new_token(),
+            created_by=actor.id,
+        )
+        db.add(target)
+        db.flush()
+        # One entry per target, so each target's activity starts complete.
+        audit.record(
+            db,
+            actor=actor,
+            action="target.create",
+            entity_type="target",
+            entity_id=target.id,
+            project_id=project_id,
+            target_id=target.id,
+            ip=ip,
+            details={"base_url": base_url, "type": target.type.value, "bulk": True},
+        )
+        row.outcome, row.target_id = "created", target.id
+    try:
+        db.commit()
+    except IntegrityError as e:  # someone added one of these in the meantime
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Targets changed while adding; check again and retry"
+        ) from e
+    return TargetBulkOut(rows=rows, created=len(to_add))
+
+
+@router.get("/targets/{target_id}", response_model=TargetRowOut)
+def get_target(target_id: uuid.UUID, user: TReader, db: DbSession) -> TargetRowOut:
+    """One target with its project and live gate decision, for the target page."""
+    return target_row_out(get_target_or_404(db, user, target_id))
 
 
 @router.patch("/targets/{target_id}", response_model=TargetOut)
@@ -140,7 +292,7 @@ def update_target(
         action="target.update",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details=body.model_dump(exclude_unset=True, mode="json"),
@@ -223,7 +375,7 @@ def _run_check(
         action=f"target.verify.{method.value}",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"outcome": outcome, "detail": result.detail},
@@ -239,8 +391,8 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
     """Permanently delete a target with its scans, findings, specs and verification
     history. The audit log keeps the record of the target and of this deletion."""
     target = get_target_or_404(db, actor, target_id)
-    if target.engagement.status == EngagementStatus.CLOSED:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Targets of a closed engagement are frozen")
+    if target.project.status == ProjectStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Targets of a closed project are frozen")
     in_flight = db.scalar(
         select(func.count())
         .select_from(Scan)
@@ -276,14 +428,17 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
         action="target.delete",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"base_url": target.base_url, "label": target.label, "removed": removed},
     )
     db.delete(target)
     db.flush()
-    if letter_id is not None:
+    # A letter can cover several targets; it goes only with the last one using it.
+    if letter_id is not None and not db.scalar(
+        select(func.count()).select_from(Target).where(Target.letter_document_id == letter_id)
+    ):
         db.execute(delete(Document).where(Document.id == letter_id))
     db.commit()
 
@@ -332,7 +487,7 @@ async def upload_letter(
         action="target.verify.letter_upload",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"document_id": str(doc.id), "sha256": doc.sha256},
@@ -368,13 +523,137 @@ def approve_letter(
         action="target.verify.letter_approve",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"document_id": str(target.letter_document_id)},
     )
     db.commit()
     return target_out(target)
+
+
+# ── One letter, many targets ─────────────────────────────────────────────────
+
+
+@router.put("/projects/{project_id}/verify/letter", response_model=list[TargetOut])
+async def upload_shared_letter(
+    project_id: uuid.UUID,
+    actor: TVerifier,
+    db: DbSession,
+    request: Request,
+    file: UploadFile = File(...),
+    target_ids: Annotated[list[uuid.UUID], Form()] = [],  # noqa: B006 - FastAPI copies defaults
+) -> list[TargetOut]:
+    """Submit one signed authorization letter for several of the project's targets.
+    Each goes to pending review, exactly as if the letter had been uploaded to it
+    alone; approving the letter verifies them all."""
+    project = get_project_or_404(db, actor, project_id)
+    if project.status == ProjectStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Targets of a closed project are frozen")
+    ids = list(dict.fromkeys(target_ids))
+    if not ids:
+        raise HTTPException(422, "Choose at least one target for the letter")
+    targets = db.scalars(
+        select(Target)
+        .where(Target.id.in_(ids), Target.project_id == project_id)
+        .order_by(Target.created_at)
+    ).all()
+    if len(targets) != len(ids):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Some targets aren't in this project")
+    already = [t.hostname for t in targets if t.verification_status == VerificationStatus.VERIFIED]
+    if already:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Already verified: {', '.join(already)}")
+
+    doc = await store_upload(file, DocumentKind.AUTHORIZATION_LETTER, actor)
+    db.add(doc)
+    db.flush()
+    ip = client_ip(request)
+    for target in targets:
+        target.letter_document_id = doc.id
+        target.verification_status = VerificationStatus.PENDING_REVIEW
+        _log_attempt(
+            db,
+            target,
+            VerificationMethod.SIGNED_LETTER,
+            "submitted",
+            f"Letter uploaded: {doc.filename} ({doc.sha256[:12]}…), "
+            f"covering {len(targets)} target(s)",
+            actor,
+        )
+        audit.record(
+            db,
+            actor=actor,
+            action="target.verify.letter_upload",
+            entity_type="target",
+            entity_id=target.id,
+            project_id=project_id,
+            target_id=target.id,
+            ip=ip,
+            details={"document_id": str(doc.id), "sha256": doc.sha256, "covers": len(targets)},
+        )
+    db.commit()
+    return [target_out(t) for t in targets]
+
+
+@router.post(
+    "/projects/{project_id}/verify/letter/{document_id}/approve", response_model=list[TargetOut]
+)
+def approve_shared_letter(
+    project_id: uuid.UUID,
+    document_id: uuid.UUID,
+    actor: TVerifier,
+    db: DbSession,
+    request: Request,
+) -> list[TargetOut]:
+    """Approve a letter once for every target it covers that's awaiting review."""
+    get_project_or_404(db, actor, project_id)
+    targets = db.scalars(
+        select(Target)
+        .where(
+            Target.project_id == project_id,
+            Target.letter_document_id == document_id,
+            Target.verification_status == VerificationStatus.PENDING_REVIEW,
+        )
+        .order_by(Target.created_at)
+    ).all()
+    if not targets:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "No targets are awaiting review on this letter"
+        )
+    doc = db.get(Document, document_id)
+    # Four-eyes, across the whole letter: whoever uploaded it, or registered any
+    # target it covers, can't be the one to approve it.
+    if (doc is not None and doc.uploaded_by == actor.id) or any(
+        t.created_by == actor.id for t in targets
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "A reviewer who neither uploaded the letter nor registered its targets must approve it",
+        )
+    ip = client_ip(request)
+    for target in targets:
+        _mark_verified(target, VerificationMethod.SIGNED_LETTER, actor)
+        _log_attempt(
+            db,
+            target,
+            VerificationMethod.SIGNED_LETTER,
+            "verified",
+            f"Authorization letter approved (covers {len(targets)} target(s))",
+            actor,
+        )
+        audit.record(
+            db,
+            actor=actor,
+            action="target.verify.letter_approve",
+            entity_type="target",
+            entity_id=target.id,
+            project_id=project_id,
+            target_id=target.id,
+            ip=ip,
+            details={"document_id": str(document_id), "covers": len(targets)},
+        )
+    db.commit()
+    return [target_out(t) for t in targets]
 
 
 @router.post("/targets/{target_id}/verification/revoke", response_model=TargetOut)
@@ -397,7 +676,7 @@ def revoke_verification(
         action="target.verification_revoke",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={},
@@ -423,7 +702,7 @@ def mark_ready(target_id: uuid.UUID, actor: TManager, db: DbSession, request: Re
         action="target.ready",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={},
@@ -456,7 +735,7 @@ def preflight(
             action="target.preflight.blocked",
             entity_type="target",
             entity_id=target.id,
-            engagement_id=target.engagement_id,
+            project_id=target.project_id,
             target_id=target.id,
             ip=client_ip(request),
             details={"reasons": e.reasons},
@@ -471,7 +750,7 @@ def preflight(
         action="target.preflight.allowed",
         entity_type="target",
         entity_id=target.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={},

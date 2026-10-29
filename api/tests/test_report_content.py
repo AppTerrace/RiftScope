@@ -99,17 +99,17 @@ def test_nuclei_remediation_and_references_are_kept() -> None:
 
 
 def test_report_dataset_follows_the_latest_scan(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     from app.enums import ScanStatus
-    from app.models import Engagement, Finding, Scan, User
+    from app.models import Finding, Project, Scan, User
     from app.reporting.dataset import build_dataset
 
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     _scan(client, target.id)
     db.expire_all()
-    eng = db.get(Engagement, target.engagement_id)
+    eng = db.get(Project, target.project_id)
     user = db.query(User).first()
     first = build_dataset(db, eng, "en", user)
     assert first["findings"] and not first["not_observed"]
@@ -127,7 +127,7 @@ def test_report_dataset_follows_the_latest_scan(
         .all()
     )
     assert len(scans) == 2
-    gone = db.query(Finding).filter(Finding.engagement_id == eng.id).first()
+    gone = db.query(Finding).filter(Finding.project_id == eng.id).first()
     assert gone.last_scan_id == scans[1].id  # re-observed by the latest run
     gone.last_scan_id = scans[0].id  # ...pretend it wasn't
     db.commit()
@@ -139,17 +139,17 @@ def test_report_dataset_follows_the_latest_scan(
 
 
 def test_pdf_and_docx_render_with_charts_and_fixes(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    from app.models import Engagement, User
+    from app.models import Project, User
     from app.reporting import html as html_r
     from app.reporting.dataset import build_dataset
 
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     _scan(client, target.id)
     db.expire_all()
-    eng = db.get(Engagement, target.engagement_id)
+    eng = db.get(Project, target.project_id)
     data = build_dataset(db, eng, "en", db.query(User).first())
     for kind in ("executive", "technical", "delta", "closure"):
         page = html_r.render_html(data, kind, "en")
@@ -159,5 +159,5 @@ def test_pdf_and_docx_render_with_charts_and_fixes(
     assert technical.count('class="finding"') == len(data["findings"])
     assert technical.count('class="fix blk"') == len(data["findings"])
     assert "Ringkasan Eksekutif" in html_r.render_html(data, "executive", "id")
-    r = _gen(client, target.engagement_id, "technical", "docx")
+    r = _gen(client, target.project_id, "technical", "docx")
     assert r.status_code == 201, r.text

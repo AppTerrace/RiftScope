@@ -12,7 +12,7 @@ import threading
 from datetime import UTC, datetime
 
 from app.enums import BASELINE_TEST_CLASSES, FindingStatus, TestClass
-from app.models import Engagement, Finding, Target
+from app.models import Finding, Project, Target
 from app.scanning import checks, killswitch
 from app.scanning.normalize import normalize
 from app.scanning.ratelimit import RateLimiter
@@ -30,11 +30,11 @@ def is_retestable(finding: Finding) -> bool:
 def retest_finding(db, finding: Finding) -> bool:
     """Re-run the finding's check and report whether it still reproduces."""
     target = db.get(Target, finding.target_id)
-    engagement = db.get(Engagement, finding.engagement_id)
-    if target is None or engagement is None:
-        raise RuntimeError("finding references a missing target or engagement")
+    project = db.get(Project, finding.project_id)
+    if target is None or project is None:
+        raise RuntimeError("finding references a missing target or project")
 
-    ctx = build_context(target, engagement)
+    ctx = build_context(target, project)
     client = ScopedHttpClient(ctx, rate_limiter=RateLimiter(4.0), halt_check=killswitch.is_halted)
     tc = TestClass(finding.test_class)
 

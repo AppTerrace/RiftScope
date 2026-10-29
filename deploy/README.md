@@ -5,7 +5,7 @@ for its own operation**: vulnerability content (NVD CVE feeds, Nuclei templates,
 CWE/OWASP mappings) arrives as **signed content bundles** you import by hand, and
 entitlement is a **signed license file** — never a license server. The only
 network traffic RiftScope originates is the scan engine reaching the
-**authorized targets** of an engagement, and that is scope-enforced below the AI
+**authorized targets** of a project, and that is scope-enforced below the AI
 at the egress proxy (and should be pinned by a host firewall — see
 [Network posture](#network-posture)).
 
@@ -266,7 +266,7 @@ Operational notes:
 ## Network posture
 
 RiftScope originates exactly one kind of outbound traffic: the scan engine
-reaching an engagement's **authorized** targets. It is enforced **below the AI**
+reaching a project's **authorized** targets. It is enforced **below the AI**
 at the egress proxy — the AI only ever proposes; the deterministic engine, gated
 by scope, is what sends packets.
 
@@ -274,7 +274,7 @@ Defense in depth on the host:
 
 - Give the Docker host **no default internet route**, or a firewall that
   **denies egress by default** and allows only the target hosts/IPs named in the
-  active engagement's signed Rules of Engagement.
+  active project's signed Rules of Engagement.
 - The `data` network is already `internal: true`; keep it that way.
 - Terminate TLS in front of `web` (reverse proxy or the host) and set
   `RS_COOKIE_SECURE=true`.

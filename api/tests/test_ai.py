@@ -37,7 +37,7 @@ _EVIDENCE = (
 
 def _finding(db, target, **kw) -> Finding:
     f = Finding(
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         fingerprint="fp-" + uuid.uuid4().hex[:10],
         title=kw.get("title", "SQL injection in the login form"),
@@ -220,7 +220,7 @@ def test_reporter_propose_and_approve(client, make_user, login, make_target, db)
     _finding(db, target, severity=Severity.CRITICAL)
     p = c.post(
         "/api/ai/proposals",
-        json={"agent": "reporter", "subject_id": str(target.engagement_id)},
+        json={"agent": "reporter", "subject_id": str(target.project_id)},
     ).json()
     assert p["proposed"]["executive_summary"]
     a = c.post(f"/api/ai/proposals/{p['id']}/approve").json()
@@ -246,7 +246,7 @@ def test_planner_approve_creates_awaiting_scan(client, make_user, login, make_ta
 
 def _spec_with_functions(db, target) -> SpecDocument:
     spec = SpecDocument(
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         filename="api.yaml",
         content_type="application/yaml",
@@ -266,7 +266,7 @@ def _spec_with_functions(db, target) -> SpecDocument:
         db.add(
             CatalogFunction(
                 spec_document_id=spec.id,
-                engagement_id=target.engagement_id,
+                project_id=target.project_id,
                 target_id=target.id,
                 name=name,
                 method=method,

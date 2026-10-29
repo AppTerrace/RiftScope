@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -74,7 +74,7 @@ class RoleOut(BaseModel):
     permissions: list[Permission]
 
 
-# ── Phase 1: engagements & authorization ────────────────────────────────────
+# ── Phase 1: projects & authorization ────────────────────────────────────
 
 import uuid as _uuid  # noqa: E402
 from datetime import date, datetime  # noqa: E402
@@ -82,7 +82,7 @@ from datetime import date, datetime  # noqa: E402
 from app.enums import (  # noqa: E402
     Criticality,
     DocumentKind,
-    EngagementStatus,
+    ProjectStatus,
     TargetStatus,
     TargetType,
     VerificationMethod,
@@ -121,7 +121,7 @@ class DocumentOut(BaseModel):
     uploaded_at: datetime
 
 
-class EngagementOut(BaseModel):
+class ProjectOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
@@ -129,7 +129,7 @@ class EngagementOut(BaseModel):
     organization_name: str
     name: str
     description: str
-    status: EngagementStatus
+    status: ProjectStatus
     criticality: Criticality
     window_start: datetime
     window_end: datetime
@@ -145,7 +145,7 @@ class EngagementOut(BaseModel):
     created_at: datetime
 
 
-class EngagementCreateIn(BaseModel):
+class ProjectCreateIn(BaseModel):
     organization_id: _uuid.UUID
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
@@ -154,7 +154,7 @@ class EngagementCreateIn(BaseModel):
     window_end: datetime
 
 
-class EngagementUpdateIn(BaseModel):
+class ProjectUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
     criticality: Criticality | None = None
@@ -170,7 +170,7 @@ class TargetOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
-    engagement_id: _uuid.UUID
+    project_id: _uuid.UUID
     type: TargetType
     label: str
     base_url: str
@@ -179,6 +179,9 @@ class TargetOut(BaseModel):
     verification_status: VerificationStatus
     verification_method: VerificationMethod | None
     verified_at: datetime | None
+    # The signed letter submitted for (or that verified) this target; one letter
+    # can cover several targets of a project.
+    letter_document_id: _uuid.UUID | None
     created_at: datetime
 
 
@@ -186,6 +189,40 @@ class TargetCreateIn(BaseModel):
     type: TargetType
     label: str = Field(default="", max_length=200)
     base_url: str = Field(min_length=1, max_length=2048)
+
+
+# Most targets one paste may add; bigger scopes go in several pastes.
+MAX_BULK_TARGETS = 256
+
+
+class TargetBulkIn(BaseModel):
+    """Pasted lines, each a target (URL, IP, IP:port or hostname) and optional label."""
+
+    type: TargetType
+    default_scheme: Literal["https", "http"] = "https"
+    # Blank and "#" lines don't count toward MAX_BULK_TARGETS, so allow some slack here.
+    lines: list[Annotated[str, Field(max_length=2300)]] = Field(max_length=MAX_BULK_TARGETS * 4)
+    dry_run: bool = False
+
+
+TargetBulkOutcome = Literal["ok", "created", "duplicate", "exists", "invalid"]
+
+
+class TargetBulkRowOut(BaseModel):
+    line: int  # 1-based position in the paste, blank lines included
+    input: str
+    base_url: str | None
+    hostname: str | None
+    label: str
+    outcome: TargetBulkOutcome
+    message: str = ""
+    warning: str | None = None
+    target_id: _uuid.UUID | None = None
+
+
+class TargetBulkOut(BaseModel):
+    rows: list[TargetBulkRowOut]
+    created: int
 
 
 class TargetUpdateIn(BaseModel):
@@ -226,10 +263,25 @@ class AuditLogOut(BaseModel):
     action: str
     entity_type: str
     entity_id: str
-    engagement_id: _uuid.UUID | None
+    project_id: _uuid.UUID | None
     target_id: _uuid.UUID | None
     details: dict
     hash: str
+
+
+class AuditPageOut(BaseModel):
+    items: list[AuditLogOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class AuditFacetsOut(BaseModel):
+    """The distinct values present in the log, for the filter dropdowns."""
+
+    actions: list[str]
+    entity_types: list[str]
+    actors: list[str]
 
 
 class AuditVerifyOut(BaseModel):
@@ -239,8 +291,8 @@ class AuditVerifyOut(BaseModel):
 
 
 class TargetRowOut(TargetOut):
-    engagement_name: str
-    engagement_status: EngagementStatus
+    project_name: str
+    project_status: ProjectStatus
     window_open: bool
     actionable: bool
     gate_reasons: list[str]
@@ -269,7 +321,7 @@ class ScanStartIn(BaseModel):
     intensity: ScanIntensity = ScanIntensity.ACTIVE
     # Phase 4: restrict a Focus scan to these approved spec functions.
     function_ids: list[_uuid.UUID] = Field(default_factory=list)
-    # Opt in to destructive checks. Honored only when the engagement is also
+    # Opt in to destructive checks. Honored only when the project is also
     # authorized for destructive testing; rejected otherwise at scan creation.
     destructive: bool = False
     # Opt in to the Nuclei template engine. Honored only when Nuclei is runnable
@@ -289,7 +341,7 @@ class ScanOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
-    engagement_id: _uuid.UUID
+    project_id: _uuid.UUID
     target_id: _uuid.UUID
     status: ScanStatus
     profile: ScanProfile
@@ -397,7 +449,7 @@ class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
-    engagement_id: _uuid.UUID
+    project_id: _uuid.UUID
     target_id: _uuid.UUID
     fingerprint: str
     title: str
@@ -442,6 +494,7 @@ class FindingRowOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
+    project_id: _uuid.UUID
     target_id: _uuid.UUID
     title: str
     severity: Severity
@@ -533,7 +586,7 @@ class SpecDocumentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
-    engagement_id: _uuid.UUID
+    project_id: _uuid.UUID
     target_id: _uuid.UUID
     filename: str
     source_format: SpecFormat
@@ -604,7 +657,7 @@ class ReportOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: _uuid.UUID
-    engagement_id: _uuid.UUID
+    project_id: _uuid.UUID
     kind: ReportKind
     format: ReportFormat
     lang: ReportLang
@@ -697,7 +750,7 @@ class AiProposalOut(BaseModel):
     status: ProposalStatus
     subject_type: str
     subject_id: _uuid.UUID
-    engagement_id: _uuid.UUID | None = None
+    project_id: _uuid.UUID | None = None
     title: str
     summary: str
     proposed: dict
@@ -712,3 +765,13 @@ class AiProposalOut(BaseModel):
     reviewed_at: datetime | None = None
     decision_note: str
     created_at: datetime
+
+
+class TargetSummaryOut(TargetRowOut):
+    """A project's target with what the overview shows about it."""
+
+    # Findings still needing work (OPEN_FINDING_STATUSES), by severity; every
+    # severity is present, zero when there are none.
+    open_findings: dict[Severity, int]
+    last_scan_at: datetime | None
+    last_scan_status: ScanStatus | None

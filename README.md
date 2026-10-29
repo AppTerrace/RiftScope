@@ -119,13 +119,16 @@ The `/gallery` page renders every token and component.
 - **Phase 0 — Foundation** *(current)*: scaffold, Docker Compose, CI, token-based
   design system + component gallery, app shell, SSO + password auth, RBAC,
   seeded admin.
-- **Phase 1 — Engagement & authorization core** *(done)*: Organization,
-  Engagement (RoE document, authorization window, criticality), Target and an
-  append-only, hash-chained AuditLog. Per-target ownership verification by DNS
-  TXT, /.well-known token, or a four-eyes signed letter. A target cannot reach
+- **Phase 1 — Project & authorization core** *(done)*: Organization,
+  Project (RoE document, authorization window, criticality), Target and an
+  append-only, hash-chained AuditLog. A project holds many targets (IPs,
+  IP:port, hostnames or URLs, pasted in bulk), each with its own page of
+  scans, findings and audit activity. Per-target ownership verification by DNS
+  TXT, /.well-known token, or a four-eyes signed letter; one letter can cover
+  several targets and is approved once for all of them. A target cannot reach
   `ready` until verified (enforced by a DB CHECK constraint), and a hard gate
   (`api/app/gate.py`) refuses any downstream action on a target that is not
-  verified, ready, inside an active engagement with a signed RoE, and within
+  verified, ready, inside an active project with a signed RoE, and within
   its authorization window.
 - **Phase 2 — Deterministic scan engine** *(done)*: a no-AI, non-destructive
   ScanRunner (`run(target, test_classes, intensity)`) wrapping built-in

@@ -244,12 +244,12 @@ def _rating_box(dataset: dict, lang: str) -> str:
 
 
 def _cover(dataset: dict, lang: str, kind: str, with_rating: bool = True, extra: str = "") -> str:
-    eng = dataset["engagement"]
+    eng = dataset["project"]
     meta = dataset["meta"]
     cov = dataset["coverage"]
     rows = [
         (t(lang, "common.prepared_for"), eng["organization"]),
-        (t(lang, "common.engagement"), eng["name"]),
+        (t(lang, "common.project"), eng["name"]),
         (t(lang, "common.window"), _window(eng)),
         (t(lang, "common.targets"), ", ".join(x["hostname"] for x in dataset["targets"]) or "—"),
         (t(lang, "common.authorized_by"), eng["roe_signed_by"] or "—"),
@@ -741,7 +741,7 @@ def _delta(dataset: dict, lang: str, delta: dict | None, base_meta: dict | None)
 
 
 def _closure(dataset: dict, lang: str) -> str:
-    eng = dataset["engagement"]
+    eng = dataset["project"]
     stats = dataset["stats"]
     p = [
         t(lang, "closure.subject", eng=eng["name"]),

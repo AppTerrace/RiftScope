@@ -22,10 +22,10 @@ import { toast } from "@/lib/toast";
 import type { Report, ReportFormat, ReportKind, ReportLang } from "@/lib/types";
 
 export function GenerateReportDialog({
-  engagementId,
+  projectId,
   reports,
 }: {
-  engagementId: string;
+  projectId: string;
   reports: Report[];
 }) {
   const qc = useQueryClient();
@@ -42,14 +42,14 @@ export function GenerateReportDialog({
 
   const generate = useMutation({
     mutationFn: () =>
-      api.post<Report>(`/engagements/${engagementId}/reports`, {
+      api.post<Report>(`/projects/${projectId}/reports`, {
         kind,
         format,
         lang,
         base_report_id: kind === "delta" && baseId !== "latest" ? baseId : null,
       }),
     onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: ["reports", engagementId] });
+      qc.invalidateQueries({ queryKey: ["reports", projectId] });
       setOpen(false);
       toast("Report generated", {
         tone: "success",

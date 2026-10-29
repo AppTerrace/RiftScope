@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.enums import DestructiveClass, EngagementStatus
+from app.enums import DestructiveClass, ProjectStatus
 from app.rbac import Role
 from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
@@ -51,49 +51,49 @@ def test_transport_allows_state_changing_methods_when_authorized() -> None:
         assert client.request(method, "http://example.test/").status == 200
 
 
-# ── Engagement-level grant (API) ─────────────────────────────────────────────
+# ── Project-level grant (API) ─────────────────────────────────────────────
 
 
-def test_grant_requires_signed_roe(client, make_user, login, make_engagement) -> None:
-    eng = make_engagement(status=EngagementStatus.DRAFT)  # no RoE
+def test_grant_requires_signed_roe(client, make_user, login, make_project) -> None:
+    eng = make_project(status=ProjectStatus.DRAFT)  # no RoE
     login(make_user(Role.LEAD))
-    r = client.post(f"/api/engagements/{eng.id}/destructive-authorization")
+    r = client.post(f"/api/projects/{eng.id}/destructive-authorization")
     assert r.status_code == 409
     assert "rules of engagement" in r.json()["detail"].lower()
 
 
-def test_grant_and_revoke_round_trip(client, make_user, login, make_engagement) -> None:
-    eng = make_engagement(status=EngagementStatus.ACTIVE)  # RoE complete
+def test_grant_and_revoke_round_trip(client, make_user, login, make_project) -> None:
+    eng = make_project(status=ProjectStatus.ACTIVE)  # RoE complete
     login(make_user(Role.LEAD))
-    r = client.post(f"/api/engagements/{eng.id}/destructive-authorization")
+    r = client.post(f"/api/projects/{eng.id}/destructive-authorization")
     assert r.status_code == 200
     body = r.json()
     assert body["allow_destructive"] is True
     assert body["destructive_authorized_by"] and body["destructive_authorized_at"]
 
-    r = client.delete(f"/api/engagements/{eng.id}/destructive-authorization")
+    r = client.delete(f"/api/projects/{eng.id}/destructive-authorization")
     assert r.status_code == 200
     assert r.json()["allow_destructive"] is False
     assert r.json()["destructive_authorized_by"] is None
 
 
-def test_tester_cannot_grant(client, make_user, login, make_engagement) -> None:
-    eng = make_engagement(status=EngagementStatus.ACTIVE)
+def test_tester_cannot_grant(client, make_user, login, make_project) -> None:
+    eng = make_project(status=ProjectStatus.ACTIVE)
     login(make_user(Role.TESTER))
-    r = client.post(f"/api/engagements/{eng.id}/destructive-authorization")
+    r = client.post(f"/api/projects/{eng.id}/destructive-authorization")
     assert r.status_code == 403
 
 
 # ── Scan-level opt-in (API) ──────────────────────────────────────────────────
 
 
-def _destructive_target(db, make_engagement, vuln_server, *, granted: bool):
-    """A verified, ready target in an active engagement, optionally with the
+def _destructive_target(db, make_project, vuln_server, *, granted: bool):
+    """A verified, ready target in an active project, optionally with the
     destructive grant in place."""
     from app.enums import TargetStatus, VerificationMethod, VerificationStatus
     from app.models import Target, User
 
-    eng = make_engagement(status=EngagementStatus.ACTIVE)
+    eng = make_project(status=ProjectStatus.ACTIVE)
     eng.allow_private_ips = True
     if granted:
         eng.allow_destructive = True
@@ -101,7 +101,7 @@ def _destructive_target(db, make_engagement, vuln_server, *, granted: bool):
     db.commit()
     creator = db.query(User).first()
     t = Target(
-        engagement_id=eng.id,
+        project_id=eng.id,
         type="web_app",
         label="Local test app",
         base_url=f"http://localhost:{vuln_server}",
@@ -119,10 +119,10 @@ def _destructive_target(db, make_engagement, vuln_server, *, granted: bool):
     return t
 
 
-def test_destructive_scan_refused_without_engagement_grant(
-    client, make_user, login, make_engagement, db, vuln_server
+def test_destructive_scan_refused_without_project_grant(
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _destructive_target(db, make_engagement, vuln_server, granted=False)
+    target = _destructive_target(db, make_project, vuln_server, granted=False)
     login(make_user(Role.TESTER))
     r = client.post(
         f"/api/targets/{target.id}/scans",
@@ -133,11 +133,11 @@ def test_destructive_scan_refused_without_engagement_grant(
 
 
 def test_destructive_scan_plans_and_runs_when_authorized(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
     import time
 
-    target = _destructive_target(db, make_engagement, vuln_server, granted=True)
+    target = _destructive_target(db, make_project, vuln_server, granted=True)
     login(make_user(Role.TESTER))
     r = client.post(
         f"/api/targets/{target.id}/scans",
@@ -163,11 +163,11 @@ def test_destructive_scan_plans_and_runs_when_authorized(
 
 
 def test_destructive_scan_refused_at_approval_after_revoke(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    from app.models import Engagement
+    from app.models import Project
 
-    target = _destructive_target(db, make_engagement, vuln_server, granted=True)
+    target = _destructive_target(db, make_project, vuln_server, granted=True)
     login(make_user(Role.LEAD))
     scan = client.post(
         f"/api/targets/{target.id}/scans",
@@ -175,7 +175,7 @@ def test_destructive_scan_refused_at_approval_after_revoke(
     ).json()
 
     # Grant is revoked between planning and approval.
-    eng = db.get(Engagement, target.engagement_id)
+    eng = db.get(Project, target.project_id)
     eng.allow_destructive = False
     db.commit()
 

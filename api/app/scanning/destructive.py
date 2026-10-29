@@ -4,7 +4,7 @@ Destructive checks actively modify or attack a target (injection, brute force,
 file-upload abuse) rather than merely reading it. They run only behind the
 two-key authorization enforced upstream:
 
-  1. the engagement carries ``allow_destructive`` (itself RoE-gated), and
+  1. the project carries ``allow_destructive`` (itself RoE-gated), and
   2. the individual scan opted in with ``destructive=True``.
 
 Even then, every request still passes the same egress policy — scope allowlist,
@@ -13,7 +13,7 @@ before each request. The only thing the authorization relaxes is the HTTP-method
 guard (see ``transport.DESTRUCTIVE_METHODS``).
 
 The functions below are deliberately empty. Shipping ready-to-run exploit payloads
-in the platform would be wrong: each engagement authorizes a specific, written set
+in the platform would be wrong: each project authorizes a specific, written set
 of techniques, so a deployment fills these in with exactly what its RoE permits —
 no more. Until then a destructive scan runs the stubs, performs no destructive
 traffic, and produces no findings.

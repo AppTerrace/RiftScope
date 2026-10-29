@@ -45,7 +45,7 @@ import { api, ApiError } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { AgentKind, AiAgent, AiProposal, AiStatus, ProposalStatus } from "@/lib/types_ext";
-import type { Engagement, FindingRow } from "@/lib/types";
+import type { Project, FindingRow } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 
 const AGENT_ICON: Record<AgentKind, typeof Bot> = {
@@ -342,7 +342,7 @@ function renderValue(v: unknown): string {
 function computeOptions(
   selected: AiAgent | undefined,
   findings: FindingRow[] | undefined,
-  engagements: Engagement[] | undefined,
+  projects: Project[] | undefined,
   targets: TargetRow[] | undefined,
 ): { id: string; label: string }[] {
   if (!selected) return [];
@@ -354,8 +354,8 @@ function computeOptions(
       label: `[${f.severity}] ${f.title}${f.cwe ? ` · ${f.cwe}` : ""}`,
     }));
   }
-  if (selected.subject_type === "engagement")
-    return (engagements ?? []).map((e) => ({ id: e.id, label: e.name }));
+  if (selected.subject_type === "project")
+    return (projects ?? []).map((e) => ({ id: e.id, label: e.name }));
   return (targets ?? []).map((t) => ({ id: t.id, label: t.label || t.hostname }));
 }
 
@@ -368,14 +368,14 @@ function NewProposalButton({ agents, enabled }: { agents: AiAgent[]; enabled: bo
   const [agent, setAgent] = useState<AgentKind | "">("");
   const [subjectId, setSubjectId] = useState("");
 
-  const dialogAgents = agents.filter((a) => ["finding", "engagement", "target"].includes(a.subject_type));
+  const dialogAgents = agents.filter((a) => ["finding", "project", "target"].includes(a.subject_type));
   const selected = dialogAgents.find((a) => a.kind === agent);
 
   const findingsQ = useQuery({ queryKey: ["findings"], queryFn: () => api.get<FindingRow[]>("/findings"), enabled: open });
-  const engagementsQ = useQuery({ queryKey: ["engagements"], queryFn: () => api.get<Engagement[]>("/engagements"), enabled: open });
+  const projectsQ = useQuery({ queryKey: ["projects"], queryFn: () => api.get<Project[]>("/projects"), enabled: open });
   const targetsQ = useQuery({ queryKey: ["targets"], queryFn: () => api.get<TargetRow[]>("/targets"), enabled: open });
 
-  const options = computeOptions(selected, findingsQ.data, engagementsQ.data, targetsQ.data);
+  const options = computeOptions(selected, findingsQ.data, projectsQ.data, targetsQ.data);
 
   const create = useMutation({
     mutationFn: () => api.post<AiProposal>("/ai/proposals", { agent, subject_id: subjectId }),
@@ -426,7 +426,7 @@ function NewProposalButton({ agents, enabled }: { agents: AiAgent[]; enabled: bo
             </Select>
           </Field>
           {selected && (
-            <Field id="ai-subject" label={selected.subject_type === "finding" ? "Finding" : selected.subject_type === "engagement" ? "Engagement" : "Target"}>
+            <Field id="ai-subject" label={selected.subject_type === "finding" ? "Finding" : selected.subject_type === "project" ? "Project" : "Target"}>
               <Select value={subjectId} onValueChange={setSubjectId}>
                 <SelectTrigger id="ai-subject"><SelectValue placeholder={`Choose a ${selected.subject_type}`} /></SelectTrigger>
                 <SelectContent className="max-h-72">

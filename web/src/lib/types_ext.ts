@@ -1,11 +1,19 @@
-import type { Target } from "./types";
+import type { ScanStatus, Severity, Target } from "./types";
 
 export interface TargetRow extends Target {
-  engagement_name: string;
-  engagement_status: "draft" | "active" | "closed";
+  project_name: string;
+  project_status: "draft" | "active" | "closed";
   window_open: boolean;
   actionable: boolean;
   gate_reasons: string[];
+}
+
+/** A project's target with what the project overview shows about it. */
+export interface TargetSummary extends TargetRow {
+  /** Findings still needing work, by severity (every severity present). */
+  open_findings: Record<Severity, number>;
+  last_scan_at: string | null;
+  last_scan_status: ScanStatus | null;
 }
 
 /* ── Phase 7: on-prem & offline ────────────────────────────────────────── */
@@ -77,7 +85,7 @@ export interface AiProposal {
   status: ProposalStatus;
   subject_type: string;
   subject_id: string;
-  engagement_id: string | null;
+  project_id: string | null;
   title: string;
   summary: string;
   proposed: Record<string, unknown>;

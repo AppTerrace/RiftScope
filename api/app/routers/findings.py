@@ -35,7 +35,7 @@ from app.schemas import (
     RiskAcceptIn,
     SeverityConfirmIn,
 )
-from app.scoping import get_engagement_or_404, get_target_or_404, visible_engagements
+from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import finding_out, finding_row_out, resolution_guide_out
 
 router = APIRouter(tags=["findings"])
@@ -88,12 +88,12 @@ def list_all_findings(
     status_filter: FindingStatus | None = Query(default=None, alias="status"),
     priority: Priority | None = None,
 ) -> list[FindingRowOut]:
-    """Every finding across engagements the user can see — the triage queue."""
-    from app.models import Engagement
+    """Every finding across projects the user can see — the triage queue."""
+    from app.models import Project
 
-    eng_ids = select(visible_engagements(select(Engagement.id), user).subquery().c.id)
+    eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
     stmt = _apply_filters(
-        select(Finding).where(Finding.engagement_id.in_(eng_ids)),
+        select(Finding).where(Finding.project_id.in_(eng_ids)),
         severity,
         status_filter,
         priority,
@@ -101,18 +101,18 @@ def list_all_findings(
     return _rows(db, list(db.scalars(stmt)))
 
 
-@router.get("/engagements/{engagement_id}/findings", response_model=list[FindingRowOut])
-def list_engagement_findings(
-    engagement_id: uuid.UUID,
+@router.get("/projects/{project_id}/findings", response_model=list[FindingRowOut])
+def list_project_findings(
+    project_id: uuid.UUID,
     user: Reader,
     db: DbSession,
     severity: Severity | None = None,
     status_filter: FindingStatus | None = Query(default=None, alias="status"),
     priority: Priority | None = None,
 ) -> list[FindingRowOut]:
-    get_engagement_or_404(db, user, engagement_id)
+    get_project_or_404(db, user, project_id)
     stmt = _apply_filters(
-        select(Finding).where(Finding.engagement_id == engagement_id),
+        select(Finding).where(Finding.project_id == project_id),
         severity,
         status_filter,
         priority,
@@ -186,7 +186,7 @@ def create_manual_finding(
         )
     unique = hashlib.sha256(f"manual|{target_id}|{body.title}|{uuid.uuid4()}".encode()).hexdigest()
     finding = Finding(
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         fingerprint=unique,
         title=body.title,
@@ -217,7 +217,7 @@ def create_manual_finding(
         action="finding.manual_create",
         entity_type="finding",
         entity_id=finding.id,
-        engagement_id=finding.engagement_id,
+        project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
         details={"title": body.title, "severity": body.severity.value},
@@ -277,7 +277,7 @@ def update_finding(
         action="finding.update",
         entity_type="finding",
         entity_id=finding.id,
-        engagement_id=finding.engagement_id,
+        project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
         details={"from": before, "to": finding.status.value, "changed": sorted(fields)},
@@ -357,7 +357,7 @@ def confirm_severity(
         action="finding.severity_confirm",
         entity_type="finding",
         entity_id=finding.id,
-        engagement_id=finding.engagement_id,
+        project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
         details={"vector": body.cvss4_vector, "score": score4, "severity": sev4.value},
@@ -400,7 +400,7 @@ def retest_finding_endpoint(
         action="finding.retest_start",
         entity_type="finding",
         entity_id=finding.id,
-        engagement_id=finding.engagement_id,
+        project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
         details={"test_class": finding.test_class, "endpoint": finding.endpoint},
@@ -421,7 +421,7 @@ def retest_finding_endpoint(
                 action="finding.retest_done",
                 entity_type="finding",
                 entity_id=done.id,
-                engagement_id=done.engagement_id,
+                project_id=done.project_id,
                 target_id=done.target_id,
                 ip=ip,
                 details={"reproduced": reproduced, "status": done.status.value},
@@ -458,7 +458,7 @@ def risk_accept(
         action="finding.risk_accept",
         entity_type="finding",
         entity_id=finding.id,
-        engagement_id=finding.engagement_id,
+        project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
         details={"until": body.until.isoformat(), "reason": body.reason},

@@ -52,9 +52,18 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 
-async function upload<T>(method: string, path: string, file: File): Promise<T> {
+/** Multipart upload of `file`, plus form fields; an array value repeats its field. */
+async function upload<T>(
+  method: string,
+  path: string,
+  file: File,
+  fields: Record<string, string | string[]> = {},
+): Promise<T> {
   const form = new FormData();
   form.append("file", file);
+  for (const [name, value] of Object.entries(fields)) {
+    for (const v of Array.isArray(value) ? value : [value]) form.append(name, v);
+  }
   const res = await fetch(`/api${path}`, {
     method,
     headers: { "X-RiftScope-CSRF": "1" },
@@ -80,6 +89,6 @@ export const api = {
   post: <T>(p: string, b?: unknown) => request<T>("POST", p, b),
   patch: <T>(p: string, b?: unknown) => request<T>("PATCH", p, b),
   del: <T>(p: string) => request<T>("DELETE", p),
-  put: <T>(p: string, f: File) => upload<T>("PUT", p, f),
+  put: <T>(p: string, f: File, fields?: Record<string, string | string[]>) => upload<T>("PUT", p, f, fields),
   postFile: <T>(p: string, f: File) => upload<T>("POST", p, f),
 };

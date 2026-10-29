@@ -32,7 +32,7 @@ def test_public_host_in_scope_and_window_is_allowed() -> None:
 
 def test_out_of_scope_host_is_denied() -> None:
     d = evaluate(ctx(), "evil.test", ["93.184.216.34"], NOW)
-    assert not d.allowed and "not in the engagement scope" in d.reasons[0]
+    assert not d.allowed and "not in the project scope" in d.reasons[0]
 
 
 def test_outside_window_is_denied() -> None:

@@ -18,7 +18,7 @@ from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
 from app.scanning.runner import launch_background
 from app.schemas import ScanDecisionIn, ScanOut, ScanRequestOut, ScanRowOut, ScanStartIn
-from app.scoping import get_engagement_or_404, get_target_or_404, visible_engagements
+from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import scan_out, scan_row_out
 
 router = APIRouter(tags=["scans"])
@@ -46,7 +46,7 @@ def plan_scan(
         assert_actionable(target)
     except TargetNotActionable as e:
         scan = Scan(
-            engagement_id=target.engagement_id,
+            project_id=target.project_id,
             target_id=target.id,
             requested_by=actor.id,
             status=ScanStatus.BLOCKED,
@@ -63,7 +63,7 @@ def plan_scan(
             action="scan.blocked",
             entity_type="scan",
             entity_id=scan.id,
-            engagement_id=target.engagement_id,
+            project_id=target.project_id,
             target_id=target.id,
             ip=client_ip(request),
             details={"reasons": e.reasons},
@@ -74,13 +74,13 @@ def plan_scan(
             {"message": "Target is not actionable; scan refused", "reasons": e.reasons},
         ) from e
 
-    # Second-key check: a destructive scan requires the engagement to carry the
+    # Second-key check: a destructive scan requires the project to carry the
     # destructive grant (itself RoE-gated and manager-only). Without it, refuse.
-    if body.destructive and not target.engagement.allow_destructive:
+    if body.destructive and not target.project.allow_destructive:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "Destructive testing is not authorized for this engagement; grant it on the "
-            "engagement (after the RoE authorizes destructive testing) before requesting it",
+            "Destructive testing is not authorized for this project; grant it on the "
+            "project (after the RoE authorizes destructive testing) before requesting it",
         )
 
     scoped = _scoped_endpoints(db, target, body)
@@ -95,7 +95,7 @@ def plan_scan(
         nuclei_available=nuclei.availability(db)["available"],
     )
     scan = Scan(
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         requested_by=actor.id,
         status=ScanStatus.AWAITING_APPROVAL,
@@ -114,7 +114,7 @@ def plan_scan(
         action="scan.plan",
         entity_type="scan",
         entity_id=scan.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={
@@ -186,7 +186,7 @@ def approve_scan(
             action="scan.blocked",
             entity_type="scan",
             entity_id=scan.id,
-            engagement_id=scan.engagement_id,
+            project_id=scan.project_id,
             target_id=scan.target_id,
             ip=client_ip(request),
             details={"reasons": e.reasons, "at": "approval"},
@@ -199,10 +199,10 @@ def approve_scan(
     # Re-check the destructive grant at approval: it may have been revoked since
     # planning. A revoked grant turns an approved destructive scan into a no-op at
     # run time anyway (the two-key check in the runner), but refuse it up front.
-    if scan.destructive and not scan.target.engagement.allow_destructive:
+    if scan.destructive and not scan.target.project.allow_destructive:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "Destructive testing is no longer authorized for this engagement",
+            "Destructive testing is no longer authorized for this project",
         )
     scan.status = ScanStatus.APPROVED
     scan.approved_by = actor.id
@@ -214,7 +214,7 @@ def approve_scan(
         action="scan.approve",
         entity_type="scan",
         entity_id=scan.id,
-        engagement_id=scan.engagement_id,
+        project_id=scan.project_id,
         target_id=scan.target_id,
         ip=client_ip(request),
         details={"note": body.note},
@@ -235,7 +235,7 @@ def approve_scan(
                 action="scan.executed",
                 entity_type="scan",
                 entity_id=done.id,
-                engagement_id=done.engagement_id,
+                project_id=done.project_id,
                 target_id=done.target_id,
                 ip=ip,
                 details={
@@ -270,7 +270,7 @@ def reject_scan(
         action="scan.reject",
         entity_type="scan",
         entity_id=scan.id,
-        engagement_id=scan.engagement_id,
+        project_id=scan.project_id,
         target_id=scan.target_id,
         ip=client_ip(request),
         details={"note": body.note},
@@ -281,27 +281,25 @@ def reject_scan(
 
 @router.get("/scans", response_model=list[ScanRowOut])
 def list_all_scans(user: Reader, db: DbSession) -> list[ScanRowOut]:
-    """Dashboard: every scan across visible engagements, newest first."""
-    from app.models import Engagement
+    """Dashboard: every scan across visible projects, newest first."""
+    from app.models import Project
 
-    eng_ids = select(visible_engagements(select(Engagement.id), user).subquery().c.id)
-    stmt = select(Scan).where(Scan.engagement_id.in_(eng_ids)).order_by(Scan.created_at.desc())
+    eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
+    stmt = select(Scan).where(Scan.project_id.in_(eng_ids)).order_by(Scan.created_at.desc())
     return [scan_row_out(s) for s in db.scalars(stmt)]
 
 
-@router.get("/targets/{target_id}/scans", response_model=list[ScanOut])
-def list_target_scans(target_id: uuid.UUID, user: Reader, db: DbSession) -> list[ScanOut]:
+@router.get("/targets/{target_id}/scans", response_model=list[ScanRowOut])
+def list_target_scans(target_id: uuid.UUID, user: Reader, db: DbSession) -> list[ScanRowOut]:
     get_target_or_404(db, user, target_id)
     stmt = select(Scan).where(Scan.target_id == target_id).order_by(Scan.created_at.desc())
-    return [scan_out(s) for s in db.scalars(stmt)]
+    return [scan_row_out(s) for s in db.scalars(stmt)]
 
 
-@router.get("/engagements/{engagement_id}/scans", response_model=list[ScanRowOut])
-def list_engagement_scans(
-    engagement_id: uuid.UUID, user: Reader, db: DbSession
-) -> list[ScanRowOut]:
-    get_engagement_or_404(db, user, engagement_id)
-    stmt = select(Scan).where(Scan.engagement_id == engagement_id).order_by(Scan.created_at.desc())
+@router.get("/projects/{project_id}/scans", response_model=list[ScanRowOut])
+def list_project_scans(project_id: uuid.UUID, user: Reader, db: DbSession) -> list[ScanRowOut]:
+    get_project_or_404(db, user, project_id)
+    stmt = select(Scan).where(Scan.project_id == project_id).order_by(Scan.created_at.desc())
     return [scan_row_out(s) for s in db.scalars(stmt)]
 
 

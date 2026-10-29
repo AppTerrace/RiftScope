@@ -30,7 +30,7 @@ export interface RoleInfo {
 // ── Phase 1 ──────────────────────────────────────────────────────────────
 
 export type Criticality = "low" | "medium" | "high" | "critical";
-export type EngagementStatus = "draft" | "active" | "closed";
+export type ProjectStatus = "draft" | "active" | "closed";
 export type TargetType = "web_app" | "api" | "host";
 export type TargetStatus = "draft" | "ready" | "retired";
 export type VerificationStatus =
@@ -58,13 +58,13 @@ export interface DocumentMeta {
   uploaded_at: string;
 }
 
-export interface Engagement {
+export interface Project {
   id: string;
   organization_id: string;
   organization_name: string;
   name: string;
   description: string;
-  status: EngagementStatus;
+  status: ProjectStatus;
   criticality: Criticality;
   window_start: string;
   window_end: string;
@@ -80,7 +80,7 @@ export interface Engagement {
 
 export interface Target {
   id: string;
-  engagement_id: string;
+  project_id: string;
   type: TargetType;
   label: string;
   base_url: string;
@@ -89,7 +89,29 @@ export interface Target {
   verification_status: VerificationStatus;
   verification_method: VerificationMethod | null;
   verified_at: string | null;
+  /** The signed letter submitted for this target; one letter can cover several. */
+  letter_document_id: string | null;
   created_at: string;
+}
+
+export type TargetBulkOutcome = "ok" | "created" | "duplicate" | "exists" | "invalid";
+
+export interface TargetBulkRow {
+  /** 1-based line in the paste, blank lines included. */
+  line: number;
+  input: string;
+  base_url: string | null;
+  hostname: string | null;
+  label: string;
+  outcome: TargetBulkOutcome;
+  message: string;
+  warning: string | null;
+  target_id: string | null;
+}
+
+export interface TargetBulkResult {
+  rows: TargetBulkRow[];
+  created: number;
 }
 
 export interface VerificationInstructions {
@@ -121,10 +143,24 @@ export interface AuditEntry {
   action: string;
   entity_type: string;
   entity_id: string;
-  engagement_id: string | null;
+  project_id: string | null;
   target_id: string | null;
   details: Record<string, unknown>;
   hash: string;
+}
+
+export interface AuditPage {
+  items: AuditEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AuditFacets {
+  actions: string[];
+  entity_types: string[];
+  /** Actor emails; "" is the system actor. */
+  actors: string[];
 }
 
 export interface AuditVerification {
@@ -190,7 +226,7 @@ export type TestClass =
 
 export interface Scan {
   id: string;
-  engagement_id: string;
+  project_id: string;
   target_id: string;
   status: ScanStatus;
   profile: ScanProfile;
@@ -272,7 +308,7 @@ export interface SystemState {
 
 export interface Finding {
   id: string;
-  engagement_id: string;
+  project_id: string;
   target_id: string;
   fingerprint: string;
   title: string;
@@ -322,6 +358,7 @@ export interface Assignee {
 
 export interface FindingRow {
   id: string;
+  project_id: string;
   target_id: string;
   title: string;
   severity: Severity;
@@ -365,7 +402,7 @@ export type ReportLang = "en" | "id";
 
 export interface Report {
   id: string;
-  engagement_id: string;
+  project_id: string;
   kind: ReportKind;
   format: ReportFormat;
   lang: ReportLang;
@@ -409,7 +446,7 @@ export interface CatalogFunction {
 
 export interface SpecDocument {
   id: string;
-  engagement_id: string;
+  project_id: string;
   target_id: string;
   filename: string;
   source_format: SpecFormat;

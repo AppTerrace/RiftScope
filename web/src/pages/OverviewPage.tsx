@@ -21,7 +21,7 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { AuthConfig, Engagement, FindingRow, FindingStatus, Organization, Role, RoleInfo, ScanRow, User } from "@/lib/types";
+import type { AuthConfig, Project, FindingRow, FindingStatus, Organization, Role, RoleInfo, ScanRow, User } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 
 /* ── Readiness strip ─────────────────────────────────────────────── */
@@ -262,13 +262,13 @@ const count = (n: number | undefined) => (n === undefined ? <Skeleton className=
 export function OverviewPage() {
   const { user, can } = useAuth();
   const canUsers = can("users:read");
-  const canEng = can("engagements:read");
+  const canEng = can("projects:read");
   const canTargets = can("targets:read");
   const canFindings = can("findings:read");
   const canOrgs = can("orgs:manage");
-  const engagements = useQuery({
-    queryKey: ["engagements"],
-    queryFn: () => api.get<Engagement[]>("/engagements"),
+  const projects = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api.get<Project[]>("/projects"),
     enabled: canEng,
   });
   const targets = useQuery({ queryKey: ["targets"], queryFn: () => api.get<TargetRow[]>("/targets"), enabled: canTargets });
@@ -289,7 +289,7 @@ export function OverviewPage() {
 
   if (!user) return null;
   const teamSize = users.data?.length;
-  const activeEng = engagements.data?.filter((e) => e.status === "active").length;
+  const activeEng = projects.data?.filter((e) => e.status === "active").length;
   const verified = targets.data?.filter((t) => t.verification_status === "verified").length;
   const actionable = targets.data?.filter((t) => t.actionable).length;
   const open = findings.data?.filter((f) => OPEN.includes(f.status));
@@ -315,10 +315,10 @@ export function OverviewPage() {
       to: canOrgs ? "/organizations" : undefined,
     },
     {
-      title: "Open an engagement",
+      title: "Open a project",
       body: "Upload the signed RoE and set the window.",
       done: (activeEng ?? 0) > 0,
-      to: canEng ? "/engagements" : undefined,
+      to: canEng ? "/projects" : undefined,
     },
     {
       title: "Verify a target",
@@ -349,13 +349,13 @@ export function OverviewPage() {
       <PageBody className="space-y-5">
         <Panel className="grid grid-cols-2 gap-px overflow-hidden bg-border lg:grid-cols-4">
           <Metric
-            label="Engagements"
+            label="Projects"
             value={canEng ? count(activeEng) : "—"}
             foot={
               !canEng
                 ? "Not visible to your role"
-                : engagements.data
-                  ? `Active · ${engagements.data.length} in total`
+                : projects.data
+                  ? `Active · ${projects.data.length} in total`
                   : "Active"
             }
           />

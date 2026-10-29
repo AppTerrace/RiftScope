@@ -13,12 +13,14 @@ export const modKey = isMac ? "⌘" : "Ctrl";
  * Global shortcuts:
  *  - mod+k        → onCommand
  *  - ?            → onHelp
+ *  - [            → onToggleSidebar
  *  - g then <key> → onGo(key)   (chord window: 900ms)
  * Single-key shortcuts are ignored while typing in a field.
  */
 export function useHotkeys(handlers: {
   onCommand: () => void;
   onHelp: () => void;
+  onToggleSidebar: () => void;
   onGo: (key: string) => void;
 }) {
   const ref = useRef(handlers);
@@ -48,6 +50,9 @@ export function useHotkeys(handlers: {
       } else if (e.key === "?") {
         e.preventDefault();
         ref.current.onHelp();
+      } else if (e.key === "[") {
+        e.preventDefault();
+        ref.current.onToggleSidebar();
       }
     }
     window.addEventListener("keydown", onKey);

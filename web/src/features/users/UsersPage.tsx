@@ -44,10 +44,10 @@ import type { Role, User } from "@/lib/types";
 
 const ROLES: { value: Role; label: string; hint: string }[] = [
   { value: "Admin", label: "Admin", hint: "Everything, including user management" },
-  { value: "Lead", label: "Lead", hint: "Runs engagements, verifies targets, triages" },
+  { value: "Lead", label: "Lead", hint: "Runs projects, verifies targets, triages" },
   { value: "Tester", label: "Tester", hint: "Runs approved scans and writes findings" },
   { value: "Developer", label: "Developer", hint: "Reads and triages findings for their systems" },
-  { value: "ClientViewer", label: "Client viewer", hint: "Read-only view of engagements and reports" },
+  { value: "ClientViewer", label: "Client viewer", hint: "Read-only view of projects and reports" },
 ];
 const roleLabel = (r: Role) => ROLES.find((x) => x.value === r)?.label ?? r;
 

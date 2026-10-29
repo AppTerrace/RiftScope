@@ -1,7 +1,7 @@
 from enum import StrEnum
 
 
-class EngagementStatus(StrEnum):
+class ProjectStatus(StrEnum):
     DRAFT = "draft"
     ACTIVE = "active"
     CLOSED = "closed"
@@ -224,7 +224,7 @@ class ScanProfile(StrEnum):
 
 
 # Destructive test classes are NEVER part of a normal profile. They run only
-# behind a separate, explicit second authorization: the engagement must carry
+# behind a separate, explicit second authorization: the project must carry
 # allow_destructive (RoE-gated) AND the individual scan must opt in. The checks
 # themselves are stubs — each deployment implements only the techniques its RoE
 # authorizes. See app/scanning/destructive.py.

@@ -42,8 +42,9 @@ const ACTION_LABEL: Partial<Record<FindingStatus, string>> = {
 function invalidateFindings(qc: ReturnType<typeof useQueryClient>, id: string) {
   qc.invalidateQueries({ queryKey: ["finding", id] });
   qc.invalidateQueries({ queryKey: ["findings"] });
-  qc.invalidateQueries({ queryKey: ["engagement-findings"] });
-  qc.invalidateQueries({ queryKey: ["target-findings"] });
+  // Any target page's findings, and the project's per-target open counts.
+  qc.invalidateQueries({ queryKey: ["target"] });
+  qc.invalidateQueries({ queryKey: ["project-targets"] });
 }
 
 export function FindingDetailDialog({

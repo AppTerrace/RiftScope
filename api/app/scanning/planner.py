@@ -156,7 +156,7 @@ def build_plan(
     destructive_classes = list(DESTRUCTIVE_TEST_CLASSES) if destructive else []
     method_note = (
         "DESTRUCTIVE: state-changing methods permitted — requires explicit "
-        "engagement + scan authorization; still scope- and window-enforced"
+        "project + scan authorization; still scope- and window-enforced"
         if destructive
         else "Non-destructive: GET/HEAD/OPTIONS only, all traffic scope-enforced"
     )

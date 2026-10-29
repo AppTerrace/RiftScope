@@ -88,7 +88,7 @@ export function ManualFindingDialog() {
               <SelectTrigger id="mf-target"><SelectValue placeholder="Select a target" /></SelectTrigger>
               <SelectContent>
                 {(targets.data ?? []).map((t) => (
-                  <SelectItem key={t.id} value={t.id}>{t.hostname} · {t.engagement_name}</SelectItem>
+                  <SelectItem key={t.id} value={t.id}>{t.hostname} · {t.project_name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

@@ -213,14 +213,14 @@ def test_license_rbac_admin_only(client, make_user, login) -> None:
     assert _install_license(client).status_code == 403
 
 
-def test_target_cap_enforced(client, make_user, login, make_engagement) -> None:
+def test_target_cap_enforced(client, make_user, login, make_project) -> None:
     login(make_user(Role.ADMIN))
-    eng = make_engagement()
+    eng = make_project()
     assert _install_license(client, cap=1).status_code == 200
 
     def add(host):
         return client.post(
-            f"/api/engagements/{eng.id}/targets",
+            f"/api/projects/{eng.id}/targets",
             json={"type": "web_app", "base_url": f"https://{host}.example.test"},
         )
 
@@ -230,33 +230,31 @@ def test_target_cap_enforced(client, make_user, login, make_engagement) -> None:
     assert blocked.json()["detail"]["code"] == "cap"
 
 
-def test_module_gate_blocks_reporting(client, make_user, login, make_engagement) -> None:
+def test_module_gate_blocks_reporting(client, make_user, login, make_project) -> None:
     login(make_user(Role.ADMIN))
-    eng = make_engagement()
+    eng = make_project()
     assert _install_license(client, modules=["scanning"]).status_code == 200  # no "reporting"
-    r = client.post(
-        f"/api/engagements/{eng.id}/reports", json={"kind": "executive", "format": "json"}
-    )
+    r = client.post(f"/api/projects/{eng.id}/reports", json={"kind": "executive", "format": "json"})
     assert r.status_code == 403 and r.json()["detail"]["code"] == "module"
 
 
-def test_expired_license_blocks_mutations(client, make_user, login, make_engagement) -> None:
+def test_expired_license_blocks_mutations(client, make_user, login, make_project) -> None:
     login(make_user(Role.ADMIN))
-    eng = make_engagement()
+    eng = make_project()
     assert _install_license(client, expires=_past(30)).status_code == 200  # past grace
     r = client.post(
-        f"/api/engagements/{eng.id}/targets",
+        f"/api/projects/{eng.id}/targets",
         json={"type": "web_app", "base_url": "https://z.example.test"},
     )
     assert r.status_code == 403 and r.json()["detail"]["code"] == "expired"
 
 
-def test_grace_period_still_allows(client, make_user, login, make_engagement) -> None:
+def test_grace_period_still_allows(client, make_user, login, make_project) -> None:
     login(make_user(Role.ADMIN))
-    eng = make_engagement()
+    eng = make_project()
     assert _install_license(client, expires=_past(3)).status_code == 200  # within 14-day grace
     r = client.post(
-        f"/api/engagements/{eng.id}/targets",
+        f"/api/projects/{eng.id}/targets",
         json={"type": "web_app", "base_url": "https://g.example.test"},
     )
     assert r.status_code == 201  # grace still permits

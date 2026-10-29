@@ -71,7 +71,7 @@ def _ingest(
         )
 
     spec = SpecDocument(
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         filename=filename[:255],
         content_type=content_type[:100],
@@ -95,7 +95,7 @@ def _ingest(
         db.add(
             CatalogFunction(
                 spec_document_id=spec.id,
-                engagement_id=target.engagement_id,
+                project_id=target.project_id,
                 target_id=target.id,
                 name=p.name,
                 method=p.method,
@@ -114,7 +114,7 @@ def _ingest(
         action="spec.ingest",
         entity_type="spec",
         entity_id=spec.id,
-        engagement_id=target.engagement_id,
+        project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
         details={"format": fmt.value, "functions": kept, "filename": filename[:255]},
@@ -254,7 +254,7 @@ def approve_catalog(
         action="spec.approve",
         entity_type="spec",
         entity_id=spec.id,
-        engagement_id=spec.engagement_id,
+        project_id=spec.project_id,
         target_id=spec.target_id,
         ip=client_ip(request),
         details={"approved": approved, "total": len(spec.functions), "note": body.note},

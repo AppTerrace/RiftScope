@@ -20,6 +20,7 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
+import { targetPath } from "@/lib/nav";
 import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
@@ -106,7 +107,7 @@ export function ScansDashboardPage() {
                     <Tr key={s.id} className="cursor-pointer" onClick={() => setSelected(s)}>
                       <Td>
                         <Link
-                          to={`/engagements/${s.engagement_id}`}
+                          to={targetPath(s.project_id, s.target_id)}
                           className="font-mono text-xs text-fg hover:underline"
                           onClick={(e) => e.stopPropagation()}
                         >

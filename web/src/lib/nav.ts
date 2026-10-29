@@ -32,8 +32,8 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { id: "overview", label: "Overview", to: "/", icon: Gauge, group: "Workspace", key: "o",
     description: "Readiness and your access" },
-  { id: "engagements", label: "Engagements", to: "/engagements", icon: FolderKanban, group: "Assess",
-    key: "e", permission: "engagements:read",
+  { id: "projects", label: "Projects", to: "/projects", icon: FolderKanban, group: "Assess",
+    key: "p", permission: "projects:read",
     description: "Scoped assessments under signed Rules of Engagement" },
   { id: "targets", label: "Targets", to: "/targets", icon: Crosshair, group: "Assess", key: "t",
     permission: "targets:read",
@@ -72,4 +72,9 @@ export const GROUPS = ["Workspace", "Assess", "Govern", "System"] as const;
 export function navFor(pathname: string): NavItem | undefined {
   if (pathname === "/") return NAV[0];
   return NAV.find((n) => n.to !== "/" && pathname.startsWith(n.to));
+}
+
+/** The target page: one target's workspace inside its project. */
+export function targetPath(projectId: string, targetId: string): string {
+  return `/projects/${projectId}/targets/${targetId}`;
 }

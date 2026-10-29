@@ -6,23 +6,23 @@ from datetime import UTC, date, datetime, timedelta
 from app.enums import (
     Confidence,
     DataSensitivity,
-    EngagementStatus,
     Priority,
+    ProjectStatus,
     Severity,
 )
 from app.rbac import Role
 
 
-def _ready_scannable_target(db, make_engagement, vuln_server):
+def _ready_scannable_target(db, make_project, vuln_server):
     from app.enums import TargetStatus, VerificationMethod, VerificationStatus
     from app.models import Target, User
 
-    eng = make_engagement(status=EngagementStatus.ACTIVE)
+    eng = make_project(status=ProjectStatus.ACTIVE)
     eng.allow_private_ips = True
     db.commit()
     creator = db.query(User).first()
     t = Target(
-        engagement_id=eng.id,
+        project_id=eng.id,
         type="web_app",
         label="Local test app",
         base_url=f"http://localhost:{vuln_server}",
@@ -103,9 +103,9 @@ def test_priority_proposal() -> None:
 
 
 def test_scan_proposes_cvss4_and_priority(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     _run_full_scan(client, target.id)
     row = _header_finding(client, target.id)
@@ -125,8 +125,8 @@ def test_scan_proposes_cvss4_and_priority(
 # ── Severity confirmation (CVSS 4.0, human confirms) ─────────────────────────
 
 
-def test_confirm_severity(client, make_user, login, make_engagement, db, vuln_server) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def test_confirm_severity(client, make_user, login, make_project, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     _run_full_scan(client, target.id)
     fid = _header_finding(client, target.id)["id"]
@@ -146,8 +146,8 @@ def test_confirm_severity(client, make_user, login, make_engagement, db, vuln_se
 # ── Lifecycle state machine ──────────────────────────────────────────────────
 
 
-def test_lifecycle_transitions(client, make_user, login, make_engagement, db, vuln_server) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def test_lifecycle_transitions(client, make_user, login, make_project, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
     lead = make_user(Role.LEAD)
     login(lead)
     _run_full_scan(client, target.id)
@@ -169,8 +169,8 @@ def test_lifecycle_transitions(client, make_user, login, make_engagement, db, vu
     assert "retest" in out["allowed_transitions"]
 
 
-def test_tester_cannot_triage(client, make_user, login, make_engagement, db, vuln_server) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def test_tester_cannot_triage(client, make_user, login, make_project, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     _run_full_scan(client, target.id)
     fid = _header_finding(client, target.id)["id"]
@@ -211,8 +211,8 @@ def test_manual_entry(client, make_user, login, make_target) -> None:
 # ── Risk acceptance (expiry + approver) ──────────────────────────────────────
 
 
-def test_risk_accept(client, make_user, login, make_engagement, db, vuln_server) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def test_risk_accept(client, make_user, login, make_project, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
     lead = make_user(Role.LEAD)
     login(lead)
     _run_full_scan(client, target.id)
@@ -234,9 +234,9 @@ def test_risk_accept(client, make_user, login, make_engagement, db, vuln_server)
 
 
 def test_resolution_library_and_stack_fallback(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     _run_full_scan(client, target.id)
     # An input-reflection finding is CWE-79, which has stack-specific guidance.
@@ -265,10 +265,8 @@ def test_resolution_library_and_stack_fallback(
 # ── Targeted retest ──────────────────────────────────────────────────────────
 
 
-def test_retest_reproduces_reopens(
-    client, make_user, login, make_engagement, db, vuln_server
-) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+def test_retest_reproduces_reopens(client, make_user, login, make_project, db, vuln_server) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     _run_full_scan(client, target.id)
     fid = _header_finding(client, target.id)["id"]
@@ -283,9 +281,9 @@ def test_retest_reproduces_reopens(
 
 
 def test_retest_fix_verified_closes(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.LEAD))
     _run_full_scan(client, target.id)
     fid = _header_finding(client, target.id)["id"]
@@ -315,9 +313,9 @@ def test_retest_rejected_for_manual(client, make_user, login, make_target) -> No
 
 
 def test_retest_blocked_by_kill_switch(
-    client, make_user, login, make_engagement, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    target = _ready_scannable_target(db, make_engagement, vuln_server)
+    target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.ADMIN))
     _run_full_scan(client, target.id)
     fid = _header_finding(client, target.id)["id"]
