@@ -15,6 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
   StatusDot,
+  Switch,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
@@ -41,23 +42,27 @@ interface FormState {
   password_field: string;
   logged_in_url: string;
   logged_in_contains: string;
+  prefetch_login: boolean;
 }
 
 function initialForm(auth: TargetAuth | undefined): FormState {
-  const c = (auth?.config ?? {}) as Record<string, string>;
+  const c = (auth?.config ?? {}) as Record<string, unknown>;
+  const str = (v: unknown, fallback = "") => (typeof v === "string" ? v : fallback);
   return {
     kind: auth?.kind ?? "none",
     secret: "",
-    header_name: c.header_name ?? "Authorization",
-    name: c.name ?? "X-API-Key",
-    location: (c.location as "header" | "query") ?? "header",
-    login_url: c.login_url ?? "",
-    login_method: (c.login_method as "POST" | "GET") ?? "POST",
-    username: c.username ?? "",
-    username_field: c.username_field ?? "username",
-    password_field: c.password_field ?? "password",
-    logged_in_url: c.logged_in_url ?? "",
-    logged_in_contains: c.logged_in_contains ?? "",
+    header_name: str(c.header_name, "Authorization"),
+    name: str(c.name, "X-API-Key"),
+    location: c.location === "query" ? "query" : "header",
+    login_url: str(c.login_url),
+    login_method: c.login_method === "GET" ? "GET" : "POST",
+    username: str(c.username),
+    username_field: str(c.username_field, "username"),
+    password_field: str(c.password_field, "password"),
+    logged_in_url: str(c.logged_in_url),
+    logged_in_contains: str(c.logged_in_contains),
+    // Default on; only an explicit false turns it off.
+    prefetch_login: c.prefetch_login !== false,
   };
 }
 
@@ -120,6 +125,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
         password_field: form.password_field,
         logged_in_url: form.logged_in_url,
         logged_in_contains: form.logged_in_contains,
+        prefetch_login: form.prefetch_login,
       });
     }
     return p;
@@ -299,6 +305,21 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     placeholder="Sign out"
                   />
                 </Field>
+                <div className="flex items-start gap-2 text-sm text-fg">
+                  <Switch
+                    checked={form.prefetch_login}
+                    disabled={!canManage}
+                    onCheckedChange={(v) => set("prefetch_login", v)}
+                    aria-label="Fetch the login page first"
+                  />
+                  <span>
+                    Fetch the login page first
+                    <span className="block text-xs text-fg-subtle">
+                      Picks up hidden fields (CSRF tokens) and session cookies. Leave on unless the
+                      login is a plain API endpoint.
+                    </span>
+                  </span>
+                </div>
               </>
             )}
 
