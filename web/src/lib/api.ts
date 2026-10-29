@@ -88,6 +88,8 @@ export const api = {
   get: <T>(p: string) => request<T>("GET", p),
   post: <T>(p: string, b?: unknown) => request<T>("POST", p, b),
   patch: <T>(p: string, b?: unknown) => request<T>("PATCH", p, b),
+  /** JSON PUT (distinct from `put`, which is a multipart file upload). */
+  putJson: <T>(p: string, b?: unknown) => request<T>("PUT", p, b),
   del: <T>(p: string) => request<T>("DELETE", p),
   put: <T>(p: string, f: File, fields?: Record<string, string | string[]>) => upload<T>("PUT", p, f, fields),
   postFile: <T>(p: string, f: File) => upload<T>("POST", p, f),

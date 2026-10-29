@@ -26,6 +26,7 @@ import { TARGET_TYPE, VERIFICATION_STATUS } from "@/lib/labels";
 import type { SpecDocument } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { DeleteTargetButton } from "./DeleteTargetDialog";
+import { TargetAuthPanel } from "./TargetAuthPanel";
 import { TargetVerificationPanel } from "./TargetVerificationPanel";
 
 /** One target's workspace: whether it may be tested and why, its verification,
@@ -136,6 +137,7 @@ export function TargetPage() {
         <div className="space-y-5">
           <GatePanel target={t} />
           <TargetVerificationPanel target={t} />
+          {can("targets:manage") && <TargetAuthPanel target={t} />}
           {can("scans:run") && <CatalogPanel target={t} />}
           {can("targets:manage") && (
             <Panel>

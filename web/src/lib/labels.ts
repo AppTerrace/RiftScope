@@ -52,6 +52,17 @@ export const VERIFICATION_METHOD: Record<VerificationMethod, string> = {
   signed_letter: "Signed letter",
 };
 
+export const TARGET_AUTH_KIND: Record<
+  import("./types").TargetAuthKind,
+  { label: string; hint: string }
+> = {
+  none: { label: "None (anonymous)", hint: "Scan as an unauthenticated visitor" },
+  header: { label: "Request header", hint: "A static header, e.g. Authorization: Bearer <token>" },
+  cookie: { label: "Session cookie", hint: "A Cookie header, e.g. a session pasted from a browser" },
+  api_key: { label: "API key", hint: "A key sent as a header or a query parameter" },
+  form: { label: "Form login", hint: "Replay a login form and carry the session" },
+};
+
 /** One-line summary of an audit entry's details, e.g. `profile=full  intensity=active`. */
 export function summarizeAuditDetails(d: Record<string, unknown>): string {
   return Object.entries(d)

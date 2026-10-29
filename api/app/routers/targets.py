@@ -9,7 +9,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, verification
+from app import audit, target_auth, verification
+from app.crypto import encrypt_json
 from app.deps import DbSession, client_ip, require
 from app.documents import store_upload
 from app.enums import (
@@ -18,6 +19,7 @@ from app.enums import (
     ProjectStatus,
     ScanStatus,
     Severity,
+    TargetAuthKind,
     TargetStatus,
     VerificationMethod,
     VerificationStatus,
@@ -40,6 +42,9 @@ from app.scanning.policy import ip_category
 from app.schemas import (
     MAX_BULK_TARGETS,
     GateDecisionOut,
+    TargetAuthIn,
+    TargetAuthOut,
+    TargetAuthTestOut,
     TargetBulkIn,
     TargetBulkOut,
     TargetBulkRowOut,
@@ -299,6 +304,141 @@ def update_target(
     )
     db.commit()
     return target_out(target)
+
+
+# ── Authenticated scanning ───────────────────────────────────────────────────
+
+
+@router.get("/targets/{target_id}/auth", response_model=TargetAuthOut)
+def get_target_auth(target_id: uuid.UUID, user: TManager, db: DbSession) -> TargetAuthOut:
+    """The target's authenticated-scan configuration, with secrets withheld."""
+    return target_auth.auth_out(get_target_or_404(db, user, target_id))
+
+
+@router.put("/targets/{target_id}/auth", response_model=TargetAuthOut)
+def set_target_auth(
+    target_id: uuid.UUID, body: TargetAuthIn, actor: TManager, db: DbSession, request: Request
+) -> TargetAuthOut:
+    """Set or replace how the scanner logs in to this target. The one secret
+    value is encrypted at rest; everything else is stored as plain config. On an
+    edit, omit ``secret`` to keep the stored one."""
+    target = get_target_or_404(db, actor, target_id)
+    try:
+        kind, config, secret = target_auth.to_storage(body, target)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    target.auth_kind = kind
+    target.auth_config = config
+    target.auth_secret_enc = encrypt_json(secret) if secret else None
+    target.auth_updated_at = datetime.now(UTC)
+    target.auth_updated_by = actor.id
+    audit.record(
+        db,
+        actor=actor,
+        action="target.auth.update",
+        entity_type="target",
+        entity_id=target.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        # Never the secret: only its kind and which non-secret fields were set.
+        details={"kind": kind.value, "config_fields": sorted(config.keys())},
+    )
+    db.commit()
+    return target_auth.auth_out(target)
+
+
+@router.delete("/targets/{target_id}/auth", response_model=TargetAuthOut)
+def clear_target_auth(
+    target_id: uuid.UUID, actor: TManager, db: DbSession, request: Request
+) -> TargetAuthOut:
+    """Remove the target's credentials; scans go back to anonymous."""
+    target = get_target_or_404(db, actor, target_id)
+    target.auth_kind = TargetAuthKind.NONE
+    target.auth_config = {}
+    target.auth_secret_enc = None
+    target.auth_updated_at = datetime.now(UTC)
+    target.auth_updated_by = actor.id
+    audit.record(
+        db,
+        actor=actor,
+        action="target.auth.clear",
+        entity_type="target",
+        entity_id=target.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={},
+    )
+    db.commit()
+    return target_auth.auth_out(target)
+
+
+@router.post("/targets/{target_id}/auth/test", response_model=TargetAuthTestOut)
+def test_target_auth(
+    target_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+) -> TargetAuthTestOut:
+    """Try the stored credentials against the target now, through the same gate
+    and egress boundary a scan uses. Sends real traffic, so the target must be
+    actionable."""
+    target = get_target_or_404(db, actor, target_id)
+    try:
+        assert_actionable(target)
+    except TargetNotActionable as e:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"message": "Target is not actionable", "reasons": e.reasons}
+        ) from e
+
+    result = _run_auth_test(target)
+    audit.record(
+        db,
+        actor=actor,
+        action="target.auth.test",
+        entity_type="target",
+        entity_id=target.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={"kind": target.auth_kind.value, "ok": result.ok},
+    )
+    db.commit()
+    return result
+
+
+def _run_auth_test(target: Target) -> TargetAuthTestOut:
+    """Perform a one-shot login/credential probe and report the (scrubbed) outcome."""
+    from app.scanning.auth import AuthError, AuthSession
+    from app.scanning.ratelimit import RateLimiter
+    from app.scanning.runner import build_context
+    from app.scanning.transport import EgressDenied, RequestFailed, ScopedHttpClient
+
+    spec = target_auth.spec_from_target(target)
+    if not spec.active:
+        return TargetAuthTestOut(ok=False, detail="No authentication is configured for this target")
+    session = AuthSession(spec)
+    client = ScopedHttpClient(
+        build_context(target, target.project),
+        rate_limiter=RateLimiter(4.0),
+        auth=session,
+    )
+    scrub = session.scrubber()
+    try:
+        client.prepare()  # form login happens here (no-op for static kinds)
+        check_url = spec.logged_in_url or target.base_url
+        resp = client.get(check_url)
+    except AuthError as e:
+        return TargetAuthTestOut(ok=False, detail=scrub(str(e)))
+    except EgressDenied as e:
+        reasons = "; ".join(e.reasons)
+        return TargetAuthTestOut(ok=False, detail=f"Blocked by egress policy: {reasons}")
+    except RequestFailed as e:
+        return TargetAuthTestOut(ok=False, detail=scrub(f"Request failed: {e.detail}"))
+    ok = resp.status < 400
+    # Captured cookies are secrets too; rebuild the scrubber before formatting.
+    scrub = session.scrubber()
+    opened = session.login_detail or "credentials applied"
+    detail = scrub(f"{opened}; check {check_url} → HTTP {resp.status}")
+    return TargetAuthTestOut(ok=ok, detail=detail)
 
 
 # ── Verification ─────────────────────────────────────────────────────────────

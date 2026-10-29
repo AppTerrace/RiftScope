@@ -82,7 +82,7 @@ def _client(**ctxkw) -> ScopedHttpClient:
         ctx(**ctxkw),
         rate_limiter=rl,
         resolver=lambda h: ["93.184.216.34"],
-        sender=lambda m, u, t: (200, {"Server": "x"}, "ok"),
+        sender=lambda m, u, t, h=None, b=None: (200, {"Server": "x"}, "ok"),
         now=lambda: NOW,
     )
 

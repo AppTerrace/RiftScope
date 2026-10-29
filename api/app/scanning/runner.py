@@ -34,10 +34,12 @@ from app.enums import (
     ScanEngine,
     ScanStatus,
     Severity,
+    TargetAuthKind,
     TestClass,
 )
 from app.models import Finding, Project, Scan, ScanRequest, Target
 from app.scanning import checks, cve_feed, cvss4, destructive, killswitch, nuclei, wordlists
+from app.scanning.auth import AuthError, AuthSession
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext
@@ -90,6 +92,20 @@ def build_context(
     )
 
 
+def _build_auth_session(target: Target) -> AuthSession | None:
+    """An :class:`AuthSession` for an authenticated target, or ``None`` for a
+    plain anonymous scan. Imported here to keep crypto out of the hot path."""
+    if target.auth_kind == TargetAuthKind.NONE:
+        return None
+    from app import target_auth
+
+    try:
+        spec = target_auth.spec_from_target(target)
+    except Exception as e:  # bad config or an undecryptable stored secret
+        raise RuntimeError(f"authentication is misconfigured: {str(e)[:200]}") from e
+    return AuthSession(spec) if spec.active else None
+
+
 def _meets_floor(sev: Severity, floor: Severity) -> bool:
     return _SEVERITY_RANK[sev] >= _SEVERITY_RANK[floor]
 
@@ -110,6 +126,7 @@ def _run_engines(
     ctx: EgressContext,
     nuclei_templates_dir: str | None = None,
     scan_id: uuid.UUID | None = None,
+    auth_headers: dict[str, str] | None = None,
 ) -> tuple[list, dict]:
     raw: list = []
     report: dict = {}
@@ -127,6 +144,7 @@ def _run_engines(
                     templates_dir=nuclei_templates_dir,
                     halt_check=killswitch.is_halted,
                     on_progress=live.update,
+                    auth_headers=auth_headers,
                 )
                 refused = list(proxy.denials)
         else:
@@ -217,12 +235,25 @@ def run_scan(
     ctx = build_context(target, project, allow_destructive=allow_destructive)
     rate = float(scan.plan.get("rate_per_second", 4.0))
     request_log = RequestLog(scan.id, write_request or db.add)
+
+    # Authenticated scan: build the session and log in before any probe, so the
+    # whole run reaches the target's authenticated surface. A login failure
+    # fails the scan loudly rather than silently scanning as an anonymous user.
+    auth_session = _build_auth_session(target)
     client = ScopedHttpClient(
         ctx,
         rate_limiter=RateLimiter(rate),
         halt_check=killswitch.is_halted,
         on_record=request_log,
+        auth=auth_session,
     )
+    if auth_session is not None:
+        request_log.check = "auth.login"
+        _PROGRESS[scan.id] = {"phase": "auth", "check": "login"}
+        try:
+            client.prepare()
+        except AuthError as e:
+            raise RuntimeError(f"authentication failed: {e}") from e
 
     requested = [TestClass(t) for t in scan.test_classes]
     baseline_classes: list[TestClass] = [t for t in requested if t in BASELINE_TEST_CLASSES]
@@ -265,7 +296,12 @@ def run_scan(
         else None
     )
     engine_raw, engines_report = _run_engines(
-        engine_classes, target.base_url, ctx, nuclei_templates_dir, scan.id
+        engine_classes,
+        target.base_url,
+        ctx,
+        nuclei_templates_dir,
+        scan.id,
+        auth_headers=auth_session.engine_headers() if auth_session is not None else None,
     )
     for rf in engine_raw:
         raw_pairs.append((rf, None))
@@ -287,6 +323,11 @@ def run_scan(
         n = normalize(rf, str(target.id))
         if func_id is not None:
             n.extra["catalog_function_id"] = func_id
+        if auth_session is not None:
+            # Belt-and-braces: a credential must never land in saved evidence,
+            # even if a probe echoed the authenticated request back to us.
+            scrub = auth_session.scrubber()
+            n.evidence = scrub(n.evidence)
         normalized.append(n)
 
     by_fp: dict[str, NormalizedFinding] = {}

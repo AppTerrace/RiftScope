@@ -45,6 +45,7 @@ from app.enums import (
     ScanStatus,
     Severity,
     SpecFormat,
+    TargetAuthKind,
     TargetStatus,
     TargetType,
     VerificationMethod,
@@ -227,6 +228,27 @@ class Target(TimestampMixin, Base):
         pg_enum(ResolutionStack, "resolution_stack"),
         nullable=False,
         default=ResolutionStack.GENERIC,
+    )
+
+    # Authenticated scanning: how the scanner logs in before probing the
+    # target's authenticated surface. Only non-secret fields live in
+    # auth_config (header names, login URL, field names, username); the secret
+    # values (token, cookie, API key, password) are encrypted in
+    # auth_secret_enc (deferred so they're never loaded unless explicitly used).
+    auth_kind: Mapped[TargetAuthKind] = mapped_column(
+        pg_enum(TargetAuthKind, "target_auth_kind"),
+        nullable=False,
+        default=TargetAuthKind.NONE,
+    )
+    auth_config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    auth_secret_enc: Mapped[bytes | None] = deferred(
+        mapped_column(LargeBinary, nullable=True)
+    )
+    auth_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    auth_updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
     )
 
     project: Mapped[Project] = relationship(lazy="joined")

@@ -143,6 +143,22 @@ The `/gallery` page renders every token and component.
   checks: missing security headers, version/banner disclosure, verbose errors,
   directory listing, and an input-reflection probe that only flags for a human
   to confirm. The engine runs only on gate-cleared targets.
+- **Authenticated scanning** *(done)*: a target's owner can give the scanner
+  credentials so it reaches the target's authenticated surface, not just what a
+  logged-out visitor sees. Four shapes (`api/app/scanning/auth.py`): a static
+  request **header** (e.g. `Authorization: Bearer …`), a session **cookie**, an
+  **API key** (header or query parameter), or a replayed **form login** that
+  captures the session cookie and re-logs-in if the session is dropped
+  mid-scan. The session is applied to the built-in checks, to retests, and to
+  the external engines (Nuclei `-H`, ZAP replacer rules). Credentials are
+  supplied only after ownership is verified; the login request goes through the
+  same scope/window/address egress checks as every probe; logout links are
+  skipped so a scan can't log itself out. Secrets are encrypted at rest
+  (`api/app/crypto.py`, a key derived from `RS_SECRET_KEY`), never returned by
+  the API, and scrubbed from saved evidence and request logs. A **Test login**
+  button on the target page tries the credentials through the gate before a
+  scan. Credential changes are recorded in the audit log (kind only, never the
+  secret).
 
 ## Repository layout
 

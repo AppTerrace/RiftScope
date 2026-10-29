@@ -1,0 +1,335 @@
+"""Authenticated scanning — log in to a target and carry the session.
+
+RiftScope scans anonymously by default. When a target's owner supplies
+credentials (ownership is already verified before anything is scanned), the
+scanner can present them so the authenticated surface is reachable too. Four
+shapes are supported, from simplest to most involved:
+
+  * ``HEADER``  — a static request header (e.g. ``Authorization: Bearer <jwt>``).
+  * ``COOKIE``  — a static ``Cookie`` header (e.g. a session cookie pasted from
+    a browser).
+  * ``API_KEY`` — a key sent as a header or a query parameter.
+  * ``FORM``    — replay a form login once, capture the ``Set-Cookie`` session,
+    and re-login mid-scan if the session is dropped.
+
+Everything here runs *through* the scoped transport, so a login request is
+scope-, window- and address-checked exactly like a probe. Credentials never
+leave the egress boundary and are scrubbed from evidence and request logs
+(:class:`Scrubber`). Logout links are skipped so a scan can't log itself out.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from urllib.parse import urlencode, urlsplit
+
+from app.enums import TargetAuthKind
+
+log = logging.getLogger("riftscope.auth")
+
+# A login request's low-level sender: egress-checked, method-unrestricted (a
+# login POST is authorized, not an attack). Returns (status, headers, text).
+LoginSender = Callable[[str, str, dict[str, str], bytes | None], tuple[int, dict[str, str], str]]
+
+# Default URL fragments that end a session; never requested during a scan.
+_DEFAULT_LOGOUT_MARKERS = ("logout", "signout", "sign-out", "log-out", "/logoff")
+
+
+class AuthError(Exception):
+    """Login could not be completed (bad credentials, unreachable login URL, or
+    the logged-in check never passed)."""
+
+
+@dataclass
+class AuthSpec:
+    """A target's decrypted, ready-to-use auth configuration."""
+
+    kind: TargetAuthKind
+    # Static header(s) applied to every request (HEADER / API_KEY-as-header).
+    static_headers: dict[str, str] = field(default_factory=dict)
+    # Static query params appended to every URL (API_KEY-as-query).
+    static_query: dict[str, str] = field(default_factory=dict)
+    # Cookie header value applied to every request (COOKIE).
+    static_cookie: str = ""
+    # Form login (FORM).
+    login_url: str = ""
+    login_method: str = "POST"
+    login_fields: dict[str, str] = field(default_factory=dict)
+    logged_in_url: str = ""
+    logged_in_contains: str = ""
+    # 401 is the unambiguous "unauthenticated" signal. 403 is deliberately NOT a
+    # default: many legitimate probes (forbidden files, blocked paths) answer 403
+    # and would otherwise trigger a needless re-login on every one.
+    logged_out_statuses: frozenset[int] = field(default_factory=lambda: frozenset({401}))
+    logout_markers: tuple[str, ...] = _DEFAULT_LOGOUT_MARKERS
+    # Every plaintext secret value, for scrubbing (never logged or returned).
+    secrets: tuple[str, ...] = ()
+
+    @property
+    def active(self) -> bool:
+        return self.kind != TargetAuthKind.NONE
+
+    @property
+    def is_form(self) -> bool:
+        return self.kind == TargetAuthKind.FORM
+
+
+class Scrubber:
+    """Masks exact secret strings out of free text (evidence, logged URLs)."""
+
+    def __init__(self, secrets: tuple[str, ...]) -> None:
+        # Longest first so a value containing another is masked whole.
+        self._secrets = sorted({s for s in secrets if s and len(s) >= 3}, key=len, reverse=True)
+
+    def __call__(self, text: str | None) -> str:
+        if not text:
+            return text or ""
+        out = text
+        for s in self._secrets:
+            if s in out:
+                out = out.replace(s, "[REDACTED:credential]")
+        return out
+
+
+class AuthSession:
+    """Runtime auth state for one scan: the live cookie jar and whether we are
+    logged in. Shared by the scoped HTTP client across all of a scan's requests.
+    """
+
+    def __init__(self, spec: AuthSpec) -> None:
+        self.spec = spec
+        self._cookies: dict[str, str] = {}
+        self._logged_in = not spec.is_form  # static kinds are "ready" immediately
+        self.login_detail = ""
+
+    # ── request decoration ────────────────────────────────────────────────
+    def decorate(self, url: str, headers: dict[str, str]) -> tuple[str, dict[str, str]]:
+        """Return (url, headers) with static auth and the live cookie jar applied."""
+        h = dict(headers)
+        for name, value in self.spec.static_headers.items():
+            h[name] = value
+        cookie = self._cookie_header()
+        if cookie:
+            h["Cookie"] = cookie
+        if self.spec.static_query:
+            url = _append_query(url, self.spec.static_query)
+        return url, h
+
+    def _cookie_header(self) -> str:
+        parts = []
+        if self.spec.static_cookie:
+            parts.append(self.spec.static_cookie)
+        parts += [f"{k}={v}" for k, v in self._cookies.items()]
+        return "; ".join(parts)
+
+    def should_skip(self, url: str) -> bool:
+        """True when ``url`` looks like a logout/session-ending link."""
+        if not self.spec.active:
+            return False
+        path = (urlsplit(url).path or "").lower()
+        return any(m in path for m in self.spec.logout_markers if m)
+
+    # ── form login ─────────────────────────────────────────────────────────
+    def ensure_logged_in(self, send: LoginSender) -> None:
+        """For a form login, authenticate if not already; no-op otherwise."""
+        if not self.spec.is_form or self._logged_in:
+            return
+        self.login(send)
+
+    def login(self, send: LoginSender) -> None:
+        """Replay the form login and capture the session cookie(s)."""
+        spec = self.spec
+        body = urlencode(spec.login_fields).encode("utf-8")
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        # A login may itself hand us a cookie before auth (CSRF/session seed).
+        cookie = self._cookie_header()
+        if cookie:
+            headers["Cookie"] = cookie
+        try:
+            status, resp_headers, _ = send(spec.login_method, spec.login_url, headers, body)
+        except Exception as e:  # network / egress failure
+            raise AuthError(f"login request failed: {str(e)[:200]}") from e
+        self._store_cookies(resp_headers)
+        # A login commonly answers 2xx or a 302 to a landing page; 401/403 is a
+        # rejected credential. Treat anything else as "verify with the check".
+        if status in spec.logged_out_statuses:
+            raise AuthError(f"login rejected (HTTP {status})")
+        if not self._cookies and not spec.logged_in_url:
+            raise AuthError("login returned no session cookie and no logged-in check is set")
+        self._verify(send)
+        self._logged_in = True
+        self.login_detail = f"logged in (HTTP {status}, {len(self._cookies)} cookie(s))"
+
+    def _verify(self, send: LoginSender) -> None:
+        """Confirm the session works by fetching the logged-in check URL."""
+        if not self.spec.logged_in_url:
+            return
+        _url, headers = self.decorate(self.spec.logged_in_url, {})
+        try:
+            status, resp_headers, text = send("GET", _url, headers, None)
+        except Exception as e:
+            raise AuthError(f"logged-in check request failed: {str(e)[:200]}") from e
+        self._store_cookies(resp_headers)
+        if status in self.spec.logged_out_statuses:
+            raise AuthError(f"logged-in check still unauthenticated (HTTP {status})")
+        if self.spec.logged_in_contains and self.spec.logged_in_contains not in text:
+            raise AuthError("logged-in check did not contain the expected marker")
+
+    def is_logged_out(self, status: int, resp_headers: dict[str, str]) -> bool:
+        """Does this response say the session has been lost? (form login only)."""
+        if not self.spec.is_form or not self._logged_in:
+            return False
+        if status in self.spec.logged_out_statuses:
+            return True
+        # A redirect whose Location points back at the login URL is a logout.
+        if status in (301, 302, 303, 307, 308):
+            loc = resp_headers.get("location", "")
+            login_path = urlsplit(self.spec.login_url).path
+            if loc and login_path and login_path in loc:
+                return True
+        return False
+
+    def invalidate(self) -> None:
+        self._logged_in = False
+
+    def _store_cookies(self, resp_headers: dict[str, str]) -> None:
+        for name, value in _parse_set_cookies(resp_headers):
+            self._cookies[name] = value
+
+    # ── outputs ──────────────────────────────────────────────────────────
+    def cookie_header(self) -> str:
+        """The full cookie header an external engine should send, or ""."""
+        return self._cookie_header()
+
+    def engine_headers(self) -> dict[str, str]:
+        """Static headers plus the live cookie jar, for Nuclei/ZAP (-H)."""
+        h = dict(self.spec.static_headers)
+        cookie = self._cookie_header()
+        if cookie:
+            h["Cookie"] = cookie
+        return h
+
+    def secret_values(self) -> tuple[str, ...]:
+        """Every secret string to scrub, including captured session cookies."""
+        return tuple(self.spec.secrets) + tuple(self._cookies.values())
+
+    def scrubber(self) -> Scrubber:
+        return Scrubber(self.secret_values())
+
+
+def _append_query(url: str, params: dict[str, str]) -> str:
+    sep = "&" if urlsplit(url).query else "?"
+    return f"{url}{sep}{urlencode(params)}"
+
+
+def _parse_set_cookies(resp_headers: dict[str, str]) -> list[tuple[str, str]]:
+    """Pull ``name=value`` pairs out of a response's Set-Cookie header(s).
+
+    ``dict(response.headers)`` folds repeated Set-Cookie headers into one comma-
+    joined value; we split carefully so a cookie whose value or attributes
+    contain a comma (e.g. an Expires date) is not mangled.
+    """
+    raw = resp_headers.get("set-cookie") or resp_headers.get("Set-Cookie")
+    if not raw:
+        return []
+    out: list[tuple[str, str]] = []
+    for chunk in _split_set_cookie(raw):
+        crumb = chunk.split(";", 1)[0].strip()
+        if "=" in crumb:
+            name, _, value = crumb.partition("=")
+            name = name.strip()
+            if name:
+                out.append((name, value.strip()))
+    return out
+
+
+def _split_set_cookie(raw: str) -> list[str]:
+    """Split a folded Set-Cookie header into individual cookies. A comma starts
+    a new cookie only when it is followed by ``token=`` (not inside ``Expires``).
+    """
+    import re
+
+    parts = re.split(r",(?=\s*[^;,\s]+=)", raw)
+    return [p for p in (p.strip() for p in parts) if p]
+
+
+def build_auth_spec(
+    *,
+    kind: TargetAuthKind,
+    config: dict,
+    secret: dict,
+) -> AuthSpec:
+    """Assemble an :class:`AuthSpec` from a target's stored config + decrypted
+    secret. Raises ``ValueError`` if required fields are missing."""
+    if kind == TargetAuthKind.NONE:
+        return AuthSpec(kind=kind)
+
+    logout_markers = tuple(
+        m.lower() for m in config.get("logout_markers", _DEFAULT_LOGOUT_MARKERS) if m
+    ) or _DEFAULT_LOGOUT_MARKERS
+
+    if kind == TargetAuthKind.HEADER:
+        name = (config.get("header_name") or "Authorization").strip()
+        value = secret.get("header_value", "")
+        if not value:
+            raise ValueError("a header value is required")
+        return AuthSpec(
+            kind=kind, static_headers={name: value}, logout_markers=logout_markers,
+            secrets=(value,),
+        )
+
+    if kind == TargetAuthKind.COOKIE:
+        value = secret.get("cookie", "")
+        if not value:
+            raise ValueError("a cookie value is required")
+        return AuthSpec(
+            kind=kind, static_cookie=value, logout_markers=logout_markers, secrets=(value,),
+        )
+
+    if kind == TargetAuthKind.API_KEY:
+        name = (config.get("name") or "").strip()
+        location = config.get("location", "header")
+        key = secret.get("key", "")
+        if not name:
+            raise ValueError("an API key parameter name is required")
+        if not key:
+            raise ValueError("an API key value is required")
+        if location == "query":
+            return AuthSpec(
+                kind=kind, static_query={name: key}, logout_markers=logout_markers, secrets=(key,),
+            )
+        return AuthSpec(
+            kind=kind, static_headers={name: key}, logout_markers=logout_markers, secrets=(key,),
+        )
+
+    if kind == TargetAuthKind.FORM:
+        login_url = (config.get("login_url") or "").strip()
+        if not login_url:
+            raise ValueError("a login URL is required")
+        username_field = (config.get("username_field") or "username").strip()
+        password_field = (config.get("password_field") or "password").strip()
+        username = config.get("username", "")
+        password = secret.get("password", "")
+        if not password:
+            raise ValueError("a login password is required")
+        fields: dict[str, str] = {username_field: username, password_field: password}
+        extra = config.get("extra_fields") or {}
+        if isinstance(extra, dict):
+            fields.update({str(k): str(v) for k, v in extra.items()})
+        statuses = config.get("logged_out_statuses") or [401]
+        return AuthSpec(
+            kind=kind,
+            login_url=login_url,
+            login_method=(config.get("login_method") or "POST").upper(),
+            login_fields=fields,
+            logged_in_url=(config.get("logged_in_url") or "").strip(),
+            logged_in_contains=config.get("logged_in_contains", ""),
+            logged_out_statuses=frozenset(int(s) for s in statuses),
+            logout_markers=logout_markers,
+            # username can be sensitive; password certainly is.
+            secrets=tuple(v for v in (password, username) if v),
+        )
+
+    raise ValueError(f"unsupported auth kind: {kind}")

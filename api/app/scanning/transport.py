@@ -5,6 +5,13 @@ Each request is resolved, checked against the egress policy against the
 refused), rate-limited per host, and then sent. Only non-destructive methods
 are permitted. The forward proxy enforces the same policy for external engines;
 this client is what the built-in baseline checks use.
+
+When the scan is authenticated (:mod:`app.scanning.auth`) the client carries the
+session: it logs in before the first probe, attaches the credentials/cookies to
+every request, re-logs-in if the session is dropped mid-scan, and refuses to
+request logout links. A login request is authorized (not an attack), so it may
+use a state-changing method even on a non-destructive scan — it still passes the
+same scope, window and address checks as everything else.
 """
 
 from __future__ import annotations
@@ -15,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
+from app.scanning.auth import AuthError, AuthSession
 from app.scanning.policy import EgressContext, evaluate
 from app.scanning.ratelimit import RateLimiter
 
@@ -80,19 +88,32 @@ def _resolve(host: str) -> list[str]:
     return ips
 
 
-# Injected in production with an httpx-backed sender; tests pass a fake.
-Sender = Callable[[str, str, float], tuple[int, dict[str, str], str]]
+# Injected in production with an httpx-backed sender; tests pass a fake. The
+# (optional) headers and body carry authentication and login form data.
+Sender = Callable[
+    [str, str, float, dict[str, str] | None, bytes | None], tuple[int, dict[str, str], str]
+]
 
 
-def _httpx_sender(method: str, url: str, timeout: float) -> tuple[int, dict[str, str], str]:
+def _httpx_sender(
+    method: str,
+    url: str,
+    timeout: float,
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+) -> tuple[int, dict[str, str], str]:
     import httpx
 
+    final_headers = {"User-Agent": "RiftScope/0.1 (+authorized assessment)"}
+    if headers:
+        final_headers.update(headers)
     resp = httpx.request(
         method,
         url,
         timeout=timeout,
         follow_redirects=False,
-        headers={"User-Agent": "RiftScope/0.1 (+authorized assessment)"},
+        headers=final_headers,
+        content=body,
     )
     return resp.status_code, dict(resp.headers), resp.text[:MAX_BODY_BYTES]
 
@@ -109,6 +130,7 @@ class ScopedHttpClient:
         timeout: float = 8.0,
         halt_check: Callable[[], bool] | None = None,
         on_record: Callable[[RequestRecord], None] | None = None,
+        auth: AuthSession | None = None,
     ) -> None:
         self.ctx = ctx
         self.rate_limiter = rate_limiter
@@ -118,6 +140,10 @@ class ScopedHttpClient:
         self.timeout = timeout
         self.halt_check = halt_check
         self.on_record = on_record  # e.g. a scan's live request log
+        self.auth = auth
+        # Mask any credential (static secrets + captured cookies) out of logged
+        # URLs — an API key carried in the query string must not leak to the log.
+        self._scrub = auth.scrubber() if auth is not None else (lambda s: s or "")
         self.records: list[RequestRecord] = []
 
     def _record(self, rec: RequestRecord) -> None:
@@ -129,10 +155,29 @@ class ScopedHttpClient:
     def request_count(self) -> int:
         return len(self.records)
 
-    def request(self, method: str, url: str) -> ScopedResponse:
-        method = method.upper()
+    def prepare(self) -> None:
+        """Log in before the first probe (form auth only; a no-op otherwise).
+
+        Raises :class:`AuthError` if the login can't be completed, so the scan
+        fails loudly rather than silently running unauthenticated."""
+        if self.auth is not None:
+            self.auth.ensure_logged_in(self._login_send)
+            # Captured session cookies are secrets too; refresh the scrubber.
+            self._scrub = self.auth.scrubber()
+
+    def _halt_guard(self) -> None:
         if self.halt_check is not None and self.halt_check():
             raise ScanHalted("Scanning halted by the kill switch")
+
+    def request(self, method: str, url: str) -> ScopedResponse:
+        method = method.upper()
+        self._halt_guard()
+        if self.auth is not None and self.auth.should_skip(url):
+            # Never follow a logout/session-ending link during a scan.
+            self._record(
+                RequestRecord(self._scrub(url), method, False, None, ["logout link skipped"])
+            )
+            raise EgressDenied(url, ["authentication: logout link skipped to keep the session"])
         # A state-changing method is allowed only for an explicitly authorized
         # destructive scan; everything else stays non-destructive by default.
         authorized_destructive = method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
@@ -140,11 +185,55 @@ class ScopedHttpClient:
             raise NonDestructiveViolation(
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )
+        resp = self._dispatch(method, url)
+        # Session dropped mid-scan? Re-login once and retry the same request.
+        if self.auth is not None and self.auth.is_logged_out(resp.status, resp.headers):
+            self.auth.invalidate()
+            try:
+                self.auth.login(self._login_send)
+                self._scrub = self.auth.scrubber()
+            except AuthError:
+                return resp  # couldn't re-establish the session; return as-is
+            resp = self._dispatch(method, url)
+        return resp
+
+    def _dispatch(self, method: str, url: str) -> ScopedResponse:
+        """One probe: apply auth, egress-check, rate-limit, send, record."""
+        send_url, headers = (self.auth.decorate(url, {})) if self.auth is not None else (url, {})
+        status, resp_headers, text, elapsed, ips = self._egress_send(
+            method, send_url, headers or None, None
+        )
+        return ScopedResponse(
+            url=send_url,
+            status=status,
+            headers=resp_headers,
+            text=text,
+            elapsed_ms=elapsed,
+            resolved_ips=ips,
+        )
+
+    def _login_send(
+        self, method: str, url: str, headers: dict[str, str], body: bytes | None
+    ) -> tuple[int, dict[str, str], str]:
+        """Low-level sender handed to the auth session for login / check requests.
+
+        Scope- and window-checked like any request, but not method-restricted:
+        authenticating is authorized, not a destructive probe on the target."""
+        status, resp_headers, text, _elapsed, _ips = self._egress_send(
+            method.upper(), url, headers or None, body
+        )
+        return status, resp_headers, text
+
+    def _egress_send(
+        self, method: str, url: str, headers: dict[str, str] | None, body: bytes | None
+    ) -> tuple[int, dict[str, str], str, int, list[str]]:
+        self._halt_guard()
         host = urlsplit(url).hostname or ""
         ips = self.resolver(host)
         decision = evaluate(self.ctx, host, ips, self.now())
+        logged_url = self._scrub(url)
         if not decision.allowed:
-            self._record(RequestRecord(url, method, False, None, decision.reasons))
+            self._record(RequestRecord(logged_url, method, False, None, decision.reasons))
             raise EgressDenied(url, decision.reasons)
 
         self.rate_limiter.acquire(host)
@@ -152,20 +241,19 @@ class ScopedHttpClient:
 
         t0 = _time.monotonic()
         try:
-            status, headers, text = self.sender(method, url, self.timeout)
+            status, resp_headers, text = self.sender(method, url, self.timeout, headers, body)
         except Exception as e:  # network error, timeout, TLS failure
             elapsed = int((_time.monotonic() - t0) * 1000)
-            self._record(RequestRecord(url, method, True, None, [str(e)[:200]], elapsed))
+            self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
             raise RequestFailed(url, str(e)) from e
         elapsed = int((_time.monotonic() - t0) * 1000)
-        self._record(RequestRecord(url, method, True, status, elapsed_ms=elapsed))
-        return ScopedResponse(
-            url=url,
-            status=status,
-            headers={k.lower(): v for k, v in headers.items()},
-            text=text,
-            elapsed_ms=elapsed,
-            resolved_ips=ips,
+        self._record(RequestRecord(logged_url, method, True, status, elapsed_ms=elapsed))
+        return (
+            status,
+            {k.lower(): v for k, v in resp_headers.items()},
+            text,
+            elapsed,
+            ips,
         )
 
     def get(self, url: str) -> ScopedResponse:
