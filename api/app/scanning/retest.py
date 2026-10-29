@@ -16,7 +16,7 @@ from app.models import Finding, Project, Target
 from app.scanning import checks, killswitch
 from app.scanning.normalize import normalize
 from app.scanning.ratelimit import RateLimiter
-from app.scanning.runner import build_context
+from app.scanning.runner import _build_auth_session, build_context
 from app.scanning.transport import ScanHalted, ScopedHttpClient
 
 _BASELINE_VALUES = {t.value for t in BASELINE_TEST_CLASSES}
@@ -35,7 +35,13 @@ def retest_finding(db, finding: Finding) -> bool:
         raise RuntimeError("finding references a missing target or project")
 
     ctx = build_context(target, project)
-    client = ScopedHttpClient(ctx, rate_limiter=RateLimiter(4.0), halt_check=killswitch.is_halted)
+    # A finding behind the login only reproduces with the session applied.
+    auth_session = _build_auth_session(target)
+    client = ScopedHttpClient(
+        ctx, rate_limiter=RateLimiter(4.0), halt_check=killswitch.is_halted, auth=auth_session
+    )
+    if auth_session is not None:
+        client.prepare()
     tc = TestClass(finding.test_class)
 
     # Re-run the check at the base URL and, for a concrete path, at that path too.

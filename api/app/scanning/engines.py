@@ -63,6 +63,7 @@ class Engine:
         timeout: int | None = None,
         halt_check: Callable[[], bool] | None = None,
         on_progress: Callable[[dict], None] | None = None,
+        auth_headers: dict[str, str] | None = None,
     ) -> EngineResult:
         raise NotImplementedError
 
@@ -79,7 +80,18 @@ class NucleiEngine(Engine):
     engine = ScanEngine.NUCLEI
     binary = "nuclei"
 
-    def command(self, base_url: str, proxy_url: str, templates_dir: str) -> list[str]:
+    def command(
+        self,
+        base_url: str,
+        proxy_url: str,
+        templates_dir: str,
+        auth_headers: dict[str, str] | None = None,
+    ) -> list[str]:
+        # Authenticated scan: present the session on every template request so
+        # Nuclei reaches the target's authenticated surface too.
+        header_args: list[str] = []
+        for name, value in (auth_headers or {}).items():
+            header_args += ["-H", f"{name}: {value}"]
         return [
             self.binary,
             "-u",
@@ -88,6 +100,7 @@ class NucleiEngine(Engine):
             "-silent",
             "-proxy",
             proxy_url,  # all traffic through the scope proxy
+            *header_args,
             "-templates",
             templates_dir,  # operator-imported templates; never fetched at runtime
             "-disable-update-check",  # air-gapped: never phone home for template updates
@@ -178,6 +191,7 @@ class NucleiEngine(Engine):
         timeout: int | None = None,
         halt_check: Callable[[], bool] | None = None,
         on_progress: Callable[[dict], None] | None = None,
+        auth_headers: dict[str, str] | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(self.engine, False, [], "nuclei is not installed on this host")
@@ -201,7 +215,7 @@ class NucleiEngine(Engine):
             }
             try:
                 proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
-                    self.command(base_url, proxy_url, templates_dir),
+                    self.command(base_url, proxy_url, templates_dir, auth_headers),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
@@ -293,9 +307,31 @@ class ZapEngine(Engine):
     engine = ScanEngine.ZAP
     binary = "zap-baseline.py"
 
-    def command(self, base_url: str, proxy_url: str, report: str) -> list[str]:
+    def command(
+        self,
+        base_url: str,
+        proxy_url: str,
+        report: str,
+        auth_headers: dict[str, str] | None = None,
+    ) -> list[str]:
         # -I: do not fail on warnings; baseline = passive scan only (non-destructive).
-        return [self.binary, "-t", base_url, "-I", "-j", "-J", report]
+        # An authenticated session is carried as ZAP replacer rules: each header
+        # is added to every request ZAP sends.
+        header_args: list[str] = []
+        for i, (name, value) in enumerate((auth_headers or {}).items(), start=1):
+            header_args += [
+                "-config",
+                f"replacer.full_list({i}).description=rs-auth-{i}",
+                "-config",
+                f"replacer.full_list({i}).enabled=true",
+                "-config",
+                f"replacer.full_list({i}).matchtype=REQ_HEADER",
+                "-config",
+                f"replacer.full_list({i}).matchstr={name}",
+                "-config",
+                f"replacer.full_list({i}).replacement={value}",
+            ]
+        return [self.binary, "-t", base_url, "-I", "-j", "-J", report, *header_args]
 
     def run(
         self,
@@ -306,6 +342,7 @@ class ZapEngine(Engine):
         timeout: int | None = None,
         halt_check: Callable[[], bool] | None = None,
         on_progress: Callable[[dict], None] | None = None,
+        auth_headers: dict[str, str] | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(

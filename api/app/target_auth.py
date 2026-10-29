@@ -1,0 +1,104 @@
+"""Glue between a stored :class:`~app.models.Target` and the scan-time auth
+engine (:mod:`app.scanning.auth`): translate the API payload into the
+non-secret config + encrypted secret that live on the target, and build a
+ready-to-use :class:`~app.scanning.auth.AuthSpec` back out of them.
+"""
+
+from __future__ import annotations
+
+from app.crypto import SecretDecryptError, decrypt_json
+from app.enums import TargetAuthKind
+from app.models import Target
+from app.scanning.auth import AuthSpec, build_auth_spec
+from app.schemas import TargetAuthIn, TargetAuthOut
+
+# The single secret field each kind stores, keyed by kind.
+_SECRET_FIELD: dict[TargetAuthKind, str] = {
+    TargetAuthKind.HEADER: "header_value",
+    TargetAuthKind.COOKIE: "cookie",
+    TargetAuthKind.API_KEY: "key",
+    TargetAuthKind.FORM: "password",
+}
+
+
+def _config_for(body: TargetAuthIn) -> dict:
+    """The non-secret configuration to persist for a given input (no secrets)."""
+    kind = body.kind
+    config: dict = {}
+    if body.logout_markers:
+        config["logout_markers"] = body.logout_markers
+    if kind == TargetAuthKind.HEADER:
+        config["header_name"] = (body.header_name or "Authorization").strip()
+    elif kind == TargetAuthKind.API_KEY:
+        config["name"] = (body.name or "").strip()
+        config["location"] = body.location
+    elif kind == TargetAuthKind.FORM:
+        config.update(
+            {
+                "login_url": (body.login_url or "").strip(),
+                "login_method": body.login_method,
+                "username_field": body.username_field,
+                "password_field": body.password_field,
+                "username": body.username,
+                "logged_in_url": (body.logged_in_url or "").strip(),
+                "logged_in_contains": body.logged_in_contains,
+                "extra_fields": body.extra_fields,
+            }
+        )
+        if body.logged_out_statuses:
+            config["logged_out_statuses"] = body.logged_out_statuses
+    return config
+
+
+def to_storage(body: TargetAuthIn, target: Target) -> tuple[TargetAuthKind, dict, dict]:
+    """Translate an input into ``(kind, config, secret)`` for persistence.
+
+    If ``body.secret`` is omitted on an edit that keeps the same kind, the stored
+    secret is reused (so non-secret fields can be changed without re-entering a
+    password). Validates the result by assembling an :class:`AuthSpec`, raising
+    ``ValueError`` on any missing/invalid field.
+    """
+    kind = body.kind
+    if kind == TargetAuthKind.NONE:
+        return kind, {}, {}
+
+    config = _config_for(body)
+    field = _SECRET_FIELD[kind]
+    if body.secret is not None:
+        secret = {field: body.secret}
+    else:
+        existing = _stored_secret(target)
+        if kind == target.auth_kind and field in existing:
+            secret = {field: existing[field]}
+        else:
+            raise ValueError("a secret value is required")
+
+    # Validate by building the spec the scanner will actually use.
+    build_auth_spec(kind=kind, config=config, secret=secret)
+    return kind, config, secret
+
+
+def _stored_secret(target: Target) -> dict:
+    try:
+        return decrypt_json(target.auth_secret_enc)
+    except SecretDecryptError:
+        return {}
+
+
+def spec_from_target(target: Target) -> AuthSpec:
+    """Build the scan-time auth spec from a target's stored config + secret."""
+    return build_auth_spec(
+        kind=target.auth_kind,
+        config=target.auth_config or {},
+        secret=_stored_secret(target),
+    )
+
+
+def auth_out(target: Target) -> TargetAuthOut:
+    """A target's auth config for the API, with every secret value withheld."""
+    return TargetAuthOut(
+        kind=target.auth_kind,
+        config=target.auth_config or {},
+        secret_set=target.auth_secret_enc is not None,
+        updated_at=target.auth_updated_at,
+    )

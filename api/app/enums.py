@@ -78,6 +78,20 @@ class ScanIntensity(StrEnum):
     SAFE = "safe"  # retained for back-compat; treated as ACTIVE
 
 
+class TargetAuthKind(StrEnum):
+    """How RiftScope logs in to a target before scanning its authenticated surface.
+
+    A target's credentials are supplied by its owner (ownership is already
+    verified) and stored encrypted at rest. ``NONE`` is a plain anonymous scan.
+    """
+
+    NONE = "none"
+    HEADER = "header"  # a static request header, e.g. Authorization: Bearer <token>
+    COOKIE = "cookie"  # a static Cookie header value, e.g. session=<value>
+    API_KEY = "api_key"  # a key sent as a header or a query parameter
+    FORM = "form"  # replay a form login, then carry the session cookies
+
+
 class TestClass(StrEnum):
     SECURITY_HEADERS = "security_headers"
     BANNER_DISCLOSURE = "banner_disclosure"

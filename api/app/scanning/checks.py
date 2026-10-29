@@ -15,6 +15,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from app.enums import Confidence, Severity, TestClass
 from app.scanning.cve_feed import CveHit
+from app.scanning.header_rules import DEFAULT_HEADER_RULES, HeaderRule
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import EgressDenied, RequestFailed, ScopedHttpClient, ScopedResponse
 from app.scanning.wordlists import DEFAULTS, Wordlists
@@ -23,81 +24,15 @@ from app.scanning.wordlists import DEFAULTS, Wordlists
 @dataclass(frozen=True)
 class CheckContext:
     """Per-scan knobs the deterministic checks read: the (possibly operator-tuned)
-    probe wordlists, and an optional CVE matcher from the imported NVD feed."""
+    probe wordlists and security-header rules, and an optional CVE matcher from
+    the imported NVD feed."""
 
     wordlists: Wordlists = DEFAULTS
+    header_rules: tuple[HeaderRule, ...] = DEFAULT_HEADER_RULES
     cve_matcher: Callable[[str], list[CveHit]] | None = None
 
 
 DEFAULT_CONTEXT = CheckContext()
-
-# (header, severity, cwe, owasp, cvss, why)
-SECURITY_HEADERS = [
-    (
-        "content-security-policy",
-        Severity.MEDIUM,
-        "CWE-1021",
-        "A05:2021",
-        "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
-        "No Content-Security-Policy, so injected content is not constrained by the browser.",
-    ),
-    (
-        "x-frame-options",
-        Severity.LOW,
-        "CWE-1021",
-        "A05:2021",
-        "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N",
-        "No X-Frame-Options or frame-ancestors, so the page can be framed (clickjacking).",
-    ),
-    (
-        "x-content-type-options",
-        Severity.LOW,
-        "CWE-693",
-        "A05:2021",
-        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
-        "No X-Content-Type-Options: nosniff, so browsers may MIME-sniff responses.",
-    ),
-    (
-        "referrer-policy",
-        Severity.LOW,
-        "CWE-200",
-        "A05:2021",
-        "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-        "No Referrer-Policy, so full URLs may leak to third parties via the Referer header.",
-    ),
-    (
-        "permissions-policy",
-        Severity.LOW,
-        "CWE-693",
-        "A05:2021",
-        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
-        "No Permissions-Policy, so powerful browser features (camera, geolocation) are open.",
-    ),
-    (
-        "cross-origin-opener-policy",
-        Severity.LOW,
-        "CWE-1021",
-        "A05:2021",
-        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
-        "No Cross-Origin-Opener-Policy, so cross-origin openers share the browsing-context group.",
-    ),
-    (
-        "cross-origin-resource-policy",
-        Severity.LOW,
-        "CWE-1021",
-        "A05:2021",
-        "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-        "No Cross-Origin-Resource-Policy, so the resource can be embedded cross-origin.",
-    ),
-]
-HSTS = (
-    "strict-transport-security",
-    Severity.MEDIUM,
-    "CWE-319",
-    "A02:2021",
-    "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N",
-    "No HSTS on an HTTPS origin, so clients can be downgraded to cleartext.",
-)
 
 _VERSION_RE = re.compile(r"\d+\.\d+(\.\d+)?")
 
@@ -194,25 +129,25 @@ def check_security_headers(
     if resp is None:
         return
     headers = resp.headers
-    checks = list(SECURITY_HEADERS)
-    if base_url.lower().startswith("https://"):
-        checks.append(HSTS)
+    is_https = base_url.lower().startswith("https://")
     # CSP frame-ancestors substitutes for X-Frame-Options.
     csp = headers.get("content-security-policy", "")
-    for header, sev, cwe, owasp, cvss, why in checks:
-        if header == "x-frame-options" and "frame-ancestors" in csp:
+    for rule in ctx.header_rules:
+        if rule.requires_https and not is_https:
             continue
-        if header not in headers:
+        if rule.header == "x-frame-options" and "frame-ancestors" in csp:
+            continue
+        if rule.header not in headers:
             yield RawFinding(
-                title=f"Missing security header: {header}",
-                description=why,
-                severity=sev,
+                title=rule.effective_title,
+                description=rule.description,
+                severity=rule.severity,
                 confidence=Confidence.HIGH,
-                cwe=cwe,
-                owasp_category=owasp,
-                cvss_vector=cvss,
+                cwe=rule.cwe,
+                owasp_category=rule.owasp,
+                cvss_vector=rule.cvss,
                 endpoint=urlsplit(base_url).path or "/",
-                param=header,
+                param=rule.header,
                 evidence=f"Response headers present: {', '.join(sorted(headers)) or '(none)'}",
             )
 

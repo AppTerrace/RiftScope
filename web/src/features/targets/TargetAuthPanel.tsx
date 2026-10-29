@@ -1,0 +1,381 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { KeyRound, Lock, LogIn, ShieldCheck, Trash2 } from "lucide-react";
+import { useState } from "react";
+
+import {
+  Button,
+  Field,
+  Input,
+  LoadingState,
+  Panel,
+  PanelHeader,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  StatusDot,
+} from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
+import { api, ApiError } from "@/lib/api";
+import { relativeTime } from "@/lib/format";
+import { TARGET_AUTH_KIND } from "@/lib/labels";
+import { toast } from "@/lib/toast";
+import type { TargetAuth, TargetAuthKind, TargetAuthTestResult } from "@/lib/types";
+import type { TargetRow } from "@/lib/types_ext";
+
+type Kind = TargetAuthKind;
+
+/** The editable form fields for one target's authentication. The secret is kept
+ *  separate so an edit can leave it blank to keep the stored value. */
+interface FormState {
+  kind: Kind;
+  secret: string;
+  header_name: string;
+  name: string; // API key parameter name
+  location: "header" | "query";
+  login_url: string;
+  login_method: "POST" | "GET";
+  username: string;
+  username_field: string;
+  password_field: string;
+  logged_in_url: string;
+  logged_in_contains: string;
+}
+
+function initialForm(auth: TargetAuth | undefined): FormState {
+  const c = (auth?.config ?? {}) as Record<string, string>;
+  return {
+    kind: auth?.kind ?? "none",
+    secret: "",
+    header_name: c.header_name ?? "Authorization",
+    name: c.name ?? "X-API-Key",
+    location: (c.location as "header" | "query") ?? "header",
+    login_url: c.login_url ?? "",
+    login_method: (c.login_method as "POST" | "GET") ?? "POST",
+    username: c.username ?? "",
+    username_field: c.username_field ?? "username",
+    password_field: c.password_field ?? "password",
+    logged_in_url: c.logged_in_url ?? "",
+    logged_in_contains: c.logged_in_contains ?? "",
+  };
+}
+
+function secretLabel(kind: Kind): string {
+  return kind === "header"
+    ? "Header value"
+    : kind === "cookie"
+      ? "Cookie value"
+      : kind === "api_key"
+        ? "API key value"
+        : "Password";
+}
+
+/** How the scanner logs in before probing this target's authenticated surface.
+ *  Credentials are stored encrypted; this panel never shows a saved secret. */
+export function TargetAuthPanel({ target }: { target: TargetRow }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const canManage = can("targets:manage");
+  const canRun = can("scans:run");
+
+  const authQ = useQuery({
+    queryKey: ["target", target.id, "auth"],
+    queryFn: () => api.get<TargetAuth>(`/targets/${target.id}/auth`),
+  });
+  const [form, setForm] = useState<FormState>(() => initialForm(authQ.data));
+  // Re-seed the form when the stored config loads or changes. React's "adjust
+  // state during render" pattern: compare the current identity against the one
+  // we last seeded from (kept in state, not a ref), so edits aren't clobbered.
+  const [seededKey, setSeededKey] = useState<string | null>(null);
+  const seedKey = authQ.data ? `${authQ.data.kind}:${authQ.data.updated_at ?? ""}` : null;
+  if (seedKey && seedKey !== seededKey) {
+    setSeededKey(seedKey);
+    setForm(initialForm(authQ.data));
+  }
+
+  function set<K extends keyof FormState>(key: K, value: FormState[K]) {
+    setForm((f) => ({ ...f, [key]: value }));
+  }
+  function invalidate() {
+    qc.invalidateQueries({ queryKey: ["target", target.id] });
+    qc.invalidateQueries({ queryKey: ["target", target.id, "auth"] });
+    qc.invalidateQueries({ queryKey: ["audit", "target", target.id] });
+  }
+
+  const payload = () => {
+    const p: Record<string, unknown> = { kind: form.kind };
+    if (form.secret) p.secret = form.secret;
+    if (form.kind === "header") p.header_name = form.header_name;
+    if (form.kind === "api_key") {
+      p.name = form.name;
+      p.location = form.location;
+    }
+    if (form.kind === "form") {
+      Object.assign(p, {
+        login_url: form.login_url,
+        login_method: form.login_method,
+        username: form.username,
+        username_field: form.username_field,
+        password_field: form.password_field,
+        logged_in_url: form.logged_in_url,
+        logged_in_contains: form.logged_in_contains,
+      });
+    }
+    return p;
+  };
+
+  const saveJson = useMutation({
+    mutationFn: () => api.putJson<TargetAuth>(`/targets/${target.id}/auth`, payload()),
+    onSuccess: (data) => {
+      invalidate();
+      setForm((f) => ({ ...f, secret: "" }));
+      toast(data.kind === "none" ? "Authentication cleared" : "Authentication saved", {
+        tone: "success",
+      });
+    },
+    onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
+  });
+  const clear = useMutation({
+    mutationFn: () => api.del<TargetAuth>(`/targets/${target.id}/auth`),
+    onSuccess: () => {
+      invalidate();
+      toast("Authentication cleared", { tone: "success", description: "Scans run anonymously." });
+    },
+    onError: (e) => toast("Couldn't clear", { tone: "error", description: (e as ApiError).message }),
+  });
+  const test = useMutation({
+    mutationFn: () => api.post<TargetAuthTestResult>(`/targets/${target.id}/auth/test`),
+    onSuccess: (r) =>
+      toast(r.ok ? "Login succeeded" : "Login failed", {
+        tone: r.ok ? "success" : "error",
+        description: r.detail,
+      }),
+    onError: (e) => toast("Couldn't test login", { tone: "error", description: (e as ApiError).message }),
+  });
+
+  const configured = (authQ.data?.kind ?? "none") !== "none";
+  const needsSecret = form.kind !== "none" && !authQ.data?.secret_set;
+
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Authenticated scanning"
+        title="Login"
+        actions={
+          <StatusDot
+            tone={configured ? "accent" : "neutral"}
+            label={configured ? TARGET_AUTH_KIND[authQ.data!.kind].label : "Anonymous"}
+          />
+        }
+      />
+      <div className="space-y-4 px-3.5 py-3">
+        <p className="text-xs text-fg-muted">
+          Give the scanner credentials to reach this target&apos;s authenticated surface. Secrets
+          are encrypted at rest, never shown again, and kept out of findings and request logs.
+        </p>
+
+        {authQ.isPending ? (
+          <LoadingState label="Loading" />
+        ) : (
+          <>
+            <Field id="auth-kind" label="Method" hint={TARGET_AUTH_KIND[form.kind].hint}>
+              <Select
+                value={form.kind}
+                onValueChange={(v) => set("kind", v as Kind)}
+                disabled={!canManage}
+              >
+                <SelectTrigger id="auth-kind">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(TARGET_AUTH_KIND) as Kind[]).map((k) => (
+                    <SelectItem key={k} value={k} hint={TARGET_AUTH_KIND[k].hint}>
+                      {TARGET_AUTH_KIND[k].label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+
+            {form.kind === "header" && (
+              <Field id="auth-header-name" label="Header name">
+                <Input
+                  id="auth-header-name"
+                  value={form.header_name}
+                  disabled={!canManage}
+                  onChange={(e) => set("header_name", e.target.value)}
+                  placeholder="Authorization"
+                />
+              </Field>
+            )}
+
+            {form.kind === "api_key" && (
+              <>
+                <Field id="auth-key-name" label="Parameter name">
+                  <Input
+                    id="auth-key-name"
+                    value={form.name}
+                    disabled={!canManage}
+                    onChange={(e) => set("name", e.target.value)}
+                    placeholder="X-API-Key"
+                  />
+                </Field>
+                <Field id="auth-key-loc" label="Sent as">
+                  <Select
+                    value={form.location}
+                    onValueChange={(v) => set("location", v as "header" | "query")}
+                    disabled={!canManage}
+                  >
+                    <SelectTrigger id="auth-key-loc">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="header">Request header</SelectItem>
+                      <SelectItem value="query">Query parameter</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </>
+            )}
+
+            {form.kind === "form" && (
+              <>
+                <Field id="auth-login-url" label="Login URL" hint="Where the login form posts to">
+                  <Input
+                    id="auth-login-url"
+                    value={form.login_url}
+                    disabled={!canManage}
+                    onChange={(e) => set("login_url", e.target.value)}
+                    placeholder={`${target.base_url}/login`}
+                  />
+                </Field>
+                <div className="grid grid-cols-2 gap-2">
+                  <Field id="auth-user-field" label="Username field">
+                    <Input
+                      id="auth-user-field"
+                      value={form.username_field}
+                      disabled={!canManage}
+                      onChange={(e) => set("username_field", e.target.value)}
+                    />
+                  </Field>
+                  <Field id="auth-pass-field" label="Password field">
+                    <Input
+                      id="auth-pass-field"
+                      value={form.password_field}
+                      disabled={!canManage}
+                      onChange={(e) => set("password_field", e.target.value)}
+                    />
+                  </Field>
+                </div>
+                <Field id="auth-username" label="Username">
+                  <Input
+                    id="auth-username"
+                    value={form.username}
+                    disabled={!canManage}
+                    onChange={(e) => set("username", e.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+                <Field
+                  id="auth-logged-in-url"
+                  label="Logged-in check URL"
+                  hint="A page that only works when logged in (optional but recommended)"
+                >
+                  <Input
+                    id="auth-logged-in-url"
+                    value={form.logged_in_url}
+                    disabled={!canManage}
+                    onChange={(e) => set("logged_in_url", e.target.value)}
+                    placeholder={`${target.base_url}/account`}
+                  />
+                </Field>
+                <Field id="auth-logged-in-contains" label="Expected text on that page">
+                  <Input
+                    id="auth-logged-in-contains"
+                    value={form.logged_in_contains}
+                    disabled={!canManage}
+                    onChange={(e) => set("logged_in_contains", e.target.value)}
+                    placeholder="Sign out"
+                  />
+                </Field>
+              </>
+            )}
+
+            {form.kind !== "none" && (
+              <Field
+                id="auth-secret"
+                label={secretLabel(form.kind)}
+                hint={
+                  authQ.data?.secret_set
+                    ? "A secret is stored. Leave blank to keep it, or enter a new one."
+                    : undefined
+                }
+              >
+                <Input
+                  id="auth-secret"
+                  type="password"
+                  value={form.secret}
+                  disabled={!canManage}
+                  onChange={(e) => set("secret", e.target.value)}
+                  autoComplete="new-password"
+                  leading={<Lock />}
+                  placeholder={
+                    authQ.data?.secret_set ? "••••••••  (unchanged)" : secretLabel(form.kind)
+                  }
+                />
+              </Field>
+            )}
+
+            {canManage && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={saveJson.isPending}
+                  disabled={form.kind !== "none" && needsSecret && !form.secret}
+                  onClick={() => saveJson.mutate()}
+                >
+                  <ShieldCheck /> Save
+                </Button>
+                {canRun && configured && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={test.isPending}
+                    onClick={() => test.mutate()}
+                  >
+                    <LogIn /> Test login
+                  </Button>
+                )}
+                {configured && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={clear.isPending}
+                    onClick={() => clear.mutate()}
+                  >
+                    <Trash2 /> Clear
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {!target.actionable && configured && canRun && (
+              <p className="flex items-start gap-1.5 text-2xs text-fg-subtle">
+                <KeyRound className="mt-0.5 size-3 shrink-0" />
+                Test login and authenticated scans need the target to be actionable (verified, ready
+                and inside an open window).
+              </p>
+            )}
+            {authQ.data?.updated_at && (
+              <p className="font-mono text-2xs text-fg-subtle">
+                Updated {relativeTime(authQ.data.updated_at)}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    </Panel>
+  );
+}

@@ -12,7 +12,7 @@ import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
 import { AiConsolePage } from "@/features/ai/AiConsolePage";
 import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
 import { OfflinePage } from "@/features/system/OfflinePage";
-import { ScanTuningPage } from "@/features/system/ScanTuningPage";
+import { ScanConfigurationPage } from "@/features/system/ScanConfigurationPage";
 import { TargetPage } from "@/features/targets/TargetPage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
 import { UsersPage } from "@/features/users/UsersPage";
@@ -130,12 +130,17 @@ export function App() {
           }
         />
         <Route
-          path="system/scan-tuning"
+          path="system/scan-configuration"
           element={
             <ProtectedRoute permission="scans:run">
-              <ScanTuningPage />
+              <ScanConfigurationPage />
             </ProtectedRoute>
           }
+        />
+        {/* Old path kept so existing links/bookmarks still resolve. */}
+        <Route
+          path="system/scan-tuning"
+          element={<Navigate to="/system/scan-configuration" replace />}
         />
         <Route
           path="system/ai"

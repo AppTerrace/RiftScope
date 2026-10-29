@@ -83,6 +83,7 @@ from app.enums import (  # noqa: E402
     Criticality,
     DocumentKind,
     ProjectStatus,
+    TargetAuthKind,
     TargetStatus,
     TargetType,
     VerificationMethod,
@@ -183,6 +184,8 @@ class TargetOut(BaseModel):
     # can cover several targets of a project.
     letter_document_id: _uuid.UUID | None
     created_at: datetime
+    # How the scanner authenticates to this target (``none`` = anonymous scans).
+    auth_kind: TargetAuthKind = TargetAuthKind.NONE
 
 
 class TargetCreateIn(BaseModel):
@@ -228,6 +231,53 @@ class TargetBulkOut(BaseModel):
 class TargetUpdateIn(BaseModel):
     label: str | None = Field(default=None, max_length=200)
     type: TargetType | None = None
+
+
+# ── Authenticated scanning ───────────────────────────────────────────────────
+
+
+class TargetAuthIn(BaseModel):
+    """Set (or replace) a target's authenticated-scan credentials.
+
+    ``secret`` is the one sensitive value, interpreted by ``kind``: the header
+    value (HEADER), the Cookie string (COOKIE), the key (API_KEY) or the
+    password (FORM). On an edit, leave it unset to keep the stored secret. All
+    other fields are non-secret configuration.
+    """
+
+    kind: TargetAuthKind
+    secret: str | None = Field(default=None, max_length=8192)
+
+    # HEADER
+    header_name: str | None = Field(default=None, max_length=128)
+    # API_KEY
+    name: str | None = Field(default=None, max_length=128)
+    location: Literal["header", "query"] = "header"
+    # FORM
+    login_url: str | None = Field(default=None, max_length=2048)
+    login_method: Literal["POST", "GET"] = "POST"
+    username_field: str = Field(default="username", max_length=128)
+    password_field: str = Field(default="password", max_length=128)
+    username: str = Field(default="", max_length=320)
+    logged_in_url: str | None = Field(default=None, max_length=2048)
+    logged_in_contains: str = Field(default="", max_length=512)
+    extra_fields: dict[str, str] = Field(default_factory=dict)
+    logout_markers: list[str] = Field(default_factory=list, max_length=32)
+    logged_out_statuses: list[int] = Field(default_factory=list, max_length=16)
+
+
+class TargetAuthOut(BaseModel):
+    """A target's auth configuration with every secret value withheld."""
+
+    kind: TargetAuthKind
+    config: dict = Field(default_factory=dict)
+    secret_set: bool = False
+    updated_at: datetime | None = None
+
+
+class TargetAuthTestOut(BaseModel):
+    ok: bool
+    detail: str
 
 
 class VerificationInstructionsOut(BaseModel):
@@ -422,6 +472,48 @@ class WordlistCategoryOut(BaseModel):
 
 class WordlistsOut(BaseModel):
     categories: list[WordlistCategoryOut]
+
+
+# ── Editable security-header rules (Scan configuration) ──────────────────────
+
+
+class HeaderRuleValues(BaseModel):
+    """The editable fields of one security-header check."""
+
+    header: str = Field(min_length=1, max_length=128)
+    title: str = Field(default="", max_length=300)
+    severity: Severity = Severity.LOW
+    cwe: str = Field(default="", max_length=32)
+    owasp: str = Field(default="", max_length=32)
+    cvss: str = Field(default="", max_length=128)
+    description: str = Field(default="", max_length=1000)
+    requires_https: bool = False
+
+
+class HeaderRuleIn(BaseModel):
+    """Create or override the rule for one header (the header comes from the path)."""
+
+    title: str = Field(default="", max_length=300)
+    severity: Severity = Severity.LOW
+    cwe: str = Field(default="", max_length=32)
+    owasp: str = Field(default="", max_length=32)
+    cvss: str = Field(default="", max_length=128)
+    description: str = Field(default="", max_length=1000)
+    requires_https: bool = False
+    enabled: bool = True
+
+
+class HeaderRuleOut(HeaderRuleValues):
+    enabled: bool = True
+    # builtin = default, unchanged; overridden = a built-in with edited fields;
+    # disabled = a built-in turned off; custom = an operator-added rule.
+    origin: Literal["builtin", "overridden", "disabled", "custom"]
+    # The built-in values for this header, when there is one (for "reset" + compare).
+    default: HeaderRuleValues | None = None
+
+
+class HeaderRulesOut(BaseModel):
+    rules: list[HeaderRuleOut]
 
 
 class FindingTraceOut(BaseModel):

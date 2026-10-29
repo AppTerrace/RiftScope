@@ -45,6 +45,7 @@ from app.enums import (
     ScanStatus,
     Severity,
     SpecFormat,
+    TargetAuthKind,
     TargetStatus,
     TargetType,
     VerificationMethod,
@@ -229,6 +230,27 @@ class Target(TimestampMixin, Base):
         default=ResolutionStack.GENERIC,
     )
 
+    # Authenticated scanning: how the scanner logs in before probing the
+    # target's authenticated surface. Only non-secret fields live in
+    # auth_config (header names, login URL, field names, username); the secret
+    # values (token, cookie, API key, password) are encrypted in
+    # auth_secret_enc (deferred so they're never loaded unless explicitly used).
+    auth_kind: Mapped[TargetAuthKind] = mapped_column(
+        pg_enum(TargetAuthKind, "target_auth_kind"),
+        nullable=False,
+        default=TargetAuthKind.NONE,
+    )
+    auth_config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    auth_secret_enc: Mapped[bytes | None] = deferred(
+        mapped_column(LargeBinary, nullable=True)
+    )
+    auth_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    auth_updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+
     project: Mapped[Project] = relationship(lazy="joined")
     letter_document: Mapped[Document | None] = relationship(lazy="joined")
 
@@ -386,6 +408,38 @@ class ScanWordlistEntry(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class SecurityHeaderRule(Base):
+    """An operator-managed security-header check — the editable form of the
+    built-in "missing security header" rules (see scanning/header_rules.py).
+
+    One row per response header. An *enabled* row overrides the built-in rule
+    with that header (or adds a brand-new one); a *disabled* row turns the
+    built-in check off. Deleting the row reverts to the built-in default."""
+
+    __tablename__ = "security_header_rules"
+    __table_args__ = (UniqueConstraint("header", name="uq_header_rule_header"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    header: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    severity: Mapped[Severity] = mapped_column(
+        pg_enum(Severity, "finding_severity"), nullable=False, default=Severity.LOW
+    )
+    cwe: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    owasp: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    cvss: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    requires_https: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
 

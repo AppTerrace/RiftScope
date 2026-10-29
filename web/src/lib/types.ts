@@ -92,6 +92,23 @@ export interface Target {
   /** The signed letter submitted for this target; one letter can cover several. */
   letter_document_id: string | null;
   created_at: string;
+  /** How the scanner authenticates to this target ("none" = anonymous). */
+  auth_kind: TargetAuthKind;
+}
+
+export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form";
+
+/** A target's auth configuration, with every secret value withheld. */
+export interface TargetAuth {
+  kind: TargetAuthKind;
+  config: Record<string, unknown>;
+  secret_set: boolean;
+  updated_at: string | null;
+}
+
+export interface TargetAuthTestResult {
+  ok: boolean;
+  detail: string;
 }
 
 export type TargetBulkOutcome = "ok" | "created" | "duplicate" | "exists" | "invalid";

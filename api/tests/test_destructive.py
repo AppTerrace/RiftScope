@@ -32,7 +32,7 @@ def _client(ctx: EgressContext) -> ScopedHttpClient:
         ctx,
         rate_limiter=RateLimiter(100.0),
         resolver=lambda host: ["93.184.216.34"],
-        sender=lambda method, url, timeout: (200, {}, ""),
+        sender=lambda method, url, timeout, headers=None, body=None: (200, {}, ""),
     )
 
 

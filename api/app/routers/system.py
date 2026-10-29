@@ -1,3 +1,4 @@
+import re
 import uuid
 from typing import Annotated
 
@@ -8,10 +9,15 @@ from sqlalchemy.exc import IntegrityError
 
 from app import audit
 from app.deps import DbSession, client_ip, require
-from app.models import ScanWordlistEntry, User
+from app.models import ScanWordlistEntry, SecurityHeaderRule, User
 from app.rbac import Permission
-from app.scanning import killswitch, wordlists
+from app.scanning import header_rules, killswitch, wordlists
+from app.scanning.header_rules import HeaderRule
 from app.schemas import (
+    HeaderRuleIn,
+    HeaderRuleOut,
+    HeaderRulesOut,
+    HeaderRuleValues,
     KillSwitchIn,
     SystemStateOut,
     WordlistCategoryOut,
@@ -239,3 +245,171 @@ def delete_scan_wordlist_entry(
     )
     db.delete(entry)
     db.commit()
+
+
+# ── Editable security-header rules ───────────────────────────────────────────
+#
+# The "missing security header" checks are data, not code: an operator can
+# override a built-in rule's severity/CWE/OWASP/CVSS/description, disable it, or
+# add a new header rule. Deleting an override reverts to the built-in default.
+
+_HEADER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,127}$")
+_CWE_RE = re.compile(r"^CWE-\d+$")
+
+
+def _values(rule: HeaderRule) -> HeaderRuleValues:
+    return HeaderRuleValues(
+        header=rule.header,
+        title=rule.effective_title,
+        severity=rule.severity,
+        cwe=rule.cwe,
+        owasp=rule.owasp,
+        cvss=rule.cvss,
+        description=rule.description,
+        requires_https=rule.requires_https,
+    )
+
+
+def _view(rule: HeaderRule, *, enabled: bool, origin: str) -> HeaderRuleOut:
+    base = header_rules.default_rule(rule.header)
+    return HeaderRuleOut(
+        **_values(rule).model_dump(),
+        enabled=enabled,
+        origin=origin,  # type: ignore[arg-type]
+        default=_values(base) if base is not None else None,
+    )
+
+
+def _header_rules_payload(db: DbSession) -> HeaderRulesOut:
+    rows = {
+        r.header: r
+        for r in db.scalars(select(SecurityHeaderRule).order_by(SecurityHeaderRule.created_at))
+    }
+    views: list[HeaderRuleOut] = []
+    # Built-ins first, in their scan order; a row overrides/disables one.
+    for base in header_rules.DEFAULT_HEADER_RULES:
+        row = rows.get(base.header)
+        if row is None:
+            views.append(_view(base, enabled=True, origin="builtin"))
+        elif not row.enabled:
+            views.append(_view(header_rules.rule_from_row(row), enabled=False, origin="disabled"))
+        else:
+            rule = header_rules.rule_from_row(row)
+            origin = "builtin" if header_rules.is_default_values(rule) else "overridden"
+            views.append(_view(rule, enabled=True, origin=origin))
+    # Then operator-added rules for headers that aren't built-ins.
+    for header, row in rows.items():
+        if header in header_rules.DEFAULT_BY_HEADER:
+            continue
+        views.append(_view(header_rules.rule_from_row(row), enabled=row.enabled, origin="custom"))
+    return HeaderRulesOut(rules=views)
+
+
+def _single_view(db: DbSession, header: str) -> HeaderRuleOut:
+    for v in _header_rules_payload(db).rules:
+        if v.header == header:
+            return v
+    # A header reverted to a non-existent built-in: synthesise nothing — caller
+    # only hits this for a header that is still present.
+    raise HTTPException(http_status.HTTP_404_NOT_FOUND, "Header rule not found")
+
+
+@router.get("/scan-header-rules", response_model=HeaderRulesOut)
+def get_header_rules(_: Operator, db: DbSession) -> HeaderRulesOut:
+    """Every security-header check: built-in defaults, operator overrides, the
+    ones turned off, and any custom rules — with the default values alongside so
+    an edited rule can be reset."""
+    return _header_rules_payload(db)
+
+
+def _validate_rule(header: str, body: HeaderRuleIn) -> None:
+    if not _HEADER_RE.match(header):
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Header name must be lowercase letters, digits and hyphens",
+        )
+    if body.cwe and not _CWE_RE.match(body.cwe):
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY, "CWE must look like 'CWE-1021'"
+        )
+    if body.cvss and not body.cvss.startswith("CVSS:"):
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "CVSS vector must start with 'CVSS:' (e.g. CVSS:3.1/AV:N/…)",
+        )
+
+
+@router.put("/scan-header-rules/{header}", response_model=HeaderRuleOut)
+def put_header_rule(
+    header: str, body: HeaderRuleIn, actor: Manager, db: DbSession, request: Request
+) -> HeaderRuleOut:
+    """Create or override the rule for one header. Submitting the exact built-in
+    values (enabled) clears the override instead, so the rule tracks the default."""
+    header = header.strip().lower()
+    _validate_rule(header, body)
+    rule = HeaderRule(
+        header=header,
+        severity=body.severity,
+        cwe=body.cwe,
+        owasp=body.owasp,
+        cvss=body.cvss,
+        description=body.description,
+        title=body.title,
+        requires_https=body.requires_https,
+    )
+    base = header_rules.default_rule(header)
+    existing = db.scalar(select(SecurityHeaderRule).where(SecurityHeaderRule.header == header))
+
+    # Overriding a built-in back to its exact defaults = revert (drop the row).
+    if base is not None and body.enabled and header_rules.is_default_values(rule):
+        if existing is not None:
+            db.delete(existing)
+            _audit_header(db, actor, request, "header_rule.reset", header, body.enabled)
+            db.commit()
+        return _single_view(db, header)
+
+    if existing is None:
+        existing = SecurityHeaderRule(header=header, created_by=actor.id)
+        db.add(existing)
+    existing.title = body.title
+    existing.severity = body.severity
+    existing.cwe = body.cwe
+    existing.owasp = body.owasp
+    existing.cvss = body.cvss
+    existing.description = body.description
+    existing.requires_https = body.requires_https
+    existing.enabled = body.enabled
+    action = "header_rule.update" if base is not None else "header_rule.add"
+    _audit_header(db, actor, request, action, header, body.enabled)
+    db.commit()
+    return _single_view(db, header)
+
+
+@router.delete("/scan-header-rules/{header}", response_model=HeaderRulesOut)
+def delete_header_rule(
+    header: str, actor: Manager, db: DbSession, request: Request
+) -> HeaderRulesOut:
+    """Remove the override for a header: reverts a built-in to its default, or
+    deletes a custom rule entirely."""
+    header = header.strip().lower()
+    existing = db.scalar(select(SecurityHeaderRule).where(SecurityHeaderRule.header == header))
+    if existing is None:
+        raise HTTPException(
+            http_status.HTTP_404_NOT_FOUND, "No override to remove for this header"
+        )
+    db.delete(existing)
+    _audit_header(db, actor, request, "header_rule.delete", header, existing.enabled)
+    db.commit()
+    return _header_rules_payload(db)
+
+
+def _audit_header(db, actor, request, action: str, header: str, enabled: bool) -> None:
+    audit.record(
+        db,
+        actor=actor,
+        action=action,
+        entity_type="security_header_rule",
+        entity_id=header,
+        ip=client_ip(request),
+        details={"header": header, "enabled": enabled},
+    )
