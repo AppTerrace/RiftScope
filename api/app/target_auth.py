@@ -42,6 +42,7 @@ def _config_for(body: TargetAuthIn) -> dict:
                 "username": body.username,
                 "logged_in_url": (body.logged_in_url or "").strip(),
                 "logged_in_contains": body.logged_in_contains,
+                "prefetch_login": body.prefetch_login,
                 "extra_fields": body.extra_fields,
             }
         )

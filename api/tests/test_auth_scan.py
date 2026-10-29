@@ -49,6 +49,20 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
             )
             self._send(200 if authed else 401, "secret data" if authed else "nope")
             return
+        # A CSRF-protected login form: the page sets a token cookie and embeds the
+        # token as a hidden field; the POST is only accepted with both.
+        if path == "/csrf-login":
+            self.send_response(200)
+            self.send_header("Set-Cookie", "CSRF=tok-9; Path=/")
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(
+                b"<html><body><form action=\"/csrf-login\" method=\"post\">"
+                b"<input type=\"hidden\" name=\"csrf_token\" value=\"tok-9\">"
+                b"<input name=\"username\"><input type=\"password\" name=\"password\">"
+                b"</form></body></html>"
+            )
+            return
         self._send(200, "<html><body>home</body></html>")
 
     def do_POST(self):
@@ -56,6 +70,20 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode() if length else ""
         fields = parse_qs(body)
+        if path == "/csrf-login":
+            ok = (
+                fields.get("password", [""])[0] == _PASSWORD
+                and fields.get("csrf_token", [""])[0] == "tok-9"
+                and "CSRF=tok-9" in (self.headers.get("Cookie") or "")
+            )
+            if ok:
+                self.send_response(302)
+                self.send_header("Set-Cookie", f"{_SESSION}; Path=/; HttpOnly")
+                self.send_header("Location", "/me")
+                self.end_headers()
+            else:
+                self._send(200, "<html>login form again</html>")
+            return
         if path == "/login":
             if fields.get("password", [""])[0] == _PASSWORD:
                 self.send_response(302)
@@ -334,6 +362,55 @@ def test_verify_redirecting_to_login_page_is_detected() -> None:
     session = AuthSession(spec)
     with pytest.raises(AuthError, match="redirected to the login page"):
         session.login(send)
+
+
+def test_form_login_prefetches_csrf_token(
+    client, db, make_user, login, make_project, auth_server
+) -> None:
+    """A login form guarded by a CSRF hidden field + token cookie succeeds because
+    the login page is fetched first and its hidden fields/cookies are replayed."""
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    target = _ready_target(db, make_project, auth_server)
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_url": f"http://localhost:{auth_server}/csrf-login",
+            "username": "operator",
+            "logged_in_url": f"http://localhost:{auth_server}/me",
+            "logged_in_contains": "Welcome back",
+            "secret": _PASSWORD,
+        },
+    )
+    r = client.post(f"/api/targets/{target.id}/auth/test")
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True, r.text
+
+
+def test_form_login_without_prefetch_fails_on_csrf(
+    client, db, make_user, login, make_project, auth_server
+) -> None:
+    """With prefetch turned off, the CSRF-guarded login cannot be replayed, so the
+    probe reports failure (not a success)."""
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    target = _ready_target(db, make_project, auth_server)
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_url": f"http://localhost:{auth_server}/csrf-login",
+            "username": "operator",
+            "logged_in_url": f"http://localhost:{auth_server}/me",
+            "logged_in_contains": "Welcome back",
+            "prefetch_login": False,
+            "secret": _PASSWORD,
+        },
+    )
+    r = client.post(f"/api/targets/{target.id}/auth/test")
+    assert r.status_code == 200
+    assert r.json()["ok"] is False
 
 
 def test_test_login_blocked_when_not_actionable(client, make_user, login, make_target) -> None:

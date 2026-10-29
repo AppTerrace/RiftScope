@@ -21,8 +21,10 @@ leave the egress boundary and are scrubbed from evidence and request logs
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from html import unescape
 from urllib.parse import urlencode, urljoin, urlsplit
 
 from app.enums import TargetAuthKind
@@ -65,6 +67,9 @@ class AuthSpec:
     login_fields: dict[str, str] = field(default_factory=dict)
     logged_in_url: str = ""
     logged_in_contains: str = ""
+    # GET the login page before posting, to pick up hidden form fields (CSRF
+    # tokens) and any session-seed cookie it sets. On by default for form login.
+    prefetch_login: bool = True
     # 401 is the unambiguous "unauthenticated" signal. 403 is deliberately NOT a
     # default: many legitimate probes (forbidden files, blocked paths) answer 403
     # and would otherwise trigger a needless re-login on every one.
@@ -145,9 +150,20 @@ class AuthSession:
         self.login(send)
 
     def login(self, send: LoginSender) -> None:
-        """Replay the form login and capture the session cookie(s)."""
+        """Replay the form login and capture the session cookie(s).
+
+        When ``prefetch_login`` is set (the default) the login page is fetched
+        first so hidden form fields — an anti-CSRF token in particular — and any
+        session-seed cookie it sets are carried into the POST. The configured
+        fields win over scraped ones."""
         spec = self.spec
-        body = urlencode(spec.login_fields).encode("utf-8")
+        fields = dict(spec.login_fields)
+        prefetched = 0
+        if spec.prefetch_login:
+            hidden = self._prefetch_login_fields(send)
+            prefetched = len(hidden)
+            fields = {**hidden, **fields}  # operator-supplied values take precedence
+        body = urlencode(fields).encode("utf-8")
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
         status, _resp_headers, _text, final_url, hops = self._send_following(
             send, spec.login_method, spec.login_url, headers, body
@@ -167,7 +183,23 @@ class AuthSession:
             raise AuthError("login returned no session cookie and no logged-in check is set")
         self._verify(send)
         self._logged_in = True
-        self.login_detail = f"logged in (HTTP {status}, {len(self._cookies)} cookie(s))"
+        extra = f", {prefetched} prefetched field(s)" if prefetched else ""
+        self.login_detail = (
+            f"logged in (HTTP {status}, {len(self._cookies)} cookie(s){extra})"
+        )
+
+    def _prefetch_login_fields(self, send: LoginSender) -> dict[str, str]:
+        """GET the login page and return its hidden form fields (best-effort).
+
+        Cookies the page sets are captured along the way. A failure here is not
+        fatal — the POST still runs and surfaces the real error."""
+        try:
+            _status, _headers, text, _final, _hops = self._send_following(
+                send, "GET", self.spec.login_url, {}, None
+            )
+        except AuthError:
+            return {}
+        return extract_hidden_fields(text, urlsplit(self.spec.login_url).path)
 
     def _verify(self, send: LoginSender) -> None:
         """Confirm the session works by fetching the logged-in check URL (following
@@ -309,6 +341,52 @@ def _split_set_cookie(raw: str) -> list[str]:
     return [p for p in (p.strip() for p in parts) if p]
 
 
+# ── Login-page scraping (hidden fields / CSRF token) ─────────────────────────
+
+_INPUT_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
+_ATTR_RE = re.compile(r"""([\w:-]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))""")
+_FORM_BLOCK_RE = re.compile(r"<form\b[^>]*>.*?</form>", re.IGNORECASE | re.DOTALL)
+_PASSWORD_RE = re.compile(r"""type\s*=\s*['"]?password""", re.IGNORECASE)
+
+
+def _tag_attrs(tag: str) -> dict[str, str]:
+    attrs: dict[str, str] = {}
+    for m in _ATTR_RE.finditer(tag):
+        name = m.group(1).lower()
+        value = m.group(3) if m.group(3) is not None else (m.group(4) or m.group(5) or "")
+        attrs[name] = value
+    return attrs
+
+
+def _login_form_html(html: str, login_path: str) -> str:
+    """The <form> block most likely to be the login form: the one with a password
+    field (preferring one whose action matches the login path). Falls back to the
+    whole document when no form is found."""
+    best = ""
+    for block in _FORM_BLOCK_RE.findall(html):
+        if not _PASSWORD_RE.search(block):
+            continue
+        if login_path and login_path in block:
+            return block  # action points at the login URL: the strongest match
+        if not best:
+            best = block
+    return best or html
+
+
+def extract_hidden_fields(html: str, login_path: str = "") -> dict[str, str]:
+    """Hidden ``<input>`` name/value pairs from the login form (CSRF tokens and
+    the like), so a form login can replay them."""
+    if not html:
+        return {}
+    scope = _login_form_html(html, login_path)
+    fields: dict[str, str] = {}
+    for tag in _INPUT_RE.findall(scope):
+        attrs = _tag_attrs(tag)
+        if attrs.get("type", "").lower() == "hidden" and attrs.get("name"):
+            fields[attrs["name"]] = unescape(attrs.get("value", ""))
+    return fields
+
+
 def build_auth_spec(
     *,
     kind: TargetAuthKind,
@@ -380,6 +458,7 @@ def build_auth_spec(
             login_fields=fields,
             logged_in_url=(config.get("logged_in_url") or "").strip(),
             logged_in_contains=config.get("logged_in_contains", ""),
+            prefetch_login=bool(config.get("prefetch_login", True)),
             logged_out_statuses=frozenset(int(s) for s in statuses),
             logout_markers=logout_markers,
             # username can be sensitive; password certainly is.

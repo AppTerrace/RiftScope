@@ -261,6 +261,8 @@ class TargetAuthIn(BaseModel):
     username: str = Field(default="", max_length=320)
     logged_in_url: str | None = Field(default=None, max_length=2048)
     logged_in_contains: str = Field(default="", max_length=512)
+    # Fetch the login page first to pick up hidden fields (CSRF tokens) + cookies.
+    prefetch_login: bool = True
     extra_fields: dict[str, str] = Field(default_factory=dict)
     logout_markers: list[str] = Field(default_factory=list, max_length=32)
     logged_out_statuses: list[int] = Field(default_factory=list, max_length=16)
