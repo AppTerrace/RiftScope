@@ -173,6 +173,41 @@ written to the `offline-data` volume and recorded as the active bundle.
 
 ---
 
+## Reset working data
+
+To start over (after a pilot, or to clear test data) without recreating users,
+clear every project and what hangs off it: targets, verification history, RoE
+and authorization letters, scans, findings, specs, reports and AI proposals.
+
+**Kept:** users, the organizations a user is pinned to (a ClientViewer's
+organization limits what they see; removing it would widen their access), the
+resolution library, scan tuning, licenses, offline bundles, the kill switch and,
+by default, the audit log. The reset is itself recorded in the audit log.
+
+```bash
+# Back up first: this cannot be undone.
+docker compose exec db pg_dump -U riftscope riftscope > riftscope-$(date +%F).sql
+
+deploy/reset-data.sh             # dry run: counts what would be deleted
+deploy/reset-data.sh --execute   # asks you to type the database name, then deletes
+```
+
+Options (pass after `--execute`):
+
+| Option | Effect |
+|---|---|
+| `--yes` | Skip the prompt (scripts). Without a terminal it is required. |
+| `--actor EMAIL` | Attribute the reset to this user in the audit log. |
+| `--include-organizations` | Also delete organizations no user is pinned to. |
+| `--include-audit-log` | Also wipe the audit log and start a new hash chain. Needs the database owner (the compose default). |
+
+Everything happens in one transaction: it either completes or changes nothing.
+If the API is mid-request on those tables for more than 30 s the reset gives up
+rather than hang; retry, or stop the `api` service first. Outside Docker, run
+`uv run python tools/riftreset.py` from `api/` with `RS_DATABASE_URL` set.
+
+---
+
 ## 7. Vendor side — packing bundles & issuing licenses
 
 Two CLIs under `api/tools/` (run with `uv run`, from `api/`):
