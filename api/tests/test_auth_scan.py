@@ -63,6 +63,22 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
                 b"</form></body></html>"
             )
             return
+        # A DVWA-style form: the handler only logs in when the Login submit field
+        # is present, alongside a per-session CSRF token.
+        if path == "/dvwa-login":
+            self.send_response(200)
+            self.send_header("Set-Cookie", "PHPSESSID=sess-1; Path=/")
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(
+                b"<form action=\"login.php\" method=\"post\">"
+                b"<input type=\"text\" name=\"username\">"
+                b"<input type=\"password\" name=\"password\">"
+                b"<input type=\"submit\" value=\"Login\" name=\"Login\">"
+                b"<input type='hidden' name='user_token' value='tk-1' />"
+                b"</form>"
+            )
+            return
         self._send(200, "<html><body>home</body></html>")
 
     def do_POST(self):
@@ -75,6 +91,21 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
                 fields.get("password", [""])[0] == _PASSWORD
                 and fields.get("csrf_token", [""])[0] == "tok-9"
                 and "CSRF=tok-9" in (self.headers.get("Cookie") or "")
+            )
+            if ok:
+                self.send_response(302)
+                self.send_header("Set-Cookie", f"{_SESSION}; Path=/; HttpOnly")
+                self.send_header("Location", "/me")
+                self.end_headers()
+            else:
+                self._send(200, "<html>login form again</html>")
+            return
+        if path == "/dvwa-login":
+            ok = (
+                fields.get("Login", [""])[0] == "Login"  # the submit control
+                and fields.get("user_token", [""])[0] == "tk-1"
+                and fields.get("password", [""])[0] == _PASSWORD
+                and "PHPSESSID=sess-1" in (self.headers.get("Cookie") or "")
             )
             if ok:
                 self.send_response(302)
@@ -378,6 +409,30 @@ def test_form_login_prefetches_csrf_token(
             "kind": "form",
             "login_url": f"http://localhost:{auth_server}/csrf-login",
             "username": "operator",
+            "logged_in_url": f"http://localhost:{auth_server}/me",
+            "logged_in_contains": "Welcome back",
+            "secret": _PASSWORD,
+        },
+    )
+    r = client.post(f"/api/targets/{target.id}/auth/test")
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True, r.text
+
+
+def test_form_login_replays_submit_button(
+    client, db, make_user, login, make_project, auth_server
+) -> None:
+    """A DVWA-style login whose handler requires the submit field (Login=Login)
+    plus a CSRF token succeeds, because prefetch replays both."""
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    target = _ready_target(db, make_project, auth_server)
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_url": f"http://localhost:{auth_server}/dvwa-login",
+            "username": "admin",
             "logged_in_url": f"http://localhost:{auth_server}/me",
             "logged_in_contains": "Welcome back",
             "secret": _PASSWORD,

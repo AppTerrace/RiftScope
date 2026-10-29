@@ -374,16 +374,26 @@ def _login_form_html(html: str, login_path: str) -> str:
 
 
 def extract_hidden_fields(html: str, login_path: str = "") -> dict[str, str]:
-    """Hidden ``<input>`` name/value pairs from the login form (CSRF tokens and
-    the like), so a form login can replay them."""
+    """Named ``<input>`` fields from the login form that a browser would submit
+    along with the credentials: hidden fields (CSRF tokens and the like) and the
+    submit button. Many login handlers require the submit control to be present —
+    e.g. DVWA only logs in when ``$_POST['Login']`` is set — so a POST that omits
+    it just re-renders the form."""
     if not html:
         return {}
     scope = _login_form_html(html, login_path)
     fields: dict[str, str] = {}
     for tag in _INPUT_RE.findall(scope):
         attrs = _tag_attrs(tag)
-        if attrs.get("type", "").lower() == "hidden" and attrs.get("name"):
-            fields[attrs["name"]] = unescape(attrs.get("value", ""))
+        name = attrs.get("name")
+        if not name:
+            continue
+        itype = attrs.get("type", "").lower()
+        # Hidden fields always; the submit button because the browser sends the
+        # control that submitted the form. Credential/text inputs are left to the
+        # operator-supplied fields.
+        if itype in ("hidden", "submit"):
+            fields[name] = unescape(attrs.get("value", ""))
     return fields
 
 
