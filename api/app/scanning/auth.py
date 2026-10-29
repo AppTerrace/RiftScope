@@ -23,11 +23,17 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 
 from app.enums import TargetAuthKind
 
 log = logging.getLogger("riftscope.auth")
+
+# A login (and its logged-in check) often redirects — a successful sign-in lands
+# on a dashboard via 302. The scan's own requests never follow redirects (open-
+# redirect detection depends on that), so the auth flow follows them itself,
+# bounded, carrying cookies, so the marker check lands on the real page.
+MAX_LOGIN_REDIRECTS = 5
 
 # A login request's low-level sender: egress-checked, method-unrestricted (a
 # login POST is authorized, not an attack). Returns (status, headers, text).
@@ -143,19 +149,20 @@ class AuthSession:
         spec = self.spec
         body = urlencode(spec.login_fields).encode("utf-8")
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
-        # A login may itself hand us a cookie before auth (CSRF/session seed).
-        cookie = self._cookie_header()
-        if cookie:
-            headers["Cookie"] = cookie
-        try:
-            status, resp_headers, _ = send(spec.login_method, spec.login_url, headers, body)
-        except Exception as e:  # network / egress failure
-            raise AuthError(f"login request failed: {str(e)[:200]}") from e
-        self._store_cookies(resp_headers)
-        # A login commonly answers 2xx or a 302 to a landing page; 401/403 is a
-        # rejected credential. Treat anything else as "verify with the check".
+        status, _resp_headers, _text, final_url, hops = self._send_following(
+            send, spec.login_method, spec.login_url, headers, body
+        )
+        # 401/403 is a rejected credential.
         if status in spec.logged_out_statuses:
             raise AuthError(f"login rejected (HTTP {status})")
+        # A 200 on the login URL itself is normal (the app set the cookie there);
+        # only a redirect that lands *back* on the login page means it was rejected.
+        if hops > 0 and self._is_login_url(final_url):
+            raise AuthError(
+                "login redirected back to the login page — the credentials were not accepted. "
+                "Check the username/password field names and values, or whether the form "
+                "needs a CSRF/hidden field (add it under extra fields)."
+            )
         if not self._cookies and not spec.logged_in_url:
             raise AuthError("login returned no session cookie and no logged-in check is set")
         self._verify(send)
@@ -163,19 +170,66 @@ class AuthSession:
         self.login_detail = f"logged in (HTTP {status}, {len(self._cookies)} cookie(s))"
 
     def _verify(self, send: LoginSender) -> None:
-        """Confirm the session works by fetching the logged-in check URL."""
+        """Confirm the session works by fetching the logged-in check URL (following
+        redirects, so a dashboard reached via 302 is seen, not the redirect itself)."""
         if not self.spec.logged_in_url:
             return
-        _url, headers = self.decorate(self.spec.logged_in_url, {})
-        try:
-            status, resp_headers, text = send("GET", _url, headers, None)
-        except Exception as e:
-            raise AuthError(f"logged-in check request failed: {str(e)[:200]}") from e
-        self._store_cookies(resp_headers)
+        status, _resp_headers, text, final_url, _hops = self._send_following(
+            send, "GET", self.spec.logged_in_url, {}, None
+        )
         if status in self.spec.logged_out_statuses:
             raise AuthError(f"logged-in check still unauthenticated (HTTP {status})")
+        if self._is_login_url(final_url):
+            raise AuthError(
+                "the logged-in check redirected to the login page — the session was not "
+                "established. Check the credentials and field names, or whether the login "
+                "needs a CSRF token."
+            )
         if self.spec.logged_in_contains and self.spec.logged_in_contains not in text:
-            raise AuthError("logged-in check did not contain the expected marker")
+            raise AuthError(
+                "logged-in check did not contain the expected marker "
+                f"(checked {urlsplit(final_url).path or '/'}). Pick a logged-in check URL and "
+                "marker text that appear only once signed in, or clear the marker to accept "
+                "any non-redirect page."
+            )
+
+    def _send_following(
+        self, send: LoginSender, method: str, url: str, extra_headers: dict[str, str], body
+    ) -> tuple[int, dict[str, str], str, str, int]:
+        """Send a login/check request and follow redirects (bounded), carrying the
+        cookie jar. Returns (status, headers, text, final_url, hops) where ``hops``
+        is how many redirects were followed. Each hop is egress-checked by ``send``;
+        an out-of-scope redirect raises, surfaced as AuthError."""
+        cur_method, cur_url, cur_body = method.upper(), url, body
+        cur_extra = dict(extra_headers)
+        hops = 0
+        try:
+            for _ in range(MAX_LOGIN_REDIRECTS + 1):
+                send_url, headers = self.decorate(cur_url, cur_extra)
+                status, resp_headers, text = send(cur_method, send_url, headers, cur_body)
+                self._store_cookies(resp_headers)
+                if status not in (301, 302, 303, 307, 308):
+                    return status, resp_headers, text, cur_url, hops
+                location = resp_headers.get("location", "")
+                if not location:
+                    return status, resp_headers, text, cur_url, hops
+                hops += 1
+                cur_url = urljoin(cur_url, location)
+                # 303 (and, as browsers do, 301/302 after POST) continue as GET with
+                # no body; 307/308 preserve the method and body.
+                if status in (301, 302, 303) and cur_method != "GET":
+                    cur_method, cur_body, cur_extra = "GET", None, {}
+        except AuthError:
+            raise
+        except Exception as e:  # network / egress failure
+            raise AuthError(f"login request failed: {str(e)[:200]}") from e
+        # Too many redirects: treat the last hop's target as the result.
+        return status, resp_headers, text, cur_url, hops
+
+    def _is_login_url(self, url: str) -> bool:
+        """True when ``url`` has the same path as the configured login URL."""
+        login_path = urlsplit(self.spec.login_url).path
+        return bool(login_path) and urlsplit(url).path == login_path
 
     def is_logged_out(self, status: int, resp_headers: dict[str, str]) -> bool:
         """Does this response say the session has been lost? (form login only)."""

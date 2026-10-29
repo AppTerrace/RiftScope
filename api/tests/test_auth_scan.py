@@ -26,11 +26,20 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         qs = parse_qs(urlsplit(self.path).query)
+        authed = _SESSION in (self.headers.get("Cookie") or "")
         if path == "/me":
-            if _SESSION in (self.headers.get("Cookie") or ""):
+            if authed:
                 self._send(200, "Welcome back, operator")
             else:
                 self._send(401, "please log in")
+            return
+        # A gate page that 302-redirects: to the dashboard when signed in, back
+        # to the login page when not. Mirrors a typical index.php.
+        if path == "/gate":
+            self._redirect("/dashboard" if authed else "/login")
+            return
+        if path == "/dashboard":
+            self._send(200 if authed else 401, "Signed in as operator" if authed else "nope")
             return
         if path == "/secret":
             authed = (
@@ -56,7 +65,24 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
             else:
                 self._send(401, "bad credentials")
             return
+        # A login that answers 200 (no redirect) and sets the cookie — like the
+        # login.php in the field report. The logged-in check does the redirecting.
+        if path == "/login.php":
+            if fields.get("password", [""])[0] == _PASSWORD:
+                self.send_response(200)
+                self.send_header("Set-Cookie", f"{_SESSION}; Path=/; HttpOnly")
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<html><body>ok</body></html>")
+            else:
+                self._send(401, "bad credentials")
+            return
         self._send(404, "nope")
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.end_headers()
 
     def _send(self, code: int, body: str) -> None:
         raw = body.encode()
@@ -258,6 +284,56 @@ def test_form_login_probe_success_and_failure(
     bad = client.post(f"/api/targets/{target.id}/auth/test")
     assert bad.status_code == 200
     assert bad.json()["ok"] is False
+
+
+def test_form_login_follows_redirect_to_marker(
+    client, db, make_user, login, make_project, auth_server
+) -> None:
+    """The login answers 200 and the logged-in check 302-redirects to a dashboard
+    that holds the marker — the verify step must follow the redirect, not fail on
+    it (the case from the field report)."""
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    target = _ready_target(db, make_project, auth_server)
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_url": f"http://localhost:{auth_server}/login.php",
+            "username": "operator",
+            "logged_in_url": f"http://localhost:{auth_server}/gate",
+            "logged_in_contains": "Signed in",
+            "secret": _PASSWORD,
+        },
+    )
+    r = client.post(f"/api/targets/{target.id}/auth/test")
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True, r.text
+
+
+def test_verify_redirecting_to_login_page_is_detected() -> None:
+    """A logged-in check that (after following redirects) lands back on the login
+    page means the session was not established — reported clearly, not as a marker
+    miss."""
+    from app.enums import TargetAuthKind
+    from app.scanning.auth import AuthError, AuthSession, build_auth_spec
+
+    def send(method, url, headers, body):
+        if url.endswith("/login.php"):
+            # Login "succeeds" (200 + cookie) but the session isn't really valid.
+            return (200, {"set-cookie": "sess=x; Path=/"}, "ok")
+        if url.endswith("/gate"):
+            return (302, {"location": "/login.php"}, "")
+        return (200, {}, "")
+
+    spec = build_auth_spec(
+        kind=TargetAuthKind.FORM,
+        config={"login_url": "https://t.test/login.php", "logged_in_url": "https://t.test/gate"},
+        secret={"password": "pw"},
+    )
+    session = AuthSession(spec)
+    with pytest.raises(AuthError, match="redirected to the login page"):
+        session.login(send)
 
 
 def test_test_login_blocked_when_not_actionable(client, make_user, login, make_target) -> None:
