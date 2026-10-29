@@ -38,7 +38,16 @@ from app.enums import (
     TestClass,
 )
 from app.models import Finding, Project, Scan, ScanRequest, Target
-from app.scanning import checks, cve_feed, cvss4, destructive, killswitch, nuclei, wordlists
+from app.scanning import (
+    checks,
+    cve_feed,
+    cvss4,
+    destructive,
+    header_rules,
+    killswitch,
+    nuclei,
+    wordlists,
+)
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
@@ -263,11 +272,12 @@ def run_scan(
     # Focus profile: list of {function_id, path, method, name}; empty otherwise.
     scoped: list[dict] = scan.plan.get("scoped_endpoints", [])
 
-    # Resolve the (possibly operator-tuned) probe wordlists and the imported CVE
-    # feed once for the whole run.
+    # Resolve the (possibly operator-tuned) probe wordlists, security-header
+    # rules and the imported CVE feed once for the whole run.
     feed = cve_feed.load_active(db)
     check_ctx = checks.CheckContext(
         wordlists=wordlists.load(db),
+        header_rules=header_rules.load(db),
         cve_matcher=feed.match if feed is not None else None,
     )
 

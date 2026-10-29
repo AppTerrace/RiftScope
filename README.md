@@ -143,6 +143,17 @@ The `/gallery` page renders every token and component.
   checks: missing security headers, version/banner disclosure, verbose errors,
   directory listing, and an input-reflection probe that only flags for a human
   to confirm. The engine runs only on gate-cleared targets.
+- **Scan configuration** *(done)*: an admin-only page (**System → Scan
+  configuration**, `api/app/routers/system.py`) that controls what every scan
+  does without a code change — all applied to the next scan. It covers the
+  external engine's templates (upload a Nuclei library), the directory / file /
+  parameter **probe lists** (`scanning/wordlists.py`), and the **security-header
+  rules** (`scanning/header_rules.py`): the "missing security header" checks are
+  data, not code, so an operator can tune a rule's severity, CWE, OWASP category,
+  CVSS vector or description, turn one off, add a new header rule, or reset an
+  edited built-in — the editable analogue of a Nuclei template. Built-in
+  defaults are merged with the operator's `ScanWordlistEntry` /
+  `SecurityHeaderRule` rows at scan time.
 - **Authenticated scanning** *(done)*: a target's owner can give the scanner
   credentials so it reaches the target's authenticated surface, not just what a
   logged-out visitor sees. Four shapes (`api/app/scanning/auth.py`): a static

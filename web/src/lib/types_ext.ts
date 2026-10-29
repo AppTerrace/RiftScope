@@ -123,3 +123,28 @@ export interface WordlistCategory {
 export interface Wordlists {
   categories: WordlistCategory[];
 }
+
+// ── Editable security-header rules (Scan configuration) ─────────────────────
+export type HeaderRuleOrigin = "builtin" | "overridden" | "disabled" | "custom";
+
+export interface HeaderRuleValues {
+  header: string;
+  title: string;
+  severity: Severity;
+  cwe: string;
+  owasp: string;
+  cvss: string;
+  description: string;
+  requires_https: boolean;
+}
+
+export interface HeaderRule extends HeaderRuleValues {
+  enabled: boolean;
+  origin: HeaderRuleOrigin;
+  /** The built-in default values for this header (for reset/compare), if any. */
+  default: HeaderRuleValues | null;
+}
+
+export interface HeaderRules {
+  rules: HeaderRule[];
+}

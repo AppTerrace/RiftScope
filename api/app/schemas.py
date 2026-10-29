@@ -474,6 +474,48 @@ class WordlistsOut(BaseModel):
     categories: list[WordlistCategoryOut]
 
 
+# ── Editable security-header rules (Scan configuration) ──────────────────────
+
+
+class HeaderRuleValues(BaseModel):
+    """The editable fields of one security-header check."""
+
+    header: str = Field(min_length=1, max_length=128)
+    title: str = Field(default="", max_length=300)
+    severity: Severity = Severity.LOW
+    cwe: str = Field(default="", max_length=32)
+    owasp: str = Field(default="", max_length=32)
+    cvss: str = Field(default="", max_length=128)
+    description: str = Field(default="", max_length=1000)
+    requires_https: bool = False
+
+
+class HeaderRuleIn(BaseModel):
+    """Create or override the rule for one header (the header comes from the path)."""
+
+    title: str = Field(default="", max_length=300)
+    severity: Severity = Severity.LOW
+    cwe: str = Field(default="", max_length=32)
+    owasp: str = Field(default="", max_length=32)
+    cvss: str = Field(default="", max_length=128)
+    description: str = Field(default="", max_length=1000)
+    requires_https: bool = False
+    enabled: bool = True
+
+
+class HeaderRuleOut(HeaderRuleValues):
+    enabled: bool = True
+    # builtin = default, unchanged; overridden = a built-in with edited fields;
+    # disabled = a built-in turned off; custom = an operator-added rule.
+    origin: Literal["builtin", "overridden", "disabled", "custom"]
+    # The built-in values for this header, when there is one (for "reset" + compare).
+    default: HeaderRuleValues | None = None
+
+
+class HeaderRulesOut(BaseModel):
+    rules: list[HeaderRuleOut]
+
+
 class FindingTraceOut(BaseModel):
     """Traces a Focus-scan finding back to its spec function and section."""
 
