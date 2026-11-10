@@ -113,6 +113,11 @@ def jira_bytes(dataset: dict) -> bytes:
                 f"Short-term: {res['short_term']}",
                 f"Permanent fix: {res['permanent_fix']}",
             ]
+            # So whoever picks the ticket up knows when it is done.
+            checks = [v for v in res.get("verify", []) if v["run"]]
+            if checks:
+                lines += ["", "Verify the fix:"]
+                lines += [f"  $ {v['run']}\n  Expect: {v['expect']}" for v in checks]
         issues.append(
             {
                 "summary": f"[{f['severity'].capitalize()}] {f['title']}",

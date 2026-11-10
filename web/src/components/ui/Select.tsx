@@ -87,3 +87,7 @@ export const SelectItem = forwardRef<
     </SelectPrimitive.Item>
   );
 });
+
+export function SelectSeparator() {
+  return <SelectPrimitive.Separator className="-mx-1 my-1 h-px bg-border" />;
+}

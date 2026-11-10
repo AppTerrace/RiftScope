@@ -46,8 +46,14 @@ type Phase = "configure" | "review";
 
 /** What each intensity runs by default; "Choose checks" starts from it. Mirrors
  *  the presets in api/app/scanning/planner.py. */
-const PASSIVE: TestClass[] = ["security_headers", "banner_disclosure", "insecure_cookies", "cors_misconfig"];
-const ACTIVE: TestClass[] = [...PASSIVE, "verbose_errors", "input_reflection", "open_redirect"];
+const PASSIVE: TestClass[] = [
+  "security_headers",
+  "banner_disclosure",
+  "insecure_cookies",
+  "cors_misconfig",
+  "transport_security",
+];
+const ACTIVE: TestClass[] = [...PASSIVE, "verbose_errors", "input_reflection", "open_redirect", "http_methods"];
 const PRESET: Record<ScanIntensity, TestClass[]> = {
   passive: PASSIVE,
   active: ACTIVE,
@@ -488,7 +494,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
             <p className="border-t border-border pt-3 font-mono text-2xs text-fg-subtle uppercase">
               {destructive && destructiveAuthorized
                 ? "Destructive · state-changing · scope-enforced · awaits your approval"
-                : "Non-destructive · GET only · scope-enforced · awaits your approval"}
+                : "Non-destructive · read-only requests · scope-enforced · awaits your approval"}
             </p>
           </div>
         )}

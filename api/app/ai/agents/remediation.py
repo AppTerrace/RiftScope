@@ -33,19 +33,6 @@ class RemediationOut(BaseModel):
     references: list[str] = Field(default_factory=list)
 
 
-def _lookup_guide(db: Session, cwe: str, stack: ResolutionStack) -> ResolutionGuide | None:
-    guide = db.scalar(
-        select(ResolutionGuide).where(ResolutionGuide.cwe == cwe, ResolutionGuide.stack == stack)
-    )
-    if guide is None and stack != ResolutionStack.GENERIC:
-        guide = db.scalar(
-            select(ResolutionGuide).where(
-                ResolutionGuide.cwe == cwe, ResolutionGuide.stack == ResolutionStack.GENERIC
-            )
-        )
-    return guide
-
-
 class RemediationAgent(Agent):
     kind = AgentKind.REMEDIATION
     title = "Remediation"
@@ -74,7 +61,14 @@ class RemediationAgent(Agent):
         settings = get_settings()
         target = db.get(Target, finding.target_id)
         stack = target.tech_stack if target else ResolutionStack.GENERIC
-        guide = _lookup_guide(db, finding.cwe, stack)
+        # Ground on the advice the app itself shows for this finding: written for
+        # what was found (the header, cookie, parameter), with the CWE library as
+        # its fallback. A CWE lookup alone hands the model the wrong guide for
+        # findings that share a CWE (a missing CSP is not clickjacking).
+        from app.reporting.dataset import finding_advice
+
+        advice = finding_advice(db, finding, "en", stack)
+        grounded = advice["source"] in ("header", "component", "playbook", "library")
 
         counts: Counter[str] = Counter()
         blocks: list[tuple[str, str]] = []
@@ -89,15 +83,15 @@ class RemediationAgent(Agent):
             "stack": stack.value,
             "library_guidance": None,
         }
-        if guide is not None:
+        if grounded:
             context["library_guidance"] = {
-                "title": guide.title,
-                "summary": guide.summary,
-                "short_term": guide.short_term,
-                "permanent_fix": guide.permanent_fix,
-                "code_example": guide.code_example,
-                "code_language": guide.code_language,
-                "references": guide.references,
+                "title": advice["title"],
+                "summary": advice["summary"],
+                "short_term": advice["short_term"],
+                "permanent_fix": advice["permanent_fix"],
+                "code_example": advice["code_example"],
+                "code_language": advice["code_language"],
+                "references": advice["references"],
             }
         return AgentInput(
             subject_id=finding.id,
@@ -148,9 +142,22 @@ class RemediationAgent(Agent):
         note = p.get("permanent_fix") or p.get("short_term") or p.get("summary") or ""
         finding.fix_note = note[:4000]
 
-        # Upsert the reusable library entry for this CWE × stack.
         target = db.get(Target, finding.target_id)
         stack = target.tech_stack if target else ResolutionStack.GENERIC
+        # Advice written for this one finding (a named header, cookie or
+        # parameter) is not guidance for its whole CWE: keep it on the finding
+        # and leave the shared library entry alone.
+        from app.reporting.dataset import finding_advice
+
+        if finding_advice(db, finding, "en", stack)["source"] in (
+            "header",
+            "component",
+            "playbook",
+        ):
+            db.flush()
+            return f"finding:{finding.id}"
+
+        # Upsert the reusable library entry for this CWE × stack.
         guide = db.scalar(
             select(ResolutionGuide).where(
                 ResolutionGuide.cwe == finding.cwe, ResolutionGuide.stack == stack

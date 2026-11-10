@@ -35,3 +35,18 @@ export function initials(nameOrEmail: string): string {
 export function displayAddress(baseUrl: string): string {
   return baseUrl.replace(/^https:\/\//, "");
 }
+
+/** Where "now" sits relative to an authorization window, e.g. "opens in 3 days",
+ *  "closes in 5 hr." or "closed 2 days ago". `soon` marks a window with under
+ *  72 hours left, which is worth flagging. */
+export function windowPhase(
+  start: string,
+  end: string,
+  now = Date.now(),
+): { phase: "upcoming" | "open" | "closed"; label: string; soon: boolean } {
+  const s = Date.parse(start);
+  const e = Date.parse(end);
+  if (now < s) return { phase: "upcoming", label: `opens ${relativeTime(start, now)}`, soon: false };
+  if (now >= e) return { phase: "closed", label: `closed ${relativeTime(end, now)}`, soon: false };
+  return { phase: "open", label: `closes ${relativeTime(end, now)}`, soon: e - now < 72 * 3600_000 };
+}

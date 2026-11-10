@@ -30,6 +30,7 @@ import {
   Tr,
 } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useSearchHotkey } from "@/lib/useSearchHotkey";
 import { cn } from "@/lib/cn";
 import { absoluteTime, relativeTime } from "@/lib/format";
 import { auditActionLabel, auditEntityLabel, summarizeAuditDetails } from "@/lib/labels";
@@ -168,18 +169,7 @@ export function AuditPage() {
 
   useEffect(() => () => window.clearTimeout(debounce.current), []);
 
-  // "/" focuses search, like most data tools.
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const t = e.target as HTMLElement;
-      if (e.key === "/" && !["INPUT", "TEXTAREA"].includes(t.tagName) && !document.querySelector("[role=dialog]")) {
-        e.preventDefault();
-        searchRef.current?.focus();
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  useSearchHotkey(searchRef);
 
   const onSearch = (value: string) => {
     setSearch(value);
@@ -490,5 +480,5 @@ function ChainStatus({
 }
 
 function hasDetail(d: Record<string, unknown>): boolean {
-  return Object.keys(d).length > 0;
+  return summarizeAuditDetails(d) !== "";
 }

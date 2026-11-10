@@ -49,7 +49,13 @@ class NonDestructiveViolation(Exception):
 
 
 class ScanHalted(Exception):
-    """Raised when the global kill switch stops a scan mid-flight."""
+    """Raised when the kill switch, or a stop of this one scan, ends it mid-flight.
+    Carries what had been sent by then, so the halted scan still accounts for it."""
+
+    def __init__(self, message: str, requests_made: int = 0, requests_blocked: int = 0) -> None:
+        super().__init__(message)
+        self.requests_made = requests_made
+        self.requests_blocked = requests_blocked
 
 
 class RequestBudgetExhausted(Exception):
@@ -206,7 +212,14 @@ def pinned_send(
                 with client.stream(
                     method, send_url, headers=hdrs, content=body, extensions=ext
                 ) as resp:
-                    return resp.status_code, dict(resp.headers), _read_capped(resp)
+                    resp_headers = dict(resp.headers)
+                    # dict() folds repeated headers into one comma-joined value,
+                    # which is ambiguous for Set-Cookie (an Expires date has a
+                    # comma too). Keep the cookies apart.
+                    cookies = resp.headers.get_list("set-cookie")
+                    if len(cookies) > 1:
+                        resp_headers["set-cookie"] = "\n".join(cookies)
+                    return resp.status_code, resp_headers, _read_capped(resp)
             except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                 last = e  # this address is unreachable; try the next vetted one
     assert last is not None  # noqa: S101 — attempts is never empty
@@ -269,13 +282,18 @@ class ScopedHttpClient:
 
     def _halt_guard(self) -> None:
         if self.halt_check is not None and self.halt_check():
-            raise ScanHalted("Scanning halted by the kill switch")
+            raise ScanHalted(
+                "Scanning halted",
+                requests_made=self.request_count,
+                requests_blocked=sum(1 for r in self.records if not r.allowed),
+            )
 
     def request(
         self, method: str, url: str, headers: dict[str, str] | None = None
     ) -> ScopedResponse:
-        """One probe. ``headers`` are extra request headers a check needs (an
-        ``Origin`` for a CORS probe); authentication is layered on top."""
+        """Send one probe. ``headers`` are extra request headers a check needs
+        (e.g. an ``Origin`` to test a CORS policy); the session's own credentials
+        are applied on top, so a probe can never replace them."""
         method = method.upper()
         self._halt_guard()
         if self.auth is not None and self.auth.should_skip(url):
@@ -381,3 +399,8 @@ class ScopedHttpClient:
 
     def get(self, url: str, headers: dict[str, str] | None = None) -> ScopedResponse:
         return self.request("GET", url, headers)
+
+    @property
+    def answered(self) -> bool:
+        """Whether the target has answered at least one request."""
+        return any(r.status is not None for r in self.records)

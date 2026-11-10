@@ -102,6 +102,8 @@ class TestClass(StrEnum):
     SENSITIVE_FILES = "sensitive_files"
     OPEN_REDIRECT = "open_redirect"
     CORS_MISCONFIG = "cors_misconfig"
+    HTTP_METHODS = "http_methods"
+    TRANSPORT_SECURITY = "transport_security"
     NUCLEI = "nuclei"
     ZAP = "zap"
 
@@ -116,6 +118,8 @@ BASELINE_TEST_CLASSES = (
     TestClass.SENSITIVE_FILES,
     TestClass.OPEN_REDIRECT,
     TestClass.CORS_MISCONFIG,
+    TestClass.HTTP_METHODS,
+    TestClass.TRANSPORT_SECURITY,
 )
 
 

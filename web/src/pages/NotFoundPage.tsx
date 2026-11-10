@@ -1,8 +1,10 @@
 import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 
 export function NotFoundPage() {
+  useDocumentTitle("Not found");
   return (
     <div className="dot-grid flex min-h-full flex-col items-center justify-center gap-4 bg-bg p-6 text-center">
       <div className="reticle border border-border bg-surface px-10 py-8">

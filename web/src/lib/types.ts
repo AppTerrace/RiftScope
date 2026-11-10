@@ -94,6 +94,8 @@ export interface Target {
   created_at: string;
   /** How the scanner authenticates to this target ("none" = anonymous). */
   auth_kind: TargetAuthKind;
+  /** The technology it is built on; picks stack-specific remediation examples. */
+  tech_stack: ResolutionStack;
 }
 
 export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form";
@@ -238,6 +240,8 @@ export type TestClass =
   | "sensitive_files"
   | "open_redirect"
   | "cors_misconfig"
+  | "http_methods"
+  | "transport_security"
   | "nuclei"
   | "zap";
 
@@ -266,6 +270,8 @@ export interface Scan {
       below_floor?: number;
       /** False when the check did not run to the end (halt, budget, failure). */
       complete?: boolean;
+      /** The check crashed part-way; its result is incomplete, not clean. */
+      failed?: boolean;
     }
   >;
   requests_made: number;
@@ -420,6 +426,32 @@ export interface FindingRow {
   target_hostname: string;
   /** Reported by its target's latest completed scan (manual findings always are). */
   in_latest_scan: boolean;
+}
+
+/** One way to confirm a fix; `run` is empty for a step done in the app. */
+export interface VerifyStep {
+  run: string;
+  expect: string;
+}
+
+/** Remediation advice tailored to one finding (GET /findings/{id}/remediation). */
+export interface FindingRemediation {
+  source: "header" | "component" | "playbook" | "library" | "engine" | "informational" | "generic";
+  source_label: string;
+  title: string;
+  summary: string;
+  short_term: string;
+  permanent_fix: string;
+  code_example: string;
+  code_language: string;
+  /** The stack the example is written for, and the target's own. */
+  stack: ResolutionStack;
+  target_stack: ResolutionStack;
+  verify: VerifyStep[];
+  references: string[];
+  action: string;
+  /** The scan engine's own advice, when a more specific source was chosen. */
+  engine_advice: string;
 }
 
 export interface ResolutionGuide {

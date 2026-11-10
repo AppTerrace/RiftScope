@@ -35,6 +35,7 @@ import { ScanActions } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
 
 const PAGE_SIZE = 5;
+const LIVE = new Set(["approved", "running"]);
 
 type SortKey = "scan" | "status" | "findings" | "requests" | "when";
 
@@ -51,30 +52,27 @@ export function ScansPanel({ targetId }: { targetId: string }) {
   const [selected, setSelected] = useState<Scan | null>(null);
   const [status, setStatus] = useState<ScanStatus | "all">("all");
   const [profile, setProfile] = useState<ScanProfile | "all">("all");
+  const qc = useQueryClient();
   const query = useQuery({
     queryKey: ["target", targetId, "scans"],
     queryFn: () => api.get<ScanRow[]>(`/targets/${targetId}/scans`),
-    // Follow a scan to its end, so the row doesn't sit on "Running" forever.
-    refetchInterval: (q) =>
-      (q.state.data as ScanRow[] | undefined)?.some((s) => ["approved", "running"].includes(s.status))
-        ? 1500
-        : false,
+    // Follow a run to its end; without this the row would say "Running" until a reload.
+    refetchInterval: (q) => ((q.state.data ?? []).some((s) => LIVE.has(s.status)) ? 1500 : false),
   });
-
-  const all = useMemo(() => query.data ?? [], [query.data]);
-  // When a scan finishes, its findings are new: refresh the target's findings
-  // and the project's per-target summary rather than leaving them stale.
-  const qc = useQueryClient();
-  const activeCount = all.filter((s) => ["approved", "running"].includes(s.status)).length;
-  const wasActive = useRef(0);
+  // When the last live run ends, what it found belongs on this page straight away.
+  const liveRuns = (query.data ?? []).filter((s) => LIVE.has(s.status)).length;
+  const hadLive = useRef(false);
   useEffect(() => {
-    if (activeCount < wasActive.current) {
+    if (hadLive.current && liveRuns === 0) {
       qc.invalidateQueries({ queryKey: ["target", targetId, "findings"] });
+      qc.invalidateQueries({ queryKey: ["audit", "target", targetId] });
       qc.invalidateQueries({ queryKey: ["findings"] });
       qc.invalidateQueries({ queryKey: ["project-targets"] });
     }
-    wasActive.current = activeCount;
-  }, [activeCount, qc, targetId]);
+    hadLive.current = liveRuns > 0;
+  }, [liveRuns, qc, targetId]);
+
+  const all = useMemo(() => query.data ?? [], [query.data]);
   // Offer only the statuses and profiles these scans actually have.
   const statuses = useMemo(() => [...new Set(all.map((s) => s.status))], [all]);
   const profiles = useMemo(() => [...new Set(all.map((s) => s.profile))], [all]);

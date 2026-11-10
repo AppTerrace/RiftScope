@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
@@ -7,14 +7,36 @@ import { App } from "./App";
 import { ThemeProvider } from "./components/layout/ThemeProvider";
 import { Toaster, TooltipProvider } from "./components/ui";
 import { AuthProvider } from "./features/auth/AuthContext";
+import { ApiError } from "./lib/api";
 import { applyTheme, getStoredTheme } from "./lib/theme";
+import { toast } from "./lib/toast";
 import "./styles/index.css";
 
 // Apply before first paint to avoid a theme flash.
 applyTheme(getStoredTheme());
 
+// A 401 while signed in means the session ended (expired, revoked by a role or
+// password change, or the account was disabled). Drop the cached user so the
+// route guard sends them to sign in and back, instead of every panel showing
+// its own "couldn't load" error.
+function onRequestError(error: unknown) {
+  if (!(error instanceof ApiError) || error.status !== 401) return;
+  if (!queryClient.getQueryData(["me"])) return;
+  queryClient.setQueryData(["me"], null);
+  toast("Your session ended", { tone: "error", description: "Sign in again to pick up where you left off." });
+}
+
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } },
+  queryCache: new QueryCache({ onError: onRequestError }),
+  mutationCache: new MutationCache({ onError: onRequestError }),
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false,
+      // Retrying can't fix a 401/403/404, it only delays the error state.
+      retry: (failures, error) =>
+        failures < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
+    },
+  },
 });
 
 createRoot(document.getElementById("root")!).render(

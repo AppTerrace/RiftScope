@@ -36,6 +36,7 @@ _HOST_LEVEL = frozenset(
         TestClass.VERBOSE_ERRORS.value,
         TestClass.DIRECTORY_LISTING.value,
         TestClass.SENSITIVE_FILES.value,
+        TestClass.TRANSPORT_SECURITY.value,
     }
 )
 _ENGINES = frozenset({TestClass.NUCLEI.value, TestClass.ZAP.value})

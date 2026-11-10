@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { relativeTime } from "./format";
+import { csvCell, toCsv } from "./csv";
+import { relativeTime, windowPhase } from "./format";
 import { score } from "./fuzzy";
-import { NAV, navFor } from "./nav";
+import { summarizeAuditDetails } from "./labels";
+import { NAV, navFor, returnPath } from "./nav";
+import { oneOf } from "./useQueryState";
 
 describe("score (command palette matching)", () => {
   it("ranks prefix over substring over subsequence", () => {
@@ -39,5 +42,68 @@ describe("nav", () => {
     expect(navFor("/users")?.id).toBe("users");
     expect(navFor("/")?.id).toBe("overview");
     expect(navFor("/nope")).toBeUndefined();
+  });
+});
+
+describe("windowPhase", () => {
+  const now = Date.parse("2026-10-27T12:00:00Z");
+  it("names an upcoming window by when it opens", () => {
+    const w = windowPhase("2026-10-30T12:00:00Z", "2026-11-10T12:00:00Z", now);
+    expect(w.phase).toBe("upcoming");
+    expect(w.label).toMatch(/^opens in 3 days/);
+  });
+  it("flags an open window with under 72 hours left", () => {
+    expect(windowPhase("2026-10-20T12:00:00Z", "2026-10-29T12:00:00Z", now)).toMatchObject({ phase: "open", soon: true });
+    expect(windowPhase("2026-10-20T12:00:00Z", "2026-11-20T12:00:00Z", now)).toMatchObject({ phase: "open", soon: false });
+  });
+  it("says closed once the window has passed, not that it opens in the past", () => {
+    const w = windowPhase("2026-10-01T12:00:00Z", "2026-10-25T12:00:00Z", now);
+    expect(w.phase).toBe("closed");
+    expect(w.label).toMatch(/^closed 2 days ago/);
+  });
+});
+
+describe("csv", () => {
+  it("quotes cells with commas, quotes and newlines", () => {
+    expect(csvCell('a,"b"')).toBe('"a,""b"""');
+    expect(csvCell("line\nbreak")).toBe('"line\nbreak"');
+    expect(csvCell(null)).toBe("");
+  });
+  it("defuses spreadsheet formulas in text taken from a target", () => {
+    expect(csvCell("=HYPERLINK(1)")).toBe("'=HYPERLINK(1)");
+    expect(csvCell("@cmd")).toBe("'@cmd");
+    // A real negative number is data, not a formula.
+    expect(csvCell(-1.5)).toBe("-1.5");
+  });
+  it("joins a header and rows with CRLF", () => {
+    expect(toCsv(["a", "b"], [[1, "x"]])).toBe("a,b\r\n1,x\r\n");
+  });
+});
+
+describe("summarizeAuditDetails", () => {
+  it("leaves out empty values", () => {
+    expect(summarizeAuditDetails({ error: "", status: "completed", findings_new: 17 })).toBe(
+      "status=completed  findings_new=17",
+    );
+    expect(summarizeAuditDetails({ note: "" })).toBe("");
+  });
+});
+
+describe("returnPath", () => {
+  it("returns to the page that asked for the sign-in", () => {
+    expect(returnPath({ from: "/findings?sev=high" })).toBe("/findings?sev=high");
+  });
+  it("falls back to the overview for anything that isn't one of our pages", () => {
+    expect(returnPath(null)).toBe("/");
+    expect(returnPath({ from: "//evil.example" })).toBe("/");
+    expect(returnPath({ from: "https://evil.example" })).toBe("/");
+    expect(returnPath({ from: "/login" })).toBe("/");
+  });
+});
+
+describe("oneOf", () => {
+  it("keeps allowed values and replaces anything else", () => {
+    expect(oneOf("high", ["all", "high"], "all")).toBe("high");
+    expect(oneOf("bogus", ["all", "high"], "all")).toBe("all");
   });
 });

@@ -10,7 +10,9 @@ import {
   ErrorState,
   Pagination,
   Panel,
+  SearchInput,
   Segmented,
+  SortTh,
   StatusDot,
   Table,
   TableSkeleton,
@@ -22,19 +24,33 @@ import {
 } from "@/components/ui";
 import { targetPath } from "@/lib/nav";
 import { api } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { absoluteTime, relativeTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanRow } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
+import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
+import { useSort } from "@/lib/useSort";
 import { KillSwitch } from "./KillSwitch";
 import { ScanActions } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
 
 const ACTIVE = new Set(["awaiting_approval", "approved", "running"]);
-type Filter = "all" | "active" | "awaiting_approval";
+const FILTERS = ["all", "active", "awaiting_approval"] as const;
+type Filter = (typeof FILTERS)[number];
+
+type SortKey = "target" | "profile" | "status" | "findings" | "when";
+const SORT: Record<SortKey, (s: ScanRow) => string | number | null> = {
+  target: (s) => s.target_hostname,
+  profile: (s) => `${SCAN_PROFILE[s.profile].label} ${SCAN_INTENSITY[s.intensity].label}`,
+  status: (s) => SCAN_STATUS[s.status].label,
+  findings: (s) => (s.status === "completed" ? s.findings_total : null),
+  when: (s) => Date.parse(s.created_at),
+};
 
 export function ScansDashboardPage() {
-  const [filter, setFilter] = useState<Filter>("all");
+  const [params, setParams] = useQueryState({ q: "", filter: "all" });
+  const filter = oneOf<Filter>(params.filter, FILTERS, "all");
+  const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
   const [selected, setSelected] = useState<Scan | null>(null);
 
   const query = useQuery({
@@ -45,19 +61,35 @@ export function ScansDashboardPage() {
       (q.state.data ?? []).some((s) => ACTIVE.has(s.status)) ? 1500 : 8000,
   });
 
+  const all = useMemo(() => query.data ?? [], [query.data]);
+  // Search first, so the tabs count what each would show.
+  const searched = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((s) =>
+      [s.target_hostname, SCAN_PROFILE[s.profile].label, SCAN_INTENSITY[s.intensity].label, SCAN_STATUS[s.status].label]
+        .some((v) => v.toLowerCase().includes(q)),
+    );
+  }, [all, search]);
+
   const counts = useMemo(() => {
-    const data = query.data ?? [];
+    const data = searched;
     return {
       all: data.length,
       active: data.filter((s) => ACTIVE.has(s.status)).length,
       awaiting_approval: data.filter((s) => s.status === "awaiting_approval").length,
     };
-  }, [query.data]);
+  }, [searched]);
 
-  const rows = (query.data ?? []).filter((s) =>
-    filter === "all" ? true : filter === "active" ? ACTIVE.has(s.status) : s.status === "awaiting_approval",
+  const rows = useMemo(
+    () =>
+      searched.filter((s) =>
+        filter === "all" ? true : filter === "active" ? ACTIVE.has(s.status) : s.status === "awaiting_approval",
+      ),
+    [searched, filter],
   );
-  const paging = usePagination(rows, 15);
+  const { sort, toggle, sorted } = useSort(rows, SORT, { key: "when", dir: "desc" });
+  const paging = usePagination(sorted, 15);
 
   return (
     <div>
@@ -68,19 +100,32 @@ export function ScansDashboardPage() {
         actions={<KillSwitch />}
       />
       <PageBody className="space-y-3">
-        <Segmented<Filter>
-          label="Filter scans"
-          value={filter}
-          onChange={(f) => {
-            setFilter(f);
-            paging.setPage(1);
-          }}
-          options={[
-            { value: "all", label: "All", count: counts.all },
-            { value: "active", label: "In progress", count: counts.active },
-            { value: "awaiting_approval", label: "Needs approval", count: counts.awaiting_approval },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-full sm:w-64">
+            <SearchInput
+              label="Search scans"
+              placeholder="Search target, profile, status"
+              value={search}
+              onChange={(q) => {
+                setSearch(q);
+                paging.setPage(1);
+              }}
+            />
+          </div>
+          <Segmented<Filter>
+            label="Filter scans"
+            value={filter}
+            onChange={(f) => {
+              setParams({ filter: f });
+              paging.setPage(1);
+            }}
+            options={[
+              { value: "all", label: "All", count: counts.all },
+              { value: "active", label: "In progress", count: counts.active },
+              { value: "awaiting_approval", label: "Needs approval", count: counts.awaiting_approval },
+            ]}
+          />
+        </div>
         <Panel className="overflow-hidden">
           {query.isPending ? (
             <TableSkeleton rows={5} cols={6} />
@@ -91,11 +136,11 @@ export function ScansDashboardPage() {
             <Table className="@max-3xl:[&_tr>*:nth-child(5)]:hidden @max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-sm:[&_tr>*:nth-child(3)]:hidden" framed={false}>
               <Thead>
                 <Tr>
-                  <Th>Target</Th>
-                  <Th>Profile</Th>
-                  <Th>Status</Th>
-                  <Th>Findings</Th>
-                  <Th>Requested</Th>
+                  <SortTh sortKey="target" sort={sort} onSort={toggle}>Target</SortTh>
+                  <SortTh sortKey="profile" sort={sort} onSort={toggle}>Profile</SortTh>
+                  <SortTh sortKey="status" sort={sort} onSort={toggle}>Status</SortTh>
+                  <SortTh sortKey="findings" sort={sort} onSort={toggle}>Findings</SortTh>
+                  <SortTh sortKey="when" sort={sort} onSort={toggle}>Requested</SortTh>
                   <Th className="text-right">Action</Th>
                 </Tr>
               </Thead>
@@ -130,8 +175,8 @@ export function ScansDashboardPage() {
                       <Td className="font-mono text-xs tabular-nums text-fg">
                         {s.status === "completed" ? s.findings_total : live ? "…" : "—"}
                       </Td>
-                      <Td className="font-mono text-xs text-fg-muted tabular-nums">
-                        {relativeTime(s.created_at)}
+                      <Td className="font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
+                        <span title={absoluteTime(s.created_at)}>{relativeTime(s.created_at)}</span>
                       </Td>
                       <Td className="text-right">
                         <div className="flex justify-end">
@@ -147,7 +192,7 @@ export function ScansDashboardPage() {
             <Pagination {...paging} />
             </>
           ) : query.data && query.data.length > 0 ? (
-            <EmptyState title="No scans match" description="Try a different filter." />
+            <EmptyState title="No scans match" description="Try a different search or filter." />
           ) : (
             <EmptyState
               icon={Radar}

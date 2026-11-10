@@ -530,6 +530,8 @@ _CHECK_LABELS = {
     "sensitive_files": "Sensitive files",
     "open_redirect": "Open redirect",
     "cors_misconfig": "CORS misconfiguration",
+    "http_methods": "HTTP methods",
+    "transport_security": "Transport security",
 }
 
 

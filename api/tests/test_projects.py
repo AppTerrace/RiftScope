@@ -10,8 +10,11 @@ def _pdf():
 
 def test_lead_creates_project(client, make_user, login, org) -> None:
     login(make_user(Role.LEAD))
-    now = "2099-11-01T09:00:00Z"
-    end = "2099-11-30T17:00:00Z"
+    # A window that has not opened yet, whatever day the suite runs on.
+    from datetime import UTC, datetime, timedelta
+
+    now = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    end = (datetime.now(UTC) + timedelta(days=30)).isoformat()
     r = client.post(
         "/api/projects",
         json={

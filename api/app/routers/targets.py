@@ -291,6 +291,8 @@ def update_target(
         target.label = body.label
     if body.type is not None:
         target.type = body.type
+    if body.tech_stack is not None:
+        target.tech_stack = body.tech_stack
     audit.record(
         db,
         actor=actor,

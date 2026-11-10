@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 
 import { AppShell } from "@/components/layout/AppShell";
 import { AuditPage } from "@/features/audit/AuditPage";
@@ -19,6 +19,7 @@ import { UsersPage } from "@/features/users/UsersPage";
 import { GalleryPage } from "@/pages/GalleryPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 import { OverviewPage } from "@/pages/OverviewPage";
+import { returnPath } from "@/lib/nav";
 import { BootScreen, ProtectedRoute } from "@/routes/ProtectedRoute";
 
 export function App() {
@@ -28,7 +29,7 @@ export function App() {
     <Routes>
       <Route
         path="/login"
-        element={isLoading ? <BootScreen /> : user ? <Navigate to="/" replace /> : <LoginPage />}
+        element={isLoading ? <BootScreen /> : user ? <SignedInRedirect /> : <LoginPage />}
       />
       <Route
         element={
@@ -155,6 +156,12 @@ export function App() {
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );
+}
+
+/** Signed in on /login: go back to the page that asked for the sign-in. */
+function SignedInRedirect() {
+  const location = useLocation();
+  return <Navigate to={returnPath(location.state)} replace />;
 }
 
 function LegacyProjectRedirect() {

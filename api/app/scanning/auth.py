@@ -348,7 +348,7 @@ def _parse_set_cookies(resp_headers: dict[str, str]) -> list[tuple[str, str]]:
     if not raw:
         return []
     out: list[tuple[str, str]] = []
-    for chunk in _split_set_cookie(raw):
+    for chunk in split_set_cookie(raw):
         crumb = chunk.split(";", 1)[0].strip()
         if "=" in crumb:
             name, _, value = crumb.partition("=")
@@ -358,14 +358,18 @@ def _parse_set_cookies(resp_headers: dict[str, str]) -> list[tuple[str, str]]:
     return out
 
 
-def _split_set_cookie(raw: str) -> list[str]:
+def split_set_cookie(raw: str) -> list[str]:
     """Split a folded Set-Cookie header into individual cookies. A comma starts
     a new cookie only when it is followed by ``token=`` (not inside ``Expires``).
     """
     import re
 
-    parts = re.split(r",(?=\s*[^;,\s]+=)", raw)
-    return [p for p in (p.strip() for p in parts) if p]
+    out: list[str] = []
+    # The transport keeps repeated Set-Cookie headers apart with newlines; a
+    # header folded upstream (or by another sender) is comma-joined instead.
+    for line in raw.splitlines():
+        out.extend(p for p in (p.strip() for p in re.split(r",(?=\s*[^;,\s]+=)", line)) if p)
+    return out
 
 
 # ── Login-page scraping (hidden fields / CSRF token) ─────────────────────────

@@ -37,12 +37,13 @@ _DESTRUCTIVE_REQUESTS: dict[DestructiveClass, int] = {
 }
 
 # intensity -> which baseline checks run
-# Passive = response-header reads only (one GET of the base URL).
+# Passive = reads of the base URL's response only, nothing crafted.
 _PASSIVE_CHECKS = [
     TestClass.SECURITY_HEADERS,
     TestClass.BANNER_DISCLOSURE,
     TestClass.INSECURE_COOKIES,
     TestClass.CORS_MISCONFIG,
+    TestClass.TRANSPORT_SECURITY,
 ]
 # Active = passive plus benign probes that send crafted parameters/paths.
 _ACTIVE_CHECKS = [
@@ -50,6 +51,7 @@ _ACTIVE_CHECKS = [
     TestClass.VERBOSE_ERRORS,
     TestClass.INPUT_REFLECTION,
     TestClass.OPEN_REDIRECT,
+    TestClass.HTTP_METHODS,
 ]
 # Thorough = active plus wider enumeration (directories, sensitive files).
 _THOROUGH_CHECKS = [
@@ -78,7 +80,6 @@ _PAGE_CHECKS = frozenset(
         TestClass.SECURITY_HEADERS,
         TestClass.BANNER_DISCLOSURE,
         TestClass.INSECURE_COOKIES,
-        TestClass.CORS_MISCONFIG,
     }
 )
 
@@ -94,7 +95,9 @@ def estimate_requests(checks: list[TestClass], wordlists: Wordlists, urls: int) 
     if present & _PAGE_CHECKS:
         per_url += 1  # one shared GET
     if TestClass.CORS_MISCONFIG in present:
-        per_url += 1  # the Origin-reflection probe
+        per_url += 2  # a foreign Origin, then a null one
+    if TestClass.HTTP_METHODS in present:
+        per_url += 1  # one OPTIONS
     if TestClass.INPUT_REFLECTION in present:
         per_url += len(wordlists.reflection_params)
     if TestClass.OPEN_REDIRECT in present:
@@ -102,10 +105,12 @@ def estimate_requests(checks: list[TestClass], wordlists: Wordlists, urls: int) 
     host = 0
     if TestClass.VERBOSE_ERRORS in present:
         host += 1
+    if TestClass.TRANSPORT_SECURITY in present:
+        host += 1  # the same host over the other scheme
     if TestClass.DIRECTORY_LISTING in present:
         host += len(wordlists.dirs)
     if TestClass.SENSITIVE_FILES in present:
-        host += len(wordlists.sensitive_files)
+        host += len(wordlists.sensitive_files) + 1  # plus one catch-all probe
     return per_url * max(urls, 1) + host
 
 

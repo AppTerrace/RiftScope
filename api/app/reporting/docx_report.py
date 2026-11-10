@@ -134,6 +134,18 @@ def _finding_block(doc, f: dict, lang: str) -> None:
             cp = doc.add_paragraph(res["code_example"])
             cp.runs[0].font.name = "Consolas"
             cp.runs[0].font.size = Pt(8)
+        if res.get("engine_advice"):
+            doc.add_paragraph(f"{t(lang, 'res.engine_advice')}: {res['engine_advice']}")
+        if res.get("verify"):
+            doc.add_paragraph(t(lang, "res.verify")).runs[0].bold = True
+            for step in res["verify"]:
+                if step["run"]:
+                    vp = doc.add_paragraph(step["run"])
+                    vp.runs[0].font.name = "Consolas"
+                    vp.runs[0].font.size = Pt(8)
+                    doc.add_paragraph(f"{t(lang, 'res.expect')}: {step['expect']}")
+                else:
+                    doc.add_paragraph(step["expect"])
     doc.add_paragraph()
 
 

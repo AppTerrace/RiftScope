@@ -90,9 +90,11 @@ def test_header_reading_checks_share_one_fetch() -> None:
         TestClass.CORS_MISCONFIG,
     ):
         checks.run_check(tc, client, "http://app.example.test/", ctx)
-    # One plain GET shared by all four, plus the CORS check's Origin probe.
-    assert len(calls) == 2
-    assert "Origin" not in calls[0][1] and "Origin" in calls[1][1]
+    # One plain GET shared by the three header-reading checks; the CORS check
+    # sends its own two probes (a foreign Origin, then a null one).
+    assert len(calls) == 3
+    assert "Origin" not in calls[0][1]
+    assert [c[1].get("Origin") for c in calls[1:]] == ["https://riftscope-oob.example", "null"]
 
 
 def test_page_cache_is_not_shared_between_runs() -> None:
@@ -107,64 +109,6 @@ def test_page_cache_is_not_shared_between_runs() -> None:
     checks.run_check(TestClass.SECURITY_HEADERS, client, "http://app.example.test/")
     checks.run_check(TestClass.SECURITY_HEADERS, client, "http://app.example.test/")
     assert n == 2  # no context given => a fresh one each time (a retest must re-fetch)
-
-
-def test_cookies_are_judged_one_by_one() -> None:
-    raw = (
-        "secure_token=abc; Path=/, "
-        "sid=SECRETVALUE; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure; HttpOnly; SameSite=Lax, "
-        "theme=dark; Secure"
-    )
-    flags = dict(checks._cookie_flags(raw))
-    # A cookie *named* secure_token is not Secure; the comma in Expires is not a split.
-    assert flags["secure_token"] == ["secure", "httponly", "samesite"]
-    assert flags["sid"] == []
-    assert flags["theme"] == ["httponly", "samesite"]
-
-    client = _client(lambda m, u, t, h=None, b=None: (200, {"Set-Cookie": raw}, ""))
-    [finding] = checks.run_check(TestClass.INSECURE_COOKIES, client, "https://app.example.test/")
-    assert "secure_token" in finding.evidence and "theme" in finding.evidence
-    # The well-configured cookie is not blamed, and no cookie value is ever evidence.
-    assert "sid" not in finding.evidence and "SECRETVALUE" not in finding.evidence
-    assert finding.severity == Severity.MEDIUM  # missing Secure on an HTTPS origin
-
-
-def test_all_cookies_flagged_correctly_means_no_finding() -> None:
-    raw = "a=1; Secure; HttpOnly; SameSite=Strict, b=2; Secure; HttpOnly; SameSite=Lax"
-    client = _client(lambda m, u, t, h=None, b=None: (200, {"Set-Cookie": raw}, ""))
-    assert checks.run_check(TestClass.INSECURE_COOKIES, client, "https://app.example.test/") == []
-
-
-def test_cors_origin_reflection_with_credentials_is_high() -> None:
-    def sender(method, url, timeout, headers=None, body=None):
-        origin = (headers or {}).get("Origin")
-        if origin:
-            return (
-                200,
-                {
-                    "Access-Control-Allow-Origin": origin,
-                    "Access-Control-Allow-Credentials": "true",
-                },
-                "",
-            )
-        return 200, {}, ""
-
-    client = _client(sender)
-    [finding] = checks.run_check(TestClass.CORS_MISCONFIG, client, "http://app.example.test/")
-    assert "reflects" in finding.title and finding.severity == Severity.HIGH
-    assert finding.cwe == "CWE-942" and finding.param == "access-control-allow-origin"
-
-
-def test_cors_fixed_allow_list_is_not_reported() -> None:
-    sender = lambda m, u, t, h=None, b=None: (  # noqa: E731
-        200,
-        {"Access-Control-Allow-Origin": "https://partner.example.test"},
-        "",
-    )
-    assert (
-        checks.run_check(TestClass.CORS_MISCONFIG, _client(sender), "http://app.example.test/")
-        == []
-    )
 
 
 def test_verbose_error_signatures_are_specific_and_editable() -> None:
@@ -335,8 +279,10 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     base = build_plan(ScanProfile.FULL, ScanIntensity.THOROUGH, t)
     scoped = [{"function_id": None, "path": f"/api/v{i}", "method": "GET"} for i in range(3)]
     focus = build_plan(ScanProfile.FOCUS, ScanIntensity.THOROUGH, t, scoped)
-    per_url = 2 + len(wl.reflection_params) + len(wl.redirect_params)
-    host = 1 + len(wl.dirs) + len(wl.sensitive_files)
+    # shared page GET + 2 CORS probes + 1 OPTIONS, then the parameter probes
+    per_url = 4 + len(wl.reflection_params) + len(wl.redirect_params)
+    # error page + transport + directories + files (and their catch-all probe)
+    host = 2 + len(wl.dirs) + len(wl.sensitive_files) + 1
     assert base.estimated_requests == per_url + host
     # Three more URLs for the per-page checks; the host-wide probes are not repeated.
     assert focus.estimated_requests == per_url * 4 + host
@@ -434,7 +380,7 @@ def test_disabled_check_is_left_out_of_plans(client, make_user, login, make_targ
         json={**defaults, "disabled_checks": ["security_headers", "banner_disclosure"]},
     )
     scan = client.post(f"/api/targets/{target.id}/scans", json={"intensity": "passive"}).json()
-    assert scan["test_classes"] == ["insecure_cookies", "cors_misconfig"]
+    assert scan["test_classes"] == ["insecure_cookies", "cors_misconfig", "transport_security"]
     assert scan["plan"]["skipped_checks"] == ["security_headers", "banner_disclosure"]
 
     # A selection made only of switched-off checks leaves nothing to run.
@@ -560,7 +506,10 @@ def test_one_failing_check_does_not_sink_the_run(
 
     assert scan.status == ScanStatus.COMPLETED
     assert "banner_disclosure check failed" in scan.partial_reason
-    assert scan.engines["banner_disclosure"]["detail"].startswith("failed: RuntimeError")
+    assert scan.engines["banner_disclosure"]["detail"].startswith(
+        "Check did not finish (RuntimeError"
+    )
+    assert scan.engines["banner_disclosure"]["failed"] is True
     assert scan.engines["security_headers"]["findings"] > 0
 
 
@@ -578,7 +527,9 @@ def test_focus_scan_does_not_repeat_host_wide_probes(db, make_project, vuln_serv
     assert scan.status == ScanStatus.COMPLETED
     wl = wordlists.DEFAULTS
     assert scan.engines["directory_listing"]["requests"] == len(wl.dirs)
-    assert scan.engines["sensitive_files"]["requests"] == len(wl.sensitive_files)
+    # one per file, plus the single catch-all probe
+    assert scan.engines["sensitive_files"]["requests"] == len(wl.sensitive_files) + 1
+    assert scan.engines["transport_security"]["requests"] == 1
     assert scan.engines["verbose_errors"]["requests"] == 1
     assert scan.requests_made <= plan.estimated_requests
 

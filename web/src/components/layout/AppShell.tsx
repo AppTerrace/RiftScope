@@ -10,8 +10,9 @@ import {
   Search,
   Sun,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 
 import { Wordmark, LogoMark } from "@/components/brand/Logo";
 import {
@@ -29,9 +30,13 @@ import {
   Tooltip,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { GROUPS, NAV, navFor } from "@/lib/nav";
+import { GROUPS, NAV, navFor, type NavItem } from "@/lib/nav";
 import type { Theme } from "@/lib/theme";
+import type { Project } from "@/lib/types";
+import type { TargetRow } from "@/lib/types_ext";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { modKey, useHotkeys } from "@/lib/useHotkeys";
 import { useTheme } from "@/lib/useTheme";
 import { CommandPalette } from "./CommandPalette";
@@ -55,6 +60,51 @@ function storeSidebarCollapsed(collapsed: boolean): void {
   } catch {
     /* storage may be unavailable (private mode, sandboxed frames) */
   }
+}
+
+interface Crumb {
+  label: string;
+  to?: string;
+}
+
+/** The trail to the current page. Project and target pages name the project
+ *  and target; they read the same cached queries those pages load, so this
+ *  costs no extra request. */
+function useBreadcrumbs(pathname: string, current: NavItem | undefined): Crumb[] {
+  const projectMatch = useMatch("/projects/:id");
+  const targetMatch = useMatch("/projects/:projectId/targets/:targetId");
+  const projectId = projectMatch?.params.id;
+  const targetId = targetMatch?.params.targetId;
+  const project = useQuery({
+    queryKey: ["project", projectId],
+    queryFn: () => api.get<Project>(`/projects/${projectId}`),
+    enabled: !!projectId,
+    retry: false,
+  });
+  const target = useQuery({
+    queryKey: ["target", targetId],
+    queryFn: () => api.get<TargetRow>(`/targets/${targetId}`),
+    enabled: !!targetId,
+    retry: false,
+  });
+
+  if (!current) return [{ label: "RiftScope" }, { label: "Not found" }];
+  const crumbs: Crumb[] = [{ label: current.group }];
+  if (projectId) {
+    crumbs.push({ label: current.label, to: current.to });
+    crumbs.push({ label: project.data?.name ?? "Project" });
+  } else if (targetId) {
+    const t = target.data;
+    crumbs.push({ label: current.label, to: current.to });
+    crumbs.push({
+      label: t?.project_name ?? "Project",
+      to: `/projects/${t?.project_id ?? targetMatch.params.projectId}`,
+    });
+    crumbs.push({ label: t ? t.label || t.hostname : "Target" });
+  } else {
+    crumbs.push({ label: current.label, to: pathname === current.to ? undefined : current.to });
+  }
+  return crumbs;
 }
 
 export function AppShell() {
@@ -81,6 +131,9 @@ export function AppShell() {
 
   const visible = NAV.filter((n) => !n.permission || can(n.permission));
   const current = navFor(location.pathname);
+  const crumbs = useBreadcrumbs(location.pathname, current);
+  // Tab title: most specific first ("Storefront · Q4 Assessment · Projects · RiftScope").
+  useDocumentTitle(...crumbs.slice(1).map((c) => c.label).reverse());
 
   useHotkeys({
     onCommand: () => setCommandOpen((o) => !o),
@@ -124,14 +177,14 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
-              aria-label="Search or jump to"
+              aria-label="Search pages, projects, targets and findings"
               className={cn(
                 "flex h-8 w-full items-center justify-center gap-2 rounded-[var(--radius-md)] border border-border bg-surface px-2 text-sm whitespace-nowrap text-fg-subtle transition-colors hover:border-border-strong hover:text-fg-muted",
                 wide("lg:justify-start"),
               )}
             >
               <Search className="size-3.5 shrink-0" aria-hidden />
-              <span className={cn("hidden truncate", wide("lg:inline"))}>Jump to…</span>
+              <span className={cn("hidden truncate", wide("lg:inline"))}>Search…</span>
               <span className={cn("ml-auto hidden items-center gap-0.5", wide("lg:flex"))}>
                 <Kbd>{modKey}</Kbd>
                 <Kbd>K</Kbd>
@@ -260,12 +313,37 @@ export function AppShell() {
                   {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
                 </Button>
               </Tooltip>
-              <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
-                <span className="text-fg-subtle">{current?.group ?? "RiftScope"}</span>
-                <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
-                <span aria-current="page" className="truncate font-medium text-fg">
-                  {current?.label ?? "Not found"}
-                </span>
+              <nav aria-label="Breadcrumb" className="min-w-0 text-sm">
+                <ol className="flex min-w-0 items-center gap-1.5">
+                  {crumbs.map((c, i) => {
+                    const last = i === crumbs.length - 1;
+                    // On a phone only the page itself and its parent fit.
+                    const narrowHidden = i < crumbs.length - 2 && "hidden sm:flex";
+                    return (
+                      <Fragment key={i}>
+                        {/* Ancestors give way first, so the page's own name stays readable. */}
+                        <li className={cn("flex min-w-0 items-center", last ? "shrink" : "shrink-[3]", narrowHidden)}>
+                          {last ? (
+                            <span aria-current="page" className="truncate font-medium text-fg">
+                              {c.label}
+                            </span>
+                          ) : c.to ? (
+                            <Link to={c.to} className="block max-w-24 truncate text-fg-subtle hover:text-fg hover:underline sm:max-w-48">
+                              {c.label}
+                            </Link>
+                          ) : (
+                            <span className="text-fg-subtle">{c.label}</span>
+                          )}
+                        </li>
+                        {!last && (
+                          <li aria-hidden className={cn("flex shrink-0 items-center", narrowHidden)}>
+                            <ChevronRight className="size-3.5 text-fg-subtle" />
+                          </li>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </ol>
               </nav>
             </div>
             <div className="flex items-center gap-1">

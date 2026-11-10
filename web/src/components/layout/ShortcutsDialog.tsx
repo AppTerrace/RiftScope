@@ -25,6 +25,7 @@ export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenC
         <Row keys={[modKey, "K"]} label="Open command menu" />
         <Row keys={["?"]} label="Show this help" />
         <Row keys={["["]} label="Collapse or expand the sidebar" />
+        <Row keys={["/"]} label="Search the current list" />
         <div className="label-mono mt-4 mb-1">Go to</div>
         {NAV.filter((n) => !n.permission || can(n.permission)).map((n) => (
           <Row key={n.id} keys={["G", n.key.toUpperCase()]} label={n.label} />

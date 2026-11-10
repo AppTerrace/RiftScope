@@ -80,6 +80,37 @@ def progress(scan_id: uuid.UUID) -> dict | None:
     return _PROGRESS.get(scan_id)
 
 
+# Scans a user asked to stop, checked before every request like the kill switch
+# (which halts everything; this halts one run). Process-local for the same reason.
+_STOP_REQUESTED: set[uuid.UUID] = set()
+# Scans this process is executing right now. A scan the database calls running
+# that is not here was orphaned by a restart.
+_ACTIVE: set[uuid.UUID] = set()
+
+
+def request_stop(scan_id: uuid.UUID) -> bool:
+    """Ask a running scan to stop at its next request. False when this process
+    is not running it (nothing to signal)."""
+    if scan_id not in _ACTIVE:
+        return False
+    _STOP_REQUESTED.add(scan_id)
+    return True
+
+
+def is_active(scan_id: uuid.UUID) -> bool:
+    return scan_id in _ACTIVE
+
+
+class ScanAborted(Exception):
+    """The run could not test anything (target unreachable, or every request
+    refused). Carries the traffic counts so the failed scan still reports them."""
+
+    def __init__(self, message: str, requests_made: int, requests_blocked: int) -> None:
+        super().__init__(message)
+        self.requests_made = requests_made
+        self.requests_blocked = requests_blocked
+
+
 _SEVERITY_RANK = {
     s: i
     for i, s in enumerate(
@@ -98,8 +129,11 @@ class ScanOutcome:
     raw: list[NormalizedFinding] = field(default_factory=list)
     finding_ids: list[str] = field(default_factory=list)
     findings_reopened: int = 0
-    # The kill switch stopped the run; what was found before that is kept.
+    # The kill switch (or a stop of this scan) ended the run early; what was
+    # found before that is kept.
     halted: bool = False
+    # Ended by a stop of this one scan rather than the kill switch.
+    stopped: bool = False
     # Why the results are incomplete ("" = the whole plan ran).
     partial_reason: str = ""
 
@@ -153,6 +187,7 @@ def _run_engines(
     scan_id: uuid.UUID | None = None,
     auth_headers: dict[str, str] | None = None,
     rate_limit: int | None = None,
+    halt_check: Callable[[], bool] = killswitch.is_halted,
 ) -> tuple[list, dict]:
     raw: list = []
     report: dict = {}
@@ -163,12 +198,12 @@ def _run_engines(
             _PROGRESS[scan_id] = live
         refused: list[str] = []
         if engine.is_available():
-            with ProxyThread(ctx, halt_check=killswitch.is_halted) as proxy:
+            with ProxyThread(ctx, halt_check=halt_check) as proxy:
                 result = engine.run(
                     base_url,
                     proxy.proxy_url,
                     templates_dir=nuclei_templates_dir,
-                    halt_check=killswitch.is_halted,
+                    halt_check=halt_check,
                     on_progress=live.update,
                     auth_headers=auth_headers,
                     rate_limit=rate_limit,
@@ -284,6 +319,11 @@ def run_scan(
     ctx = build_context(target, project, allow_destructive=allow_destructive)
     rate, timeout, max_requests, user_agent, nuclei_rate = _plan_settings(scan.plan)
     request_log = RequestLog(scan.id, write_request or db.add)
+    scan_id = scan.id
+
+    def halted_now() -> bool:
+        """The global kill switch, or a stop requested for this scan alone."""
+        return killswitch.is_halted() or scan_id in _STOP_REQUESTED
 
     # Authenticated scan: build the session and log in before any probe, so the
     # whole run reaches the target's authenticated surface. A login failure
@@ -292,7 +332,7 @@ def run_scan(
     client = ScopedHttpClient(
         ctx,
         rate_limiter=RateLimiter(rate),
-        halt_check=killswitch.is_halted,
+        halt_check=halted_now,
         on_record=request_log,
         auth=auth_session,
         timeout=timeout,
@@ -331,8 +371,10 @@ def run_scan(
     # Per check: why it did not run to the end ("" = it did).
     check_detail: dict[str, str] = {}
     engines_report: dict = {}
-    # Baseline checks that ran to the end.
+    stopped = False
+    # Baseline checks that ran to the end, and those that raised.
     finished: set[str] = set()
+    check_failed: set[str] = set()
     halted = False
     partial: list[str] = []
 
@@ -367,14 +409,32 @@ def run_scan(
                 check_detail[tc.value] = f"stopped — the request budget of {e.limit} was reached"
                 partial.append(f"the request budget of {e.limit} was reached")
             except ScanHalted:
-                check_detail[tc.value] = "stopped by the kill switch"
+                check_detail[tc.value] = "stopped before it finished"
                 raise
             except Exception as e:  # one broken check must not sink the rest of the run
                 log.exception("check %s failed in scan %s", tc.value, scan.id)
-                check_detail[tc.value] = f"failed: {type(e).__name__}: {str(e)[:200]}"
+                check_detail[tc.value] = (
+                    f"Check did not finish ({type(e).__name__}: {str(e)[:200]})"
+                )
+                check_failed.add(tc.value)
                 partial.append(f"the {tc.value} check failed")
             finally:
                 check_requests[tc.value] = client.request_count - before
+
+        # Nothing answered: the checks above saw no responses, so "no findings"
+        # would be a false all-clear. Fail the run and say why instead.
+        if client.records and not client.answered:
+            refused = [r for r in client.records if not r.allowed]
+            if len(refused) == len(client.records):
+                why = "; ".join(refused[0].reasons) or "refused"
+                message = (
+                    f"Every request was refused by the egress policy ({why}). Nothing was tested."
+                )
+            else:
+                failure = next((r for r in client.records if r.allowed and r.reasons), None)
+                why = failure.reasons[0] if failure else "no response"
+                message = f"The target did not answer any request ({why}). Nothing was tested."
+            raise ScanAborted(message, client.request_count, len(refused))
 
         nuclei_templates_dir = (
             nuclei.resolve_templates_dir(db)
@@ -389,12 +449,13 @@ def run_scan(
             scan.id,
             auth_headers=auth_session.engine_headers() if auth_session is not None else None,
             rate_limit=nuclei_rate,
+            halt_check=halted_now,
         )
         for rf in engine_raw:
             raw_pairs.append((rf, None))
-        if engine_classes and killswitch.is_halted():
-            # An engine stops itself on the kill switch and returns what it had.
-            raise ScanHalted("Scanning halted by the kill switch")
+        if engine_classes and halted_now():
+            # An engine stops itself when halted and returns what it had.
+            raise ScanHalted("Scanning halted")
 
         # Destructive classes run only when the two-key authorization held above.
         if allow_destructive and not budget_spent:
@@ -407,15 +468,17 @@ def run_scan(
                 partial.append(f"the request budget of {e.limit} was reached")
     except ScanHalted:
         halted = True
-        partial.insert(0, "halted by the kill switch")
+        # The kill switch outranks a single stop: if both are set, it was killed.
+        stopped = scan_id in _STOP_REQUESTED and not killswitch.is_halted()
+        why = "stopped by a user" if stopped else "halted by the kill switch"
+        partial.insert(0, why)
         for tc in baseline_classes:
             check_requests.setdefault(tc.value, 0)
             if tc.value not in finished:
-                check_detail.setdefault(tc.value, "not run — halted by the kill switch")
+                check_detail.setdefault(tc.value, f"not run — {why}")
         for tc in engine_classes:
             engines_report.setdefault(
-                tc.value,
-                {"available": True, "findings": 0, "detail": "not run — halted by the kill switch"},
+                tc.value, {"available": True, "findings": 0, "detail": f"not run — {why}"}
             )
 
     floor = Severity(scan.severity_floor)
@@ -457,6 +520,8 @@ def run_scan(
             # scan" is never read as "fixed" for the findings it would report.
             "complete": not detail,
         }
+        if tc.value in check_failed:
+            coverage[tc.value]["failed"] = True
     for name, entry in engines_report.items():
         coverage[name] = {**entry, "findings": kept.get(name, 0)}
         coverage[name]["below_floor"] = below_floor.get(name, 0)
@@ -473,6 +538,7 @@ def run_scan(
         finding_ids=finding_ids,
         findings_reopened=reopened,
         halted=halted,
+        stopped=halted and stopped,
         # De-duplicated, in the order they happened.
         partial_reason="; ".join(dict.fromkeys(partial)),
     )
@@ -591,12 +657,28 @@ def execute(
     scan.status = ScanStatus.RUNNING
     scan.started_at = scan.started_at or datetime.now(UTC)
     db.flush()
+    _ACTIVE.add(scan.id)
     try:
         outcome = run_scan(db, scan, write_request)
-    except ScanHalted:  # halted before any probe could be collected (e.g. at login)
-        scan.status = ScanStatus.KILLED
-        scan.error = "Halted by the kill switch"
-        scan.partial_reason = "halted by the kill switch"
+    except ScanHalted as e:  # halted before any probe could be collected (e.g. at login)
+        scan.requests_made = e.requests_made
+        scan.requests_blocked = e.requests_blocked
+        if scan.id in _STOP_REQUESTED and not killswitch.is_halted():
+            scan.status = ScanStatus.CANCELLED
+            scan.error = "Stopped before it finished"
+            scan.partial_reason = "stopped by a user"
+        else:
+            scan.status = ScanStatus.KILLED
+            scan.error = "Halted by the kill switch"
+            scan.partial_reason = "halted by the kill switch"
+        scan.finished_at = datetime.now(UTC)
+        db.flush()
+        return scan
+    except ScanAborted as e:
+        scan.status = ScanStatus.FAILED
+        scan.error = str(e)[:1000]
+        scan.requests_made = e.requests_made
+        scan.requests_blocked = e.requests_blocked
         scan.finished_at = datetime.now(UTC)
         db.flush()
         return scan
@@ -609,6 +691,8 @@ def execute(
         return scan
     finally:
         _PROGRESS.pop(scan.id, None)
+        _ACTIVE.discard(scan.id)
+        _STOP_REQUESTED.discard(scan.id)
     scan.requests_made = outcome.requests_made
     scan.requests_blocked = outcome.requests_blocked
     scan.findings_new = outcome.findings_new
@@ -617,7 +701,11 @@ def execute(
     scan.engines = outcome.engines
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
-    if outcome.halted:
+    if outcome.stopped:
+        # One scan was stopped; what it found before that is kept.
+        scan.status = ScanStatus.CANCELLED
+        scan.error = "Stopped before it finished; what it had found is kept"
+    elif outcome.halted:
         # Traffic stopped; what was found before the halt is kept.
         scan.status = ScanStatus.KILLED
         scan.error = "Halted by the kill switch"
@@ -641,7 +729,7 @@ def recover_interrupted(db: Session) -> int:
     now = datetime.now(UTC)
     for scan in stuck:
         scan.status = ScanStatus.FAILED
-        scan.error = "Interrupted: the API restarted while this scan was running. Run it again."
+        scan.error = "Interrupted: the service restarted during this run. Plan the scan again."
         scan.finished_at = now
     db.flush()
     return len(stuck)
@@ -668,6 +756,16 @@ def launch_background(scan_id, sessionmaker, on_done=None) -> threading.Thread:
         if on_done is not None:
             on_done(scan_id)
 
-    thread = threading.Thread(target=_job, daemon=True)
+    def _guarded() -> None:
+        try:
+            _job()
+        finally:
+            _ACTIVE.discard(scan_id)
+            _STOP_REQUESTED.discard(scan_id)
+
+    # Claimed before the thread starts, so a stop that arrives in the gap between
+    # approval and the first request is still delivered to this run.
+    _ACTIVE.add(scan_id)
+    thread = threading.Thread(target=_guarded, daemon=True)
     thread.start()
     return thread

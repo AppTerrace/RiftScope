@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, X } from "lucide-react";
+import { Check, RotateCw, Square, X } from "lucide-react";
 
 import { Button } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
@@ -38,8 +38,36 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
     onError: (e) => toast("Couldn't reject", { tone: "error", description: (e as ApiError).message }),
   });
 
-  // Both actions call scans:run endpoints; viewers without it would only get a 403.
+  const stop = useMutation({
+    mutationFn: () => api.post<Scan>(`/scans/${scan.id}/stop`),
+    onSuccess: (s) => {
+      invalidate();
+      // A live run ends at its next request; the poll picks up the final status.
+      toast(s.status === "cancelled" ? "Scan stopped" : "Stopping — it ends at its next request");
+    },
+    onError: (e) => toast("Couldn't stop", { tone: "error", description: (e as ApiError).message }),
+  });
+
+  // All actions call scans:run endpoints; viewers without it would only get a 403.
   if (!can("scans:run")) return null;
+
+  if (scan.status === "running" || scan.status === "approved") {
+    return (
+      <Button
+        size={size}
+        variant="danger"
+        loading={stop.isPending}
+        // After a successful request the run is already winding down.
+        disabled={stop.isSuccess}
+        onClick={(e) => {
+          e.stopPropagation();
+          stop.mutate();
+        }}
+      >
+        <Square /> {stop.isSuccess ? "Stopping…" : "Stop"}
+      </Button>
+    );
+  }
 
   if (scan.status === "awaiting_approval") {
     return (
@@ -72,4 +100,35 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
     );
   }
   return null;
+}
+
+const ENDED = new Set(["completed", "failed", "killed", "cancelled"]);
+
+/** Plan the same scan again (same profile, intensity, engine and Focus scope).
+ *  It is a new plan and waits for approval like any other. A destructive
+ *  opt-in is never carried over: that choice is made fresh each time. */
+export function PlanAgainButton({ scan }: { scan: Scan }) {
+  const qc = useQueryClient();
+  const { can } = useAuth();
+  const again = useMutation({
+    mutationFn: () =>
+      api.post<Scan>(`/targets/${scan.target_id}/scans`, {
+        profile: scan.profile,
+        intensity: scan.intensity,
+        use_nuclei: (scan.plan.test_classes ?? []).includes("nuclei"),
+        function_ids: (scan.plan.scoped_endpoints ?? []).map((ep) => ep.function_id),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["scans"] });
+      qc.invalidateQueries({ queryKey: ["target", scan.target_id] });
+      toast("Scan planned again", { tone: "success", description: "It waits for approval before it runs." });
+    },
+    onError: (e) => toast("Couldn't plan the scan", { tone: "error", description: (e as ApiError).message }),
+  });
+  if (!can("scans:run") || !ENDED.has(scan.status)) return null;
+  return (
+    <Button size="sm" loading={again.isPending} onClick={() => again.mutate()}>
+      <RotateCw /> Plan again
+    </Button>
+  );
 }
