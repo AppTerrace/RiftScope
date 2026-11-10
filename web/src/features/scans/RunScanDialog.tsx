@@ -1,5 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Check, ListChecks, Radar, ShieldAlert, ShieldCheck, Swords, X } from "lucide-react";
+import {
+  Ban,
+  Check,
+  ChevronDown,
+  ListChecks,
+  Radar,
+  ShieldAlert,
+  ShieldCheck,
+  Swords,
+  Users,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -16,7 +27,8 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError, errorReasons } from "@/lib/api";
-import { DATA_SENSITIVITY, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
+import { cn } from "@/lib/cn";
+import { DATA_SENSITIVITY, SCAN_INTENSITY, SCAN_PROFILE, TEST_CLASS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type {
   CatalogFunction,
@@ -26,12 +38,26 @@ import type {
   ScanProfile,
   SystemState,
   Target,
+  TestClass,
 } from "@/lib/types";
+import type { ScanSettingsPayload } from "@/lib/types_ext";
 
 type Phase = "configure" | "review";
 
+/** What each intensity runs by default; "Choose checks" starts from it. Mirrors
+ *  the presets in api/app/scanning/planner.py. */
+const PASSIVE: TestClass[] = ["security_headers", "banner_disclosure", "insecure_cookies", "cors_misconfig"];
+const ACTIVE: TestClass[] = [...PASSIVE, "verbose_errors", "input_reflection", "open_redirect"];
+const PRESET: Record<ScanIntensity, TestClass[]> = {
+  passive: PASSIVE,
+  active: ACTIVE,
+  safe: ACTIVE,
+  thorough: [...ACTIVE, "directory_listing", "sensitive_files"],
+};
+const BASELINE = PRESET.thorough;
+
 export function RunScanDialog({ target, trigger }: { target: Target; trigger: React.ReactNode }) {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("configure");
@@ -41,6 +67,25 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
   const [note, setNote] = useState("");
   const [functionIds, setFunctionIds] = useState<string[]>([]);
   const [destructive, setDestructive] = useState(false);
+  // Advanced: a custom check selection (null = the intensity's preset) and rate.
+  const [advanced, setAdvanced] = useState(false);
+  const [customChecks, setCustomChecks] = useState<TestClass[] | null>(null);
+  const [rate, setRate] = useState("");
+
+  const settings = useQuery({
+    queryKey: ["scan-settings"],
+    queryFn: () => api.get<ScanSettingsPayload>("/system/scan-settings"),
+    enabled: open,
+  });
+  const disabledChecks = new Set(settings.data?.settings.disabled_checks ?? []);
+  const defaultRate = settings.data
+    ? { passive: settings.data.settings.rate_passive, thorough: settings.data.settings.rate_thorough }[
+        intensity as "passive" | "thorough"
+      ] ?? settings.data.settings.rate_active
+    : null;
+  const selectedChecks = (customChecks ?? PRESET[intensity]).filter((c) => !disabledChecks.has(c));
+  const rateNumber = rate.trim() === "" ? null : Number(rate);
+  const rateInvalid = rateNumber !== null && !(rateNumber >= 0.1 && rateNumber <= 50);
 
   const halted = useQuery({
     queryKey: ["scan-state"],
@@ -86,6 +131,10 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
         function_ids: profile === "focus" ? functionIds : [],
         destructive: destructive && destructiveAuthorized,
         use_nuclei: useNuclei && nucleiAvailable,
+        // Only sent when the selection differs from the preset, so an ordinary
+        // scan keeps following the intensity.
+        ...(customChecks ? { checks: selectedChecks } : {}),
+        ...(rateNumber !== null && !rateInvalid ? { rate_per_second: rateNumber } : {}),
       }),
     onSuccess: (s) => {
       setScan(s);
@@ -98,6 +147,8 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
       }
     },
   });
+  // Four eyes: when the approval policy asks for it, the requester cannot approve.
+  const needsOther = !!scan?.plan.second_approver_required && scan.requested_by === user?.id;
 
   const approve = useMutation({
     mutationFn: () => api.post<Scan>(`/scans/${scan!.id}/approve`, { note }),
@@ -119,6 +170,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
       setOpen(false);
       toast("Plan rejected", { tone: "default" });
     },
+    onError: (e) => toast("Couldn't reject", { tone: "error", description: (e as ApiError).message }),
   });
 
   function invalidate() {
@@ -135,8 +187,19 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setIntensity("active");
     setFunctionIds([]);
     setDestructive(false);
+    setUseNuclei(false);
+    setAdvanced(false);
+    setCustomChecks(null);
+    setRate("");
     setSyncedPool("");
     plan.reset();
+  }
+
+  function toggleCheck(c: TestClass) {
+    setCustomChecks((cur) => {
+      const base = cur ?? PRESET[intensity];
+      return base.includes(c) ? base.filter((x) => x !== c) : BASELINE.filter((x) => x === c || base.includes(x));
+    });
   }
 
   function toggleFn(id: string) {
@@ -145,6 +208,8 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
 
   const focusEmpty = profile === "focus" && (catalog.data?.length ?? 0) === 0;
   const focusUnselected = profile === "focus" && functionIds.length === 0;
+
+  const nothingToRun = selectedChecks.length === 0 && !(useNuclei && nucleiAvailable);
 
   const blocked = plan.error instanceof ApiError && plan.error.status === 409;
   const blockReasons = blocked ? errorReasons(plan.error) : [];
@@ -169,15 +234,22 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
               <Button size="sm" variant="danger" loading={reject.isPending} onClick={() => reject.mutate()}>
                 <X /> Reject
               </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                loading={approve.isPending}
-                disabled={!canApprove}
-                onClick={() => approve.mutate()}
-              >
-                <Check /> Approve & run
-              </Button>
+              {needsOther ? (
+                // The plan is saved and waiting; leaving it is the way forward.
+                <Button size="sm" variant="primary" onClick={() => setOpen(false)}>
+                  <Users /> Leave for a second approver
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={approve.isPending}
+                  disabled={!canApprove}
+                  onClick={() => approve.mutate()}
+                >
+                  <Check /> Approve & run
+                </Button>
+              )}
             </>
           ) : (
             <>
@@ -188,7 +260,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
                 size="sm"
                 variant="primary"
                 loading={plan.isPending}
-                disabled={halted.data?.scanning_halted || focusUnselected}
+                disabled={halted.data?.scanning_halted || focusUnselected || nothingToRun || rateInvalid}
                 onClick={() => plan.mutate()}
               >
                 <Radar /> Build plan
@@ -205,7 +277,13 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
             </div>
           </div>
         ) : phase === "review" && scan ? (
-          <PlanReview scan={scan} note={note} setNote={setNote} canApprove={canApprove} />
+          <PlanReview
+            scan={scan}
+            note={note}
+            setNote={setNote}
+            canApprove={canApprove}
+            needsOther={needsOther}
+          />
         ) : (
           <div className="space-y-4">
             <div>
@@ -226,7 +304,10 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
               <Segmented<ScanIntensity>
                 label="Scan intensity"
                 value={intensity}
-                onChange={setIntensity}
+                onChange={(i) => {
+                  setIntensity(i);
+                  setCustomChecks(null); // a new preset replaces a custom selection
+                }}
                 options={(["passive", "active", "thorough"] as ScanIntensity[]).map((i) => ({
                   value: i,
                   label: SCAN_INTENSITY[i].label,
@@ -273,6 +354,91 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
                 )}
               </div>
             )}
+
+            {/* Advanced: pick the checks yourself and set this scan's request rate. */}
+            <div className="rounded-[var(--radius-md)] border border-border">
+              <button
+                type="button"
+                aria-expanded={advanced}
+                onClick={() => setAdvanced((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm text-fg hover:bg-surface-hover"
+              >
+                <span>
+                  <span className="font-medium">Checks and rate</span>
+                  <span className="ml-2 font-mono text-2xs text-fg-subtle">
+                    {selectedChecks.length} check{selectedChecks.length === 1 ? "" : "s"}
+                    {customChecks ? " · custom" : ""}
+                    {(rateNumber ?? defaultRate) !== null && ` · ${rateNumber ?? defaultRate} req/s`}
+                  </span>
+                </span>
+                <ChevronDown className={cn("size-3.5 text-fg-subtle transition-transform", advanced && "rotate-180")} />
+              </button>
+              {advanced && (
+                <div className="space-y-3 border-t border-border p-3">
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                    {BASELINE.map((c) => {
+                      const off = disabledChecks.has(c);
+                      return (
+                        <label
+                          key={c}
+                          title={off ? "Switched off in Scan configuration" : TEST_CLASS[c].hint}
+                          className={cn(
+                            "flex items-center gap-2 rounded-[var(--radius-sm)] px-1 py-0.5 text-xs",
+                            off ? "cursor-not-allowed text-fg-subtle line-through" : "cursor-pointer text-fg hover:bg-surface-hover",
+                          )}
+                        >
+                          <Checkbox
+                            checked={!off && selectedChecks.includes(c)}
+                            disabled={off}
+                            onCheckedChange={() => toggleCheck(c)}
+                            aria-label={TEST_CLASS[c].label}
+                          />
+                          {TEST_CLASS[c].label}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {customChecks && (
+                    <button
+                      type="button"
+                      className="text-xs text-fg-muted underline hover:text-fg"
+                      onClick={() => setCustomChecks(null)}
+                    >
+                      Back to the {SCAN_INTENSITY[intensity].label} preset
+                    </button>
+                  )}
+                  <div>
+                    <Label htmlFor="scan-rate" className="mb-1.5 block">
+                      Requests per second
+                    </Label>
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-24 shrink-0">
+                        <Input
+                          id="scan-rate"
+                          type="number"
+                          min={0.1}
+                          max={50}
+                          step={0.5}
+                          value={rate}
+                          aria-invalid={rateInvalid}
+                          onChange={(e) => setRate(e.target.value)}
+                          placeholder={defaultRate !== null ? String(defaultRate) : "default"}
+                          className="font-mono text-xs"
+                        />
+                      </div>
+                      <span className={cn("text-xs", rateInvalid ? "text-danger" : "text-fg-subtle")}>
+                        {rateInvalid
+                          ? "Between 0.1 and 50"
+                          : "Leave empty for the intensity's rate; lower it for a fragile target."}
+                      </span>
+                    </div>
+                  </div>
+                  {nothingToRun && (
+                    <p className="text-xs text-danger">Select at least one check.</p>
+                  )}
+                </div>
+              )}
+            </div>
 
             {nucleiAvailable && (
               <div className="rounded-[var(--radius-md)] border border-border p-3">
@@ -336,12 +502,16 @@ function PlanReview({
   note,
   setNote,
   canApprove,
+  needsOther,
 }: {
   scan: Scan;
   note: string;
   setNote: (v: string) => void;
   canApprove: boolean;
+  needsOther: boolean;
 }) {
+  const checks = scan.plan.test_classes ?? [];
+  const destructiveClasses = scan.plan.destructive_classes ?? [];
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -351,8 +521,8 @@ function PlanReview({
         <Badge tone="outline" mono>awaiting approval</Badge>
         {scan.destructive && (
           <Badge tone="danger">
-            <Swords /> Destructive · {scan.plan.destructive_classes.length} class
-            {scan.plan.destructive_classes.length === 1 ? "" : "es"}
+            <Swords /> Destructive · {destructiveClasses.length} class
+            {destructiveClasses.length === 1 ? "" : "es"}
           </Badge>
         )}
       </div>
@@ -360,12 +530,23 @@ function PlanReview({
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border">
         <Stat label="Profile" value={SCAN_PROFILE[scan.profile].label} />
         <Stat label="Intensity" value={SCAN_INTENSITY[scan.intensity].label} />
-        <Stat label="Checks" value={String(scan.plan.test_classes.length)} />
-        <Stat label="Est. requests" value={String(scan.plan.estimated_requests)} />
+        <Stat
+          label="Est. requests"
+          value={`≤ ${scan.plan.estimated_requests ?? "—"}`}
+        />
+        <Stat label="Rate" value={`${scan.plan.rate_per_second ?? "—"} req/s`} />
+      </div>
+
+      <div className="flex flex-wrap gap-1">
+        {checks.map((tc) => (
+          <Badge key={tc} tone="outline" mono>
+            {TEST_CLASS[tc as TestClass]?.label ?? tc}
+          </Badge>
+        ))}
       </div>
 
       <ul className="space-y-1 rounded-[var(--radius-md)] border border-border p-2.5">
-        {scan.plan.notes.map((n) => (
+        {(scan.plan.notes ?? []).map((n) => (
           <li key={n} className="flex items-start gap-1.5 text-xs text-fg-muted">
             <Check className="mt-0.5 size-3 shrink-0 text-accent-text" />
             {n}
@@ -373,7 +554,15 @@ function PlanReview({
         ))}
       </ul>
 
-      {canApprove ? (
+      {needsOther ? (
+        <div className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
+          <Users className="mt-0.5 size-4 shrink-0 text-fg-muted" />
+          <p className="text-xs text-fg-muted">
+            The approval policy requires a second person. This plan is saved and waiting on the
+            Scans dashboard — ask another reviewer to approve it. You can still reject it.
+          </p>
+        </div>
+      ) : canApprove ? (
         <div>
           <Label htmlFor="approve-note" className="mb-1.5 block">
             Decision note

@@ -115,6 +115,8 @@ export interface WordlistEntry {
 export interface WordlistCategory {
   category: string;
   label: string;
+  /** What the list drives, in one line. */
+  hint: string;
   defaults: string[];
   effective: string[];
   entries: WordlistEntry[];
@@ -147,4 +149,47 @@ export interface HeaderRule extends HeaderRuleValues {
 
 export interface HeaderRules {
   rules: HeaderRule[];
+}
+
+// ── Engine settings (Scan configuration) ────────────────────────────────────
+export type SecondApprover = "off" | "destructive" | "always";
+
+export interface ScanSettings {
+  rate_passive: number;
+  rate_active: number;
+  rate_thorough: number;
+  request_timeout_seconds: number;
+  /** 0 = no cap. */
+  max_requests_per_scan: number;
+  user_agent: string;
+  nuclei_rate_limit: number;
+  disabled_checks: string[];
+  second_approver: SecondApprover;
+}
+
+export interface ScanSettingsPayload {
+  settings: ScanSettings;
+  defaults: ScanSettings;
+  checks: { id: string; label: string }[];
+  updated_at: string | null;
+}
+
+export interface WordlistBulkResult {
+  added: number;
+  skipped: string[];
+  invalid: { value: string; reason: string }[];
+}
+
+/** The whole scan configuration as one portable document. */
+export interface ScanConfigDocument {
+  version: number;
+  settings: Partial<ScanSettings>;
+  wordlists: { category: string; value: string; signature: string | null; enabled: boolean }[];
+  header_rules: Record<string, unknown>[];
+}
+
+export interface ScanConfigImportResult {
+  settings_changed: number;
+  wordlist_entries: number;
+  header_rules: number;
 }

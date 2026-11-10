@@ -245,24 +245,39 @@ export interface Scan {
   id: string;
   project_id: string;
   target_id: string;
+  /** Who planned it — the approval policy may require a different approver. */
+  requested_by: string;
   status: ScanStatus;
   profile: ScanProfile;
   intensity: ScanIntensity;
   severity_floor: Severity;
   test_classes: string[];
   destructive: boolean;
-  plan: ScanPlan;
-  /** Per-check coverage, keyed by test class. requests/below_floor are absent on older runs. */
+  /** Empty ({}) for a scan the gate blocked before a plan was built. */
+  plan: Partial<ScanPlan>;
+  /** Per-check coverage, keyed by test class. requests/below_floor/complete are absent on older runs. */
   engines: Record<
     string,
-    { available: boolean; findings: number; detail: string; requests?: number; below_floor?: number }
+    {
+      available: boolean;
+      findings: number;
+      detail: string;
+      requests?: number;
+      below_floor?: number;
+      /** False when the check did not run to the end (halt, budget, failure). */
+      complete?: boolean;
+    }
   >;
   requests_made: number;
   requests_blocked: number;
   findings_new: number;
   findings_total: number;
+  /** Findings closed as fixed that this run observed again. */
+  findings_reopened: number;
   blocked_reasons: string[];
   error: string;
+  /** Why the results are incomplete (kill switch, request budget, a failed check). */
+  partial_reason: string;
   approved_at: string | null;
   decision_note: string;
   started_at: string | null;
@@ -298,6 +313,15 @@ export interface ScanPlan {
   scoped_endpoints: ScopedEndpoint[];
   destructive_classes: string[];
   notes: string[];
+  // Engine settings frozen into the plan (absent on plans made before they existed).
+  timeout_seconds?: number;
+  max_requests?: number;
+  user_agent?: string;
+  nuclei_rate_limit?: number;
+  /** Checks the selection asked for but Scan configuration has switched off. */
+  skipped_checks?: string[];
+  /** The approval policy requires someone other than the requester. */
+  second_approver_required?: boolean;
 }
 
 export interface ScanRow extends Scan {

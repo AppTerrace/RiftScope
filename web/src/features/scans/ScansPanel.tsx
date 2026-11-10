@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Radar } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Badge,
@@ -54,9 +54,27 @@ export function ScansPanel({ targetId }: { targetId: string }) {
   const query = useQuery({
     queryKey: ["target", targetId, "scans"],
     queryFn: () => api.get<ScanRow[]>(`/targets/${targetId}/scans`),
+    // Follow a scan to its end, so the row doesn't sit on "Running" forever.
+    refetchInterval: (q) =>
+      (q.state.data as ScanRow[] | undefined)?.some((s) => ["approved", "running"].includes(s.status))
+        ? 1500
+        : false,
   });
 
   const all = useMemo(() => query.data ?? [], [query.data]);
+  // When a scan finishes, its findings are new: refresh the target's findings
+  // and the project's per-target summary rather than leaving them stale.
+  const qc = useQueryClient();
+  const activeCount = all.filter((s) => ["approved", "running"].includes(s.status)).length;
+  const wasActive = useRef(0);
+  useEffect(() => {
+    if (activeCount < wasActive.current) {
+      qc.invalidateQueries({ queryKey: ["target", targetId, "findings"] });
+      qc.invalidateQueries({ queryKey: ["findings"] });
+      qc.invalidateQueries({ queryKey: ["project-targets"] });
+    }
+    wasActive.current = activeCount;
+  }, [activeCount, qc, targetId]);
   // Offer only the statuses and profiles these scans actually have.
   const statuses = useMemo(() => [...new Set(all.map((s) => s.status))], [all]);
   const profiles = useMemo(() => [...new Set(all.map((s) => s.profile))], [all]);

@@ -288,7 +288,12 @@ function Catalog({
     onSuccess: (updated) => {
       qc.setQueryData(["spec", spec.id], updated);
       onApproved();
-      toast(`Catalog approved — ${updated.approved_count} functions in scope`, { tone: "success" });
+      toast(
+        updated.approved_count === 0
+          ? "Every function excluded — nothing is in scope for a Focus scan"
+          : `Catalog approved — ${updated.approved_count} functions in scope`,
+        { tone: "success" },
+      );
     },
     onError: (e) => toast("Couldn't approve", { tone: "error", description: (e as ApiError).message }),
   });
@@ -356,7 +361,7 @@ function Catalog({
             loading={approve.isPending}
             onClick={() => approve.mutate()}
           >
-            <Check /> Approve {checked.size} of {all}
+            <Check /> {checked.size === 0 ? `Exclude all ${all}` : `Approve ${checked.size} of ${all}`}
           </Button>
         </div>
       )}

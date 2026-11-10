@@ -10,7 +10,9 @@ import type { Scan } from "@/lib/types";
 /** Inline approve/reject actions, reused in the dashboard and detail. */
 export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) {
   const qc = useQueryClient();
-  const { can } = useAuth();
+  const { can, user } = useAuth();
+  // Four eyes: when the approval policy asks for it, the requester cannot approve.
+  const needsOther = !!scan.plan.second_approver_required && scan.requested_by === user?.id;
   function invalidate() {
     qc.invalidateQueries({ queryKey: ["scans"] });
     qc.invalidateQueries({ queryKey: ["scan", scan.id] });
@@ -57,12 +59,14 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
           size={size}
           variant="primary"
           loading={approve.isPending}
+          disabled={needsOther}
+          title={needsOther ? "You requested this scan — a second person must approve it" : undefined}
           onClick={(e) => {
             e.stopPropagation();
             approve.mutate();
           }}
         >
-          <Check /> Approve
+          <Check /> {needsOther ? "Needs a second approver" : "Approve"}
         </Button>
       </div>
     );
