@@ -14,6 +14,7 @@ from app.models import Scan, ScanRequest, User
 from app.offline import service as offline_service
 from app.rbac import Permission
 from app.scanning import killswitch, nuclei, wordlists
+from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
 from app.scanning.runner import launch_background
@@ -93,7 +94,16 @@ def plan_scan(
         wordlists=wordlists.load(db),
         use_nuclei=body.use_nuclei,
         nuclei_available=nuclei.availability(db)["available"],
+        settings=scan_settings.load(db),
+        only_checks=body.checks,
+        rate_per_second=body.rate_per_second,
     )
+    if not plan.test_classes and not plan.destructive_classes:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "This plan has nothing to run: every selected check is switched off in "
+            "Scan configuration (or none was selected)",
+        )
     scan = Scan(
         project_id=target.project_id,
         target_id=target.id,
@@ -122,6 +132,8 @@ def plan_scan(
             "intensity": body.intensity.value,
             "estimated_requests": plan.estimated_requests,
             "destructive": body.destructive,
+            "checks": [t.value for t in plan.test_classes],
+            "rate_per_second": plan.rate_per_second,
         },
     )
     db.commit()
@@ -204,6 +216,19 @@ def approve_scan(
             status.HTTP_409_CONFLICT,
             "Destructive testing is no longer authorized for this project",
         )
+    # Four eyes, when the approval policy asks for it: the person who planned a
+    # scan cannot be the one who lets it run. Checked against the plan (what the
+    # requester was told) and the current policy (it may have been tightened since).
+    policy = scan_settings.load(db)
+    if scan.requested_by == actor.id and (
+        scan.plan.get("second_approver_required")
+        or policy.needs_second_approver(destructive=scan.destructive)
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "The approval policy requires a second person: a plan cannot be approved "
+            "by the user who requested it",
+        )
     scan.status = ScanStatus.APPROVED
     scan.approved_by = actor.id
     scan.approved_at = datetime.now(UTC)
@@ -242,6 +267,8 @@ def approve_scan(
                     "status": done.status.value,
                     "findings_total": done.findings_total,
                     "findings_new": done.findings_new,
+                    "findings_reopened": done.findings_reopened,
+                    "partial_reason": done.partial_reason,
                     "requests_made": done.requests_made,
                     "requests_blocked": done.requests_blocked,
                     "error": done.error,

@@ -10,8 +10,8 @@ def _pdf():
 
 def test_lead_creates_project(client, make_user, login, org) -> None:
     login(make_user(Role.LEAD))
-    now = "2026-11-01T09:00:00Z"
-    end = "2026-11-30T17:00:00Z"
+    now = "2099-11-01T09:00:00Z"
+    end = "2099-11-30T17:00:00Z"
     r = client.post(
         "/api/projects",
         json={

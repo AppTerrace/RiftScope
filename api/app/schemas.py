@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
 from app.rbac import Permission, Role
 from app.security import MIN_PASSWORD_LENGTH
@@ -353,6 +353,7 @@ class TargetRowOut(TargetOut):
 # ── Phase 2: scans & findings ────────────────────────────────────────────────
 
 from app.enums import (  # noqa: E402
+    BASELINE_TEST_CLASSES,
     CatalogFunctionStatus,
     Confidence,
     DataSensitivity,
@@ -365,6 +366,7 @@ from app.enums import (  # noqa: E402
     ScanStatus,
     Severity,
     SpecFormat,
+    TestClass,
 )
 
 
@@ -379,6 +381,21 @@ class ScanStartIn(BaseModel):
     # Opt in to the Nuclei template engine. Honored only when Nuclei is runnable
     # (binary installed and templates imported); silently ignored otherwise.
     use_nuclei: bool = False
+    # Run only these built-in checks instead of the intensity's preset. Checks
+    # switched off in Scan configuration are still not run.
+    checks: list[TestClass] | None = None
+    # Requests per second for this scan, instead of the intensity's configured rate.
+    rate_per_second: float | None = Field(default=None, ge=0.1, le=50.0)
+
+    @field_validator("checks")
+    @classmethod
+    def _baseline_checks(cls, v: list[TestClass] | None) -> list[TestClass] | None:
+        if v is None:
+            return None
+        extra = [c.value for c in v if c not in BASELINE_TEST_CLASSES]
+        if extra:
+            raise ValueError(f"Not a built-in check: {', '.join(extra)}")
+        return v
 
 
 class ScanDecisionIn(BaseModel):
@@ -395,6 +412,8 @@ class ScanOut(BaseModel):
     id: _uuid.UUID
     project_id: _uuid.UUID
     target_id: _uuid.UUID
+    # Who planned it — the approval policy may require a different approver.
+    requested_by: _uuid.UUID
     status: ScanStatus
     profile: ScanProfile
     intensity: ScanIntensity
@@ -407,8 +426,12 @@ class ScanOut(BaseModel):
     requests_blocked: int
     findings_new: int
     findings_total: int
+    # Findings closed as fixed that this run observed again.
+    findings_reopened: int = 0
     blocked_reasons: list[str]
     error: str
+    # Why the results are incomplete (kill switch, request budget, a failed check).
+    partial_reason: str = ""
     approved_at: datetime | None
     decision_note: str
     started_at: datetime | None
@@ -444,9 +467,32 @@ class SystemStateOut(BaseModel):
 
 class WordlistEntryIn(BaseModel):
     category: str
-    value: str
-    signature: str | None = None
+    value: str = Field(max_length=4096)
+    signature: str | None = Field(default=None, max_length=1024)
     enabled: bool = True
+
+
+class WordlistBulkIn(BaseModel):
+    """Add many entries to one list at once (one per line in the UI)."""
+
+    category: str
+    values: list[str] = Field(min_length=1, max_length=2000)
+
+
+class WordlistBulkOut(BaseModel):
+    added: int
+    # Already in the list (as a built-in or an earlier entry) — left as they were.
+    skipped: list[str]
+    # Rejected, with the reason.
+    invalid: list[dict[str, str]]
+
+
+class WordlistDefaultToggleIn(BaseModel):
+    """Turn a built-in entry off (enabled=false) or back on (enabled=true)."""
+
+    category: str
+    value: str = Field(max_length=4096)
+    enabled: bool
 
 
 class WordlistEntryPatch(BaseModel):
@@ -467,6 +513,7 @@ class WordlistEntryOut(BaseModel):
 class WordlistCategoryOut(BaseModel):
     category: str
     label: str
+    hint: str = ""
     defaults: list[str]
     effective: list[str]
     entries: list[WordlistEntryOut]
@@ -512,6 +559,32 @@ class HeaderRuleOut(HeaderRuleValues):
     origin: Literal["builtin", "overridden", "disabled", "custom"]
     # The built-in values for this header, when there is one (for "reset" + compare).
     default: HeaderRuleValues | None = None
+
+
+class ScanSettingsOut(BaseModel):
+    """The effective engine settings, the built-in defaults beside them, and
+    the checks an admin can switch off."""
+
+    settings: dict
+    defaults: dict
+    checks: list[dict[str, str]]
+    updated_at: datetime | None = None
+
+
+class ScanConfigExport(BaseModel):
+    """The whole scan configuration as one portable document: move it between
+    instances, keep it in version control, or restore it after a rebuild."""
+
+    version: int = 1
+    settings: dict = Field(default_factory=dict)
+    wordlists: list[dict] = Field(default_factory=list, max_length=20000)
+    header_rules: list[dict] = Field(default_factory=list, max_length=2000)
+
+
+class ScanConfigImportOut(BaseModel):
+    settings_changed: int
+    wordlist_entries: int
+    header_rules: int
 
 
 class HeaderRulesOut(BaseModel):
@@ -709,10 +782,12 @@ class CatalogFunctionUpdateIn(BaseModel):
 class CatalogApproveIn(BaseModel):
     """Approve the catalog: the listed functions become APPROVED, the rest EXCLUDED.
 
-    An empty list approves every parsed function.
+    Omit the list to approve every parsed function. An empty list is taken at
+    its word — nothing is approved, everything is excluded — so unticking every
+    function can never widen a Focus scan's scope to all of them.
     """
 
-    approved_function_ids: list[_uuid.UUID] = Field(default_factory=list)
+    approved_function_ids: list[_uuid.UUID] | None = None
     note: str = Field(default="", max_length=2000)
 
 

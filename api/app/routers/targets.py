@@ -381,6 +381,12 @@ def test_target_auth(
     """Try the stored credentials against the target now, through the same gate
     and egress boundary a scan uses. Sends real traffic, so the target must be
     actionable."""
+    from app.scanning import killswitch
+    from app.scanning import settings as scan_settings
+
+    # A test login is real traffic to the target, so the kill switch stops it too.
+    if killswitch.is_halted():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     target = get_target_or_404(db, actor, target_id)
     try:
         assert_actionable(target)
@@ -389,7 +395,7 @@ def test_target_auth(
             status.HTTP_409_CONFLICT, {"message": "Target is not actionable", "reasons": e.reasons}
         ) from e
 
-    result = _run_auth_test(target)
+    result = _run_auth_test(target, scan_settings.load(db))
     audit.record(
         db,
         actor=actor,
@@ -405,21 +411,27 @@ def test_target_auth(
     return result
 
 
-def _run_auth_test(target: Target) -> TargetAuthTestOut:
+def _run_auth_test(target: Target, cfg=None) -> TargetAuthTestOut:
     """Perform a one-shot login/credential probe and report the (scrubbed) outcome."""
+    from app.scanning import killswitch
+    from app.scanning import settings as scan_settings
     from app.scanning.auth import AuthError, AuthSession
     from app.scanning.ratelimit import RateLimiter
     from app.scanning.runner import build_context
-    from app.scanning.transport import EgressDenied, RequestFailed, ScopedHttpClient
+    from app.scanning.transport import EgressDenied, RequestFailed, ScanHalted, ScopedHttpClient
 
     spec = target_auth.spec_from_target(target)
     if not spec.active:
         return TargetAuthTestOut(ok=False, detail="No authentication is configured for this target")
     session = AuthSession(spec)
+    cfg = cfg or scan_settings.DEFAULTS
     client = ScopedHttpClient(
         build_context(target, target.project),
-        rate_limiter=RateLimiter(4.0),
+        rate_limiter=RateLimiter(cfg.rate_active),
         auth=session,
+        halt_check=killswitch.is_halted,
+        timeout=cfg.request_timeout_seconds,
+        user_agent=cfg.user_agent,
     )
     scrub = session.scrubber()
     try:
@@ -433,6 +445,8 @@ def _run_auth_test(target: Target) -> TargetAuthTestOut:
         return TargetAuthTestOut(ok=False, detail=f"Blocked by egress policy: {reasons}")
     except RequestFailed as e:
         return TargetAuthTestOut(ok=False, detail=scrub(f"Request failed: {e.detail}"))
+    except ScanHalted:
+        return TargetAuthTestOut(ok=False, detail="Scanning is halted by the kill switch")
     ok = resp.status < 400
     # Captured cookies are secrets too; rebuild the scrubber before formatting.
     scrub = session.scrubber()

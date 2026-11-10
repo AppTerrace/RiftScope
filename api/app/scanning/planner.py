@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from app.enums import (
+    BASELINE_TEST_CLASSES,
     DESTRUCTIVE_TEST_CLASSES,
     DestructiveClass,
     ScanIntensity,
@@ -22,6 +23,9 @@ from app.enums import (
     TestClass,
 )
 from app.models import Target
+from app.scanning import settings as scan_settings
+from app.scanning.settings import ScanSettings
+from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
 
 # Destructive checks are stubs; this is only a per-reviewer traffic estimate.
@@ -68,29 +72,46 @@ _PROFILE_FLOOR: dict[ScanProfile, Severity] = {
     ScanProfile.FOCUS: Severity.INFO,
 }
 
-# rough per-check request estimate, so the reviewer sees the traffic volume
-_CHECK_REQUESTS: dict[TestClass, int] = {
-    TestClass.SECURITY_HEADERS: 1,
-    TestClass.BANNER_DISCLOSURE: 1,
-    TestClass.VERBOSE_ERRORS: 1,
-    TestClass.INPUT_REFLECTION: 8,
-    TestClass.DIRECTORY_LISTING: 12,
-    TestClass.INSECURE_COOKIES: 1,
-    TestClass.CORS_MISCONFIG: 1,
-    TestClass.OPEN_REDIRECT: 6,
-    TestClass.SENSITIVE_FILES: 12,
-}
+# The header-reading checks all look at one shared GET of the page.
+_PAGE_CHECKS = frozenset(
+    {
+        TestClass.SECURITY_HEADERS,
+        TestClass.BANNER_DISCLOSURE,
+        TestClass.INSECURE_COOKIES,
+        TestClass.CORS_MISCONFIG,
+    }
+)
+
+
+def estimate_requests(checks: list[TestClass], wordlists: Wordlists, urls: int) -> int:
+    """An upper bound on the requests the built-in checks send.
+
+    ``urls`` is how many URLs the per-page checks visit (the base URL plus each
+    Focus-scoped endpoint). Host-wide checks run once whatever that number is.
+    The parameter probes stop at their first hit, so real traffic is often lower."""
+    present = set(checks)
+    per_url = 0
+    if present & _PAGE_CHECKS:
+        per_url += 1  # one shared GET
+    if TestClass.CORS_MISCONFIG in present:
+        per_url += 1  # the Origin-reflection probe
+    if TestClass.INPUT_REFLECTION in present:
+        per_url += len(wordlists.reflection_params)
+    if TestClass.OPEN_REDIRECT in present:
+        per_url += len(wordlists.redirect_params)
+    host = 0
+    if TestClass.VERBOSE_ERRORS in present:
+        host += 1
+    if TestClass.DIRECTORY_LISTING in present:
+        host += len(wordlists.dirs)
+    if TestClass.SENSITIVE_FILES in present:
+        host += len(wordlists.sensitive_files)
+    return per_url * max(urls, 1) + host
+
 
 # Nuclei is template-driven; its real request count can't be known ahead of time.
 # A nominal figure keeps the reviewer's estimate sane and above a baseline scan.
 _NUCLEI_NOMINAL_REQUESTS = 150
-
-_RATE: dict[ScanIntensity, float] = {
-    ScanIntensity.PASSIVE: 2.0,
-    ScanIntensity.ACTIVE: 4.0,
-    ScanIntensity.THOROUGH: 8.0,
-    ScanIntensity.SAFE: 4.0,
-}
 
 
 @dataclass
@@ -105,6 +126,15 @@ class ScanPlan:
     # Destructive classes, only populated when a destructive scan is authorized.
     destructive_classes: list[DestructiveClass] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # Engine settings frozen at plan time, so the run matches what was approved.
+    timeout_seconds: float = scan_settings.DEFAULTS.request_timeout_seconds
+    max_requests: int = scan_settings.DEFAULTS.max_requests_per_scan
+    user_agent: str = scan_settings.DEFAULTS.user_agent
+    nuclei_rate_limit: int = scan_settings.DEFAULTS.nuclei_rate_limit
+    # Checks the intensity would run but Scan configuration has switched off.
+    skipped_checks: list[TestClass] = field(default_factory=list)
+    # True when the approval policy requires someone other than the requester.
+    second_approver_required: bool = False
 
     def as_dict(self) -> dict:
         return {
@@ -116,6 +146,12 @@ class ScanPlan:
             "scoped_endpoints": self.scoped_endpoints,
             "destructive_classes": [d.value for d in self.destructive_classes],
             "notes": self.notes,
+            "timeout_seconds": self.timeout_seconds,
+            "max_requests": self.max_requests,
+            "user_agent": self.user_agent,
+            "nuclei_rate_limit": self.nuclei_rate_limit,
+            "skipped_checks": [t.value for t in self.skipped_checks],
+            "second_approver_required": self.second_approver_required,
         }
 
 
@@ -132,25 +168,34 @@ def build_plan(
     wordlists: Wordlists | None = None,
     use_nuclei: bool = False,
     nuclei_available: bool = False,
+    settings: ScanSettings | None = None,
+    only_checks: list[TestClass] | None = None,
+    rate_per_second: float | None = None,
 ) -> ScanPlan:
-    # Copy: _INTENSITY_CHECKS holds shared module lists we must not mutate.
-    checks = list(_INTENSITY_CHECKS[intensity])
+    """Resolve a scan request into the concrete plan a human reviews.
+
+    ``only_checks`` narrows the run to those built-in checks (a custom
+    selection instead of the intensity's preset); ``rate_per_second`` overrides
+    the intensity's configured rate for this one scan."""
+    cfg = settings or scan_settings.DEFAULTS
+    wl = wordlists or DEFAULT_WORDLISTS
+    if only_checks is not None:
+        wanted = set(only_checks)
+        selected = [c for c in BASELINE_TEST_CLASSES if c in wanted]
+    else:
+        # Copy: _INTENSITY_CHECKS holds shared module lists we must not mutate.
+        selected = list(_INTENSITY_CHECKS[intensity])
+    skipped = [c for c in selected if c in cfg.disabled]
+    checks = [c for c in selected if c not in cfg.disabled]
     # The Nuclei engine is added only when requested AND actually runnable
     # (binary present and templates imported).
     run_nuclei = use_nuclei and nuclei_available
-    if run_nuclei:
-        checks.append(TestClass.NUCLEI)
     floor = _PROFILE_FLOOR[profile]
     scoped = scoped_endpoints or []
-    # The list-driven checks send one request per wordlist entry; when the resolved
-    # lists are known (operator-tuned), the estimate reflects their sizes.
-    per_check = dict(_CHECK_REQUESTS)
-    if wordlists is not None:
-        per_check[TestClass.DIRECTORY_LISTING] = len(wordlists.dirs)
-        per_check[TestClass.SENSITIVE_FILES] = len(wordlists.sensitive_files)
-        per_check[TestClass.OPEN_REDIRECT] = len(wordlists.redirect_params)
-        per_check[TestClass.INPUT_REFLECTION] = len(wordlists.reflection_params)
-    est = sum(per_check.get(c, 1) for c in checks)
+    est = estimate_requests(checks, wl, urls=1 + len(scoped))
+    if run_nuclei:
+        checks.append(TestClass.NUCLEI)
+    rate = rate_per_second if rate_per_second is not None else cfg.rate_for(intensity)
     # Destructive classes ride on top of the baseline plan and are only ever added
     # here when the caller has already verified the two-key authorization.
     destructive_classes = list(DESTRUCTIVE_TEST_CLASSES) if destructive else []
@@ -160,28 +205,48 @@ def build_plan(
         if destructive
         else "Non-destructive: GET/HEAD/OPTIONS only, all traffic scope-enforced"
     )
+    selection = "custom selection" if only_checks is not None else "intensity"
     notes = [
         f"{profile.value.title()} profile — "
         + ("report High/Critical only" if floor == Severity.HIGH else "report all severities"),
-        f"{normalize_intensity(intensity).value.title()} intensity — {len(checks)} check types",
+        f"{normalize_intensity(intensity).value.title()} {selection} — "
+        f"{len(checks)} check types at {rate:g} requests/second",
         method_note,
     ]
+    if skipped:
+        notes.append(
+            "Switched off in Scan configuration, not run: "
+            + ", ".join(c.value.replace("_", " ") for c in skipped)
+        )
     if profile == ScanProfile.FOCUS and scoped:
         notes.append(f"Focus: scoped to {len(scoped)} approved spec function(s)")
-        est += len(scoped)
     if destructive_classes:
         notes.append(f"Destructive: {len(destructive_classes)} authorized attack class(es)")
         est += sum(_DESTRUCTIVE_REQUESTS.get(d, 1) for d in destructive_classes)
+    if cfg.max_requests_per_scan and est > cfg.max_requests_per_scan:
+        notes.append(
+            f"The estimate exceeds the request budget of {cfg.max_requests_per_scan} — "
+            "the run will stop there and report partial results"
+        )
     if run_nuclei:
         notes.append("Nuclei: template-driven CVE checks — request volume varies with templates")
         est += _NUCLEI_NOMINAL_REQUESTS
+    needs_second = cfg.needs_second_approver(destructive=destructive)
+    if needs_second:
+        notes.append("Approval policy: someone other than the requester must approve this plan")
     return ScanPlan(
         test_classes=checks,
         severity_floor=floor,
         scope_hosts=[target.hostname.lower()],
         estimated_requests=est,
-        rate_per_second=_RATE[intensity],
+        rate_per_second=rate,
         scoped_endpoints=scoped,
         destructive_classes=destructive_classes,
         notes=notes,
+        timeout_seconds=cfg.request_timeout_seconds,
+        max_requests=cfg.max_requests_per_scan,
+        user_agent=cfg.user_agent,
+        nuclei_rate_limit=cfg.nuclei_rate_limit,
+        skipped_checks=skipped,
+        second_approver_required=needs_second,
     )

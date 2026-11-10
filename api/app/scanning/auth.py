@@ -45,6 +45,35 @@ LoginSender = Callable[[str, str, dict[str, str], bytes | None], tuple[int, dict
 _DEFAULT_LOGOUT_MARKERS = ("logout", "signout", "sign-out", "log-out", "/logoff")
 
 
+# A credential header is a name the operator types. It must be a plain header
+# token, and must not be one that changes where or how the request is routed:
+# a ``Host`` override would send scan traffic to a virtual host nobody verified.
+_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$")
+_FORBIDDEN_HEADERS = frozenset(
+    {
+        "host",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "upgrade",
+        "te",
+        "trailer",
+        "expect",
+        "keep-alive",
+    }
+)
+
+
+def validate_header_name(name: str) -> str:
+    """Return ``name`` if it may carry a credential; raise ``ValueError`` if not."""
+    if not _HEADER_NAME_RE.match(name):
+        raise ValueError("the header name may only contain letters, digits and - _ . ~")
+    low = name.lower()
+    if low in _FORBIDDEN_HEADERS or low.startswith("proxy-"):
+        raise ValueError(f"'{name}' controls request routing and cannot carry a credential")
+    return name
+
+
 class AuthError(Exception):
     """Login could not be completed (bad credentials, unreachable login URL, or
     the logged-in check never passed)."""
@@ -184,9 +213,7 @@ class AuthSession:
         self._verify(send)
         self._logged_in = True
         extra = f", {prefetched} prefetched field(s)" if prefetched else ""
-        self.login_detail = (
-            f"logged in (HTTP {status}, {len(self._cookies)} cookie(s){extra})"
-        )
+        self.login_detail = f"logged in (HTTP {status}, {len(self._cookies)} cookie(s){extra})"
 
     def _prefetch_login_fields(self, send: LoginSender) -> dict[str, str]:
         """GET the login page and return its hidden form fields (best-effort).
@@ -408,17 +435,22 @@ def build_auth_spec(
     if kind == TargetAuthKind.NONE:
         return AuthSpec(kind=kind)
 
-    logout_markers = tuple(
-        m.lower() for m in config.get("logout_markers", _DEFAULT_LOGOUT_MARKERS) if m
-    ) or _DEFAULT_LOGOUT_MARKERS
+    logout_markers = (
+        tuple(m.lower() for m in config.get("logout_markers", _DEFAULT_LOGOUT_MARKERS) if m)
+        or _DEFAULT_LOGOUT_MARKERS
+    )
 
     if kind == TargetAuthKind.HEADER:
-        name = (config.get("header_name") or "Authorization").strip()
+        name = validate_header_name((config.get("header_name") or "Authorization").strip())
         value = secret.get("header_value", "")
         if not value:
             raise ValueError("a header value is required")
+        if "\r" in value or "\n" in value:
+            raise ValueError("a header value cannot contain line breaks")
         return AuthSpec(
-            kind=kind, static_headers={name: value}, logout_markers=logout_markers,
+            kind=kind,
+            static_headers={name: value},
+            logout_markers=logout_markers,
             secrets=(value,),
         )
 
@@ -427,7 +459,10 @@ def build_auth_spec(
         if not value:
             raise ValueError("a cookie value is required")
         return AuthSpec(
-            kind=kind, static_cookie=value, logout_markers=logout_markers, secrets=(value,),
+            kind=kind,
+            static_cookie=value,
+            logout_markers=logout_markers,
+            secrets=(value,),
         )
 
     if kind == TargetAuthKind.API_KEY:
@@ -438,12 +473,22 @@ def build_auth_spec(
             raise ValueError("an API key parameter name is required")
         if not key:
             raise ValueError("an API key value is required")
+        if location != "query":
+            validate_header_name(name)
+            if "\r" in key or "\n" in key:
+                raise ValueError("an API key sent as a header cannot contain line breaks")
         if location == "query":
             return AuthSpec(
-                kind=kind, static_query={name: key}, logout_markers=logout_markers, secrets=(key,),
+                kind=kind,
+                static_query={name: key},
+                logout_markers=logout_markers,
+                secrets=(key,),
             )
         return AuthSpec(
-            kind=kind, static_headers={name: key}, logout_markers=logout_markers, secrets=(key,),
+            kind=kind,
+            static_headers={name: key},
+            logout_markers=logout_markers,
+            secrets=(key,),
         )
 
     if kind == TargetAuthKind.FORM:

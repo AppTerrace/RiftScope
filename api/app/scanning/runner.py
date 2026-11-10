@@ -9,10 +9,14 @@ Execution:
   2. run the plan's checks through the scoped client, which checks the kill
      switch before every request;
   3. normalize, apply the profile's severity floor, dedupe by fingerprint,
-     persist, preserving triage across re-scans;
+     persist, preserving triage across re-scans (a human-confirmed severity is
+     kept; a finding closed as fixed that shows up again is reopened);
   4. record per-check coverage (requests sent, findings kept, findings dropped
      by the floor) and which findings this run produced, so the scan reports
      exactly what it did and what it found.
+
+A run that is cut short — the kill switch, the request budget, or one check
+raising — keeps everything found up to that point and says why it is partial.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from app import triage
 from app.enums import (
     BASELINE_TEST_CLASSES,
     DestructiveClass,
+    FindingStatus,
     ScanEngine,
     ScanStatus,
     Severity,
@@ -48,13 +53,19 @@ from app.scanning import (
     nuclei,
     wordlists,
 )
+from app.scanning import settings as scan_settings
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.ratelimit import RateLimiter
-from app.scanning.transport import RequestRecord, ScanHalted, ScopedHttpClient
+from app.scanning.transport import (
+    RequestBudgetExhausted,
+    RequestRecord,
+    ScanHalted,
+    ScopedHttpClient,
+)
 
 log = logging.getLogger("riftscope.scan")
 
@@ -86,6 +97,11 @@ class ScanOutcome:
     engines: dict
     raw: list[NormalizedFinding] = field(default_factory=list)
     finding_ids: list[str] = field(default_factory=list)
+    findings_reopened: int = 0
+    # The kill switch stopped the run; what was found before that is kept.
+    halted: bool = False
+    # Why the results are incomplete ("" = the whole plan ran).
+    partial_reason: str = ""
 
 
 def build_context(
@@ -136,6 +152,7 @@ def _run_engines(
     nuclei_templates_dir: str | None = None,
     scan_id: uuid.UUID | None = None,
     auth_headers: dict[str, str] | None = None,
+    rate_limit: int | None = None,
 ) -> tuple[list, dict]:
     raw: list = []
     report: dict = {}
@@ -154,6 +171,7 @@ def _run_engines(
                     halt_check=killswitch.is_halted,
                     on_progress=live.update,
                     auth_headers=auth_headers,
+                    rate_limit=rate_limit,
                 )
                 refused = list(proxy.denials)
         else:
@@ -229,6 +247,28 @@ def live_request_writer(sessionmaker) -> tuple[Callable[[ScanRequest], None], Ca
     return write, ldb.close
 
 
+# How an engine's own report says it did not get through its whole run.
+_ENGINE_CUT_SHORT = ("not run", "stopped", "exited with code", "failed to start")
+
+
+def _engine_ran_fully(entry: dict) -> bool:
+    detail = str(entry.get("detail", ""))
+    return bool(entry.get("available")) and not any(m in detail for m in _ENGINE_CUT_SHORT)
+
+
+def _plan_settings(plan: dict) -> tuple[float, float, int, str, int]:
+    """(rate, timeout, max_requests, user_agent, nuclei_rate) frozen into the plan,
+    falling back to the built-in defaults for a plan made before they existed."""
+    d = scan_settings.DEFAULTS
+    return (
+        float(plan.get("rate_per_second", d.rate_active)),
+        float(plan.get("timeout_seconds", d.request_timeout_seconds)),
+        int(plan.get("max_requests", d.max_requests_per_scan)),
+        str(plan.get("user_agent") or d.user_agent),
+        int(plan.get("nuclei_rate_limit", d.nuclei_rate_limit)),
+    )
+
+
 def run_scan(
     db: Session, scan: Scan, write_request: Callable[[ScanRequest], None] | None = None
 ) -> ScanOutcome:
@@ -242,7 +282,7 @@ def run_scan(
     # per-scan opt-in. Either missing => a strictly non-destructive run.
     allow_destructive = bool(scan.destructive and project.allow_destructive)
     ctx = build_context(target, project, allow_destructive=allow_destructive)
-    rate = float(scan.plan.get("rate_per_second", 4.0))
+    rate, timeout, max_requests, user_agent, nuclei_rate = _plan_settings(scan.plan)
     request_log = RequestLog(scan.id, write_request or db.add)
 
     # Authenticated scan: build the session and log in before any probe, so the
@@ -255,6 +295,9 @@ def run_scan(
         halt_check=killswitch.is_halted,
         on_record=request_log,
         auth=auth_session,
+        timeout=timeout,
+        user_agent=user_agent,
+        max_requests=max_requests,
     )
     if auth_session is not None:
         request_log.check = "auth.login"
@@ -285,47 +328,100 @@ def run_scan(
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
     # Requests each baseline check sent, for the per-check coverage report.
     check_requests: dict[str, int] = {}
-    for tc in baseline_classes:
-        request_log.check = tc.value
-        _PROGRESS[scan.id] = {"phase": "checks", "check": tc.value}
-        before = client.request_count
-        for rf in checks.run_check(tc, client, target.base_url, check_ctx):
+    # Per check: why it did not run to the end ("" = it did).
+    check_detail: dict[str, str] = {}
+    engines_report: dict = {}
+    # Baseline checks that ran to the end.
+    finished: set[str] = set()
+    halted = False
+    partial: list[str] = []
+
+    def run_baseline(tc: TestClass) -> None:
+        for rf in checks.iter_check(tc, client, target.base_url, check_ctx):
             raw_pairs.append((rf, None))
+        if tc in checks.HOST_LEVEL_CHECKS:
+            return  # host-wide probes: nothing new to ask per endpoint
         for ep in scoped:
             path = ep.get("path", "") if isinstance(ep, dict) else str(ep)
             fid = ep.get("function_id") if isinstance(ep, dict) else None
             url = target.base_url.rstrip("/") + "/" + path.lstrip("/")
             func_id = uuid.UUID(fid) if fid else None
-            for rf in checks.run_check(tc, client, url, check_ctx):
+            for rf in checks.iter_check(tc, client, url, check_ctx):
                 raw_pairs.append((rf, func_id))
-        check_requests[tc.value] = client.request_count - before
 
-    nuclei_templates_dir = (
-        nuclei.resolve_templates_dir(db)
-        if any(t == TestClass.NUCLEI for t in engine_classes)
-        else None
-    )
-    engine_raw, engines_report = _run_engines(
-        engine_classes,
-        target.base_url,
-        ctx,
-        nuclei_templates_dir,
-        scan.id,
-        auth_headers=auth_session.engine_headers() if auth_session is not None else None,
-    )
-    for rf in engine_raw:
-        raw_pairs.append((rf, None))
+    try:
+        budget_spent = False
+        for tc in baseline_classes:
+            if budget_spent:
+                check_requests[tc.value] = 0
+                check_detail[tc.value] = "not run — the request budget was reached"
+                continue
+            request_log.check = tc.value
+            _PROGRESS[scan.id] = {"phase": "checks", "check": tc.value}
+            before = client.request_count
+            try:
+                run_baseline(tc)
+                finished.add(tc.value)
+            except RequestBudgetExhausted as e:
+                budget_spent = True
+                check_detail[tc.value] = f"stopped — the request budget of {e.limit} was reached"
+                partial.append(f"the request budget of {e.limit} was reached")
+            except ScanHalted:
+                check_detail[tc.value] = "stopped by the kill switch"
+                raise
+            except Exception as e:  # one broken check must not sink the rest of the run
+                log.exception("check %s failed in scan %s", tc.value, scan.id)
+                check_detail[tc.value] = f"failed: {type(e).__name__}: {str(e)[:200]}"
+                partial.append(f"the {tc.value} check failed")
+            finally:
+                check_requests[tc.value] = client.request_count - before
 
-    # Destructive classes run only when the two-key authorization held above.
-    if allow_destructive:
-        for dc in _destructive_classes(scan):
-            request_log.check = dc.value
-            for rf in destructive.run_destructive_check(dc, client, target.base_url):
-                raw_pairs.append((rf, None))
+        nuclei_templates_dir = (
+            nuclei.resolve_templates_dir(db)
+            if any(t == TestClass.NUCLEI for t in engine_classes)
+            else None
+        )
+        engine_raw, engines_report = _run_engines(
+            engine_classes,
+            target.base_url,
+            ctx,
+            nuclei_templates_dir,
+            scan.id,
+            auth_headers=auth_session.engine_headers() if auth_session is not None else None,
+            rate_limit=nuclei_rate,
+        )
+        for rf in engine_raw:
+            raw_pairs.append((rf, None))
+        if engine_classes and killswitch.is_halted():
+            # An engine stops itself on the kill switch and returns what it had.
+            raise ScanHalted("Scanning halted by the kill switch")
+
+        # Destructive classes run only when the two-key authorization held above.
+        if allow_destructive and not budget_spent:
+            try:
+                for dc in _destructive_classes(scan):
+                    request_log.check = dc.value
+                    for rf in destructive.run_destructive_check(dc, client, target.base_url):
+                        raw_pairs.append((rf, None))
+            except RequestBudgetExhausted as e:
+                partial.append(f"the request budget of {e.limit} was reached")
+    except ScanHalted:
+        halted = True
+        partial.insert(0, "halted by the kill switch")
+        for tc in baseline_classes:
+            check_requests.setdefault(tc.value, 0)
+            if tc.value not in finished:
+                check_detail.setdefault(tc.value, "not run — halted by the kill switch")
+        for tc in engine_classes:
+            engines_report.setdefault(
+                tc.value,
+                {"available": True, "findings": 0, "detail": "not run — halted by the kill switch"},
+            )
 
     floor = Severity(scan.severity_floor)
     normalized: list[NormalizedFinding] = []
     below_floor: dict[str, int] = {}
+    scrub = auth_session.scrubber() if auth_session is not None else None
     for rf, func_id in raw_pairs:
         if not _meets_floor(rf.severity, floor):
             below_floor[rf.test_class] = below_floor.get(rf.test_class, 0) + 1
@@ -333,10 +429,9 @@ def run_scan(
         n = normalize(rf, str(target.id))
         if func_id is not None:
             n.extra["catalog_function_id"] = func_id
-        if auth_session is not None:
+        if scrub is not None:
             # Belt-and-braces: a credential must never land in saved evidence,
             # even if a probe echoed the authenticated request back to us.
-            scrub = auth_session.scrubber()
             n.evidence = scrub(n.evidence)
         normalized.append(n)
 
@@ -344,23 +439,28 @@ def run_scan(
     for n in normalized:
         by_fp.setdefault(n.fingerprint, n)
 
-    new_count, finding_ids = _persist(db, scan, list(by_fp.values()))
+    new_count, reopened, finding_ids = _persist(db, scan, list(by_fp.values()))
 
     kept: dict[str, int] = {}
     for n in by_fp.values():
         kept[n.test_class] = kept.get(n.test_class, 0) + 1
     coverage: dict = {}
     for tc in baseline_classes:
+        detail = check_detail.get(tc.value, "")
         coverage[tc.value] = {
             "available": True,
-            "requests": check_requests[tc.value],
+            "requests": check_requests.get(tc.value, 0),
             "findings": kept.get(tc.value, 0),
             "below_floor": below_floor.get(tc.value, 0),
-            "detail": "",
+            "detail": detail,
+            # False when the check did not run to the end, so "not seen by this
+            # scan" is never read as "fixed" for the findings it would report.
+            "complete": not detail,
         }
     for name, entry in engines_report.items():
         coverage[name] = {**entry, "findings": kept.get(name, 0)}
         coverage[name]["below_floor"] = below_floor.get(name, 0)
+        coverage[name]["complete"] = _engine_ran_fully(entry)
 
     requests_blocked = sum(1 for r in client.records if not r.allowed)
     return ScanOutcome(
@@ -371,20 +471,54 @@ def run_scan(
         engines=coverage,
         raw=list(by_fp.values()),
         finding_ids=finding_ids,
+        findings_reopened=reopened,
+        halted=halted,
+        # De-duplicated, in the order they happened.
+        partial_reason="; ".join(dict.fromkeys(partial)),
     )
 
 
-def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tuple[int, list[str]]:
-    """Insert new findings, refresh re-seen ones; return (new count, ids this run hit)."""
+# A human closed these as fixed; seeing the issue again is a regression.
+_RESOLVED = (FindingStatus.CLOSED, FindingStatus.REMEDIATED)
+
+
+def _find_existing(db: Session, scan: Scan, n: NormalizedFinding) -> Finding | None:
+    existing = db.scalar(
+        select(Finding).where(
+            Finding.target_id == scan.target_id, Finding.fingerprint == n.fingerprint
+        )
+    )
+    if existing is not None or n.test_class != TestClass.SECURITY_HEADERS.value:
+        return existing
+    # A header rule's CWE is operator-editable and part of the fingerprint. When
+    # it was changed, the same missing header must stay the same finding (with
+    # its triage history), not become a duplicate under a new fingerprint.
+    moved = db.scalar(
+        select(Finding).where(
+            Finding.target_id == scan.target_id,
+            Finding.test_class == n.test_class,
+            Finding.endpoint == n.endpoint,
+            Finding.param == n.param,
+            Finding.is_manual.is_(False),
+        )
+    )
+    if moved is not None:
+        moved.fingerprint = n.fingerprint
+        moved.cwe = n.cwe
+    return moved
+
+
+def _persist(
+    db: Session, scan: Scan, findings: list[NormalizedFinding]
+) -> tuple[int, int, list[str]]:
+    """Insert new findings, refresh re-seen ones; return (new count, reopened
+    count, ids this run hit)."""
     new_count = 0
+    reopened = 0
     hit: list[Finding] = []
     now = datetime.now(UTC)
     for n in findings:
-        existing = db.scalar(
-            select(Finding).where(
-                Finding.target_id == scan.target_id, Finding.fingerprint == n.fingerprint
-            )
-        )
+        existing = _find_existing(db, scan, n)
         if existing is None:
             # AI/engine proposes a CVSS 4.0 vector and a priority; a human confirms.
             proposed4 = cvss4.propose_from_cvss31(n.cvss_vector, n.severity)
@@ -394,23 +528,23 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tupl
                 project_id=scan.project_id,
                 target_id=scan.target_id,
                 fingerprint=n.fingerprint,
-                title=n.title,
+                title=n.title[:300],
                 description=n.description,
                 severity=n.severity,
                 confidence=n.confidence,
-                cvss_vector=n.cvss_vector,
+                cvss_vector=n.cvss_vector[:100],
                 cvss_score=n.cvss_score,
                 cvss4_vector=proposed4,
                 cvss4_proposed_vector=proposed4,
                 cvss4_score=score4,
                 priority=priority,
-                owasp_category=n.owasp_category,
-                cwe=n.cwe,
+                owasp_category=n.owasp_category[:32],
+                cwe=n.cwe[:32],
                 cve=n.cve,
                 remediation=n.remediation,
                 reference_links=n.references,
-                endpoint=n.endpoint,
-                param=n.param,
+                endpoint=n.endpoint[:2048],
+                param=n.param[:200],
                 evidence=n.evidence,
                 engine=n.engine,
                 test_class=n.test_class,
@@ -426,7 +560,11 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tupl
             existing.last_scan_id = scan.id
             existing.times_seen += 1
             existing.last_seen_at = now
-            existing.severity = n.severity
+            # The engine's rating follows the engine (a tuned rule, a new feed) —
+            # unless a human confirmed the severity, which then stands.
+            if not existing.severity_confirmed:
+                existing.severity = n.severity
+            existing.cvss_vector = n.cvss_vector[:100]
             existing.cvss_score = n.cvss_score
             existing.evidence = n.evidence
             if n.cve:
@@ -434,9 +572,13 @@ def _persist(db: Session, scan: Scan, findings: list[NormalizedFinding]) -> tupl
             if n.remediation:
                 existing.remediation = n.remediation
                 existing.reference_links = n.references
+            if existing.status in _RESOLVED:
+                # Verified fixed, and here it is again.
+                existing.status = FindingStatus.REOPENED
+                reopened += 1
             hit.append(existing)
     db.flush()
-    return new_count, [str(f.id) for f in hit]
+    return new_count, reopened, [str(f.id) for f in hit]
 
 
 def execute(
@@ -451,13 +593,15 @@ def execute(
     db.flush()
     try:
         outcome = run_scan(db, scan, write_request)
-    except ScanHalted:
+    except ScanHalted:  # halted before any probe could be collected (e.g. at login)
         scan.status = ScanStatus.KILLED
         scan.error = "Halted by the kill switch"
+        scan.partial_reason = "halted by the kill switch"
         scan.finished_at = datetime.now(UTC)
         db.flush()
         return scan
     except Exception as e:  # defensive: a scan must never crash the worker
+        log.exception("scan %s failed", scan.id)
         scan.status = ScanStatus.FAILED
         scan.error = str(e)[:1000]
         scan.finished_at = datetime.now(UTC)
@@ -469,13 +613,38 @@ def execute(
     scan.requests_blocked = outcome.requests_blocked
     scan.findings_new = outcome.findings_new
     scan.findings_total = outcome.findings_total
+    scan.findings_reopened = outcome.findings_reopened
     scan.engines = outcome.engines
     scan.finding_ids = outcome.finding_ids
-    # The run is done; humans review each finding through its own status.
-    scan.status = ScanStatus.COMPLETED
+    scan.partial_reason = outcome.partial_reason
+    if outcome.halted:
+        # Traffic stopped; what was found before the halt is kept.
+        scan.status = ScanStatus.KILLED
+        scan.error = "Halted by the kill switch"
+    else:
+        # The run is done; humans review each finding through its own status.
+        scan.status = ScanStatus.COMPLETED
     scan.finished_at = datetime.now(UTC)
     db.flush()
     return scan
+
+
+def recover_interrupted(db: Session) -> int:
+    """Fail scans left 'approved' or 'running' by a process that has since died.
+
+    Scans run in threads of the API process, so a restart ends them without a
+    trace: the row would say "running" forever and the dashboard would wait on
+    it. Called once at startup, before any new scan can start."""
+    stuck = list(
+        db.scalars(select(Scan).where(Scan.status.in_((ScanStatus.APPROVED, ScanStatus.RUNNING))))
+    )
+    now = datetime.now(UTC)
+    for scan in stuck:
+        scan.status = ScanStatus.FAILED
+        scan.error = "Interrupted: the API restarted while this scan was running. Run it again."
+        scan.finished_at = now
+    db.flush()
+    return len(stuck)
 
 
 def launch_background(scan_id, sessionmaker, on_done=None) -> threading.Thread:

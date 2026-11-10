@@ -1,0 +1,127 @@
+"""Engine settings — the operator-tunable knobs every scan runs with.
+
+Probe lists and header rules say *what* a scan looks for; these say *how* it
+behaves on the wire: how fast it sends, how long it waits, how much it may send
+in total, how it identifies itself, which checks are switched off everywhere,
+and whether a plan needs a second person to approve it.
+
+One row (``ScanSettingsRow``, id=1) stores only the values an admin changed;
+anything absent falls back to the built-in default, so new settings added later
+need no data migration. Settings are read when a scan is *planned* and frozen
+into its plan, so the reviewer approves exactly what will run.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from sqlalchemy.orm import Session
+
+from app.enums import BASELINE_TEST_CLASSES, ScanIntensity, TestClass
+from app.scanning.transport import DEFAULT_TIMEOUT, DEFAULT_USER_AGENT
+
+# Who may approve a scan plan.
+#   off          — anyone with scans:run, including the person who planned it;
+#   destructive  — a destructive plan needs a different approver (four eyes);
+#   always       — every plan needs a different approver.
+SecondApprover = Literal["off", "destructive", "always"]
+
+MAX_RATE = 50.0
+_BASELINE_VALUES = tuple(t.value for t in BASELINE_TEST_CLASSES)
+
+
+class ScanSettings(BaseModel):
+    """The effective engine settings. Field defaults are the built-in values."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    # Requests per second, per intensity. Lower is gentler on a fragile target.
+    rate_passive: float = Field(default=2.0, ge=0.1, le=MAX_RATE)
+    rate_active: float = Field(default=4.0, ge=0.1, le=MAX_RATE)
+    rate_thorough: float = Field(default=8.0, ge=0.1, le=MAX_RATE)
+    # How long one request may take before it is abandoned.
+    request_timeout_seconds: float = Field(default=DEFAULT_TIMEOUT, ge=1.0, le=60.0)
+    # Hard cap on requests the built-in checks send in one scan (0 = no cap).
+    # When reached the scan stops probing and keeps what it found.
+    max_requests_per_scan: int = Field(default=5000, ge=0, le=1_000_000)
+    # Sent on every request, so the target's owner can recognise (or allow-list)
+    # assessment traffic in their logs and WAF.
+    user_agent: str = Field(default=DEFAULT_USER_AGENT, min_length=1, max_length=200)
+    # Nuclei's own request rate (it does not use the built-in limiter).
+    nuclei_rate_limit: int = Field(default=20, ge=1, le=500)
+    # Built-in checks switched off for every scan.
+    disabled_checks: tuple[str, ...] = ()
+    second_approver: SecondApprover = "off"
+
+    @field_validator("user_agent")
+    @classmethod
+    def _printable(cls, v: str) -> str:
+        v = v.strip()
+        if not v or any(not (32 <= ord(c) < 127) for c in v):
+            raise ValueError("User-Agent must be printable ASCII with no line breaks")
+        return v
+
+    @field_validator("disabled_checks")
+    @classmethod
+    def _known_checks(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        unknown = sorted(set(v) - set(_BASELINE_VALUES))
+        if unknown:
+            raise ValueError(f"Unknown check(s): {', '.join(unknown)}")
+        # Stable order, no duplicates.
+        return tuple(c for c in _BASELINE_VALUES if c in v)
+
+    def rate_for(self, intensity: ScanIntensity) -> float:
+        return {
+            ScanIntensity.PASSIVE: self.rate_passive,
+            ScanIntensity.THOROUGH: self.rate_thorough,
+        }.get(intensity, self.rate_active)
+
+    @property
+    def disabled(self) -> frozenset[TestClass]:
+        return frozenset(TestClass(c) for c in self.disabled_checks)
+
+    def needs_second_approver(self, *, destructive: bool) -> bool:
+        return self.second_approver == "always" or (
+            self.second_approver == "destructive" and destructive
+        )
+
+
+DEFAULTS = ScanSettings()
+
+
+def changed_values(settings: ScanSettings) -> dict:
+    """Only the fields that differ from the built-in defaults (what is stored)."""
+    current = settings.model_dump(mode="json")
+    base = DEFAULTS.model_dump(mode="json")
+    return {k: v for k, v in current.items() if v != base[k]}
+
+
+def load(db: Session) -> ScanSettings:
+    """The effective settings: stored overrides on top of the defaults. A stored
+    value that no longer validates (a tightened bound, a removed check) is
+    dropped rather than breaking every scan."""
+    from app.models import ScanSettingsRow
+
+    row = db.get(ScanSettingsRow, 1)
+    stored = dict(row.values) if row is not None and row.values else {}
+    if not stored:
+        return DEFAULTS
+    try:
+        return ScanSettings(**stored)
+    except ValidationError as e:
+        bad = {str(err["loc"][0]) for err in e.errors() if err.get("loc")}
+        return ScanSettings(**{k: v for k, v in stored.items() if k not in bad})
+
+
+def save(db: Session, settings: ScanSettings, user_id) -> ScanSettings:
+    from app.models import ScanSettingsRow
+
+    row = db.get(ScanSettingsRow, 1)
+    if row is None:
+        row = ScanSettingsRow(id=1)
+        db.add(row)
+    row.values = changed_values(settings)
+    row.updated_by = user_id
+    db.flush()
+    return settings

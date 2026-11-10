@@ -16,11 +16,13 @@ same scope, window and address checks as everything else.
 
 from __future__ import annotations
 
+import ipaddress
 import socket
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.policy import EgressContext, evaluate
@@ -31,6 +33,8 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # EgressContext carries allow_destructive (the two-key destructive authorization).
 DESTRUCTIVE_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
 MAX_BODY_BYTES = 64 * 1024
+DEFAULT_USER_AGENT = "RiftScope/0.1 (+authorized assessment)"
+DEFAULT_TIMEOUT = 8.0
 
 
 class EgressDenied(Exception):
@@ -46,6 +50,17 @@ class NonDestructiveViolation(Exception):
 
 class ScanHalted(Exception):
     """Raised when the global kill switch stops a scan mid-flight."""
+
+
+class RequestBudgetExhausted(Exception):
+    """Raised when a scan has sent its configured maximum number of requests.
+
+    A safety cap, not an error: the runner stops probing, keeps what it found
+    and reports the run as partial."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        super().__init__(f"Request budget of {limit} reached")
 
 
 class RequestFailed(Exception):
@@ -88,34 +103,114 @@ def _resolve(host: str) -> list[str]:
     return ips
 
 
-# Injected in production with an httpx-backed sender; tests pass a fake. The
+# Tests inject a fake with this shape; production uses :func:`pinned_send`, which
+# additionally connects to the exact address the egress policy vetted. The
 # (optional) headers and body carry authentication and login form data.
 Sender = Callable[
     [str, str, float, dict[str, str] | None, bytes | None], tuple[int, dict[str, str], str]
 ]
 
 
-def _httpx_sender(
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _outbound_proxy_applies(url: str) -> bool:
+    """True when the environment routes this URL through an outbound HTTP proxy.
+
+    Behind a forward proxy the proxy resolves the name itself, so a pin on our
+    side cannot bind it (and an HTTPS tunnel cannot carry a separate SNI name);
+    the request is then sent by hostname, as before."""
+    parts = urlsplit(url)
+    proxies = urllib.request.getproxies()
+    if not (proxies.get(parts.scheme) or proxies.get("all")):
+        return False
+    try:
+        return not urllib.request.proxy_bypass(parts.hostname or "")
+    except OSError:
+        return True
+
+
+def _pin_url(url: str, ip: str) -> tuple[str, str]:
+    """Rewrite ``url`` to connect to ``ip``; return (pinned url, Host header)."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    port = f":{parts.port}" if parts.port else ""
+    ip_host = f"[{ip}]" if ":" in ip else ip
+    host_header = (f"[{host}]" if ":" in host else host) + port
+    pinned = urlunsplit((parts.scheme, ip_host + port, parts.path, parts.query, ""))
+    return pinned, host_header
+
+
+def _read_capped(resp) -> str:
+    """Read at most MAX_BODY_BYTES of the body, so a huge (or endless) response
+    cannot exhaust the scanner's memory."""
+    chunks: list[bytes] = []
+    size = 0
+    for chunk in resp.iter_bytes():
+        chunks.append(chunk)
+        size += len(chunk)
+        if size >= MAX_BODY_BYTES:
+            break
+    raw = b"".join(chunks)[:MAX_BODY_BYTES]
+    try:
+        return raw.decode(resp.encoding or "utf-8", errors="replace")
+    except LookupError:  # a charset Python doesn't know
+        return raw.decode("utf-8", errors="replace")
+
+
+def pinned_send(
     method: str,
     url: str,
     timeout: float,
     headers: dict[str, str] | None = None,
     body: bytes | None = None,
+    *,
+    ips: list[str] | None = None,
+    user_agent: str = DEFAULT_USER_AGENT,
 ) -> tuple[int, dict[str, str], str]:
+    """Send one request, connecting only to addresses the egress policy vetted.
+
+    Resolving the name a second time at connect would let a hostile DNS answer
+    differ from the one that was checked (DNS rebinding: public address for the
+    policy, internal address for the socket). So the connection goes to the
+    vetted IP, with the original name kept in ``Host`` and TLS SNI — certificate
+    verification still runs against the hostname."""
     import httpx
 
-    final_headers = {"User-Agent": "RiftScope/0.1 (+authorized assessment)"}
+    final_headers = {"User-Agent": user_agent}
     if headers:
         final_headers.update(headers)
-    resp = httpx.request(
-        method,
-        url,
-        timeout=timeout,
-        follow_redirects=False,
-        headers=final_headers,
-        content=body,
-    )
-    return resp.status_code, dict(resp.headers), resp.text[:MAX_BODY_BYTES]
+    host = urlsplit(url).hostname or ""
+    pin = bool(ips) and not _is_ip_literal(host) and not _outbound_proxy_applies(url)
+    attempts: list[tuple[str, dict[str, str], dict]] = []
+    if pin:
+        for ip in ips or []:
+            pinned, host_header = _pin_url(url, ip)
+            # A caller-supplied Host (never set by the engine itself) must not
+            # redirect the request to another virtual host.
+            hdrs = {k: v for k, v in final_headers.items() if k.lower() != "host"}
+            hdrs["Host"] = host_header
+            attempts.append((pinned, hdrs, {"sni_hostname": host}))
+    else:
+        attempts.append((url, final_headers, {}))
+
+    last: Exception | None = None
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        for send_url, hdrs, ext in attempts:
+            try:
+                with client.stream(
+                    method, send_url, headers=hdrs, content=body, extensions=ext
+                ) as resp:
+                    return resp.status_code, dict(resp.headers), _read_capped(resp)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                last = e  # this address is unreachable; try the next vetted one
+    assert last is not None  # noqa: S101 — attempts is never empty
+    raise last
 
 
 class ScopedHttpClient:
@@ -125,19 +220,26 @@ class ScopedHttpClient:
         *,
         rate_limiter: RateLimiter,
         resolver: Callable[[str], list[str]] = _resolve,
-        sender: Sender = _httpx_sender,
+        sender: Sender | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
-        timeout: float = 8.0,
+        timeout: float = DEFAULT_TIMEOUT,
         halt_check: Callable[[], bool] | None = None,
         on_record: Callable[[RequestRecord], None] | None = None,
         auth: AuthSession | None = None,
+        user_agent: str = DEFAULT_USER_AGENT,
+        max_requests: int = 0,
     ) -> None:
         self.ctx = ctx
         self.rate_limiter = rate_limiter
         self.resolver = resolver
+        # None = the built-in sender, pinned to the vetted address.
         self.sender = sender
         self.now = now
         self.timeout = timeout
+        self.user_agent = user_agent
+        # Hard cap on requests actually sent (0 = unlimited).
+        self.max_requests = max_requests
+        self.sent = 0
         self.halt_check = halt_check
         self.on_record = on_record  # e.g. a scan's live request log
         self.auth = auth
@@ -169,7 +271,11 @@ class ScopedHttpClient:
         if self.halt_check is not None and self.halt_check():
             raise ScanHalted("Scanning halted by the kill switch")
 
-    def request(self, method: str, url: str) -> ScopedResponse:
+    def request(
+        self, method: str, url: str, headers: dict[str, str] | None = None
+    ) -> ScopedResponse:
+        """One probe. ``headers`` are extra request headers a check needs (an
+        ``Origin`` for a CORS probe); authentication is layered on top."""
         method = method.upper()
         self._halt_guard()
         if self.auth is not None and self.auth.should_skip(url):
@@ -185,7 +291,7 @@ class ScopedHttpClient:
             raise NonDestructiveViolation(
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )
-        resp = self._dispatch(method, url)
+        resp = self._dispatch(method, url, headers)
         # Session dropped mid-scan? Re-login once and retry the same request.
         if self.auth is not None and self.auth.is_logged_out(resp.status, resp.headers):
             self.auth.invalidate()
@@ -194,12 +300,15 @@ class ScopedHttpClient:
                 self._scrub = self.auth.scrubber()
             except AuthError:
                 return resp  # couldn't re-establish the session; return as-is
-            resp = self._dispatch(method, url)
+            resp = self._dispatch(method, url, headers)
         return resp
 
-    def _dispatch(self, method: str, url: str) -> ScopedResponse:
+    def _dispatch(
+        self, method: str, url: str, extra: dict[str, str] | None = None
+    ) -> ScopedResponse:
         """One probe: apply auth, egress-check, rate-limit, send, record."""
-        send_url, headers = (self.auth.decorate(url, {})) if self.auth is not None else (url, {})
+        base = dict(extra or {})
+        send_url, headers = self.auth.decorate(url, base) if self.auth is not None else (url, base)
         status, resp_headers, text, elapsed, ips = self._egress_send(
             method, send_url, headers or None, None
         )
@@ -236,12 +345,26 @@ class ScopedHttpClient:
             self._record(RequestRecord(logged_url, method, False, None, decision.reasons))
             raise EgressDenied(url, decision.reasons)
 
+        if self.max_requests and self.sent >= self.max_requests:
+            raise RequestBudgetExhausted(self.max_requests)
+        self.sent += 1
         self.rate_limiter.acquire(host)
         import time as _time
 
         t0 = _time.monotonic()
         try:
-            status, resp_headers, text = self.sender(method, url, self.timeout, headers, body)
+            if self.sender is not None:
+                status, resp_headers, text = self.sender(method, url, self.timeout, headers, body)
+            else:
+                status, resp_headers, text = pinned_send(
+                    method,
+                    url,
+                    self.timeout,
+                    headers,
+                    body,
+                    ips=ips,
+                    user_agent=self.user_agent,
+                )
         except Exception as e:  # network error, timeout, TLS failure
             elapsed = int((_time.monotonic() - t0) * 1000)
             self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
@@ -256,5 +379,5 @@ class ScopedHttpClient:
             ips,
         )
 
-    def get(self, url: str) -> ScopedResponse:
-        return self.request("GET", url)
+    def get(self, url: str, headers: dict[str, str] | None = None) -> ScopedResponse:
+        return self.request("GET", url, headers)

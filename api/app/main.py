@@ -91,6 +91,15 @@ def create_app() -> FastAPI:
             with get_sessionmaker()() as db:
                 killswitch.sync_from_db(db)
                 seed_resolutions(db)
+                # Scans run in this process; any still marked running died with
+                # the previous one.
+                from app.scanning.runner import recover_interrupted
+
+                stuck = recover_interrupted(db)
+                if stuck:
+                    logging.getLogger("riftscope").warning(
+                        "marked %d interrupted scan(s) as failed", stuck
+                    )
                 db.commit()
         except Exception as e:  # DB may not be ready in some contexts
             logging.getLogger("riftscope").warning("startup sync skipped: %s", e)

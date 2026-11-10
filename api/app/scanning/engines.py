@@ -28,6 +28,8 @@ from app.config import get_settings
 from app.enums import Confidence, ScanEngine, Severity
 from app.scanning.normalize import RawFinding, canonical_cves
 
+DEFAULT_NUCLEI_RATE_LIMIT = 20
+
 _NUCLEI_SEVERITY = {
     "info": Severity.INFO,
     "low": Severity.LOW,
@@ -64,6 +66,7 @@ class Engine:
         halt_check: Callable[[], bool] | None = None,
         on_progress: Callable[[dict], None] | None = None,
         auth_headers: dict[str, str] | None = None,
+        rate_limit: int | None = None,
     ) -> EngineResult:
         raise NotImplementedError
 
@@ -86,6 +89,7 @@ class NucleiEngine(Engine):
         proxy_url: str,
         templates_dir: str,
         auth_headers: dict[str, str] | None = None,
+        rate_limit: int | None = None,
     ) -> list[str]:
         # Authenticated scan: present the session on every template request so
         # Nuclei reaches the target's authenticated surface too.
@@ -109,7 +113,7 @@ class NucleiEngine(Engine):
             "intrusive,dos,fuzz",  # non-destructive only
             "-dast=false",
             "-rate-limit",
-            "20",
+            str(rate_limit or DEFAULT_NUCLEI_RATE_LIMIT),  # Scan configuration → Engine settings
             "-timeout",
             "8",
             "-severity",
@@ -169,7 +173,11 @@ class NucleiEngine(Engine):
                     owasp_category="",
                     cvss_vector=cvss,
                     endpoint=_path_of(item.get("matched-at", base_url_fallback(item))),
-                    param="",
+                    # The template (and matcher) is what tells two results at the
+                    # same URL apart. Most templates carry no CWE, so without it
+                    # every such result would share one fingerprint and all but
+                    # the first would be dropped as duplicates.
+                    param=_template_key(item),
                     evidence=str(item.get("extracted-results") or item.get("matched-at", ""))[
                         :1000
                     ],
@@ -192,6 +200,7 @@ class NucleiEngine(Engine):
         halt_check: Callable[[], bool] | None = None,
         on_progress: Callable[[dict], None] | None = None,
         auth_headers: dict[str, str] | None = None,
+        rate_limit: int | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(self.engine, False, [], "nuclei is not installed on this host")
@@ -215,7 +224,7 @@ class NucleiEngine(Engine):
             }
             try:
                 proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
-                    self.command(base_url, proxy_url, templates_dir, auth_headers),
+                    self.command(base_url, proxy_url, templates_dir, auth_headers, rate_limit),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
@@ -343,6 +352,7 @@ class ZapEngine(Engine):
         halt_check: Callable[[], bool] | None = None,
         on_progress: Callable[[dict], None] | None = None,
         auth_headers: dict[str, str] | None = None,
+        rate_limit: int | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(
@@ -353,6 +363,14 @@ class ZapEngine(Engine):
         return EngineResult(
             self.engine, True, [], "ZAP present; baseline run not executed in this environment"
         )
+
+
+def _template_key(item: dict) -> str:
+    """``template-id`` or ``template-id:matcher`` — a Nuclei result's identity."""
+    template = str(item.get("template-id") or item.get("templateID") or "").strip()
+    matcher = str(item.get("matcher-name") or item.get("extractor-name") or "").strip()
+    key = f"{template}:{matcher}" if template and matcher else template
+    return key[:200]  # Finding.param column width
 
 
 def _path_of(url: str) -> str:

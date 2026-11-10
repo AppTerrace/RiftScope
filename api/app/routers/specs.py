@@ -232,14 +232,16 @@ def approve_catalog(
 ) -> SpecDocumentDetailOut:
     """Approve the catalog: listed functions become APPROVED, the rest EXCLUDED.
 
-    An empty list approves every function in the spec.
+    Omitting the list approves every function in the spec; an empty list
+    approves none.
     """
     spec = _get_spec(db, actor, spec_id)
-    wanted = set(body.approved_function_ids)
+    approve_all = body.approved_function_ids is None
+    wanted = set(body.approved_function_ids or [])
     now = datetime.now(UTC)
     approved = 0
     for fn in spec.functions:
-        is_approved = not wanted or fn.id in wanted
+        is_approved = approve_all or fn.id in wanted
         fn.status = (
             CatalogFunctionStatus.APPROVED if is_approved else CatalogFunctionStatus.EXCLUDED
         )

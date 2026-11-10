@@ -143,7 +143,12 @@ def test_scan_reports_per_check_coverage_and_its_findings(
     coverage = scan["engines"]
     assert set(coverage) == set(scan["plan"]["test_classes"])
     assert sum(c["requests"] for c in coverage.values()) == scan["requests_made"]
-    assert all(c["requests"] >= 1 for c in coverage.values())
+    # The header-reading checks share one GET of the page, so the first of them
+    # sends it and the rest send nothing.
+    assert coverage["security_headers"]["requests"] == 1
+    assert coverage["banner_disclosure"]["requests"] == 0
+    assert all(c["complete"] for c in coverage.values())
+    assert scan["partial_reason"] == ""
     assert sum(c["findings"] for c in coverage.values()) == scan["findings_total"]
 
     findings = client.get(f"/api/scans/{scan['id']}/findings").json()
@@ -154,8 +159,11 @@ def test_scan_reports_per_check_coverage_and_its_findings(
 def test_project_findings_flag_what_the_latest_scan_reported(
     client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    """Findings a newer run of the target no longer reports are flagged, so the
-    Results panel can follow the latest scan instead of accumulating."""
+    """Findings a newer run of the target looked for and no longer reports are
+    flagged, so the Results panel can follow the latest scan instead of
+    accumulating — but only when that run could have seen them."""
+    from app.models import SecurityHeaderRule, User
+
     target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
     _run_full_scan(client, target.id, profile="full")
@@ -163,13 +171,32 @@ def test_project_findings_flag_what_the_latest_scan_reported(
     first = client.get(url).json()
     assert first and all(r["in_latest_scan"] for r in first)
 
-    # A Quick run keeps only High/Critical, so the lower findings go unobserved.
-    latest = _run_full_scan(client, target.id, profile="quick")
+    # A Quick run keeps only High/Critical. It never looked at the lower
+    # findings, so they are still current — not "no longer observed".
+    _run_full_scan(client, target.id, profile="quick")
+    rows = client.get(url).json()
+    assert len(rows) == len(first)
+    assert all(r["in_latest_scan"] for r in rows)
+
+    # A Passive run skips the active checks: their findings stay current too.
+    _run_full_scan(client, target.id, profile="full", intensity="passive")
+    assert all(r["in_latest_scan"] for r in client.get(url).json())
+
+    # Now a full run that does look, and no longer reports one issue (its rule
+    # was switched off): that finding, and only that one, is flagged.
+    db.add(
+        SecurityHeaderRule(
+            header="x-frame-options", enabled=False, created_by=db.query(User).first().id
+        )
+    )
+    db.commit()
+    latest = _run_full_scan(client, target.id, profile="full")
     reported = {f["id"] for f in client.get(f"/api/scans/{latest['id']}/findings").json()}
     rows = client.get(url).json()
     assert len(rows) == len(first)  # history is kept
     assert {r["id"] for r in rows if r["in_latest_scan"]} == reported
-    assert any(not r["in_latest_scan"] for r in rows)
+    gone = [r for r in rows if not r["in_latest_scan"]]
+    assert [r["title"] for r in gone] == ["Missing security header: x-frame-options"]
 
 
 def test_quick_scan_reports_findings_dropped_by_floor(
@@ -335,7 +362,8 @@ def test_scan_logs_every_request_in_order(
     per_check: dict[str, int] = {}
     for r in reqs:
         per_check[r["check"]] = per_check.get(r["check"], 0) + 1
-    assert per_check == {k: v["requests"] for k, v in scan["engines"].items()}
+    # (Checks that reused the shared page sent nothing, so they log nothing.)
+    assert per_check == {k: v["requests"] for k, v in scan["engines"].items() if v["requests"]}
     assert any(r["url"].endswith("/.env") and r["status"] == 200 for r in reqs)
 
     tail = client.get(f"/api/scans/{scan['id']}/requests?after={len(reqs) - 2}").json()

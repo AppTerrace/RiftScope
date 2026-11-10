@@ -11,9 +11,11 @@ import re
 import secrets
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from dataclasses import field as dc_field
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from app.enums import Confidence, Severity, TestClass
+from app.scanning.auth import _split_set_cookie
 from app.scanning.cve_feed import CveHit
 from app.scanning.header_rules import DEFAULT_HEADER_RULES, HeaderRule
 from app.scanning.normalize import RawFinding
@@ -30,9 +32,18 @@ class CheckContext:
     wordlists: Wordlists = DEFAULTS
     header_rules: tuple[HeaderRule, ...] = DEFAULT_HEADER_RULES
     cve_matcher: Callable[[str], list[CveHit]] | None = None
+    # Plain GETs already made in this run, by URL. The header-reading checks
+    # (security headers, banner, cookies, CORS) all look at the same response,
+    # so the page is fetched once per run instead of once per check. Never
+    # shared between runs: build a fresh context for each scan or retest.
+    pages: dict[str, ScopedResponse | None] = dc_field(default_factory=dict, compare=False)
 
 
-DEFAULT_CONTEXT = CheckContext()
+# Checks whose probes are host-wide (fixed paths under the origin), so running
+# them again for each Focus-scoped endpoint would only repeat identical requests.
+HOST_LEVEL_CHECKS = frozenset(
+    {TestClass.VERBOSE_ERRORS, TestClass.DIRECTORY_LISTING, TestClass.SENSITIVE_FILES}
+)
 
 _VERSION_RE = re.compile(r"\d+\.\d+(\.\d+)?")
 
@@ -80,41 +91,25 @@ _KNOWN_VULNERABLE = [
         "PHP CGI before 5.3.12/5.4.2 allows argument injection leading to RCE (CVE-2012-1823).",
     ),
 ]
-_ERROR_SIGNATURES = [
-    "Traceback (most recent call last)",
-    "Exception in thread",
-    "java.lang.",
-    "org.springframework",
-    "System.Web",
-    "ASP.NET",
-    ".php on line",
-    "Warning: ",
-    "Fatal error:",
-    "Notice: Undefined",
-    "ORA-0",
-    "SQLSTATE[",
-    "SQL syntax",
-    "You have an error in your SQL",
-    "psycopg2.",
-    "MongoError",
-    "StackTrace",
-    "NullPointerException",
-    "undefined method",
-    "Uncaught Error",
-    "nginx/",
-    "Whitelabel Error Page",
-    "DEBUG = True",
-]
 _DIRLIST_SIGNATURES = ["<title>Index of /", "<h1>Index of /", "Directory listing for"]
 # A benign off-site marker; a Location pointing here proves an open redirect.
 _REDIRECT_MARKER = "riftscope-oob.example"
 
 
-def _safe_get(client: ScopedHttpClient, url: str) -> ScopedResponse | None:
+def _safe_get(
+    client: ScopedHttpClient, url: str, headers: dict[str, str] | None = None
+) -> ScopedResponse | None:
     try:
-        return client.get(url)
+        return client.get(url, headers) if headers else client.get(url)
     except (RequestFailed, EgressDenied):
         return None
+
+
+def _page(client: ScopedHttpClient, url: str, ctx: CheckContext) -> ScopedResponse | None:
+    """The plain GET of ``url``, fetched at most once per run."""
+    if url not in ctx.pages:
+        ctx.pages[url] = _safe_get(client, url)
+    return ctx.pages[url]
 
 
 def _with_query(base_url: str, params: dict[str, str]) -> str:
@@ -125,7 +120,7 @@ def _with_query(base_url: str, params: dict[str, str]) -> str:
 def check_security_headers(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    resp = _safe_get(client, base_url)
+    resp = _page(client, base_url, ctx)
     if resp is None:
         return
     headers = resp.headers
@@ -155,7 +150,7 @@ def check_security_headers(
 def check_banner_disclosure(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    resp = _safe_get(client, base_url)
+    resp = _page(client, base_url, ctx)
     if resp is None:
         return
     for header in ("server", "x-powered-by", "x-aspnet-version", "x-generator"):
@@ -223,7 +218,7 @@ def check_verbose_errors(
     resp = _safe_get(client, probe_url)
     if resp is None:
         return
-    for sig in _ERROR_SIGNATURES:
+    for sig in ctx.wordlists.error_signatures:
         if sig in resp.text:
             idx = resp.text.find(sig)
             snippet = resp.text[max(0, idx - 40) : idx + 160]
@@ -316,28 +311,45 @@ def check_input_reflection(
             return
 
 
+def _cookie_flags(raw: str) -> list[tuple[str, list[str]]]:
+    """(cookie name, missing flags) for each cookie in a Set-Cookie header value.
+
+    Each cookie is judged on its own attributes: a flag on one cookie says
+    nothing about another, and a cookie *named* ``secure_token`` is not Secure."""
+    out: list[tuple[str, list[str]]] = []
+    for cookie in _split_set_cookie(raw):
+        crumb, *attrs = cookie.split(";")
+        name = crumb.partition("=")[0].strip()
+        if not name or "=" not in crumb:
+            continue
+        present = {a.partition("=")[0].strip().lower() for a in attrs}
+        missing = [f for f in ("secure", "httponly", "samesite") if f not in present]
+        out.append((name, missing))
+    return out
+
+
 def check_insecure_cookies(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    resp = _safe_get(client, base_url)
+    resp = _page(client, base_url, ctx)
     if resp is None:
         return
     raw = resp.headers.get("set-cookie", "")
     if not raw:
         return
-    low = raw.lower()
-    missing = [flag for flag in ("secure", "httponly") if flag not in low]
-    if not missing and "samesite" in low:
+    weak = [(name, missing) for name, missing in _cookie_flags(raw) if missing]
+    if not weak:
         return
-    if "samesite" not in low:
-        missing.append("samesite")
+    missing_any = [f for f in ("secure", "httponly", "samesite") if any(f in m for _, m in weak)]
     on_https = base_url.lower().startswith("https://")
     # Missing Secure on an HTTPS origin is the worst case (cleartext leak).
-    sev = Severity.MEDIUM if (on_https and "secure" not in low) else Severity.LOW
+    sev = Severity.MEDIUM if (on_https and "secure" in missing_any) else Severity.LOW
+    # Names and missing attributes only — a cookie's value is never evidence.
+    detail = "; ".join(f"{name} (missing {', '.join(m)})" for name, m in weak[:20])
     yield RawFinding(
         title="Cookie set without Secure/HttpOnly/SameSite flags",
         description=(
-            "A Set-Cookie response is missing " + ", ".join(missing) + ". "
+            f"{len(weak)} cookie(s) are set without " + ", ".join(missing_any) + ". "
             "Without HttpOnly a cookie is readable from JavaScript (XSS → session theft); "
             "without Secure it can travel over cleartext; without SameSite it rides CSRF requests."
         ),
@@ -348,7 +360,7 @@ def check_insecure_cookies(
         cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
         endpoint=urlsplit(base_url).path or "/",
         param="set-cookie",
-        evidence=f"Set-Cookie: {raw[:200]}; missing: {', '.join(missing)}",
+        evidence=f"Cookies set by the response: {detail}",
     )
 
 
@@ -421,14 +433,61 @@ def check_open_redirect(
 def check_cors_misconfig(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    resp = _safe_get(client, base_url)
+    """Two looks at the CORS policy: the static wildcard, and whether the server
+    reflects whatever Origin it is sent (which, unlike ``*``, browsers honour
+    together with credentials). Reports the worse of the two."""
+    resp = _page(client, base_url, ctx)
     if resp is None:
         return
-    acao = resp.headers.get("access-control-allow-origin", "").strip()
+    probe_origin = f"https://{_REDIRECT_MARKER}"
+    probe = _safe_get(client, base_url, {"Origin": probe_origin})
+
+    def policy(r: ScopedResponse | None) -> tuple[str, bool]:
+        if r is None:
+            return "", False
+        acao = r.headers.get("access-control-allow-origin", "").strip()
+        acac = r.headers.get("access-control-allow-credentials", "").strip().lower()
+        return acao, acac == "true"
+
+    acao, credentialed = policy(resp)
+    reflected_acao, reflected_creds = policy(probe)
+    reflected = reflected_acao.rstrip("/") == probe_origin
+
+    if reflected and (reflected_creds or acao != "*"):
+        sev = Severity.HIGH if reflected_creds else Severity.LOW
+        extra = (
+            " It also sends Access-Control-Allow-Credentials: true, so a malicious site can "
+            "read authenticated responses with the victim's cookies."
+            if reflected_creds
+            else ""
+        )
+        yield RawFinding(
+            title="CORS policy reflects an arbitrary Origin",
+            description=(
+                "The server copies the request's Origin header into "
+                "Access-Control-Allow-Origin, so any website is allowed to read its "
+                "responses cross-origin." + extra
+            ),
+            severity=sev,
+            confidence=Confidence.HIGH,
+            cwe="CWE-942",
+            owasp_category="A05:2021",
+            cvss_vector=(
+                "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N"
+                if reflected_creds
+                else "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+            ),
+            endpoint=urlsplit(base_url).path or "/",
+            param="access-control-allow-origin",
+            evidence=(
+                f"Sent Origin: {probe_origin}; got Access-Control-Allow-Origin: {reflected_acao}"
+                + ("; Access-Control-Allow-Credentials: true" if reflected_creds else "")
+            ),
+        )
+        return
+
     if acao != "*":
         return
-    acac = resp.headers.get("access-control-allow-credentials", "").strip().lower()
-    credentialed = acac == "true"
     # Wildcard + credentials is the dangerous combination (any site reads authed data).
     sev = Severity.HIGH if credentialed else Severity.LOW
     extra = (
@@ -468,16 +527,27 @@ CHECKS = {
 }
 
 
+def iter_check(
+    test_class: TestClass,
+    client: ScopedHttpClient,
+    base_url: str,
+    ctx: CheckContext | None = None,
+) -> Iterator[RawFinding]:
+    """Run one check, yielding each finding as it is produced — so a run that is
+    halted part-way through keeps what the check had already found."""
+    fn = CHECKS.get(test_class)
+    if fn is None:
+        return
+    # No context given: built-in defaults, with a page cache of its own.
+    for rf in fn(client, base_url, ctx if ctx is not None else CheckContext()):
+        rf.test_class = test_class.value  # stamp so a retest can re-run just this check
+        yield rf
+
+
 def run_check(
     test_class: TestClass,
     client: ScopedHttpClient,
     base_url: str,
-    ctx: CheckContext = DEFAULT_CONTEXT,
+    ctx: CheckContext | None = None,
 ) -> list[RawFinding]:
-    fn = CHECKS.get(test_class)
-    if fn is None:
-        return []
-    out = list(fn(client, base_url, ctx))
-    for rf in out:
-        rf.test_class = test_class.value  # stamp so a retest can re-run just this check
-    return out
+    return list(iter_check(test_class, client, base_url, ctx))

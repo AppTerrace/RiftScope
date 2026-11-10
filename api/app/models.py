@@ -241,15 +241,9 @@ class Target(TimestampMixin, Base):
         default=TargetAuthKind.NONE,
     )
     auth_config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-    auth_secret_enc: Mapped[bytes | None] = deferred(
-        mapped_column(LargeBinary, nullable=True)
-    )
-    auth_updated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    auth_updated_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    auth_secret_enc: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    auth_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    auth_updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
     project: Mapped[Project] = relationship(lazy="joined")
     letter_document: Mapped[Document | None] = relationship(lazy="joined")
@@ -360,8 +354,15 @@ class Scan(TimestampMixin, Base):
     requests_blocked: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     findings_new: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     findings_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Findings a human had closed as fixed that this run observed again (regressions).
+    findings_reopened: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     blocked_reasons: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Why this run's results are incomplete (kill switch, request budget, a check
+    # that failed); empty for a run that did everything in its plan.
+    partial_reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -739,6 +740,23 @@ class AiProposal(TimestampMixin, Base):
 
     creator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[created_by])
     reviewer: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[reviewed_by])
+
+
+class ScanSettingsRow(Base):
+    """Single-row store for the engine settings an admin changed (rates, timeout,
+    request budget, User-Agent, disabled checks, approval policy). Absent keys
+    fall back to the built-in defaults — see app/scanning/settings.py."""
+
+    __tablename__ = "scan_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    values: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
 
 class SystemState(Base):
