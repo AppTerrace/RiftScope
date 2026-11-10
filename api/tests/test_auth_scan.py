@@ -57,9 +57,9 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(
-                b"<html><body><form action=\"/csrf-login\" method=\"post\">"
-                b"<input type=\"hidden\" name=\"csrf_token\" value=\"tok-9\">"
-                b"<input name=\"username\"><input type=\"password\" name=\"password\">"
+                b'<html><body><form action="/csrf-login" method="post">'
+                b'<input type="hidden" name="csrf_token" value="tok-9">'
+                b'<input name="username"><input type="password" name="password">'
                 b"</form></body></html>"
             )
             return
@@ -71,10 +71,10 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(
-                b"<form action=\"login.php\" method=\"post\">"
-                b"<input type=\"text\" name=\"username\">"
-                b"<input type=\"password\" name=\"password\">"
-                b"<input type=\"submit\" value=\"Login\" name=\"Login\">"
+                b'<form action="login.php" method="post">'
+                b'<input type="text" name="username">'
+                b'<input type="password" name="password">'
+                b'<input type="submit" value="Login" name="Login">'
                 b"<input type='hidden' name='user_token' value='tk-1' />"
                 b"</form>"
             )

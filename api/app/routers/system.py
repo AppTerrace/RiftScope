@@ -275,7 +275,7 @@ def _view(rule: HeaderRule, *, enabled: bool, origin: str) -> HeaderRuleOut:
     return HeaderRuleOut(
         **_values(rule).model_dump(),
         enabled=enabled,
-        origin=origin,  # type: ignore[arg-type]
+        origin=origin,
         default=_values(base) if base is not None else None,
     )
 
@@ -394,9 +394,7 @@ def delete_header_rule(
     header = header.strip().lower()
     existing = db.scalar(select(SecurityHeaderRule).where(SecurityHeaderRule.header == header))
     if existing is None:
-        raise HTTPException(
-            http_status.HTTP_404_NOT_FOUND, "No override to remove for this header"
-        )
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "No override to remove for this header")
     db.delete(existing)
     _audit_header(db, actor, request, "header_rule.delete", header, existing.enabled)
     db.commit()

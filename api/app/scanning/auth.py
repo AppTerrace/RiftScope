@@ -184,9 +184,7 @@ class AuthSession:
         self._verify(send)
         self._logged_in = True
         extra = f", {prefetched} prefetched field(s)" if prefetched else ""
-        self.login_detail = (
-            f"logged in (HTTP {status}, {len(self._cookies)} cookie(s){extra})"
-        )
+        self.login_detail = f"logged in (HTTP {status}, {len(self._cookies)} cookie(s){extra})"
 
     def _prefetch_login_fields(self, send: LoginSender) -> dict[str, str]:
         """GET the login page and return its hidden form fields (best-effort).
@@ -412,9 +410,10 @@ def build_auth_spec(
     if kind == TargetAuthKind.NONE:
         return AuthSpec(kind=kind)
 
-    logout_markers = tuple(
-        m.lower() for m in config.get("logout_markers", _DEFAULT_LOGOUT_MARKERS) if m
-    ) or _DEFAULT_LOGOUT_MARKERS
+    logout_markers = (
+        tuple(m.lower() for m in config.get("logout_markers", _DEFAULT_LOGOUT_MARKERS) if m)
+        or _DEFAULT_LOGOUT_MARKERS
+    )
 
     if kind == TargetAuthKind.HEADER:
         name = (config.get("header_name") or "Authorization").strip()
@@ -422,7 +421,9 @@ def build_auth_spec(
         if not value:
             raise ValueError("a header value is required")
         return AuthSpec(
-            kind=kind, static_headers={name: value}, logout_markers=logout_markers,
+            kind=kind,
+            static_headers={name: value},
+            logout_markers=logout_markers,
             secrets=(value,),
         )
 
@@ -431,7 +432,10 @@ def build_auth_spec(
         if not value:
             raise ValueError("a cookie value is required")
         return AuthSpec(
-            kind=kind, static_cookie=value, logout_markers=logout_markers, secrets=(value,),
+            kind=kind,
+            static_cookie=value,
+            logout_markers=logout_markers,
+            secrets=(value,),
         )
 
     if kind == TargetAuthKind.API_KEY:
@@ -444,10 +448,16 @@ def build_auth_spec(
             raise ValueError("an API key value is required")
         if location == "query":
             return AuthSpec(
-                kind=kind, static_query={name: key}, logout_markers=logout_markers, secrets=(key,),
+                kind=kind,
+                static_query={name: key},
+                logout_markers=logout_markers,
+                secrets=(key,),
             )
         return AuthSpec(
-            kind=kind, static_headers={name: key}, logout_markers=logout_markers, secrets=(key,),
+            kind=kind,
+            static_headers={name: key},
+            logout_markers=logout_markers,
+            secrets=(key,),
         )
 
     if kind == TargetAuthKind.FORM:

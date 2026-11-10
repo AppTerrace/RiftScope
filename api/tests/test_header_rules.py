@@ -29,9 +29,7 @@ def test_override_disable_and_add(db, make_user) -> None:
             created_by=actor.id,
         )
     )
-    db.add(
-        SecurityHeaderRule(header="referrer-policy", enabled=False, created_by=actor.id)
-    )
+    db.add(SecurityHeaderRule(header="referrer-policy", enabled=False, created_by=actor.id))
     db.add(
         SecurityHeaderRule(
             header="x-permitted-cross-domain-policies",
@@ -114,9 +112,7 @@ def test_invalid_rule_rejected(client, make_user, login) -> None:
         "/api/system/scan-header-rules/x-frame-options", json={"severity": "low", "cwe": "1021"}
     )
     assert bad_cwe.status_code == 422
-    bad_header = client.put(
-        "/api/system/scan-header-rules/Bad Header", json={"severity": "low"}
-    )
+    bad_header = client.put("/api/system/scan-header-rules/Bad Header", json={"severity": "low"})
     assert bad_header.status_code == 422
 
 

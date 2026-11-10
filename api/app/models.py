@@ -241,15 +241,9 @@ class Target(TimestampMixin, Base):
         default=TargetAuthKind.NONE,
     )
     auth_config: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-    auth_secret_enc: Mapped[bytes | None] = deferred(
-        mapped_column(LargeBinary, nullable=True)
-    )
-    auth_updated_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    auth_updated_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id"), nullable=True
-    )
+    auth_secret_enc: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    auth_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    auth_updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
     project: Mapped[Project] = relationship(lazy="joined")
     letter_document: Mapped[Document | None] = relationship(lazy="joined")
