@@ -33,12 +33,13 @@ _DESTRUCTIVE_REQUESTS: dict[DestructiveClass, int] = {
 }
 
 # intensity -> which baseline checks run
-# Passive = response-header reads only (one GET of the base URL).
+# Passive = reads of the base URL's response only, nothing crafted.
 _PASSIVE_CHECKS = [
     TestClass.SECURITY_HEADERS,
     TestClass.BANNER_DISCLOSURE,
     TestClass.INSECURE_COOKIES,
     TestClass.CORS_MISCONFIG,
+    TestClass.TRANSPORT_SECURITY,
 ]
 # Active = passive plus benign probes that send crafted parameters/paths.
 _ACTIVE_CHECKS = [
@@ -46,6 +47,7 @@ _ACTIVE_CHECKS = [
     TestClass.VERBOSE_ERRORS,
     TestClass.INPUT_REFLECTION,
     TestClass.OPEN_REDIRECT,
+    TestClass.HTTP_METHODS,
 ]
 # Thorough = active plus wider enumeration (directories, sensitive files).
 _THOROUGH_CHECKS = [
@@ -76,7 +78,9 @@ _CHECK_REQUESTS: dict[TestClass, int] = {
     TestClass.INPUT_REFLECTION: 8,
     TestClass.DIRECTORY_LISTING: 12,
     TestClass.INSECURE_COOKIES: 1,
-    TestClass.CORS_MISCONFIG: 1,
+    TestClass.CORS_MISCONFIG: 2,
+    TestClass.HTTP_METHODS: 1,
+    TestClass.TRANSPORT_SECURITY: 1,
     TestClass.OPEN_REDIRECT: 6,
     TestClass.SENSITIVE_FILES: 12,
 }

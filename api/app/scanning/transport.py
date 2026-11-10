@@ -45,7 +45,13 @@ class NonDestructiveViolation(Exception):
 
 
 class ScanHalted(Exception):
-    """Raised when the global kill switch stops a scan mid-flight."""
+    """Raised when the kill switch, or a stop of this one scan, ends it mid-flight.
+    Carries what had been sent by then, so the halted scan still accounts for it."""
+
+    def __init__(self, message: str, requests_made: int = 0, requests_blocked: int = 0) -> None:
+        super().__init__(message)
+        self.requests_made = requests_made
+        self.requests_blocked = requests_blocked
 
 
 class RequestFailed(Exception):
@@ -115,7 +121,13 @@ def _httpx_sender(
         headers=final_headers,
         content=body,
     )
-    return resp.status_code, dict(resp.headers), resp.text[:MAX_BODY_BYTES]
+    resp_headers = dict(resp.headers)
+    # dict() folds repeated headers into one comma-joined value, which is ambiguous
+    # for Set-Cookie (an Expires date has a comma too). Keep the cookies apart.
+    cookies = resp.headers.get_list("set-cookie")
+    if len(cookies) > 1:
+        resp_headers["set-cookie"] = "\n".join(cookies)
+    return resp.status_code, resp_headers, resp.text[:MAX_BODY_BYTES]
 
 
 class ScopedHttpClient:
@@ -167,9 +179,18 @@ class ScopedHttpClient:
 
     def _halt_guard(self) -> None:
         if self.halt_check is not None and self.halt_check():
-            raise ScanHalted("Scanning halted by the kill switch")
+            raise ScanHalted(
+                "Scanning halted",
+                requests_made=self.request_count,
+                requests_blocked=sum(1 for r in self.records if not r.allowed),
+            )
 
-    def request(self, method: str, url: str) -> ScopedResponse:
+    def request(
+        self, method: str, url: str, headers: dict[str, str] | None = None
+    ) -> ScopedResponse:
+        """Send one probe. ``headers`` are extra request headers a check needs
+        (e.g. an ``Origin`` to test a CORS policy); the session's own credentials
+        are applied on top, so a probe can never replace them."""
         method = method.upper()
         self._halt_guard()
         if self.auth is not None and self.auth.should_skip(url):
@@ -185,7 +206,7 @@ class ScopedHttpClient:
             raise NonDestructiveViolation(
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )
-        resp = self._dispatch(method, url)
+        resp = self._dispatch(method, url, headers)
         # Session dropped mid-scan? Re-login once and retry the same request.
         if self.auth is not None and self.auth.is_logged_out(resp.status, resp.headers):
             self.auth.invalidate()
@@ -194,12 +215,17 @@ class ScopedHttpClient:
                 self._scrub = self.auth.scrubber()
             except AuthError:
                 return resp  # couldn't re-establish the session; return as-is
-            resp = self._dispatch(method, url)
+            resp = self._dispatch(method, url, headers)
         return resp
 
-    def _dispatch(self, method: str, url: str) -> ScopedResponse:
+    def _dispatch(
+        self, method: str, url: str, extra: dict[str, str] | None = None
+    ) -> ScopedResponse:
         """One probe: apply auth, egress-check, rate-limit, send, record."""
-        send_url, headers = (self.auth.decorate(url, {})) if self.auth is not None else (url, {})
+        base = dict(extra or {})
+        send_url, headers = (
+            (self.auth.decorate(url, base)) if self.auth is not None else (url, base)
+        )
         status, resp_headers, text, elapsed, ips = self._egress_send(
             method, send_url, headers or None, None
         )
@@ -256,5 +282,10 @@ class ScopedHttpClient:
             ips,
         )
 
-    def get(self, url: str) -> ScopedResponse:
-        return self.request("GET", url)
+    def get(self, url: str, headers: dict[str, str] | None = None) -> ScopedResponse:
+        return self.request("GET", url, headers)
+
+    @property
+    def answered(self) -> bool:
+        """Whether the target has answered at least one request."""
+        return any(r.status is not None for r in self.records)

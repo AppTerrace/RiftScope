@@ -322,7 +322,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
             <p className="border-t border-border pt-3 font-mono text-2xs text-fg-subtle uppercase">
               {destructive && destructiveAuthorized
                 ? "Destructive · state-changing · scope-enforced · awaits your approval"
-                : "Non-destructive · GET only · scope-enforced · awaits your approval"}
+                : "Non-destructive · read-only requests · scope-enforced · awaits your approval"}
             </p>
           </div>
         )}

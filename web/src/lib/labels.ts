@@ -124,7 +124,7 @@ export const SCAN_PROFILE: Record<import("./types").ScanProfile, { label: string
 };
 
 export const SCAN_INTENSITY: Record<ScanIntensity, { label: string; hint: string }> = {
-  passive: { label: "Passive", hint: "Header reads only — a handful of requests" },
+  passive: { label: "Passive", hint: "Reads the base page only — a handful of requests" },
   active: { label: "Active", hint: "Adds error and reflection probes (default)" },
   thorough: { label: "Thorough", hint: "Adds directory enumeration, higher rate" },
   safe: { label: "Active", hint: "Adds error and reflection probes" },
@@ -220,7 +220,7 @@ export const ENGINE_LABEL: Record<ScanEngine, string> = {
 };
 
 export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine?: boolean }> = {
-  security_headers: { label: "Security headers", hint: "HSTS, CSP, X-Content-Type-Options, …" },
+  security_headers: { label: "Security headers", hint: "Missing or weak HSTS, CSP, nosniff, …" },
   banner_disclosure: { label: "Version disclosure", hint: "Server / X-Powered-By banners" },
   verbose_errors: { label: "Verbose errors", hint: "Stack traces on error paths" },
   directory_listing: { label: "Directory listing", hint: "Auto-indexed directories" },
@@ -228,7 +228,9 @@ export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine
   insecure_cookies: { label: "Cookie flags", hint: "Secure / HttpOnly / SameSite" },
   sensitive_files: { label: "Sensitive files", hint: "/.env, /.git, backups, phpinfo" },
   open_redirect: { label: "Open redirect", hint: "Unvalidated redirect parameters" },
-  cors_misconfig: { label: "CORS policy", hint: "Wildcard Access-Control-Allow-Origin" },
+  cors_misconfig: { label: "CORS policy", hint: "Reflected, null or wildcard origins" },
+  http_methods: { label: "HTTP methods", hint: "TRACE, PUT, DELETE advertised — read only" },
+  transport_security: { label: "Transport security", hint: "Cleartext HTTP, missing HTTPS redirect" },
   nuclei: { label: "Nuclei", hint: "External engine (non-destructive templates)", engine: true },
   zap: { label: "ZAP baseline", hint: "External engine (passive scan)", engine: true },
 };

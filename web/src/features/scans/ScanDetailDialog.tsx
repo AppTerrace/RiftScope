@@ -8,7 +8,7 @@ import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/lab
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { FindingRow, Scan, ScanProgress, ScanRequest, TestClass } from "@/lib/types";
-import { ScanActions } from "./ScanActions";
+import { PlanAgainButton, ScanActions } from "./ScanActions";
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "danger" }) {
   return (
@@ -74,8 +74,8 @@ function Running({ progress, sent }: { progress: ScanProgress | null | undefined
             {engine.started_at && ` · ${elapsed(engine.started_at, now)}`}
           </p>
           <p className="mt-1 text-center text-xs text-fg-subtle">
-            Built-in checks done ({sent} requests). {checkLabel(engine.phase)} can take several minutes; the
-            kill switch stops it at once.
+            Built-in checks done ({sent} requests). {checkLabel(engine.phase)} can take several minutes; Stop
+            ends this scan at its next request.
           </p>
         </div>
       ) : (
@@ -123,7 +123,7 @@ function Coverage({
               {checkLabel(tc)}
               {/* Engines report what happened here: unavailable, failed, stopped, or templates run. */}
               {c && (c.detail || !c.available) && (
-                <span className={cn("ml-1.5", c.available ? "text-fg-subtle" : "text-danger")}>
+                <span className={cn("ml-1.5", c.available && !c.failed ? "text-fg-subtle" : "text-danger")}>
                   · {c.detail || "unavailable"}
                 </span>
               )}
@@ -314,7 +314,7 @@ export function ScanDetailDialog({
   const requests = useQuery({
     queryKey: ["scan-requests", scan?.id],
     queryFn: () => api.get<ScanRequest[]>(`/scans/${scan!.id}/requests?limit=2000`),
-    enabled: open && !!scan && !["awaiting_approval", "blocked", "rejected", "cancelled"].includes(scan.status),
+    enabled: open && !!scan && !["awaiting_approval", "blocked", "rejected"].includes(scan.status),
     refetchInterval: running ? 1000 : false,
   });
   // One last read once the run finishes, so the log matches the final counts.
@@ -327,7 +327,9 @@ export function ScanDetailDialog({
   const st = SCAN_STATUS[scan.status];
   const blocked = scan.status === "blocked";
   const ran = scan.status === "completed";
-  const sent = ran || running || scan.status === "killed" || scan.status === "failed";
+  const ended = ["failed", "killed", "cancelled"].includes(scan.status);
+  const sent = ran || running || ended;
+  const incomplete = ran ? Object.values(scan.engines).filter((c) => c.failed).length : 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -344,10 +346,36 @@ export function ScanDetailDialog({
         }
       >
         <div className="space-y-4">
-          {scan.status === "awaiting_approval" && (
+          {(scan.status === "awaiting_approval" || running) && (
             <div className="flex justify-end">
               <ScanActions scan={scan} />
             </div>
+          )}
+
+          {/* A run that ended early says so first: its numbers are not a clean result. */}
+          {ended && (
+            <div
+              role="status"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-danger-weak p-3"
+            >
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-fg">
+                  {scan.status === "cancelled"
+                    ? "This scan was stopped"
+                    : scan.status === "killed"
+                      ? "The kill switch halted this scan"
+                      : "This scan did not finish"}
+                </div>
+                {scan.error && <p className="mt-1 text-xs text-fg-muted [overflow-wrap:anywhere]">{scan.error}</p>}
+              </div>
+              <PlanAgainButton scan={scan} />
+            </div>
+          )}
+          {incomplete > 0 && (
+            <p role="status" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-xs text-fg">
+              {incomplete} check{incomplete !== 1 ? "s" : ""} did not finish, so this result is incomplete. See
+              Coverage below.
+            </p>
           )}
 
           {blocked ? (
@@ -429,10 +457,15 @@ export function ScanDetailDialog({
               {scan.decision_note && ` — "${scan.decision_note}"`}
             </p>
           )}
-          {scan.error && (
+          {scan.error && !ended && (
             <p className="rounded-[var(--radius-md)] border border-border bg-bg-subtle p-2.5 font-mono text-xs text-danger">
               {scan.error}
             </p>
+          )}
+          {ran && (
+            <div className="flex justify-end">
+              <PlanAgainButton scan={scan} />
+            </div>
           )}
 
           <dl className="divide-y divide-border border-t border-border text-xs">

@@ -238,6 +238,8 @@ export type TestClass =
   | "sensitive_files"
   | "open_redirect"
   | "cors_misconfig"
+  | "http_methods"
+  | "transport_security"
   | "nuclei"
   | "zap";
 
@@ -255,7 +257,15 @@ export interface Scan {
   /** Per-check coverage, keyed by test class. requests/below_floor are absent on older runs. */
   engines: Record<
     string,
-    { available: boolean; findings: number; detail: string; requests?: number; below_floor?: number }
+    {
+      available: boolean;
+      findings: number;
+      detail: string;
+      requests?: number;
+      below_floor?: number;
+      /** The check crashed part-way; its result is incomplete, not clean. */
+      failed?: boolean;
+    }
   >;
   requests_made: number;
   requests_blocked: number;

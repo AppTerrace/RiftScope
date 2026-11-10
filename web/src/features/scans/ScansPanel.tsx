@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Radar } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Badge,
@@ -35,6 +35,7 @@ import { ScanActions } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
 
 const PAGE_SIZE = 5;
+const LIVE = new Set(["approved", "running"]);
 
 type SortKey = "scan" | "status" | "findings" | "requests" | "when";
 
@@ -51,10 +52,25 @@ export function ScansPanel({ targetId }: { targetId: string }) {
   const [selected, setSelected] = useState<Scan | null>(null);
   const [status, setStatus] = useState<ScanStatus | "all">("all");
   const [profile, setProfile] = useState<ScanProfile | "all">("all");
+  const qc = useQueryClient();
   const query = useQuery({
     queryKey: ["target", targetId, "scans"],
     queryFn: () => api.get<ScanRow[]>(`/targets/${targetId}/scans`),
+    // Follow a run to its end; without this the row would say "Running" until a reload.
+    refetchInterval: (q) => ((q.state.data ?? []).some((s) => LIVE.has(s.status)) ? 1500 : false),
   });
+  // When the last live run ends, what it found belongs on this page straight away.
+  const liveRuns = (query.data ?? []).filter((s) => LIVE.has(s.status)).length;
+  const hadLive = useRef(false);
+  useEffect(() => {
+    if (hadLive.current && liveRuns === 0) {
+      qc.invalidateQueries({ queryKey: ["target", targetId, "findings"] });
+      qc.invalidateQueries({ queryKey: ["audit", "target", targetId] });
+      qc.invalidateQueries({ queryKey: ["findings"] });
+      qc.invalidateQueries({ queryKey: ["project-targets"] });
+    }
+    hadLive.current = liveRuns > 0;
+  }, [liveRuns, qc, targetId]);
 
   const all = useMemo(() => query.data ?? [], [query.data]);
   // Offer only the statuses and profiles these scans actually have.
