@@ -1,49 +1,93 @@
 import { useQuery } from "@tanstack/react-query";
 import { Crosshair, ShieldCheck } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
   Badge,
+  Button,
   EmptyState,
   ErrorState,
+  Pagination,
   Panel,
+  SearchInput,
   Segmented,
+  SortTh,
   StatusDot,
   Table,
   TableSkeleton,
   Tbody,
   Td,
-  Th,
   Thead,
   Tooltip,
   Tr,
 } from "@/components/ui";
 import { targetPath } from "@/lib/nav";
 import { api } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { displayAddress } from "@/lib/format";
 import { TARGET_TYPE, VERIFICATION_STATUS } from "@/lib/labels";
 import type { TargetRow } from "@/lib/types_ext";
+import { usePagination } from "@/lib/usePagination";
+import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
+import { useSort } from "@/lib/useSort";
 
-type Filter = "all" | "actionable" | "unverified";
+const FILTERS = ["all", "actionable", "locked", "unverified"] as const;
+type Filter = (typeof FILTERS)[number];
+
+type SortKey = "target" | "project" | "verification" | "status" | "gate";
+const SORT: Record<SortKey, (t: TargetRow) => string | number | null> = {
+  target: (t) => t.label || t.hostname,
+  project: (t) => t.project_name,
+  verification: (t) => VERIFICATION_STATUS[t.verification_status].label,
+  status: (t) => t.status,
+  gate: (t) => (t.actionable ? 1 : 0),
+};
+
+const PAGE_SIZE = 25;
 
 export function TargetsPage() {
-  const [filter, setFilter] = useState<Filter>("all");
+  const [params, setParams] = useQueryState({ q: "", filter: "all" });
+  const filter = oneOf<Filter>(params.filter, FILTERS, "all");
+  const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
   const query = useQuery({ queryKey: ["targets"], queryFn: () => api.get<TargetRow[]>("/targets") });
 
-  const counts = useMemo(() => {
+  // Search first, so the tabs count what each would show.
+  const searched = useMemo(() => {
+    const q = search.trim().toLowerCase();
     const data = query.data ?? [];
-    return {
-      all: data.length,
-      actionable: data.filter((t) => t.actionable).length,
-      unverified: data.filter((t) => t.verification_status !== "verified").length,
-    };
-  }, [query.data]);
+    if (!q) return data;
+    return data.filter((t) =>
+      [t.hostname, t.label, t.base_url, t.project_name, TARGET_TYPE[t.type]].some((v) => v.toLowerCase().includes(q)),
+    );
+  }, [query.data, search]);
 
-  const rows = (query.data ?? []).filter((t) =>
-    filter === "all" ? true : filter === "actionable" ? t.actionable : t.verification_status !== "verified",
+  const counts = useMemo(
+    () => ({
+      all: searched.length,
+      actionable: searched.filter((t) => t.actionable).length,
+      locked: searched.filter((t) => !t.actionable).length,
+      unverified: searched.filter((t) => t.verification_status !== "verified").length,
+    }),
+    [searched],
   );
+
+  const filtered = useMemo(
+    () =>
+      searched.filter((t) =>
+        filter === "all"
+          ? true
+          : filter === "actionable"
+            ? t.actionable
+            : filter === "locked"
+              ? !t.actionable
+              : t.verification_status !== "verified",
+      ),
+    [searched, filter],
+  );
+  const { sort, toggle, sorted } = useSort(filtered, SORT, { key: "project", dir: "asc" });
+  const paging = usePagination(sorted, PAGE_SIZE);
+  const rows = paging.pageItems;
 
   return (
     <div>
@@ -53,30 +97,48 @@ export function TargetsPage() {
         description="Every asset across your projects, with its live authorization-gate decision."
       />
       <PageBody className="space-y-3">
-        <Segmented<Filter>
-          label="Filter targets"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: "all", label: "All", count: counts.all },
-            { value: "actionable", label: "Actionable", count: counts.actionable },
-            { value: "unverified", label: "Unverified", count: counts.unverified },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-full sm:w-64">
+            <SearchInput
+              label="Search targets"
+              placeholder="Search host, label or project"
+              value={search}
+              onChange={(q) => {
+                setSearch(q);
+                paging.setPage(1);
+              }}
+            />
+          </div>
+          <Segmented<Filter>
+            label="Filter targets"
+            value={filter}
+            onChange={(f) => {
+              setParams({ filter: f });
+              paging.setPage(1);
+            }}
+            options={[
+              { value: "all", label: "All", count: counts.all },
+              { value: "actionable", label: "Actionable", count: counts.actionable },
+              { value: "locked", label: "Locked", count: counts.locked },
+              { value: "unverified", label: "Unverified", count: counts.unverified },
+            ]}
+          />
+        </div>
         <Panel className="overflow-hidden">
           {query.isPending ? (
             <TableSkeleton rows={4} cols={5} />
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
           ) : rows.length > 0 ? (
+            <>
             <Table className="@max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden" framed={false}>
               <Thead>
                 <Tr>
-                  <Th>Target</Th>
-                  <Th>Project</Th>
-                  <Th>Verification</Th>
-                  <Th>Status</Th>
-                  <Th className="text-right">Gate</Th>
+                  <SortTh sortKey="target" sort={sort} onSort={toggle}>Target</SortTh>
+                  <SortTh sortKey="project" sort={sort} onSort={toggle}>Project</SortTh>
+                  <SortTh sortKey="verification" sort={sort} onSort={toggle}>Verification</SortTh>
+                  <SortTh sortKey="status" sort={sort} onSort={toggle}>Status</SortTh>
+                  <SortTh sortKey="gate" sort={sort} onSort={toggle} className="text-right">Gate</SortTh>
                 </Tr>
               </Thead>
               <Tbody>
@@ -89,9 +151,12 @@ export function TargetsPage() {
                           to={targetPath(t.project_id, t.id)}
                           className="font-mono text-xs text-fg hover:underline"
                         >
-                          {t.hostname}
+                          {displayAddress(t.base_url)}
                         </Link>
-                        <div className="text-xs text-fg-subtle">{TARGET_TYPE[t.type]}</div>
+                        <div className="text-xs text-fg-subtle">
+                          {t.label ? `${t.label} · ` : ""}
+                          {TARGET_TYPE[t.type]}
+                        </div>
                       </Td>
                       <Td>
                         <Link to={`/projects/${t.project_id}`} className="text-fg-muted hover:text-fg">
@@ -124,20 +189,23 @@ export function TargetsPage() {
                 })}
               </Tbody>
             </Table>
+            <Pagination {...paging} />
+            </>
           ) : query.data && query.data.length > 0 ? (
-            <EmptyState title="No targets match" description="Try a different filter." />
+            <EmptyState title="No targets match" description="Try a different search or filter." />
           ) : (
             <EmptyState
               icon={Crosshair}
               title="No targets yet"
               description="Targets are registered inside a project."
+              action={
+                <Button asChild size="sm">
+                  <Link to="/projects">Go to projects</Link>
+                </Button>
+              }
             />
           )}
         </Panel>
-        <p className="font-mono text-2xs text-fg-subtle">
-          {query.data ? `${rows.length} of ${counts.all} targets` : ""}
-          {query.data && query.data.length > 0 ? ` · updated ${relativeTime(new Date().toISOString())}` : ""}
-        </p>
       </PageBody>
     </div>
   );

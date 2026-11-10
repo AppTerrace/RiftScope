@@ -95,8 +95,13 @@ RiftScope looks like an instrument, not a landing page.
 - **Structure over decoration**: 1px hairlines, tight radii, dense tables, mono section
   labels, registration-mark framing on a few key surfaces. No gradients, glass or shadows
   on resting surfaces.
-- **Keyboard-first**: `Ctrl/⌘ K` command menu, `g` + letter to jump between sections,
-  `?` for the shortcut sheet, `/` to search tables.
+- **Keyboard-first**: `Ctrl/⌘ K` opens a command menu that also searches projects,
+  targets and findings (by title, host, CWE or CVE); `g` + letter jumps between
+  sections, `?` shows the shortcut sheet, `/` focuses the search on any list.
+- **Lists you can link to**: search, sort and filters on Projects, Targets, Findings
+  and Scans live in the URL, as does an opened finding, so a filtered view or a
+  single finding can be bookmarked or shared. The Overview's *Needs attention* queue
+  links straight into those filtered views.
 - **Every state designed**: skeletons for loading, explicit empty and error states,
   confirmations for destructive actions, toasts for outcomes.
 

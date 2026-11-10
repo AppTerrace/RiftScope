@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderKanban, Plus } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
@@ -15,6 +15,7 @@ import {
   Field,
   Input,
   Panel,
+  SearchInput,
   Segmented,
   Select,
   SelectContent,
@@ -22,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
   SeverityBadge,
+  SortTh,
   StatusDot,
   Table,
   TableSkeleton,
@@ -33,31 +35,59 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { absoluteTime, relativeTime, windowPhase } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
-import type { Criticality, Project, ProjectStatus, Organization } from "@/lib/types";
+import type { Criticality, Project, Organization } from "@/lib/types";
+import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
+import { useSort } from "@/lib/useSort";
 
-type StatusFilter = ProjectStatus | "all";
+const STATUS_FILTERS = ["all", "active", "draft", "closed"] as const;
+type StatusFilter = (typeof STATUS_FILTERS)[number];
+
+const CRITICALITY_RANK: Criticality[] = ["low", "medium", "high", "critical"];
+type SortKey = "project" | "status" | "criticality" | "window" | "created";
+const SORT: Record<SortKey, (e: Project) => string | number | null> = {
+  project: (e) => e.name,
+  status: (e) => PROJECT_STATUS[e.status].label,
+  criticality: (e) => CRITICALITY_RANK.indexOf(e.criticality),
+  // Soonest-closing first when ascending.
+  window: (e) => (e.status === "active" ? Date.parse(e.window_end) : null),
+  created: (e) => Date.parse(e.created_at),
+};
 
 export function ProjectsPage() {
   const { can } = useAuth();
   const navigate = useNavigate();
   const canManage = can("projects:manage");
-  const [filter, setFilter] = useState<StatusFilter>("all");
+  const [params, setParams] = useQueryState({ q: "", status: "all" });
+  const filter = oneOf<StatusFilter>(params.status, STATUS_FILTERS, "all");
+  const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
 
   const query = useQuery({
     queryKey: ["projects"],
     queryFn: () => api.get<Project[]>("/projects"),
   });
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = { all: query.data?.length ?? 0 };
-    for (const e of query.data ?? []) c[e.status] = (c[e.status] ?? 0) + 1;
-    return c;
-  }, [query.data]);
+  // Search first, so the status tabs count what each would show.
+  const searched = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const data = query.data ?? [];
+    if (!q) return data;
+    return data.filter((e) => [e.name, e.organization_name, e.description].some((v) => v.toLowerCase().includes(q)));
+  }, [query.data, search]);
 
-  const rows = (query.data ?? []).filter((e) => filter === "all" || e.status === filter);
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: searched.length };
+    for (const e of searched) c[e.status] = (c[e.status] ?? 0) + 1;
+    return c;
+  }, [searched]);
+
+  const filtered = useMemo(
+    () => searched.filter((e) => filter === "all" || e.status === filter),
+    [searched, filter],
+  );
+  const { sort, toggle, sorted: rows } = useSort(filtered, SORT, { key: "created", dir: "desc" });
 
   return (
     <div>
@@ -68,17 +98,27 @@ export function ProjectsPage() {
         actions={canManage && <CreateProjectDialog />}
       />
       <PageBody className="space-y-3">
-        <Segmented<StatusFilter>
-          label="Filter by status"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: "all", label: "All", count: counts.all ?? 0 },
-            { value: "active", label: "Active", count: counts.active ?? 0 },
-            { value: "draft", label: "Draft", count: counts.draft ?? 0 },
-            { value: "closed", label: "Closed", count: counts.closed ?? 0 },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-full sm:w-64">
+            <SearchInput
+              label="Search projects"
+              placeholder="Search project or organization"
+              value={search}
+              onChange={setSearch}
+            />
+          </div>
+          <Segmented<StatusFilter>
+            label="Filter by status"
+            value={filter}
+            onChange={(status) => setParams({ status })}
+            options={[
+              { value: "all", label: "All", count: counts.all ?? 0 },
+              { value: "active", label: "Active", count: counts.active ?? 0 },
+              { value: "draft", label: "Draft", count: counts.draft ?? 0 },
+              { value: "closed", label: "Closed", count: counts.closed ?? 0 },
+            ]}
+          />
+        </div>
         <Panel className="overflow-hidden">
           {query.isPending ? (
             <TableSkeleton rows={4} cols={5} />
@@ -88,17 +128,18 @@ export function ProjectsPage() {
             <Table className="@max-3xl:[&_tr>*:nth-child(6)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden" framed={false}>
               <Thead>
                 <Tr>
-                  <Th>Project</Th>
-                  <Th>Status</Th>
-                  <Th>Criticality</Th>
-                  <Th>Window</Th>
+                  <SortTh sortKey="project" sort={sort} onSort={toggle}>Project</SortTh>
+                  <SortTh sortKey="status" sort={sort} onSort={toggle}>Status</SortTh>
+                  <SortTh sortKey="criticality" sort={sort} onSort={toggle}>Criticality</SortTh>
+                  <SortTh sortKey="window" sort={sort} onSort={toggle}>Window</SortTh>
                   <Th>RoE</Th>
-                  <Th className="text-right">Created</Th>
+                  <SortTh sortKey="created" sort={sort} onSort={toggle} className="text-right">Created</SortTh>
                 </Tr>
               </Thead>
               <Tbody>
                 {rows.map((e) => {
                   const st = PROJECT_STATUS[e.status];
+                  const win = windowPhase(e.window_start, e.window_end);
                   return (
                     <Tr
                       key={e.id}
@@ -106,7 +147,14 @@ export function ProjectsPage() {
                       onClick={() => navigate(`/projects/${e.id}`)}
                     >
                       <Td>
-                        <div className="font-medium text-fg">{e.name}</div>
+                        {/* A real link, so the row is reachable by keyboard and opens in a new tab. */}
+                        <Link
+                          to={`/projects/${e.id}`}
+                          className="font-medium text-fg hover:underline"
+                          onClick={(ev) => ev.stopPropagation()}
+                        >
+                          {e.name}
+                        </Link>
                         <div className="text-xs text-fg-subtle">{e.organization_name}</div>
                       </Td>
                       <Td>
@@ -119,15 +167,18 @@ export function ProjectsPage() {
                       <Td>
                         <SeverityBadge severity={CRITICALITY[e.criticality].severity} />
                       </Td>
-                      <Td className="font-mono text-xs text-fg-muted tabular-nums">
-                        {e.status === "active" ? (
-                          e.window_open ? (
-                            <span className="text-fg">Open now</span>
-                          ) : (
-                            `opens ${relativeTime(e.window_start)}`
-                          )
-                        ) : (
+                      <Td className="font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
+                        {e.status === "closed" ? (
                           "—"
+                        ) : (
+                          <span
+                            title={`${absoluteTime(e.window_start)} → ${absoluteTime(e.window_end)}`}
+                            className={
+                              win.phase === "closed" || win.soon ? "text-danger" : win.phase === "open" ? "text-fg" : undefined
+                            }
+                          >
+                            {win.label}
+                          </span>
                         )}
                       </Td>
                       <Td>
@@ -148,7 +199,7 @@ export function ProjectsPage() {
               </Tbody>
             </Table>
           ) : query.data && query.data.length > 0 ? (
-            <EmptyState title="No projects match" description="Try a different status filter." />
+            <EmptyState title="No projects match" description="Try a different search or status filter." />
           ) : (
             <EmptyState
               icon={FolderKanban}
@@ -210,9 +261,15 @@ function CreateProjectDialog() {
     },
   });
 
+  // Caught here, before the round trip; the API enforces the same rule.
+  const windowError =
+    form.window_start && form.window_end && new Date(form.window_end) <= new Date(form.window_start)
+      ? "Must be after the window opens."
+      : null;
+
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!form.organization_id) return;
+    if (!form.organization_id || windowError) return;
     create.mutate();
   }
 
@@ -236,7 +293,7 @@ function CreateProjectDialog() {
               size="sm"
               variant="primary"
               loading={create.isPending}
-              disabled={!form.organization_id}
+              disabled={!form.organization_id || !!windowError}
             >
               Create project
             </Button>
@@ -301,11 +358,14 @@ function CreateProjectDialog() {
                 onChange={(e) => setForm({ ...form, window_start: e.target.value })}
               />
             </Field>
-            <Field id="eng-end" label="Window closes">
+            <Field id="eng-end" label="Window closes" error={windowError}>
               <Input
                 id="eng-end"
                 type="datetime-local"
                 required
+                min={form.window_start}
+                aria-invalid={!!windowError}
+                aria-describedby={windowError ? "eng-end-error" : undefined}
                 value={form.window_end}
                 onChange={(e) => setForm({ ...form, window_end: e.target.value })}
               />

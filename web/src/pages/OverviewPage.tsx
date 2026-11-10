@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Check, Minus } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, CircleCheck, Minus, Radar } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
   Badge,
+  EmptyState,
   ErrorState,
   Panel,
   PanelHeader,
@@ -21,18 +22,181 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import type { AuthConfig, Project, FindingRow, FindingStatus, Organization, Role, RoleInfo, ScanRow, User } from "@/lib/types";
+import { absoluteTime, relativeTime, windowPhase } from "@/lib/format";
+import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, UNRESOLVED_STATUSES } from "@/lib/labels";
+import { targetPath } from "@/lib/nav";
+import type { AuthConfig, Project, FindingRow, Organization, Role, RoleInfo, ScanRow, SystemState, User } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 
 /* ── Readiness strip ─────────────────────────────────────────────── */
 
-function Metric({ label, value, foot }: { label: string; value: ReactNode; foot: string }) {
-  return (
-    <div className="bg-surface px-4 py-3.5">
-      <div className="label-mono">{label}</div>
+function Metric({ label, value, foot, to }: { label: string; value: ReactNode; foot: string; to?: string }) {
+  const body = (
+    <>
+      <div className="flex items-center justify-between">
+        <span className="label-mono">{label}</span>
+        {to && (
+          <ArrowUpRight
+            className="size-3.5 text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+            aria-hidden
+          />
+        )}
+      </div>
       <div className="mt-2 text-3xl leading-none font-medium tracking-[-0.03em] text-fg tabular-nums">{value}</div>
       <div className="mt-2 text-xs text-fg-subtle">{foot}</div>
-    </div>
+    </>
+  );
+  // A figure the viewer can open is a link to the list behind it.
+  return to ? (
+    <Link
+      to={to}
+      className="group bg-surface px-4 py-3.5 transition-colors duration-[var(--dur-fast)] hover:bg-surface-hover focus-visible:outline-offset-[-2px]"
+    >
+      {body}
+    </Link>
+  ) : (
+    <div className="bg-surface px-4 py-3.5">{body}</div>
+  );
+}
+
+/* ── Needs attention ─────────────────────────────────────────────── */
+
+interface Attention {
+  id: string;
+  tone: "danger" | "pending";
+  title: string;
+  body: string;
+  to: string;
+  /** Shown at the right edge, e.g. how many. */
+  count?: number;
+}
+
+/** The work queue: what is blocked on a person, most urgent first. Every row
+ *  opens the list (already filtered) or the record it is about. */
+function NeedsAttention({ items, loading }: { items: Attention[]; loading: boolean }) {
+  return (
+    <Panel className="overflow-hidden">
+      <PanelHeader
+        eyebrow="Queue"
+        title="Needs attention"
+        actions={
+          !loading && items.length > 0 ? (
+            <Badge tone={items.some((i) => i.tone === "danger") ? "danger" : "outline"} mono>
+              {items.length} open
+            </Badge>
+          ) : undefined
+        }
+      />
+      {loading ? (
+        <div role="status" aria-label="Loading" className="divide-y divide-border">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex h-[52px] items-center gap-3 px-3.5">
+              <Skeleton className="w-52" />
+              <Skeleton className="ml-auto w-8" />
+            </div>
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon={CircleCheck}
+          title="Nothing needs you right now"
+          description="Scans waiting for approval, urgent findings and closing windows show up here."
+          className="py-10"
+        />
+      ) : (
+        <ul className="divide-y divide-border">
+          {items.map((it) => (
+            <li key={it.id}>
+              <Link to={it.to} className="group flex items-center gap-3 px-3.5 py-2.5 hover:bg-surface-hover focus-visible:outline-offset-[-2px]">
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    it.tone === "danger" ? "bg-danger" : "border border-fg-subtle",
+                  )}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-fg">{it.title}</span>
+                  <span className="block truncate text-xs text-fg-subtle">{it.body}</span>
+                </span>
+                {it.count !== undefined && (
+                  <span className={cn("font-mono text-sm tabular-nums", it.tone === "danger" ? "text-danger" : "text-fg")}>
+                    {it.count}
+                  </span>
+                )}
+                <ArrowRight className="size-3.5 shrink-0 text-fg-subtle group-hover:text-fg" aria-hidden />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+/* ── Recent scans ────────────────────────────────────────────────── */
+
+function RecentScans({ scans }: { scans: ScanRow[] | undefined }) {
+  const recent = scans
+    ? [...scans].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 6)
+    : undefined;
+  return (
+    <Panel className="overflow-hidden">
+      <PanelHeader
+        eyebrow="Engine"
+        title="Recent scans"
+        actions={
+          <Link to="/scans" className="text-xs text-fg-muted hover:text-fg hover:underline">
+            All scans
+          </Link>
+        }
+      />
+      {!recent ? (
+        <div role="status" aria-label="Loading" className="divide-y divide-border">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex h-[52px] items-center gap-3 px-3.5">
+              <Skeleton className="w-40" />
+              <Skeleton className="ml-auto w-20" />
+            </div>
+          ))}
+        </div>
+      ) : recent.length === 0 ? (
+        <EmptyState
+          icon={Radar}
+          title="No scans yet"
+          description="Open a verified, ready target and plan a scan."
+          className="py-10"
+        />
+      ) : (
+        <ul className="divide-y divide-border">
+          {recent.map((s) => {
+            const st = SCAN_STATUS[s.status];
+            return (
+              <li key={s.id}>
+                <Link
+                  to={targetPath(s.project_id, s.target_id)}
+                  className="flex items-center gap-3 px-3.5 py-2.5 hover:bg-surface-hover focus-visible:outline-offset-[-2px]"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-mono text-xs text-fg">{s.target_hostname}</span>
+                    <span className="block truncate text-xs text-fg-subtle">
+                      {SCAN_PROFILE[s.profile].label} · {SCAN_INTENSITY[s.intensity].label}
+                      {s.status === "completed" && ` · ${s.findings_total} finding${s.findings_total === 1 ? "" : "s"}`}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 flex-col items-end gap-0.5">
+                    <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />
+                    <span className="font-mono text-2xs text-fg-subtle tabular-nums" title={absoluteTime(s.created_at)}>
+                      {relativeTime(s.created_at)}
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Panel>
   );
 }
 
@@ -254,8 +418,8 @@ function RoleMatrix({ roles, current }: { roles: RoleInfo[]; current: Role }) {
 
 /* ── Page ────────────────────────────────────────────────────────── */
 
-// Findings still needing work; closed, accepted and false-positive ones are done.
-const OPEN: FindingStatus[] = ["open", "confirmed", "assigned", "in_progress", "fix_claimed", "retest", "reopened"];
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const LIVE_SCAN = new Set(["awaiting_approval", "approved", "running"]);
 
 const count = (n: number | undefined) => (n === undefined ? <Skeleton className="h-7 w-10" /> : n);
 
@@ -277,7 +441,18 @@ export function OverviewPage() {
     queryFn: () => api.get<FindingRow[]>("/findings"),
     enabled: canFindings,
   });
-  const scans = useQuery({ queryKey: ["scans"], queryFn: () => api.get<ScanRow[]>("/scans"), enabled: canTargets });
+  const scans = useQuery({
+    queryKey: ["scans"],
+    queryFn: () => api.get<ScanRow[]>("/scans"),
+    enabled: canTargets,
+    // Follow a scan that is under way, so its status here isn't a stale snapshot.
+    refetchInterval: (q) => ((q.state.data ?? []).some((s) => LIVE_SCAN.has(s.status)) ? 2000 : false),
+  });
+  const scanState = useQuery({
+    queryKey: ["scan-state"],
+    queryFn: () => api.get<SystemState>("/system/scan-state"),
+    enabled: canTargets,
+  });
   const orgs = useQuery({
     queryKey: ["organizations"],
     queryFn: () => api.get<Organization[]>("/organizations"),
@@ -292,8 +467,106 @@ export function OverviewPage() {
   const activeEng = projects.data?.filter((e) => e.status === "active").length;
   const verified = targets.data?.filter((t) => t.verification_status === "verified").length;
   const actionable = targets.data?.filter((t) => t.actionable).length;
-  const open = findings.data?.filter((f) => OPEN.includes(f.status));
+  const open = findings.data?.filter((f) => UNRESOLVED_STATUSES.includes(f.status));
   const urgent = open?.filter((f) => f.severity === "critical" || f.severity === "high").length;
+
+  // What is waiting on a person, most urgent first.
+  const attention: Attention[] = [];
+  if (scanState.data?.scanning_halted) {
+    attention.push({
+      id: "halted",
+      tone: "danger",
+      title: "Scanning is halted",
+      body: scanState.data.halt_reason || "The kill switch is engaged. No scan can run until it is released.",
+      to: "/scans",
+    });
+  }
+  const awaiting = scans.data?.filter((s) => s.status === "awaiting_approval").length ?? 0;
+  if (awaiting > 0) {
+    attention.push({
+      id: "approvals",
+      tone: "pending",
+      title: `${plural(awaiting, "scan")} waiting for approval`,
+      body: can("scans:run") ? "Review each plan, then approve or reject it." : "A lead or tester has to approve the plan.",
+      to: "/scans?filter=awaiting_approval",
+      count: awaiting,
+    });
+  }
+  for (const sev of ["critical", "high"] as const) {
+    const n = open?.filter((f) => f.severity === sev).length ?? 0;
+    if (n > 0) {
+      attention.push({
+        id: sev,
+        tone: "danger",
+        title: `${plural(n, `${sev} finding`)} unresolved`,
+        body: !can("findings:triage")
+          ? "Open these to see the evidence and the fix."
+          : sev === "critical"
+            ? "Confirm, assign and fix these first."
+            : "Triage and schedule these this cycle.",
+        to: `/findings?status=unresolved&sev=${sev}`,
+        count: n,
+      });
+    }
+  }
+  const claimed = findings.data?.filter((f) => f.status === "fix_claimed").length ?? 0;
+  if (claimed > 0) {
+    attention.push({
+      id: "retest",
+      tone: "pending",
+      title: `${plural(claimed, "fix", "fixes")} claimed, not yet retested`,
+      body: can("scans:run") ? "Retest to close the finding or reopen it." : "Waiting for a tester to retest.",
+      to: "/findings?status=fix_claimed",
+      count: claimed,
+    });
+  }
+  for (const p of projects.data ?? []) {
+    if (p.status !== "active") continue;
+    const win = windowPhase(p.window_start, p.window_end);
+    if (win.phase === "closed") {
+      attention.push({
+        id: `window-${p.id}`,
+        tone: "danger",
+        title: `${p.name}: window ${win.label}`,
+        body: "Nothing can be scanned outside the authorization window.",
+        to: `/projects/${p.id}`,
+      });
+    } else if (win.soon) {
+      attention.push({
+        id: `window-${p.id}`,
+        tone: "pending",
+        title: `${p.name}: window ${win.label}`,
+        body: "Finish scanning and retests before it closes.",
+        to: `/projects/${p.id}`,
+      });
+    }
+  }
+  // Setup chores go only to the people who can do them.
+  const drafts = projects.data?.filter((p) => p.status === "draft").length ?? 0;
+  if (drafts > 0 && can("projects:manage")) {
+    attention.push({
+      id: "drafts",
+      tone: "pending",
+      title: `${plural(drafts, "draft project")} not yet active`,
+      body: "Upload the signed Rules of Engagement, then activate.",
+      to: "/projects?status=draft",
+      count: drafts,
+    });
+  }
+  const unverified = targets.data?.filter((t) => t.verification_status !== "verified").length ?? 0;
+  if (unverified > 0 && can("targets:verify")) {
+    attention.push({
+      id: "unverified",
+      tone: "pending",
+      title: `${plural(unverified, "target")} not verified`,
+      body: "Prove ownership before anything can be scanned.",
+      to: "/targets?filter=unverified",
+      count: unverified,
+    });
+  }
+  const showQueue = canEng || canTargets || canFindings;
+  const queueLoading =
+    (canEng && projects.isPending) || (canTargets && (targets.isPending || scans.isPending)) || (canFindings && findings.isPending);
 
   const steps: Step[] = [
     { title: "Administrator account created", body: "Seeded on first boot.", done: true },
@@ -350,6 +623,7 @@ export function OverviewPage() {
         <Panel className="grid grid-cols-2 gap-px overflow-hidden bg-border lg:grid-cols-4">
           <Metric
             label="Projects"
+            to={canEng ? "/projects" : undefined}
             value={canEng ? count(activeEng) : "—"}
             foot={
               !canEng
@@ -361,6 +635,7 @@ export function OverviewPage() {
           />
           <Metric
             label="Verified targets"
+            to={canTargets ? "/targets" : undefined}
             value={
               !canTargets ? (
                 "—"
@@ -383,15 +658,29 @@ export function OverviewPage() {
           />
           <Metric
             label="Open findings"
+            to={canFindings ? "/findings?status=unresolved" : undefined}
             value={canFindings ? count(open?.length) : "—"}
             foot={!canFindings ? "Not visible to your role" : open ? `${urgent} critical or high` : "Needing work"}
           />
           <Metric
             label="Team"
+            to={canUsers ? "/users" : undefined}
             value={teamSize === undefined ? (users.isPending && canUsers ? <Skeleton className="h-7 w-10" /> : "—") : teamSize}
             foot={canUsers ? "Active and disabled accounts" : "Visible to leads and admins"}
           />
         </Panel>
+
+        {showQueue && (
+          <div
+            className={cn(
+              "grid grid-cols-[minmax(0,1fr)] gap-5",
+              canTargets && "lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]",
+            )}
+          >
+            <NeedsAttention items={attention} loading={queueLoading} />
+            {canTargets && <RecentScans scans={scans.data} />}
+          </div>
+        )}
 
         <AuthorizationChain actionable={actionable} />
 

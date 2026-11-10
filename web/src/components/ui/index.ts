@@ -8,6 +8,7 @@ export * from "./Input";
 export * from "./Kbd";
 export * from "./Label";
 export * from "./Pagination";
+export * from "./SearchInput";
 export * from "./Panel";
 export * from "./Segmented";
 export * from "./Select";

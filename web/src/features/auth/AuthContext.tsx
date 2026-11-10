@@ -27,7 +27,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     logout: async () => {
       await api.post("/auth/logout");
       qc.setQueryData(["me"], null);
-      await qc.invalidateQueries();
+      // Drop everything the signed-out user loaded, so the next person to sign
+      // in on this browser never sees it flash by from the cache.
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" && q.queryKey[0] !== "auth-config" });
     },
   };
   return <AuthContext value={value}>{children}</AuthContext>;

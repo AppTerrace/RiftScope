@@ -66,6 +66,8 @@ export const TARGET_AUTH_KIND: Record<
 /** One-line summary of an audit entry's details, e.g. `profile=full  intensity=active`. */
 export function summarizeAuditDetails(d: Record<string, unknown>): string {
   return Object.entries(d)
+    // An empty note or error says nothing; `error=` on a clean scan reads like a failure.
+    .filter(([, v]) => v !== "" && v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0))
     .slice(0, 3)
     .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join("/") : String(v)}`)
     .join("  ");
@@ -146,6 +148,12 @@ export const FINDING_STATUS: Record<
   false_positive: { label: "False positive", tone: "neutral" },
   remediated: { label: "Remediated", tone: "accent" },
 };
+
+/** Findings that still need work; closed, remediated, risk-accepted and
+ *  false-positive ones are done. */
+export const UNRESOLVED_STATUSES: FindingStatus[] = [
+  "open", "confirmed", "assigned", "in_progress", "fix_claimed", "retest", "reopened",
+];
 
 export const PRIORITY: Record<
   import("./types").Priority,

@@ -1,12 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Eye, EyeOff, KeyRound } from "lucide-react";
 import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { Wordmark } from "@/components/brand/Logo";
 import { Button, Field, Input, Skeleton } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import type { AuthConfig, Me } from "@/lib/types";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
+import { returnPath } from "@/lib/nav";
 import { useAuth } from "./useAuth";
 
 const SSO_ERRORS: Record<string, string> = {
@@ -29,7 +31,10 @@ const CHAIN = [
 export function LoginPage() {
   const { refetch } = useAuth();
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  const location = useLocation();
   const [params] = useSearchParams();
+  useDocumentTitle("Sign in");
   const config = useQuery({
     queryKey: ["auth-config"],
     queryFn: () => api.get<AuthConfig>("/auth/config"),
@@ -48,8 +53,11 @@ export function LoginPage() {
     setError(null);
     try {
       await api.post<Me>("/auth/login", { email, password });
+      // Whatever an earlier session cached (it may have been someone else's, ended
+      // by expiry rather than sign-out) must not show under this account.
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" && q.queryKey[0] !== "auth-config" });
       await refetch();
-      navigate("/", { replace: true });
+      navigate(returnPath(location.state), { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Sign-in failed. Check your connection.");
       setPassword("");
