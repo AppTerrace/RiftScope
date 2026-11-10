@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Eye, EyeOff, MoreHorizontal, Plus, Power, Search, UserRoundX, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Copy, Eye, EyeOff, MoreHorizontal, Plus, Power, Search, UserRoundX } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
@@ -19,8 +19,8 @@ import {
   ErrorState,
   Field,
   Input,
-  Kbd,
   Panel,
+  SearchInput,
   Segmented,
   Select,
   SelectContent,
@@ -64,21 +64,6 @@ export function UsersPage() {
   const [role, setRole] = useState<RoleFilter>("all");
   const [status, setStatus] = useState<StatusFilter>("any");
   const [confirmDisable, setConfirmDisable] = useState<User | null>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-
-  // "/" focuses search, like most data tools.
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const t = e.target as HTMLElement;
-      if (e.key === "/" && !["INPUT", "TEXTAREA"].includes(t.tagName) && !document.querySelector("[role=dialog]")) {
-        e.preventDefault();
-        searchRef.current?.focus();
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
   const update = useMutation({
     mutationFn: (v: { user: User; body: Partial<Pick<User, "role" | "is_active">> }) =>
       api.patch<User>(`/users/${v.user.id}`, v.body),
@@ -135,27 +120,7 @@ export function UsersPage() {
         {/* Toolbar */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-full sm:w-64">
-            <Input
-              ref={searchRef}
-              type="search"
-              aria-label="Search users"
-              placeholder="Search name or email"
-              leading={<Search />}
-              trailing={search ? (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setSearch("")}
-                  className="grid size-6 place-items-center rounded-[var(--radius-sm)] text-fg-subtle hover:text-fg"
-                >
-                  <X className="size-3.5" />
-                </button>
-              ) : (
-                <Kbd className="mr-1.5">/</Kbd>
-              )}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+            <SearchInput label="Search users" placeholder="Search name or email" value={search} onChange={setSearch} />
           </div>
           <Segmented<RoleFilter>
             label="Filter by role"

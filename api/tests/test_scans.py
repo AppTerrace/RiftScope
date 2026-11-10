@@ -330,7 +330,13 @@ def test_scan_logs_every_request_in_order(
     reqs = client.get(f"/api/scans/{scan['id']}/requests").json()
     assert len(reqs) == scan["requests_made"]
     assert [r["seq"] for r in reqs] == list(range(1, len(reqs) + 1))
-    assert all(r["method"] == "GET" and r["url"].startswith(target.base_url) for r in reqs)
+    # Read-only methods, and never a host other than the target's (the transport
+    # check asks the same host over the other scheme, on its default port).
+    from urllib.parse import urlsplit
+
+    assert all(r["method"] in ("GET", "OPTIONS") for r in reqs)
+    assert {urlsplit(r["url"]).hostname for r in reqs} == {target.hostname}
+    assert any(r["method"] == "OPTIONS" and r["check"] == "http_methods" for r in reqs)
     # Each request is attributed to the check that sent it, matching the coverage.
     per_check: dict[str, int] = {}
     for r in reqs:
@@ -367,3 +373,150 @@ def test_request_log_is_visible_while_scan_runs(
     final = client.get(f"/api/scans/{plan['id']}").json()
     assert final["status"] == "completed"
     assert len(client.get(f"/api/scans/{plan['id']}/requests").json()) == final["requests_made"]
+
+
+# ── Engine reliability ───────────────────────────────────────────────────────
+
+
+def test_unreachable_target_fails_instead_of_reporting_clean(
+    client, make_user, login, make_project, db
+) -> None:
+    """No response at all means nothing was tested: that is a failed run, not a
+    completed scan with zero findings."""
+    import socket
+
+    with socket.socket() as s:  # a port nothing listens on
+        s.bind(("127.0.0.1", 0))
+        dead_port = s.getsockname()[1]
+    target = _ready_scannable_target(db, make_project, dead_port)
+    login(make_user(Role.TESTER))
+    scan = _run_full_scan(client, target.id, intensity="passive")
+    assert scan["status"] == "failed"
+    assert "did not answer" in scan["error"]
+    assert scan["requests_made"] > 0  # the attempts are still accounted for
+    assert client.get(f"/api/targets/{target.id}/findings").json() == []
+
+
+def test_out_of_scope_address_fails_with_the_egress_reason(
+    client, make_user, login, make_project, db, vuln_server
+) -> None:
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    target.project.allow_private_ips = False  # loopback is no longer authorized
+    db.commit()
+    login(make_user(Role.TESTER))
+    scan = _run_full_scan(client, target.id, intensity="passive")
+    assert scan["status"] == "failed"
+    assert "refused by the egress policy" in scan["error"]
+    assert scan["requests_blocked"] == scan["requests_made"] > 0
+
+
+def test_a_crashing_check_does_not_lose_the_other_results(
+    client, make_user, login, make_project, db, vuln_server, monkeypatch
+) -> None:
+    from app.enums import TestClass
+    from app.scanning import checks
+
+    def boom(*_a, **_k):
+        raise ValueError("unexpected response shape")
+
+    monkeypatch.setitem(checks.CHECKS, TestClass.BANNER_DISCLOSURE, boom)
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    login(make_user(Role.TESTER))
+    scan = _run_full_scan(client, target.id, intensity="passive")
+    assert scan["status"] == "completed"
+    assert scan["findings_total"] > 0  # headers, cookies, CORS still reported
+    broken = scan["engines"]["banner_disclosure"]
+    assert broken["failed"] is True and "ValueError" in broken["detail"]
+    assert "failed" not in scan["engines"]["security_headers"]
+
+
+def test_stop_ends_one_running_scan(
+    client, make_user, login, make_project, db, vuln_server, monkeypatch
+) -> None:
+    """Stop halts this scan at its next request and marks it cancelled; it is
+    not the kill switch, so scanning as a whole stays enabled."""
+    import threading
+    import time
+
+    from app.enums import TestClass
+    from app.scanning import checks, killswitch
+
+    entered, release = threading.Event(), threading.Event()
+    real = checks.CHECKS[TestClass.SECURITY_HEADERS]
+
+    def held(c, base_url, ctx):
+        entered.set()
+        release.wait(5)
+        yield from real(c, base_url, ctx)
+
+    monkeypatch.setitem(checks.CHECKS, TestClass.SECURITY_HEADERS, held)
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    login(make_user(Role.TESTER))
+    plan = client.post(f"/api/targets/{target.id}/scans", json={"intensity": "passive"}).json()
+    assert client.post(f"/api/scans/{plan['id']}/stop").status_code == 409  # not running yet
+    client.post(f"/api/scans/{plan['id']}/approve", json={})
+    assert entered.wait(5)
+
+    r = client.post(f"/api/scans/{plan['id']}/stop")
+    assert r.status_code == 200, r.text
+    release.set()
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        final = client.get(f"/api/scans/{plan['id']}").json()
+        if final["status"] not in ("approved", "running"):
+            break
+        time.sleep(0.1)
+    assert final["status"] == "cancelled"
+    assert "Stopped" in final["error"]
+    # What was sent before the stop is still accounted for and still in the log.
+    assert final["requests_made"] == len(client.get(f"/api/scans/{plan['id']}/requests").json())
+    assert not killswitch.is_halted()
+    assert client.get(f"/api/targets/{target.id}/findings").json() == []
+    assert client.post(f"/api/scans/{plan['id']}/stop").status_code == 409  # already ended
+
+
+def test_stop_closes_out_a_scan_orphaned_by_a_restart(
+    client, make_user, login, make_project, db, vuln_server
+) -> None:
+    from app.enums import ScanStatus
+    from app.models import Scan
+    from app.scanning import runner
+
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    login(make_user(Role.TESTER))
+    plan = client.post(f"/api/targets/{target.id}/scans", json={"intensity": "passive"}).json()
+    # As left behind by a process that died mid-run: running, with no worker.
+    scan = db.get(Scan, plan["id"])
+    scan.status = ScanStatus.RUNNING
+    db.commit()
+    assert not runner.is_active(scan.id)
+
+    r = client.post(f"/api/scans/{plan['id']}/stop")
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+
+
+def test_startup_recovery_fails_scans_left_running(db, make_project, vuln_server) -> None:
+    from app.enums import ScanStatus
+    from app.models import Scan
+    from app.scanning import runner
+
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    rows = [
+        Scan(
+            project_id=target.project_id,
+            target_id=target.id,
+            requested_by=target.created_by,
+            status=st,
+        )
+        for st in (ScanStatus.RUNNING, ScanStatus.APPROVED, ScanStatus.AWAITING_APPROVAL)
+    ]
+    db.add_all(rows)
+    db.commit()
+    assert runner.recover_interrupted(db) == 2
+    db.commit()
+    assert [r.status for r in rows] == [
+        ScanStatus.FAILED,
+        ScanStatus.FAILED,
+        ScanStatus.AWAITING_APPROVAL,  # never started, so still waiting for a human
+    ]
+    assert "restarted" in rows[0].error

@@ -184,9 +184,7 @@ class AuthSession:
         self._verify(send)
         self._logged_in = True
         extra = f", {prefetched} prefetched field(s)" if prefetched else ""
-        self.login_detail = (
-            f"logged in (HTTP {status}, {len(self._cookies)} cookie(s){extra})"
-        )
+        self.login_detail = f"logged in (HTTP {status}, {len(self._cookies)} cookie(s){extra})"
 
     def _prefetch_login_fields(self, send: LoginSender) -> dict[str, str]:
         """GET the login page and return its hidden form fields (best-effort).
@@ -321,7 +319,7 @@ def _parse_set_cookies(resp_headers: dict[str, str]) -> list[tuple[str, str]]:
     if not raw:
         return []
     out: list[tuple[str, str]] = []
-    for chunk in _split_set_cookie(raw):
+    for chunk in split_set_cookie(raw):
         crumb = chunk.split(";", 1)[0].strip()
         if "=" in crumb:
             name, _, value = crumb.partition("=")
@@ -331,14 +329,18 @@ def _parse_set_cookies(resp_headers: dict[str, str]) -> list[tuple[str, str]]:
     return out
 
 
-def _split_set_cookie(raw: str) -> list[str]:
+def split_set_cookie(raw: str) -> list[str]:
     """Split a folded Set-Cookie header into individual cookies. A comma starts
     a new cookie only when it is followed by ``token=`` (not inside ``Expires``).
     """
     import re
 
-    parts = re.split(r",(?=\s*[^;,\s]+=)", raw)
-    return [p for p in (p.strip() for p in parts) if p]
+    out: list[str] = []
+    # The transport keeps repeated Set-Cookie headers apart with newlines; a
+    # header folded upstream (or by another sender) is comma-joined instead.
+    for line in raw.splitlines():
+        out.extend(p for p in (p.strip() for p in re.split(r",(?=\s*[^;,\s]+=)", line)) if p)
+    return out
 
 
 # ── Login-page scraping (hidden fields / CSRF token) ─────────────────────────
@@ -408,9 +410,10 @@ def build_auth_spec(
     if kind == TargetAuthKind.NONE:
         return AuthSpec(kind=kind)
 
-    logout_markers = tuple(
-        m.lower() for m in config.get("logout_markers", _DEFAULT_LOGOUT_MARKERS) if m
-    ) or _DEFAULT_LOGOUT_MARKERS
+    logout_markers = (
+        tuple(m.lower() for m in config.get("logout_markers", _DEFAULT_LOGOUT_MARKERS) if m)
+        or _DEFAULT_LOGOUT_MARKERS
+    )
 
     if kind == TargetAuthKind.HEADER:
         name = (config.get("header_name") or "Authorization").strip()
@@ -418,7 +421,9 @@ def build_auth_spec(
         if not value:
             raise ValueError("a header value is required")
         return AuthSpec(
-            kind=kind, static_headers={name: value}, logout_markers=logout_markers,
+            kind=kind,
+            static_headers={name: value},
+            logout_markers=logout_markers,
             secrets=(value,),
         )
 
@@ -427,7 +432,10 @@ def build_auth_spec(
         if not value:
             raise ValueError("a cookie value is required")
         return AuthSpec(
-            kind=kind, static_cookie=value, logout_markers=logout_markers, secrets=(value,),
+            kind=kind,
+            static_cookie=value,
+            logout_markers=logout_markers,
+            secrets=(value,),
         )
 
     if kind == TargetAuthKind.API_KEY:
@@ -440,10 +448,16 @@ def build_auth_spec(
             raise ValueError("an API key value is required")
         if location == "query":
             return AuthSpec(
-                kind=kind, static_query={name: key}, logout_markers=logout_markers, secrets=(key,),
+                kind=kind,
+                static_query={name: key},
+                logout_markers=logout_markers,
+                secrets=(key,),
             )
         return AuthSpec(
-            kind=kind, static_headers={name: key}, logout_markers=logout_markers, secrets=(key,),
+            kind=kind,
+            static_headers={name: key},
+            logout_markers=logout_markers,
+            secrets=(key,),
         )
 
     if kind == TargetAuthKind.FORM:

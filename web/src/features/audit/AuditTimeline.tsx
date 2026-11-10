@@ -39,7 +39,7 @@ export function AuditTimeline({ targetId }: { targetId: string }) {
               <div className="text-sm text-fg">{auditActionLabel(e.action)}</div>
               <div className="truncate text-xs text-fg-subtle">
                 {e.actor_email || "system"}
-                {Object.keys(e.details).length > 0 && (
+                {summarizeAuditDetails(e.details) && (
                   <code className="ml-2 font-mono text-2xs">{summarizeAuditDetails(e.details)}</code>
                 )}
               </div>

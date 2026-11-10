@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import {
@@ -33,8 +33,10 @@ export function FindingsTable({
   showHost = true,
   emptyTitle = "No findings",
   emptyDescription = "Run a scan on a verified, ready target to surface findings.",
+  emptyAction,
   sort,
   onSort,
+  onOpen,
 }: {
   rows: FindingRow[] | undefined;
   isPending: boolean;
@@ -44,11 +46,16 @@ export function FindingsTable({
   showHost?: boolean;
   emptyTitle?: string;
   emptyDescription?: string;
+  emptyAction?: ReactNode;
   /** With both, the headers sort; the caller passes rows already sorted. */
   sort?: SortState<FindingSortKey>;
   onSort?: (key: FindingSortKey) => void;
+  /** Take over opening a finding (e.g. to put it in the URL). The caller then
+   *  renders the detail dialog; without this the table opens its own. */
+  onOpen?: (id: string) => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const open = onOpen ?? setOpenId;
   const head = (key: FindingSortKey, label: string, className?: string) =>
     sort && onSort ? (
       <SortTh sortKey={key} sort={sort} onSort={onSort} className={className}>
@@ -61,7 +68,7 @@ export function FindingsTable({
   if (isPending) return <TableSkeleton rows={5} cols={showHost ? 5 : 4} />;
   if (isError) return <ErrorState message={(error as Error)?.message} onRetry={onRetry} />;
   if (!rows || rows.length === 0)
-    return <EmptyState title={emptyTitle} description={emptyDescription} />;
+    return <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />;
 
   return (
     <>
@@ -86,7 +93,19 @@ export function FindingsTable({
         </Thead>
         <Tbody>
           {rows.map((f) => (
-            <Tr key={f.id} className="cursor-pointer" onClick={() => setOpenId(f.id)}>
+            <Tr
+              key={f.id}
+              className="cursor-pointer focus-visible:bg-surface-hover focus-visible:outline-none focus-visible:shadow-[inset_2px_0_0_var(--ring)]"
+              tabIndex={0}
+              aria-label={`Open finding: ${f.title}`}
+              onClick={() => open(f.id)}
+              onKeyDown={(e) => {
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  open(f.id);
+                }
+              }}
+            >
               <Td>
                 {f.priority ? (
                   <Badge tone={PRIORITY[f.priority].tone === "danger" ? "danger" : "outline"} mono>
@@ -154,7 +173,9 @@ export function FindingsTable({
           ))}
         </Tbody>
       </Table>
-      <FindingDetailDialog findingId={openId} open={!!openId} onOpenChange={(o) => !o && setOpenId(null)} />
+      {!onOpen && (
+        <FindingDetailDialog findingId={openId} open={!!openId} onOpenChange={(o) => !o && setOpenId(null)} />
+      )}
     </>
   );
 }

@@ -78,3 +78,12 @@ export function navFor(pathname: string): NavItem | undefined {
 export function targetPath(projectId: string, targetId: string): string {
   return `/projects/${projectId}/targets/${targetId}`;
 }
+
+/** Where to land after signing in: the page the guard bounced them from, if it
+ *  is one of ours (never an absolute or protocol-relative URL). */
+export function returnPath(state: unknown): string {
+  const from = (state as { from?: unknown } | null)?.from;
+  return typeof from === "string" && from.startsWith("/") && !from.startsWith("//") && !from.startsWith("/login")
+    ? from
+    : "/";
+}

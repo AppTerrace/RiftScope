@@ -7,6 +7,7 @@ import {
   Button,
   Dialog,
   DialogContent,
+  ErrorState,
   Input,
   Label,
   LoadingState,
@@ -83,7 +84,13 @@ export function FindingDetailDialog({
           ) : undefined
         }
       >
-        {query.isPending || !f ? (
+        {query.isError ? (
+          <ErrorState
+            title="Couldn't open this finding"
+            message={(query.error as ApiError).message}
+            onRetry={() => void query.refetch()}
+          />
+        ) : query.isPending || !f ? (
           <LoadingState label="Loading finding" />
         ) : (
           <FindingDetail key={f.id} finding={f} />

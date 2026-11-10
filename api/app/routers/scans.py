@@ -13,7 +13,7 @@ from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
 from app.offline import service as offline_service
 from app.rbac import Permission
-from app.scanning import killswitch, nuclei, wordlists
+from app.scanning import killswitch, nuclei, runner, wordlists
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
 from app.scanning.runner import launch_background
@@ -274,6 +274,35 @@ def reject_scan(
         target_id=scan.target_id,
         ip=client_ip(request),
         details={"note": body.note},
+    )
+    db.commit()
+    return scan_out(scan)
+
+
+@router.post("/scans/{scan_id}/stop", response_model=ScanOut)
+def stop_scan(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request) -> ScanOut:
+    """Stop one running scan. It ends at its next request; other scans carry on
+    (the kill switch is the control that halts everything)."""
+    scan = _get_scan(db, actor, scan_id)
+    if scan.status not in (ScanStatus.RUNNING, ScanStatus.APPROVED):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not running")
+    signalled = runner.request_stop(scan.id)
+    if not signalled:
+        # Nothing here is executing it (the service restarted mid-run), so there
+        # is no run to signal: close the row out directly.
+        scan.status = ScanStatus.CANCELLED
+        scan.error = "Stopped; the run was no longer active"
+        scan.finished_at = datetime.now(UTC)
+    audit.record(
+        db,
+        actor=actor,
+        action="scan.stop",
+        entity_type="scan",
+        entity_id=scan.id,
+        project_id=scan.project_id,
+        target_id=scan.target_id,
+        ip=client_ip(request),
+        details={"was_active": signalled},
     )
     db.commit()
     return scan_out(scan)

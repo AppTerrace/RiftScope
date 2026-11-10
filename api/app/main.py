@@ -85,11 +85,16 @@ def create_app() -> FastAPI:
 
         from app.db import get_sessionmaker
         from app.resolutions_seed import seed_resolutions
-        from app.scanning import killswitch
+        from app.scanning import killswitch, runner
 
         try:
             with get_sessionmaker()() as db:
                 killswitch.sync_from_db(db)
+                interrupted = runner.recover_interrupted(db)
+                if interrupted:
+                    logging.getLogger("riftscope").warning(
+                        "marked %d scan(s) interrupted by the last shutdown as failed", interrupted
+                    )
                 seed_resolutions(db)
                 db.commit()
         except Exception as e:  # DB may not be ready in some contexts

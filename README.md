@@ -95,8 +95,13 @@ RiftScope looks like an instrument, not a landing page.
 - **Structure over decoration**: 1px hairlines, tight radii, dense tables, mono section
   labels, registration-mark framing on a few key surfaces. No gradients, glass or shadows
   on resting surfaces.
-- **Keyboard-first**: `Ctrl/⌘ K` command menu, `g` + letter to jump between sections,
-  `?` for the shortcut sheet, `/` to search tables.
+- **Keyboard-first**: `Ctrl/⌘ K` opens a command menu that also searches projects,
+  targets and findings (by title, host, CWE or CVE); `g` + letter jumps between
+  sections, `?` shows the shortcut sheet, `/` focuses the search on any list.
+- **Lists you can link to**: search, sort and filters on Projects, Targets, Findings
+  and Scans live in the URL, as does an opened finding, so a filtered view or a
+  single finding can be bookmarked or shared. The Overview's *Needs attention* queue
+  links straight into those filtered views.
 - **Every state designed**: skeletons for loading, explicit empty and error states,
   confirmations for destructive actions, toasts for outcomes.
 
@@ -139,10 +144,30 @@ The `/gallery` page renders every token and component.
   applies the same policy to external engines and pins to the vetted IP.
   Findings normalize into one model (fingerprint = hash of
   target+endpoint+param+CWE, CVSS 3.1, severity/confidence/OWASP/CWE, redacted
-  evidence), dedupe by fingerprint, and are rate-limited per target. Baseline
-  checks: missing security headers, version/banner disclosure, verbose errors,
-  directory listing, and an input-reflection probe that only flags for a human
-  to confirm. The engine runs only on gate-cleared targets.
+  evidence), dedupe by fingerprint, and are rate-limited per target. The engine
+  runs only on gate-cleared targets. Baseline checks (`scanning/checks.py`), all
+  read-only (GET/OPTIONS) and flag-only:
+  - **Security headers** — missing, *and present but ineffective*: an HSTS
+    max-age that is zero or short, a CSP that still allows inline or any-origin
+    script, a mistyped `nosniff`, an `X-Frame-Options` value browsers ignore.
+  - **Cookie flags** — each `Set-Cookie` judged on its own, so one well-flagged
+    cookie cannot hide a bare session cookie; values never enter the evidence.
+  - **CORS** — probes as a foreign origin: a reflected or `null` origin (High
+    with credentials) is told apart from a plain wildcard (Low).
+  - **Transport** — cleartext HTTP, or HTTPS that does not redirect HTTP.
+  - **HTTP methods** — TRACE/PUT/DELETE advertised by one OPTIONS request.
+  - **Version disclosure / known-vulnerable banners**, **verbose errors**,
+    **directory listing**, **sensitive files** (with a catch-all guard so an
+    API that answers 200 for every path is not reported), **open redirect**
+    (the `Location` host must be the off-site marker) and **input reflection**
+    (HTML responses only; a human confirms).
+
+  A run that got no answer from the target, or had every request refused by the
+  egress policy, ends **failed** with the reason — never "completed, 0
+  findings". A check that crashes is reported as incomplete in the scan's
+  coverage and the rest of the run is kept. **Stop** ends one running scan at
+  its next request (the kill switch still halts all of them); scans left
+  running by a restart are closed out on startup.
 - **Scan configuration** *(done)*: an admin-only page (**System → Scan
   configuration**, `api/app/routers/system.py`) that controls what every scan
   does without a code change — all applied to the next scan. It covers the

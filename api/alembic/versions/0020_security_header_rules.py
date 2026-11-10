@@ -39,13 +39,21 @@ def upgrade() -> None:
         sa.Column("owasp", sa.String(length=32), nullable=False, server_default=""),
         sa.Column("cvss", sa.String(length=128), nullable=False, server_default=""),
         sa.Column("description", sa.Text(), nullable=False, server_default=""),
-        sa.Column(
-            "requires_https", sa.Boolean(), nullable=False, server_default=sa.text("false")
-        ),
+        sa.Column("requires_https", sa.Boolean(), nullable=False, server_default=sa.text("false")),
         sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         sa.Column("created_by", sa.UUID(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(["created_by"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("header", name="uq_header_rule_header"),
