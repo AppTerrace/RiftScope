@@ -332,3 +332,29 @@ def test_proposal_recorded_in_audit(client, make_user, login, make_target, db):
     result = verify_chain(db)
     ok = result[0] if isinstance(result, tuple) else result
     assert ok is True
+
+
+def test_remediation_for_a_header_finding_stays_off_the_shared_library(
+    client, make_user, login, make_target, db
+):
+    """A missing CSP shares CWE-1021 with clickjacking. The proposal is grounded on
+    the advice for the header, and approving it must not rewrite the CWE's guide."""
+    c = login(make_user(Role.LEAD))
+    finding = _finding(
+        db,
+        make_target(ready=True),
+        title="Missing security header: content-security-policy",
+        cwe="CWE-1021",
+    )
+    before = db.query(ResolutionGuide).filter(ResolutionGuide.cwe == "CWE-1021").one()
+    assert before.title.startswith("Clickjacking")
+    p = c.post(
+        "/api/ai/proposals", json={"agent": "remediation", "subject_id": str(finding.id)}
+    ).json()
+    assert "Content-Security-Policy" in p["proposed"]["code_example"]
+    assert c.post(f"/api/ai/proposals/{p['id']}/approve").status_code == 200
+
+    db.expire_all()
+    assert "Content-Security-Policy" in db.get(Finding, finding.id).fix_note
+    after = db.query(ResolutionGuide).filter(ResolutionGuide.cwe == "CWE-1021").one()
+    assert after.title.startswith("Clickjacking") and "frame-ancestors" in after.permanent_fix

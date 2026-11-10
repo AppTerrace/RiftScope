@@ -45,7 +45,9 @@ def test_missing_header_gets_the_exact_header_to_send() -> None:
     )
     m = mitigation_for(f, GUIDE, "en")
     assert m["source"] == "header"
-    assert m["code_example"] == "Cross-Origin-Resource-Policy: same-origin"
+    # The header itself first, then how to set it on a web server.
+    assert m["code_example"].startswith("Cross-Origin-Resource-Policy: same-origin\n")
+    assert 'add_header Cross-Origin-Resource-Policy "same-origin" always;' in m["code_example"]
     assert "Cross-Origin-Resource-Policy: same-origin" in m["action"]
     assert mitigation_for(f, None, "id")["action"].startswith("Kirim")
 

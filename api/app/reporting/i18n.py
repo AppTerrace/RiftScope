@@ -471,6 +471,12 @@ _STRINGS: dict[str, dict[str, str]] = {
 }
 
 
+# The remediation playbooks keep their (long) strings in their own module.
+from app.reporting.remediation_text import STRINGS as _REMEDIATION_STRINGS  # noqa: E402
+
+_STRINGS.update(_REMEDIATION_STRINGS)
+
+
 def t(lang: str, key: str, **fmt) -> str:
     entry = _STRINGS.get(key)
     if entry is None:

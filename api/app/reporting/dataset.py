@@ -111,7 +111,9 @@ def _resolution_for(
     }
 
 
-def _finding_dict(f: Finding, hostname: str, stack: ResolutionStack, idx) -> dict:
+def _finding_dict(
+    f: Finding, hostname: str, stack: ResolutionStack, idx, base_url: str = ""
+) -> dict:
     trace = None
     if f.catalog_function is not None:
         fn = f.catalog_function
@@ -153,9 +155,31 @@ def _finding_dict(f: Finding, hostname: str, stack: ResolutionStack, idx) -> dic
         "last_seen_at": f.last_seen_at.isoformat() if f.last_seen_at else None,
         "created_at": f.created_at.isoformat() if f.created_at else None,
         "target_hostname": hostname,
+        # What the remediation advice is tailored with: which check found it,
+        # where the target lives, and the stack its code examples are written for.
+        "test_class": f.test_class,
+        "base_url": base_url,
+        "stack": stack.value,
         "trace": trace,
         "guide": _resolution_for(idx, f.cwe, stack) if f.cwe else None,
     }
+
+
+def finding_advice(db: Session, finding: Finding, lang: str, stack: ResolutionStack) -> dict:
+    """The remediation advice for one finding, as the reports compute it.
+
+    ``stack`` is normally the target's own; the app passes another to preview the
+    code example for a different technology."""
+    target = db.get(Target, finding.target_id)
+    idx = _resolution_index(db, {finding.cwe}) if finding.cwe else {}
+    row = _finding_dict(
+        finding,
+        target.hostname if target else "",
+        stack,
+        idx,
+        target.base_url if target else "",
+    )
+    return mitigation_for(row, row.pop("guide"), lang, stack.value)
 
 
 def _stats(findings: list[dict]) -> dict:
@@ -318,6 +342,7 @@ def build_dataset(db: Session, project: Project, lang: str, generated_by: User) 
     )
     host_by_id = {t.id: t.hostname for t in targets}
     stack_by_id = {t.id: t.tech_stack for t in targets}
+    url_by_id = {t.id: t.base_url for t in targets}
 
     findings = db.scalars(select(Finding).where(Finding.project_id == project.id)).all()
     idx = _resolution_index(db, {f.cwe for f in findings if f.cwe})
@@ -331,6 +356,7 @@ def build_dataset(db: Session, project: Project, lang: str, generated_by: User) 
             host_by_id.get(f.target_id, ""),
             stack_by_id.get(f.target_id, ResolutionStack.GENERIC),
             idx,
+            url_by_id.get(f.target_id, ""),
         )
         if in_latest_scan(f, latest) or not triage.is_active(f.status):
             current.append(d)
@@ -349,7 +375,7 @@ def build_dataset(db: Session, project: Project, lang: str, generated_by: User) 
     not_observed.sort(key=order)
     for i, row in enumerate(current + not_observed, start=1):
         row["ref"] = f"RS-{i:03d}"
-        row["mitigation"] = mitigation_for(row, row.pop("guide"), lang)
+        row["mitigation"] = mitigation_for(row, row.pop("guide"), lang, row["stack"])
         # Kept under its old name: the DOCX, tracker and machine renderers read it.
         row["resolution"] = row["mitigation"]
         row["cwe_name"] = CWE_NAMES.get(row["cwe"], "")

@@ -9,7 +9,7 @@ Retest lives in retest.py.
 import hashlib
 import uuid
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
@@ -28,6 +28,7 @@ from app.scanning.normalize import canonical_cves
 from app.schemas import (
     AssigneeOut,
     FindingOut,
+    FindingRemediationOut,
     FindingRowOut,
     FindingTriageIn,
     ManualFindingIn,
@@ -327,6 +328,53 @@ def finding_resolution(
             )
         )
     return resolution_guide_out(guide) if guide else None
+
+
+# What the endpoint passes straight through from the advice.
+_ADVICE_FIELDS = (
+    "source",
+    "title",
+    "summary",
+    "short_term",
+    "permanent_fix",
+    "code_example",
+    "code_language",
+    "verify",
+    "references",
+    "action",
+    "engine_advice",
+)
+
+
+@router.get("/findings/{finding_id}/remediation", response_model=FindingRemediationOut)
+def finding_remediation(
+    finding_id: uuid.UUID,
+    user: Reader,
+    db: DbSession,
+    stack: ResolutionStack | None = None,
+    lang: Literal["en", "id"] = "en",
+) -> FindingRemediationOut:
+    """How to fix this finding: the same advice the reports print, tailored to
+    what was found (the header, cookie, parameter or path) rather than looked up
+    by CWE alone, with a code example for the target's stack and the steps that
+    confirm the fix. ``stack`` previews another stack's example."""
+    from app.reporting.dataset import finding_advice
+    from app.reporting.i18n import t
+
+    finding = _get_finding(db, user, finding_id)
+    target = db.get(Target, finding.target_id)
+    target_stack = target.tech_stack if target else ResolutionStack.GENERIC
+    chosen = stack or target_stack
+    advice = finding_advice(db, finding, lang, chosen)
+    return FindingRemediationOut(
+        **{k: advice[k] for k in _ADVICE_FIELDS},
+        source_label=t(lang, "src." + advice["source"]),
+        # A library guide says which stack it is for; everything else follows the request.
+        stack=ResolutionStack(advice.get("stack") or chosen)
+        if advice["source"] == "library"
+        else chosen,
+        target_stack=target_stack,
+    )
 
 
 @router.post("/findings/{finding_id}/confirm-severity", response_model=FindingOut)

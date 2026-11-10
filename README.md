@@ -196,6 +196,24 @@ The `/gallery` page renders every token and component.
   scan. Credential changes are recorded in the audit log (kind only, never the
   secret).
 
+- **Remediation guidance** *(done)*: every finding says how to fix it, in the app
+  (`GET /findings/{id}/remediation`) and in reports, from one engine
+  (`api/app/reporting/mitigation.py`). Advice is chosen by what the check found,
+  not by CWE alone, since findings that share a CWE need different fixes (a
+  missing CSP and clickjacking are both CWE-1021): a missing or ineffective
+  header gets the exact value to send; a known-vulnerable version gets "upgrade"
+  with its NVD entries; cookie flags, CORS, open redirects, reflected input,
+  exposed files, directory listing, verbose errors, HTTP methods, cleartext
+  transport and version banners each get a playbook that names the cookie,
+  parameter or path involved. Anything else falls back to the **resolution
+  library** (CWE × stack, which also covers the weaknesses testers record by
+  hand: SQL injection, IDOR, CSRF, SSRF, …), then to the scan engine's own
+  advice. Each result carries a code or configuration example for the target's
+  technology stack (set it on the finding's remediation card; it is stored on
+  the target) and the commands that **verify the fix**, with what to expect.
+  Playbook text is in English and Bahasa Indonesia
+  (`reporting/remediation_text.py`), like the reports.
+
 ## Repository layout
 
 ```

@@ -1,0 +1,431 @@
+"""Words for the finding-specific remediation playbooks (English and Bahasa
+Indonesia), merged into the report string table.
+
+One block per playbook in :mod:`app.reporting.mitigation`:
+
+  ``title``     what to do, naming the thing that was found;
+  ``short``     how to cut the risk today, usually at the proxy, without a release;
+  ``permanent`` the fix that belongs in the application or server configuration;
+  ``action``    the one-line recommendation for summary tables;
+  ``expect``    what the verification command shows once the fix is live.
+
+Code and configuration are not here: snippets are language-neutral and live
+with the playbooks.
+"""
+
+from __future__ import annotations
+
+STRINGS: dict[str, dict[str, str]] = {
+    "src.playbook": {
+        "en": "Tailored to this finding",
+        "id": "Disesuaikan dengan temuan ini",
+    },
+    "res.verify": {"en": "Verify the fix", "id": "Verifikasi perbaikan"},
+    "res.expect": {"en": "Expect", "id": "Hasil yang diharapkan"},
+    "res.engine_advice": {"en": "Scan engine's advice", "id": "Saran mesin pemindai"},
+    # ── Shared verification steps ────────────────────────────────────────────
+    "mit.verify.retest": {
+        "en": "Use Retest on the finding. RiftScope re-runs this one check and closes the "
+        "finding if it no longer reproduces.",
+        "id": "Gunakan Retest pada temuan. RiftScope menjalankan ulang pemeriksaan ini dan "
+        "menutup temuan jika tidak lagi muncul.",
+    },
+    "mit.verify.rescan": {
+        "en": "Run the scan again once the fix is deployed. The finding should not be "
+        "reported by the new run.",
+        "id": "Jalankan pemindaian lagi setelah perbaikan diterapkan. Temuan seharusnya tidak "
+        "dilaporkan lagi.",
+    },
+    # ── Security headers ─────────────────────────────────────────────────────
+    "mit.header.expect": {
+        "en": "The header is present with the value above.",
+        "id": "Header muncul dengan nilai di atas.",
+    },
+    "mit.header.csp_rollout": {
+        "en": " Roll a new policy out as Content-Security-Policy-Report-Only first and fix "
+        "what it reports, so a strict policy does not break the pages that load third-party "
+        "scripts.",
+        "id": " Terapkan kebijakan baru sebagai Content-Security-Policy-Report-Only terlebih "
+        "dahulu dan perbaiki yang dilaporkan, agar kebijakan ketat tidak merusak halaman yang "
+        "memuat skrip pihak ketiga.",
+    },
+    "mit.weak.title": {
+        "en": "Correct the {header} value",
+        "id": "Perbaiki nilai {header}",
+    },
+    "mit.weak.short": {
+        "en": "Override the header at the reverse proxy, load balancer or CDN with the value "
+        "below, so every response carries a working one today.",
+        "id": "Timpa header di reverse proxy, load balancer, atau CDN dengan nilai di bawah, "
+        "agar setiap respons membawa nilai yang berfungsi hari ini.",
+    },
+    "mit.weak.action": {
+        "en": "Change {header} to: {value}.",
+        "id": "Ubah {header} menjadi: {value}.",
+    },
+    # ── Version banners ──────────────────────────────────────────────────────
+    "mit.banner.title": {
+        "en": "Stop sending the software version in {header}",
+        "id": "Hentikan pengiriman versi perangkat lunak di {header}",
+    },
+    "mit.banner.short": {
+        "en": "Strip or blank the {header} header at the reverse proxy or CDN.",
+        "id": "Hapus atau kosongkan header {header} di reverse proxy atau CDN.",
+    },
+    "mit.banner.permanent": {
+        "en": "Turn the banner off in the server or framework configuration (below) and keep "
+        "it in version control. Hiding the version does not fix anything it is vulnerable to: "
+        "keep the software patched as well.",
+        "id": "Matikan banner di konfigurasi server atau framework (di bawah) dan simpan dalam "
+        "kontrol versi. Menyembunyikan versi tidak memperbaiki kerentanannya: tetap perbarui "
+        "perangkat lunaknya.",
+    },
+    "mit.banner.action": {
+        "en": "Remove the version from the {header} response header.",
+        "id": "Hapus versi dari header respons {header}.",
+    },
+    "mit.banner.expect": {
+        "en": "No {header} header, or one without a version number.",
+        "id": "Tidak ada header {header}, atau tanpa nomor versi.",
+    },
+    # ── Known-vulnerable component ───────────────────────────────────────────
+    "mit.component.title_named": {
+        "en": "Upgrade {component} to a fixed release",
+        "id": "Perbarui {component} ke rilis yang sudah diperbaiki",
+    },
+    "mit.component.expect": {
+        "en": "The banner shows a release that fixes {cves}.",
+        "id": "Banner menunjukkan rilis yang memperbaiki {cves}.",
+    },
+    # ── Cookies ──────────────────────────────────────────────────────────────
+    "mit.cookie.title": {
+        "en": "Set Secure, HttpOnly and SameSite on {names}",
+        "id": "Atur Secure, HttpOnly, dan SameSite pada {names}",
+    },
+    "mit.cookie.short": {
+        "en": "Add the missing flags to Set-Cookie at the reverse proxy, so the cookies are "
+        "protected before the application is changed.",
+        "id": "Tambahkan flag yang kurang pada Set-Cookie di reverse proxy, agar cookie "
+        "terlindungi sebelum aplikasi diubah.",
+    },
+    "mit.cookie.permanent": {
+        "en": "Configure the framework's session and auth cookies once with Secure, HttpOnly "
+        "and SameSite=Lax (Strict where the flow allows), instead of per response. Leave "
+        "HttpOnly off only for a cookie that page script must read, such as a CSRF "
+        "double-submit token.",
+        "id": "Konfigurasikan cookie sesi dan autentikasi framework satu kali dengan Secure, "
+        "HttpOnly, dan SameSite=Lax (Strict bila alurnya memungkinkan), bukan per respons. "
+        "Biarkan HttpOnly mati hanya untuk cookie yang harus dibaca skrip halaman, seperti "
+        "token CSRF double-submit.",
+    },
+    "mit.cookie.action": {
+        "en": "Issue {names} with Secure; HttpOnly; SameSite=Lax.",
+        "id": "Terbitkan {names} dengan Secure; HttpOnly; SameSite=Lax.",
+    },
+    "mit.cookie.expect": {
+        "en": "Every Set-Cookie line ends with Secure; HttpOnly; SameSite=…",
+        "id": "Setiap baris Set-Cookie diakhiri Secure; HttpOnly; SameSite=…",
+    },
+    # ── CORS ─────────────────────────────────────────────────────────────────
+    "mit.cors.title": {
+        "en": "Allow only your own front-end origins",
+        "id": "Izinkan hanya origin front-end milik Anda",
+    },
+    "mit.cors.short.origin": {
+        "en": "At the gateway, stop copying the request's Origin into "
+        "Access-Control-Allow-Origin: send the header only for a fixed list of origins, and "
+        "remove Access-Control-Allow-Credentials until that list is in place.",
+        "id": "Di gateway, hentikan penyalinan Origin permintaan ke "
+        "Access-Control-Allow-Origin: kirim header hanya untuk daftar origin tetap, dan hapus "
+        "Access-Control-Allow-Credentials sampai daftar itu diterapkan.",
+    },
+    "mit.cors.short.null": {
+        "en": "Remove 'null' from the allowed origins. Any page can send Origin: null from a "
+        "sandboxed iframe, so allowing it allows everyone.",
+        "id": "Hapus 'null' dari origin yang diizinkan. Halaman mana pun dapat mengirim "
+        "Origin: null dari iframe sandbox, sehingga mengizinkannya berarti mengizinkan semua.",
+    },
+    "mit.cors.short.wildcard": {
+        "en": "Replace the wildcard with the specific origins that call this API. Keep * only "
+        "on responses that are public for everyone, and never together with credentials.",
+        "id": "Ganti wildcard dengan origin spesifik yang memanggil API ini. Pertahankan * "
+        "hanya pada respons yang memang publik, dan jangan pernah bersama kredensial.",
+    },
+    "mit.cors.permanent": {
+        "en": "Keep an explicit allowlist of origins in configuration and compare the request "
+        "Origin to it by exact match (no substring or regex on the hostname). Return that one "
+        "origin with Vary: Origin, allow credentials only for it, and limit the allowed "
+        "methods and headers to what the front end uses.",
+        "id": "Simpan allowlist origin yang eksplisit di konfigurasi dan bandingkan Origin "
+        "permintaan dengan pencocokan persis (bukan substring atau regex pada hostname). "
+        "Kembalikan satu origin itu dengan Vary: Origin, izinkan kredensial hanya untuknya, "
+        "dan batasi metode serta header yang diizinkan sesuai kebutuhan front end.",
+    },
+    "mit.cors.action": {
+        "en": "Restrict Access-Control-Allow-Origin to an explicit allowlist of origins.",
+        "id": "Batasi Access-Control-Allow-Origin ke allowlist origin yang eksplisit.",
+    },
+    "mit.cors.expect": {
+        "en": "No Access-Control-Allow-Origin header for an origin that is not on your list.",
+        "id": "Tidak ada header Access-Control-Allow-Origin untuk origin di luar daftar Anda.",
+    },
+    # ── Open redirect ────────────────────────────────────────────────────────
+    "mit.redirect.title": {
+        "en": "Validate the '{param}' redirect target",
+        "id": "Validasi tujuan redirect '{param}'",
+    },
+    "mit.redirect.short": {
+        "en": "At the edge, reject requests whose '{param}' value is an absolute URL or "
+        "starts with // or a backslash.",
+        "id": "Di edge, tolak permintaan yang nilai '{param}'-nya berupa URL absolut atau "
+        "diawali // atau backslash.",
+    },
+    "mit.redirect.permanent": {
+        "en": "Redirect only to same-site relative paths, or map the parameter to an ID in a "
+        "server-side list of known destinations. Fall back to a default page for anything "
+        "else, and check every parameter that feeds a redirect the same way.",
+        "id": "Redirect hanya ke path relatif di situs yang sama, atau petakan parameter ke ID "
+        "dalam daftar tujuan yang dikenal di sisi server. Gunakan halaman bawaan untuk yang "
+        "lain, dan periksa setiap parameter yang memicu redirect dengan cara yang sama.",
+    },
+    "mit.redirect.action": {
+        "en": "Accept only same-site relative paths in '{param}'.",
+        "id": "Terima hanya path relatif di situs yang sama pada '{param}'.",
+    },
+    "mit.redirect.expect": {
+        "en": "No Location header pointing at example.org (a redirect to your own default "
+        "page is fine).",
+        "id": "Tidak ada header Location yang mengarah ke example.org (redirect ke halaman "
+        "bawaan Anda tidak masalah).",
+    },
+    # ── Reflected input (possible XSS) ───────────────────────────────────────
+    "mit.xss.title": {
+        "en": "Encode '{param}' wherever it is written into the page",
+        "id": "Encode '{param}' di mana pun ia ditulis ke halaman",
+    },
+    "mit.xss.short": {
+        "en": "Send a Content-Security-Policy without 'unsafe-inline' to blunt exploitation, "
+        "and have the WAF reject < > and quotes in '{param}'. This contains the issue; it "
+        "does not fix it.",
+        "id": "Kirim Content-Security-Policy tanpa 'unsafe-inline' untuk meredam eksploitasi, "
+        "dan minta WAF menolak < > serta tanda kutip pada '{param}'. Ini menahan masalah, "
+        "bukan memperbaikinya.",
+    },
+    "mit.xss.permanent": {
+        "en": "Output-encode the value for the exact context it lands in (HTML body, "
+        "attribute, script, URL). Render it through the template engine's auto-escaping and "
+        "never mark it safe or build HTML by string concatenation. Validate the parameter "
+        "against what it should contain, too.",
+        "id": "Lakukan output encoding sesuai konteks tempat nilai itu muncul (isi HTML, "
+        "atribut, skrip, URL). Render melalui auto-escaping mesin template dan jangan pernah "
+        "menandainya aman atau menyusun HTML dengan penggabungan string. Validasi juga "
+        "parameter terhadap isi yang semestinya.",
+    },
+    "mit.xss.action": {
+        "en": "HTML-encode '{param}' on output.",
+        "id": "Lakukan HTML-encode pada '{param}' saat output.",
+    },
+    "mit.xss.expect": {
+        "en": "No output: the marker comes back encoded (&lt;x&gt;) or not at all.",
+        "id": "Tidak ada keluaran: penanda kembali dalam bentuk ter-encode (&lt;x&gt;) atau "
+        "tidak muncul sama sekali.",
+    },
+    # ── Parameter triggers a server error ────────────────────────────────────
+    "mit.input.title": {
+        "en": "Validate '{param}' and handle the failure",
+        "id": "Validasi '{param}' dan tangani kegagalannya",
+    },
+    "mit.input.short": {
+        "en": "Check the application log for the exception this request raises: it shows "
+        "where the value is used without validation, and whether it reaches a query or a "
+        "command.",
+        "id": "Periksa log aplikasi untuk exception yang dipicu permintaan ini: itu "
+        "menunjukkan di mana nilai dipakai tanpa validasi, dan apakah sampai ke query atau "
+        "perintah.",
+    },
+    "mit.input.permanent": {
+        "en": "Validate the parameter at the trust boundary against a strict schema (type, "
+        "length, allowed characters) and answer 400 for anything else, instead of letting it "
+        "fail deeper in the code as a 500.",
+        "id": "Validasi parameter di batas kepercayaan terhadap skema ketat (tipe, panjang, "
+        "karakter yang diizinkan) dan jawab 400 untuk selain itu, bukan membiarkannya gagal "
+        "lebih dalam di kode sebagai 500.",
+    },
+    "mit.input.action": {
+        "en": "Validate '{param}' and return 400 for invalid values.",
+        "id": "Validasi '{param}' dan kembalikan 400 untuk nilai tidak valid.",
+    },
+    "mit.input.expect": {
+        "en": "400 (or a normal page), not a 5xx.",
+        "id": "400 (atau halaman normal), bukan 5xx.",
+    },
+    # ── Sensitive file ───────────────────────────────────────────────────────
+    "mit.file.title": {
+        "en": "Take {path} off the web and rotate what it held",
+        "id": "Cabut {path} dari web dan ganti rahasia di dalamnya",
+    },
+    "mit.file.short": {
+        "en": "Block {path} at the web server or WAF now. Then rotate every credential, key "
+        "and token the file contains: it was downloadable, so treat them as read.",
+        "id": "Blokir {path} di web server atau WAF sekarang. Lalu ganti setiap kredensial, "
+        "kunci, dan token dalam berkas itu: berkas dapat diunduh, jadi anggap sudah terbaca.",
+    },
+    "mit.file.permanent": {
+        "en": "Remove the file from the deployed artifact and serve only a dedicated public "
+        "directory. Deny dotfiles and backup extensions at the web server, and add a build "
+        "check that fails when such files are packaged.",
+        "id": "Hapus berkas dari artefak yang di-deploy dan sajikan hanya direktori publik "
+        "khusus. Tolak dotfile dan ekstensi cadangan di web server, dan tambahkan pemeriksaan "
+        "build yang gagal bila berkas semacam itu ikut terkemas.",
+    },
+    "mit.file.action": {
+        "en": "Block {path} and rotate the secrets it exposed.",
+        "id": "Blokir {path} dan ganti rahasia yang terekspos.",
+    },
+    "mit.file.expect": {
+        "en": "403 or 404.",
+        "id": "403 atau 404.",
+    },
+    # ── Directory listing ────────────────────────────────────────────────────
+    "mit.dirlist.title": {
+        "en": "Turn off directory listing for {path}",
+        "id": "Matikan daftar direktori untuk {path}",
+    },
+    "mit.dirlist.short": {
+        "en": "Disable auto-indexing at the web server (below), and review what the listing "
+        "at {path} exposed.",
+        "id": "Nonaktifkan auto-indexing di web server (di bawah), dan tinjau apa yang "
+        "terekspos oleh daftar di {path}.",
+    },
+    "mit.dirlist.permanent": {
+        "en": "Turn indexing off globally, not per directory, and serve static files from an "
+        "explicit allowlist of paths. Move anything that is not meant to be public out of "
+        "the web root.",
+        "id": "Matikan indexing secara global, bukan per direktori, dan sajikan berkas statis "
+        "dari allowlist path yang eksplisit. Pindahkan apa pun yang tidak dimaksudkan publik "
+        "keluar dari web root.",
+    },
+    "mit.dirlist.action": {
+        "en": "Disable directory auto-indexing on the web server.",
+        "id": "Nonaktifkan auto-indexing direktori di web server.",
+    },
+    "mit.dirlist.expect": {
+        "en": "0: the path answers 403/404 or an index page of your own, not a file list.",
+        "id": "0: path menjawab 403/404 atau halaman indeks Anda sendiri, bukan daftar berkas.",
+    },
+    # ── Verbose errors ───────────────────────────────────────────────────────
+    "mit.errors.title": {
+        "en": "Return generic error pages",
+        "id": "Kembalikan halaman galat generik",
+    },
+    "mit.errors.short": {
+        "en": "Have the reverse proxy replace upstream 4xx/5xx bodies with a static error "
+        "page, so stack traces stop reaching clients today.",
+        "id": "Minta reverse proxy mengganti isi 4xx/5xx dari upstream dengan halaman galat "
+        "statis, agar stack trace berhenti sampai ke klien hari ini.",
+    },
+    "mit.errors.permanent": {
+        "en": "Turn debug mode off in production and add a catch-all error handler that "
+        "returns an opaque message with a correlation ID. Log the full detail server-side "
+        "under that ID.",
+        "id": "Matikan mode debug di produksi dan tambahkan penangan galat menyeluruh yang "
+        "mengembalikan pesan samar dengan ID korelasi. Catat detail lengkap di sisi server "
+        "dengan ID tersebut.",
+    },
+    "mit.errors.action": {
+        "en": "Disable debug output and return generic error pages.",
+        "id": "Nonaktifkan keluaran debug dan kembalikan halaman galat generik.",
+    },
+    "mit.errors.expect": {
+        "en": "A short generic error, with no stack trace, file path or framework name.",
+        "id": "Galat generik singkat, tanpa stack trace, path berkas, atau nama framework.",
+    },
+    # ── TRACE ────────────────────────────────────────────────────────────────
+    "mit.trace.title": {
+        "en": "Disable the TRACE method",
+        "id": "Nonaktifkan metode TRACE",
+    },
+    "mit.trace.short": {
+        "en": "Reject TRACE and TRACK at the reverse proxy or WAF.",
+        "id": "Tolak TRACE dan TRACK di reverse proxy atau WAF.",
+    },
+    "mit.trace.permanent": {
+        "en": "Turn TRACE off in the web server configuration itself (below), so it stays "
+        "off on every virtual host and after the proxy is bypassed.",
+        "id": "Matikan TRACE di konfigurasi web server itu sendiri (di bawah), agar tetap "
+        "mati di setiap virtual host dan saat proxy dilewati.",
+    },
+    "mit.trace.action": {
+        "en": "Disable TRACE/TRACK on the web server.",
+        "id": "Nonaktifkan TRACE/TRACK di web server.",
+    },
+    "mit.trace.expect": {
+        "en": "405 or 501, and no echo of the request.",
+        "id": "405 atau 501, dan permintaan tidak dipantulkan kembali.",
+    },
+    # ── State-changing methods advertised ────────────────────────────────────
+    "mit.methods.title": {
+        "en": "Allow only the methods this path needs",
+        "id": "Izinkan hanya metode yang dibutuhkan path ini",
+    },
+    "mit.methods.short": {
+        "en": "First confirm whether the advertised methods are really accepted: send one "
+        "with a harmless body to a test path. An API endpoint that needs them and checks "
+        "authorization is fine and this can be closed as expected.",
+        "id": "Pastikan dulu apakah metode yang diiklankan benar-benar diterima: kirim satu "
+        "dengan isi yang tidak berbahaya ke path uji. Endpoint API yang membutuhkannya dan "
+        "memeriksa otorisasi tidak bermasalah, dan temuan ini dapat ditutup sebagai wajar.",
+    },
+    "mit.methods.permanent": {
+        "en": "On static sites and web roots, limit the web server to GET, HEAD and POST "
+        "(below) and disable WebDAV. On APIs, register only the methods each route "
+        "implements and require authorization on every state-changing one.",
+        "id": "Pada situs statis dan web root, batasi web server ke GET, HEAD, dan POST (di "
+        "bawah) dan nonaktifkan WebDAV. Pada API, daftarkan hanya metode yang "
+        "diimplementasikan tiap rute dan wajibkan otorisasi pada setiap metode pengubah "
+        "state.",
+    },
+    "mit.methods.action": {
+        "en": "Restrict allowed HTTP methods to those the application uses.",
+        "id": "Batasi metode HTTP yang diizinkan hanya yang dipakai aplikasi.",
+    },
+    "mit.methods.expect": {
+        "en": "An Allow header listing only the methods you use.",
+        "id": "Header Allow yang hanya memuat metode yang Anda pakai.",
+    },
+    # ── Transport ────────────────────────────────────────────────────────────
+    "mit.transport.title": {
+        "en": "Redirect HTTP to HTTPS and send HSTS",
+        "id": "Redirect HTTP ke HTTPS dan kirim HSTS",
+    },
+    "mit.transport.short": {
+        "en": "Add a permanent redirect from port 80 to https:// at the web server, load "
+        "balancer or CDN.",
+        "id": "Tambahkan redirect permanen dari port 80 ke https:// di web server, load "
+        "balancer, atau CDN.",
+    },
+    "mit.transport.short.cleartext": {
+        "en": "Put the site behind TLS: terminate HTTPS at the web server, load balancer or "
+        "CDN with a certificate for this host, then redirect port 80 to it.",
+        "id": "Tempatkan situs di balik TLS: akhiri HTTPS di web server, load balancer, atau "
+        "CDN dengan sertifikat untuk host ini, lalu redirect port 80 ke sana.",
+    },
+    "mit.transport.permanent": {
+        "en": "Serve everything over HTTPS only, answer plain HTTP with a 301 to the same "
+        "URL on https://, and send Strict-Transport-Security so browsers stop trying HTTP at "
+        "all. Mark session cookies Secure, and register the target in RiftScope by its "
+        "https:// address.",
+        "id": "Sajikan semuanya hanya lewat HTTPS, jawab HTTP biasa dengan 301 ke URL yang "
+        "sama di https://, dan kirim Strict-Transport-Security agar peramban berhenti mencoba "
+        "HTTP. Tandai cookie sesi dengan Secure, dan daftarkan target di RiftScope dengan "
+        "alamat https://-nya.",
+    },
+    "mit.transport.action": {
+        "en": "Redirect all HTTP to HTTPS and enable HSTS.",
+        "id": "Redirect semua HTTP ke HTTPS dan aktifkan HSTS.",
+    },
+    "mit.transport.expect": {
+        "en": "301 (or 308) with a Location that starts with https://",
+        "id": "301 (atau 308) dengan Location yang diawali https://",
+    },
+}

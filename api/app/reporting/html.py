@@ -551,10 +551,30 @@ def _fix(f: dict, lang: str) -> str:
     summary = (
         f'<p class="muted" style="margin-bottom:6px">{_e(m["summary"])}</p>' if m["summary"] else ""
     )
+    # How the reader confirms the fix: a command and what it should show.
+    steps = "".join(
+        "<li>"
+        + (f"<code>{_e(v['run'])}</code><br>" if v["run"] else "")
+        + (_e(t(lang, "res.expect")) + ": " if v["run"] else "")
+        + f"{_e(v['expect'])}</li>"
+        for v in m.get("verify", [])
+    )
+    verify = (
+        f'<div style="margin:4px 0 6px"><div class="k">{_e(t(lang, "res.verify"))}</div>'
+        f'<ol style="margin:2px 0 0 16px;padding:0">{steps}</ol></div>'
+        if steps
+        else ""
+    )
+    engine = (
+        f'<div style="margin:4px 0 6px"><div class="k">{_e(t(lang, "res.engine_advice"))}</div>'
+        f"{_e(m['engine_advice'])}</div>"
+        if m.get("engine_advice")
+        else ""
+    )
     return (
         f'<div class="fix blk"><div class="head"><b>{_e(t(lang, "res.title"))}: {_e(m["title"])}</b>'
         f'<span class="src">{_e(t(lang, "src." + m["source"]))}</span></div>{summary}'
-        f'<div class="cols">{cols}</div>{code}{refs}</div>'
+        f'<div class="cols">{cols}</div>{code}{engine}{verify}{refs}</div>'
     )
 
 

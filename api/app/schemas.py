@@ -83,6 +83,7 @@ from app.enums import (  # noqa: E402
     Criticality,
     DocumentKind,
     ProjectStatus,
+    ResolutionStack,
     TargetAuthKind,
     TargetStatus,
     TargetType,
@@ -186,6 +187,7 @@ class TargetOut(BaseModel):
     created_at: datetime
     # How the scanner authenticates to this target (``none`` = anonymous scans).
     auth_kind: TargetAuthKind = TargetAuthKind.NONE
+    tech_stack: ResolutionStack = ResolutionStack.GENERIC
 
 
 class TargetCreateIn(BaseModel):
@@ -231,6 +233,9 @@ class TargetBulkOut(BaseModel):
 class TargetUpdateIn(BaseModel):
     label: str | None = Field(default=None, max_length=200)
     type: TargetType | None = None
+    # The technology the target is built on; picks stack-specific remediation
+    # guidance and code examples for its findings.
+    tech_stack: ResolutionStack | None = None
 
 
 # ── Authenticated scanning ───────────────────────────────────────────────────
@@ -358,7 +363,6 @@ from app.enums import (  # noqa: E402
     DataSensitivity,
     FindingStatus,
     Priority,
-    ResolutionStack,
     ScanEngine,
     ScanIntensity,
     ScanProfile,
@@ -732,6 +736,37 @@ class ResolutionGuideOut(BaseModel):
     code_example: str
     code_language: str
     references: list[str]
+
+
+class VerifyStepOut(BaseModel):
+    """One way to confirm a fix: a command (empty for a step done in the app)
+    and what it shows once the fix is live."""
+
+    run: str
+    expect: str
+
+
+class FindingRemediationOut(BaseModel):
+    """Remediation advice tailored to one finding (see reporting.mitigation)."""
+
+    # header | component | playbook | library | engine | informational | generic
+    source: str
+    source_label: str
+    title: str
+    summary: str
+    short_term: str
+    permanent_fix: str
+    code_example: str
+    code_language: str
+    # The stack the code example is written for, and the target's own.
+    stack: ResolutionStack
+    target_stack: ResolutionStack
+    verify: list[VerifyStepOut]
+    references: list[str]
+    # The one-line recommendation, as used in report summary tables.
+    action: str
+    # The scan engine's own advice, when a more specific source was chosen.
+    engine_advice: str
 
 
 # ── Phase 6: reporting ───────────────────────────────────────────────────────
