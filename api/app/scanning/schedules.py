@@ -246,12 +246,12 @@ def fire(
         assert_actionable(target, now)
     except TargetNotActionable as e:
         return skipped("The gate refused the target: " + "; ".join(e.reasons))
-    try:
-        from app.offline import service as offline_service
+    from app.offline import service as offline_service
 
-        offline_service.assert_mutations(db)
-    except Exception as e:  # LicenseBlock: expired past its grace period
-        return skipped(str(getattr(e, "message", e)) or "The license does not allow new scans")
+    try:
+        offline_service.assert_mutations(db)  # no-op when unlicensed
+    except offline_service.LicenseBlock as e:  # expired past its grace period
+        return skipped(e.message or "The license does not allow new scans")
 
     plan = build_plan(
         sched.profile,
