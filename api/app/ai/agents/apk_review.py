@@ -20,6 +20,7 @@ the model's quotation of it.
 
 from __future__ import annotations
 
+import bisect
 import re
 import uuid
 from collections import Counter
@@ -45,6 +46,8 @@ BATCH_CHARS = 24_000
 _FILE_LABEL = "file "
 _CWE = re.compile(r"(?i)cwe-(\d{1,5})")
 _NUMBERED = re.compile(r"^\s*(\d+): (.*)$", re.MULTILINE)
+# One row of an excerpt (app/apk/decompile.py writes them): "   12: code".
+_ROW = re.compile(r"^\s*(\d+): ?(.*)$")
 
 
 class CodeFinding(BaseModel):
@@ -235,12 +238,30 @@ def _path(label: str) -> str:
     return label[len(_FILE_LABEL) :] if label.startswith(_FILE_LABEL) else label
 
 
-def _line_at(text: str, pos: int) -> tuple[int | None, str]:
-    """The source line number and code of the numbered excerpt line at ``pos``."""
-    start = text.rfind("\n", 0, pos) + 1
-    end = text.find("\n", pos)
-    m = _NUMBERED.match(text[start : end if end != -1 else len(text)])
-    return (int(m.group(1)), m.group(2).strip()) if m else (None, "")
+class _Code:
+    """The code of a numbered excerpt as it was written: the same lines without
+    the number in front of each, so that a rule can match code that runs over
+    several lines — jadx puts the braces of an empty method on two — and still
+    say which line it found it on."""
+
+    def __init__(self, excerpt: str) -> None:
+        self.numbers: list[int | None] = []
+        self.lines: list[str] = []
+        for row in excerpt.split("\n"):
+            m = _ROW.match(row)
+            # A row with no number is the mark of lines left out. It stays, so
+            # that nothing matches across the gap as if the code were joined.
+            self.numbers.append(int(m.group(1)) if m else None)
+            self.lines.append(m.group(2) if m else row.strip())
+        self.text = "\n".join(self.lines)
+        self._starts = [0]
+        for line in self.lines[:-1]:
+            self._starts.append(self._starts[-1] + len(line) + 1)
+
+    def at(self, pos: int) -> tuple[int | None, str]:
+        """The source line number and the code of the line at ``pos`` of ``text``."""
+        n = bisect.bisect_right(self._starts, pos) - 1
+        return self.numbers[n], self.lines[n].strip()
 
 
 def _lines_of(text: str) -> dict[int, str]:
@@ -362,11 +383,12 @@ class ApkReviewAgent(Agent):
     def heuristic(self, inp: AgentInput) -> dict:
         findings: list[dict] = []
         for label, text in inp.data_blocks:
+            source = _Code(text)
             for _rid, title, severity, cwe, pattern, meaning, fix in _RULES:
-                m = pattern.search(text)
+                m = pattern.search(source.text)
                 if m is None:
                     continue
-                line, code = _line_at(text, m.start())
+                line, code = source.at(m.start())
                 findings.append(
                     {
                         "title": title,

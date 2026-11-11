@@ -339,6 +339,13 @@ async def add_mobile_app(
         pipeline.discard(up.kept)  # still ours only if no analysis was stored
 
 
+def _refuse_closed(project: Project | None) -> None:
+    """A closed project takes no new results: its findings and reports stand
+    as they were when it was closed."""
+    if project is not None and project.status == ProjectStatus.CLOSED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cannot analyse a build in a closed project")
+
+
 @router.post(
     "/targets/{target_id}/apk",
     response_model=ApkAnalysisDetailOut,
@@ -362,6 +369,7 @@ async def upload_apk(
             "An APK is analysed as a mobile app target of its own. Add it to the project "
             "under Add targets → Mobile app.",
         )
+    _refuse_closed(target.project)
     offline_service.assert_mutations(db)
     inputs = _inputs(db, target.project_id)
     db.commit()  # as above: no connection is held through the upload
@@ -369,6 +377,7 @@ async def upload_apk(
     try:
         # The target may have been deleted while the file was being read.
         target = get_target_or_404(db, actor, target_id)
+        _refuse_closed(target.project)
         if up.report.package != target.hostname:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,

@@ -18,7 +18,7 @@ from app.apk import decompile, mobsf, pipeline
 from app.apk.endpoints import EndpointSet, clean_path, openapi_document
 from app.config import get_settings
 from app.db import get_sessionmaker
-from app.enums import ProjectStatus, Severity
+from app.enums import Confidence, ProjectStatus, ScanEngine, Severity
 from app.models import AiProposal, ApkAnalysis, AuditLog, CatalogFunction, Finding
 from app.rbac import Role
 from tests import apk_builder as b
@@ -243,6 +243,47 @@ def test_a_mobsf_report_becomes_findings_grouped_and_without_what_is_not_a_weakn
     ]
     assert result.summary["security_score"] == 39 and result.summary["trackers"] == 2
     assert result.summary["by_level"] == {"high": 2, "warning": 1, "info": 0, "secure": 1}
+
+
+def test_what_mobsf_found_wrong_with_a_library_is_said_the_right_way_round() -> None:
+    # Not every check is a protection that is missing: a library "without rpath"
+    # is the good case.
+    libs = [
+        {
+            "name": f"lib/arm64-v8a/lib{n}.so",
+            "rpath": {"rpath": "/build/out", "severity": "high", "description": "Has RPATH."},
+            "symbol": {"is_stripped": False, "severity": "warning", "description": "Symbols."},
+            "pie": {"is_pie": "no", "severity": "high", "description": "No PIE."},
+            "made_up": {"severity": "warning", "description": "Something new."},
+        }
+        for n in ("a", "b")
+    ]
+    result = mobsf.parse_report({"binary_analysis": libs}, "com.example.app")
+    titles = {f.param: f.title for f in result.findings}
+    assert titles == {
+        "mobsf:binary:rpath": "Native libraries with a run-time search path (RPATH) (2)",
+        "mobsf:binary:symbol": "Native libraries with their symbols not stripped (2)",
+        "mobsf:binary:pie": "Native libraries not built as position-independent code (PIE) (2)",
+        "mobsf:binary:made_up": "Native libraries flagged by MobSF's made up check (2)",
+    }
+
+
+def test_the_domains_of_every_domain_config_are_kept_with_the_one_finding() -> None:
+    said = "Domain config is insecurely configured to permit clear text traffic to these domains."
+    findings = [
+        {"scope": ["legacy.example.test"], "description": said, "severity": "high"},
+        {
+            "scope": ["cdn.example.test", "img.example.test"],
+            "description": said,
+            "severity": "high",
+        },
+    ]
+    result = mobsf.parse_report(
+        {"network_security": {"network_findings": findings}}, "com.example.app"
+    )
+    assert len(result.findings) == 1
+    evidence = result.findings[0].evidence
+    assert evidence == "Applies to: legacy.example.test, cdn.example.test, img.example.test"
 
 
 @pytest.mark.parametrize(
@@ -640,6 +681,56 @@ def test_the_builtin_review_proposes_what_the_code_shows(db, analysis) -> None:
     # The evidence is the line as we hold it, with its neighbours.
     assert "15:         public void checkServerTrusted" in trust["evidence"]
     assert payload["files_reviewed"] == 1
+
+
+JADX_JAVA = textwrap.dedent(
+    """\
+    package com.example.app.net;
+
+    /* loaded from: classes.dex */
+    public class TrustAll implements X509TrustManager {
+        @Override // javax.net.ssl.X509TrustManager
+        public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {
+        }
+
+        public static final HostnameVerifier LAX = new HostnameVerifier() {
+            @Override // javax.net.ssl.HostnameVerifier
+            public boolean verify(String str, SSLSession sSLSession) {
+                return true;
+            }
+        };
+    }
+    """
+)
+
+
+def test_the_builtin_review_reads_code_laid_out_as_jadx_writes_it(db, analysis) -> None:
+    # jadx puts the braces of an empty method on two lines, and each line of an
+    # excerpt starts with its number: a rule has to see through both.
+    numbered, cut = decompile._excerpt(JADX_JAVA, [], 6000)
+    assert not cut
+    analysis.code_excerpts = [
+        {"path": "com/example/app/net/TrustAll.java", "tool": "jadx", "why": [], "text": numbered}
+    ]
+    db.commit()
+    agent = ApkReviewAgent()
+    inp = agent.gather(db, analysis.id)
+    payload = agent.finalize(agent.validate(agent.heuristic(inp)), inp)
+    found = {f["title"]: (f["line"], f["evidence"]) for f in payload["findings"]}
+    assert set(found) == {
+        "Certificate validation is overridden",
+        "Host name verification is switched off",
+    }
+    line, evidence = found["Certificate validation is overridden"]
+    assert line == 6 and "6:     public void checkServerTrusted" in evidence
+    assert found["Host name verification is switched off"][0] == 11
+
+    # Lines left out of an excerpt are not joined up into code that is not there.
+    gapped = "    6:     void checkServerTrusted(X509Certificate[] c, String s) {\n     …\n   40: }"
+    analysis.code_excerpts = [{"path": "a/B.java", "tool": "jadx", "why": [], "text": gapped}]
+    db.commit()
+    inp = agent.gather(db, analysis.id)
+    assert agent.heuristic(inp)["findings"] == []
 
 
 def test_a_models_answer_is_checked_against_what_it_was_shown(db, analysis) -> None:
@@ -1074,3 +1165,46 @@ def test_nuclei_is_given_the_scoped_addresses_in_a_file(monkeypatch) -> None:
         urls=["https://a.test/v1/login", "https://a.test", "https://a.test/v1/login"],
     )
     assert seen["targets"] == "https://a.test\nhttps://a.test/v1/login\n"
+
+
+def test_the_comparison_with_the_previous_build_counts_past_what_it_lists(
+    make_user, login, make_app, db
+) -> None:
+    from app.apk import service as apk_service
+    from app.scanning.normalize import RawFinding
+
+    tester = login(make_user(Role.TESTER))
+    target = make_app()
+    first = tester.post(f"/api/targets/{target.id}/apk", files=_file(_app(version_code=1)))
+    assert first.status_code == 201, first.text
+    # The next build exports sixty components more than the first: sixty new
+    # findings, of which the summary lists fifty.
+    many = [
+        b.el(kind, name=f".{kind.title()}{i:02d}", exported=True)
+        for kind in ("activity", "service", "receiver")
+        for i in range(20)
+    ]
+    body = b.apk(b.manifest(version_code=2, components=[b.launcher_activity(), *many]))
+    second = tester.post(f"/api/targets/{target.id}/apk", files=_file(body)).json()
+    assert second["summary"]["counts"]["new"] == 60
+    assert len(second["summary"]["new"]) == apk_service.MAX_LISTED
+
+    # A later stage adds one finding; the sixty are still sixty.
+    analysis = db.get(ApkAnalysis, uuid.UUID(second["id"]))
+    extra = RawFinding(
+        title="Reported by a later stage",
+        description="",
+        severity=Severity.LOW,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-0",
+        owasp_category="",
+        cvss_vector="",
+        endpoint="apk://com.example.app/classes.dex",
+        param="mobsf:code:later",
+        engine=ScanEngine.APK,
+        test_class=mobsf.TEST_CLASS,
+    )
+    apk_service.extend(db, analysis, mobsf.TEST_CLASS, [extra], complete=True)
+    db.commit()
+    counts = tester.get(f"/api/apk/{second['id']}").json()["summary"]["counts"]
+    assert (counts["new"], counts["unchanged"]) == (61, 0)

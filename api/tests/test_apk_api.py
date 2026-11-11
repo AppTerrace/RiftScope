@@ -7,7 +7,7 @@ import io
 import uuid
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.enums import FindingStatus, ProjectStatus, ScanEngine, Severity, TargetType
 from app.models import ApkAnalysis, AuditLog, Finding, Organization, Target, User
@@ -680,6 +680,22 @@ def test_an_app_cannot_be_added_to_a_closed_project(lead, db, make_project):
     db.commit()
     r = add_app(lead, project, build())
     assert r.status_code == 409 and "closed project" in r.json()["detail"]
+
+
+def test_a_build_cannot_be_analysed_in_a_closed_project(tester, db, make_app):
+    target = make_app()
+    assert upload(tester, target, build()).status_code == 201
+    target.project.status = ProjectStatus.CLOSED
+    db.commit()
+    r = upload(tester, target, build(version="1.1.0", code=2))
+    assert r.status_code == 409 and "closed project" in r.json()["detail"]
+    assert db.scalar(select(func.count()).select_from(ApkAnalysis)) == 1
+
+
+def test_a_scan_plan_is_not_proposed_for_a_mobile_app(lead, make_app):
+    target = make_app()
+    r = lead.post("/api/ai/proposals", json={"agent": "planner", "subject_id": str(target.id)})
+    assert r.status_code == 422 and "not scanned over the network" in r.json()["detail"]
 
 
 def test_a_package_that_is_not_an_application_id_is_refused(lead, db, make_project):

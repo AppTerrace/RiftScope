@@ -58,6 +58,21 @@ _PARENS = re.compile(r"\s*\([^)]{0,300}\)")
 _SECRET = re.compile(r"^\s*\"?(?P<key>[^\"]{1,200}?)\"?\s*[:=]\s*\"?(?P<value>.*?)\"?\s*$")
 
 
+# What MobSF's check of a native library found wrong, by the check's name in
+# its report. Not every one is a protection that is missing: an RPATH or a
+# symbol table is something the library has and should not.
+_BINARY_PROBLEM = {
+    "nx": "without a non-executable stack (NX)",
+    "pie": "not built as position-independent code (PIE)",
+    "stack_canary": "without stack canaries",
+    "relocation_readonly": "without full RELRO",
+    "rpath": "with a run-time search path (RPATH)",
+    "runpath": "with a run-time search path (RUNPATH)",
+    "fortify": "without fortified functions (FORTIFY_SOURCE)",
+    "symbol": "with their symbols not stripped",
+}
+
+
 class MobsfError(Exception):
     """MobSF could not be reached, refused the request, or did not answer in
     the shape its API documents. The message is shown on the stage."""
@@ -377,15 +392,30 @@ class _Reader:
     def network(self) -> None:
         section = self._section("network_security", dict)
         items = section.get("network_findings") if section else None
+        # MobSF reports each <domain-config> on its own, in the same words:
+        # they are one finding, about all the domains together.
+        merged: dict[tuple[str, str], dict[str, Any]] = {}
         for item in items if isinstance(items, list) else []:
             if not isinstance(item, dict):
                 continue
-            severity = _SEVERITY.get(str(item.get("severity", "")).lower())
-            if severity in (None, Severity.INFO):
+            level = str(item.get("severity", "")).lower()
+            if _SEVERITY.get(level) in (None, Severity.INFO):
                 continue
-            description = _text(item.get("description"))
+            kept = merged.setdefault(
+                (_text(item.get("description")), level),
+                {"description": item.get("description"), "severity": level, "scope": []},
+            )
             scope = item.get("scope")
-            scope_text = ", ".join(str(s) for s in scope[:20]) if isinstance(scope, list) else ""
+            for name in scope if isinstance(scope, list) else []:
+                if str(name) not in kept["scope"]:
+                    kept["scope"].append(str(name))
+        for item in merged.values():
+            severity = _SEVERITY[item["severity"]]
+            description = _text(item.get("description"))
+            scope = item["scope"]
+            scope_text = ", ".join(_text(s, 253) for s in scope[:20]) + (
+                f" … and {len(scope) - 20} more" if len(scope) > 20 else ""
+            )
             self._add(
                 "network",
                 re.sub(r"[^a-z0-9]+", "-", description.lower())[:80],
@@ -434,11 +464,13 @@ class _Reader:
                 )
                 kept[2].append(name)
         for check, (severity, description, libs) in missing.items():
-            label = check.replace("_", " ")
+            what = (
+                _BINARY_PROBLEM.get(check) or f"flagged by MobSF's {check.replace('_', ' ')} check"
+            )
             self._add(
                 "binary",
                 check,
-                title=f"Native libraries without {label} ({len(libs)})",
+                title=f"Native libraries {what} ({len(libs)})",
                 description=description,
                 severity=severity,
                 where="lib",
