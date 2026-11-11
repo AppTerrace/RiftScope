@@ -38,12 +38,18 @@ import {
   SeverityBadge,
   Switch,
   TableSkeleton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from "@/components/ui";
+import { ApkRulesPanel } from "@/features/apk/ApkRulesPanel";
 import { useAuth } from "@/features/auth/useAuth";
 import { ScanConfigHistoryPanel } from "@/features/system/ScanConfigHistoryPanel";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
+import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { ScanPresetsPanel } from "./ScanPresetsPanel";
 import type {
   HeaderRule,
@@ -76,47 +82,94 @@ const PLACEHOLDER: Record<string, string> = {
   error_signature: "Unhandled exception at",
 };
 
-/** Configure what every scan does: how the engine behaves on the wire, the
- *  external engine's templates, the editable security-header rules, and the
- *  probe lists. Anyone who runs scans can read it; only an admin can change it.
- *  Changes apply to the next planned scan. */
+const TABS = ["engine", "presets", "templates", "headers", "probes", "apk", "history"] as const;
+type Tab = (typeof TABS)[number];
+
+const TAB_LABEL: Record<Tab, string> = {
+  engine: "Engine",
+  presets: "Presets",
+  templates: "Nuclei templates",
+  headers: "Header rules",
+  probes: "Probe lists",
+  apk: "APK rules",
+  history: "History",
+};
+
+/** Configure what every scan does, one tab per part: how the engine behaves on
+ *  the wire, saved presets, the external engine's templates, the security-header
+ *  rules, the probe lists, the APK rules, and the history of all of it. The open
+ *  tab is in the URL (?tab=…), so a tab can be linked to. Anyone who runs scans
+ *  can read it; only an admin can change it. */
 export function ScanConfigurationPage() {
   const { can } = useAuth();
   const canManage = can("system:manage");
-  const query = useQuery({
-    queryKey: ["scan-wordlists"],
-    queryFn: () => api.get<Wordlists>("/system/scan-wordlists"),
-  });
+  const [params, setParams] = useQueryState({ tab: "engine" });
+  const tab = oneOf<Tab>(params.tab, TABS, "engine");
 
   return (
-    <div>
+    <Tabs value={tab} onValueChange={(v) => setParams({ tab: v })}>
       <PageHeader
         eyebrow="System"
         title="Scan configuration"
-        description="What every scan does: how fast and how much it sends, which checks run, who may approve a plan, the external engine templates, the security-header rules, and the probe lists. Changes apply to the next planned scan."
+        description="What every scan does, a tab for each part. Changes apply to the next planned scan, or the next APK analysed."
         actions={canManage ? <ConfigTransfer /> : undefined}
-      />
+      >
+        <TabsList aria-label="Scan configuration sections">
+          {TABS.map((t) => (
+            <TabsTrigger key={t} value={t}>
+              {TAB_LABEL[t]}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </PageHeader>
       <PageBody className="space-y-3">
         {!canManage && (
           <p className="rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
             You can see how scans are configured. Only an administrator can change it.
           </p>
         )}
-        <EngineSettingsPanel canManage={canManage} />
-        <ScanPresetsPanel canManage={canManage} />
-        <NucleiTemplatesPanel canManage={canManage} />
-        <SecurityHeaderRulesPanel canManage={canManage} />
-        {query.isPending ? (
-          <TableSkeleton rows={4} cols={3} />
-        ) : query.isError ? (
-          <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
-        ) : (
-          query.data.categories.map((cat) => (
-            <CategoryPanel key={cat.category} cat={cat} canManage={canManage} />
-          ))
-        )}
-        <ScanConfigHistoryPanel canManage={canManage} />
+        {/* Only the open tab is mounted, so only it asks the API for anything. */}
+        <TabsContent value="engine">
+          <EngineSettingsPanel canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="presets">
+          <ScanPresetsPanel canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="templates">
+          <NucleiTemplatesPanel canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="headers">
+          <SecurityHeaderRulesPanel canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="probes">
+          <ProbeLists canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="apk">
+          <ApkRulesPanel canManage={canManage} />
+        </TabsContent>
+        <TabsContent value="history">
+          <ScanConfigHistoryPanel canManage={canManage} />
+        </TabsContent>
       </PageBody>
+    </Tabs>
+  );
+}
+
+/** The directory, file, parameter and error-signature lists the checks probe with. */
+function ProbeLists({ canManage }: { canManage: boolean }) {
+  const query = useQuery({
+    queryKey: ["scan-wordlists"],
+    queryFn: () => api.get<Wordlists>("/system/scan-wordlists"),
+  });
+  if (query.isPending) return <TableSkeleton rows={4} cols={3} />;
+  if (query.isError) {
+    return <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />;
+  }
+  return (
+    <div className="space-y-3">
+      {query.data.categories.map((cat) => (
+        <CategoryPanel key={cat.category} cat={cat} canManage={canManage} />
+      ))}
     </div>
   );
 }
@@ -146,7 +199,7 @@ function ConfigTransfer() {
       api.post<ScanConfigImportResult>("/system/scan-config/import", doc),
     onSuccess: (r, doc) => {
       setPending(null);
-      for (const key of ["scan-settings", "scan-wordlists", "scan-header-rules", "scan-presets"]) {
+      for (const key of ["scan-settings", "scan-wordlists", "scan-header-rules", "scan-presets", "scan-apk-rules"]) {
         qc.invalidateQueries({ queryKey: [key] });
       }
       toast("Configuration imported", {

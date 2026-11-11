@@ -111,3 +111,17 @@ export interface ApkAnalysisDetail extends ApkAnalysis {
   summary: ApkSummary | null;
   finding_ids: string[];
 }
+
+/** One rule of the APK analysis, as it applies now (System → Scan configuration). */
+export interface ApkRule {
+  id: string;
+  /** The check it belongs to: apk_manifest, apk_network, … */
+  check: string;
+  title: string;
+  cwe: string;
+  owasp: string;
+  enabled: boolean;
+  default_cwe: string;
+  default_owasp: string;
+  origin: "builtin" | "overridden" | "disabled";
+}

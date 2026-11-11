@@ -1,0 +1,50 @@
+import * as TabsPrimitive from "@radix-ui/react-tabs";
+import { forwardRef, type ComponentPropsWithoutRef } from "react";
+
+import { cn } from "@/lib/cn";
+
+/** Sections of one page, one shown at a time. Arrow keys move between tabs. */
+export const Tabs = TabsPrimitive.Root;
+
+/** The row of tabs: a hairline with the active tab marked on it. Sits flush on
+ *  the bottom edge of a page header; scrolls sideways when it does not fit. */
+export const TabsList = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<typeof TabsPrimitive.List>>(
+  function TabsList({ className, ...props }, ref) {
+    return (
+      <TabsPrimitive.List
+        ref={ref}
+        className={cn("-mb-px flex max-w-full gap-1 overflow-x-auto [scrollbar-width:none]", className)}
+        {...props}
+      />
+    );
+  },
+);
+
+export const TabsTrigger = forwardRef<
+  HTMLButtonElement,
+  ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger> & { count?: number }
+>(function TabsTrigger({ className, children, count, ...props }, ref) {
+  return (
+    <TabsPrimitive.Trigger
+      ref={ref}
+      className={cn(
+        "inline-flex h-9 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-2.5 text-sm text-fg-muted",
+        "transition-colors duration-[var(--dur-fast)] hover:text-fg",
+        "focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_2px_color-mix(in_srgb,var(--ring)_45%,transparent)]",
+        "data-[state=active]:border-fg data-[state=active]:font-medium data-[state=active]:text-fg",
+        "[&_svg]:size-3.5 [&_svg]:shrink-0",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      {count !== undefined && <span className="font-mono text-2xs text-fg-subtle tabular-nums">{count}</span>}
+    </TabsPrimitive.Trigger>
+  );
+});
+
+export const TabsContent = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<typeof TabsPrimitive.Content>>(
+  function TabsContent({ className, ...props }, ref) {
+    return <TabsPrimitive.Content ref={ref} className={cn("focus-visible:outline-none", className)} {...props} />;
+  },
+);

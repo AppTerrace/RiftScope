@@ -834,6 +834,30 @@ class SpecDocumentDetailOut(SpecDocumentOut):
     functions: list[CatalogFunctionOut]
 
 
+class ApkRuleIn(BaseModel):
+    """What to set on one APK rule. A field left out (or null) returns to the
+    rule's built-in value."""
+
+    cwe: str | None = Field(default=None, max_length=32)
+    owasp: str | None = Field(default=None, max_length=32)
+    enabled: bool = True
+
+
+class ApkRuleOut(BaseModel):
+    """One APK rule as it applies now, beside its built-in classification."""
+
+    id: str
+    check: str
+    title: str
+    cwe: str
+    owasp: str
+    enabled: bool
+    default_cwe: str
+    default_owasp: str
+    # builtin | overridden | disabled
+    origin: str
+
+
 class ApkAnalysisOut(BaseModel):
     """One static analysis of an uploaded Android app."""
 

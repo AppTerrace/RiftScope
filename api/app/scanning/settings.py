@@ -19,6 +19,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.orm import Session
 
+from app.apk.rules import ApkRuleOverride
+from app.apk.rules import canonical as canonical_apk_rules
 from app.enums import BASELINE_TEST_CLASSES, ScanIntensity, TestClass
 from app.scanning.transport import DEFAULT_TIMEOUT, DEFAULT_USER_AGENT
 
@@ -63,6 +65,10 @@ class ScanSettings(BaseModel):
     # Built-in checks switched off for every scan.
     disabled_checks: tuple[str, ...] = ()
     second_approver: SecondApprover = "off"
+    # What an operator changed about the APK rules (app/apk/rules.py): a rule's
+    # CWE or OWASP category, or the rule switched off. Only what differs from
+    # the built-in rules is kept. Read when an APK is analysed.
+    apk_rules: dict[str, ApkRuleOverride] = Field(default_factory=dict)
 
     @field_validator("user_agent")
     @classmethod
@@ -80,6 +86,11 @@ class ScanSettings(BaseModel):
             raise ValueError(f"Unknown check(s): {', '.join(unknown)}")
         # Stable order, no duplicates.
         return tuple(c for c in _BASELINE_VALUES if c in v)
+
+    @field_validator("apk_rules")
+    @classmethod
+    def _known_rules(cls, v: dict[str, ApkRuleOverride]) -> dict[str, ApkRuleOverride]:
+        return canonical_apk_rules(v)
 
     def rate_for(self, intensity: ScanIntensity) -> float:
         return {

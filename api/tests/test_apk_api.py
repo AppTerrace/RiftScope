@@ -696,3 +696,134 @@ def test_the_projects_target_list_shows_an_apps_last_analysis(lead, make_project
     assert row["type"] == "mobile_app" and row["hostname"] == "com.example.app"
     assert row["last_scan_status"] == "completed" and row["last_scan_at"]
     assert row["open_findings"]["high"] == 1 and row["open_findings"]["medium"] == 1
+
+
+# ── Rules an admin can edit ──────────────────────────────────────────────────
+
+
+@pytest.fixture
+def admin(make_user, login):
+    return login(make_user(Role.ADMIN, email="admin-rules@example.test"))
+
+
+def _rules(client) -> dict:
+    r = client.get("/api/system/apk-rules")
+    assert r.status_code == 200, r.text
+    return {x["id"]: x for x in r.json()}
+
+
+def test_the_rules_are_listed_with_their_built_in_classification(admin):
+    listed = _rules(admin)
+    assert len(listed) >= 30
+    assert listed["debuggable"] == {
+        "id": "debuggable",
+        "check": "apk_manifest",
+        "title": "App is debuggable",
+        "cwe": "CWE-489",
+        "owasp": "M8:2024",
+        "enabled": True,
+        "default_cwe": "CWE-489",
+        "default_owasp": "M8:2024",
+        "origin": "builtin",
+    }
+    assert listed["secret:stripe_secret_key"]["check"] == "apk_secrets"
+
+
+def test_changing_a_rules_cwe_keeps_the_finding_and_its_history(admin, db, make_app):
+    target = make_app()
+    upload(admin, target, build())
+    before = apk_findings(db, target)["debuggable"]
+    before.status = FindingStatus.CONFIRMED
+    before.triage_note = "confirmed on the release build"
+    db.commit()
+    old_fingerprint = before.fingerprint
+
+    r = admin.put("/api/system/apk-rules/debuggable", json={"cwe": "cwe-215", "owasp": "M7:2024"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {**_rules(admin)["debuggable"]}
+    assert (r.json()["cwe"], r.json()["owasp"], r.json()["origin"]) == (
+        "CWE-215",
+        "M7:2024",
+        "overridden",
+    )
+
+    again = upload(admin, target, build(version="1.0.1", code=2)).json()
+    assert (again["findings_total"], again["findings_new"]) == (2, 0)  # no duplicate
+    after = apk_findings(db, target)["debuggable"]
+    assert after.id == before.id
+    assert (after.cwe, after.owasp_category) == ("CWE-215", "M7:2024")
+    assert after.fingerprint != old_fingerprint
+    assert (after.status, after.triage_note) == (
+        FindingStatus.CONFIRMED,
+        "confirmed on the release build",
+    )
+    assert len(db.scalars(select(Finding).where(Finding.target_id == target.id)).all()) == 2
+
+
+def test_a_rule_can_be_switched_off_and_reset(admin, db, make_app):
+    target = make_app()
+    r = admin.put("/api/system/apk-rules/exported", json={"enabled": False})
+    assert (r.json()["enabled"], r.json()["origin"]) == (False, "disabled")
+    upload(admin, target, build())
+    assert set(apk_findings(db, target)) == {"debuggable"}
+
+    r = admin.delete("/api/system/apk-rules/exported")
+    assert r.status_code == 200 and r.json()["origin"] == "builtin"
+    upload(admin, target, build(version="1.0.1", code=2))
+    assert set(apk_findings(db, target)) == {"debuggable", "exported:service:com.example.app.Sync"}
+
+
+def test_only_an_admin_edits_rules_and_bad_values_are_refused(admin, make_user, login):
+    assert admin.put("/api/system/apk-rules/no_such_rule", json={"cwe": "CWE-1"}).status_code == 404
+    assert admin.delete("/api/system/apk-rules/no_such_rule").status_code == 404
+    for bad in ({"cwe": "489"}, {"cwe": "CWE-12345678"}, {"owasp": "<b>"}):
+        r = admin.put("/api/system/apk-rules/debuggable", json=bad)
+        assert r.status_code == 422, (bad, r.text)
+    assert _rules(admin)["debuggable"]["origin"] == "builtin"
+    admin.post("/api/auth/logout")
+
+    tester = login(make_user(Role.TESTER))
+    assert tester.get("/api/system/apk-rules").status_code == 200  # who runs analyses can read
+    assert (
+        tester.put("/api/system/apk-rules/debuggable", json={"cwe": "CWE-215"}).status_code == 403
+    )
+    assert tester.delete("/api/system/apk-rules/debuggable").status_code == 403
+
+
+def test_a_rule_change_is_audited_and_versioned_and_survives_other_settings(admin, db):
+    admin.put("/api/system/apk-rules/weak_cipher", json={"cwe": "CWE-326"})
+    entry = db.scalar(select(AuditLog).where(AuditLog.action == "scan_settings.apk_rule"))
+    assert entry.details == {
+        "rule": "weak_cipher",
+        "changed": {"cwe": {"from": "CWE-327", "to": "CWE-326"}},
+    }
+    # Setting it to what it already is changes nothing, and says nothing.
+    admin.put("/api/system/apk-rules/weak_cipher", json={"cwe": "CWE-326"})
+    audited = db.scalars(select(AuditLog).where(AuditLog.action == "scan_settings.apk_rule")).all()
+    assert len(audited) == 1
+
+    versions = admin.get("/api/system/scan-config/history").json()
+    assert versions[0]["action"] == "scan_settings.apk_rule"
+
+    # Saving or resetting the engine settings leaves the rules as they are.
+    current = admin.get("/api/system/scan-settings").json()["settings"]
+    assert current["apk_rules"] == {
+        "weak_cipher": {"cwe": "CWE-326", "owasp": None, "enabled": True}
+    }
+    engine_only = {k: v for k, v in current.items() if k != "apk_rules"}
+    assert (
+        admin.put("/api/system/scan-settings", json={**engine_only, "rate_active": 3}).status_code
+        == 200
+    )
+    assert _rules(admin)["weak_cipher"]["cwe"] == "CWE-326"
+    assert admin.delete("/api/system/scan-settings").status_code == 200
+    assert _rules(admin)["weak_cipher"]["cwe"] == "CWE-326"
+
+    # They travel with the configuration export, and an import puts them back.
+    exported = admin.get("/api/system/scan-config/export").json()
+    assert exported["settings"]["apk_rules"]["weak_cipher"]["cwe"] == "CWE-326"
+    admin.delete("/api/system/apk-rules/weak_cipher")
+    assert _rules(admin)["weak_cipher"]["cwe"] == "CWE-327"
+    r = admin.post("/api/system/scan-config/import", json=exported)
+    assert r.status_code == 200, r.text
+    assert _rules(admin)["weak_cipher"]["cwe"] == "CWE-326"
