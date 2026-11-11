@@ -57,6 +57,12 @@ services:
       # AI layer: propose-only; defaults to the built-in offline proposer.
       RS_AI_ENABLED: "true"
       RS_AI_MODE: "${RS_AI_MODE:-heuristic}"
+      # APK deep analysis (optional). Set both in Coolify to send uploaded APKs
+      # through MobSF (see the mobsf service below); blank = that stage is off.
+      RS_MOBSF_URL: "${RS_MOBSF_URL:-}"
+      RS_MOBSF_API_KEY: "${RS_MOBSF_API_KEY:-}"
+      RS_APK_MAX_MB: "${RS_APK_MAX_MB:-200}"
+      RS_APK_REVIEW_HOSTED: "${RS_APK_REVIEW_HOSTED:-false}"
     volumes:
       - offline-data:/data/offline
     expose:
@@ -84,6 +90,35 @@ services:
     depends_on:
       - api
 
+  # OPTIONAL — MobSF, for the deep analysis of uploaded APKs. To use it:
+  # uncomment this service and the `mobsf` network at the end of this file, add
+  #   networks: [default, mobsf]
+  # to the api service (and the worker, if you run one), and set in Coolify
+  #   RS_MOBSF_URL=http://mobsf:8000
+  #   RS_MOBSF_API_KEY=<a long random string>
+  # RiftScope uploads each APK to it, reads the report and deletes the scan
+  # from it again.
+  #
+  # MobSF is not behind RiftScope's scope proxy, and left to itself it contacts
+  # hosts an app names (domain reputation and geolocation lookups, App Link
+  # assetlinks.json checks). The `mobsf` network is internal: on it MobSF can
+  # be reached by the api and reaches nothing outside. Keep it that way unless
+  # you mean MobSF to make those requests.
+  #
+  # mobsf:
+  #   image: opensecurity/mobile-security-framework-mobsf:latest
+  #   environment:
+  #     MOBSF_API_KEY: ${RS_MOBSF_API_KEY:?set RS_MOBSF_API_KEY in Coolify}
+  #     MOBSF_DOMAIN_MALWARE_SCAN: "0"
+  #   networks: [mobsf]
+  #   expose:
+  #     - "8000"
+
 volumes:
   db-data:
   offline-data:
+
+# For the optional mobsf service above: a network with no way out.
+# networks:
+#   mobsf:
+#     internal: true

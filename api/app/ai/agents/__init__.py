@@ -1,7 +1,8 @@
-"""Agent registry — the five propose-only agents, keyed by kind."""
+"""Agent registry — the propose-only agents, keyed by kind."""
 
 from __future__ import annotations
 
+from app.ai.agents.apk_review import ApkReviewAgent
 from app.ai.agents.base import Agent, AgentError, AgentInput
 from app.ai.agents.planner import PlannerAgent
 from app.ai.agents.remediation import RemediationAgent
@@ -16,6 +17,7 @@ REGISTRY: dict[AgentKind, Agent] = {
     AgentKind.TRIAGE: TriageAgent(),
     AgentKind.REPORTER: ReporterAgent(),
     AgentKind.REMEDIATION: RemediationAgent(),
+    AgentKind.APK_REVIEW: ApkReviewAgent(),
 }
 
 

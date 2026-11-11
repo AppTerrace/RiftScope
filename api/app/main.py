@@ -124,6 +124,12 @@ def create_app() -> FastAPI:
                     logging.getLogger("riftscope").warning(
                         "marked %d scan(s) interrupted by the last shutdown as failed", interrupted
                     )
+                if embedded:
+                    # The same for the deep analysis of APKs this process ran.
+                    from app.apk import pipeline
+
+                    pipeline.recover(db, dispatch.EMBEDDED_OWNER)
+                    pipeline.sweep_files(db)
                 seed_resolutions(db)
                 db.commit()
         except Exception as e:  # DB may not be ready in some contexts

@@ -76,7 +76,11 @@ class Engine:
         on_progress: Callable[[dict], None] | None = None,
         auth_headers: dict[str, str] | None = None,
         rate_limit: int | None = None,
+        urls: list[str] | None = None,
     ) -> EngineResult:
+        """``urls`` are further addresses on the same target to test beside
+        ``base_url``: the approved functions a scan is scoped to (which is how
+        the endpoints an app names reach the engines — see app/apk/endpoints.py)."""
         raise NotImplementedError
 
 
@@ -99,6 +103,7 @@ class NucleiEngine(Engine):
         templates_dir: str,
         auth_headers: dict[str, str] | None = None,
         rate_limit: int | None = None,
+        targets_file: str | None = None,
     ) -> list[str]:
         # Authenticated scan: present the session on every template request so
         # Nuclei reaches the target's authenticated surface too.
@@ -107,8 +112,10 @@ class NucleiEngine(Engine):
             header_args += ["-H", f"{name}: {value}"]
         return [
             self.binary,
-            "-u",
-            base_url,
+            # One address, or a file of them (the base URL and the approved
+            # function paths). Flag checked against `nuclei -h` (v3.3.5):
+            # "-l, -list string  path to file containing a list of target URLs".
+            *(["-l", targets_file] if targets_file else ["-u", base_url]),
             "-jsonl",
             "-silent",
             "-proxy",
@@ -217,6 +224,7 @@ class NucleiEngine(Engine):
         on_progress: Callable[[dict], None] | None = None,
         auth_headers: dict[str, str] | None = None,
         rate_limit: int | None = None,
+        urls: list[str] | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(self.engine, False, [], "nuclei is not installed on this host")
@@ -239,9 +247,17 @@ class NucleiEngine(Engine):
                 "XDG_CONFIG_HOME": os.path.join(home, ".config"),
                 "XDG_CACHE_HOME": os.path.join(home, ".cache"),
             }
+            targets_file = None
+            extra = [u for u in dict.fromkeys(urls or []) if u != base_url]
+            if extra:
+                targets_file = os.path.join(home, "targets.txt")
+                with open(targets_file, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join([base_url, *extra]) + "\n")
             try:
                 proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
-                    self.command(base_url, proxy_url, templates_dir, auth_headers, rate_limit),
+                    self.command(
+                        base_url, proxy_url, templates_dir, auth_headers, rate_limit, targets_file
+                    ),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
@@ -269,7 +285,9 @@ class NucleiEngine(Engine):
         elif proc.returncode:
             detail = f"nuclei exited with code {proc.returncode}: {_error_line(stderr)}"
         elif "templates" in stats:
-            detail = f"{stats['templates']} templates run"
+            detail = f"{stats['templates']} templates run" + (
+                f" against {len(extra) + 1} addresses" if extra else ""
+            )
         else:
             detail = ""
         return EngineResult(
@@ -393,6 +411,7 @@ class ZapEngine(Engine):
         on_progress: Callable[[dict], None] | None = None,
         auth_headers: dict[str, str] | None = None,
         rate_limit: int | None = None,
+        urls: list[str] | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(

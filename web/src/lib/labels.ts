@@ -235,7 +235,19 @@ export const APK_CHECK: Record<string, { label: string; hint: string }> = {
     label: "Components",
     hint: "Bundled libraries with a known CVE, by the imported CVE feed",
   },
+  apk_mobsf: { label: "MobSF", hint: "Manifest, code, certificate, network and binary analysis by MobSF" },
+  apk_ai_review: {
+    label: "Code review",
+    hint: "Findings a person approved from the AI review of the decompiled code",
+  },
 };
+
+/** The stages of the deep analysis, in the order they run. */
+export const APK_STAGE: { id: string; label: string; hint: string }[] = [
+  { id: "mobsf", label: "MobSF", hint: "The APK is sent to this installation's MobSF and its report is read" },
+  { id: "decompile", label: "Decompile", hint: "jadx and apktool turn the app back into code; its own classes are chosen for review" },
+  { id: "ai_review", label: "AI code review", hint: "The chosen code is reviewed; what it proposes waits for a person's approval" },
+];
 
 /** The APK checks in the order they run and are shown. */
 export const APK_CHECK_ORDER = [
@@ -245,6 +257,8 @@ export const APK_CHECK_ORDER = [
   "apk_secrets",
   "apk_code",
   "apk_components",
+  "apk_mobsf",
+  "apk_ai_review",
 ];
 
 export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine?: boolean }> = {

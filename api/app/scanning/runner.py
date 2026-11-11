@@ -208,6 +208,7 @@ def _run_engines(
     rate_limit: int | None = None,
     halt_check: Callable[[], bool] = killswitch.is_halted,
     timeout: int | None = None,
+    urls: list[str] | None = None,
 ) -> tuple[list, dict]:
     raw: list = []
     report: dict = {}
@@ -228,6 +229,7 @@ def _run_engines(
                     on_progress=live.update,
                     auth_headers=auth_headers,
                     rate_limit=rate_limit,
+                    urls=urls,
                 )
                 refused = list(proxy.denials)
         else:
@@ -321,6 +323,31 @@ def _engine_partial_reason(name: str, entry: dict) -> str:
     if entry.get("partial"):
         return f"the {name} engine reached its time limit"
     return f"the {name} engine did not finish"
+
+
+# Each address multiplies what a template engine sends; this many at most.
+MAX_ENGINE_URLS = 50
+
+
+def engine_urls(base_url: str, scoped: list) -> list[str]:
+    """The addresses of a scan's scoped endpoints, for an external engine. A
+    path with a placeholder (``/users/{id}``) is taken up to it: an engine
+    cannot fill it in, and requesting the braces tests nothing."""
+    out: list[str] = []
+    for ep in scoped:
+        path = str(ep.get("path", "") if isinstance(ep, dict) else ep)
+        cut = path.find("{")
+        if cut != -1:
+            path = path[:cut].rsplit("/", 1)[0]
+        path = path.strip()
+        if not path or path == "/":
+            continue
+        url = base_url.rstrip("/") + "/" + path.lstrip("/")
+        if url not in out:
+            out.append(url)
+        if len(out) >= MAX_ENGINE_URLS:
+            break
+    return out
 
 
 def _plan_settings(plan: dict) -> tuple[float, float, int, str, int, int]:
@@ -572,6 +599,9 @@ def run_scan(
             rate_limit=nuclei_rate,
             halt_check=halted_now,
             timeout=nuclei_timeout,
+            # A scan scoped to approved functions gives their addresses to the
+            # external engines as well as to the built-in checks.
+            urls=engine_urls(target.base_url, scoped),
         )
         for rf in engine_raw:
             raw_pairs.append((rf, None))

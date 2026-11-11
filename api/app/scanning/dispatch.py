@@ -497,7 +497,21 @@ class ExecutorLoop:
         # The embedded API engages and resumes the switch in its own requests;
         # only a separate worker has to learn of a resume from the database.
         sync_signals(self.sm, follow_resume=self.owner != EMBEDDED_OWNER)
-        return dispatch(self.sm, self.owner)
+        started = dispatch(self.sm, self.owner)
+        self.poll_apk_jobs()
+        return started
+
+    def poll_apk_jobs(self) -> list[uuid.UUID]:
+        """Start the deep analysis of an uploaded APK that is waiting for this
+        executor (app/apk/pipeline.py). It sends nothing to a target, so the
+        kill switch does not hold it back."""
+        from app.apk import pipeline
+
+        try:
+            return pipeline.dispatch(self.sm, self.owner)
+        except Exception:
+            log.exception("could not dispatch APK deep-analysis jobs")
+            return []
 
     def tick_schedules(self) -> list[Any]:
         from app.scanning import schedules

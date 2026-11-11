@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { Badge, Dialog, DialogContent, ErrorState, LoadingState } from "@/components/ui";
 import { FindingsTable } from "@/features/findings/FindingsTable";
@@ -10,7 +10,11 @@ import { absoluteTime } from "@/lib/format";
 import { APK_CHECK, APK_CHECK_ORDER } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
 import type { ApkAnalysisDetail, ApkComponent } from "@/lib/types_apk";
-import { versionLabel } from "./version";
+import { ApkEndpoints, ApkStages } from "./ApkDeepAnalysis";
+import { deepAnalysisActive, versionLabel } from "./version";
+
+/** How often the page asks again while the deep analysis is running. */
+const FOLLOW_MS = 4000;
 
 const CHECK_ORDER = APK_CHECK_ORDER;
 
@@ -33,6 +37,8 @@ export function ApkAnalysisDialog({
     queryKey: ["apk", analysisId],
     queryFn: () => api.get<ApkAnalysisDetail>(`/apk/${analysisId}`),
     enabled: open && !!analysisId,
+    // MobSF and the decompilers take minutes: follow the job until it ends.
+    refetchInterval: (q) => (deepAnalysisActive(q.state.data) ? FOLLOW_MS : false),
   });
   const findings = useQuery({
     queryKey: ["apk", analysisId, "findings"],
@@ -40,6 +46,16 @@ export function ApkAnalysisDialog({
     enabled: open && !!analysisId,
   });
   const a = detail.data;
+  const qc = useQueryClient();
+  // A stage that ends adds findings: show them, here and in the lists.
+  const progress = a ? JSON.stringify(Object.values(a.stages ?? {}).map((s) => s.status)) : "";
+  const total = a?.findings_total;
+  useEffect(() => {
+    if (!analysisId || !progress) return;
+    qc.invalidateQueries({ queryKey: ["apk", analysisId, "findings"] });
+    qc.invalidateQueries({ queryKey: ["findings"] });
+    qc.invalidateQueries({ queryKey: ["apk"], exact: true });
+  }, [qc, analysisId, progress, total]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -85,6 +101,7 @@ export function ApkAnalysisDialog({
             )}
 
             <Facts analysis={a} />
+            <ApkStages analysis={a} />
             <Checks analysis={a} />
 
             <section aria-label="Findings of this build" className="overflow-hidden rounded-[var(--radius-md)] border border-border">
@@ -107,6 +124,7 @@ export function ApkAnalysisDialog({
               />
             </section>
 
+            <ApkEndpoints analysis={a} />
             <Surface analysis={a} />
           </div>
         )}
@@ -224,6 +242,9 @@ function Checks({ analysis: a }: { analysis: ApkAnalysisDetail }) {
                 {c.skipped ? (
                   // Nothing to check against: neither clean nor failed.
                   <Badge tone="outline">not checked</Badge>
+                ) : c.sampled ? (
+                  // A review of chosen code: what it found, not everything there is.
+                  <Badge tone="outline">chosen code</Badge>
                 ) : c.complete ? (
                   <Badge tone="outline">
                     <Check /> complete

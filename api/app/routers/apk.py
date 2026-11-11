@@ -10,13 +10,18 @@ in pieces first (app/routers/uploads.py) — which is how the web app sends it,
 so a large APK gets through a reverse proxy that limits how long or how big
 one request may be.
 
-Analysis reads the uploaded file and nothing else — it does not install or run
-the app and sends no traffic anywhere — so it is not behind the scan gate, the
+Analysis reads the uploaded file — it does not install or run the app and
+sends no traffic to any target — so it is not behind the scan gate, the
 approval step or the kill switch, like the spec ingest next door. A mobile app
 target is never scanned over the network (app/gate.py). What an analysis finds
 lands in the target's findings, to be triaged like any other.
 
-The file is not kept: once analysed, only its SHA-256 and the result remain.
+The built-in checks run in the request and answer it. What takes minutes —
+MobSF, decompiling, an AI review of the code — follows as a job on the scan
+executor (app/apk/pipeline.py), and the analysis shows each stage as it goes.
+
+The file is kept only until that job ends (or not at all when there is nothing
+to run): after it, only its SHA-256 and the results remain.
 
 Everything the feature serves is in this one router, so it can be switched on
 or off as a unit.
@@ -39,9 +44,12 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app import apk as apk_engine
 from app import audit, notify, uploads
+from app.apk import endpoints as apk_endpoints
+from app.apk import pipeline
 from app.apk import rules as apk_rules
 from app.apk import service as apk_service
 from app.config import get_settings
+from app.db import get_sessionmaker
 from app.deps import DbSession, client_ip, require
 from app.enums import NETWORK_TARGET_TYPES, ProjectStatus, TargetType
 from app.models import ApkAnalysis, Finding, Project, Target, User
@@ -49,13 +57,16 @@ from app.offline import service as offline_service
 from app.rbac import Permission, has_permission
 from app.routers.findings import _rows as finding_rows
 from app.scanning import cve_feed
+from app.scanning import dispatch as scan_dispatch
 from app.scanning import settings as scan_settings
 from app.schemas import (
     ApkAnalysisDetailOut,
     ApkAnalysisOut,
+    ApkEndpointsImportIn,
     ApkRuleIn,
     ApkRuleOut,
     FindingRowOut,
+    SpecDocumentDetailOut,
 )
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import apk_analysis_detail_out, apk_analysis_out
@@ -130,6 +141,8 @@ class _Upload:
     size: int
     sha256: str
     report: apk_engine.ApkReport
+    # A copy of the APK put aside for the deep analysis, when there is one to run.
+    kept: str | None = None
 
 
 def _backend_hosts(db: DbSession, project_id: uuid.UUID) -> tuple[str, ...]:
@@ -168,6 +181,8 @@ async def _receive(
             sha256, report = await run_in_threadpool(
                 _digest_and_analyse, path, inputs, settings.apk_analysis_seconds
             )
+            # The request's copy goes with the request; the job needs its own.
+            kept = pipeline.keep(path) if pipeline.wanted() else None
     except apk_engine.ApkError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, clean_text(str(e))[:500]) from e
     except HTTPException:
@@ -180,7 +195,7 @@ async def _receive(
         ) from e
     finally:
         _SLOTS.release()
-    return _Upload(filename, size, sha256, report)
+    return _Upload(filename, size, sha256, report, kept)
 
 
 def _store(
@@ -230,7 +245,12 @@ def _store(
     )
     if reopened:
         notify.findings_reopened(db, reopened, source="apk")  # notification: a regression
+    queued = pipeline.enqueue(db, analysis, up.kept)
+    up.kept = None  # the job's now, or gone
     db.commit()
+    if queued and not scan_dispatch.is_external():
+        # This process runs the jobs: start now rather than at the next poll.
+        pipeline.dispatch(get_sessionmaker(), scan_dispatch.EMBEDDED_OWNER)
     return analysis
 
 
@@ -263,57 +283,60 @@ async def add_mobile_app(
     # connection through them.
     db.commit()
     up = await _receive(file, upload, actor, inputs)
-
-    package = up.report.package
-    if len(package) > MAX_PACKAGE or not _PACKAGE.match(package):
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "This APK's package name is not a valid Android application id",
-        )
-    project = get_project_or_404(db, actor, project_id)  # it may have gone meanwhile
-    if project.status == ProjectStatus.CLOSED:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
-    target = db.scalar(
-        select(Target).where(
-            Target.project_id == project_id, Target.base_url == mobile_base_url(package)
-        )
-    )
-    if target is None:
-        if not has_permission(actor.role, Permission.TARGETS_MANAGE):
+    try:
+        package = up.report.package
+        if len(package) > MAX_PACKAGE or not _PACKAGE.match(package):
             raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                f"{package} is not a target of this project yet, and adding a target needs "
-                f"{Permission.TARGETS_MANAGE.value}. Ask a lead to add the app first.",
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "This APK's package name is not a valid Android application id",
             )
-        offline_service.assert_capacity(db)  # the license's target cap counts apps too
-        target = Target(
-            project_id=project_id,
-            type=TargetType.MOBILE_APP,
-            label=(up.report.label or "")[:200],
-            base_url=mobile_base_url(package),
-            hostname=package,
-            created_by=actor.id,
+        project = get_project_or_404(db, actor, project_id)  # it may have gone meanwhile
+        if project.status == ProjectStatus.CLOSED:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
+        target = db.scalar(
+            select(Target).where(
+                Target.project_id == project_id, Target.base_url == mobile_base_url(package)
+            )
         )
-        db.add(target)
-        try:
-            db.flush()
-        except IntegrityError as e:  # someone added the same app in the meantime
-            db.rollback()
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "This app was just added by someone else; upload again"
-            ) from e
-        audit.record(
-            db,
-            actor=actor,
-            action="target.create",
-            entity_type="target",
-            entity_id=target.id,
-            project_id=project_id,
-            target_id=target.id,
-            ip=client_ip(request),
-            details={"base_url": target.base_url, "type": target.type.value, "from": "apk"},
-        )
-    return apk_analysis_detail_out(_store(db, target, actor, up, request))
+        if target is None:
+            if not has_permission(actor.role, Permission.TARGETS_MANAGE):
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN,
+                    f"{package} is not a target of this project yet, and adding a target needs "
+                    f"{Permission.TARGETS_MANAGE.value}. Ask a lead to add the app first.",
+                )
+            offline_service.assert_capacity(db)  # the license's target cap counts apps too
+            target = Target(
+                project_id=project_id,
+                type=TargetType.MOBILE_APP,
+                label=(up.report.label or "")[:200],
+                base_url=mobile_base_url(package),
+                hostname=package,
+                created_by=actor.id,
+            )
+            db.add(target)
+            try:
+                db.flush()
+            except IntegrityError as e:  # someone added the same app in the meantime
+                db.rollback()
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "This app was just added by someone else; upload again",
+                ) from e
+            audit.record(
+                db,
+                actor=actor,
+                action="target.create",
+                entity_type="target",
+                entity_id=target.id,
+                project_id=project_id,
+                target_id=target.id,
+                ip=client_ip(request),
+                details={"base_url": target.base_url, "type": target.type.value, "from": "apk"},
+            )
+        return apk_analysis_detail_out(_store(db, target, actor, up, request))
+    finally:
+        pipeline.discard(up.kept)  # still ours only if no analysis was stored
 
 
 @router.post(
@@ -343,16 +366,18 @@ async def upload_apk(
     inputs = _inputs(db, target.project_id)
     db.commit()  # as above: no connection is held through the upload
     up = await _receive(file, upload, actor, inputs)
-
-    # The target may have been deleted while the file was being read.
-    target = get_target_or_404(db, actor, target_id)
-    if up.report.package != target.hostname:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            f"This APK is {up.report.package[:200]}, not {target.hostname}. Add it to the "
-            "project as its own mobile app.",
-        )
-    return apk_analysis_detail_out(_store(db, target, actor, up, request))
+    try:
+        # The target may have been deleted while the file was being read.
+        target = get_target_or_404(db, actor, target_id)
+        if up.report.package != target.hostname:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"This APK is {up.report.package[:200]}, not {target.hostname}. Add it to the "
+                "project as its own mobile app.",
+            )
+        return apk_analysis_detail_out(_store(db, target, actor, up, request))
+    finally:
+        pipeline.discard(up.kept)  # still ours only if no analysis was stored
 
 
 @router.get("/apk", response_model=list[ApkAnalysisOut])
@@ -413,6 +438,73 @@ def list_apk_findings(
     if not ids:
         return []
     return finding_rows(db, list(db.scalars(select(Finding).where(Finding.id.in_(ids)))))
+
+
+# ── The app's endpoints, for the scans of its backend ────────────────────────
+
+
+@router.post(
+    "/apk/{analysis_id}/endpoints/import",
+    response_model=SpecDocumentDetailOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def import_apk_endpoints(
+    analysis_id: uuid.UUID,
+    body: ApkEndpointsImportIn,
+    actor: Runner,
+    db: DbSession,
+    request: Request,
+) -> SpecDocumentDetailOut:
+    """Send the paths the app names to the Function Catalog of one of the
+    project's own targets — the app's backend — as an OpenAPI document.
+
+    Nothing is scanned by this, and nothing becomes a target by it. The paths
+    arrive in the catalog as *pending*, like any ingested spec; a person
+    approves the ones to test, and those scope a Focus scan of that target and
+    are handed to Nuclei and ZAP with it. Requests only ever go to the target's
+    own address, whatever host the app wrote the path under: a staging build's
+    paths can be tested on the target that was verified."""
+    from app.routers.specs import _ingest
+    from app.serializers import spec_detail_out
+
+    analysis = _get_analysis(db, actor, analysis_id)
+    target = get_target_or_404(db, actor, body.target_id)
+    if target.project_id != analysis.project_id:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "That target belongs to another project than this app"
+        )
+    found = analysis.endpoints or {}
+    hosts = [h for h in found.get("hosts") or [] if isinstance(h, dict)]
+    wanted = (body.host or "").strip().lower()
+    if not body.include_host:
+        picked = []
+    elif wanted:
+        picked = [h for h in hosts if str(h.get("host", "")).lower() == wanted]
+        if not picked:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "This analysis lists no such host")
+    else:
+        picked = [h for h in hosts if h.get("target_id") == str(target.id)]
+    paths: list[dict] = [p for h in picked for p in (h.get("paths") or [])]
+    if body.include_relative:
+        paths += [p for p in (found.get("relative") or []) if isinstance(p, dict)]
+    # The bare host root says nothing a scan of the target does not already cover.
+    paths = [p for p in paths if str(p.get("path", "")) not in ("", "/")]
+    if not paths:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "The app names no paths for this target. Choose the host its paths are under, "
+            "or include the paths of its API client.",
+        )
+    version = analysis.version_name or analysis.version_code
+    data = apk_endpoints.openapi_document(
+        f"{analysis.app_label or analysis.package} — endpoints named by the app",
+        version,
+        paths,
+        server=target.base_url,
+    )
+    name = f"{analysis.package}-{version or 'app'}-endpoints.openapi.json"
+    spec = _ingest(db, actor, target, name, "application/json", data, request)
+    return spec_detail_out(spec)
 
 
 # ── The rules: what each check reports, and how it is classified ─────────────
@@ -485,6 +577,13 @@ def _save_rule(
         )
         db.commit()
     return _rule_out(after)
+
+
+@router.get("/system/apk-engines")
+def get_apk_engines(_: Operator) -> dict:
+    """Which deep-analysis stages can run here (MobSF, the decompilers, the AI
+    review), and why not."""
+    return pipeline.availability()
 
 
 @router.get("/system/apk-rules", response_model=list[ApkRuleOut])

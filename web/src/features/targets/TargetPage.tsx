@@ -198,12 +198,14 @@ function AppPanel() {
       <PanelHeader eyebrow="Mobile app" title="How it is tested" />
       <div className="space-y-2 px-3.5 py-3 text-xs text-fg-muted">
         <p>
-          This target is an Android app. Each build you upload is read here — never installed, run or
-          sent anywhere — and what it finds is filed below with this target's findings.
+          This target is an Android app. Each build you upload is analysed here — never installed or
+          run — and what is found is filed below with this target's findings. Where MobSF, the
+          decompilers and the AI review are set up, they follow the built-in checks in the background.
         </p>
         <p>
           Nothing is sent over the network for it, so there is no ownership check, authorization gate,
-          scan or schedule. Its backends are tested as the project's web and API targets.
+          scan or schedule. Its backends are tested as the project's web and API targets: the paths
+          the app names can be sent to their Function Catalog from a build's analysis.
         </p>
       </div>
     </Panel>

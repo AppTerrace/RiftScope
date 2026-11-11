@@ -2,7 +2,8 @@
 
 Run next to an API started with ``RS_SCAN_WORKER=external``. The API then only
 queues approved scans; this process claims them from the database, runs them,
-and fires due schedules. It shares nothing with the API but the database:
+fires due schedules, and runs the deep analysis of uploaded APKs (MobSF,
+decompiling, AI review — app/apk/pipeline.py). It shares nothing with the API but the database:
 
   - the queue is claimed with ``SELECT … FOR UPDATE SKIP LOCKED``;
   - the kill switch and per-scan stop requests are read from the database
@@ -20,6 +21,7 @@ import logging
 import signal
 import threading
 
+from app.apk import pipeline
 from app.db import get_sessionmaker
 from app.scanning import dispatch, killswitch, runner
 
@@ -32,6 +34,10 @@ def startup(owner: str) -> int:
     with get_sessionmaker()() as db:
         killswitch.sync_from_db(db)
         interrupted = runner.recover_interrupted(db, owner=owner)
+        # The deep analysis of APKs this worker had claimed: started again
+        # once if the file is still there, closed out otherwise.
+        pipeline.recover(db, owner)
+        pipeline.sweep_files(db)
         db.commit()
     return interrupted
 

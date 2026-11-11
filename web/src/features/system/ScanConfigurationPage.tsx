@@ -44,6 +44,7 @@ import {
   TabsTrigger,
   UploadStatus,
 } from "@/components/ui";
+import { ApkEnginesPanel } from "@/features/apk/ApkEnginesPanel";
 import { ApkRulesPanel } from "@/features/apk/ApkRulesPanel";
 import { useAuth } from "@/features/auth/useAuth";
 import { ScanConfigHistoryPanel } from "@/features/system/ScanConfigHistoryPanel";
@@ -146,7 +147,8 @@ export function ScanConfigurationPage() {
         <TabsContent value="probes">
           <ProbeLists canManage={canManage} />
         </TabsContent>
-        <TabsContent value="apk">
+        <TabsContent value="apk" className="space-y-4">
+          <ApkEnginesPanel />
           <ApkRulesPanel canManage={canManage} />
         </TabsContent>
         <TabsContent value="history">

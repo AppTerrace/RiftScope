@@ -20,6 +20,7 @@ import {
   Th,
   Thead,
   Tr,
+  Spinner,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
@@ -31,7 +32,7 @@ import { useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useSort } from "@/lib/useSort";
 import { AnalyseApkDialog } from "./AnalyseApkDialog";
 import { ApkAnalysisDialog } from "./ApkAnalysisDialog";
-import { versionLabel } from "./version";
+import { deepAnalysisActive, versionLabel } from "./version";
 
 const PAGE_SIZE = 15;
 
@@ -81,7 +82,7 @@ export function MobileAppsPage() {
       <PageHeader
         eyebrow="Assess"
         title="Mobile apps"
-        description="Every Android app in your projects, build by build. An app is a target of its project: add one here or under a project's Add targets. An APK is read — never installed, run or sent anywhere."
+        description="Every Android app in your projects, build by build. An app is a target of its project: add one here or under a project's Add targets. An APK is read and decompiled — never installed or run."
         actions={analyse}
       />
       <PageBody className="space-y-3">
@@ -162,6 +163,11 @@ export function MobileAppsPage() {
                             </Badge>
                           )}
                           {a.findings_reopened > 0 && <Badge tone="danger">{a.findings_reopened} reopened</Badge>}
+                          {deepAnalysisActive(a) && (
+                            <Badge tone="accent" title="MobSF, decompiling and the AI review are still running">
+                              <Spinner /> analysing
+                            </Badge>
+                          )}
                           {a.partial_reason && (
                             <Badge tone="outline" title={a.partial_reason}>
                               <TriangleAlert /> partial

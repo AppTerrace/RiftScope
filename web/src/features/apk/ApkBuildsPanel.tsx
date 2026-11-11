@@ -18,6 +18,7 @@ import {
   Thead,
   Tr,
   UploadStatus,
+  Spinner,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
@@ -29,7 +30,7 @@ import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { usePagination } from "@/lib/usePagination";
 import { apkAnalysed } from "./analysed";
 import { ApkAnalysisDialog } from "./ApkAnalysisDialog";
-import { versionLabel } from "./version";
+import { deepAnalysisActive, versionLabel } from "./version";
 
 const PAGE_SIZE = 5;
 
@@ -110,7 +111,7 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
         <EmptyState
           icon={Smartphone}
           title="No build analysed yet"
-          description={`Upload an APK of ${target.hostname}. It is read here — never installed, run or sent anywhere.`}
+          description={`Upload an APK of ${target.hostname}. It is analysed here — never installed or run.`}
         />
       ) : (
         <>
@@ -150,6 +151,11 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
                         </Badge>
                       )}
                       {a.findings_reopened > 0 && <Badge tone="danger">{a.findings_reopened} reopened</Badge>}
+                      {deepAnalysisActive(a) && (
+                        <Badge tone="accent" title="MobSF, decompiling and the AI review are still running">
+                          <Spinner /> analysing
+                        </Badge>
+                      )}
                       {a.partial_reason && (
                         <Badge tone="outline" title={a.partial_reason}>
                           <TriangleAlert /> partial

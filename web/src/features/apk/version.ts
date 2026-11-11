@@ -5,3 +5,9 @@ export function versionLabel(a: Pick<ApkAnalysis, "version_name" | "version_code
   if (a.version_name && a.version_code) return `${a.version_name} (${a.version_code})`;
   return a.version_name || a.version_code || "—";
 }
+
+/** Is the deep analysis of this build (MobSF, decompiling, the AI review)
+ *  still to finish? */
+export function deepAnalysisActive(a: { job_status?: string } | undefined): boolean {
+  return a?.job_status === "queued" || a?.job_status === "running";
+}

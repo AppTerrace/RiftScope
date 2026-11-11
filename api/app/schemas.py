@@ -903,6 +903,9 @@ class ApkAnalysisOut(BaseModel):
     findings_reopened: int
     uploaded_by_name: str
     created_at: datetime
+    # The deep analysis that follows the built-in checks: none (nothing to
+    # run), queued, running or done.
+    job_status: str = "none"
 
 
 class ApkAnalysisDetailOut(ApkAnalysisOut):
@@ -913,6 +916,26 @@ class ApkAnalysisDetailOut(ApkAnalysisOut):
     # What changed against the previous analysis of the same app (None = first).
     summary: dict | None
     finding_ids: list[str]
+    # Per deep-analysis stage (mobsf, decompile, ai_review): status, detail,
+    # times and what it counted.
+    stages: dict = Field(default_factory=dict)
+    # The URLs and API paths the app names, by host; a host that is one of the
+    # project's own targets carries that target's id.
+    endpoints: dict = Field(default_factory=dict)
+
+
+class ApkEndpointsImportIn(BaseModel):
+    """Send the paths an app names to the Function Catalog of one of the
+    project's own targets, to be approved there like any other spec."""
+
+    target_id: _uuid.UUID
+    # The host whose paths to take, as the analysis lists it. Omitted: the
+    # host that is this target.
+    host: str | None = Field(default=None, max_length=300)
+    # Also the paths with no host of their own (an API client's relative paths).
+    include_relative: bool = False
+    # False: only those relative paths, none of a host's.
+    include_host: bool = True
 
 
 class CatalogFunctionUpdateIn(BaseModel):

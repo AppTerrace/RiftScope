@@ -406,6 +406,61 @@ The `/gallery` page renders every token and component.
     clean, and nothing it reported before is taken as fixed. No CVE data
     ships built in. A build that strips its markers shows fewer libraries.
 
+  **Deep analysis** (`api/app/apk/pipeline.py`): the built-in checks answer
+  the upload in seconds; what takes minutes follows as a background job on
+  the scan executor (the api, or `python -m app.worker`), and the analysis
+  page follows each stage as it runs. Every stage is optional — one that is
+  not set up is marked *not set up* with the reason and the others still run
+  (**System → Scan configuration → APK rules** shows what is ready):
+
+  - **MobSF** (`apk/mobsf.py`) — runs as its own container and is called over
+    its REST API: the APK is uploaded, scanned, the JSON report read, and the
+    scan deleted from MobSF again (`RS_MOBSF_KEEP_SCANS=true` keeps it). Its
+    manifest, code, certificate, network, Firebase and binary findings are
+    filed with the app's target, grouped (forty exported activities are one
+    finding) and without what MobSF marks as secure; possible secrets are
+    named and measured, never quoted. Set `RS_MOBSF_URL` and
+    `RS_MOBSF_API_KEY`; the compose files carry an optional `mobsf` service.
+    MobSF is another program with its own behaviour: it is not behind the
+    scope proxy and, left to itself, contacts hosts an app names (reputation
+    and geolocation lookups, App Link `assetlinks.json` checks). The compose
+    service puts it on an internal network with no way out; keep it there
+    unless those requests are wanted.
+  - **Decompile** (`apk/decompile.py`) — `jadx` and `apktool`, baked into the
+    api image, run as subprocesses with a time and heap limit in a directory
+    that is removed afterwards. From tens of thousands of decompiled files
+    the app's own classes are ranked by how much security-relevant code they
+    hold; the top ones (`RS_APK_REVIEW_MAX_FILES`, 40) are cut to the lines
+    around that code, numbered, masked of secrets and kept with the analysis.
+  - **AI code review** (`ai/agents/apk_review.py`) — those excerpts go to the
+    AI layer, which **proposes** findings, each tied to a file and a line. A
+    person approves the proposal in the AI Console before anything is filed.
+    A finding about a file the model was not shown is dropped, and the
+    evidence stored is the line from our copy of the code, not the model's
+    quotation. With the built-in proposer it is a set of pattern rules. The
+    review runs by itself when the AI layer works offline; with a hosted
+    model, decompiled code is only sent when `RS_APK_REVIEW_HOSTED=true` (it
+    can always be requested by hand in the AI Console).
+
+  The APK is kept under `RS_OFFLINE_DATA_DIR` from the upload until its job
+  ends, then deleted whatever came of it; an external worker needs that
+  volume. What a stage reported for an earlier build and does not report now
+  is *no longer observed* only if the stage looked this time — a MobSF that
+  was down, or a review (which only ever reads a choice of the code), leaves
+  it *not checked*.
+
+  **Endpoints** (`apk/endpoints.py`): every stage adds the URLs and API paths
+  the app names — strings in the DEX and resources, MobSF's URL list, and the
+  decompiled API client (Retrofit's `@GET("users/{id}")`) — and the analysis
+  lists them by host, the project's own targets marked. A host is only ever
+  *named*: nothing is scanned from this list. A tester sends a host's paths to
+  the **Function Catalog** of one of the project's own targets (as an OpenAPI
+  document, like any spec); approved there, they scope a **Focus scan** of
+  that target, and the scan hands their addresses to the external engines as
+  well as to the built-in checks (Nuclei gets them as its target list; the
+  ZAP adapter takes the same list). Requests only ever go to the target's own
+  verified address.
+
   **APK rules** (`api/app/apk/rules.py`): each finding comes from one rule,
   and a rule's CWE and OWASP Mobile category are data. On **System → Scan
   configuration → APK rules** an admin can change either, switch a rule off,

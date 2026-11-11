@@ -55,6 +55,9 @@ def _clean() -> Iterator[None]:
     from app.scanning import dispatch
 
     dispatch.wait_idle(15)
+    from app.apk import pipeline
+
+    pipeline.wait_idle(30)
     dispatch._ON_DONE.clear()
     with get_sessionmaker()() as db:
         # audit_log is append-only in production; disable its guard triggers only
@@ -119,7 +122,13 @@ def login(client: TestClient):
 
 from datetime import UTC, datetime, timedelta  # noqa: E402
 
-from app.enums import ProjectStatus, TargetStatus, VerificationMethod, VerificationStatus  # noqa: E402
+from app.enums import (  # noqa: E402
+    ProjectStatus,
+    TargetStatus,
+    TargetType,
+    VerificationMethod,
+    VerificationStatus,
+)
 from app.models import Document, Organization, Project, Target  # noqa: E402
 
 
@@ -298,3 +307,25 @@ def vuln_server() -> Iterator[int]:
         yield port
     finally:
         server.shutdown()
+
+
+@pytest.fixture
+def make_app(db, make_project, make_user):
+    """A mobile app target, as adding its APK to a project leaves it."""
+
+    def _make(*, project=None, package: str = "com.example.app") -> Target:
+        project = project or make_project(status=ProjectStatus.ACTIVE)
+        creator = db.query(User).first() or make_user(Role.LEAD, email="creator@example.test")
+        t = Target(
+            project_id=project.id,
+            type=TargetType.MOBILE_APP,
+            label="Example",
+            base_url=f"android://{package}",
+            hostname=package,
+            created_by=creator.id,
+        )
+        db.add(t)
+        db.commit()
+        return t
+
+    return _make

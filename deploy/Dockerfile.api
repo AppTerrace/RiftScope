@@ -48,6 +48,31 @@ RUN set -eux; \
         echo "WARNING: Nuclei was not installed (no build-time egress). The Nuclei engine will be unavailable until the image is rebuilt with network access; baseline checks are unaffected."; \
     fi
 
+# APK deep analysis (optional): jadx and apktool decompile an uploaded APK so
+# its code can be reviewed and its API paths read (app/apk/decompile.py). Both
+# are Java programs, so a headless JRE comes with them. Best-effort like
+# Nuclei: without build-time egress they are skipped, the decompile stage
+# reports itself unavailable, and the rest of the analysis is unaffected.
+ARG JADX_VERSION=1.5.1
+ARG APKTOOL_VERSION=2.11.1
+RUN set -eux; \
+    if apt-get update \
+       && apt-get install -y --no-install-recommends default-jre-headless \
+       && curl -fsSL -o /tmp/jadx.zip \
+            "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip" \
+       && curl -fsSL -o /opt/apktool.jar \
+            "https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_${APKTOOL_VERSION}.jar"; then \
+        mkdir -p /opt/jadx; \
+        python3 -c "import zipfile; zipfile.ZipFile('/tmp/jadx.zip').extractall('/opt/jadx')"; \
+        chmod +x /opt/jadx/bin/jadx; \
+        ln -sf /opt/jadx/bin/jadx /usr/local/bin/jadx; \
+        printf '#!/bin/sh\nexec java $JAVA_OPTS -jar /opt/apktool.jar "$@"\n' > /usr/local/bin/apktool; \
+        chmod +x /usr/local/bin/apktool; \
+    else \
+        echo "WARNING: jadx/apktool were not installed (no build-time egress). The decompile and AI-review stages of an APK analysis will be unavailable until the image is rebuilt with network access."; \
+    fi; \
+    rm -rf /tmp/jadx.zip /var/lib/apt/lists/*
+
 COPY api/ ./
 
 ENV RS_ENV=production \

@@ -341,6 +341,63 @@ Things to know:
 
 ---
 
+## APK deep analysis: MobSF, jadx, apktool
+
+Uploading an APK runs the built-in checks in the request. Three further stages
+follow as a background job on the same executor that runs scans — the api, or
+the worker when `RS_SCAN_WORKER=external`:
+
+| Stage | Needs | Without it |
+|-------|-------|------------|
+| **MobSF** | A MobSF container the executor can reach, `RS_MOBSF_URL` and `RS_MOBSF_API_KEY` (the value of MobSF's own `MOBSF_API_KEY`) | Marked *not set up*; nothing is sent |
+| **Decompile** | `jadx` and `apktool` on the executor's `PATH`, and a JRE. The api images install all three at build time (best-effort, like Nuclei) | Marked *not set up*; no code review, no API-client paths |
+| **AI code review** | The decompile stage, and the AI layer enabled | Marked *not set up* |
+
+**System → Scan configuration → APK rules** shows what is ready on a running
+installation, including whether MobSF answers.
+
+- **The APK is kept until its job ends.** It waits under
+  `RS_OFFLINE_DATA_DIR/apk-jobs` and is deleted when the job finishes, fails or
+  is given up. With an external worker, that directory must be on the volume
+  the api and the worker share.
+- **MobSF is a separate program.** RiftScope sends it the APK, reads the JSON
+  report and deletes the scan from it again (`RS_MOBSF_KEEP_SCANS=true` leaves
+  it there, to open in MobSF's own UI). MobSF is not behind the scope proxy:
+  by default it looks up the domains an app names and fetches App Link
+  `assetlinks.json` files. The `mobsf` service in the compose files sits on an
+  internal network with no route out, and sets `MOBSF_DOMAIN_MALWARE_SCAN=0`.
+  In an air-gapped install, load the MobSF image
+  (`opensecurity/mobile-security-framework-mobsf`) the way you load
+  RiftScope's.
+- **Resources.** One deep analysis runs at a time per executor. Decompiling a
+  large app takes a few minutes and up to `RS_APK_DECOMPILE_MEMORY_MB` (2048)
+  of heap; a MobSF scan of a 190 MB app took about a minute and a half on four
+  cores. `RS_MOBSF_TIMEOUT_SECONDS` (1800) and `RS_APK_DECOMPILE_SECONDS` (900)
+  bound them.
+- **The AI review and a hosted model.** With the built-in proposer or a
+  self-hosted model, every upload is reviewed and the proposal waits in the AI
+  Console. With a hosted model (`RS_AI_MODE=anthropic`) decompiled code would
+  leave the installation, so it is not sent unless `RS_APK_REVIEW_HOSTED=true`;
+  a person can still request a review of one build from the AI Console.
+- **A restart.** A job that was running when its executor stopped is started
+  once more if its APK is still there; a job that takes its executor down a
+  second time is closed out as failed.
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `RS_MOBSF_URL` | *(blank)* | MobSF's address, e.g. `http://mobsf:8000`. Blank: the stage is off. |
+| `RS_MOBSF_API_KEY` | *(blank)* | MobSF's REST API key. |
+| `RS_MOBSF_TIMEOUT_SECONDS` | `1800` | One MobSF scan, upload to report. |
+| `RS_MOBSF_KEEP_SCANS` | `false` | Leave the scan in MobSF instead of deleting it after the report is read. |
+| `RS_APK_DECOMPILE` | `true` | Run jadx/apktool when they are installed. |
+| `RS_APK_DECOMPILE_SECONDS` | `900` | Time for both decompilers together. |
+| `RS_APK_DECOMPILE_MEMORY_MB` | `2048` | JVM heap for each decompiler. |
+| `RS_APK_REVIEW_MAX_FILES` / `RS_APK_REVIEW_FILE_CHARS` | `40` / `6000` | How much decompiled code is kept and reviewed. |
+| `RS_APK_REVIEW_HOSTED` | `false` | Review every upload with a hosted model too. |
+| `RS_JADX_PATH` / `RS_APKTOOL_PATH` | `jadx` / `apktool` | The commands, if they are not on `PATH` under those names. |
+
+---
+
 ## Network posture
 
 RiftScope originates exactly one kind of outbound traffic: the scan engine
