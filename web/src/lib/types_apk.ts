@@ -6,6 +6,10 @@ export interface ApkAnalysis {
   id: string;
   project_id: string;
   target_id: string;
+  /** The target the app belongs to, for the list that spans targets. */
+  target_hostname: string;
+  target_label: string;
+  project_name: string;
   filename: string;
   size: number;
   sha256: string;

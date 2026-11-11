@@ -1,5 +1,9 @@
 """APK static analysis: upload an Android app for a target and get findings.
 
+Everything the feature serves is in this one router, and the web app reaches
+it from one page (Mobile apps), so the feature can be switched on or off as a
+unit.
+
 The app is the mobile client of the target it is uploaded to. Analysis reads
 the uploaded file and nothing else — it does not install or run the app and
 sends no traffic, to the target or anywhere — so it is not behind the scan
@@ -26,12 +30,12 @@ from app import audit, notify
 from app.apk import service as apk_service
 from app.config import get_settings
 from app.deps import DbSession, client_ip, require
-from app.models import ApkAnalysis, Finding, User
+from app.models import ApkAnalysis, Finding, Project, User
 from app.offline import service as offline_service
 from app.rbac import Permission
 from app.routers.findings import _rows as finding_rows
 from app.schemas import ApkAnalysisDetailOut, ApkAnalysisOut, FindingRowOut
-from app.scoping import get_target_or_404
+from app.scoping import get_target_or_404, visible_projects
 from app.serializers import apk_analysis_detail_out, apk_analysis_out
 from app.specs.parsers import clean_text
 from app.uploads import spool_bounded
@@ -46,6 +50,7 @@ Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 
 MB = 1024 * 1024
 MAX_LISTED = 200
+MAX_LISTED_ALL = 500
 # An analysis holds an inflated DEX file or native library in memory at a time
 # and a CPU core for seconds; two at once is what one API process can carry.
 MAX_CONCURRENT = 2
@@ -165,6 +170,20 @@ async def upload_apk(
         notify.findings_reopened(db, reopened, source="apk")  # notification: a regression
     db.commit()
     return apk_analysis_detail_out(analysis)
+
+
+@router.get("/apk", response_model=list[ApkAnalysisOut])
+def list_all_apk_analyses(user: Reader, db: DbSession) -> list[ApkAnalysisOut]:
+    """Every APK analysis in the projects the user can see, newest first —
+    what the Mobile apps page lists."""
+    project_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
+    stmt = (
+        select(ApkAnalysis)
+        .where(ApkAnalysis.project_id.in_(project_ids))
+        .order_by(ApkAnalysis.created_at.desc())
+        .limit(MAX_LISTED_ALL)
+    )
+    return [apk_analysis_out(a) for a in db.scalars(stmt)]
 
 
 @router.get("/targets/{target_id}/apk", response_model=list[ApkAnalysisOut])

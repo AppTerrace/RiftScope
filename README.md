@@ -322,8 +322,11 @@ The `/gallery` page renders every token and component.
   and GraphQL introspection asked by GET). Each has remediation advice in
   English and Bahasa Indonesia.
 - **APK analysis** *(done)*: a target's Android app can be uploaded on the
-  target page (**Mobile app → Analyse APK**, `scans:run`) and is analysed
-  statically (`api/app/apk/`). Nothing is installed, run or sent anywhere — the
+  **Mobile apps** page (**Analyse APK**, `scans:run`; pick the target the app
+  belongs to) and is analysed statically (`api/app/apk/`). The feature is kept
+  apart from the core project and target pages so it can be switched on or
+  off as a unit: one sidebar entry and route (`/mobile`,
+  `web/src/features/apk/`) and one API router (`api/app/routers/apk.py`). Nothing is installed, run or sent anywhere — the
   analysis reads the uploaded file — so it needs no gate, approval or kill
   switch, like spec ingest. The file is not kept: only its SHA-256 and the
   result. Five checks, each reported with whether it could look at everything:

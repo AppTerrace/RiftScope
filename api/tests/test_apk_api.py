@@ -146,6 +146,23 @@ def test_list_and_detail(tester, make_target):
     assert tester.get(f"/api/apk/{uuid.uuid4()}").status_code == 404
 
 
+def test_the_list_across_targets_names_each_apps_target(tester, db, make_target, make_project):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    first = make_target(project=project)
+    second = make_target_other(db, project, first)
+    a = upload(tester, first, build(package="com.example.app")).json()
+    b2 = upload(tester, second, build(package="com.example.admin")).json()
+
+    listed = tester.get("/api/apk").json()
+    assert [x["id"] for x in listed] == [b2["id"], a["id"]]  # newest first
+    assert [x["target_hostname"] for x in listed] == ["second.example.test", "api.example.test"]
+    assert listed[0]["target_label"] == "Second"
+    assert listed[0]["project_name"] == project.name
+    assert "report" not in listed[0]
+    # The same three fields come with a single analysis.
+    assert tester.get(f"/api/apk/{a['id']}").json()["target_hostname"] == "api.example.test"
+
+
 # ── What is refused ──────────────────────────────────────────────────────────
 
 
@@ -228,6 +245,7 @@ def test_another_organizations_analysis_is_not_found(make_user, login, make_targ
     assert outsider.get(f"/api/apk/{analysis['id']}").status_code == 404
     assert outsider.get(f"/api/apk/{analysis['id']}/findings").status_code == 404
     assert outsider.get(f"/api/targets/{target.id}/apk").status_code == 404
+    assert outsider.get("/api/apk").json() == []  # and it is not in their list
     assert upload(outsider, target, build()).status_code == 404
 
 
@@ -241,6 +259,7 @@ def test_a_client_viewer_reads_the_findings_but_not_the_analysis(
 
     viewer = login(make_user(Role.CLIENT_VIEWER, organization_id=org.id))
     assert viewer.get(f"/api/apk/{analysis['id']}").status_code == 403
+    assert viewer.get("/api/apk").status_code == 403
     assert viewer.get(f"/api/apk/{analysis['id']}/findings").status_code == 200
     assert upload(viewer, target, build()).status_code == 403
 

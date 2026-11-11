@@ -1,0 +1,209 @@
+import { useQuery } from "@tanstack/react-query";
+import { Smartphone, TriangleAlert, Upload } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+
+import { PageBody, PageHeader } from "@/components/layout/PageHeader";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  ErrorState,
+  Pagination,
+  Panel,
+  SearchInput,
+  SortTh,
+  Table,
+  TableSkeleton,
+  Tbody,
+  Td,
+  Th,
+  Thead,
+  Tr,
+} from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
+import { api } from "@/lib/api";
+import { relativeTime } from "@/lib/format";
+import { targetPath } from "@/lib/nav";
+import type { ApkAnalysis } from "@/lib/types_apk";
+import { usePagination } from "@/lib/usePagination";
+import { useQueryState, useUrlText } from "@/lib/useQueryState";
+import { useSort } from "@/lib/useSort";
+import { AnalyseApkDialog } from "./AnalyseApkDialog";
+import { ApkAnalysisDialog } from "./ApkAnalysisDialog";
+import { versionLabel } from "./version";
+
+const PAGE_SIZE = 15;
+
+type SortKey = "app" | "version" | "target" | "findings" | "when";
+
+const SORT: Record<SortKey, (a: ApkAnalysis) => string | number | null> = {
+  app: (a) => (a.app_label || a.package).toLowerCase(),
+  version: (a) => versionLabel(a),
+  target: (a) => `${a.target_hostname} ${a.project_name}`.toLowerCase(),
+  findings: (a) => a.findings_total,
+  when: (a) => Date.parse(a.created_at),
+};
+
+/** Mobile apps: every Android build analysed, across targets, and the place to
+ *  analyse another. The whole APK feature is reached from this page; what an
+ *  analysis finds is filed with its target's findings. */
+export function MobileAppsPage() {
+  const { can } = useAuth();
+  const canRun = can("scans:run");
+  // The search and the open analysis live in the URL, so both can be linked to.
+  const [params, setParams] = useQueryState({ q: "", analysis: "" });
+  const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
+  const [uploading, setUploading] = useState(false);
+
+  const query = useQuery({ queryKey: ["apk"], queryFn: () => api.get<ApkAnalysis[]>("/apk") });
+  const all = useMemo(() => query.data ?? [], [query.data]);
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((a) =>
+      [a.app_label, a.package, a.version_name, a.filename, a.target_hostname, a.target_label, a.project_name].some(
+        (v) => v.toLowerCase().includes(q),
+      ),
+    );
+  }, [all, search]);
+  const { sort, toggle, sorted } = useSort(filtered, SORT, { key: "when", dir: "desc" });
+  const paging = usePagination(sorted, PAGE_SIZE);
+
+  const analyse = canRun && (
+    <Button variant="primary" onClick={() => setUploading(true)}>
+      <Upload /> Analyse APK
+    </Button>
+  );
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow="Assess"
+        title="Mobile apps"
+        description="Static analysis of the Android apps that talk to your targets. An APK is read here — never installed, run or sent anywhere — and what it finds is filed with its target's findings."
+        actions={analyse}
+      />
+      <PageBody className="space-y-3">
+        <div className="w-full sm:w-72">
+          <SearchInput
+            label="Search analysed apps"
+            placeholder="Search app, package, target or project"
+            value={search}
+            onChange={(q) => {
+              setSearch(q);
+              paging.setPage(1);
+            }}
+          />
+        </div>
+        <Panel className="overflow-hidden">
+          {query.isPending ? (
+            <TableSkeleton rows={4} cols={6} />
+          ) : query.isError ? (
+            <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
+          ) : paging.pageItems.length > 0 ? (
+            <>
+              <Table className="@max-3xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-md:[&_tr>*:nth-child(3)]:hidden" framed={false}>
+                <Thead>
+                  <Tr>
+                    <SortTh sortKey="app" sort={sort} onSort={toggle}>App</SortTh>
+                    <SortTh sortKey="version" sort={sort} onSort={toggle}>Version</SortTh>
+                    <SortTh sortKey="target" sort={sort} onSort={toggle}>Target</SortTh>
+                    <SortTh sortKey="findings" sort={sort} onSort={toggle}>Findings</SortTh>
+                    <Th>SDK</Th>
+                    <SortTh sortKey="when" sort={sort} onSort={toggle} className="text-right">Analysed</SortTh>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {paging.pageItems.map((a) => (
+                    <Tr key={a.id} className="cursor-pointer" onClick={() => setParams({ analysis: a.id })}>
+                      <Td>
+                        {/* A real button, so the analysis opens from the keyboard too. */}
+                        <button
+                          type="button"
+                          className="block text-left text-sm text-fg hover:underline"
+                          aria-label={`Open the analysis of ${a.app_label || a.package} ${versionLabel(a)}, ${relativeTime(a.created_at)}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setParams({ analysis: a.id });
+                          }}
+                        >
+                          {a.app_label || a.package}
+                        </button>
+                        <div className="font-mono text-xs [overflow-wrap:anywhere] text-fg-subtle">{a.package}</div>
+                      </Td>
+                      <Td className="font-mono text-xs text-fg-muted">{versionLabel(a)}</Td>
+                      <Td>
+                        <Link
+                          to={targetPath(a.project_id, a.target_id)}
+                          className="font-mono text-xs text-fg hover:underline"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {a.target_hostname}
+                        </Link>
+                        <div className="text-xs text-fg-subtle">
+                          {a.target_label ? `${a.target_label} · ` : ""}
+                          {a.project_name}
+                        </div>
+                      </Td>
+                      <Td>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs tabular-nums text-fg">{a.findings_total}</span>
+                          {a.findings_new > 0 && (
+                            <Badge tone="outline" mono>
+                              {a.findings_new} new
+                            </Badge>
+                          )}
+                          {a.findings_reopened > 0 && <Badge tone="danger">{a.findings_reopened} reopened</Badge>}
+                          {a.partial_reason && (
+                            <Badge tone="outline" title={a.partial_reason}>
+                              <TriangleAlert /> partial
+                            </Badge>
+                          )}
+                        </div>
+                      </Td>
+                      <Td className="font-mono text-xs tabular-nums text-fg-muted">
+                        {a.min_sdk ?? "—"} → {a.target_sdk ?? "—"}
+                      </Td>
+                      <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
+                        {relativeTime(a.created_at)}
+                      </Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+              <Pagination {...paging} />
+            </>
+          ) : all.length > 0 ? (
+            <EmptyState title="No analysed apps match" description="Try a different search." />
+          ) : (
+            <EmptyState
+              icon={Smartphone}
+              title="No app analysed yet"
+              description={
+                canRun
+                  ? "Upload the Android app (APK) that talks to one of your targets. Its findings join that target's findings."
+                  : "When someone uploads a target's Android app (APK), its analysis appears here."
+              }
+              action={analyse || undefined}
+            />
+          )}
+        </Panel>
+      </PageBody>
+
+      <AnalyseApkDialog
+        open={uploading}
+        onOpenChange={setUploading}
+        onAnalysed={(a) => {
+          setUploading(false);
+          setParams({ analysis: a.id });
+        }}
+      />
+      <ApkAnalysisDialog
+        analysisId={params.analysis || null}
+        open={!!params.analysis}
+        onOpenChange={(o) => !o && setParams({ analysis: "" })}
+      />
+    </div>
+  );
+}

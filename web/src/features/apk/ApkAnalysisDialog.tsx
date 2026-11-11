@@ -50,6 +50,7 @@ export function ApkAnalysisDialog({
           a ? (
             <span className="font-mono text-xs">
               {a.package} · {versionLabel(a)}
+              {a.target_hostname && ` · ${a.target_hostname}`}
             </span>
           ) : undefined
         }
