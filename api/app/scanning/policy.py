@@ -5,7 +5,8 @@ pure and deterministic so it can be exhaustively tested; the transport layer and
 the forward proxy both consult it before a byte leaves the host.
 
 Deny-by-default:
-  - the host must be in the project's scope allowlist;
+  - the host must be in the project's scope allowlist, and — when the context
+    names the ports in scope — so must the port;
   - the current time must be inside the authorization window;
   - any resolved IP in a private / loopback / link-local / reserved range is
     refused unless the project records that the RoE authorizes it;
@@ -33,6 +34,26 @@ class EgressContext:
     # only for a scan that cleared the two-key destructive authorization; scope
     # and window enforcement are unchanged either way.
     allow_destructive: bool = False
+    # The TCP ports in scope on the allowed hosts: the target's own port, plus
+    # 80 and 443 so the transport check can ask the same host over the other
+    # scheme. Without this an external engine pointed at the scope proxy could
+    # reach every service on the host (SSH, a database, an admin console).
+    # None = not restricted (contexts built by hand, e.g. in tests); the runner
+    # always sets it.
+    allowed_ports: frozenset[int] | None = None
+
+    def __post_init__(self) -> None:
+        # One spelling per host: lower-case, no trailing dot. ``evaluate`` reads
+        # the requested host the same way, so "Example.com." and "example.com"
+        # are the same name on both sides of the comparison.
+        object.__setattr__(
+            self, "allowed_hosts", frozenset(normalize_host(h) for h in self.allowed_hosts)
+        )
+
+
+def normalize_host(host: str) -> str:
+    """A hostname as the policy compares it: lower-case, without the root dot."""
+    return host.strip().lower().rstrip(".")
 
 
 @dataclass(frozen=True)
@@ -61,13 +82,21 @@ def ip_category(ip: str) -> str | None:
 
 
 def evaluate(
-    ctx: EgressContext, host: str, resolved_ips: list[str], now: datetime
+    ctx: EgressContext,
+    host: str,
+    resolved_ips: list[str],
+    now: datetime,
+    port: int | None = None,
 ) -> EgressDecision:
+    """Decide one connection. ``port`` is the TCP port about to be opened; the
+    transport and the proxy always pass it."""
     reasons: list[str] = []
-    host_l = host.lower().rstrip(".")
+    host_l = normalize_host(host)
 
     if host_l not in ctx.allowed_hosts:
         reasons.append(f"{host} is not in the project scope")
+    if ctx.allowed_ports is not None and port is not None and port not in ctx.allowed_ports:
+        reasons.append(f"port {port} on {host} is not in the project scope")
     if not (ctx.window_start <= now < ctx.window_end):
         reasons.append("outside the authorization window")
     if not resolved_ips:

@@ -27,6 +27,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -54,10 +55,11 @@ from app.scanning import (
     wordlists,
 )
 from app.scanning import settings as scan_settings
+from app.scanning import target_settings
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
-from app.scanning.policy import EgressContext
+from app.scanning.policy import EgressContext, normalize_host
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import (
@@ -65,6 +67,7 @@ from app.scanning.transport import (
     RequestRecord,
     ScanHalted,
     ScopedHttpClient,
+    _merge_headers,
 )
 
 log = logging.getLogger("riftscope.scan")
@@ -141,8 +144,15 @@ class ScanOutcome:
 def build_context(
     target: Target, project: Project, allow_destructive: bool = False
 ) -> EgressContext:
+    # The ports in scope: the target's own, plus 80 and 443 so the transport
+    # check can ask the same host over the other scheme. Nothing else on the
+    # host is reachable — by the built-in client or through the scope proxy.
+    parts = urlsplit(target.base_url)
+    own_port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
     return EgressContext(
-        allowed_hosts=frozenset({target.hostname.lower()}),
+        # The policy compares names without a trailing dot, on both sides.
+        allowed_hosts=frozenset({normalize_host(target.hostname)}),
+        allowed_ports=frozenset({own_port, 80, 443}),
         window_start=project.window_start,
         window_end=project.window_end,
         allow_private_ips=project.allow_private_ips,
@@ -318,6 +328,13 @@ def run_scan(
     allow_destructive = bool(scan.destructive and project.allow_destructive)
     ctx = build_context(target, project, allow_destructive=allow_destructive)
     rate, timeout, max_requests, user_agent, nuclei_rate = _plan_settings(scan.plan)
+    # The target's own scan settings, as they stand now (like its credentials):
+    # a path excluded after the plan was made is still left alone. The plan
+    # already carries the capped rate; capping again covers a ceiling that was
+    # lowered since.
+    tsettings = target_settings.load(target)
+    rate = tsettings.cap_rate(rate)
+    nuclei_rate = tsettings.cap_engine_rate(nuclei_rate)
     request_log = RequestLog(scan.id, write_request or db.add)
     scan_id = scan.id
 
@@ -338,6 +355,7 @@ def run_scan(
         timeout=timeout,
         user_agent=user_agent,
         max_requests=max_requests,
+        **tsettings.client_options(),
     )
     if auth_session is not None:
         request_log.check = "auth.login"
@@ -362,6 +380,7 @@ def run_scan(
         wordlists=wordlists.load(db),
         header_rules=header_rules.load(db),
         cve_matcher=feed.match if feed is not None else None,
+        authenticated=auth_session is not None,
     )
 
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
@@ -447,7 +466,13 @@ def run_scan(
             ctx,
             nuclei_templates_dir,
             scan.id,
-            auth_headers=auth_session.engine_headers() if auth_session is not None else None,
+            # The target's extra headers reach the external engines too; the
+            # session's credentials win over a header of the same name.
+            auth_headers=_merge_headers(
+                tsettings.extra_headers,
+                auth_session.engine_headers() if auth_session is not None else None,
+            )
+            or None,
             rate_limit=nuclei_rate,
             halt_check=halted_now,
         )

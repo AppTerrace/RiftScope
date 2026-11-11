@@ -15,6 +15,7 @@ from app.enums import BASELINE_TEST_CLASSES, FindingStatus, TestClass
 from app.models import Finding, Project, Target
 from app.scanning import checks, cve_feed, header_rules, killswitch, wordlists
 from app.scanning import settings as scan_settings
+from app.scanning import target_settings
 from app.scanning.normalize import normalize
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.runner import _build_auth_session, build_context
@@ -47,13 +48,17 @@ def retest_finding(db, finding: Finding) -> bool:
     # A finding behind the login only reproduces with the session applied.
     auth_session = _build_auth_session(target)
     cfg = scan_settings.load(db)
+    # The target's own scan settings bind a retest as they bind a scan: its
+    # rate ceiling, excluded paths, extra headers and certificate acceptance.
+    tsettings = target_settings.load(target)
     client = ScopedHttpClient(
         ctx,
-        rate_limiter=RateLimiter(cfg.rate_active),
+        rate_limiter=RateLimiter(tsettings.cap_rate(cfg.rate_active)),
         halt_check=killswitch.is_halted,
         auth=auth_session,
         timeout=cfg.request_timeout_seconds,
         user_agent=cfg.user_agent,
+        **tsettings.client_options(),
     )
     if auth_session is not None:
         client.prepare()
@@ -67,6 +72,7 @@ def retest_finding(db, finding: Finding) -> bool:
         wordlists=wordlists.load(db),
         header_rules=header_rules.load(db),
         cve_matcher=feed.match if feed is not None else None,
+        authenticated=auth_session is not None,
     )
 
     # Re-run the check at the base URL and, for a concrete path, at that path too
@@ -82,7 +88,9 @@ def retest_finding(db, finding: Finding) -> bool:
             fingerprints.add(normalize(raw, str(target.id)).fingerprint)
     if finding.fingerprint in fingerprints:
         return True
-    unanswered = [r for r in client.records if r.status is None]
+    # Refused by policy or an excluded path, or no answer from the target: either
+    # way the check could not look. (A TLS probe the server refused IS an answer.)
+    unanswered = [r for r in client.records if not r.got_answer]
     if unanswered or not client.records:
         why = "; ".join(unanswered[0].reasons)[:200] if unanswered else "no request was sent"
         raise RetestInconclusive(

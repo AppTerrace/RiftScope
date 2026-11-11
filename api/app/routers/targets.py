@@ -417,6 +417,7 @@ def _run_auth_test(target: Target, cfg=None) -> TargetAuthTestOut:
     """Perform a one-shot login/credential probe and report the (scrubbed) outcome."""
     from app.scanning import killswitch
     from app.scanning import settings as scan_settings
+    from app.scanning import target_settings
     from app.scanning.auth import AuthError, AuthSession
     from app.scanning.ratelimit import RateLimiter
     from app.scanning.runner import build_context
@@ -427,13 +428,16 @@ def _run_auth_test(target: Target, cfg=None) -> TargetAuthTestOut:
         return TargetAuthTestOut(ok=False, detail="No authentication is configured for this target")
     session = AuthSession(spec)
     cfg = cfg or scan_settings.DEFAULTS
+    # A test login honours the target's scan settings like a scan does.
+    tsettings = target_settings.load(target)
     client = ScopedHttpClient(
         build_context(target, target.project),
-        rate_limiter=RateLimiter(cfg.rate_active),
+        rate_limiter=RateLimiter(tsettings.cap_rate(cfg.rate_active)),
         auth=session,
         halt_check=killswitch.is_halted,
         timeout=cfg.request_timeout_seconds,
         user_agent=cfg.user_agent,
+        **tsettings.client_options(),
     )
     scrub = session.scrubber()
     try:

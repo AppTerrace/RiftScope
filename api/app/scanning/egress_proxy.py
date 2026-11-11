@@ -2,10 +2,14 @@
 
 External engines (Nuclei, ZAP) are pointed at this proxy, so every connection
 they open is checked against the same EgressPolicy the built-in checks use. The
-proxy refuses CONNECT and absolute-form HTTP requests whose host is out of
-scope, outside the window, or resolves to a blocked address. This is the
+proxy refuses CONNECT and absolute-form HTTP requests whose host or port is out
+of scope, outside the window, or resolves to a blocked address. This is the
 enforcement point that sits *below* any engine: the engine cannot reach anything
 the proxy will not open.
+
+The port matters as much as the host: an engine told to scan
+``https://app.example`` must not be able to CONNECT to ``app.example:22`` or
+``:5432`` just because the name is in scope.
 """
 
 from __future__ import annotations
@@ -47,9 +51,9 @@ class EgressProxy:
         self.denied = 0
         self.denials: list[str] = []
 
-    def _check(self, host: str) -> tuple[EgressDecision, list[str]]:
+    def _check(self, host: str, port: int) -> tuple[EgressDecision, list[str]]:
         ips = self.resolver(host)
-        return evaluate(self.ctx, host, ips, self.now()), ips
+        return evaluate(self.ctx, host, ips, self.now(), port), ips
 
     @property
     def proxy_url(self) -> str:
@@ -81,11 +85,19 @@ class EgressProxy:
                 return
 
             if method == "CONNECT":
-                host, _, port_s = target.partition(":")
-                await self._handle_connect(reader, writer, host, int(port_s or 443))
+                host, port = _split_authority(target)
+                if port is None:
+                    await self._refuse(writer, 400, "Bad Request")
+                    return
+                await self._handle_connect(reader, writer, host, port)
             else:
-                host = urlsplit(target).hostname or ""
-                await self._handle_http(reader, writer, request_line, host)
+                try:
+                    parts = urlsplit(target)
+                    host, port = parts.hostname or "", parts.port or 80
+                except ValueError:  # a port that is not a number
+                    await self._refuse(writer, 400, "Bad Request")
+                    return
+                await self._handle_http(reader, writer, request_line, host, port)
         except (ConnectionError, asyncio.IncompleteReadError, OSError):
             pass
         finally:
@@ -94,7 +106,7 @@ class EgressProxy:
     async def _handle_connect(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, port: int
     ) -> None:
-        decision, ips = self._check(host)
+        decision, ips = self._check(host, port)
         if not decision.allowed:
             self.denied += 1
             self.denials.append(f"CONNECT {host}:{port} — {'; '.join(decision.reasons)}")
@@ -126,18 +138,19 @@ class EgressProxy:
         writer: asyncio.StreamWriter,
         request_line: bytes,
         host: str,
+        port: int,
     ) -> None:
-        decision, ips = self._check(host)
+        decision, ips = self._check(host, port)
         if not decision.allowed:
             self.denied += 1
-            self.denials.append(f"{host} — {'; '.join(decision.reasons)}")
+            self.denials.append(f"{host}:{port} — {'; '.join(decision.reasons)}")
             await self._refuse(writer, 403, "Blocked by RiftScope egress policy")
             return
         self.allowed += 1
         # Minimal forwarding: establish upstream (pinned to the vetted IP), relay.
         parts = urlsplit(request_line.decode("latin-1").split()[1])
         try:
-            upstream_r, upstream_w = await asyncio.open_connection(ips[0], parts.port or 80)
+            upstream_r, upstream_w = await asyncio.open_connection(ips[0], port)
         except OSError:
             await self._refuse(writer, 502, "Bad Gateway")
             return
@@ -180,6 +193,18 @@ class EgressProxy:
         )
         with suppress_close():
             await writer.drain()
+
+
+def _split_authority(target: str) -> tuple[str, int | None]:
+    """``host:port`` of a CONNECT request line -> (host, port). The port is None
+    when it is not a valid number; an IPv6 literal comes without its brackets."""
+    host, sep, port_s = target.rpartition(":")
+    if not sep:
+        host, port_s = target, "443"
+    host = host.strip("[]")
+    if not port_s.isdigit() or not 0 < int(port_s) < 65536:
+        return host, None
+    return host, int(port_s)
 
 
 class suppress_close:

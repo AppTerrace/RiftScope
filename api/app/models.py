@@ -245,6 +245,16 @@ class Target(TimestampMixin, Base):
     auth_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     auth_updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
+    # Per-target scan settings (excluded paths, a rate ceiling, extra request
+    # headers, "accept this target's certificate"): only the values that differ
+    # from the defaults. Validated by app/scanning/target_settings.py.
+    scan_settings: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    scan_settings_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     project: Mapped[Project] = relationship(lazy="joined")
     letter_document: Mapped[Document | None] = relationship(lazy="joined")
 
