@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from app.deps import DbSession, require
+from app.deps import DbSession, HumanOnly, require
 from app.models import User
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
 from app.schemas import RoleOut, UserCreateIn, UserOut, UserUpdateIn
@@ -29,7 +29,9 @@ def list_users(_: UserReader, db: DbSession) -> list[UserOut]:
     return [user_out(u) for u in users]
 
 
-@router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/users", response_model=UserOut, status_code=status.HTTP_201_CREATED, dependencies=[HumanOnly]
+)
 def create_user(body: UserCreateIn, _: UserManager, db: DbSession) -> UserOut:
     user = User(
         email=body.email,
@@ -55,7 +57,7 @@ def _active_admin_count(db: DbSession) -> int:
     )
 
 
-@router.patch("/users/{user_id}", response_model=UserOut)
+@router.patch("/users/{user_id}", response_model=UserOut, dependencies=[HumanOnly])
 def update_user(
     user_id: uuid.UUID, body: UserUpdateIn, actor: UserManager, db: DbSession
 ) -> UserOut:

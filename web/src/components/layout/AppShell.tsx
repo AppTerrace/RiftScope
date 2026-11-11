@@ -1,6 +1,7 @@
 import {
   ChevronRight,
   ChevronsUpDown,
+  KeyRound,
   Keyboard,
   LogOut,
   Monitor,
@@ -88,6 +89,8 @@ function useBreadcrumbs(pathname: string, current: NavItem | undefined): Crumb[]
     retry: false,
   });
 
+  // Account pages are reached from the user menu, not the sidebar.
+  if (pathname === "/account/tokens") return [{ label: "Account" }, { label: "API tokens" }];
   if (!current) return [{ label: "RiftScope" }, { label: "Not found" }];
   const crumbs: Crumb[] = [{ label: current.group }];
   if (projectId) {
@@ -286,6 +289,9 @@ export function AppShell() {
                   </DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => navigate("/account/tokens")}>
+                  <KeyRound /> API tokens
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setHelpOpen(true)} shortcut={<Kbd>?</Kbd>}>
                   <Keyboard /> Keyboard shortcuts
                 </DropdownMenuItem>

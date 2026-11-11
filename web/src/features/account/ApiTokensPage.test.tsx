@@ -1,0 +1,141 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
+import type { Me } from "@/lib/types";
+import type { ApiToken } from "@/lib/types_platform";
+import { ApiTokensPage } from "./ApiTokensPage";
+
+const ME = { id: "u1", email: "lead@example.test", name: "Lead" } as Me;
+
+function token(over: Partial<ApiToken>): ApiToken {
+  return {
+    id: "t1",
+    name: "GitLab pipeline",
+    prefix: "rs_abcdefgh",
+    read_only: false,
+    created_at: "2026-11-01T10:00:00Z",
+    expires_at: "2027-01-30T10:00:00Z",
+    revoked_at: null,
+    last_used_at: null,
+    status: "active",
+    user_id: "u1",
+    user_email: "lead@example.test",
+    user_name: "Lead",
+    ...over,
+  };
+}
+
+const SECRET = "rs_abcdefghTHE-REST-OF-THE-TOKEN-shown-once";
+
+// jsdom has no ResizeObserver, which the Radix checkbox measures itself with.
+class NoopResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+function renderPage(opts: { admin?: boolean; mine?: ApiToken[]; all?: ApiToken[] } = {}) {
+  const calls: { method: string; url: string; body: unknown }[] = [];
+  vi.stubGlobal("ResizeObserver", NoopResizeObserver);
+  let mine = opts.mine ?? [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(init.body as string) : undefined;
+      calls.push({ method, url, body });
+      let data: unknown = [];
+      if (method === "POST" && url === "/api/tokens") {
+        const created = token({ id: "t9", name: body.name, read_only: body.read_only });
+        mine = [created, ...mine];
+        data = { ...created, token: SECRET };
+      } else if (method === "DELETE") {
+        data = token({ status: "revoked", revoked_at: "2026-11-11T00:00:00Z" });
+      } else if (url === "/api/tokens/all") {
+        data = opts.all ?? [];
+      } else if (url === "/api/tokens") {
+        data = mine;
+      }
+      return new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
+    }),
+  );
+  const auth: AuthValue = {
+    user: ME,
+    isLoading: false,
+    can: (p) => !!opts.admin && p === "users:manage",
+    refetch: vi.fn(),
+    logout: vi.fn(),
+  };
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthContext value={auth}>
+        <ApiTokensPage />
+      </AuthContext>
+    </QueryClientProvider>,
+  );
+  return calls;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("ApiTokensPage", () => {
+  it("shows a new token once, with a copy button, and never lists it", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const calls = renderPage();
+
+    expect(await screen.findByText("No API tokens yet")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Create token" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "GitLab pipeline");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Read-only" }));
+    await user.click(within(dialog).getByRole("button", { name: "Create token" }));
+
+    // The token, in full, with the warning that this is the only time.
+    expect(await screen.findByText("Copy your token now")).toBeInTheDocument();
+    expect(screen.getByTestId("new-token")).toHaveTextContent(SECRET);
+    const post = calls.find((c) => c.method === "POST");
+    expect(post?.body).toEqual({ name: "GitLab pipeline", expires_in_days: 90, read_only: true });
+
+    await user.click(screen.getByRole("button", { name: "Copy token" }));
+    expect(writeText).toHaveBeenCalledWith(SECRET);
+
+    // Closing the dialog drops it: the list shows only the prefix.
+    await user.click(await screen.findByRole("button", { name: "Done" }));
+    expect(await screen.findByText("rs_abcdefgh…")).toBeInTheDocument();
+    expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("new-token")).not.toBeInTheDocument();
+  });
+
+  it("revokes a token after confirmation", async () => {
+    const user = userEvent.setup();
+    const calls = renderPage({ mine: [token({})] });
+    await user.click(await screen.findByRole("button", { name: "Revoke" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false); // nothing until confirmed
+    await user.click(within(dialog).getByRole("button", { name: "Revoke token" }));
+    expect(calls.find((c) => c.method === "DELETE")?.url).toBe("/api/tokens/t1");
+  });
+
+  it("lists other users' tokens for an admin only", async () => {
+    const theirs = token({ id: "t2", name: "Nightly", user_id: "u2", user_email: "tester@example.test", user_name: "Tester" });
+    const calls = renderPage({ admin: true, mine: [token({})], all: [token({}), theirs] });
+    expect(await screen.findByText("Nightly")).toBeInTheDocument();
+    expect(screen.getByText("tester@example.test")).toBeInTheDocument();
+    expect(calls.some((c) => c.url === "/api/tokens/all")).toBe(true);
+    // Expired and revoked tokens offer no Revoke button; here both are active.
+    expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(2);
+  });
+
+  it("does not ask for other users' tokens without users:manage", async () => {
+    const calls = renderPage({ mine: [token({ status: "expired" })] });
+    expect(await screen.findByText("Expired")).toBeInTheDocument();
+    expect(screen.queryByText("Other users' tokens")).not.toBeInTheDocument();
+    expect(calls.some((c) => c.url === "/api/tokens/all")).toBe(false);
+    expect(screen.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+  });
+});

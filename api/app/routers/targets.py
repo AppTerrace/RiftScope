@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, target_auth, verification
 from app.crypto import encrypt_json
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.enums import (
     OPEN_FINDING_STATUSES,
@@ -652,7 +652,9 @@ async def upload_letter(
     return target_out(target)
 
 
-@router.post("/targets/{target_id}/verify/letter/approve", response_model=TargetOut)
+@router.post(
+    "/targets/{target_id}/verify/letter/approve", response_model=TargetOut, dependencies=[HumanOnly]
+)
 def approve_letter(
     target_id: uuid.UUID, actor: TVerifier, db: DbSession, request: Request
 ) -> TargetOut:
@@ -752,7 +754,9 @@ async def upload_shared_letter(
 
 
 @router.post(
-    "/projects/{project_id}/verify/letter/{document_id}/approve", response_model=list[TargetOut]
+    "/projects/{project_id}/verify/letter/{document_id}/approve",
+    response_model=list[TargetOut],
+    dependencies=[HumanOnly],
 )
 def approve_shared_letter(
     project_id: uuid.UUID,

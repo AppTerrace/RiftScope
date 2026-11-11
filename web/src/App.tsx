@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 
 import { AppShell } from "@/components/layout/AppShell";
+import { ApiTokensPage } from "@/features/account/ApiTokensPage";
 import { AuditPage } from "@/features/audit/AuditPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { useAuth } from "@/features/auth/useAuth";
@@ -151,6 +152,7 @@ export function App() {
             </ProtectedRoute>
           }
         />
+        <Route path="account/tokens" element={<ApiTokensPage />} />
         <Route path="gallery" element={<GalleryPage />} />
       </Route>
       <Route path="*" element={<NotFoundPage />} />

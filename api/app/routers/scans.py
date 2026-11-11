@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app import audit
 from app.db import get_sessionmaker
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
@@ -175,7 +175,7 @@ def list_scan_requests(
     return [ScanRequestOut.model_validate(r) for r in rows]
 
 
-@router.post("/scans/{scan_id}/approve", response_model=ScanOut)
+@router.post("/scans/{scan_id}/approve", response_model=ScanOut, dependencies=[HumanOnly])
 def approve_scan(
     scan_id: uuid.UUID, body: ScanDecisionIn, actor: Runner, db: DbSession, request: Request
 ) -> ScanOut:
@@ -280,7 +280,7 @@ def approve_scan(
     return scan_out(db.get(Scan, scan.id))
 
 
-@router.post("/scans/{scan_id}/reject", response_model=ScanOut)
+@router.post("/scans/{scan_id}/reject", response_model=ScanOut, dependencies=[HumanOnly])
 def reject_scan(
     scan_id: uuid.UUID, body: ScanDecisionIn, actor: Runner, db: DbSession, request: Request
 ) -> ScanOut:
