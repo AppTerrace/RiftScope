@@ -72,7 +72,7 @@ def clean_config(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
     with a message for the person filling in the form."""
     if provider == "github":
         repo = str(raw.get("repo") or "").strip().removeprefix("https://github.com/").strip("/")
-        if not _REPO_RE.match(repo) or ".." in repo:
+        if not _REPO_RE.match(repo) or ".." in repo or repo.endswith("/."):
             raise ValueError("Repository must look like owner/name")
         return {"repo": repo}
     if provider == "jira":

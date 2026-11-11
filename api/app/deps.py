@@ -45,7 +45,7 @@ def require(permission: Permission) -> Callable[[User], User]:
 
 
 def require_human(request: Request, _: CurrentUser) -> None:
-    """ "A human approves": refuse a request authenticated by an API token.
+    """A human approves: refuse a request authenticated by an API token.
 
     Applied to every approval and grant route — approving or rejecting a scan
     plan, an ownership letter or an AI proposal, accepting a risk, granting
