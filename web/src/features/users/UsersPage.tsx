@@ -338,6 +338,11 @@ function CreateUserDialog() {
   const [form, setForm] = useState(EMPTY);
   const [reveal, setReveal] = useState(false);
   const [touched, setTouched] = useState(false);
+  const resetForm = () => {
+    setForm(EMPTY);
+    setTouched(false);
+    setReveal(false);
+  };
 
   const passwordError =
     touched && form.password && form.password.length < 12 ? "Use at least 12 characters, or leave blank." : null;
@@ -352,7 +357,11 @@ function CreateUserDialog() {
       }),
     onSuccess: (u) => {
       qc.invalidateQueries({ queryKey: ["users"] });
+      // Radix does not call onOpenChange for a programmatic close, so the reset
+      // there never runs here: without this the next "Add user" would open with
+      // this user's email and password still in the form.
       setOpen(false);
+      resetForm();
       toast(`${u.email} added as ${roleLabel(u.role)}`, {
         tone: "success",
         description: u.has_password ? "Share the password through a secure channel." : "They'll sign in with SSO.",
@@ -373,9 +382,7 @@ function CreateUserDialog() {
       onOpenChange={(o) => {
         setOpen(o);
         if (!o) {
-          setForm(EMPTY);
-          setTouched(false);
-          setReveal(false);
+          resetForm();
           create.reset();
         }
       }}

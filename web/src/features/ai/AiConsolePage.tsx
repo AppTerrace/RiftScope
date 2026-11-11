@@ -85,8 +85,14 @@ export function AiConsolePage() {
     for (const p of all) c[p.status] = (c[p.status] ?? 0) + 1;
     return c;
   }, [all]);
+  // A human approved both "applied" (the change was written) and "approved"
+  // (advisory, nothing to write), so one tab lists and counts the two; each
+  // row's badge still says which it was.
   const rows = useMemo(
-    () => (filter === "all" ? all : all.filter((p) => p.status === filter)),
+    () =>
+      filter === "all"
+        ? all
+        : all.filter((p) => p.status === filter || (filter === "applied" && p.status === "approved")),
     [all, filter],
   );
 
@@ -191,7 +197,7 @@ export function AiConsolePage() {
                 onChange={setFilter}
                 options={[
                   { value: "pending", label: "Pending", count: counts.pending ?? 0 },
-                  { value: "applied", label: "Applied", count: (counts.applied ?? 0) + (counts.approved ?? 0) },
+                  { value: "applied", label: "Approved", count: (counts.applied ?? 0) + (counts.approved ?? 0) },
                   { value: "rejected", label: "Rejected", count: counts.rejected ?? 0 },
                   { value: "all", label: "All", count: counts.all ?? 0 },
                 ]}

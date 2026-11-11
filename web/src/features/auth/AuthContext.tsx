@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import { api, ApiError } from "@/lib/api";
+import { toast } from "@/lib/toast";
 import type { Me } from "@/lib/types";
 import { AuthContext, type AuthValue } from "./auth-context";
 
@@ -25,7 +26,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     can: (permission) => user?.permissions.includes(permission) ?? false,
     refetch: query.refetch,
     logout: async () => {
-      await api.post("/auth/logout");
+      try {
+        await api.post("/auth/logout");
+      } catch (e) {
+        // The session cookie is still set, so nothing is cleared here: saying
+        // "signed out" would be false. Callers fire this from menus and do not
+        // await it, so the failure is reported here.
+        toast("Couldn't sign out", {
+          tone: "error",
+          description: `You are still signed in. ${e instanceof Error ? e.message : "Try again."}`,
+        });
+        return;
+      }
       qc.setQueryData(["me"], null);
       // Drop everything the signed-out user loaded, so the next person to sign
       // in on this browser never sees it flash by from the cache.
