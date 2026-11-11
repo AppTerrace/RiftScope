@@ -32,6 +32,9 @@ class CheckContext:
     wordlists: Wordlists = DEFAULTS
     header_rules: tuple[HeaderRule, ...] = DEFAULT_HEADER_RULES
     cve_matcher: Callable[[str], list[CveHit]] | None = None
+    # Whether the run carries a logged-in session. Some observations only mean
+    # something then (a signed-in page that caches may store account data).
+    authenticated: bool = False
     # Plain GETs already made in this run, by URL. The header-reading checks
     # (security headers, banner, cookies) all look at the same response, so the
     # page is fetched once per run instead of once per check. Never shared

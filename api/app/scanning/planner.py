@@ -24,6 +24,7 @@ from app.enums import (
 )
 from app.models import Target
 from app.scanning import settings as scan_settings
+from app.scanning import target_settings
 from app.scanning.settings import ScanSettings
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
@@ -201,6 +202,12 @@ def build_plan(
     if run_nuclei:
         checks.append(TestClass.NUCLEI)
     rate = rate_per_second if rate_per_second is not None else cfg.rate_for(intensity)
+    # The target's own scan settings. Its rate ceiling caps whatever the
+    # intensity or the requester asked for, and the external engine with it.
+    tsettings = target_settings.load(target)
+    asked_rate = rate
+    rate = tsettings.cap_rate(rate)
+    nuclei_rate = tsettings.cap_engine_rate(cfg.nuclei_rate_limit)
     # Destructive classes ride on top of the baseline plan and are only ever added
     # here when the caller has already verified the two-key authorization.
     destructive_classes = list(DESTRUCTIVE_TEST_CLASSES) if destructive else []
@@ -223,6 +230,29 @@ def build_plan(
             "Switched off in Scan configuration, not run: "
             + ", ".join(c.value.replace("_", " ") for c in skipped)
         )
+    if rate < asked_rate:
+        notes.append(
+            f"Rate capped at {rate:g} requests/second by this target's scan settings "
+            f"(the plan asked for {asked_rate:g})"
+        )
+    if tsettings.excluded_paths:
+        shown = ", ".join(tsettings.excluded_paths[:5])
+        more = len(tsettings.excluded_paths) - 5
+        notes.append(
+            "Target scan settings: never requested — "
+            + shown
+            + (f" and {more} more" if more > 0 else "")
+        )
+    if tsettings.extra_headers:
+        notes.append(
+            "Target scan settings: extra request header(s) on every request — "
+            + ", ".join(tsettings.extra_headers)
+        )
+    if tsettings.accept_invalid_certificate:
+        notes.append(
+            "Target scan settings: this target's certificate is accepted without "
+            "verification (the TLS check still reports what is wrong with it)"
+        )
     if profile == ScanProfile.FOCUS and scoped:
         notes.append(f"Focus: scoped to {len(scoped)} approved spec function(s)")
     if destructive_classes:
@@ -235,6 +265,11 @@ def build_plan(
         )
     if run_nuclei:
         notes.append("Nuclei: template-driven CVE checks — request volume varies with templates")
+        if nuclei_rate < cfg.nuclei_rate_limit:
+            notes.append(
+                f"Nuclei rate capped at {nuclei_rate} requests/second by this target's "
+                "scan settings"
+            )
         est += _NUCLEI_NOMINAL_REQUESTS
     needs_second = cfg.needs_second_approver(destructive=destructive)
     if needs_second:
@@ -251,7 +286,7 @@ def build_plan(
         timeout_seconds=cfg.request_timeout_seconds,
         max_requests=cfg.max_requests_per_scan,
         user_agent=cfg.user_agent,
-        nuclei_rate_limit=cfg.nuclei_rate_limit,
+        nuclei_rate_limit=nuclei_rate,
         skipped_checks=skipped,
         second_approver_required=needs_second,
     )

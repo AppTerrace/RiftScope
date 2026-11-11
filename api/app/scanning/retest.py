@@ -13,9 +13,8 @@ from datetime import UTC, datetime
 
 from app.enums import BASELINE_TEST_CLASSES, FindingStatus, TestClass
 from app.models import Finding, Project, Target
-from app.scanning import checks, cve_feed, header_rules, killswitch, wordlists
+from app.scanning import checks, cve_feed, header_rules, killswitch, target_settings, wordlists
 from app.scanning import settings as scan_settings
-from app.scanning import target_settings
 from app.scanning.normalize import normalize
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.runner import _build_auth_session, build_context

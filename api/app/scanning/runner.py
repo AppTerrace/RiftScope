@@ -52,10 +52,10 @@ from app.scanning import (
     header_rules,
     killswitch,
     nuclei,
+    target_settings,
     wordlists,
 )
 from app.scanning import settings as scan_settings
-from app.scanning import target_settings
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize

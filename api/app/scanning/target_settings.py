@@ -138,6 +138,16 @@ class TargetScanSettings(BaseModel):
 DEFAULTS = TargetScanSettings()
 
 
+def validation_message(e: ValidationError) -> str:
+    """Field errors as one readable line (for a 422 response)."""
+    parts = []
+    for err in e.errors():
+        loc = ".".join(str(p) for p in err.get("loc", ()))
+        msg = str(err.get("msg", "invalid")).removeprefix("Value error, ")
+        parts.append(f"{loc}: {msg}" if loc else msg)
+    return "; ".join(parts)[:1000]
+
+
 def changed_values(settings: TargetScanSettings) -> dict:
     """Only the fields that differ from the defaults (what is stored)."""
     current = settings.model_dump(mode="json")
@@ -158,4 +168,4 @@ def parse(stored: dict | None) -> TargetScanSettings:
 
 
 def load(target: Target) -> TargetScanSettings:
-    return parse(target.scan_settings)
+    return parse(getattr(target, "scan_settings", None))

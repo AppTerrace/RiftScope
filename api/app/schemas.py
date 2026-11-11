@@ -188,6 +188,11 @@ class TargetOut(BaseModel):
     # How the scanner authenticates to this target (``none`` = anonymous scans).
     auth_kind: TargetAuthKind = TargetAuthKind.NONE
     tech_stack: ResolutionStack = ResolutionStack.GENERIC
+    # The target's own scan settings, holding only what differs from the
+    # defaults: excluded_paths, max_rate_per_second, extra_headers,
+    # accept_invalid_certificate (see app/scanning/target_settings.py).
+    scan_settings: dict = Field(default_factory=dict)
+    scan_settings_updated_at: datetime | None = None
 
 
 class TargetCreateIn(BaseModel):
