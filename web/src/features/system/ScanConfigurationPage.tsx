@@ -42,6 +42,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  UploadStatus,
 } from "@/components/ui";
 import { ApkRulesPanel } from "@/features/apk/ApkRulesPanel";
 import { useAuth } from "@/features/auth/useAuth";
@@ -49,6 +50,7 @@ import { ScanConfigHistoryPanel } from "@/features/system/ScanConfigHistoryPanel
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
+import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { ScanPresetsPanel } from "./ScanPresetsPanel";
 import type {
@@ -313,6 +315,7 @@ type NumericKey =
   | "request_timeout_seconds"
   | "max_requests_per_scan"
   | "nuclei_rate_limit"
+  | "nuclei_timeout_seconds"
   | "max_concurrent_scans"
   | "crawl_max_pages"
   | "crawl_max_depth";
@@ -324,6 +327,7 @@ const NUMERIC: { key: NumericKey; label: string; hint: string; min: number; max:
   { key: "request_timeout_seconds", label: "Request timeout", hint: "Seconds before a request is abandoned", min: 1, max: 60, step: 1 },
   { key: "max_requests_per_scan", label: "Request budget", hint: "Most requests the built-in checks send in one scan; 0 = no cap", min: 0, max: 1000000, step: 100 },
   { key: "nuclei_rate_limit", label: "Nuclei rate", hint: "Requests per second for the Nuclei engine", min: 1, max: 500, step: 1 },
+  { key: "nuclei_timeout_seconds", label: "Nuclei time limit", hint: "Seconds before a Nuclei run is stopped and its findings kept; rate × limit caps its requests", min: 60, max: 86400, step: 60 },
   { key: "max_concurrent_scans", label: "Max concurrent scans", hint: "Scans running at once, one per target; the rest wait in the queue", min: 1, max: 20, step: 1 },
   { key: "crawl_max_pages", label: "Crawl page cap", hint: "Most pages an opted-in crawl fetches; each gets the per-page checks", min: 1, max: 500, step: 5 },
   { key: "crawl_max_depth", label: "Crawl depth", hint: "Links followed from the base URL; 0 = the base page only", min: 0, max: 10, step: 1 },
@@ -368,6 +372,7 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
       request_timeout_seconds: Number(value("request_timeout_seconds")),
       max_requests_per_scan: Math.round(Number(value("max_requests_per_scan"))),
       nuclei_rate_limit: Math.round(Number(value("nuclei_rate_limit"))),
+      nuclei_timeout_seconds: Math.round(Number(value("nuclei_timeout_seconds"))),
       max_concurrent_scans: Math.round(Number(value("max_concurrent_scans"))),
       crawl_max_pages: Math.round(Number(value("crawl_max_pages"))),
       crawl_max_depth: Math.round(Number(value("crawl_max_depth"))),
@@ -546,6 +551,7 @@ const SOURCE_LABEL: Record<string, string> = {
 function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
   const status = useQuery({
     queryKey: ["scan-engines"],
     queryFn: () => api.get<{ nuclei: NucleiStatus }>("/system/scan-engines"),
@@ -553,7 +559,9 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
   const n = status.data?.nuclei;
 
   const upload = useMutation({
-    mutationFn: (file: File) => api.postFile<NucleiStatus>("/system/nuclei-templates", file),
+    mutationFn: (file: File) =>
+      uploadInPieces<NucleiStatus>("nuclei_templates", "/system/nuclei-templates", file, setProgress),
+    onSettled: () => setProgress(null),
     onSuccess: (s) => {
       qc.invalidateQueries({ queryKey: ["scan-engines"] });
       toast(`Templates uploaded — ${s.count} template${s.count === 1 ? "" : "s"}`, { tone: "success" });
@@ -645,6 +653,14 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
               Get the template library
             </a>
           </div>
+        )}
+        {upload.isPending && (
+          <UploadStatus
+            progress={progress}
+            name={upload.variables?.name}
+            after="Extracting the templates — a full library can take a minute."
+            className="rounded-[var(--radius-md)] border border-border"
+          />
         )}
       </PanelBody>
     </Panel>

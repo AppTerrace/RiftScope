@@ -3,14 +3,13 @@
 Everything here verifies against the vendor public key with no network access.
 """
 
-import os
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy import func, select
 
-from app import audit
+from app import audit, uploads
 from app.config import get_settings
 from app.deps import DbSession, client_ip, require
 from app.models import OfflineBundle, Target, User
@@ -18,16 +17,13 @@ from app.offline import license as lic_mod
 from app.offline import service, signing
 from app.rbac import Permission
 from app.schemas import LicenseStatusOut, OfflineBundleOut, OfflineStatusOut
-from app.uploads import read_bounded, spool_bounded
+from app.uploads import read_bounded
 
 router = APIRouter(prefix="/system", tags=["offline"])
 
 Admin = Annotated[User, Depends(require(Permission.SYSTEM_MANAGE))]
 
 MAX_LICENSE_BYTES = lic_mod.MAX_LICENSE_BYTES
-# The compressed upload. What it may expand to is bounded separately, by the
-# sizes its signed manifest declares (see offline/bundle.py).
-MAX_BUNDLE_BYTES = 2 * 1024 * 1024 * 1024
 
 
 def _license_status_out(db: DbSession) -> LicenseStatusOut:
@@ -108,21 +104,20 @@ async def install_license(
 
 @router.post("/bundles", response_model=OfflineBundleOut, status_code=status.HTTP_201_CREATED)
 async def import_bundle(
-    actor: Admin, db: DbSession, request: Request, file: UploadFile = File(...)
+    actor: Admin,
+    db: DbSession,
+    request: Request,
+    file: UploadFile | None = File(None),
+    upload: str | None = Form(None, max_length=64),
 ) -> OfflineBundleOut:
-    path = await spool_bounded(
-        file,
-        MAX_BUNDLE_BYTES,
-        f"Bundle exceeds {MAX_BUNDLE_BYTES // (1024 * 1024)} MB",
-        suffix=".riftbundle",
-    )
-    try:
-        rec = service.import_bundle_file(db, path, actor)
-    except service.OfflineError as e:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
-    finally:
-        if os.path.exists(path):
-            os.unlink(path)
+    """Verify and import a signed content bundle: the request's ``file``, or
+    the finished upload named by ``upload`` (app/routers/uploads.py)."""
+    bundle = uploads.incoming(file, upload, actor, uploads.BUNDLE)
+    async with bundle.on_disk(suffix=".riftbundle") as path:
+        try:
+            rec = service.import_bundle_file(db, path, actor)
+        except service.OfflineError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     audit.record(
         db,
         actor=actor,

@@ -5,6 +5,11 @@ type ``mobile_app`` named after the app's package, or — when the project
 already has that app — analyses the upload as its next build. A build can also
 be uploaded on the app's own target (``POST /targets/{id}/apk``).
 
+Either request takes the APK as its ``file``, or names an upload that was sent
+in pieces first (app/routers/uploads.py) — which is how the web app sends it,
+so a large APK gets through a reverse proxy that limits how long or how big
+one request may be.
+
 Analysis reads the uploaded file and nothing else — it does not install or run
 the app and sends no traffic anywhere — so it is not behind the scan gate, the
 approval step or the kill switch, like the spec ingest next door. A mobile app
@@ -26,14 +31,14 @@ import uuid
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app import apk as apk_engine
-from app import audit, notify
+from app import audit, notify, uploads
 from app.apk import rules as apk_rules
 from app.apk import service as apk_service
 from app.config import get_settings
@@ -55,7 +60,6 @@ from app.schemas import (
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import apk_analysis_detail_out, apk_analysis_out
 from app.specs.parsers import clean_text
-from app.uploads import spool_bounded
 
 log = logging.getLogger("riftscope.apk")
 
@@ -140,31 +144,30 @@ def _backend_hosts(db: DbSession, project_id: uuid.UUID) -> tuple[str, ...]:
     )
 
 
-async def _receive(file: UploadFile, inputs: _Inputs) -> _Upload:
-    """Spool the upload to a private file, analyse it and delete it. The caller
-    must not be holding a database connection: this takes a while."""
+async def _receive(
+    file: UploadFile | None, upload_id: str | None, actor: User, inputs: _Inputs
+) -> _Upload:
+    """Take the APK — the request's own file, or an upload sent in pieces
+    before it — analyse it and delete it. The caller must not be holding a
+    database connection: this takes a while."""
     settings = get_settings()
-    filename = clean_text(file.filename or "").strip()[:255] or "app.apk"
+    apk = uploads.incoming(file, upload_id, actor, uploads.APK)
+    filename = apk.filename or "app.apk"
+    # An upload turned away here, because the analyser is busy, is left where
+    # it is: the request can be made again without sending the file again.
     if not _SLOTS.acquire(blocking=False):
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "Other APKs are being analysed right now. Try again in a minute.",
         )
     try:
-        limit = settings.apk_max_mb * MB
-        path = await spool_bounded(
-            file, limit, f"APK exceeds {settings.apk_max_mb} MB", suffix=".apk"
-        )
-        try:
+        async with apk.on_disk(suffix=".apk") as path:  # the file is not kept
             size = os.path.getsize(path)
             if size == 0:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded file is empty")
             sha256, report = await run_in_threadpool(
                 _digest_and_analyse, path, inputs, settings.apk_analysis_seconds
             )
-        finally:
-            if os.path.exists(path):
-                os.unlink(path)
     except apk_engine.ApkError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, clean_text(str(e))[:500]) from e
     except HTTPException:
@@ -241,10 +244,12 @@ async def add_mobile_app(
     actor: Runner,
     db: DbSession,
     request: Request,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    upload: str | None = Form(None, max_length=64),
 ) -> ApkAnalysisDetailOut:
     """Add a mobile app to the project by uploading its APK — or, when the
-    project already has this app, analyse the upload as its next build.
+    project already has this app, analyse the upload as its next build. The
+    APK is the request's ``file``, or the finished upload named by ``upload``.
 
     The app becomes a target of type ``mobile_app`` named after its package.
     Creating that target is ``targets:manage``, as for any target; adding a
@@ -257,7 +262,7 @@ async def add_mobile_app(
     # The upload and the analysis take a while; do not hold a database
     # connection through them.
     db.commit()
-    up = await _receive(file, inputs)
+    up = await _receive(file, upload, actor, inputs)
 
     package = up.report.package
     if len(package) > MAX_PACKAGE or not _PACKAGE.match(package):
@@ -321,10 +326,12 @@ async def upload_apk(
     actor: Runner,
     db: DbSession,
     request: Request,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    upload: str | None = Form(None, max_length=64),
 ) -> ApkAnalysisDetailOut:
     """Analyse the next build of a mobile app target. The APK must be that app:
-    another package is another target (add it to the project instead)."""
+    another package is another target (add it to the project instead). It is
+    the request's ``file``, or the finished upload named by ``upload``."""
     target = get_target_or_404(db, actor, target_id)
     if target.type != TargetType.MOBILE_APP:
         raise HTTPException(
@@ -335,7 +342,7 @@ async def upload_apk(
     offline_service.assert_mutations(db)
     inputs = _inputs(db, target.project_id)
     db.commit()  # as above: no connection is held through the upload
-    up = await _receive(file, inputs)
+    up = await _receive(file, upload, actor, inputs)
 
     # The target may have been deleted while the file was being read.
     target = get_target_or_404(db, actor, target_id)

@@ -27,7 +27,7 @@ from app.scanning import crawl as crawling
 from app.scanning import settings as scan_settings
 from app.scanning import target_settings
 from app.scanning.checks import GRAPHQL_PATHS, WELL_KNOWN_REQUESTS
-from app.scanning.settings import ScanSettings
+from app.scanning.settings import ScanSettings, format_duration
 from app.scanning.tls_check import MAX_PROBES as TLS_MAX_PROBES
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
@@ -168,6 +168,7 @@ class ScanPlan:
     max_requests: int = scan_settings.DEFAULTS.max_requests_per_scan
     user_agent: str = scan_settings.DEFAULTS.user_agent
     nuclei_rate_limit: int = scan_settings.DEFAULTS.nuclei_rate_limit
+    nuclei_timeout_seconds: int = scan_settings.DEFAULTS.nuclei_timeout_seconds
     # Checks the intensity would run but Scan configuration has switched off.
     skipped_checks: list[TestClass] = field(default_factory=list)
     # True when the approval policy requires someone other than the requester.
@@ -191,6 +192,7 @@ class ScanPlan:
             "max_requests": self.max_requests,
             "user_agent": self.user_agent,
             "nuclei_rate_limit": self.nuclei_rate_limit,
+            "nuclei_timeout_seconds": self.nuclei_timeout_seconds,
             "skipped_checks": [t.value for t in self.skipped_checks],
             "second_approver_required": self.second_approver_required,
             "crawl": self.crawl,
@@ -319,7 +321,15 @@ def build_plan(
             "the run will stop there and report partial results"
         )
     if run_nuclei:
-        notes.append("Nuclei: template-driven CVE checks — request volume varies with templates")
+        # Rate x time limit is the most Nuclei can send. A reviewer who sees it
+        # here can tell before approving whether a full template run fits.
+        limit = cfg.nuclei_timeout_seconds
+        notes.append(
+            "Nuclei: template-driven CVE checks — request volume varies with templates. "
+            f"It runs for at most {format_duration(limit)} at {nuclei_rate} requests/second "
+            f"(about {nuclei_rate * limit:,} requests); a template set that needs more "
+            "ends as a partial result"
+        )
         if nuclei_rate < cfg.nuclei_rate_limit:
             notes.append(
                 f"Nuclei rate capped at {nuclei_rate} requests/second by this target's "
@@ -350,6 +360,7 @@ def build_plan(
         max_requests=cfg.max_requests_per_scan,
         user_agent=cfg.user_agent,
         nuclei_rate_limit=nuclei_rate,
+        nuclei_timeout_seconds=cfg.nuclei_timeout_seconds,
         skipped_checks=skipped,
         second_approver_required=needs_second,
         crawl=run_crawl,

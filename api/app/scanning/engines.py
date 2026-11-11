@@ -29,9 +29,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from app.config import get_settings
 from app.enums import Confidence, ScanEngine, Severity
+from app.scanning import settings as scan_settings
 from app.scanning.normalize import RawFinding, canonical_cves
+from app.scanning.settings import format_duration
 
 DEFAULT_NUCLEI_RATE_LIMIT = 20
 
@@ -227,7 +228,8 @@ class NucleiEngine(Engine):
                 "no Nuclei templates available — import a nuclei_templates bundle "
                 "or set RS_NUCLEI_TEMPLATES_DIR",
             )
-        limit = timeout or get_settings().nuclei_timeout_seconds
+        # Scan configuration → Engine settings, frozen into the plan.
+        limit = timeout or scan_settings.DEFAULTS.nuclei_timeout_seconds
         with tempfile.TemporaryDirectory(prefix="rs-nuclei-") as home:
             # The runtime user is a --system account without a home directory, and
             # Nuclei exits at startup when it can't write its config under $HOME.
@@ -260,8 +262,9 @@ class NucleiEngine(Engine):
             detail = "stopped by the kill switch"
         elif stopped == "timeout":
             detail = (
-                f"stopped at its {limit} s time limit{_progress(stats)} — what it found is "
-                "kept; raise RS_NUCLEI_TIMEOUT_SECONDS or the Nuclei rate for a full run"
+                f"stopped at its {format_duration(limit)} time limit{_progress(stats)} — "
+                f"what it found is kept;{_full_run_estimate(stats, limit)} raise the Nuclei "
+                "time limit or the Nuclei rate in Scan configuration for a full run"
             )
         elif proc.returncode:
             detail = f"nuclei exited with code {proc.returncode}: {_error_line(stderr)}"
@@ -280,6 +283,15 @@ def _progress(stats: dict[str, int]) -> str:
     if percent is None or not 0 <= percent < 100:
         return ""
     return f", {percent}% through its requests"
+
+
+def _full_run_estimate(stats: dict[str, int], limit: float) -> str:
+    """How long the whole run would take at the pace it kept, from the requests
+    Nuclei had sent out of its total when it was stopped. "" when it never said."""
+    sent, total = stats.get("requests", 0), stats.get("total", 0)
+    if sent <= 0 or total <= sent:
+        return ""
+    return f" at this pace a full run needs about {format_duration(limit * total / sent)};"
 
 
 def _wait(

@@ -12,12 +12,13 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Spinner,
+  UploadStatus,
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { Project } from "@/lib/types";
 import type { ApkAnalysisDetail } from "@/lib/types_apk";
+import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { apkAnalysed } from "./analysed";
 import { ApkFileField } from "./ApkFileField";
 
@@ -36,6 +37,7 @@ export function AnalyseApkDialog({
   const qc = useQueryClient();
   const [projectId, setProjectId] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
 
   const projects = useQuery({
     queryKey: ["projects"],
@@ -46,7 +48,8 @@ export function AnalyseApkDialog({
   const choices = (projects.data ?? []).filter((p) => p.status !== "closed");
 
   const analyse = useMutation({
-    mutationFn: () => api.postFile<ApkAnalysisDetail>(`/projects/${projectId}/apk`, file!),
+    mutationFn: () => uploadInPieces<ApkAnalysisDetail>("apk", `/projects/${projectId}/apk`, file!, setProgress),
+    onSettled: () => setProgress(null),
     onSuccess: (a) => {
       apkAnalysed(qc, a);
       setFile(null);
@@ -116,10 +119,11 @@ export function AnalyseApkDialog({
           <ApkFileField id="apk-file" file={file} onChange={setFile} disabled={analyse.isPending} />
 
           {analyse.isPending && (
-            <div role="status" className="flex items-center gap-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
-              <Spinner />
-              <span>Uploading and analysing — a large app can take a minute.</span>
-            </div>
+            <UploadStatus
+              progress={progress}
+              after="Analysing — a large app can take a minute."
+              className="rounded-[var(--radius-md)] border border-border"
+            />
           )}
         </div>
       </DialogContent>

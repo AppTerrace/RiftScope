@@ -27,16 +27,24 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 async function send<T>(method: string, path: string, body?: unknown): Promise<{ data: T; headers: Headers }> {
+  return body === undefined
+    ? sendBody<T>(method, path)
+    : sendBody<T>(method, path, JSON.stringify(body), "application/json");
+}
+
+/** `body` goes out as it is: JSON text, raw bytes, or a form (which sets its
+ *  own Content-Type, so none is given for it). */
+async function sendBody<T>(
+  method: string,
+  path: string,
+  body?: BodyInit,
+  contentType?: string,
+): Promise<{ data: T; headers: Headers }> {
   const headers: Record<string, string> = {};
   if (!SAFE.has(method)) headers["X-RiftScope-CSRF"] = "1";
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (contentType) headers["Content-Type"] = contentType;
 
-  const res = await fetch(`/api${path}`, {
-    method,
-    headers,
-    credentials: "same-origin",
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  const res = await fetch(`/api${path}`, { method, headers, credentials: "same-origin", body });
 
   if (res.status === 204) return { data: undefined as T, headers: res.headers };
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
@@ -112,4 +120,12 @@ export const api = {
   del: <T>(p: string) => request<T>("DELETE", p),
   put: <T>(p: string, f: File, fields?: Record<string, string | string[]>) => upload<T>("PUT", p, f, fields),
   postFile: <T>(p: string, f: File) => upload<T>("POST", p, f),
+  /** PUT raw bytes: one piece of a file sent in pieces. */
+  putBytes: async <T>(p: string, bytes: Blob) => (await sendBody<T>("PUT", p, bytes, "application/octet-stream")).data,
+  /** POST form fields, with no file. */
+  postForm: async <T>(p: string, fields: Record<string, string>) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.append(name, value);
+    return (await sendBody<T>("POST", p, form)).data;
+  },
 };

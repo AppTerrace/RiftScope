@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ApkRule } from "@/lib/types_apk";
-import { apiError, renderApp, stubApi } from "@/test/harness";
+import { apiError, renderApp, stubApi, uploadStub } from "@/test/harness";
 import { ScanConfigurationPage } from "./ScanConfigurationPage";
 
 const SETTINGS = {
@@ -14,6 +14,7 @@ const SETTINGS = {
   max_requests_per_scan: 5000,
   user_agent: "RiftScope",
   nuclei_rate_limit: 20,
+  nuclei_timeout_seconds: 3600,
   max_concurrent_scans: 2,
   crawl_max_pages: 30,
   crawl_max_depth: 2,
@@ -82,6 +83,39 @@ function serve(initial: ApkRule[] = [rule(), CIPHER]) {
 }
 
 const ADMIN = ["scans:run", "system:manage"];
+
+describe("the Nuclei templates tab", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends the archive in pieces and says how many templates it held", async () => {
+    const NONE = { binary: true, templates: false, available: false, source: null, count: 0, uploaded: null };
+    const HELD = { ...NONE, templates: true, available: true, source: "uploaded", count: 9321 };
+    let named: unknown;
+    const calls = stubApi((method, path, body) => {
+      const piece = uploadStub(method, path, body);
+      if (piece !== undefined) return piece;
+      if (path === "/system/scan-engines") return { nuclei: named ? HELD : NONE };
+      if (method === "POST" && path === "/system/nuclei-templates") {
+        named = (body as FormData).get("upload");
+        return HELD;
+      }
+      return undefined;
+    });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=templates" });
+    await screen.findByText("No templates yet.");
+    // The button owns the file input just before it.
+    const input = screen.getByRole("button", { name: "Upload templates" }).previousElementSibling;
+    await userEvent.upload(input as HTMLInputElement, new File([new Uint8Array(64)], "nuclei-templates.zip"));
+
+    await waitFor(() => expect(calls).toContain("POST /system/nuclei-templates"));
+    // The archive went ahead in pieces; the request that installs it names the upload.
+    expect(calls).toContain("POST /uploads");
+    expect(calls).toContain("PUT /uploads/u1?offset=0");
+    expect(named).toBe("u1");
+    expect(await screen.findByText("9,321")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+});
 
 describe("ScanConfigurationPage tabs", () => {
   afterEach(() => vi.unstubAllGlobals());

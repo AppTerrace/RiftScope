@@ -61,9 +61,6 @@ class Settings(BaseSettings):
     # Optional path to a Nuclei templates directory mounted into the container.
     # Takes precedence over a nuclei_templates bundle. Empty => use the bundle (if any).
     nuclei_templates_dir: str = ""
-    # Wall-clock cap on one Nuclei run; a full template library needs minutes.
-    # On expiry the run is stopped and the findings so far are kept.
-    nuclei_timeout_seconds: int = 900
 
     # ── Scan execution ──────────────────────────────────────────────────────
     # Where approved scans run. "embedded": in threads of the API process (the

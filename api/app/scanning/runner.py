@@ -207,6 +207,7 @@ def _run_engines(
     auth_headers: dict[str, str] | None = None,
     rate_limit: int | None = None,
     halt_check: Callable[[], bool] = killswitch.is_halted,
+    timeout: int | None = None,
 ) -> tuple[list, dict]:
     raw: list = []
     report: dict = {}
@@ -222,6 +223,7 @@ def _run_engines(
                     base_url,
                     proxy.proxy_url,
                     templates_dir=nuclei_templates_dir,
+                    timeout=timeout,
                     halt_check=halt_check,
                     on_progress=live.update,
                     auth_headers=auth_headers,
@@ -321,9 +323,10 @@ def _engine_partial_reason(name: str, entry: dict) -> str:
     return f"the {name} engine did not finish"
 
 
-def _plan_settings(plan: dict) -> tuple[float, float, int, str, int]:
-    """(rate, timeout, max_requests, user_agent, nuclei_rate) frozen into the plan,
-    falling back to the built-in defaults for a plan made before they existed."""
+def _plan_settings(plan: dict) -> tuple[float, float, int, str, int, int]:
+    """(rate, timeout, max_requests, user_agent, nuclei_rate, nuclei_timeout) frozen
+    into the plan, falling back to the built-in defaults for a plan made before
+    they existed."""
     d = scan_settings.DEFAULTS
     return (
         float(plan.get("rate_per_second", d.rate_active)),
@@ -331,6 +334,7 @@ def _plan_settings(plan: dict) -> tuple[float, float, int, str, int]:
         int(plan.get("max_requests", d.max_requests_per_scan)),
         str(plan.get("user_agent") or d.user_agent),
         int(plan.get("nuclei_rate_limit", d.nuclei_rate_limit)),
+        int(plan.get("nuclei_timeout_seconds", d.nuclei_timeout_seconds)),
     )
 
 
@@ -347,7 +351,7 @@ def run_scan(
     # per-scan opt-in. Either missing => a strictly non-destructive run.
     allow_destructive = bool(scan.destructive and project.allow_destructive)
     ctx = build_context(target, project, allow_destructive=allow_destructive)
-    rate, timeout, max_requests, user_agent, nuclei_rate = _plan_settings(scan.plan)
+    rate, timeout, max_requests, user_agent, nuclei_rate, nuclei_timeout = _plan_settings(scan.plan)
     # The target's own scan settings, as they stand now (like its credentials):
     # a path excluded after the plan was made is still left alone. The plan
     # already carries the capped rate; capping again covers a ceiling that was
@@ -567,6 +571,7 @@ def run_scan(
             or None,
             rate_limit=nuclei_rate,
             halt_check=halted_now,
+            timeout=nuclei_timeout,
         )
         for rf in engine_raw:
             raw_pairs.append((rf, None))

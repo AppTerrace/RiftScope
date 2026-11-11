@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { FindingRow } from "@/lib/types";
 import type { ApkAnalysis, ApkAnalysisDetail } from "@/lib/types_apk";
-import { apiError, renderApp, stubApi } from "@/test/harness";
+import { apiError, uploadStub, renderApp, stubApi } from "@/test/harness";
 import { MobileAppsPage } from "./MobileAppsPage";
 
 function analysis(over: Partial<ApkAnalysis> = {}): ApkAnalysis {
@@ -120,7 +120,9 @@ const PROJECTS = [
 ];
 
 function api(list: ApkAnalysis[], one: ApkAnalysisDetail = detail(), upload?: () => unknown) {
-  return stubApi((method, path) => {
+  return stubApi((method, path, body) => {
+    const piece = uploadStub(method, path, body);
+    if (piece !== undefined) return piece;
     if (method === "GET" && path === "/apk") return list;
     if (method === "GET" && path === "/projects") return PROJECTS;
     if (method === "POST" && /^\/projects\/p[12]\/apk$/.test(path)) return upload ? upload() : one;

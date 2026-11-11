@@ -14,6 +14,7 @@ into its plan, so the reviewer approves exactly what will run.
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -53,6 +54,11 @@ class ScanSettings(BaseModel):
     user_agent: str = Field(default=DEFAULT_USER_AGENT, min_length=1, max_length=200)
     # Nuclei's own request rate (it does not use the built-in limiter).
     nuclei_rate_limit: int = Field(default=20, ge=1, le=500)
+    # Wall-clock cap on one Nuclei run. When it is reached the run is stopped
+    # and what it found is kept (a partial result). Rate x limit is the most
+    # requests a run can send, so the default — 20/s for an hour, 72,000
+    # requests — leaves room for a full template library on one target.
+    nuclei_timeout_seconds: int = Field(default=3600, ge=60, le=86_400)
     # How many scans may run at once (and never two on one target). An approved
     # scan beyond that waits in the queue. Read by the dispatcher when it starts
     # a scan — unlike the values above it is not frozen into a plan.
@@ -109,6 +115,13 @@ class ScanSettings(BaseModel):
 
 
 DEFAULTS = ScanSettings()
+
+
+def format_duration(seconds: float) -> str:
+    """A time limit, or an estimate of one, in the unit a person would say it in."""
+    if seconds < 120:
+        return f"{math.ceil(seconds)} s"
+    return f"{math.ceil(seconds / 60)} min"
 
 
 def changed_values(settings: ScanSettings) -> dict:

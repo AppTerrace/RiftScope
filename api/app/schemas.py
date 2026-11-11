@@ -834,6 +834,25 @@ class SpecDocumentDetailOut(SpecDocumentOut):
     functions: list[CatalogFunctionOut]
 
 
+class UploadIn(BaseModel):
+    """A large file about to be sent in pieces: what kind of file it is (see
+    app/uploads.py), its name and its size in bytes."""
+
+    kind: str = Field(min_length=1, max_length=40)
+    filename: str = Field(default="", max_length=1024)
+    size: int = Field(ge=1)
+
+
+class UploadOut(BaseModel):
+    id: str
+    kind: str
+    size: int
+    # Bytes that have arrived; the next piece starts here.
+    received: int
+    # The piece size the server suggests.
+    chunk_bytes: int
+
+
 class ApkRuleIn(BaseModel):
     """What to set on one APK rule. A field left out (or null) returns to the
     rule's built-in value."""
