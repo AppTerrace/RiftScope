@@ -2,7 +2,6 @@ import { Navigate, Route, Routes, useLocation, useParams } from "react-router-do
 
 import { AppShell } from "@/components/layout/AppShell";
 import { ApiTokensPage } from "@/features/account/ApiTokensPage";
-import { MobileAppsPage } from "@/features/apk/MobileAppsPage";
 import { AuditPage } from "@/features/audit/AuditPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { useAuth } from "@/features/auth/useAuth";
@@ -142,15 +141,9 @@ export function App() {
             </ProtectedRoute>
           }
         />
-        {/* The whole APK feature is this one route (and one nav entry). */}
-        <Route
-          path="mobile"
-          element={
-            <ProtectedRoute permission="targets:read">
-              <MobileAppsPage />
-            </ProtectedRoute>
-          }
-        />
+        {/* A mobile app is a target: its builds are on its own page. The page
+            that listed them across projects is gone; its address leads here. */}
+        <Route path="mobile" element={<Navigate to="/targets" replace />} />
         <Route
           path="system/notifications"
           element={

@@ -382,8 +382,7 @@ async def upload_apk(
 
 @router.get("/apk", response_model=list[ApkAnalysisOut])
 def list_all_apk_analyses(user: Reader, db: DbSession) -> list[ApkAnalysisOut]:
-    """Every APK analysis in the projects the user can see, newest first —
-    what the Mobile apps page lists."""
+    """Every APK analysis in the projects the user can see, newest first."""
     project_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
     stmt = (
         select(ApkAnalysis)

@@ -352,9 +352,9 @@ The `/gallery` page renders every token and component.
   choose the type **Mobile app** and upload the APK (`targets:manage`): the
   app becomes a target named after its package and is analysed statically on
   the spot (`api/app/apk/`). Later builds are uploaded on the app's own page
-  or again under Add targets (`scans:run`); the **Mobile apps** page lists
-  every analysed build across projects. Nothing is installed, run or sent
-  anywhere — the analysis reads the uploaded file — so a mobile app target
+  or again under Add targets (`scans:run`). There is no separate page for
+  mobile apps: they are listed with the other targets. Nothing is installed,
+  run or sent anywhere — the analysis reads the uploaded file — so a mobile app target
   has no ownership check, gate, scan, schedule or login: the gate
   (`api/app/gate.py`) never opens for one, and its backends are tested as the
   project's web and API targets. The file is not kept: only its SHA-256 and the
