@@ -65,10 +65,23 @@ export function FindingsTable({
       <Th className={className}>{label}</Th>
     );
 
-  if (isPending) return <TableSkeleton rows={5} cols={showHost ? 5 : 4} />;
-  if (isError) return <ErrorState message={(error as Error)?.message} onRetry={onRetry} />;
+  // The dialog is rendered in every state, at the same place in the tree:
+  // triaging the only row of a filtered list empties the table, and the open
+  // dialog has to outlive that.
+  const dialog = !onOpen && (
+    <FindingDetailDialog findingId={openId} open={!!openId} onOpenChange={(o) => !o && setOpenId(null)} />
+  );
+  const withDialog = (body: ReactNode) => (
+    <>
+      {body}
+      {dialog}
+    </>
+  );
+
+  if (isPending) return withDialog(<TableSkeleton rows={5} cols={showHost ? 5 : 4} />);
+  if (isError) return withDialog(<ErrorState message={(error as Error)?.message} onRetry={onRetry} />);
   if (!rows || rows.length === 0)
-    return <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />;
+    return withDialog(<EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />);
 
   return (
     <>
@@ -173,9 +186,7 @@ export function FindingsTable({
           ))}
         </Tbody>
       </Table>
-      {!onOpen && (
-        <FindingDetailDialog findingId={openId} open={!!openId} onOpenChange={(o) => !o && setOpenId(null)} />
-      )}
+      {dialog}
     </>
   );
 }
