@@ -13,6 +13,7 @@ from app.deps import DbSession, client_ip, require
 from app.enums import BASELINE_TEST_CLASSES
 from app.models import ScanSettingsRow, ScanWordlistEntry, SecurityHeaderRule, User
 from app.rbac import Permission
+from app.routers import scan_presets
 from app.scanning import header_rules, killswitch, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.header_rules import HeaderRule
@@ -55,8 +56,13 @@ def scan_state(_: Reader, db: DbSession) -> SystemStateOut:
 def engage_kill_switch(
     body: KillSwitchIn, actor: Operator, db: DbSession, request: Request
 ) -> SystemStateOut:
-    """Halt ALL scanning immediately. Running scans abort at their next request."""
+    """Halt ALL scanning immediately. Running scans abort at their next request,
+    and scans waiting in the queue are ended: nothing starts later without a
+    new approval."""
+    from app.scanning import dispatch
+
     state = killswitch.halt(db, actor, body.reason)
+    dispatch.halt_waiting(db, actor, client_ip(request))
     audit.record(
         db,
         actor=actor,
@@ -644,6 +650,7 @@ def export_scan_config(_: Manager, db: DbSession) -> ScanConfigExport:
             }
             for r in rules
         ],
+        presets=scan_presets.export_presets(db),
     )
 
 
@@ -685,8 +692,18 @@ def import_scan_config(
         except HTTPException as e:
             raise HTTPException(e.status_code, f"header_rules[{i}]: {e.detail}") from e
         rules[header] = rule_in
+    # A document exported before presets existed has none: leave them alone.
+    presets = None
+    if body.presets is not None:
+        try:
+            presets = scan_presets.validate_presets(body.presets)
+        except ValueError as e:
+            raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
 
     changed = _apply_settings(db, actor, request, body.settings)
+    preset_count = (
+        scan_presets.replace_presets(db, presets, actor.id) if presets is not None else None
+    )
     for row in db.scalars(select(ScanWordlistEntry)):
         db.delete(row)
     for rule_row in db.scalars(select(SecurityHeaderRule)):
@@ -728,9 +745,14 @@ def import_scan_config(
             "settings_changed": changed,
             "wordlist_entries": len(entries),
             "header_rules": len(rules),
+            # None = the document carried no presets, so they were kept.
+            "presets": preset_count,
         },
     )
     db.commit()
+    # The response keeps its three counts (callers compare it exactly); how
+    # many presets were replaced is in the audit entry above, and the caller
+    # knows what its own document held.
     return ScanConfigImportOut(
         settings_changed=changed, wordlist_entries=len(entries), header_rules=len(rules)
     )

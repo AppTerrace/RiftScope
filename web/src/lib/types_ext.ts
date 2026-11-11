@@ -163,6 +163,8 @@ export interface ScanSettings {
   max_requests_per_scan: number;
   user_agent: string;
   nuclei_rate_limit: number;
+  /** Scans that may run at once (never two on one target); the rest queue. */
+  max_concurrent_scans: number;
   disabled_checks: string[];
   second_approver: SecondApprover;
 }
@@ -186,6 +188,8 @@ export interface ScanConfigDocument {
   settings: Partial<ScanSettings>;
   wordlists: { category: string; value: string; signature: string | null; enabled: boolean }[];
   header_rules: Record<string, unknown>[];
+  /** Absent in documents exported before presets existed: importing one keeps the presets. */
+  presets?: Record<string, unknown>[] | null;
 }
 
 export interface ScanConfigImportResult {

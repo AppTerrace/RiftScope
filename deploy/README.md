@@ -263,6 +263,64 @@ Operational notes:
 
 ---
 
+## Running scans in a separate worker
+
+By default the **api** process runs scans itself, in background threads
+(`RS_SCAN_WORKER=embedded`). That is the simplest deployment and needs nothing
+below. Its cost: restarting the api ends the scans it was running (they are
+marked *failed — interrupted* at the next start; scans still waiting in the
+queue are kept and start afterwards).
+
+To keep scans running across api restarts, run them in a second process:
+
+1. Set **`RS_SCAN_WORKER=external`** on the api. It then only queues approved
+   scans; it never executes one.
+2. Start a worker from the same image with the same database settings:
+   `python -m app.worker` (`uv run python -m app.worker` in the images here).
+   `compose.yaml` carries a commented `worker` service to copy.
+3. If you use Nuclei templates or content bundles, mount the **same content
+   volume** (`RS_OFFLINE_DATA_DIR`) in both containers — the api stores what you
+   upload, the worker reads it when it scans. The worker also needs the same
+   `RS_SECRET_KEY` (it decrypts stored target credentials) and the same network
+   reach to the authorized targets as the api had; the egress rules in
+   [Network posture](#network-posture) now apply to the worker's container.
+
+The two processes share only the database:
+
+| What | How the worker sees it |
+|------|------------------------|
+| The queue | claims queued scans with `SELECT … FOR UPDATE SKIP LOCKED`, at most **Max concurrent scans** (Scan configuration) at once and one per target |
+| **Stop** on one scan | the api sets `scans.stop_requested`; the worker reads it on its next poll and the scan ends at its next request |
+| The **kill switch** | the api writes `system_state`; the worker reads it on its next poll, halts its running scans and ends the queued ones |
+| Schedules | the worker fires due schedules (the api does not, in this mode) |
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `RS_SCAN_WORKER` | `embedded` | `embedded`: the api runs scans. `external`: only a worker does. |
+| `RS_SCAN_WORKER_ID` | `worker` | The name a worker claims scans under. Give each worker its own if you run more than one, so a restarting worker only closes out its own scans. |
+| `RS_SCAN_POLL_SECONDS` | `2` | How often the executor looks for queued scans, stop requests and the kill switch. This is the worst-case delay before a Stop or the kill switch reaches a scan run by the worker. |
+| `RS_SCHEDULE_TICK_SECONDS` | `30` | How often due schedules are checked. |
+
+Things to know:
+
+- With `RS_SCAN_WORKER=external` and **no worker running**, approved scans stay
+  *queued* and nothing runs. The Scans dashboard shows them with their place in
+  line; a queued scan can be stopped.
+- The kill switch reaches a worker's scans within one poll interval (about two
+  seconds by default) rather than at the very next request, because it travels
+  through the database. Keep `RS_SCAN_POLL_SECONDS` low.
+- Stopping the worker (`SIGTERM`) ends the scans it is running; they are marked
+  *failed — interrupted* when a worker with the same `RS_SCAN_WORKER_ID` starts
+  again. A worker that never comes back under that id leaves its scans shown as
+  running; start one with that id once to close them out.
+- The live "which check is running" line and Nuclei's progress counters in the
+  scan detail are kept in the executing process's memory, so they are not shown
+  for scans run by a worker. The request log still follows along live.
+- Run the database migrations before starting a worker built from a newer
+  image (the api container does this at start).
+
+---
+
 ## Network posture
 
 RiftScope originates exactly one kind of outbound traffic: the scan engine

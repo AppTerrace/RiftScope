@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -63,6 +64,22 @@ class Settings(BaseSettings):
     # Wall-clock cap on one Nuclei run; a full template library needs minutes.
     # On expiry the run is stopped and the findings so far are kept.
     nuclei_timeout_seconds: int = 900
+
+    # ── Scan execution ──────────────────────────────────────────────────────
+    # Where approved scans run. "embedded": in threads of the API process (the
+    # single-process default). "external": the API only queues them and a
+    # separate `python -m app.worker` process claims and runs them, so an API
+    # restart does not end a scan.
+    scan_worker: Literal["embedded", "external"] = "embedded"
+    # Names the executor on the scans it claims. Empty = "api" for the embedded
+    # API and "worker" for the worker; give each worker its own id if you run
+    # more than one, so a restarting worker only closes out its own scans.
+    scan_worker_id: str = Field(default="", max_length=64)
+    # How often the executor looks for queued scans, per-scan stop requests and
+    # the kill switch in the database.
+    scan_poll_seconds: float = Field(default=2.0, ge=0.2, le=60.0)
+    # How often the executor checks for due scan schedules.
+    schedule_tick_seconds: float = Field(default=30.0, ge=1.0, le=3600.0)
 
     # ── Phase 8: AI layer (optional, propose-only) ──────────────────────────
     # The AI layer only ever PROPOSES; a human approves and the deterministic

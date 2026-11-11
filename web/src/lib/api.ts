@@ -23,6 +23,10 @@ export function errorReasons(e: unknown): string[] {
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return (await send<T>(method, path, body)).data;
+}
+
+async function send<T>(method: string, path: string, body?: unknown): Promise<{ data: T; headers: Headers }> {
   const headers: Record<string, string> = {};
   if (!SAFE.has(method)) headers["X-RiftScope-CSRF"] = "1";
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -34,7 +38,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  if (res.status === 204) return undefined as T;
+  if (res.status === 204) return { data: undefined as T, headers: res.headers };
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (!res.ok) {
     const detail = data?.detail;
@@ -48,7 +52,20 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
             : `Request failed (${res.status})`;
     throw new ApiError(res.status, message, detail);
   }
-  return data as T;
+  return { data: data as T, headers: res.headers };
+}
+
+/** One page of a list endpoint that reports its full size in X-Total-Count. */
+export interface Page<T> {
+  items: T[];
+  /** Rows on the server, across all pages. */
+  total: number;
+}
+
+async function getPage<T>(path: string): Promise<Page<T>> {
+  const { data, headers } = await send<T[]>("GET", path);
+  const total = Number(headers.get("X-Total-Count"));
+  return { items: data, total: Number.isFinite(total) && total >= data.length ? total : data.length };
 }
 
 
@@ -86,6 +103,8 @@ async function upload<T>(
 
 export const api = {
   get: <T>(p: string) => request<T>("GET", p),
+  /** GET a paged list together with its X-Total-Count. */
+  getPage,
   post: <T>(p: string, b?: unknown) => request<T>("POST", p, b),
   patch: <T>(p: string, b?: unknown) => request<T>("PATCH", p, b),
   /** JSON PUT (distinct from `put`, which is a multipart file upload). */

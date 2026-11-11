@@ -1,0 +1,143 @@
+import { useQuery } from "@tanstack/react-query";
+
+import { Checkbox, Field, Input, Label, Segmented, Switch } from "@/components/ui";
+import { api } from "@/lib/api";
+import { cn } from "@/lib/cn";
+import { SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
+import type { ScanIntensity, ScanProfile, TestClass } from "@/lib/types";
+import type { ScanSettingsPayload } from "@/lib/types_ext";
+import type { RecipeDraft } from "./recipe";
+
+/** The "what to run" part of a preset or a schedule: profile, intensity, an
+ *  optional check selection, an optional rate, and Nuclei. Destructive testing
+ *  is deliberately not here — it is decided per scan, never saved. */
+export function ScanRecipeFields({
+  idPrefix,
+  value,
+  onChange,
+  profiles = ["quick", "full", "focus"],
+}: {
+  idPrefix: string;
+  value: RecipeDraft;
+  onChange: (next: RecipeDraft) => void;
+  profiles?: ScanProfile[];
+}) {
+  // The check list comes from the server, so checks added later appear here too.
+  const settings = useQuery({
+    queryKey: ["scan-settings"],
+    queryFn: () => api.get<ScanSettingsPayload>("/system/scan-settings"),
+  });
+  const all = settings.data?.checks ?? [];
+  const off = new Set(settings.data?.settings.disabled_checks ?? []);
+  const set = (patch: Partial<RecipeDraft>) => onChange({ ...value, ...patch });
+  const custom = value.checks !== null;
+  const rateNumber = value.rate.trim() === "" ? null : Number(value.rate);
+  const rateInvalid = rateNumber !== null && !(rateNumber >= 0.1 && rateNumber <= 50);
+
+  function toggle(id: TestClass) {
+    const cur = value.checks ?? [];
+    set({ checks: cur.includes(id) ? cur.filter((c) => c !== id) : [...cur, id] });
+  }
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <Label className="mb-1.5 block">Profile</Label>
+        <Segmented<ScanProfile>
+          label="Scan profile"
+          value={value.profile}
+          onChange={(profile) => set({ profile })}
+          options={profiles.map((p) => ({ value: p, label: SCAN_PROFILE[p].label }))}
+        />
+        <p className="mt-1 text-xs text-fg-subtle">{SCAN_PROFILE[value.profile].hint}</p>
+      </div>
+      <div>
+        <Label className="mb-1.5 block">Intensity</Label>
+        <Segmented<ScanIntensity>
+          label="Scan intensity"
+          value={value.intensity === "safe" ? "active" : value.intensity}
+          onChange={(intensity) => set({ intensity })}
+          options={(["passive", "active", "thorough"] as ScanIntensity[]).map((i) => ({
+            value: i,
+            label: SCAN_INTENSITY[i].label,
+          }))}
+        />
+        <p className="mt-1 text-xs text-fg-subtle">{SCAN_INTENSITY[value.intensity].hint}</p>
+      </div>
+
+      <div className="rounded-[var(--radius-md)] border border-border p-3">
+        <div className="flex items-center gap-2 text-sm text-fg">
+          <Switch
+            checked={custom}
+            onCheckedChange={(on) =>
+              set({ checks: on ? all.filter((c) => !off.has(c.id)).map((c) => c.id as TestClass) : null })
+            }
+            aria-label="Choose the checks"
+          />
+          <span>Choose the checks</span>
+          <span className="ml-auto font-mono text-2xs text-fg-subtle">
+            {custom ? `${value.checks?.length ?? 0} selected` : "the intensity's own"}
+          </span>
+        </div>
+        {custom && (
+          <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1">
+            {all.map((c) => {
+              const disabled = off.has(c.id);
+              return (
+                <label
+                  key={c.id}
+                  title={disabled ? "Switched off in Scan configuration" : undefined}
+                  className={cn(
+                    "flex items-center gap-2 py-0.5 text-xs",
+                    disabled ? "cursor-not-allowed text-fg-subtle line-through" : "cursor-pointer text-fg",
+                  )}
+                >
+                  <Checkbox
+                    checked={!disabled && (value.checks ?? []).includes(c.id as TestClass)}
+                    disabled={disabled}
+                    onCheckedChange={() => toggle(c.id as TestClass)}
+                    aria-label={c.label}
+                  />
+                  {c.label}
+                </label>
+              );
+            })}
+          </div>
+        )}
+        {custom && (value.checks?.length ?? 0) === 0 && !value.useNuclei && (
+          <p className="mt-2 text-xs text-danger">Select at least one check.</p>
+        )}
+      </div>
+
+      <Field
+        id={`${idPrefix}-rate`}
+        label="Requests per second"
+        hint="Leave empty for the intensity's configured rate."
+        error={rateInvalid ? "Between 0.1 and 50" : undefined}
+      >
+        <Input
+          id={`${idPrefix}-rate`}
+          type="number"
+          min={0.1}
+          max={50}
+          step={0.5}
+          value={value.rate}
+          aria-invalid={rateInvalid}
+          onChange={(e) => set({ rate: e.target.value })}
+          placeholder="default"
+          className="w-28 font-mono text-xs"
+        />
+      </Field>
+
+      <div className="flex items-center gap-2 text-sm text-fg">
+        <Switch
+          checked={value.useNuclei}
+          onCheckedChange={(useNuclei) => set({ useNuclei })}
+          aria-label="Include Nuclei templates"
+        />
+        <span>Include Nuclei templates</span>
+        <span className="text-xs text-fg-subtle">when the engine is available</span>
+      </div>
+    </div>
+  );
+}

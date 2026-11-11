@@ -50,6 +50,12 @@ _ALL_TABLES = "verification_attempts, targets, projects, documents, audit_log, o
 @pytest.fixture(autouse=True)
 def _clean() -> Iterator[None]:
     yield
+    # A scan thread still finishing (its audit entry, the dispatch that follows)
+    # must not race the TRUNCATE below.
+    from app.scanning import dispatch
+
+    dispatch.wait_idle(15)
+    dispatch._ON_DONE.clear()
     with get_sessionmaker()() as db:
         # audit_log is append-only in production; disable its guard triggers only
         # to reset state between tests.

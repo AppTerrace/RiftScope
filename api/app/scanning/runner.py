@@ -22,13 +22,12 @@ raising — keeps everything found up to that point and says why it is partial.
 from __future__ import annotations
 
 import logging
-import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.orm import Session
 
 from app import triage
@@ -43,6 +42,7 @@ from app.enums import (
     TestClass,
 )
 from app.models import Finding, Project, Scan, ScanRequest, Target
+from app.scanning import changes as scan_changes
 from app.scanning import (
     checks,
     cve_feed,
@@ -81,10 +81,13 @@ def progress(scan_id: uuid.UUID) -> dict | None:
 
 
 # Scans a user asked to stop, checked before every request like the kill switch
-# (which halts everything; this halts one run). Process-local for the same reason.
+# (which halts everything; this halts one run). This is the in-process signal;
+# the request itself is persisted on the scan row (``stop_requested``) and the
+# executor's loop copies it here, so the API and a separate worker need not
+# share memory — see app/scanning/dispatch.py.
 _STOP_REQUESTED: set[uuid.UUID] = set()
 # Scans this process is executing right now. A scan the database calls running
-# that is not here was orphaned by a restart.
+# that is not here is run by another process, or was orphaned by a restart.
 _ACTIVE: set[uuid.UUID] = set()
 
 
@@ -657,6 +660,8 @@ def execute(
     scan.status = ScanStatus.RUNNING
     scan.started_at = scan.started_at or datetime.now(UTC)
     db.flush()
+    # Finding statuses before the run, to tell afterwards what it reopened.
+    before = scan_changes.snapshot(db, scan)
     _ACTIVE.add(scan.id)
     try:
         outcome = run_scan(db, scan, write_request)
@@ -712,20 +717,40 @@ def execute(
     else:
         # The run is done; humans review each finding through its own status.
         scan.status = ScanStatus.COMPLETED
+        try:
+            # What changed against the target's previous completed scan. In a
+            # savepoint: a summary must never cost the scan its results.
+            with db.begin_nested():
+                scan.summary = scan_changes.summarize(db, scan, before)
+        except Exception:
+            log.exception("could not summarise the changes of scan %s", scan.id)
     scan.finished_at = datetime.now(UTC)
     db.flush()
     return scan
 
 
-def recover_interrupted(db: Session) -> int:
-    """Fail scans left 'approved' or 'running' by a process that has since died.
+def recover_interrupted(db: Session, owner: str | None = None) -> int:
+    """Fail scans left 'running' by a process that has since died.
 
-    Scans run in threads of the API process, so a restart ends them without a
-    trace: the row would say "running" forever and the dashboard would wait on
-    it. Called once at startup, before any new scan can start."""
-    stuck = list(
-        db.scalars(select(Scan).where(Scan.status.in_((ScanStatus.APPROVED, ScanStatus.RUNNING))))
-    )
+    A restart ends its scans without a trace: the row would say "running"
+    forever and the dashboard would wait on it. Called once at startup by the
+    process that executes scans, before it starts any.
+
+    With ``owner`` (the executor's id) only the scans that executor had claimed
+    are failed — another worker's runs are left alone — and scans still waiting
+    in the queue are kept: they start once a slot is free. Scans claimed before
+    executors were named (no ``claimed_by``) belong to the embedded API.
+    Without ``owner`` every approved or running scan is failed (the behaviour
+    before the queue existed)."""
+    where: ColumnElement[bool]
+    if owner is None:
+        where = Scan.status.in_((ScanStatus.APPROVED, ScanStatus.RUNNING))
+    else:
+        mine: ColumnElement[bool] = Scan.claimed_by == owner
+        if owner == "api":
+            mine = or_(mine, Scan.claimed_by.is_(None))
+        where = and_(Scan.status == ScanStatus.RUNNING, mine)
+    stuck = list(db.scalars(select(Scan).where(where)))
     now = datetime.now(UTC)
     for scan in stuck:
         scan.status = ScanStatus.FAILED
@@ -735,37 +760,13 @@ def recover_interrupted(db: Session) -> int:
     return len(stuck)
 
 
-def launch_background(scan_id, sessionmaker, on_done=None) -> threading.Thread:
-    """Execute an approved scan in a background thread (its own session)."""
+def launch_background(scan_id, sessionmaker, on_done=None) -> None:
+    """Hand an approved scan to the dispatcher (app/scanning/dispatch.py).
 
-    def _job() -> None:
-        with sessionmaker() as db:
-            scan = db.get(Scan, scan_id)
-            if scan is None or scan.status != ScanStatus.APPROVED:
-                return
-            # Publish 'running' now so the dashboard shows it while requests stream in.
-            scan.status = ScanStatus.RUNNING
-            scan.started_at = datetime.now(UTC)
-            db.commit()
-            write, close = live_request_writer(sessionmaker)
-            try:
-                execute(db, scan, write)
-            finally:
-                close()
-            db.commit()
-        if on_done is not None:
-            on_done(scan_id)
+    It starts in a background thread of this process at once when a slot is
+    free and the API executes scans itself; otherwise it is queued and starts
+    when a slot frees, or when the separate worker claims it. ``on_done`` is
+    called with the scan id after a run that this process executed."""
+    from app.scanning import dispatch
 
-    def _guarded() -> None:
-        try:
-            _job()
-        finally:
-            _ACTIVE.discard(scan_id)
-            _STOP_REQUESTED.discard(scan_id)
-
-    # Claimed before the thread starts, so a stop that arrives in the gap between
-    # approval and the first request is still delivered to this run.
-    _ACTIVE.add(scan_id)
-    thread = threading.Thread(target=_guarded, daemon=True)
-    thread.start()
-    return thread
+    dispatch.submit(scan_id, sessionmaker, on_done)

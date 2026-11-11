@@ -50,6 +50,10 @@ class ScanSettings(BaseModel):
     user_agent: str = Field(default=DEFAULT_USER_AGENT, min_length=1, max_length=200)
     # Nuclei's own request rate (it does not use the built-in limiter).
     nuclei_rate_limit: int = Field(default=20, ge=1, le=500)
+    # How many scans may run at once (and never two on one target). An approved
+    # scan beyond that waits in the queue. Read by the dispatcher when it starts
+    # a scan — unlike the values above it is not frozen into a plan.
+    max_concurrent_scans: int = Field(default=2, ge=1, le=20)
     # Built-in checks switched off for every scan.
     disabled_checks: tuple[str, ...] = ()
     second_approver: SecondApprover = "off"

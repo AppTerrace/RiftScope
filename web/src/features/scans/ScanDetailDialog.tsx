@@ -8,7 +8,9 @@ import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/lab
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { FindingRow, Scan, ScanProgress, ScanRequest, TestClass } from "@/lib/types";
+import { isInFlight, scanStatusLabel } from "./queue";
 import { PlanAgainButton, ScanActions } from "./ScanActions";
+import { ScanChangeSummary } from "./ScanChangeSummary";
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "danger" }) {
   return (
@@ -310,8 +312,8 @@ export function ScanDetailDialog({
     queryFn: () => api.get<Scan>(`/scans/${initial!.id}`),
     enabled: open && !!initial,
     initialData: initial ?? undefined,
-    refetchInterval: (q) =>
-      ["approved", "running"].includes((q.state.data as Scan | undefined)?.status ?? "") ? 1200 : false,
+    // A queued scan is followed too, so the dialog turns live when it starts.
+    refetchInterval: (q) => (isInFlight(q.state.data as Scan | undefined) ? 1200 : false),
   });
   const scan = live.data ?? initial;
   // The filter belongs to one scan; switching scans drops it.
@@ -320,10 +322,11 @@ export function ScanDetailDialog({
   const setCheckFilter = (check: string | null) =>
     setFilterState(check && scan ? { scanId: scan.id, check } : null);
   const running = ["approved", "running"].includes(scan?.status ?? "");
+  const queued = scan?.status === "queued";
   const requests = useQuery({
     queryKey: ["scan-requests", scan?.id],
     queryFn: () => api.get<ScanRequest[]>(`/scans/${scan!.id}/requests?limit=2000`),
-    enabled: open && !!scan && !["awaiting_approval", "blocked", "rejected"].includes(scan.status),
+    enabled: open && !!scan && !["awaiting_approval", "blocked", "rejected", "queued"].includes(scan.status),
     refetchInterval: running ? 1000 : false,
   });
   // One last read once the run finishes, so the log matches the final counts.
@@ -353,17 +356,39 @@ export function ScanDetailDialog({
         title="Scan detail"
         description={
           <span className="flex items-center gap-2">
-            <StatusDot tone={st.tone} label={st.label} pulse={scan.status === "running"} />
+            <StatusDot tone={st.tone} label={scanStatusLabel(scan)} pulse={scan.status === "running"} />
             <span className="font-mono text-xs">
               · {SCAN_PROFILE[scan.profile].label} · {SCAN_INTENSITY[scan.intensity].label}
             </span>
+            {plan.schedule && (
+              <Badge tone="outline" mono title={`Created by the schedule “${plan.schedule.name}”`}>
+                scheduled
+              </Badge>
+            )}
           </span>
         }
       >
         <div className="space-y-4">
-          {(scan.status === "awaiting_approval" || running) && (
+          {(scan.status === "awaiting_approval" || running || queued) && (
             <div className="flex justify-end">
               <ScanActions scan={scan} />
+            </div>
+          )}
+
+          {/* What this run changed comes first: it is what a returning reader wants. */}
+          {scan.status === "completed" && scan.summary && <ScanChangeSummary summary={scan.summary} />}
+
+          {queued && (
+            <div role="status" className="rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
+              <div className="text-sm font-medium text-fg">
+                Waiting in the queue
+                {scan.queue_position ? ` — number ${scan.queue_position} in line` : ""}
+              </div>
+              <p className="mt-1 text-xs text-fg-muted">
+                It starts when a slot is free and no other scan is running on this target. The gate and
+                the kill switch are checked again at that moment. Stop takes it out of the queue; it
+                will not run.
+              </p>
             </div>
           )}
 

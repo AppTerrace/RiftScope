@@ -57,7 +57,9 @@ describe("scan lists · keyboard access", () => {
 
   const api = () =>
     stubApi((_method, path) => {
-      if (path === "/scans" || path === "/targets/t1/scans") return [SCAN];
+      // The lists are paged, so the path carries limit/offset.
+      const list = path.split("?")[0];
+      if (list === "/scans" || list === "/targets/t1/scans") return [SCAN];
       if (path === "/scans/s1") return SCAN;
       if (path === "/scans/s1/findings" || path.startsWith("/scans/s1/requests")) return [];
       if (path === "/system/scan-state") return { scanning_halted: false, halted_at: null, halt_reason: "" };

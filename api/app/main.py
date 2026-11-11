@@ -18,7 +18,9 @@ from app.routers import (
     organizations,
     projects,
     reports,
+    scan_presets,
     scans,
+    schedules,
     specs,
     system,
     targets,
@@ -77,6 +79,8 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        # Paged lists carry their total here; a cross-origin UI must be able to read it.
+        expose_headers=["X-Total-Count"],
     )
 
     @app.on_event("startup")
@@ -85,12 +89,18 @@ def create_app() -> FastAPI:
 
         from app.db import get_sessionmaker
         from app.resolutions_seed import seed_resolutions
-        from app.scanning import killswitch, runner
+        from app.scanning import dispatch, killswitch, runner
 
+        embedded = not dispatch.is_external()
         try:
             with get_sessionmaker()() as db:
                 killswitch.sync_from_db(db)
-                interrupted = runner.recover_interrupted(db)
+                # Only the process that executes scans may close out interrupted
+                # ones, and only its own. With an external worker the scans are
+                # not this process's to touch (the worker does it at its start).
+                interrupted = (
+                    runner.recover_interrupted(db, owner=dispatch.EMBEDDED_OWNER) if embedded else 0
+                )
                 if interrupted:
                     logging.getLogger("riftscope").warning(
                         "marked %d scan(s) interrupted by the last shutdown as failed", interrupted
@@ -99,6 +109,18 @@ def create_app() -> FastAPI:
                 db.commit()
         except Exception as e:  # DB may not be ready in some contexts
             logging.getLogger("riftscope").warning("startup sync skipped: %s", e)
+        if embedded:
+            # The API executes scans itself: serve the queue and the schedules
+            # from a background loop (approvals also dispatch at once).
+            loop = dispatch.ExecutorLoop(get_sessionmaker(), dispatch.EMBEDDED_OWNER)
+            loop.start()
+            app.state.scan_executor = loop
+
+    @app.on_event("shutdown")
+    def _shutdown() -> None:
+        loop = getattr(app.state, "scan_executor", None)
+        if loop is not None:
+            loop.stop(wait=5)
 
     for r in (
         health.router,
@@ -109,6 +131,8 @@ def create_app() -> FastAPI:
         projects.router,
         targets.router,
         scans.router,
+        schedules.router,
+        scan_presets.router,
         specs.router,
         findings.router,
         reports.router,

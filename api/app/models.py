@@ -366,6 +366,21 @@ class Scan(TimestampMixin, Base):
     partial_reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Queue and worker (migration 0025). A stop asked for through the API; the
+    # process running the scan may be a different one, so it is persisted.
+    stop_requested: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # Which executor claimed the run ("api" when embedded, else the worker's id),
+    # so a restarting process only closes out the scans it owned.
+    claimed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Set when a schedule created this run under its standing approval.
+    schedule_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scan_schedules.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # What changed against the target's previous completed scan (None until the
+    # run completes) — see app/scanning/changes.py.
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
     target: Mapped[Target] = relationship(lazy="joined")
 
@@ -770,3 +785,78 @@ class SystemState(Base):
     halted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     halted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     halt_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class ScanSchedule(TimestampMixin, Base):
+    """A recurring scan of one target. It never runs destructive checks, and it
+    only runs while a human's standing approval is recorded on it; changing what
+    or when it runs clears that approval. See app/scanning/schedules.py."""
+
+    __tablename__ = "scan_schedules"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    # What to run.
+    profile: Mapped[ScanProfile] = mapped_column(
+        pg_enum(ScanProfile, "scan_profile"), nullable=False, default=ScanProfile.FULL
+    )
+    intensity: Mapped[ScanIntensity] = mapped_column(
+        pg_enum(ScanIntensity, "scan_intensity"), nullable=False, default=ScanIntensity.ACTIVE
+    )
+    checks: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    rate_per_second: Mapped[float | None] = mapped_column(Float, nullable=True)
+    use_nuclei: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Options added later (e.g. crawl) live here, so they need no migration.
+    options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    # When to run: "interval" (every interval_hours), "daily" (time_of_day, UTC)
+    # or "weekly" (weekdays 0=Monday..6=Sunday at time_of_day, UTC).
+    cadence: Mapped[str] = mapped_column(String(16), nullable=False)
+    interval_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    time_of_day: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    weekdays: Mapped[list[int] | None] = mapped_column(JSONB, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # How the last firing went: "started", "skipped" or "disabled", and why.
+    last_result: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    last_detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    # Who last changed what or when it runs — the "requester" for four eyes.
+    changed_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    target: Mapped[Target] = relationship()
+
+
+class ScanPreset(TimestampMixin, Base):
+    """A named, reusable scan configuration picked in the Run-scan dialog."""
+
+    __tablename__ = "scan_presets"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    profile: Mapped[ScanProfile] = mapped_column(
+        pg_enum(ScanProfile, "scan_profile"), nullable=False, default=ScanProfile.FULL
+    )
+    intensity: Mapped[ScanIntensity] = mapped_column(
+        pg_enum(ScanIntensity, "scan_intensity"), nullable=False, default=ScanIntensity.ACTIVE
+    )
+    checks: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    rate_per_second: Mapped[float | None] = mapped_column(Float, nullable=True)
+    use_nuclei: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Options this version does not know yet (e.g. crawl) are kept as given.
+    options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)

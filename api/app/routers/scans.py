@@ -2,8 +2,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import func, select
 
 from app import audit
 from app.db import get_sessionmaker
@@ -13,7 +13,9 @@ from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
 from app.offline import service as offline_service
 from app.rbac import Permission
-from app.scanning import killswitch, nuclei, runner, wordlists
+from app.scan_schemas import ScanCompareOut
+from app.scanning import changes as scan_changes
+from app.scanning import dispatch, killswitch, nuclei, runner, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
@@ -276,8 +278,11 @@ def approve_scan(
             )
             adb.commit()
 
+    # Hands the scan to the dispatcher: it starts now if a slot is free, and is
+    # queued otherwise (or when a separate worker executes scans).
     launch_background(scan.id, get_sessionmaker(), on_done=_audit_done)
-    return scan_out(db.get(Scan, scan.id))
+    db.refresh(scan)  # running already, or queued with its place in line
+    return scan_out(scan)
 
 
 @router.post("/scans/{scan_id}/reject", response_model=ScanOut)
@@ -308,18 +313,36 @@ def reject_scan(
 
 @router.post("/scans/{scan_id}/stop", response_model=ScanOut)
 def stop_scan(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request) -> ScanOut:
-    """Stop one running scan. It ends at its next request; other scans carry on
-    (the kill switch is the control that halts everything)."""
+    """Stop one scan; other scans carry on (the kill switch is the control that
+    halts everything). A running scan ends at its next request and keeps what
+    it found. A queued scan is cancelled without ever running."""
     scan = _get_scan(db, actor, scan_id)
-    if scan.status not in (ScanStatus.RUNNING, ScanStatus.APPROVED):
+    # Lock the row so this cannot interleave with the dispatcher starting the
+    # scan: it is either still waiting (cancel it here) or already claimed.
+    db.execute(select(Scan.id).where(Scan.id == scan.id).with_for_update(key_share=True))
+    db.refresh(scan)
+    if scan.status not in dispatch.IN_FLIGHT:
         raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not running")
-    signalled = runner.request_stop(scan.id)
-    if not signalled:
-        # Nothing here is executing it (the service restarted mid-run), so there
-        # is no run to signal: close the row out directly.
+    was_queued = scan.status in dispatch.WAITING
+    signalled = False
+    # Persisted, so whichever process runs the scan sees it (a separate worker
+    # polls for it); the in-process signal below is the fast path.
+    scan.stop_requested = True
+    if was_queued:
         scan.status = ScanStatus.CANCELLED
-        scan.error = "Stopped; the run was no longer active"
+        scan.error = "Stopped while queued; it never ran"
         scan.finished_at = datetime.now(UTC)
+        dispatch.forget(scan.id)
+    else:
+        signalled = runner.request_stop(scan.id)
+        ours = scan.claimed_by in (None, dispatch.EMBEDDED_OWNER)
+        if not signalled and ours and not dispatch.is_external():
+            # This process should be running it and is not (the service restarted
+            # mid-run), so there is no run to signal: close the row out directly.
+            # A scan claimed by a worker is left to that worker, which sees the flag.
+            scan.status = ScanStatus.CANCELLED
+            scan.error = "Stopped; the run was no longer active"
+            scan.finished_at = datetime.now(UTC)
     audit.record(
         db,
         actor=actor,
@@ -329,39 +352,99 @@ def stop_scan(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
         project_id=scan.project_id,
         target_id=scan.target_id,
         ip=client_ip(request),
-        details={"was_active": signalled},
+        details={"was_active": signalled, "was_queued": was_queued},
     )
     db.commit()
     return scan_out(scan)
 
 
+# ── Lists ────────────────────────────────────────────────────────────────────
+#
+# Newest first, one page at a time. The body stays a plain list (so callers
+# written before paging keep working) and the total is in X-Total-Count.
+
+PageLimit = Annotated[int, Query(ge=1, le=1000)]
+PageOffset = Annotated[int, Query(ge=0)]
+
+
+def _scan_page(db: DbSession, response: Response, where, limit: int, offset: int):
+    total = db.scalar(select(func.count()).select_from(Scan).where(where)) or 0
+    response.headers["X-Total-Count"] = str(total)
+    rows = list(
+        db.scalars(
+            select(Scan)
+            .where(where)
+            .order_by(Scan.created_at.desc(), Scan.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+    )
+    # One lookup for the page, and only when something on it is waiting.
+    positions = (
+        dispatch.queue_positions(db) if any(s.status in dispatch.WAITING for s in rows) else {}
+    )
+    return [scan_row_out(s, positions) for s in rows]
+
+
 @router.get("/scans", response_model=list[ScanRowOut])
-def list_all_scans(user: Reader, db: DbSession) -> list[ScanRowOut]:
-    """Dashboard: every scan across visible projects, newest first."""
+def list_all_scans(
+    user: Reader,
+    db: DbSession,
+    response: Response,
+    limit: PageLimit = 200,
+    offset: PageOffset = 0,
+) -> list[ScanRowOut]:
+    """Dashboard: scans across visible projects, newest first."""
     from app.models import Project
 
     eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
-    stmt = select(Scan).where(Scan.project_id.in_(eng_ids)).order_by(Scan.created_at.desc())
-    return [scan_row_out(s) for s in db.scalars(stmt)]
+    return _scan_page(db, response, Scan.project_id.in_(eng_ids), limit, offset)
 
 
 @router.get("/targets/{target_id}/scans", response_model=list[ScanRowOut])
-def list_target_scans(target_id: uuid.UUID, user: Reader, db: DbSession) -> list[ScanRowOut]:
+def list_target_scans(
+    target_id: uuid.UUID,
+    user: Reader,
+    db: DbSession,
+    response: Response,
+    limit: PageLimit = 200,
+    offset: PageOffset = 0,
+) -> list[ScanRowOut]:
     get_target_or_404(db, user, target_id)
-    stmt = select(Scan).where(Scan.target_id == target_id).order_by(Scan.created_at.desc())
-    return [scan_row_out(s) for s in db.scalars(stmt)]
+    return _scan_page(db, response, Scan.target_id == target_id, limit, offset)
 
 
 @router.get("/projects/{project_id}/scans", response_model=list[ScanRowOut])
-def list_project_scans(project_id: uuid.UUID, user: Reader, db: DbSession) -> list[ScanRowOut]:
+def list_project_scans(
+    project_id: uuid.UUID,
+    user: Reader,
+    db: DbSession,
+    response: Response,
+    limit: PageLimit = 200,
+    offset: PageOffset = 0,
+) -> list[ScanRowOut]:
     get_project_or_404(db, user, project_id)
-    stmt = select(Scan).where(Scan.project_id == project_id).order_by(Scan.created_at.desc())
-    return [scan_row_out(s) for s in db.scalars(stmt)]
+    return _scan_page(db, response, Scan.project_id == project_id, limit, offset)
 
 
 @router.get("/scans/{scan_id}", response_model=ScanOut)
 def get_scan(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanOut:
     return scan_out(_get_scan(db, user, scan_id))
+
+
+@router.get("/scans/{a_id}/compare/{b_id}", response_model=ScanCompareOut)
+def compare_scans(a_id: uuid.UUID, b_id: uuid.UUID, user: Reader, db: DbSession) -> ScanCompareOut:
+    """Two scans of the same target side by side: the findings only A reported,
+    only B, and both, each with its current severity and status."""
+    a = _get_scan(db, user, a_id)  # both scope-checked
+    b = _get_scan(db, user, b_id)
+    if a.id == b.id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Pick two different scans")
+    if a.target_id != b.target_id:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "Scans of different targets cannot be compared"
+        )
+    return ScanCompareOut(a=scan_row_out(a), b=scan_row_out(b), **scan_changes.compare(db, a, b))
 
 
 # Unused import guard for terminal statuses (referenced by the dashboard UI).

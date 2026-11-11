@@ -26,6 +26,7 @@ import { TARGET_TYPE, VERIFICATION_STATUS } from "@/lib/labels";
 import type { SpecDocument } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { DeleteTargetButton } from "./DeleteTargetDialog";
+import { SchedulesPanel } from "./SchedulesPanel";
 import { TargetAuthPanel } from "./TargetAuthPanel";
 import { TargetVerificationPanel } from "./TargetVerificationPanel";
 
@@ -129,6 +130,7 @@ export function TargetPage() {
         {/* What happened to this target. */}
         <div className="space-y-5">
           {can("targets:read") && <ScansPanel targetId={t.id} />}
+          {can("targets:read") && <SchedulesPanel targetId={t.id} />}
           {can("findings:read") && <FindingsPanel targetId={t.id} />}
           {can("audit:read") && <ActivityPanel targetId={t.id} />}
         </div>

@@ -41,6 +41,9 @@ import type {
   TestClass,
 } from "@/lib/types";
 import type { ScanSettingsPayload } from "@/lib/types_ext";
+import type { ScanPreset } from "@/lib/types_scans";
+import { PresetPicker } from "./PresetPicker";
+import { approvedToast } from "./queue";
 
 type Phase = "configure" | "review";
 
@@ -158,12 +161,13 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
 
   const approve = useMutation({
     mutationFn: () => api.post<Scan>(`/scans/${scan!.id}/approve`, { note }),
-    onSuccess: () => {
+    onSuccess: (s) => {
       invalidate();
       setOpen(false);
-      toast("Scan approved — running", {
+      const { title, description } = approvedToast(s);
+      toast(title, {
         tone: "success",
-        description: "Track it on the Scans dashboard.",
+        description: description ?? "Track it on the Scans dashboard.",
       });
     },
     onError: (e) => toast("Couldn't approve", { tone: "error", description: (e as ApiError).message }),
@@ -199,6 +203,19 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setRate("");
     setSyncedPool("");
     plan.reset();
+  }
+
+  /** A preset fills the form; every field stays editable afterwards. A preset
+   *  never carries the destructive opt-in, and a Focus preset still needs its
+   *  functions chosen here. */
+  function applyPreset(p: ScanPreset) {
+    setProfile(p.profile);
+    setIntensity(p.intensity === "safe" ? "active" : p.intensity);
+    setCustomChecks(p.checks ? BASELINE.filter((c) => p.checks!.includes(c)) : null);
+    setRate(p.rate_per_second === null ? "" : String(p.rate_per_second));
+    setUseNuclei(p.use_nuclei);
+    // Show what the preset changed from the plain intensity.
+    setAdvanced(p.checks !== null || p.rate_per_second !== null);
   }
 
   function toggleCheck(c: TestClass) {
@@ -292,6 +309,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
           />
         ) : (
           <div className="space-y-4">
+            <PresetPicker onPick={applyPreset} />
             <div>
               <Label className="mb-2 block">Profile</Label>
               <Segmented<ScanProfile>
