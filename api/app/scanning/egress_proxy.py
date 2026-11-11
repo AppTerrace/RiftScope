@@ -92,8 +92,8 @@ class EgressProxy:
                 await self._handle_connect(reader, writer, host, port)
             else:
                 try:
-                    parts = urlsplit(target)
-                    host, port = parts.hostname or "", parts.port or 80
+                    url = urlsplit(target)
+                    host, port = url.hostname or "", url.port or 80
                 except ValueError:  # a port that is not a number
                     await self._refuse(writer, 400, "Bad Request")
                     return

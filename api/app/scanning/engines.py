@@ -8,6 +8,11 @@ failing the scan — the baseline engine still runs.
 
 Only non-destructive configurations are used: Nuclei runs with -etags intrusive
 and dast disabled; ZAP runs the passive/baseline profile (-I, no active attack).
+
+Nuclei is also held to its HTTP templates (``-pt http``). Its other protocols —
+dns, ssl, tcp, javascript, whois, websocket — open their own sockets and do not
+go through an HTTP proxy, so a template of one of those types would reach the
+network without passing the scope proxy at all.
 """
 
 from __future__ import annotations
@@ -109,6 +114,13 @@ class NucleiEngine(Engine):
             templates_dir,  # operator-imported templates; never fetched at runtime
             "-disable-update-check",  # air-gapped: never phone home for template updates
             "-no-interactsh",  # no external OOB server; stays within the scope proxy
+            # HTTP templates only: the scope proxy is an HTTP proxy, and the
+            # other protocol types (dns, ssl, tcp, javascript, whois, websocket,
+            # headless, code, file) make connections that never pass through it.
+            # Flag checked against `nuclei -h` (v3.3.5): "-pt, -type value[]
+            # templates to run based on protocol type".
+            "-pt",
+            "http",
             "-etags",
             "intrusive,dos,fuzz",  # non-destructive only
             "-dast=false",

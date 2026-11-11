@@ -1,0 +1,222 @@
+"""Scope hardening: the port is part of the scope (in the policy, the scoped
+client and the forward proxy), host names compare without their trailing dot,
+and Nuclei is held to templates whose traffic the HTTP scope proxy can see."""
+
+import asyncio
+import http.server
+import threading
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from app.scanning.egress_proxy import EgressProxy, _split_authority
+from app.scanning.policy import EgressContext, evaluate
+from app.scanning.proxy_thread import ProxyThread
+from app.scanning.ratelimit import RateLimiter
+from app.scanning.runner import build_context
+from app.scanning.transport import EgressDenied, ScopedHttpClient, url_port
+
+NOW = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+PUBLIC = ["93.184.216.34"]
+
+
+def ctx(**kw) -> EgressContext:
+    base = dict(
+        allowed_hosts=frozenset({"api.example.test"}),
+        window_start=NOW - timedelta(hours=1),
+        window_end=NOW + timedelta(hours=1),
+    )
+    base.update(kw)
+    return EgressContext(**base)
+
+
+def _target(base_url: str, hostname: str):
+    project = SimpleNamespace(
+        window_start=NOW - timedelta(hours=1),
+        window_end=NOW + timedelta(hours=1),
+        allow_private_ips=False,
+        allow_metadata_ip=False,
+    )
+    return SimpleNamespace(base_url=base_url, hostname=hostname), project
+
+
+# ── Ports in the policy ──────────────────────────────────────────────────────
+
+
+def test_port_outside_the_scope_is_denied() -> None:
+    scoped = ctx(allowed_ports=frozenset({8443, 80, 443}))
+    assert evaluate(scoped, "api.example.test", PUBLIC, NOW, 8443).allowed
+    assert evaluate(scoped, "api.example.test", PUBLIC, NOW, 443).allowed
+    d = evaluate(scoped, "api.example.test", PUBLIC, NOW, 22)
+    assert not d.allowed and d.reasons == [
+        "port 22 on api.example.test is not in the project scope"
+    ]
+    # A context that names no ports (built by hand) does not restrict them.
+    assert evaluate(ctx(), "api.example.test", PUBLIC, NOW, 22).allowed
+
+
+@pytest.mark.parametrize(
+    ("base_url", "ports"),
+    [
+        ("https://api.example.test", {443, 80}),
+        ("http://api.example.test", {80, 443}),
+        ("https://api.example.test:8443/app", {8443, 80, 443}),
+        ("http://api.example.test:8080", {8080, 80, 443}),
+    ],
+)
+def test_build_context_scopes_the_targets_port_plus_80_and_443(base_url, ports) -> None:
+    target, project = _target(base_url, "api.example.test")
+    assert build_context(target, project).allowed_ports == frozenset(ports)
+
+
+def test_url_port() -> None:
+    assert url_port("https://h/") == 443 and url_port("http://h/x") == 80
+    assert url_port("https://h:8443/") == 8443 and url_port("http://[::1]:81/") == 81
+
+
+def test_client_refuses_another_port_on_the_scoped_host() -> None:
+    sent: list[str] = []
+
+    def sender(method, url, timeout, headers=None, body=None):
+        sent.append(url)
+        return 200, {}, ""
+
+    target, project = _target("https://api.example.test:8443", "api.example.test")
+    client = ScopedHttpClient(
+        build_context(target, project),
+        rate_limiter=RateLimiter(1000, sleep=lambda s: None),
+        resolver=lambda h: PUBLIC,
+        sender=sender,
+        now=lambda: NOW,
+    )
+    client.get("https://api.example.test:8443/")
+    client.get("http://api.example.test/")  # the transport check's other-scheme probe
+    with pytest.raises(EgressDenied) as denied:
+        client.get("https://api.example.test:9200/_cat/indices")
+    assert "port 9200" in denied.value.reasons[0]
+    assert len(sent) == 2
+    assert client.records[-1].allowed is False and "port 9200" in client.records[-1].reasons[0]
+
+
+# ── Trailing dot ─────────────────────────────────────────────────────────────
+
+
+def test_a_trailing_dot_names_the_same_host_on_both_sides() -> None:
+    # The target was registered with the root dot; requests may come with or without.
+    target, project = _target("https://Example.com.", "Example.com.")
+    scoped = build_context(target, project)
+    assert scoped.allowed_hosts == frozenset({"example.com"})
+    for host in ("example.com", "example.com.", "EXAMPLE.COM."):
+        assert evaluate(scoped, host, PUBLIC, NOW, 443).allowed, host
+    assert not evaluate(scoped, "example.com.evil.test", PUBLIC, NOW, 443).allowed
+    # A hand-built context is normalised the same way.
+    assert evaluate(
+        ctx(allowed_hosts=frozenset({"API.example.test."})), "api.example.test", PUBLIC, NOW
+    ).allowed
+
+
+# ── The forward proxy ────────────────────────────────────────────────────────
+
+
+class _Hello(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        body = b"hello from the target"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@pytest.fixture
+def two_services():
+    """Two services on the same host: the target, and something else."""
+    servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Hello) for _ in range(2)]
+    for s in servers:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    try:
+        yield tuple(s.server_address[1] for s in servers)
+    finally:
+        for s in servers:
+            s.shutdown()
+            s.server_close()
+
+
+def _live_ctx(port: int) -> EgressContext:
+    now = datetime.now(UTC)
+    return EgressContext(
+        allowed_hosts=frozenset({"localhost"}),
+        allowed_ports=frozenset({port, 80, 443}),
+        window_start=now - timedelta(hours=1),
+        window_end=now + timedelta(hours=1),
+        allow_private_ips=True,
+    )
+
+
+def test_proxy_forwards_the_target_port_and_refuses_the_rest(two_services) -> None:
+    target_port, other_port = two_services
+    with ProxyThread(_live_ctx(target_port)) as proxy:
+        # trust_env=False: talk to our proxy, not the sandbox's own.
+        with httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c:
+            ok = c.get(f"http://localhost:{target_port}/")
+            assert ok.status_code == 200 and ok.text == "hello from the target"
+            refused = c.get(f"http://localhost:{other_port}/")
+            assert refused.status_code == 403
+            assert "egress policy" in refused.text
+        assert proxy.allowed == 1 and proxy.denied == 1
+        assert f"localhost:{other_port}" in proxy.denials[0]
+        assert f"port {other_port}" in proxy.denials[0]
+
+
+def test_proxy_refuses_connect_to_another_port(two_services) -> None:
+    target_port, other_port = two_services
+
+    async def connect(proxy_port: int, authority: str) -> str:
+        reader, writer = await asyncio.open_connection("127.0.0.1", proxy_port)
+        writer.write(f"CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n".encode())
+        await writer.drain()
+        line = (await reader.readline()).decode()
+        writer.close()
+        return line
+
+    async def run() -> tuple[str, str, str, list[str]]:
+        proxy = EgressProxy(_live_ctx(target_port))
+        port = await proxy.start()
+        try:
+            allowed = await connect(port, f"localhost:{target_port}")
+            other = await connect(port, f"localhost:{other_port}")
+            ssh = await connect(port, "localhost:22")
+            return allowed, other, ssh, list(proxy.denials)
+        finally:
+            await proxy.stop()
+
+    allowed, other, ssh, denials = asyncio.run(run())
+    assert " 200 " in allowed
+    assert " 403 " in other and " 403 " in ssh
+    assert denials[0].startswith(f"CONNECT localhost:{other_port}")
+    assert "port 22 on localhost is not in the project scope" in denials[1]
+
+
+def test_connect_authority_parsing() -> None:
+    assert _split_authority("app.example:8443") == ("app.example", 8443)
+    assert _split_authority("[2001:db8::1]:443") == ("2001:db8::1", 443)
+    assert _split_authority("app.example") == ("app.example", 443)
+    assert _split_authority("app.example:http")[1] is None
+    assert _split_authority("app.example:99999")[1] is None
+
+
+# ── Nuclei ───────────────────────────────────────────────────────────────────
+
+
+def test_nuclei_is_held_to_http_templates() -> None:
+    from app.scanning.engines import NucleiEngine
+
+    cmd = NucleiEngine().command("https://t.example/", "http://127.0.0.1:9", "/tpl")
+    assert cmd[cmd.index("-pt") + 1] == "http"
+    # …alongside the proxy it must go through.
+    assert cmd[cmd.index("-proxy") + 1] == "http://127.0.0.1:9"
