@@ -9,7 +9,8 @@ Every finding gets one, from the most specific source available:
   3. ``playbook``  — a fix written for what this check found, naming the cookie,
                      parameter, path or method involved (cookie flags, CORS, open
                      redirect, reflected input, exposed files, directory listing,
-                     verbose errors, HTTP methods, cleartext transport, banners).
+                     verbose errors, HTTP methods, cleartext transport, banners,
+                     TLS certificates and legacy protocol versions).
   4. ``library``   — the resolution library's guide for the CWE (stack-aware).
                      Not used for informational findings, whose CWE is often a
                      loose label (an IPv6 DNS record tagged CWE-200).
@@ -514,6 +515,89 @@ def _transport(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+_CERT_VARIANTS = {
+    "certificate-expired": "expiry",
+    "certificate-not-yet-valid": "expiry",
+    "certificate-expiring": "expiry",
+    "hostname-mismatch": "name",
+    "untrusted-chain": "trust",
+    "weak-signature": "signature",
+}
+
+
+def _https_root(f: dict) -> tuple[str, str]:
+    """(https URL of the site root, host name) for the TLS playbooks."""
+    parts = urlsplit(_root(f))
+    host = parts.hostname or "TARGET"
+    return f"https://{parts.netloc or host}/", host
+
+
+def _cert(f: dict, lang: str, stack: str) -> dict:
+    """A certificate problem: which one decides the title, the first step and
+    what the verification should show; the lasting fix (automated issuance,
+    full chain, monitoring) is the same for all of them."""
+    variant = _CERT_VARIANTS.get(f.get("param") or "", "trust")
+    url, host = _https_root(f)
+    return {
+        "source": "playbook",
+        "title": t(lang, f"mit.cert.title.{variant}", host=host),
+        "summary": "",
+        "short_term": t(lang, f"mit.cert.short.{variant}", host=host),
+        "permanent_fix": t(lang, "mit.cert.permanent", host=host),
+        "code_example": (
+            "# Issue and renew automatically with an ACME client (Let's Encrypt, or your CA's)\n"
+            f"certbot certonly --nginx -d {host}\n"
+            "systemctl enable --now certbot.timer   # renews before expiry\n\n"
+            "# nginx: serve the full chain (leaf + intermediates), not the leaf alone\n"
+            f"ssl_certificate     /etc/letsencrypt/live/{host}/fullchain.pem;\n"
+            f"ssl_certificate_key /etc/letsencrypt/live/{host}/privkey.pem;"
+        ),
+        "code_language": "nginx",
+        "references": [
+            f"{_OWASP_CS}/Transport_Layer_Security_Cheat_Sheet.html",
+            f"{_WSTG}/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security",
+        ],
+        "action": t(lang, f"mit.cert.action.{variant}", host=host),
+        "verify": [
+            _step(
+                f"curl -sSv -o /dev/null {shlex.quote(url)} 2>&1 | "
+                "grep -i 'expire date\\|subject:\\|issuer:\\|SSL certificate\\|signature'",
+                t(lang, f"mit.cert.expect.{variant}", host=host),
+            )
+        ],
+    }
+
+
+def _legacy_tls(f: dict, lang: str, stack: str) -> dict:
+    version = "1.1" if (f.get("param") or "").endswith("1.1") else "1.0"
+    url, _host = _https_root(f)
+    return _advice(
+        "legacytls",
+        lang,
+        code=(
+            "# nginx\n"
+            "ssl_protocols TLSv1.2 TLSv1.3;\n\n"
+            "# Apache\n"
+            "SSLProtocol -all +TLSv1.2 +TLSv1.3\n\n"
+            "# HAProxy (global)\n"
+            "ssl-default-bind-options ssl-min-ver TLSv1.2\n\n"
+            "# IIS / Windows: disable TLS 1.0 and 1.1 under SCHANNEL\\Protocols",
+            "nginx",
+        ),
+        references=[
+            "https://www.rfc-editor.org/rfc/rfc8996",
+            f"{_OWASP_CS}/Transport_Layer_Security_Cheat_Sheet.html",
+        ],
+        verify=[
+            _step(
+                f"curl -sS -o /dev/null --tlsv{version} --tls-max {version} {shlex.quote(url)}",
+                t(lang, "mit.legacytls.expect", version=version),
+            )
+        ],
+        version=version,
+    )
+
+
 # What the built-in checks title their findings, mapped to the playbook for it.
 # Titles are stable engine output; a manual finding worded the same way gets the
 # same advice, which is what its author would want.
@@ -530,6 +614,8 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     (re.compile(r"^(TRACE|TRACK|TRACE/TRACK) method enabled", re.I), _trace),
     (re.compile(r"^State-changing HTTP methods advertised", re.I), _methods),
     (re.compile(r"^(Site served over cleartext HTTP|HTTP is not redirected)", re.I), _transport),
+    (re.compile(r"^TLS certificate ", re.I), _cert),
+    (re.compile(r"^Legacy protocol TLS 1\.[01] is accepted", re.I), _legacy_tls),
 ]
 
 

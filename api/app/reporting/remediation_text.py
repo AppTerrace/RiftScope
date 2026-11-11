@@ -428,4 +428,143 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "301 (or 308) with a Location that starts with https://",
         "id": "301 (atau 308) dengan Location yang diawali https://",
     },
+    # ── TLS certificate ──────────────────────────────────────────────────────
+    "mit.cert.title.expiry": {
+        "en": "Renew the TLS certificate for {host}",
+        "id": "Perbarui sertifikat TLS untuk {host}",
+    },
+    "mit.cert.title.name": {
+        "en": "Install a certificate that names {host}",
+        "id": "Pasang sertifikat yang mencantumkan {host}",
+    },
+    "mit.cert.title.trust": {
+        "en": "Serve {host} with a certificate from a trusted authority",
+        "id": "Sajikan {host} dengan sertifikat dari otoritas tepercaya",
+    },
+    "mit.cert.title.signature": {
+        "en": "Reissue the certificate for {host} with a SHA-256 signature",
+        "id": "Terbitkan ulang sertifikat untuk {host} dengan tanda tangan SHA-256",
+    },
+    "mit.cert.short.expiry": {
+        "en": "Issue a new certificate for {host} now and install it with its intermediate "
+        "certificates; reload the web server or load balancer that terminates TLS. Check every "
+        "node behind the load balancer, since an old certificate often survives on one of them.",
+        "id": "Terbitkan sertifikat baru untuk {host} sekarang dan pasang bersama sertifikat "
+        "perantaranya; muat ulang web server atau load balancer yang mengakhiri TLS. Periksa "
+        "setiap node di belakang load balancer, karena sertifikat lama sering tertinggal di "
+        "salah satunya.",
+    },
+    "mit.cert.short.name": {
+        "en": "Reissue the certificate with {host} in its subjectAltName (add every name the "
+        "site is reached by, or a wildcard for the parent domain) and install it on the "
+        "endpoint that answers for {host}. If another site's certificate is being served, fix "
+        "the virtual host or SNI mapping.",
+        "id": "Terbitkan ulang sertifikat dengan {host} di subjectAltName (tambahkan setiap nama "
+        "yang dipakai untuk mengakses situs, atau wildcard untuk domain induk) dan pasang pada "
+        "endpoint yang melayani {host}. Jika yang tersaji adalah sertifikat situs lain, "
+        "perbaiki pemetaan virtual host atau SNI.",
+    },
+    "mit.cert.short.trust": {
+        "en": "Replace the self-signed or privately issued certificate with one from an "
+        "authority your users' devices trust, and configure the server to send the "
+        "intermediate certificates (the full chain). For an internal service on a private "
+        "authority, distribute that authority's root to every client instead and record the "
+        "decision.",
+        "id": "Ganti sertifikat self-signed atau yang diterbitkan secara privat dengan "
+        "sertifikat dari otoritas yang dipercaya perangkat pengguna, dan atur server agar "
+        "mengirim sertifikat perantara (rantai lengkap). Untuk layanan internal dengan otoritas "
+        "privat, distribusikan root otoritas tersebut ke setiap klien dan catat keputusannya.",
+    },
+    "mit.cert.short.signature": {
+        "en": "Request a new certificate signed with SHA-256 or stronger from your certificate "
+        "authority and replace the current one. If the weak signature is on an intermediate, "
+        "switch to the authority's current chain.",
+        "id": "Minta sertifikat baru yang ditandatangani dengan SHA-256 atau lebih kuat dari "
+        "otoritas sertifikat Anda dan ganti yang sekarang. Jika tanda tangan lemah ada pada "
+        "sertifikat perantara, beralihlah ke rantai terbaru otoritas tersebut.",
+    },
+    "mit.cert.permanent": {
+        "en": "Automate issuance and renewal for {host} with an ACME client or your "
+        "platform's managed certificates, so renewal never depends on someone remembering. "
+        "Serve the full chain, use SHA-256 signatures and a 2048-bit RSA or P-256 key, and "
+        "monitor the expiry date with an alert at 30 days. Keep an inventory of where each "
+        "certificate is installed.",
+        "id": "Otomatiskan penerbitan dan pembaruan untuk {host} dengan klien ACME atau "
+        "sertifikat terkelola dari platform Anda, agar pembaruan tidak bergantung pada ingatan "
+        "seseorang. Sajikan rantai lengkap, gunakan tanda tangan SHA-256 dan kunci RSA 2048-bit "
+        "atau P-256, serta pantau tanggal kedaluwarsa dengan peringatan pada 30 hari. Simpan "
+        "inventaris lokasi pemasangan setiap sertifikat.",
+    },
+    "mit.cert.action.expiry": {
+        "en": "Renew the certificate for {host} and automate its renewal.",
+        "id": "Perbarui sertifikat untuk {host} dan otomatiskan pembaruannya.",
+    },
+    "mit.cert.action.name": {
+        "en": "Reissue the certificate so that it names {host}.",
+        "id": "Terbitkan ulang sertifikat agar mencantumkan {host}.",
+    },
+    "mit.cert.action.trust": {
+        "en": "Use a certificate from a trusted authority for {host} and serve the full chain.",
+        "id": "Gunakan sertifikat dari otoritas tepercaya untuk {host} dan sajikan rantai lengkap.",
+    },
+    "mit.cert.action.signature": {
+        "en": "Reissue the certificate for {host} with a SHA-256 signature.",
+        "id": "Terbitkan ulang sertifikat untuk {host} dengan tanda tangan SHA-256.",
+    },
+    "mit.cert.expect.expiry": {
+        "en": '"SSL certificate verify ok." and an expire date more than 30 days away.',
+        "id": '"SSL certificate verify ok." dan tanggal kedaluwarsa lebih dari 30 hari lagi.',
+    },
+    "mit.cert.expect.name": {
+        "en": '"SSL certificate verify ok." with no message that the certificate does not '
+        "match {host}.",
+        "id": '"SSL certificate verify ok." tanpa pesan bahwa sertifikat tidak cocok dengan '
+        "{host}.",
+    },
+    "mit.cert.expect.trust": {
+        "en": '"SSL certificate verify ok." and an issuer that is a public (or your '
+        "organisation's distributed) authority, not the certificate's own subject.",
+        "id": '"SSL certificate verify ok." dan penerbit berupa otoritas publik (atau '
+        "otoritas organisasi Anda yang telah didistribusikan), bukan subjek sertifikat itu "
+        "sendiri.",
+    },
+    "mit.cert.expect.signature": {
+        "en": '"SSL certificate verify ok." and a signature algorithm that uses SHA-256 or '
+        "stronger, not SHA-1 or MD5.",
+        "id": '"SSL certificate verify ok." dan algoritma tanda tangan yang memakai SHA-256 '
+        "atau lebih kuat, bukan SHA-1 atau MD5.",
+    },
+    # ── Legacy TLS versions ──────────────────────────────────────────────────
+    "mit.legacytls.title": {
+        "en": "Disable TLS {version}",
+        "id": "Nonaktifkan TLS {version}",
+    },
+    "mit.legacytls.short": {
+        "en": "Set the minimum protocol to TLS 1.2 on whatever terminates TLS for the site: "
+        "the web server, load balancer or CDN (below). Check the access logs first for clients "
+        "that still negotiate TLS {version}, and tell their owners.",
+        "id": "Atur protokol minimum ke TLS 1.2 pada komponen yang mengakhiri TLS untuk situs: "
+        "web server, load balancer, atau CDN (di bawah). Periksa dahulu log akses untuk klien "
+        "yang masih memakai TLS {version}, dan beri tahu pemiliknya.",
+    },
+    "mit.legacytls.permanent": {
+        "en": "Allow only TLS 1.2 and 1.3 everywhere, with modern cipher suites (AEAD, forward "
+        "secrecy), and keep that in the configuration template every new host is built from. "
+        "Send Strict-Transport-Security so browsers never fall back to plain HTTP.",
+        "id": "Izinkan hanya TLS 1.2 dan 1.3 di semua tempat, dengan cipher suite modern (AEAD, "
+        "forward secrecy), dan simpan pengaturan itu di templat konfigurasi yang dipakai setiap "
+        "host baru. Kirim Strict-Transport-Security agar peramban tidak pernah kembali ke HTTP "
+        "biasa.",
+    },
+    "mit.legacytls.action": {
+        "en": "Disable TLS {version}; allow only TLS 1.2 and 1.3.",
+        "id": "Nonaktifkan TLS {version}; izinkan hanya TLS 1.2 dan 1.3.",
+    },
+    "mit.legacytls.expect": {
+        "en": "curl fails with a protocol or handshake error (exit code 35). A curl built "
+        "without TLS {version} fails for its own reason and proves nothing; use Retest then.",
+        "id": "curl gagal dengan galat protokol atau handshake (kode keluar 35). curl yang "
+        "dibangun tanpa TLS {version} gagal karena alasannya sendiri dan tidak membuktikan "
+        "apa pun; gunakan Retest dalam hal itu.",
+    },
 }

@@ -26,6 +26,7 @@ from app.models import Target
 from app.scanning import settings as scan_settings
 from app.scanning import target_settings
 from app.scanning.settings import ScanSettings
+from app.scanning.tls_check import MAX_PROBES as TLS_MAX_PROBES
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
 
@@ -45,6 +46,8 @@ _PASSIVE_CHECKS = [
     TestClass.INSECURE_COOKIES,
     TestClass.CORS_MISCONFIG,
     TestClass.TRANSPORT_SECURITY,
+    # Handshakes only: reads the certificate and which protocol versions answer.
+    TestClass.TLS_CERTIFICATE,
 ]
 # Active = passive plus benign probes that send crafted parameters/paths.
 _ACTIVE_CHECKS = [
@@ -108,6 +111,8 @@ def estimate_requests(checks: list[TestClass], wordlists: Wordlists, urls: int) 
         host += 1
     if TestClass.TRANSPORT_SECURITY in present:
         host += 1  # the same host over the other scheme
+    if TestClass.TLS_CERTIFICATE in present:
+        host += TLS_MAX_PROBES  # handshakes: the certificate, then each legacy version
     if TestClass.DIRECTORY_LISTING in present:
         host += len(wordlists.dirs)
     if TestClass.SENSITIVE_FILES in present:

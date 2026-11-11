@@ -19,6 +19,7 @@ from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveHit
 from app.scanning.header_rules import DEFAULT_HEADER_RULES, HeaderRule
 from app.scanning.normalize import RawFinding
+from app.scanning.tls_check import check_tls_certificate
 from app.scanning.transport import EgressDenied, RequestFailed, ScopedHttpClient, ScopedResponse
 from app.scanning.wordlists import DEFAULTS, Wordlists
 
@@ -51,6 +52,7 @@ HOST_LEVEL_CHECKS = frozenset(
         TestClass.DIRECTORY_LISTING,
         TestClass.SENSITIVE_FILES,
         TestClass.TRANSPORT_SECURITY,
+        TestClass.TLS_CERTIFICATE,
     }
 )
 
@@ -854,6 +856,7 @@ CHECKS = {
     TestClass.CORS_MISCONFIG: check_cors_misconfig,
     TestClass.HTTP_METHODS: check_http_methods,
     TestClass.TRANSPORT_SECURITY: check_transport_security,
+    TestClass.TLS_CERTIFICATE: check_tls_certificate,
 }
 
 

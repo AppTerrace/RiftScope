@@ -532,6 +532,7 @@ _CHECK_LABELS = {
     "cors_misconfig": "CORS misconfiguration",
     "http_methods": "HTTP methods",
     "transport_security": "Transport security",
+    "tls_certificate": "TLS certificate & protocols",
 }
 
 

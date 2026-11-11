@@ -104,6 +104,7 @@ class TestClass(StrEnum):
     CORS_MISCONFIG = "cors_misconfig"
     HTTP_METHODS = "http_methods"
     TRANSPORT_SECURITY = "transport_security"
+    TLS_CERTIFICATE = "tls_certificate"
     NUCLEI = "nuclei"
     ZAP = "zap"
 
@@ -120,6 +121,7 @@ BASELINE_TEST_CLASSES = (
     TestClass.CORS_MISCONFIG,
     TestClass.HTTP_METHODS,
     TestClass.TRANSPORT_SECURITY,
+    TestClass.TLS_CERTIFICATE,
 )
 
 

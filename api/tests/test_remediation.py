@@ -132,6 +132,56 @@ BUILT_IN = [
         test_class="transport_security",
         base_url="http://shop.example.test:8080",
     ),
+    _finding(
+        "TLS certificate has expired",
+        param="certificate-expired",
+        cwe="CWE-324",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "TLS certificate expires soon",
+        param="certificate-expiring",
+        cwe="CWE-324",
+        severity="low",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "TLS certificate is not yet valid",
+        param="certificate-not-yet-valid",
+        cwe="CWE-324",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "TLS certificate does not match the host name",
+        param="hostname-mismatch",
+        cwe="CWE-297",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "TLS certificate is not trusted (self-signed)",
+        param="untrusted-chain",
+        cwe="CWE-295",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "TLS certificate is signed with a weak algorithm (sha1)",
+        param="weak-signature",
+        cwe="CWE-328",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "Legacy protocol TLS 1.0 is accepted",
+        param="tls1.0",
+        cwe="CWE-326",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "Legacy protocol TLS 1.1 is accepted",
+        param="tls1.1",
+        cwe="CWE-326",
+        test_class="tls_certificate",
+        base_url="https://shop.example.test:8443",
+    ),
 ]
 
 
@@ -185,6 +235,37 @@ def test_verification_commands_point_at_the_finding() -> None:
     )
     # The transport check is about plain HTTP on the default port, whatever the target's.
     assert "http://shop.example.test/" in run("Site served over cleartext HTTP")
+
+
+def test_tls_advice_follows_the_problem_found() -> None:
+    by_param = {f["param"]: mitigation_for(f, None, "en") for f in BUILT_IN if f["param"]}
+    assert by_param["certificate-expired"]["title"] == (
+        "Renew the TLS certificate for shop.example.test"
+    )
+    assert by_param["certificate-expiring"]["title"] == by_param["certificate-expired"]["title"]
+    assert "names shop.example.test" in by_param["hostname-mismatch"]["title"]
+    assert "trusted authority" in by_param["untrusted-chain"]["title"]
+    assert "SHA-256" in by_param["weak-signature"]["action"]
+    # Each problem gets its own first step, one lasting fix.
+    shorts = {by_param[p]["short_term"] for p in ("certificate-expired", "hostname-mismatch")}
+    shorts |= {by_param[p]["short_term"] for p in ("untrusted-chain", "weak-signature")}
+    assert len(shorts) == 4
+    assert (
+        by_param["untrusted-chain"]["permanent_fix"]
+        == (by_param["certificate-expired"]["permanent_fix"])
+    )
+    assert by_param["certificate-expired"]["verify"][0]["run"].startswith(
+        "curl -sSv -o /dev/null https://shop.example.test/ 2>&1 | grep -i 'expire date"
+    )
+    # The protocol playbook names the version, and probes the target's own port.
+    assert by_param["tls1.0"]["title"] == "Disable TLS 1.0"
+    assert by_param["tls1.0"]["verify"][0]["run"] == (
+        "curl -sS -o /dev/null --tlsv1.0 --tls-max 1.0 https://shop.example.test/"
+    )
+    assert by_param["tls1.1"]["verify"][0]["run"] == (
+        "curl -sS -o /dev/null --tlsv1.1 --tls-max 1.1 https://shop.example.test:8443/"
+    )
+    assert "ssl_protocols TLSv1.2 TLSv1.3;" in by_param["tls1.1"]["code_example"]
 
 
 def test_verification_command_quotes_hostile_values() -> None:
