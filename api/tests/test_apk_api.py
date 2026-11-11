@@ -1,5 +1,5 @@
-"""APK analysis through the API: upload, findings, re-analysis of the next
-build, and who may do what."""
+"""APK analysis through the API: a mobile app as a target of a project, its
+findings, re-analysis of the next build, and who may do what."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from app.enums import FindingStatus, ProjectStatus, ScanEngine, Severity
-from app.models import ApkAnalysis, AuditLog, Finding, Organization
+from app.enums import FindingStatus, ProjectStatus, ScanEngine, Severity, TargetType
+from app.models import ApkAnalysis, AuditLog, Finding, Organization, Target, User
 from app.rbac import Role
 from tests import apk_builder as b
 
@@ -35,11 +35,40 @@ def build(*, debuggable=True, service=True, secret=False, version="1.0.0", code=
     )
 
 
+def _file(data: bytes, filename: str = "app-release.apk") -> dict:
+    return {"file": (filename, io.BytesIO(data), "application/vnd.android.package-archive")}
+
+
 def upload(client, target, data: bytes, filename: str = "app-release.apk"):
-    return client.post(
-        f"/api/targets/{target.id}/apk",
-        files={"file": (filename, io.BytesIO(data), "application/vnd.android.package-archive")},
-    )
+    """A build for a mobile app target that exists."""
+    return client.post(f"/api/targets/{target.id}/apk", files=_file(data, filename))
+
+
+def add_app(client, project, data: bytes, filename: str = "app-release.apk"):
+    """An APK added to a project: it becomes (or updates) the app's own target."""
+    return client.post(f"/api/projects/{project.id}/apk", files=_file(data, filename))
+
+
+@pytest.fixture
+def make_app(db, make_project, make_user):
+    """A mobile app target, as adding its APK to a project leaves it."""
+
+    def _make(*, project=None, package: str = "com.example.app") -> Target:
+        project = project or make_project(status=ProjectStatus.ACTIVE)
+        creator = db.query(User).first() or make_user(Role.LEAD, email="creator@example.test")
+        t = Target(
+            project_id=project.id,
+            type=TargetType.MOBILE_APP,
+            label="Example",
+            base_url=f"android://{package}",
+            hostname=package,
+            created_by=creator.id,
+        )
+        db.add(t)
+        db.commit()
+        return t
+
+    return _make
 
 
 @pytest.fixture
@@ -57,8 +86,8 @@ def apk_findings(db, target) -> dict[str, Finding]:
 # ── Upload ───────────────────────────────────────────────────────────────────
 
 
-def test_upload_analyses_the_app_and_files_its_findings(tester, db, make_target):
-    target = make_target()
+def test_upload_analyses_the_app_and_files_its_findings(tester, db, make_app):
+    target = make_app()
     r = upload(tester, target, build(secret=True))
     assert r.status_code == 201, r.text
     body = r.json()
@@ -96,10 +125,10 @@ def test_upload_analyses_the_app_and_files_its_findings(tester, db, make_target)
     assert sorted(body["finding_ids"]) == sorted(str(x.id) for x in found.values())
 
 
-def test_the_file_itself_is_not_stored_only_its_hash(tester, db, make_target):
+def test_the_file_itself_is_not_stored_only_its_hash(tester, db, make_app):
     import hashlib
 
-    target = make_target()
+    target = make_app()
     data = build()
     body = upload(tester, target, data).json()
     assert body["sha256"] == hashlib.sha256(data).hexdigest()
@@ -107,8 +136,8 @@ def test_the_file_itself_is_not_stored_only_its_hash(tester, db, make_target):
     assert not any(isinstance(getattr(row, c.name), bytes) for c in ApkAnalysis.__table__.columns)
 
 
-def test_upload_is_audited(tester, db, make_target):
-    target = make_target()
+def test_upload_is_audited(tester, db, make_app):
+    target = make_app()
     body = upload(tester, target, build()).json()
     entry = db.scalar(select(AuditLog).where(AuditLog.action == "apk.analyze"))
     assert entry is not None and entry.entity_id == body["id"]
@@ -117,14 +146,14 @@ def test_upload_is_audited(tester, db, make_target):
     assert entry.details["findings_new"] == 2
 
 
-def test_no_scan_gate_is_needed_because_nothing_is_sent(tester, make_target, make_project):
-    # An unverified target in a draft project: a scan is refused, an upload is not.
-    target = make_target(project=make_project(status=ProjectStatus.DRAFT))
+def test_no_scan_gate_is_needed_because_nothing_is_sent(tester, make_app, make_project):
+    # An app in a draft project, unverified as an app always is: an upload works.
+    target = make_app(project=make_project(status=ProjectStatus.DRAFT))
     assert upload(tester, target, build()).status_code == 201
 
 
-def test_findings_appear_with_the_targets_other_findings(tester, make_target):
-    target = make_target()
+def test_findings_appear_with_the_targets_other_findings(tester, make_app):
+    target = make_app()
     analysis = upload(tester, target, build()).json()
     rows = tester.get(f"/api/targets/{target.id}/findings").json()
     assert {r["engine"] for r in rows} == {"apk"}
@@ -134,8 +163,8 @@ def test_findings_appear_with_the_targets_other_findings(tester, make_target):
     assert {r["id"] for r in own} == {r["id"] for r in rows}
 
 
-def test_list_and_detail(tester, make_target):
-    target = make_target()
+def test_list_and_detail(tester, make_app):
+    target = make_app()
     first = upload(tester, target, build(version="1.0.0", code=1)).json()
     second = upload(tester, target, build(version="1.1.0", code=2)).json()
     listed = tester.get(f"/api/targets/{target.id}/apk").json()
@@ -146,21 +175,21 @@ def test_list_and_detail(tester, make_target):
     assert tester.get(f"/api/apk/{uuid.uuid4()}").status_code == 404
 
 
-def test_the_list_across_targets_names_each_apps_target(tester, db, make_target, make_project):
+def test_the_list_across_targets_names_each_apps_target(tester, make_app, make_project):
     project = make_project(status=ProjectStatus.ACTIVE)
-    first = make_target(project=project)
-    second = make_target_other(db, project, first)
-    a = upload(tester, first, build(package="com.example.app")).json()
-    b2 = upload(tester, second, build(package="com.example.admin")).json()
+    shop = make_app(project=project, package="com.example.app")
+    admin = make_app(project=project, package="com.example.admin")
+    a = upload(tester, shop, build(package="com.example.app")).json()
+    b2 = upload(tester, admin, build(package="com.example.admin")).json()
 
     listed = tester.get("/api/apk").json()
     assert [x["id"] for x in listed] == [b2["id"], a["id"]]  # newest first
-    assert [x["target_hostname"] for x in listed] == ["second.example.test", "api.example.test"]
-    assert listed[0]["target_label"] == "Second"
+    assert [x["target_hostname"] for x in listed] == ["com.example.admin", "com.example.app"]
+    assert listed[0]["target_label"] == "Example"
     assert listed[0]["project_name"] == project.name
     assert "report" not in listed[0]
     # The same three fields come with a single analysis.
-    assert tester.get(f"/api/apk/{a['id']}").json()["target_hostname"] == "api.example.test"
+    assert tester.get(f"/api/apk/{a['id']}").json()["target_hostname"] == "com.example.app"
 
 
 # ── What is refused ──────────────────────────────────────────────────────────
@@ -174,26 +203,26 @@ def test_the_list_across_targets_names_each_apps_target(tester, db, make_target,
         (b.string_pool(["x"]), 422, "not a ZIP"),
     ],
 )
-def test_a_file_that_is_not_an_apk_is_refused(tester, db, make_target, data, status, says):
-    target = make_target()
+def test_a_file_that_is_not_an_apk_is_refused(tester, db, make_app, data, status, says):
+    target = make_app()
     r = upload(tester, target, data)
     assert r.status_code == status and says in r.json()["detail"]
     assert db.scalar(select(ApkAnalysis)) is None
     assert apk_findings(db, target) == {}
 
 
-def test_an_oversized_upload_is_refused(tester, make_target, monkeypatch):
+def test_an_oversized_upload_is_refused(tester, make_app, monkeypatch):
     from app.config import get_settings
 
     monkeypatch.setattr(get_settings(), "apk_max_mb", 1)
-    r = upload(tester, make_target(), b"PK" + b"\x00" * (1024 * 1024 + 10))
+    r = upload(tester, make_app(), b"PK" + b"\x00" * (1024 * 1024 + 10))
     assert r.status_code == 413 and "1 MB" in r.json()["detail"]
 
 
-def test_a_third_analysis_at_once_is_turned_away(tester, make_target):
+def test_a_third_analysis_at_once_is_turned_away(tester, make_app):
     from app.routers import apk as apk_router
 
-    target = make_target()
+    target = make_app()
     held = [apk_router._SLOTS.acquire(blocking=False) for _ in range(apk_router.MAX_CONCURRENT)]
     try:
         assert all(held)
@@ -205,10 +234,10 @@ def test_a_third_analysis_at_once_is_turned_away(tester, make_target):
     assert upload(tester, target, build()).status_code == 201  # the slot came back
 
 
-def test_a_failed_analysis_gives_its_slot_back(tester, make_target):
+def test_a_failed_analysis_gives_its_slot_back(tester, make_app):
     from app.routers import apk as apk_router
 
-    target = make_target()
+    target = make_app()
     for _ in range(apk_router.MAX_CONCURRENT + 2):
         assert upload(tester, target, b"not a zip").status_code == 422
     assert upload(tester, target, build()).status_code == 201
@@ -217,8 +246,8 @@ def test_a_failed_analysis_gives_its_slot_back(tester, make_target):
 # ── Who may ──────────────────────────────────────────────────────────────────
 
 
-def test_a_developer_can_read_analyses_but_not_upload(make_user, login, make_target, client):
-    target = make_target()
+def test_a_developer_can_read_analyses_but_not_upload(make_user, login, make_app, client):
+    target = make_app()
     tester = login(make_user(Role.TESTER))
     analysis = upload(tester, target, build()).json()
     tester.post("/api/auth/logout")
@@ -230,8 +259,8 @@ def test_a_developer_can_read_analyses_but_not_upload(make_user, login, make_tar
     assert dev.get(f"/api/apk/{analysis['id']}/findings").status_code == 200
 
 
-def test_another_organizations_analysis_is_not_found(make_user, login, make_target, db):
-    target = make_target()
+def test_another_organizations_analysis_is_not_found(make_user, login, make_app, db):
+    target = make_app()
     tester = login(make_user(Role.TESTER))
     analysis = upload(tester, target, build()).json()
     tester.post("/api/auth/logout")
@@ -249,10 +278,8 @@ def test_another_organizations_analysis_is_not_found(make_user, login, make_targ
     assert upload(outsider, target, build()).status_code == 404
 
 
-def test_a_client_viewer_reads_the_findings_but_not_the_analysis(
-    make_user, login, make_target, org
-):
-    target = make_target()
+def test_a_client_viewer_reads_the_findings_but_not_the_analysis(make_user, login, make_app, org):
+    target = make_app()
     tester = login(make_user(Role.TESTER))
     analysis = upload(tester, target, build()).json()
     tester.post("/api/auth/logout")
@@ -264,15 +291,15 @@ def test_a_client_viewer_reads_the_findings_but_not_the_analysis(
     assert upload(viewer, target, build()).status_code == 403
 
 
-def test_upload_needs_a_session(client, make_target):
-    assert upload(client, make_target(), build()).status_code == 401
+def test_upload_needs_a_session(client, make_app):
+    assert upload(client, make_app(), build()).status_code == 401
 
 
 # ── The next build ───────────────────────────────────────────────────────────
 
 
-def test_the_same_build_again_duplicates_nothing(tester, db, make_target):
-    target = make_target()
+def test_the_same_build_again_duplicates_nothing(tester, db, make_app):
+    target = make_app()
     upload(tester, target, build())
     before = {k: f.id for k, f in apk_findings(db, target).items()}
     again = upload(tester, target, build()).json()
@@ -290,8 +317,8 @@ def test_the_same_build_again_duplicates_nothing(tester, db, make_target):
     }
 
 
-def test_a_fixed_build_lists_what_is_gone_and_closes_nothing(tester, db, make_target):
-    target = make_target()
+def test_a_fixed_build_lists_what_is_gone_and_closes_nothing(tester, db, make_app):
+    target = make_app()
     upload(tester, target, build(version="1.0.0"))
     fixed = upload(tester, target, build(debuggable=False, secret=True, version="1.1.0")).json()
 
@@ -316,8 +343,8 @@ def test_a_fixed_build_lists_what_is_gone_and_closes_nothing(tester, db, make_ta
     assert rows["secret:stripe_secret_key"]["in_latest_scan"] is True
 
 
-def test_a_finding_closed_as_fixed_that_is_back_is_reopened(tester, db, make_target):
-    target = make_target()
+def test_a_finding_closed_as_fixed_that_is_back_is_reopened(tester, db, make_app):
+    target = make_app()
     upload(tester, target, build())
     f = apk_findings(db, target)["debuggable"]
     f.status = FindingStatus.CLOSED
@@ -329,8 +356,8 @@ def test_a_finding_closed_as_fixed_that_is_back_is_reopened(tester, db, make_tar
     assert apk_findings(db, target)["debuggable"].status == FindingStatus.REOPENED
 
 
-def test_a_human_confirmed_severity_survives_the_next_build(tester, db, make_target):
-    target = make_target()
+def test_a_human_confirmed_severity_survives_the_next_build(tester, db, make_app):
+    target = make_app()
     upload(tester, target, build())
     f = apk_findings(db, target)["debuggable"]
     f.severity = Severity.LOW
@@ -340,23 +367,20 @@ def test_a_human_confirmed_severity_survives_the_next_build(tester, db, make_tar
     assert apk_findings(db, target)["debuggable"].severity == Severity.LOW
 
 
-def test_two_apps_on_one_target_are_tracked_apart(tester, db, make_target):
-    target = make_target()
-    upload(tester, target, build(package="com.example.app"))
-    other = upload(tester, target, build(package="com.example.admin", debuggable=False)).json()
-    assert other["summary"] is None  # the first analysis of *this* app
-    rows = tester.get(f"/api/targets/{target.id}/findings").json()
-    # The second app not being debuggable says nothing about the first.
-    assert all(r["in_latest_scan"] for r in rows)
-    assert {r["endpoint"].split("/")[2] for r in rows} == {"com.example.app", "com.example.admin"}
+def test_another_apps_build_is_refused_on_this_apps_target(tester, db, make_app):
+    target = make_app(package="com.example.app")
+    r = upload(tester, target, build(package="com.example.admin"))
+    assert r.status_code == 422
+    assert "com.example.admin, not com.example.app" in r.json()["detail"]
+    assert db.scalar(select(ApkAnalysis)) is None
 
 
 def test_an_incomplete_check_does_not_make_its_findings_look_fixed(
-    tester, db, make_target, monkeypatch
+    tester, db, make_app, monkeypatch
 ):
     from app.routers import apk as apk_router
 
-    target = make_target()
+    target = make_app()
     upload(tester, target, build(secret=True))
 
     real = apk_router.apk_engine.analyze
@@ -365,7 +389,7 @@ def test_an_incomplete_check_does_not_make_its_findings_look_fixed(
         # The asset that holds the key is too large to read this time.
         return real(
             path,
-            target_host=kw["target_host"],
+            target_hosts=kw["target_hosts"],
             limits=apk_router.apk_engine.Limits(max_entry_bytes=3000),
         )
 
@@ -389,8 +413,8 @@ def test_an_incomplete_check_does_not_make_its_findings_look_fixed(
 # ── Fitting in with the rest ─────────────────────────────────────────────────
 
 
-def test_remediation_is_the_apk_checks_own_advice(tester, db, make_target):
-    target = make_target()
+def test_remediation_is_the_apk_checks_own_advice(tester, db, make_app):
+    target = make_app()
     upload(tester, target, build())
     f = apk_findings(db, target)["debuggable"]
     r = tester.get(f"/api/findings/{f.id}/remediation")
@@ -401,8 +425,8 @@ def test_remediation_is_the_apk_checks_own_advice(tester, db, make_target):
     assert any("developer.android.com" in ref for ref in advice["references"])
 
 
-def test_an_apk_finding_cannot_be_retested_over_the_network(make_user, login, db, make_target):
-    target = make_target(ready=True)
+def test_an_apk_finding_cannot_be_retested_over_the_network(make_user, login, db, make_app):
+    target = make_app()
     lead = login(make_user(Role.LEAD, email="lead2@example.test"))
     upload(lead, target, build())
     f = apk_findings(db, target)["debuggable"]
@@ -448,11 +472,11 @@ def test_a_network_scan_does_not_retire_apk_findings(db, make_target, make_user)
     assert in_latest_scan(finding, latest) is True
 
 
-def test_reports_follow_the_latest_build(tester, db, make_target):
+def test_reports_follow_the_latest_build(tester, db, make_app):
     from app.models import Project, User
     from app.reporting.dataset import build_dataset
 
-    target = make_target()
+    target = make_app()
     upload(tester, target, build(version="1.0.0"))
     upload(tester, target, build(debuggable=False, version="1.1.0", code=2))
     db.expire_all()
@@ -463,10 +487,15 @@ def test_reports_follow_the_latest_build(tester, db, make_target):
     assert "Android app is debuggable" in gone and "Android app is debuggable" not in current
     assert any(t.startswith("Exported service") for t in current)
     assert all(f["engine"] == "apk" for f in data["findings"])
+    # The app's builds stand where another target's scans would.
+    (row,) = data["coverage"]["targets"]
+    assert (row["hostname"], row["scans"], row["latest_profile"]) == ("com.example.app", 2, "apk")
+    assert row["latest_checks"] == 5 and row["last_scan_at"]
+    assert data["coverage"]["last_scan_at"] == row["last_scan_at"]
 
 
-def test_deleting_the_target_removes_its_analyses(make_user, login, db, make_target):
-    target = make_target()
+def test_deleting_the_target_removes_its_analyses(make_user, login, db, make_app):
+    target = make_app()
     lead = login(make_user(Role.LEAD, email="lead3@example.test"))
     assert upload(lead, target, build()).status_code == 201
     r = lead.delete(f"/api/targets/{target.id}")
@@ -478,38 +507,192 @@ def test_deleting_the_target_removes_its_analyses(make_user, login, db, make_tar
 
 
 def test_false_positive_memory_applies_to_apk_findings(
-    make_user, login, db, make_target, make_project
+    make_user, login, db, make_app, make_project
 ):
     from app import suppressions
 
     admin = make_user(Role.ADMIN, email="adm@example.test")
     lead = login(make_user(Role.LEAD, email="lead4@example.test"))
-    project = make_project(status=ProjectStatus.ACTIVE)
-    first = make_target(project=project)
+    first = make_app(project=make_project(status=ProjectStatus.ACTIVE))
     upload(lead, first, build(debuggable=False))
     f = apk_findings(db, first)["exported:service:com.example.app.Sync"]
     suppressions.create_rule(db, f, admin, reason="the sync service is public by design")
     db.commit()
 
-    second = make_target_other(db, project, first)
+    # The same app in another project of the same organization.
+    second = make_app(project=make_project(status=ProjectStatus.ACTIVE))
     upload(lead, second, build(debuggable=False))
     again = apk_findings(db, second)["exported:service:com.example.app.Sync"]
     assert again.status == FindingStatus.FALSE_POSITIVE
     assert again.suppressed_by_rule_id is not None
 
 
-def make_target_other(db, project, like):
-    from app.models import Target
+# ── A mobile app is a target ─────────────────────────────────────────────────
 
-    t = Target(
-        project_id=project.id,
-        type="web_app",
-        label="Second",
-        base_url="https://second.example.test",
-        hostname="second.example.test",
-        verification_token="t2",
-        created_by=like.created_by,
-    )
-    db.add(t)
+
+@pytest.fixture
+def lead(make_user, login):
+    return login(make_user(Role.LEAD, email="lead-app@example.test"))
+
+
+def test_adding_an_apk_to_a_project_creates_the_apps_target(lead, db, make_project):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    r = add_app(lead, project, build(package="com.acme.shop"))
+    assert r.status_code == 201, r.text
+    body = r.json()
+    target = db.get(Target, uuid.UUID(body["target_id"]))
+    assert target.type == TargetType.MOBILE_APP
+    assert (target.project_id, target.hostname) == (project.id, "com.acme.shop")
+    assert target.base_url == "android://com.acme.shop"
+    assert target.label == "Example"  # the app's own label
+    assert body["target_hostname"] == "com.acme.shop"
+    assert set(apk_findings(db, target)) == {"debuggable", "exported:service:com.acme.shop.Sync"}
+
+    created = db.scalar(select(AuditLog).where(AuditLog.action == "target.create"))
+    assert created.target_id == target.id
+    assert created.details == {
+        "base_url": "android://com.acme.shop",
+        "type": "mobile_app",
+        "from": "apk",
+    }
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "apk.analyze")) is not None
+
+
+def test_the_next_build_added_to_the_project_goes_to_the_same_target(lead, db, make_project):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    first = add_app(lead, project, build(version="1.0.0", code=1)).json()
+    second = add_app(lead, project, build(version="1.1.0", code=2, debuggable=False)).json()
+    assert second["target_id"] == first["target_id"]
+    assert second["summary"]["previous_version_name"] == "1.0.0"
+    assert second["summary"]["counts"]["no_longer_observed"] == 1
+    targets = db.scalars(select(Target).where(Target.project_id == project.id)).all()
+    assert len(targets) == 1
+
+
+def test_two_apps_in_one_project_are_two_targets(lead, db, make_project):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    shop = add_app(lead, project, build(package="com.acme.shop")).json()
+    admin = add_app(lead, project, build(package="com.acme.admin", debuggable=False)).json()
+    assert shop["target_id"] != admin["target_id"]
+    assert admin["summary"] is None  # the first build of *this* app
+    # The second app not being debuggable says nothing about the first.
+    rows = lead.get(f"/api/projects/{project.id}/findings").json()
+    assert {r["target_hostname"] for r in rows} == {"com.acme.shop", "com.acme.admin"}
+    assert all(r["in_latest_scan"] for r in rows)
+
+
+def test_a_tester_adds_builds_but_not_a_new_app(make_user, login, db, make_project, make_app):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    existing = make_app(project=project, package="com.example.app")
+    tester = login(make_user(Role.TESTER))
+    # The app is already a target: a build for it is scans:run.
+    r = add_app(tester, project, build(package="com.example.app"))
+    assert r.status_code == 201 and r.json()["target_id"] == str(existing.id)
+    # A new app would be a new target: targets:manage.
+    r = add_app(tester, project, build(package="com.example.other"))
+    assert r.status_code == 403 and "targets:manage" in r.json()["detail"]
+    assert db.scalar(select(Target).where(Target.hostname == "com.example.other")) is None
+
+
+def test_an_app_cannot_be_added_to_a_closed_project(lead, db, make_project):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    project.status = ProjectStatus.CLOSED
     db.commit()
-    return t
+    r = add_app(lead, project, build())
+    assert r.status_code == 409 and "closed project" in r.json()["detail"]
+
+
+def test_a_package_that_is_not_an_application_id_is_refused(lead, db, make_project):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    for package in ("nodots", "com.example/../../etc", "com.exa mple.app", "com." + "a" * 300):
+        r = add_app(lead, project, build(package=package))
+        assert r.status_code == 422, package
+        assert "not a valid Android application id" in r.json()["detail"]
+    assert db.scalar(select(Target)) is None
+
+
+def test_an_apk_is_not_attached_to_a_web_target(lead, make_target):
+    r = upload(lead, make_target(), build())
+    assert r.status_code == 409 and "mobile app target of its own" in r.json()["detail"]
+
+
+def test_the_projects_own_backends_are_recognised_in_the_app(lead, db, make_project, make_target):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    make_target(project=project)  # https://api.example.test
+    data = b.apk(
+        b.manifest(components=[b.launcher_activity()]),
+        dex_files=[b.dex(strings=["http://api.example.test/v1/login"])],
+    )
+    body = add_app(lead, project, data).json()
+    target = db.get(Target, uuid.UUID(body["target_id"]))
+    f = apk_findings(db, target)["cleartext_urls"]
+    assert f.severity == Severity.MEDIUM
+    assert "this project's own targets (api.example.test)" in f.description
+
+
+def test_a_mobile_app_target_is_never_scanned_or_verified(lead, db, make_app):
+    target = make_app()
+    gate = lead.get(f"/api/targets/{target.id}/gate").json()
+    assert gate["actionable"] is False
+    assert gate["reasons"] == [
+        "A mobile app is analysed from its APK; it is not scanned over the network"
+    ]
+    row = lead.get(f"/api/targets/{target.id}").json()
+    assert row["type"] == "mobile_app" and row["actionable"] is False
+
+    not_for_apps = [
+        ("post", f"/api/targets/{target.id}/verify/dns", None),
+        ("post", f"/api/targets/{target.id}/verify/well-known", None),
+        ("post", f"/api/targets/{target.id}/ready", None),
+        ("put", f"/api/targets/{target.id}/scan-settings", {"excluded_paths": ["/x"]}),
+        ("put", f"/api/targets/{target.id}/auth", {"kind": "none"}),
+        ("post", f"/api/targets/{target.id}/preflight", None),
+    ]
+    for method, path, body in not_for_apps:
+        r = (
+            getattr(lead, method)(path, json=body)
+            if body is not None
+            else getattr(lead, method)(path)
+        )
+        assert r.status_code == 409, (path, r.status_code, r.text)
+    letter = {"file": ("letter.pdf", io.BytesIO(b"%PDF-1.4 letter"), "application/pdf")}
+    assert lead.put(f"/api/targets/{target.id}/verify/letter", files=letter).status_code == 409
+    scan = lead.post(f"/api/targets/{target.id}/scans", json={"profile": "quick"})
+    assert scan.status_code == 409, scan.text
+    spec = lead.post(
+        f"/api/targets/{target.id}/specs/text", json={"filename": "s.md", "content": "GET /a - x"}
+    )
+    assert spec.status_code == 409, spec.text
+    db.expire_all()
+    assert db.get(Target, target.id).verification_status.value == "unverified"
+
+
+def test_a_mobile_app_is_not_made_from_an_address_or_a_type_change(
+    lead, make_project, make_target, make_app
+):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    r = lead.post(
+        f"/api/projects/{project.id}/targets",
+        json={"type": "mobile_app", "base_url": "https://app.example.test", "label": ""},
+    )
+    assert r.status_code == 422 and "uploading its APK" in r.json()["detail"]
+    r = lead.post(
+        f"/api/projects/{project.id}/targets/bulk",
+        json={"type": "mobile_app", "default_scheme": "https", "lines": ["a.example.test"]},
+    )
+    assert r.status_code == 422
+    web = make_target(project=project)
+    assert lead.patch(f"/api/targets/{web.id}", json={"type": "mobile_app"}).status_code == 422
+    app = make_app(project=project)
+    assert lead.patch(f"/api/targets/{app.id}", json={"type": "web_app"}).status_code == 409
+    # Its label can still be edited.
+    assert lead.patch(f"/api/targets/{app.id}", json={"label": "Shop"}).status_code == 200
+
+
+def test_the_projects_target_list_shows_an_apps_last_analysis(lead, make_project):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    add_app(lead, project, build())
+    (row,) = lead.get(f"/api/projects/{project.id}/targets").json()
+    assert row["type"] == "mobile_app" and row["hostname"] == "com.example.app"
+    assert row["last_scan_status"] == "completed" and row["last_scan_at"]
+    assert row["open_findings"]["high"] == 1 and row["open_findings"]["medium"] == 1

@@ -16,7 +16,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import audit
 from app.deps import DbSession, HumanOnly, client_ip, require
-from app.enums import CatalogFunctionStatus
+from app.enums import CatalogFunctionStatus, TargetType
+from app.gate import MOBILE_APP_REASON
 from app.models import CatalogFunction, SpecDocument, Target, User
 from app.offline import service as offline_service
 from app.rbac import Permission
@@ -54,6 +55,9 @@ def _ingest(
 ) -> SpecDocument:
     offline_service.assert_mutations(db)
     offline_service.assert_module(db, "focus")
+    if target.type == TargetType.MOBILE_APP:
+        # A function catalog scopes a Focus scan; a mobile app is never scanned.
+        raise HTTPException(status.HTTP_409_CONFLICT, MOBILE_APP_REASON)
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded spec is empty")
     if len(data) > MAX_BYTES:

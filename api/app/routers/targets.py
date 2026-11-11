@@ -22,6 +22,7 @@ from app.enums import (
     Severity,
     TargetAuthKind,
     TargetStatus,
+    TargetType,
     VerificationMethod,
     VerificationStatus,
 )
@@ -106,16 +107,30 @@ def list_targets(project_id: uuid.UUID, user: TReader, db: DbSession) -> list[Ta
         )
     }
 
+    # A mobile app has analyses where another target has scans: its newest
+    # analysis is its "last scan", and an analysis that is stored has completed.
+    last_analyses = dict(
+        db.execute(
+            select(ApkAnalysis.target_id, func.max(ApkAnalysis.created_at))
+            .where(ApkAnalysis.project_id == project_id)
+            .group_by(ApkAnalysis.target_id)
+        ).all()
+    )
+
     out = []
     for t in targets:
         counts = open_counts.get(t.id, {})
         last = last_scans.get(t.id)
+        last_at = last.created_at if last else None
+        last_status = last.status if last else None
+        if t.type == TargetType.MOBILE_APP and t.id in last_analyses:
+            last_at, last_status = last_analyses[t.id], ScanStatus.COMPLETED
         out.append(
             TargetSummaryOut(
                 **target_row_out(t).model_dump(),
                 open_findings={sev: counts.get(sev, 0) for sev in Severity},
-                last_scan_at=last.created_at if last else None,
-                last_scan_status=last.status if last else None,
+                last_scan_at=last_at,
+                last_scan_status=last_status,
             )
         )
     return out
@@ -132,6 +147,7 @@ def create_target(
     eng = get_project_or_404(db, actor, project_id)
     if eng.status == ProjectStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
+    _refuse_mobile_type(body.type)
     # License: respect expiry grace and the target cap (no-op when unlicensed).
     offline_service.assert_mutations(db)
     offline_service.assert_capacity(db)
@@ -171,6 +187,24 @@ def create_target(
     return target_out(target)
 
 
+def _require_network_target(target: Target) -> None:
+    """Verification, credentials, scan settings and readiness are about an
+    address on the network. A mobile app target has none."""
+    if target.type == TargetType.MOBILE_APP:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This does not apply to a mobile app target: it is analysed from its APK, "
+            "not reached over the network",
+        )
+
+
+def _refuse_mobile_type(kind: TargetType | None) -> None:
+    if kind == TargetType.MOBILE_APP:
+        raise HTTPException(
+            422, "A mobile app is added by uploading its APK, not by an address or a type change"
+        )
+
+
 def _address_warning(hostname: str, project: Project) -> str | None:
     """Why scans of a literal IP would be blocked by egress policy, if they would be."""
     try:
@@ -200,6 +234,7 @@ def bulk_create_targets(
     project = get_project_or_404(db, actor, project_id)
     if project.status == ProjectStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
+    _refuse_mobile_type(body.type)
 
     entries = [
         (n, line.strip())
@@ -292,7 +327,10 @@ def update_target(
     target = get_target_or_404(db, actor, target_id)
     if body.label is not None:
         target.label = body.label
-    if body.type is not None:
+    if body.type is not None and body.type != target.type:
+        # An app does not become an address, nor an address an app.
+        _refuse_mobile_type(body.type)
+        _require_network_target(target)
         target.type = body.type
     if body.tech_stack is not None:
         target.tech_stack = body.tech_stack
@@ -328,6 +366,7 @@ def set_target_auth(
     value is encrypted at rest; everything else is stored as plain config. On an
     edit, omit ``secret`` to keep the stored one."""
     target = get_target_or_404(db, actor, target_id)
+    _require_network_target(target)
     try:
         kind, config, secret = target_auth.to_storage(body, target)
     except ValueError as e:
@@ -514,6 +553,7 @@ def set_target_scan_settings(
     from app.scanning import target_settings
 
     target = get_target_or_404(db, actor, target_id)
+    _require_network_target(target)
     try:
         new = target_settings.TargetScanSettings(**body)
     except ValidationError as e:
@@ -595,6 +635,7 @@ def _run_check(
     target_id: uuid.UUID, method: VerificationMethod, actor: User, db: DbSession, request: Request
 ) -> TargetOut:
     target = get_target_or_404(db, actor, target_id)
+    _require_network_target(target)
     if target.verification_status == VerificationStatus.VERIFIED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Target is already verified")
     token = target.verification_token or ""
@@ -731,6 +772,7 @@ async def upload_letter(
     file: UploadFile = File(...),
 ) -> TargetOut:
     target = get_target_or_404(db, actor, target_id)
+    _require_network_target(target)
     if target.verification_status == VerificationStatus.VERIFIED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Target is already verified")
     doc = await store_upload(file, DocumentKind.AUTHORIZATION_LETTER, actor)
@@ -843,6 +885,8 @@ async def upload_shared_letter(
     ).all()
     if len(targets) != len(ids):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Some targets aren't in this project")
+    for t in targets:
+        _require_network_target(t)
     already = [t.hostname for t in targets if t.verification_status == VerificationStatus.VERIFIED]
     if already:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Already verified: {', '.join(already)}")
@@ -967,6 +1011,7 @@ def revoke_verification(
 @router.post("/targets/{target_id}/ready", response_model=TargetOut)
 def mark_ready(target_id: uuid.UUID, actor: TManager, db: DbSession, request: Request) -> TargetOut:
     target = get_target_or_404(db, actor, target_id)
+    _require_network_target(target)
     if target.verification_status != VerificationStatus.VERIFIED:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Ownership must be verified before a target is ready"

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import struct
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -157,10 +158,22 @@ def _metadata(ctx: checks.Context, apk: ApkArchive) -> dict[str, Any]:
     }
 
 
-def analyze(path: str, *, target_host: str = "", limits: Limits | None = None) -> ApkReport:
-    """Analyse the APK at ``path``. ``target_host`` is the host name of the
-    target the app belongs to, so its own backend is recognised among the URLs
-    the app carries. Raises :class:`ApkError` when the file is not an APK."""
+def analyze(
+    path: str,
+    *,
+    target_host: str = "",
+    target_hosts: Collection[str] = (),
+    limits: Limits | None = None,
+) -> ApkReport:
+    """Analyse the APK at ``path``. ``target_hosts`` (or the single
+    ``target_host``) are the host names of the backends the app belongs to —
+    the project's other targets — so its own servers are recognised among the
+    URLs the app carries. Raises :class:`ApkError` when the file is not an APK."""
+    hosts = tuple(
+        dict.fromkeys(
+            h.strip().lower().rstrip(".") for h in (target_host, *target_hosts) if h and h.strip()
+        )
+    )
     with ApkArchive(path, limits) as apk:
         model, table, table_detail = _read_manifest(apk)
         ctx = checks.Context(
@@ -168,7 +181,7 @@ def analyze(path: str, *, target_host: str = "", limits: Limits | None = None) -
             manifest=model,
             signing=signing.SigningInfo(),
             corpus=content.Corpus(),
-            target_host=target_host.strip().lower().rstrip("."),
+            target_hosts=hosts,
         )
         if table_detail and (model.unresolved or model.network_security_config is None):
             ctx.unfinished(checks.MANIFEST, table_detail)
@@ -180,7 +193,7 @@ def analyze(path: str, *, target_host: str = "", limits: Limits | None = None) -
             ctx.unfinished(checks.SIGNING, f"the signature could not be read ({type(e).__name__})")
         checks.load_network_config(ctx)
         try:
-            ctx.corpus = content.scan(apk, table, ctx.target_host)
+            ctx.corpus = content.scan(apk, table, ctx.target_hosts)
         except Exception as e:  # noqa: BLE001
             log.exception("could not scan the contents of %s", model.package)
             for name in (checks.NETWORK, checks.SECRETS, checks.CODE):

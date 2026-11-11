@@ -31,9 +31,10 @@ export function initials(nameOrEmail: string): string {
   return chars.toUpperCase();
 }
 
-/** A target's base URL without the default https:// scheme, so IPs and ports read at a glance. */
+/** A target's base URL without the default https:// scheme, so IPs and ports read at a glance.
+ *  A mobile app's address (android://com.example.app) reads as its package name. */
 export function displayAddress(baseUrl: string): string {
-  return baseUrl.replace(/^https:\/\//, "");
+  return baseUrl.replace(/^(https|android):\/\//, "");
 }
 
 /** Where "now" sits relative to an authorization window, e.g. "opens in 3 days",

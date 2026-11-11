@@ -12,8 +12,8 @@ function analysis(over: Partial<ApkAnalysis> = {}): ApkAnalysis {
     id: "a1",
     project_id: "p1",
     target_id: "t1",
-    target_hostname: "api.example.test",
-    target_label: "Shop API",
+    target_hostname: "com.example.shop",
+    target_label: "Shop",
     project_name: "Q4 assessment",
     filename: "shop-release.apk",
     size: 7_340_032,
@@ -108,24 +108,25 @@ const FINDING: FindingRow = {
   in_latest_scan: true,
 };
 
-const TARGETS = [
-  { id: "t1", project_id: "p1", hostname: "api.example.test", label: "Shop API", project_name: "Q4 assessment" },
-  { id: "t2", project_id: "p1", hostname: "admin.example.test", label: "", project_name: "Q4 assessment" },
+const PROJECTS = [
+  { id: "p1", name: "Q4 assessment", organization_name: "Acme", status: "active" },
+  { id: "p2", name: "Mobile release", organization_name: "Acme", status: "draft" },
+  { id: "p3", name: "Last year", organization_name: "Acme", status: "closed" },
 ];
 
 function api(list: ApkAnalysis[], one: ApkAnalysisDetail = detail(), upload?: () => unknown) {
   return stubApi((method, path) => {
     if (method === "GET" && path === "/apk") return list;
-    if (method === "GET" && path === "/targets") return TARGETS;
-    if (method === "POST" && /^\/targets\/t[12]\/apk$/.test(path)) return upload ? upload() : one;
+    if (method === "GET" && path === "/projects") return PROJECTS;
+    if (method === "POST" && /^\/projects\/p[12]\/apk$/.test(path)) return upload ? upload() : one;
     if (method === "GET" && path === `/apk/${one.id}`) return one;
     if (method === "GET" && path === `/apk/${one.id}/findings`) return [FINDING];
     return undefined;
   });
 }
 
-async function pickTarget(name: RegExp) {
-  await userEvent.click(screen.getByRole("combobox", { name: "Target" }));
+async function pickProject(name: RegExp) {
+  await userEvent.click(screen.getByRole("combobox", { name: "Project" }));
   await userEvent.click(await screen.findByRole("option", { name }));
 }
 
@@ -145,13 +146,13 @@ describe("MobileAppsPage", () => {
     expect(screen.queryByRole("button", { name: "Analyse APK" })).not.toBeInTheDocument();
   });
 
-  it("lists every analysed build with its target and what it found", async () => {
+  it("lists every analysed build with its project and what it found", async () => {
     api([
       analysis(),
       analysis({
         id: "a0",
         target_id: "t2",
-        target_hostname: "admin.example.test",
+        target_hostname: "com.example.admin",
         target_label: "",
         package: "com.example.admin",
         app_label: "Admin",
@@ -169,25 +170,25 @@ describe("MobileAppsPage", () => {
     expect(within(newest).getByText("com.example.shop")).toBeInTheDocument();
     expect(within(newest).getByText("2 new")).toBeInTheDocument();
     expect(within(newest).getByText("24 → 34")).toBeInTheDocument();
-    // The target it belongs to, linked to that target's page.
-    expect(within(newest).getByRole("link", { name: "api.example.test" })).toHaveAttribute(
+    // The app is a target: its package leads to its page, its project to the project.
+    expect(within(newest).getByRole("link", { name: "com.example.shop" })).toHaveAttribute(
       "href",
       "/projects/p1/targets/t1",
     );
-    expect(within(newest).getByText("Shop API · Q4 assessment")).toBeInTheDocument();
+    expect(within(newest).getByRole("link", { name: "Q4 assessment" })).toHaveAttribute("href", "/projects/p1");
     const older = screen.getByText("2.2.0 (38)").closest("tr")!;
     expect(within(older).getByText("1 reopened")).toBeInTheDocument();
     expect(within(older).getByText("partial")).toHaveAttribute("title", expect.stringContaining("larger than 48 MB"));
   });
 
-  it("searches across app, package, target and project", async () => {
+  it("searches across app, package and project", async () => {
     api([
       analysis(),
-      analysis({ id: "a0", package: "com.example.admin", app_label: "Admin", target_hostname: "admin.example.test" }),
+      analysis({ id: "a0", package: "com.example.admin", app_label: "Admin", target_hostname: "com.example.admin", project_name: "Mobile release" }),
     ]);
     renderApp(<MobileAppsPage />, { permissions: [] });
     await screen.findByText("com.example.shop");
-    await userEvent.type(screen.getByRole("searchbox", { name: "Search analysed apps" }), "admin.example");
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search analysed apps" }), "mobile release");
     await waitFor(() => expect(screen.queryByText("com.example.shop")).not.toBeInTheDocument());
     expect(screen.getByText("com.example.admin")).toBeInTheDocument();
     await userEvent.clear(screen.getByRole("searchbox", { name: "Search analysed apps" }));
@@ -195,7 +196,7 @@ describe("MobileAppsPage", () => {
     expect(await screen.findByText("No analysed apps match")).toBeInTheDocument();
   });
 
-  it("needs a target and a file, uploads to that target, and opens the analysis", async () => {
+  it("needs a project and a file, adds the app to that project, and opens the analysis", async () => {
     const calls = api([], detail());
     renderApp(<MobileAppsPage />, { permissions: ["scans:run", "findings:read"] });
     await screen.findByText("No app analysed yet");
@@ -204,16 +205,19 @@ describe("MobileAppsPage", () => {
     const form = await screen.findByRole("dialog", { name: "Analyse an APK" });
     const submit = within(form).getByRole("button", { name: "Analyse" });
     expect(submit).toBeDisabled();
-    await pickTarget(/admin\.example\.test/);
-    expect(submit).toBeDisabled(); // a target alone is not enough
+    // A closed project's targets are frozen, so it is not offered.
+    await userEvent.click(screen.getByRole("combobox", { name: "Project" }));
+    expect(screen.queryByRole("option", { name: /Last year/ })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("option", { name: /Mobile release/ }));
+    expect(submit).toBeDisabled(); // a project alone is not enough
     const file = new File([new Uint8Array([0x50, 0x4b, 3, 4])], "shop-release.apk");
     await userEvent.upload(within(form).getByLabelText("APK file"), file);
     expect(within(form).getByText(/shop-release\.apk/)).toBeInTheDocument();
     await userEvent.click(submit);
 
     const result = await screen.findByRole("dialog", { name: "Shop" });
-    expect(calls).toContain("POST /targets/t2/apk");
-    expect(within(result).getByText("com.example.shop · 2.3.0 (41) · api.example.test")).toBeInTheDocument();
+    expect(calls).toContain("POST /projects/p2/apk");
+    expect(within(result).getByText("com.example.shop · 2.3.0 (41)")).toBeInTheDocument();
     expect(within(result).getByText("v1 + v2")).toBeInTheDocument();
     // The findings this build was seen with, from its own endpoint.
     expect(await within(result).findByText("Android app is debuggable")).toBeInTheDocument();
@@ -229,10 +233,10 @@ describe("MobileAppsPage", () => {
     await screen.findByText("2.3.0 (41)");
     await userEvent.click(screen.getByRole("button", { name: "Analyse APK" }));
     const form = await screen.findByRole("dialog", { name: "Analyse an APK" });
-    await pickTarget(/api\.example\.test/);
+    await pickProject(/Q4 assessment/);
     await userEvent.upload(within(form).getByLabelText("APK file"), new File(["nope"], "notes.apk"));
     await userEvent.click(within(form).getByRole("button", { name: "Analyse" }));
-    await waitFor(() => expect(calls).toContain("POST /targets/t1/apk"));
+    await waitFor(() => expect(calls).toContain("POST /projects/p1/apk"));
     await waitFor(() => expect(within(form).getByRole("button", { name: "Analyse" })).toBeEnabled());
     expect(within(form).getByText(/notes\.apk/)).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Shop" })).not.toBeInTheDocument();

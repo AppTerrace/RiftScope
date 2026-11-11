@@ -6,6 +6,7 @@ import {
   FileText,
   Play,
   ShieldCheck,
+  Smartphone,
   SquarePen,
   Swords,
   Upload,
@@ -529,9 +530,12 @@ function TargetsPanel({ project: e }: { project: Project }) {
   });
   const rows = targets.data ?? [];
   const paging = usePagination(rows, TARGETS_PAGE_SIZE);
-  const actionable = rows.filter((t) => t.actionable).length;
+  // A mobile app is analysed from its file: it has no gate to pass and no
+  // ownership to verify, so it is left out of both counts.
+  const network = rows.filter((t) => t.type !== "mobile_app");
+  const actionable = network.filter((t) => t.actionable).length;
 
-  const selectable = (t: TargetSummary) => t.verification_status !== "verified";
+  const selectable = (t: TargetSummary) => t.type !== "mobile_app" && t.verification_status !== "verified";
   // Rows can change under a selection (verified, deleted); only live, selectable ones count.
   const chosen = rows.filter((t) => selected.has(t.id) && selectable(t));
   const pageSelectable = paging.pageItems.filter(selectable);
@@ -562,9 +566,9 @@ function TargetsPanel({ project: e }: { project: Project }) {
         title="Targets"
         actions={
           <div className="flex items-center gap-2">
-            {rows.length > 0 && (
+            {network.length > 0 && (
               <Badge tone="outline" mono>
-                {actionable}/{rows.length} actionable
+                {actionable}/{network.length} actionable
               </Badge>
             )}
             {canManage && e.status !== "closed" && <AddTargetsDialog project={e} />}
@@ -623,6 +627,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
               {paging.pageItems.map((t) => {
                 const vs = VERIFICATION_STATUS[t.verification_status];
                 const to = targetPath(e.id, t.id);
+                const app = t.type === "mobile_app";
                 return (
                   <Tr key={t.id} className="cursor-pointer" onClick={() => navigate(to)}>
                     {canSelect && (
@@ -650,7 +655,13 @@ function TargetsPanel({ project: e }: { project: Project }) {
                       </div>
                     </Td>
                     <Td>
-                      <StatusDot tone={vs.tone} label={vs.label} />
+                      {app ? (
+                        <span className="text-xs text-fg-subtle" title="An app is analysed from its file; there is no address to prove ownership of">
+                          Not needed
+                        </span>
+                      ) : (
+                        <StatusDot tone={vs.tone} label={vs.label} />
+                      )}
                     </Td>
                     <Td>
                       <SeverityCounts counts={t.open_findings} />
@@ -658,7 +669,9 @@ function TargetsPanel({ project: e }: { project: Project }) {
                     <Td>
                       {t.last_scan_at && t.last_scan_status ? (
                         <div>
-                          <div className="text-xs text-fg">{SCAN_STATUS[t.last_scan_status].label}</div>
+                          <div className="text-xs text-fg">
+                            {app ? "Analysed" : SCAN_STATUS[t.last_scan_status].label}
+                          </div>
                           <div className="font-mono text-2xs text-fg-subtle tabular-nums">
                             {relativeTime(t.last_scan_at)}
                           </div>
@@ -668,7 +681,15 @@ function TargetsPanel({ project: e }: { project: Project }) {
                       )}
                     </Td>
                     <Td className="text-right">
-                      {t.actionable ? (
+                      {app ? (
+                        <Tooltip content={t.gate_reasons.join(" · ")}>
+                          <span>
+                            <Badge tone="outline">
+                              <Smartphone /> static analysis
+                            </Badge>
+                          </span>
+                        </Tooltip>
+                      ) : t.actionable ? (
                         <Badge tone="accent">
                           <ShieldCheck /> actionable
                         </Badge>

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Plus } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 
 import {
   Badge,
@@ -18,11 +19,15 @@ import {
   SelectValue,
   Spinner,
 } from "@/components/ui";
+import { apkAnalysed } from "@/features/apk/analysed";
+import { ApkFileField } from "@/features/apk/ApkFileField";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { TARGET_TYPE } from "@/lib/labels";
+import { targetPath } from "@/lib/nav";
 import { toast } from "@/lib/toast";
 import type { Project, TargetBulkOutcome, TargetBulkResult, TargetType } from "@/lib/types";
+import type { ApkAnalysisDetail } from "@/lib/types_apk";
 
 /** Matches the API's per-paste limit. */
 const MAX_LINES = 256;
@@ -42,16 +47,25 @@ function entryLines(text: string): string[] {
   return text.split(/\r?\n/);
 }
 
-/** Paste many targets at once: IPs, IP:port, hostnames or URLs, one per line,
- *  each optionally followed by a label. The API checks every line first (a dry
- *  run) so the preview shows exactly what will be added and what will be skipped. */
+/** Add targets to a project, by type.
+ *
+ *  Web apps, APIs and hosts are pasted, many at once: IPs, IP:port, hostnames
+ *  or URLs, one per line, each optionally followed by a label. The API checks
+ *  every line first (a dry run) so the preview shows exactly what will be added
+ *  and what will be skipped.
+ *
+ *  A mobile app has no address: it is added by uploading its APK, which is
+ *  analysed on the spot and becomes a target named after the app's package. */
 export function AddTargetsDialog({ project }: { project: Project }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [type, setType] = useState<TargetType>("web_app");
   const [scheme, setScheme] = useState<Scheme>("https");
   const [text, setText] = useState("");
+  const [apk, setApk] = useState<File | null>(null);
+  const navigate = useNavigate();
   const timer = useRef<number | undefined>(undefined);
+  const mobile = type === "mobile_app";
 
   const lines = useMemo(() => entryLines(text), [text]);
   const entries = lines.filter((l) => l.trim() && !l.trim().startsWith("#")).length;
@@ -77,23 +91,35 @@ export function AddTargetsDialog({ project }: { project: Project }) {
     },
   });
 
+  const addApp = useMutation({
+    mutationFn: () => api.postFile<ApkAnalysisDetail>(`/projects/${project.id}/apk`, apk!),
+    onSuccess: (a) => {
+      apkAnalysed(qc, a);
+      close();
+      // Straight to the app's page, where the build and its findings are.
+      navigate(targetPath(a.project_id, a.target_id));
+    },
+  });
+
   // Re-check the paste shortly after typing stops, so the preview tracks the text.
   const { mutate: runPreview, reset: resetPreview } = preview;
   useEffect(() => {
     window.clearTimeout(timer.current);
-    if (!open || entries === 0 || tooMany) {
+    if (!open || mobile || entries === 0 || tooMany) {
       resetPreview();
       return;
     }
     timer.current = window.setTimeout(() => runPreview(), PREVIEW_DEBOUNCE_MS);
     return () => window.clearTimeout(timer.current);
-  }, [open, text, type, scheme, entries, tooMany, runPreview, resetPreview]);
+  }, [open, mobile, text, type, scheme, entries, tooMany, runPreview, resetPreview]);
 
   function close() {
     setOpen(false);
     setText("");
+    setApk(null);
     preview.reset();
     create.reset();
+    addApp.reset();
   }
 
   const rows = preview.data?.rows ?? [];
@@ -103,33 +129,50 @@ export function AddTargetsDialog({ project }: { project: Project }) {
 
   function onSubmit(ev: FormEvent) {
     ev.preventDefault();
-    if (ready) create.mutate();
+    if (mobile) {
+      if (apk && !addApp.isPending) addApp.mutate();
+    } else if (ready) create.mutate();
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
+    // An upload in flight is not abandoned by a stray click outside.
+    <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : addApp.isPending ? undefined : close())}>
       <Button variant="primary" size="sm" onClick={() => setOpen(true)}>
         <Plus /> Add targets
       </Button>
       <DialogContent
         className="max-w-2xl"
         title="Add targets"
-        description="Paste one target per line. Each starts unverified: nothing can act on it until ownership is proven."
+        description={
+          mobile
+            ? "Upload the app's APK. It is read here — never installed, run or sent anywhere — and becomes a target named after its package."
+            : "Paste one target per line. Each starts unverified: nothing can act on it until ownership is proven."
+        }
         footer={
           <>
             <span className="mr-auto text-xs text-fg-subtle tabular-nums">
-              {tooMany
+              {mobile
+                ? null
+                : tooMany
                 ? `${entries} lines; the limit is ${MAX_LINES} per paste`
                 : entries > 0
                   ? `${entries} line${entries === 1 ? "" : "s"}`
                   : null}
             </span>
             <DialogClose asChild>
-              <Button size="sm">Cancel</Button>
+              <Button size="sm" disabled={addApp.isPending}>
+                Cancel
+              </Button>
             </DialogClose>
-            <Button type="submit" form="add-targets" size="sm" variant="primary" disabled={!ready} loading={create.isPending}>
-              {addable > 0 ? `Add ${addable} target${addable === 1 ? "" : "s"}` : "Add targets"}
-            </Button>
+            {mobile ? (
+              <Button type="submit" form="add-targets" size="sm" variant="primary" disabled={!apk} loading={addApp.isPending}>
+                Add mobile app
+              </Button>
+            ) : (
+              <Button type="submit" form="add-targets" size="sm" variant="primary" disabled={!ready} loading={create.isPending}>
+                {addable > 0 ? `Add ${addable} target${addable === 1 ? "" : "s"}` : "Add targets"}
+              </Button>
+            )}
           </>
         }
       >
@@ -151,6 +194,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
                 </Select>
               </div>
             </Field>
+            {!mobile && (
             <div className="space-y-1.5">
               <div className="text-sm font-medium text-fg">Scheme for bare IPs and hosts</div>
               <Segmented<Scheme>
@@ -163,7 +207,32 @@ export function AddTargetsDialog({ project }: { project: Project }) {
                 ]}
               />
             </div>
+            )}
           </div>
+          {mobile && (
+            <>
+              <ApkFileField
+                id="bt-apk"
+                file={apk}
+                onChange={setApk}
+                disabled={addApp.isPending}
+                hint="An Android APK. If this project already has the app, the upload is analysed as its next build."
+              />
+              {addApp.isPending && (
+                <div role="status" className="flex items-center gap-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
+                  <Spinner />
+                  <span>Uploading and analysing — a large app can take a minute.</span>
+                </div>
+              )}
+              {addApp.isError && (
+                <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
+                  {(addApp.error as ApiError).message}
+                </p>
+              )}
+            </>
+          )}
+          {!mobile && (
+          <>
           <Field
             id="bt-lines"
             label="Targets"
@@ -233,6 +302,8 @@ export function AddTargetsDialog({ project }: { project: Project }) {
             <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
               {(create.error as ApiError).message}
             </p>
+          )}
+          </>
           )}
         </form>
       </DialogContent>

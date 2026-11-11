@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, ListChecks, Radar, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, ListChecks, Radar, ShieldAlert, ShieldCheck, Smartphone, X } from "lucide-react";
 import { useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
@@ -14,6 +14,7 @@ import {
   PanelHeader,
   StatusDot,
 } from "@/components/ui";
+import { ApkBuildsPanel } from "@/features/apk/ApkBuildsPanel";
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
 import { FindingsPanel } from "@/features/findings/FindingsPanel";
@@ -22,6 +23,7 @@ import { ScansPanel } from "@/features/scans/ScansPanel";
 import { SpecCatalogDialog } from "@/features/specs/SpecCatalogDialog";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { displayAddress } from "@/lib/format";
 import { TARGET_TYPE, VERIFICATION_STATUS } from "@/lib/labels";
 import type { SpecDocument } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
@@ -73,6 +75,9 @@ export function TargetPage() {
     return <Navigate to={`/projects/${t.project_id}/targets/${t.id}`} replace />;
   }
   const vs = VERIFICATION_STATUS[t.verification_status];
+  // A mobile app is a file that was analysed, not an address: it has builds
+  // where another target has scans, and no gate, ownership check or login.
+  const app = t.type === "mobile_app";
 
   return (
     <div>
@@ -95,15 +100,26 @@ export function TargetPage() {
             >
               {t.label || t.hostname}
             </h1>
-            <p className="mt-1 truncate font-mono text-xs text-fg-muted">{t.base_url}</p>
+            <p className="mt-1 truncate font-mono text-xs text-fg-muted">{displayAddress(t.base_url)}</p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <StatusDot tone={vs.tone} label={vs.label} />
-              <span className="h-4 w-px bg-border" />
-              <Badge tone={t.status === "ready" ? "accent" : "outline"} mono>
-                {t.status}
+              {!app && (
+                <>
+                  <StatusDot tone={vs.tone} label={vs.label} />
+                  <span className="h-4 w-px bg-border" />
+                  <Badge tone={t.status === "ready" ? "accent" : "outline"} mono>
+                    {t.status}
+                  </Badge>
+                </>
+              )}
+              <Badge tone="outline">
+                {app && <Smartphone />}
+                {TARGET_TYPE[t.type]}
               </Badge>
-              <Badge tone="outline">{TARGET_TYPE[t.type]}</Badge>
-              {t.actionable ? (
+              {app ? (
+                <Badge tone="outline" title={t.gate_reasons.join(" · ")}>
+                  Static analysis
+                </Badge>
+              ) : t.actionable ? (
                 <Badge tone="accent">
                   <ShieldCheck /> Actionable
                 </Badge>
@@ -135,19 +151,31 @@ export function TargetPage() {
       <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
         {/* What happened to this target. */}
         <div className="space-y-5">
-          {can("targets:read") && <ScansPanel targetId={t.id} />}
-          {can("targets:read") && <SchedulesPanel targetId={t.id} />}
+          {app
+            ? can("targets:read") && <ApkBuildsPanel target={t} />
+            : can("targets:read") && (
+                <>
+                  <ScansPanel targetId={t.id} />
+                  <SchedulesPanel targetId={t.id} />
+                </>
+              )}
           {can("findings:read") && <FindingsPanel targetId={t.id} />}
           {can("audit:read") && <ActivityPanel targetId={t.id} />}
         </div>
 
         {/* Whether it may be tested, and the controls that change that. */}
         <div className="space-y-5">
-          <GatePanel target={t} />
-          <TargetVerificationPanel target={t} />
-          {can("targets:manage") && <TargetAuthPanel target={t} />}
-          {can("targets:read") && <TargetScanSettingsPanel target={t} />}
-          {can("scans:run") && <CatalogPanel target={t} />}
+          {app ? (
+            <AppPanel />
+          ) : (
+            <>
+              <GatePanel target={t} />
+              <TargetVerificationPanel target={t} />
+              {can("targets:manage") && <TargetAuthPanel target={t} />}
+              {can("targets:read") && <TargetScanSettingsPanel target={t} />}
+              {can("scans:run") && <CatalogPanel target={t} />}
+            </>
+          )}
           {can("targets:manage") && (
             <Panel>
               <PanelHeader eyebrow="Danger zone" title="Delete target" />
@@ -160,6 +188,25 @@ export function TargetPage() {
         </div>
       </PageBody>
     </div>
+  );
+}
+
+/** What a mobile app target is, where a web target shows its gate. */
+function AppPanel() {
+  return (
+    <Panel>
+      <PanelHeader eyebrow="Mobile app" title="How it is tested" />
+      <div className="space-y-2 px-3.5 py-3 text-xs text-fg-muted">
+        <p>
+          This target is an Android app. Each build you upload is read here — never installed, run or
+          sent anywhere — and what it finds is filed below with this target's findings.
+        </p>
+        <p>
+          Nothing is sent over the network for it, so there is no ownership check, authorization gate,
+          scan or schedule. Its backends are tested as the project's web and API targets.
+        </p>
+      </div>
+    </Panel>
   );
 }
 

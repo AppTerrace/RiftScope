@@ -35,19 +35,19 @@ import { versionLabel } from "./version";
 
 const PAGE_SIZE = 15;
 
-type SortKey = "app" | "version" | "target" | "findings" | "when";
+type SortKey = "app" | "version" | "project" | "findings" | "when";
 
 const SORT: Record<SortKey, (a: ApkAnalysis) => string | number | null> = {
   app: (a) => (a.app_label || a.package).toLowerCase(),
   version: (a) => versionLabel(a),
-  target: (a) => `${a.target_hostname} ${a.project_name}`.toLowerCase(),
+  project: (a) => `${a.project_name} ${a.package}`.toLowerCase(),
   findings: (a) => a.findings_total,
   when: (a) => Date.parse(a.created_at),
 };
 
-/** Mobile apps: every Android build analysed, across targets, and the place to
- *  analyse another. The whole APK feature is reached from this page; what an
- *  analysis finds is filed with its target's findings. */
+/** Mobile apps: every Android build analysed, across projects. An app is a
+ *  target of type "mobile_app" in its project; this page is the view across
+ *  all of them, as Scans is for scans. */
 export function MobileAppsPage() {
   const { can } = useAuth();
   const canRun = can("scans:run");
@@ -81,14 +81,14 @@ export function MobileAppsPage() {
       <PageHeader
         eyebrow="Assess"
         title="Mobile apps"
-        description="Static analysis of the Android apps that talk to your targets. An APK is read here — never installed, run or sent anywhere — and what it finds is filed with its target's findings."
+        description="Every Android app in your projects, build by build. An app is a target of its project: add one here or under a project's Add targets. An APK is read — never installed, run or sent anywhere."
         actions={analyse}
       />
       <PageBody className="space-y-3">
         <div className="w-full sm:w-72">
           <SearchInput
             label="Search analysed apps"
-            placeholder="Search app, package, target or project"
+            placeholder="Search app, package or project"
             value={search}
             onChange={(q) => {
               setSearch(q);
@@ -108,7 +108,7 @@ export function MobileAppsPage() {
                   <Tr>
                     <SortTh sortKey="app" sort={sort} onSort={toggle}>App</SortTh>
                     <SortTh sortKey="version" sort={sort} onSort={toggle}>Version</SortTh>
-                    <SortTh sortKey="target" sort={sort} onSort={toggle}>Target</SortTh>
+                    <SortTh sortKey="project" sort={sort} onSort={toggle}>Project</SortTh>
                     <SortTh sortKey="findings" sort={sort} onSort={toggle}>Findings</SortTh>
                     <Th>SDK</Th>
                     <SortTh sortKey="when" sort={sort} onSort={toggle} className="text-right">Analysed</SortTh>
@@ -130,21 +130,28 @@ export function MobileAppsPage() {
                         >
                           {a.app_label || a.package}
                         </button>
-                        <div className="font-mono text-xs [overflow-wrap:anywhere] text-fg-subtle">{a.package}</div>
+                        {/* The app is a target: its package leads to its page. */}
+                        <Link
+                          to={targetPath(a.project_id, a.target_id)}
+                          className="font-mono text-xs [overflow-wrap:anywhere] text-fg-subtle hover:text-fg hover:underline"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {a.package}
+                        </Link>
                       </Td>
                       <Td className="font-mono text-xs text-fg-muted">{versionLabel(a)}</Td>
                       <Td>
                         <Link
-                          to={targetPath(a.project_id, a.target_id)}
-                          className="font-mono text-xs text-fg hover:underline"
+                          to={`/projects/${a.project_id}`}
+                          className="text-sm text-fg-muted hover:text-fg hover:underline"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {a.target_hostname}
-                        </Link>
-                        <div className="text-xs text-fg-subtle">
-                          {a.target_label ? `${a.target_label} · ` : ""}
                           {a.project_name}
-                        </div>
+                        </Link>
+                        {/* An analysis from before apps were targets hangs off a web or API target. */}
+                        {a.target_hostname !== a.package && (
+                          <div className="font-mono text-xs text-fg-subtle">{a.target_hostname}</div>
+                        )}
                       </Td>
                       <Td>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -182,8 +189,8 @@ export function MobileAppsPage() {
               title="No app analysed yet"
               description={
                 canRun
-                  ? "Upload the Android app (APK) that talks to one of your targets. Its findings join that target's findings."
-                  : "When someone uploads a target's Android app (APK), its analysis appears here."
+                  ? "Upload an Android app (APK) to a project. It becomes a mobile app target there, with its own findings."
+                  : "When someone adds an Android app (APK) to a project, its builds appear here."
               }
               action={analyse || undefined}
             />

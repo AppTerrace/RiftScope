@@ -34,7 +34,9 @@ export interface RoleInfo {
 
 export type Criticality = "low" | "medium" | "high" | "critical";
 export type ProjectStatus = "draft" | "active" | "closed";
-export type TargetType = "web_app" | "api" | "host";
+/** "mobile_app" is an Android app: added by uploading its APK, analysed from
+ *  that file, and never scanned over the network. */
+export type TargetType = "web_app" | "api" | "host" | "mobile_app";
 export type TargetStatus = "draft" | "ready" | "retired";
 export type VerificationStatus =
   | "unverified"
