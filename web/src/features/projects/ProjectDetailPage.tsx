@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   CircleCheck,
@@ -63,6 +63,17 @@ import type { Project } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 import { usePagination } from "@/lib/usePagination";
 
+/** Whether a target can be acted on depends on its project (active, RoE on
+ *  file), so a change to the project refreshes its targets too: the list on
+ *  this page, the Targets page, and any open target page. */
+function invalidateProject(qc: QueryClient, id: string) {
+  qc.invalidateQueries({ queryKey: ["project", id] });
+  qc.invalidateQueries({ queryKey: ["projects"] });
+  qc.invalidateQueries({ queryKey: ["project-targets", id] });
+  qc.invalidateQueries({ queryKey: ["targets"] });
+  qc.invalidateQueries({ queryKey: ["target"] });
+}
+
 function fmtBytes(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 }
@@ -71,6 +82,8 @@ export function ProjectDetailPage() {
   const { id = "" } = useParams();
   const { can } = useAuth();
   const canManage = can("projects:manage");
+  const canTargets = can("targets:read");
+  const canReports = can("reports:read");
 
   const eng = useQuery({
     queryKey: ["project", id],
@@ -132,14 +145,15 @@ export function ProjectDetailPage() {
       </div>
 
       <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
-        {/* What's in scope. Each target's scans and findings live on its own page. */}
+        {/* What's in scope. Each target's scans and findings live on its own page.
+            A client viewer has no targets:read, so their reports take this column instead. */}
         <div className="space-y-5">
-          <TargetsPanel project={e} />
+          {canTargets ? <TargetsPanel project={e} /> : canReports && <ReportsPanel projectId={e.id} />}
         </div>
 
         {/* Side column: deliverables first, then the project facts and RoE. */}
         <div className="space-y-5">
-          {can("reports:read") && <ReportsPanel projectId={e.id} />}
+          {canTargets && canReports && <ReportsPanel projectId={e.id} />}
           <Panel>
             <PanelHeader eyebrow="Scope" title="Details" />
             <dl className="divide-y divide-border text-sm">
@@ -197,7 +211,7 @@ function RoePanel({ project: e }: { project: Project }) {
   const upload = useMutation({
     mutationFn: (file: File) => api.put(`/projects/${e.id}/roe`, file),
     onSuccess: () => {
-      invalidate();
+      invalidateProject(qc, e.id);
       toast("RoE uploaded", { tone: "success" });
     },
     onError: (err) => toast("Upload failed", { tone: "error", description: (err as ApiError).message }),
@@ -259,6 +273,8 @@ function RoePanel({ project: e }: { project: Project }) {
               onChange={(ev) => {
                 const f = ev.target.files?.[0];
                 if (f) upload.mutate(f);
+                // Cleared so choosing the same file again (after a failed upload) still fires.
+                ev.target.value = "";
               }}
             />
             <Button
@@ -391,8 +407,7 @@ function ActivateButton({ project: e }: { project: Project }) {
   const activate = useMutation({
     mutationFn: () => api.post<Project>(`/projects/${e.id}/activate`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["project", e.id] });
-      qc.invalidateQueries({ queryKey: ["projects"] });
+      invalidateProject(qc, e.id);
       toast("Project activated", { tone: "success", description: "Targets can now be acted on once verified and in-window." });
     },
     onError: (err) => toast("Can't activate", { tone: "error", description: (err as ApiError).message }),
@@ -459,10 +474,11 @@ function CloseButton({ project: e }: { project: Project }) {
   const close = useMutation({
     mutationFn: () => api.post<Project>(`/projects/${e.id}/close`),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["project", e.id] });
-      qc.invalidateQueries({ queryKey: ["projects"] });
+      invalidateProject(qc, e.id);
+      setOpen(false);
       toast("Project closed", { tone: "success" });
     },
+    onError: (err) => toast("Couldn't close the project", { tone: "error", description: (err as ApiError).message }),
   });
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -479,10 +495,7 @@ function CloseButton({ project: e }: { project: Project }) {
               size="sm"
               variant="danger"
               loading={close.isPending}
-              onClick={() => {
-                close.mutate();
-                setOpen(false);
-              }}
+              onClick={() => close.mutate()}
             >
               Close project
             </Button>
