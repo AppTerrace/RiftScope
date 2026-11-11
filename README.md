@@ -458,13 +458,14 @@ The `/gallery` page renders every token and component.
     around that code, numbered, masked of secrets and kept with the analysis.
   - **AI code review** (`ai/agents/apk_review.py`) — those excerpts go to the
     AI layer, which **proposes** findings, each tied to a file and a line. A
-    person approves the proposal in the AI Console before anything is filed.
+    person approves the proposal in the AI Console, which lists each proposed
+    finding with its lines, before anything is filed.
     A finding about a file the model was not shown is dropped, and the
     evidence stored is the line from our copy of the code, not the model's
     quotation. With the built-in proposer it is a set of pattern rules. The
     review runs by itself when the AI layer works offline; with a hosted
     model, decompiled code is only sent when `RS_APK_REVIEW_HOSTED=true` (it
-    can always be requested by hand in the AI Console).
+    can always be requested by hand, on the stage of the build's analysis).
 
   The APK is kept under `RS_OFFLINE_DATA_DIR` from the upload until its job
   ends, then deleted whatever came of it; an external worker needs that

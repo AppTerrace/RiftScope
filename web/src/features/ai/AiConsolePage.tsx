@@ -10,6 +10,7 @@ import {
   LibraryBig,
   Radar,
   ShieldAlert,
+  Smartphone,
   ShieldCheck,
   Sparkles,
   WifiOff,
@@ -37,7 +38,9 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SeverityBadge,
   StatusDot,
+  type Severity,
   TableSkeleton,
   Tooltip,
 } from "@/components/ui";
@@ -55,6 +58,7 @@ const AGENT_ICON: Record<AgentKind, typeof Bot> = {
   triage: ShieldAlert,
   reporter: FileText,
   remediation: Wrench,
+  apk_review: Smartphone,
 };
 
 const STATUS_META: Record<
@@ -242,13 +246,60 @@ function StatTile({ label, value, sub, loading }: { label: string; value: ReactN
   );
 }
 
+interface ProposedCodeFinding {
+  title?: string;
+  severity?: string;
+  confidence?: string;
+  cwe?: string;
+  file?: string;
+  line?: number | null;
+  description?: string;
+  evidence?: string;
+}
+
+const SEVERITIES = ["critical", "high", "medium", "low", "info"];
+
+/** What an APK code review proposes to file: each finding with where it is in
+ *  the code and the lines it rests on. Approving files all of them, so they
+ *  are shown — not counted — before anyone approves. */
+function ProposedCodeFindings({ proposed }: { proposed: Record<string, unknown> }) {
+  const findings = (Array.isArray(proposed.findings) ? proposed.findings : []) as ProposedCodeFinding[];
+  if (findings.length === 0) return <p className="text-sm text-fg-muted">The review proposes no findings.</p>;
+  return (
+    <ul aria-label="Proposed findings" className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
+      {findings.map((f, i) => (
+        <li key={i} className="space-y-1 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {SEVERITIES.includes(f.severity ?? "") && <SeverityBadge severity={f.severity as Severity} />}
+            <span className="text-sm text-fg">{f.title}</span>
+          </div>
+          <div className="font-mono text-2xs [overflow-wrap:anywhere] text-fg-subtle">
+            {f.file}
+            {f.line ? `:${f.line}` : ""}
+            {f.cwe ? ` · ${f.cwe}` : ""}
+            {f.confidence ? ` · ${f.confidence} confidence` : ""}
+          </div>
+          {f.description && <p className="text-xs text-fg-muted">{f.description}</p>}
+          {f.evidence && (
+            <pre className="overflow-x-auto rounded-[var(--radius-sm)] bg-bg-subtle px-2 py-1 font-mono text-2xs text-fg">
+              {f.evidence}
+            </pre>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function redactionTotal(r: Record<string, number>): number {
   return Object.values(r).reduce((a, b) => a + b, 0);
 }
 
 function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApprove: boolean }) {
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
+  // A code review is nothing but its findings: one that waits for a decision
+  // starts open, so they are read before they are approved.
+  const [open, setOpen] = useState(p.agent === "apk_review" && p.status === "pending");
   const Icon = AGENT_ICON[p.agent] ?? Bot;
   const meta = STATUS_META[p.status];
   const redacted = redactionTotal(p.redaction);
@@ -322,9 +373,10 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
       {open && (
         <div className="mt-3 ml-7 space-y-2 border-l border-border pl-3">
           {p.rationale && <p className="text-sm text-fg-muted italic">{p.rationale}</p>}
+          {p.agent === "apk_review" && <ProposedCodeFindings proposed={p.proposed} />}
           <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
             {Object.entries(p.proposed)
-              .filter(([k]) => k !== "rationale")
+              .filter(([k]) => k !== "rationale" && !(p.agent === "apk_review" && k === "findings"))
               .map(([k, v]) => (
                 <div key={k} className="min-w-0">
                   <dt className="label-mono">{k.replace(/_/g, " ")}</dt>
@@ -454,7 +506,10 @@ function computeOptions(
   }
   if (selected.subject_type === "project")
     return (projects ?? []).map((e) => ({ id: e.id, label: e.name }));
-  return (targets ?? []).map((t) => ({ id: t.id, label: t.label || t.hostname }));
+  // A mobile app is not scanned: there is no scan to plan for it.
+  return (targets ?? [])
+    .filter((t) => t.type !== "mobile_app")
+    .map((t) => ({ id: t.id, label: t.label || t.hostname }));
 }
 
 /* ── New proposal ────────────────────────────────────────────────────────── */

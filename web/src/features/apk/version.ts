@@ -11,3 +11,6 @@ export function versionLabel(a: Pick<ApkAnalysis, "version_name" | "version_code
 export function deepAnalysisActive(a: { job_status?: string } | undefined): boolean {
   return a?.job_status === "queued" || a?.job_status === "running";
 }
+
+/** How often a screen that shows a build asks again while its deep analysis runs. */
+export const FOLLOW_MS = 4000;

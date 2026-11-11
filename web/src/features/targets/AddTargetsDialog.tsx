@@ -184,7 +184,8 @@ export function AddTargetsDialog({ project }: { project: Project }) {
           <div className="flex flex-wrap items-end gap-4">
             <Field id="bt-type" label="Type">
               <div className="w-40">
-                <Select value={type} onValueChange={(v) => setType(v as TargetType)}>
+                {/* Not while an APK is on its way: the upload would go on out of sight. */}
+                <Select value={type} onValueChange={(v) => setType(v as TargetType)} disabled={addApp.isPending}>
                   <SelectTrigger id="bt-type">
                     <SelectValue />
                   </SelectTrigger>

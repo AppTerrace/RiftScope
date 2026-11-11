@@ -64,6 +64,40 @@ function StageBadge({ status }: { status: ApkStageStatus }) {
   }
 }
 
+/** The review that did not run by itself — a hosted model is not sent an app's
+ *  code unasked — requested by a person, for this build. Like every proposal
+ *  it then waits in the AI Console for approval. */
+function RequestReview({ analysisId }: { analysisId: string }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const request = useMutation({
+    mutationFn: () => api.post<{ id: string }>("/ai/proposals", { agent: "apk_review", subject_id: analysisId }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["ai-proposals"] });
+      toast("Review requested", {
+        tone: "success",
+        description: "What it proposes waits for approval in the AI Console.",
+      });
+    },
+    onError: (e) => toast("Couldn't request the review", { tone: "error", description: (e as ApiError).message }),
+  });
+  if (!can("ai:propose")) return null;
+  if (request.isSuccess) {
+    return (
+      <Link to="/system/ai" className="mt-1 inline-block text-fg underline">
+        Review the proposal in the AI Console
+      </Link>
+    );
+  }
+  return (
+    <div className="mt-1.5">
+      <Button size="sm" loading={request.isPending} onClick={() => request.mutate()}>
+        Request the review
+      </Button>
+    </div>
+  );
+}
+
 /** The stages that follow the built-in checks — MobSF, decompiling, the AI
  *  review — each with where it is and what came of it. */
 export function ApkStages({ analysis: a }: { analysis: ApkAnalysisDetail }) {
@@ -102,6 +136,10 @@ export function ApkStages({ analysis: a }: { analysis: ApkAnalysisDetail }) {
                     Review the proposal in the AI Console
                   </Link>
                 )}
+                {id === "ai_review" &&
+                  !stage.info?.proposal_id &&
+                  (stage.status === "skipped" || stage.status === "failed") &&
+                  stages.decompile?.status === "done" && <RequestReview analysisId={a.id} />}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 {typeof stage.seconds === "number" && stage.status === "done" && (
@@ -141,12 +179,16 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
   const { can } = useAuth();
   const qc = useQueryClient();
   const found = a.endpoints;
+  // A build analysed before endpoints were kept has an empty object here, not
+  // nothing at all.
+  const named = !!found?.hosts && found.path_count > 0;
+  const relative = found?.relative ?? [];
   const [open, setOpen] = useState<string | null>(null);
   const canImport = can("scans:run");
   const targets = useQuery({
     queryKey: ["project-targets", a.project_id],
     queryFn: () => api.get<Target[]>(`/projects/${a.project_id}/targets`),
-    enabled: canImport && !!found && found.path_count > 0,
+    enabled: canImport && named,
   });
   const backends = (targets.data ?? []).filter((t) => t.type !== "mobile_app");
 
@@ -170,7 +212,7 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
     onError: (e) => toast("Couldn't send the paths", { tone: "error", description: (e as ApiError).message }),
   });
 
-  if (!found || found.path_count === 0) return null;
+  if (!found || !named) return null;
 
   const chooser = (label: string, onPick: (t: Target) => void) =>
     backends.length > 0 && (
@@ -259,7 +301,7 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
       </header>
       <ul className="divide-y divide-border text-xs">
         {ours.map(row)}
-        {found.relative.length > 0 && (
+        {relative.length > 0 && (
           <li>
             <div className="flex items-center justify-between gap-3 px-3 py-1.5">
               <button
@@ -269,17 +311,17 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
                 onClick={() => setOpen(open === "" ? null : "")}
               >
                 <span className="text-fg">API client paths</span>
-                <span className="ml-2 font-mono tabular-nums text-fg-subtle">{found.relative.length}</span>
+                <span className="ml-2 font-mono tabular-nums text-fg-subtle">{relative.length}</span>
                 <span className="ml-2 text-fg-subtle">— the code does not say which host they are under</span>
               </button>
               {canImport && chooser("Test the API client paths on", (t) => send.mutate({ target: t, relative: true }))}
             </div>
-            {open === "" && <PathList paths={found.relative} />}
+            {open === "" && <PathList paths={relative} />}
           </li>
         )}
         {others.length > 0 && (
           <li>
-            <details open={ours.length === 0 && found.relative.length === 0}>
+            <details open={ours.length === 0 && relative.length === 0}>
               <summary className="cursor-pointer px-3 py-1.5 text-fg-muted marker:text-fg-subtle">
                 {others.length} other host{others.length === 1 ? "" : "s"} the app names — not targets of this
                 project

@@ -100,7 +100,7 @@ def review_policy() -> tuple[str, str]:
         # A hosted model is another party. Code does not go to it unasked.
         return SKIPPED, (
             "The AI layer uses a hosted model, and decompiled code is not sent to it "
-            "automatically. Request the review from the AI Console, or set "
+            "automatically. Request the review here, on this build, or set "
             "RS_APK_REVIEW_HOSTED=true to have every upload reviewed."
         )
     return QUEUED, ""

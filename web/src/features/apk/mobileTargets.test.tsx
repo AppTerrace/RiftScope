@@ -11,6 +11,9 @@ import type { Project } from "@/lib/types";
 import type { ApkAnalysis } from "@/lib/types_apk";
 import { apiError, uploadStub, renderApp, stubApi } from "@/test/harness";
 
+// Follow a running job every few milliseconds instead of every few seconds.
+vi.mock("./version", async (original) => ({ ...(await original<typeof import("./version")>()), FOLLOW_MS: 30 }));
+
 const PROJECT = {
   id: "p1",
   organization_id: "o1",
@@ -247,5 +250,33 @@ describe("a mobile app's target page", () => {
     renderTarget(["targets:read"]);
     await screen.findByText("2.3.0 (41)");
     expect(screen.queryByRole("button", { name: "Analyse a build" })).not.toBeInTheDocument();
+  });
+
+  it("follows a build's deep analysis until it ends, and then shows what it found", async () => {
+    // The upload was answered while MobSF and the decompilers were still to
+    // run: the job ends on the server, with nothing on the page to tell it.
+    let listed = 0;
+    const calls = serve((method, path) => {
+      if (method !== "GET" || path !== "/targets/t2/apk") return undefined;
+      listed += 1;
+      return listed === 1
+        ? [{ ...BUILD, job_status: "running" }]
+        : [{ ...BUILD, job_status: "done", findings_total: 4, findings_new: 4 }];
+    });
+    renderTarget(["targets:read", "scans:run", "findings:read"]);
+    const row = (await screen.findByText("2.3.0 (41)")).closest("tr")!;
+    expect(within(row).getByText("analysing")).toBeInTheDocument();
+    const findingsBefore = calls.filter((c) => c.startsWith("GET /targets/t2/findings")).length;
+
+    await waitFor(() => expect(within(row).queryByText("analysing")).not.toBeInTheDocument(), { timeout: 3000 });
+    expect(within(row).getByText("4 new")).toBeInTheDocument();
+    // What the job filed with the target is asked for again…
+    await waitFor(() =>
+      expect(calls.filter((c) => c.startsWith("GET /targets/t2/findings")).length).toBeGreaterThan(findingsBefore),
+    );
+    // …and a build that is done is not asked about any more.
+    const settled = listed;
+    await new Promise((r) => setTimeout(r, 150));
+    expect(listed).toBe(settled);
   });
 });

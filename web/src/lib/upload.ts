@@ -41,8 +41,10 @@ interface StagedUpload {
 // A piece that fails for a passing reason is sent again this many times.
 const PIECE_ATTEMPTS = 4;
 // A server busy with other files of the kind (it analyses two APKs at once)
-// says so with 429; the request waits its turn for about a minute.
-const BUSY_ATTEMPTS = 12;
+// says so with 429, and keeps the upload. The request waits its turn for as
+// long as the two analyses ahead of it may take — five minutes — before a
+// file that already arrived is given up and has to be sent again.
+const BUSY_ATTEMPTS = 60;
 let retryDelayMs = 1000;
 let busyDelayMs = 5000;
 
