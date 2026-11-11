@@ -14,6 +14,8 @@ def user_out(user: User) -> UserOut:
         sso_linked=user.oidc_subject is not None,
         last_login_at=user.last_login_at,
         created_at=user.created_at,
+        organization_id=user.organization_id,
+        organization_name=user.organization.name if user.organization else None,
     )
 
 
