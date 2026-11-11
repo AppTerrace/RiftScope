@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   Upload,
 } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
@@ -35,6 +35,7 @@ import { api, ApiError } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { LicenseState, LicenseStatus, OfflineBundle, OfflineStatus } from "@/lib/types_ext";
+import { uploadInPieces, uploadProgressLabel, type UploadProgress } from "@/lib/upload";
 
 /* Entitlement state, expressed by shape and text — never hue alone. Error
    states borrow the base danger color; grace stays chromatically calm (the
@@ -464,9 +465,16 @@ function UploadButton({
 }) {
   const qc = useQueryClient();
   const ref = useRef<HTMLInputElement>(null);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
 
   const upload = useMutation({
-    mutationFn: (file: File) => api.postFile<LicenseStatus | OfflineBundle>(path, file),
+    // A license is a few kilobytes. A bundle can be gigabytes, so it goes in
+    // pieces: no single request is big or slow enough for a proxy to end it.
+    mutationFn: (file: File): Promise<LicenseStatus | OfflineBundle> =>
+      successTone === "bundle"
+        ? uploadInPieces<OfflineBundle>("bundle", path, file, setProgress)
+        : api.postFile<LicenseStatus>(path, file),
+    onSettled: () => setProgress(null),
     onSuccess: (res) => {
       for (const key of queryKeys) qc.invalidateQueries({ queryKey: key });
       if (successTone === "license") {
@@ -501,7 +509,12 @@ function UploadButton({
         }}
       />
       <Button variant="secondary" size="sm" loading={upload.isPending} onClick={() => ref.current?.click()}>
-        <Upload /> {label}
+        <Upload />{" "}
+        {progress === null
+          ? label
+          : progress.phase === "uploading"
+            ? `Uploading ${uploadProgressLabel(progress)}`
+            : "Verifying and importing…"}
       </Button>
     </>
   );

@@ -834,15 +834,18 @@ class SpecDocumentDetailOut(SpecDocumentOut):
     functions: list[CatalogFunctionOut]
 
 
-class ApkUploadIn(BaseModel):
-    """An APK about to be sent in pieces: its name and its size in bytes."""
+class UploadIn(BaseModel):
+    """A large file about to be sent in pieces: what kind of file it is (see
+    app/uploads.py), its name and its size in bytes."""
 
+    kind: str = Field(min_length=1, max_length=40)
     filename: str = Field(default="", max_length=1024)
     size: int = Field(ge=1)
 
 
-class ApkUploadOut(BaseModel):
+class UploadOut(BaseModel):
     id: str
+    kind: str
     size: int
     # Bytes that have arrived; the next piece starts here.
     received: int

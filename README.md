@@ -326,6 +326,21 @@ The `/gallery` page renders every token and component.
   *API exposure* (Swagger/OpenAPI documentation at an editable list of paths,
   and GraphQL introspection asked by GET). Each has remediation advice in
   English and Bahasa Indonesia.
+- **Large uploads** *(done)*: the web app sends an APK, a Nuclei templates
+  archive and a content bundle **in pieces** of a few megabytes
+  (`api/app/routers/uploads.py`: `POST /uploads` names the kind of file and
+  its size, `PUT /uploads/{id}?offset=` adds a piece), then gives the endpoint
+  that takes the file the upload's id in place of the file. No single request
+  is big or slow, so a large file gets through a reverse proxy that limits how
+  long a request body may take to arrive (Traefik's 60 s default) or how big
+  it may be (a 100 MB cap) — and a bundle is no longer held to the 512 MB one
+  request may carry. The screens show how much has been sent, a piece that
+  fails is sent again, and an upload carries on from what the server holds.
+  Who may send a kind of file and how big it may be is settled before the
+  first piece (`api/app/uploads.py`); an upload belongs to the user who
+  started it, never exceeds the size it declared, and is removed after an
+  hour without a new piece (`api/app/staging.py`). Each of those endpoints
+  still takes the file as one request.
 - **Mobile app targets (APK analysis)** *(done)*: an Android app is a target
   of its project, like a web app or an API. In a project's **Add targets**,
   choose the type **Mobile app** and upload the APK (`targets:manage`): the
@@ -371,13 +386,9 @@ The `/gallery` page renders every token and component.
   in total (a ZIP bomb stops at the budget), parsers refuse rather than crash,
   and a part that could not be read makes its check *incomplete*, never
   clean. `RS_APK_MAX_MB` (200) and `RS_APK_ANALYSIS_SECONDS` (120) bound an
-  upload; two analyses run at a time. The web app sends an APK **in pieces**
-  of a few megabytes (`POST /apk/uploads`, `PUT /apk/uploads/{id}`, then the
-  analysis request names the upload — `api/app/apk/staging.py`), with a
-  progress bar and a failed piece sent again, so a large APK gets through a
-  reverse proxy that limits how long one request may take to arrive (Traefik's
-  60 s default) or how big it may be (a 100 MB cap). Sending the APK as the
-  `file` of one request still works, for scripts and API tokens.
+  upload; two analyses run at a time. The web app sends the APK in pieces
+  (see **Large uploads** below); sending it as the `file` of one request
+  still works, for scripts and API tokens.
 
   - **Components** — third-party libraries the app bundles that have a known
     CVE. The libraries and their versions are read from the markers builds

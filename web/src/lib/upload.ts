@@ -1,19 +1,33 @@
-import { api, ApiError } from "@/lib/api";
-import type { ApkAnalysisDetail } from "@/lib/types_apk";
+import { api, ApiError } from "./api";
 
-/* An APK goes to the server in pieces, then is analysed.
+/* A large file goes to the server in pieces, then the request that uses it
+   names the upload instead of carrying the file.
 
-   Sent as one request, a large APK has to pass everything in front of the API
+   Sent as one request, a large file has to pass everything in front of the API
    in one go, and a reverse proxy that gives a request a minute to arrive, or
    refuses a body over 100 MB, ends it before the API sees it. A piece is a few
    megabytes: it is through in seconds, and one that fails is sent again
    instead of the whole file. */
 
-/** Where an upload is: bytes sent of the total, then the analysis. */
-export interface ApkProgress {
-  phase: "uploading" | "analysing";
+/** The kinds of file the server takes in pieces (api/app/uploads.py). */
+export type UploadKind = "apk" | "nuclei_templates" | "bundle";
+
+/** Where an upload is: bytes sent of the total, then the server's own work on
+ *  the file (analysing, extracting, verifying). */
+export interface UploadProgress {
+  phase: "uploading" | "processing";
   sent: number;
   total: number;
+}
+
+/** Megabytes sent of the total, as "64 of 181 MB (35%)". */
+export function uploadProgressLabel(progress: UploadProgress): string {
+  const mb = (bytes: number) => (bytes / 1048576).toFixed(0);
+  return `${mb(progress.sent)} of ${mb(progress.total)} MB (${uploadPercent(progress)}%)`;
+}
+
+export function uploadPercent(progress: UploadProgress): number {
+  return progress.total > 0 ? Math.floor((progress.sent / progress.total) * 100) : 0;
 }
 
 interface StagedUpload {
@@ -26,13 +40,14 @@ interface StagedUpload {
 
 // A piece that fails for a passing reason is sent again this many times.
 const PIECE_ATTEMPTS = 4;
-// The analyser takes two APKs at once; a third waits its turn for about a minute.
+// A server busy with other files of the kind (it analyses two APKs at once)
+// says so with 429; the request waits its turn for about a minute.
 const BUSY_ATTEMPTS = 12;
 let retryDelayMs = 1000;
 let busyDelayMs = 5000;
 
 /** Tests wait no time between attempts. */
-export function setApkUploadDelays(retryMs: number, busyMs: number): void {
+export function setUploadDelays(retryMs: number, busyMs: number): void {
   retryDelayMs = retryMs;
   busyDelayMs = busyMs;
 }
@@ -48,7 +63,7 @@ async function sendPiece(staged: StagedUpload, file: File, offset: number): Prom
   const piece = file.slice(offset, offset + staged.chunk_bytes);
   for (let attempt = 1; ; attempt++) {
     try {
-      const out = await api.putBytes<StagedUpload>(`/apk/uploads/${staged.id}?offset=${offset}`, piece);
+      const out = await api.putBytes<StagedUpload>(`/uploads/${staged.id}?offset=${offset}`, piece);
       return out.received;
     } catch (e) {
       // The piece arrived but its answer did not: the server says where the
@@ -67,28 +82,30 @@ async function sendPiece(staged: StagedUpload, file: File, offset: number): Prom
   }
 }
 
-async function analyse(path: string, uploadId: string): Promise<ApkAnalysisDetail> {
+async function finish<T>(path: string, uploadId: string): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await api.postForm<ApkAnalysisDetail>(path, { upload: uploadId });
+      return await api.postForm<T>(path, { upload: uploadId });
     } catch (e) {
-      // Busy with other APKs: the upload is kept, so only the request is repeated.
+      // Busy: the upload is kept, so only the request is repeated.
       if (!(e instanceof ApiError && e.status === 429) || attempt >= BUSY_ATTEMPTS) throw e;
       await wait(busyDelayMs);
     }
   }
 }
 
-/** Upload `file` and have it analysed by `path` — `/projects/{id}/apk` or
- *  `/targets/{id}/apk`. `onProgress` is told how far along it is. */
-export async function analyseApk(
+/** Upload `file` as a `kind` of file, then POST to `path` — the endpoint that
+ *  takes that kind — naming the upload. Resolves with that endpoint's answer.
+ *  `onProgress` is told how far along it is. */
+export async function uploadInPieces<T>(
+  kind: UploadKind,
   path: string,
   file: File,
-  onProgress?: (p: ApkProgress) => void,
-): Promise<ApkAnalysisDetail> {
+  onProgress?: (p: UploadProgress) => void,
+): Promise<T> {
   if (file.size === 0) throw new ApiError(400, "This file is empty");
   const total = file.size;
-  const staged = await api.post<StagedUpload>("/apk/uploads", { filename: file.name, size: total });
+  const staged = await api.post<StagedUpload>("/uploads", { kind, filename: file.name, size: total });
   try {
     let sent = 0;
     onProgress?.({ phase: "uploading", sent, total });
@@ -96,12 +113,12 @@ export async function analyseApk(
       sent = await sendPiece(staged, file, sent);
       onProgress?.({ phase: "uploading", sent, total });
     }
-    onProgress?.({ phase: "analysing", sent: total, total });
-    return await analyse(path, staged.id);
+    onProgress?.({ phase: "processing", sent: total, total });
+    return await finish<T>(path, staged.id);
   } catch (e) {
-    // Nothing is left behind. Once analysed the upload is gone already, and
-    // this is a 404 nobody needs to hear about.
-    void api.del(`/apk/uploads/${staged.id}`).catch(() => undefined);
+    // Nothing is left behind. Once the file was used the upload is gone
+    // already, and this is a 404 nobody needs to hear about.
+    void api.del(`/uploads/${staged.id}`).catch(() => undefined);
     throw e;
   }
 }

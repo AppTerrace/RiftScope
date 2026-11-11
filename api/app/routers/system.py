@@ -1,15 +1,14 @@
-import os
 import re
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi import status as http_status
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app import audit
+from app import audit, uploads
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import BASELINE_TEST_CLASSES
 from app.models import ScanSettingsRow, ScanWordlistEntry, SecurityHeaderRule, User
@@ -39,7 +38,6 @@ from app.schemas import (
     WordlistsOut,
 )
 from app.serializers import system_state_out
-from app.uploads import spool_bounded
 
 router = APIRouter(prefix="/system", tags=["system"])
 
@@ -120,38 +118,33 @@ def get_scan_engines(_: Operator, db: DbSession) -> dict:
     return {"nuclei": nuclei.availability(db)}
 
 
-# A generous cap: the full Nuclei template library is well under this.
-_MAX_TEMPLATES_BYTES = 300 * 1024 * 1024
-
-
 @router.post("/nuclei-templates")
 async def upload_nuclei_templates(
-    actor: Manager, db: DbSession, request: Request, file: UploadFile = File(...)
+    actor: Manager,
+    db: DbSession,
+    request: Request,
+    file: UploadFile | None = File(None),
+    upload: str | None = Form(None, max_length=64),
 ) -> dict:
     """Upload a Nuclei templates archive (.zip/.tar.gz/.tgz/.tar). It is extracted
-    and used by future scans — the easy alternative to a signed bundle or a mount."""
+    and used by future scans — the easy alternative to a signed bundle or a mount.
+    The archive is the request's ``file``, or the finished upload named by
+    ``upload`` (app/routers/uploads.py)."""
     from app.scanning import nuclei
 
-    filename = file.filename or "templates"
+    archive = uploads.incoming(file, upload, actor, uploads.NUCLEI_TEMPLATES)
+    filename = archive.filename or "templates"
     try:
         suffix = nuclei.upload_suffix(filename)
     except ValueError as e:
         raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
-    # Copied to disk in bounded chunks: the archive is never held in memory, and
-    # an oversized one is refused before it is read.
-    path = await spool_bounded(
-        file,
-        _MAX_TEMPLATES_BYTES,
-        f"Archive exceeds {_MAX_TEMPLATES_BYTES // (1024 * 1024)} MB",
-        suffix=suffix,
-    )
-    try:
-        meta = nuclei.store_uploaded_archive_file(path, filename)
-    except ValueError as e:
-        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
-    finally:
-        if os.path.exists(path):
-            os.unlink(path)
+    # On disk, never in memory; an oversized archive is refused before it is
+    # read, and the file is removed once it is extracted.
+    async with archive.on_disk(suffix=suffix) as path:
+        try:
+            meta = nuclei.store_uploaded_archive_file(path, filename)
+        except ValueError as e:
+            raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     audit.record(
         db,
         actor=actor,

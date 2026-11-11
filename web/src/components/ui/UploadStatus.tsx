@@ -1,22 +1,24 @@
-import { Spinner } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import type { ApkProgress } from "./upload";
+import { uploadPercent, uploadProgressLabel, type UploadProgress } from "@/lib/upload";
+import { Spinner } from "./Spinner";
 
-const MB = 1048576;
-
-/** How far an upload has got: megabytes sent with a bar, then the analysis. */
-export function ApkUploadStatus({
+/** How far an upload sent in pieces has got: megabytes sent with a bar, then
+ *  what the server does with the file. */
+export function UploadStatus({
   progress,
   name,
+  after,
   className,
 }: {
-  progress: ApkProgress | null;
+  progress: UploadProgress | null;
   /** The file, where the surrounding form does not already show it. */
   name?: string;
+  /** What happens once it is uploaded, e.g. "Analysing — this can take a minute." */
+  after: string;
   className?: string;
 }) {
   const uploading = progress === null || progress.phase === "uploading";
-  const percent = progress && progress.total > 0 ? Math.floor((progress.sent / progress.total) * 100) : 0;
+  const percent = progress ? uploadPercent(progress) : 0;
   const file = name ? <span className="font-mono text-fg">{name}</span> : null;
   return (
     <div role="status" className={cn("bg-bg-subtle px-3 py-2 text-xs text-fg-muted", className)}>
@@ -25,17 +27,12 @@ export function ApkUploadStatus({
         {uploading ? (
           <span>
             Uploading {file}
-            {progress && (
-              <>
-                {file ? " — " : ""}
-                {(progress.sent / MB).toFixed(0)} of {(progress.total / MB).toFixed(0)} MB ({percent}%)
-              </>
-            )}
+            {progress && (file ? " — " : "") + uploadProgressLabel(progress)}
           </span>
         ) : (
           <span>
-            Uploaded. Analysing{file ? " " : ""}
-            {file} — a large app can take a minute.
+            Uploaded{file ? " " : ""}
+            {file}. {after}
           </span>
         )}
       </div>

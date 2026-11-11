@@ -1,6 +1,6 @@
-"""An APK uploaded in pieces, held on disk until it is analysed.
+"""A file uploaded in pieces, held on disk until the request that uses it.
 
-A large APK sent as one request has to get through everything in front of the
+A large file sent as one request has to get through everything in front of the
 API in one go: a reverse proxy that gives a request body a minute to arrive
 (Traefik's default), or one that refuses a body over 100 MB, ends the upload
 before the API sees it. Sent in pieces, each request is a few megabytes and
@@ -8,14 +8,17 @@ done in seconds, so neither limit applies — and a piece that fails is sent
 again instead of the whole file.
 
 An upload is two files in a private directory: ``<id>.part`` (the bytes so
-far) and ``<id>.json`` (who started it, the file's name and the size it
-declared). Nothing is kept in memory, so it does not matter which worker of
-the API gets which piece. The id is random and is the only way to the file;
-it is also checked against the user who started the upload.
+far) and ``<id>.json`` (who started it, what kind of file it is, its name and
+the size it declared). Nothing is kept in memory, so it does not matter which
+worker of the API gets which piece. The id is random and is the only way to
+the file; it is also checked against the user who started the upload, and
+against the kind: an upload begun as one kind of file is not accepted as
+another.
 
-The declared size is checked against the APK limit before the first byte is
-accepted and never exceeded, so what an upload can put on disk is known up
-front. One left unfinished is removed after :data:`MAX_IDLE_SECONDS`.
+The declared size is checked against that kind's limit before the first byte
+is accepted (app/uploads.py) and never exceeded, so what an upload can put on
+disk is known up front. One left unfinished is removed after
+:data:`MAX_IDLE_SECONDS`.
 """
 
 from __future__ import annotations
@@ -62,6 +65,7 @@ class TooLarge(Exception):
 class StagedUpload:
     id: str
     user_id: str
+    kind: str
     filename: str
     size: int  # as declared when the upload began
     received: int  # bytes on disk so far
@@ -76,7 +80,7 @@ class StagedUpload:
 
 
 def root() -> str:
-    path = os.path.join(tempfile.gettempdir(), "riftscope-apk-uploads")
+    path = os.path.join(tempfile.gettempdir(), "riftscope-uploads")
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
 
@@ -100,6 +104,7 @@ def _load(upload_id: str) -> StagedUpload | None:
         return StagedUpload(
             id=upload_id,
             user_id=str(meta["user_id"]),
+            kind=str(meta["kind"]),
             filename=str(meta["filename"]),
             size=int(meta["size"]),
             received=received,
@@ -152,9 +157,9 @@ def sweep(now: float | None = None) -> None:
                 os.unlink(path)
 
 
-def begin(user_id: uuid.UUID | str, filename: str, size: int) -> StagedUpload:
+def begin(user_id: uuid.UUID | str, kind: str, filename: str, size: int) -> StagedUpload:
     """Start an upload of ``size`` bytes for ``user_id``. The caller has already
-    checked ``size`` against the APK limit."""
+    checked ``size`` against the limit for this ``kind`` of file."""
     sweep()
     mine = [u for _, u in _open_uploads() if u.user_id == str(user_id)]
     for old in mine[: max(0, len(mine) - MAX_OPEN_PER_USER + 1)]:
@@ -164,16 +169,38 @@ def begin(user_id: uuid.UUID | str, filename: str, size: int) -> StagedUpload:
     os.close(fd)
     fd = os.open(_meta(upload_id), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump({"user_id": str(user_id), "filename": filename, "size": size}, fh)
-    return StagedUpload(upload_id, str(user_id), filename, size, 0)
+        json.dump({"user_id": str(user_id), "kind": kind, "filename": filename, "size": size}, fh)
+    return StagedUpload(upload_id, str(user_id), kind, filename, size, 0)
 
 
-def get(upload_id: str, user_id: uuid.UUID | str) -> StagedUpload:
-    """The upload, if ``user_id`` started it. Raises :class:`UploadNotFound`."""
+def get(upload_id: str, user_id: uuid.UUID | str, kind: str | None = None) -> StagedUpload:
+    """The upload, if ``user_id`` started it — and, when ``kind`` is given, as
+    that kind of file. Raises :class:`UploadNotFound`."""
     upload = _load(upload_id)
     if upload is None or upload.user_id != str(user_id):
         raise UploadNotFound(upload_id)
+    if kind is not None and upload.kind != kind:
+        raise UploadNotFound(upload_id)
     return upload
+
+
+def claim(upload: StagedUpload, suffix: str = "") -> str:
+    """Take a finished upload out of the store: its bytes move to a file whose
+    name ends in ``suffix`` (some readers tell a format by it) and the upload
+    is gone. Returns the path; the caller removes it. Raises
+    :class:`UploadNotFound` when the upload was taken or dropped meanwhile."""
+    path = os.path.join(root(), f"{upload.id}.file{suffix}")
+    try:
+        os.replace(upload.path, path)
+    except OSError as e:
+        raise UploadNotFound(upload.id) from e
+    with contextlib.suppress(OSError):
+        os.unlink(_meta(upload.id))
+    # From here it is a file being read, not an idle upload: the sweep counts
+    # its hour from now.
+    with contextlib.suppress(OSError):
+        os.utime(path)
+    return path
 
 
 def append(upload: StagedUpload, offset: int, data: bytes) -> int:

@@ -308,6 +308,16 @@ def _templates_zip(entries=("http/cves/demo.yaml",)) -> bytes:
     return buf.getvalue()
 
 
+def _templates_tar() -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        body = b"id: demo\ninfo:\n  name: demo\n"
+        info = tarfile.TarInfo("http/cves/demo.yaml")
+        info.size = len(body)
+        tf.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+
+
 def test_store_uploaded_archive_and_resolve() -> None:
     meta = nuclei.store_uploaded_archive(_templates_zip(), "nuclei-templates.zip")
     assert meta["count"] == 1 and meta["filename"] == "nuclei-templates.zip"
@@ -364,6 +374,30 @@ def test_upload_endpoint_requires_admin_and_works(client, make_user, login) -> N
     assert client.get("/api/audit/verify").json()["ok"] is True
 
 
+@pytest.mark.parametrize("name", ["nuclei-templates.zip", "nuclei-templates.tar.gz"])
+def test_templates_sent_in_pieces_are_installed_like_an_archive_sent_whole(
+    client, make_user, login, staging_dir, name
+) -> None:
+    from app.rbac import Role
+    from tests.pieces import send_in_pieces
+
+    data = _templates_zip() if name.endswith(".zip") else _templates_tar()
+    login(make_user(Role.ADMIN))
+    upload_id = send_in_pieces(client, "nuclei_templates", data, name, size=64)
+    r = client.post("/api/system/nuclei-templates", data={"upload": upload_id})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["source"] == "uploaded" and body["count"] == 1
+    assert body["uploaded"]["filename"] == name
+    assert list(staging_dir.iterdir()) == []  # the archive is not kept
+
+    # The name says what the archive is, as for one sent whole.
+    upload_id = send_in_pieces(client, "nuclei_templates", b"nope", "notes.txt")
+    bad = client.post("/api/system/nuclei-templates", data={"upload": upload_id})
+    assert bad.status_code == 422 and ".zip" in bad.json()["detail"]
+    assert client.post("/api/system/nuclei-templates").status_code == 422
+
+
 def test_bundle_archive_is_extracted_fresh_not_trusted_from_disk(monkeypatch, tmp_path) -> None:
     """A directory already sitting where the templates are extracted is replaced,
     not used — even when it carries the old `.extracted` marker."""
@@ -402,10 +436,10 @@ def test_bundle_archive_is_extracted_fresh_not_trusted_from_disk(monkeypatch, tm
 
 
 def test_templates_upload_is_read_with_a_bound(client, make_user, login, monkeypatch) -> None:
+    from app import uploads
     from app.rbac import Role
-    from app.routers import system as system_router
 
-    monkeypatch.setattr(system_router, "_MAX_TEMPLATES_BYTES", 64)
+    monkeypatch.setattr(uploads, "MAX_TEMPLATES_BYTES", 64)
     login(make_user(Role.ADMIN))
     r = client.post(
         "/api/system/nuclei-templates",

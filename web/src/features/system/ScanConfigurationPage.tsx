@@ -42,6 +42,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  UploadStatus,
 } from "@/components/ui";
 import { ApkRulesPanel } from "@/features/apk/ApkRulesPanel";
 import { useAuth } from "@/features/auth/useAuth";
@@ -49,6 +50,7 @@ import { ScanConfigHistoryPanel } from "@/features/system/ScanConfigHistoryPanel
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
+import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { ScanPresetsPanel } from "./ScanPresetsPanel";
 import type {
@@ -549,6 +551,7 @@ const SOURCE_LABEL: Record<string, string> = {
 function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
   const status = useQuery({
     queryKey: ["scan-engines"],
     queryFn: () => api.get<{ nuclei: NucleiStatus }>("/system/scan-engines"),
@@ -556,7 +559,9 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
   const n = status.data?.nuclei;
 
   const upload = useMutation({
-    mutationFn: (file: File) => api.postFile<NucleiStatus>("/system/nuclei-templates", file),
+    mutationFn: (file: File) =>
+      uploadInPieces<NucleiStatus>("nuclei_templates", "/system/nuclei-templates", file, setProgress),
+    onSettled: () => setProgress(null),
     onSuccess: (s) => {
       qc.invalidateQueries({ queryKey: ["scan-engines"] });
       toast(`Templates uploaded — ${s.count} template${s.count === 1 ? "" : "s"}`, { tone: "success" });
@@ -648,6 +653,14 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
               Get the template library
             </a>
           </div>
+        )}
+        {upload.isPending && (
+          <UploadStatus
+            progress={progress}
+            name={upload.variables?.name}
+            after="Extracting the templates — a full library can take a minute."
+            className="rounded-[var(--radius-md)] border border-border"
+          />
         )}
       </PanelBody>
     </Panel>

@@ -424,6 +424,30 @@ def _post_bundle(client, data):
     )
 
 
+def test_a_bundle_sent_in_pieces_is_imported_like_one_sent_whole(
+    client, make_user, login, staging_dir
+) -> None:
+    from tests.pieces import send_in_pieces
+
+    login(make_user(Role.ADMIN))
+    with tempfile.TemporaryDirectory() as tmp, open(_make_bundle(tmp, "2026.10.27"), "rb") as fh:
+        data = fh.read()
+    upload_id = send_in_pieces(client, "bundle", data, "b.riftbundle", size=len(data) // 3 + 1)
+    r = client.post("/api/system/bundles", data={"upload": upload_id})
+    assert r.status_code == 201, r.text
+    assert r.json()["bundle_version"] == "2026.10.27" and r.json()["active"]
+    assert list(staging_dir.iterdir()) == []  # the bundle file is not kept
+
+    # A bundle that does not verify is refused, and it is not kept either.
+    upload_id = send_in_pieces(client, "bundle", b"not a bundle", "b.riftbundle")
+    assert client.post("/api/system/bundles", data={"upload": upload_id}).status_code == 422
+    assert list(staging_dir.iterdir()) == []
+    # Neither a file nor an upload; an upload begun as another kind of file.
+    assert client.post("/api/system/bundles").status_code == 422
+    upload_id = send_in_pieces(client, "nuclei_templates", data, "t.zip")
+    assert client.post("/api/system/bundles", data={"upload": upload_id}).status_code == 404
+
+
 def test_import_bundle_and_downgrade(client, make_user, login) -> None:
     login(make_user(Role.ADMIN))
     with tempfile.TemporaryDirectory() as tmp:
@@ -679,8 +703,11 @@ def test_import_installs_only_what_the_manifest_lists(
 
 
 def test_oversized_bundle_upload_is_refused(client, make_user, login, monkeypatch) -> None:
-    from app.routers import offline as offline_router
+    from app import uploads
 
-    monkeypatch.setattr(offline_router, "MAX_BUNDLE_BYTES", 1024)
+    monkeypatch.setattr(uploads, "MAX_BUNDLE_BYTES", 1024)
     login(make_user(Role.ADMIN))
     assert _post_bundle(client, b"\0" * 4096).status_code == 413
+    # Sent in pieces, it is refused before the first piece.
+    r = client.post("/api/uploads", json={"kind": "bundle", "size": 4096})
+    assert r.status_code == 413

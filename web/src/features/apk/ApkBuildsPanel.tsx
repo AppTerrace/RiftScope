@@ -17,18 +17,18 @@ import {
   Th,
   Thead,
   Tr,
+  UploadStatus,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Target } from "@/lib/types";
-import type { ApkAnalysis } from "@/lib/types_apk";
+import type { ApkAnalysis, ApkAnalysisDetail } from "@/lib/types_apk";
+import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { usePagination } from "@/lib/usePagination";
 import { apkAnalysed } from "./analysed";
 import { ApkAnalysisDialog } from "./ApkAnalysisDialog";
-import { ApkUploadStatus } from "./ApkUploadStatus";
-import { analyseApk, type ApkProgress } from "./upload";
 import { versionLabel } from "./version";
 
 const PAGE_SIZE = 5;
@@ -41,7 +41,7 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [progress, setProgress] = useState<ApkProgress | null>(null);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
 
   const query = useQuery({
     queryKey: ["target", target.id, "apk"],
@@ -51,7 +51,7 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
   const paging = usePagination(all, PAGE_SIZE);
 
   const analyse = useMutation({
-    mutationFn: (file: File) => analyseApk(`/targets/${target.id}/apk`, file, setProgress),
+    mutationFn: (file: File) => uploadInPieces<ApkAnalysisDetail>("apk", `/targets/${target.id}/apk`, file, setProgress),
     onSettled: () => setProgress(null),
     onSuccess: (a) => {
       apkAnalysed(qc, a);
@@ -95,9 +95,10 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
         }
       />
       {analyse.isPending && (
-        <ApkUploadStatus
+        <UploadStatus
           progress={progress}
           name={analyse.variables?.name}
+          after="Analysing — a large app can take a minute."
           className="border-b border-border px-3.5 py-2.5"
         />
       )}

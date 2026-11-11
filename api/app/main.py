@@ -31,6 +31,7 @@ from app.routers import (
     system,
     targets,
     trackers,
+    uploads,
     users,
 )
 
@@ -174,6 +175,7 @@ def create_app() -> FastAPI:
         scan_presets.router,
         specs.router,
         apk.router,
+        uploads.router,
         findings.router,
         reports.router,
         offline.router,

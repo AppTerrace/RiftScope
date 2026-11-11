@@ -18,17 +18,18 @@ import {
   SelectTrigger,
   SelectValue,
   Spinner,
+  UploadStatus,
 } from "@/components/ui";
 import { apkAnalysed } from "@/features/apk/analysed";
 import { ApkFileField } from "@/features/apk/ApkFileField";
-import { ApkUploadStatus } from "@/features/apk/ApkUploadStatus";
-import { analyseApk, type ApkProgress } from "@/features/apk/upload";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { TARGET_TYPE } from "@/lib/labels";
 import { targetPath } from "@/lib/nav";
 import { toast } from "@/lib/toast";
 import type { Project, TargetBulkOutcome, TargetBulkResult, TargetType } from "@/lib/types";
+import type { ApkAnalysisDetail } from "@/lib/types_apk";
+import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 
 /** Matches the API's per-paste limit. */
 const MAX_LINES = 256;
@@ -64,7 +65,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
   const [scheme, setScheme] = useState<Scheme>("https");
   const [text, setText] = useState("");
   const [apk, setApk] = useState<File | null>(null);
-  const [progress, setProgress] = useState<ApkProgress | null>(null);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
   const navigate = useNavigate();
   const timer = useRef<number | undefined>(undefined);
   const mobile = type === "mobile_app";
@@ -94,7 +95,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
   });
 
   const addApp = useMutation({
-    mutationFn: () => analyseApk(`/projects/${project.id}/apk`, apk!, setProgress),
+    mutationFn: () => uploadInPieces<ApkAnalysisDetail>("apk", `/projects/${project.id}/apk`, apk!, setProgress),
     onSettled: () => setProgress(null),
     onSuccess: (a) => {
       apkAnalysed(qc, a);
@@ -222,7 +223,11 @@ export function AddTargetsDialog({ project }: { project: Project }) {
                 hint="An Android APK. If this project already has the app, the upload is analysed as its next build."
               />
               {addApp.isPending && (
-                <ApkUploadStatus progress={progress} className="rounded-[var(--radius-md)] border border-border" />
+                <UploadStatus
+                  progress={progress}
+                  after="Analysing — a large app can take a minute."
+                  className="rounded-[var(--radius-md)] border border-border"
+                />
               )}
               {addApp.isError && (
                 <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">

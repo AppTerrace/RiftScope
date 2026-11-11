@@ -1,23 +1,28 @@
-/* An APK is sent in pieces and then analysed (upload.ts). */
+/* A large file is sent in pieces, then the request that uses it names the
+   upload (upload.ts). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api";
 import { apiError, stubApi } from "@/test/harness";
-import { analyseApk, setApkUploadDelays, type ApkProgress } from "./upload";
+import { setUploadDelays, uploadInPieces, type UploadProgress } from "./upload";
 
 const DETAIL = { id: "a1", package: "com.example.shop" };
 const file = (bytes: number) => new File([new Uint8Array(bytes)], "shop.apk");
+const send = (f: File, onProgress?: (p: UploadProgress) => void) =>
+  uploadInPieces<typeof DETAIL>("apk", "/targets/t1/apk", f, onProgress);
 
 /** A server that takes pieces of `chunk` bytes; `extra` answers first. */
 function server(chunk: number, extra: (method: string, path: string) => unknown = () => undefined) {
   let received = 0;
+  const kinds: string[] = [];
   const calls = stubApi((method, path, body) => {
     const custom = extra(method, path);
     if (custom !== undefined) return custom;
-    if (method === "POST" && path === "/apk/uploads") {
+    if (method === "POST" && path === "/uploads") {
+      kinds.push((body as { kind: string }).kind);
       return { id: "u1", size: (body as { size: number }).size, received: 0, chunk_bytes: chunk };
     }
-    const piece = /^\/apk\/uploads\/u1\?offset=(\d+)$/.exec(path);
+    const piece = /^\/uploads\/u1\?offset=(\d+)$/.exec(path);
     if (method === "PUT" && piece) {
       if (Number(piece[1]) !== received) {
         return new Response(JSON.stringify({ detail: { message: "elsewhere", received } }), {
@@ -34,23 +39,24 @@ function server(chunk: number, extra: (method: string, path: string) => unknown 
     }
     return undefined;
   });
-  return { calls, land: (bytes: number) => (received += bytes) };
+  return { calls, kinds, land: (bytes: number) => (received += bytes) };
 }
 
-describe("sending an APK in pieces", () => {
-  beforeEach(() => setApkUploadDelays(0, 0));
+describe("sending a file in pieces", () => {
+  beforeEach(() => setUploadDelays(0, 0));
   afterEach(() => vi.unstubAllGlobals());
 
   it("sends each piece where the last one ended, then asks for the analysis", async () => {
-    const { calls } = server(4);
-    const seen: ApkProgress[] = [];
-    const out = await analyseApk("/targets/t1/apk", file(10), (p) => seen.push(p));
+    const { calls, kinds } = server(4);
+    const seen: UploadProgress[] = [];
+    const out = await send(file(10), (p) => seen.push(p));
     expect(out).toEqual(DETAIL);
+    expect(kinds).toEqual(["apk"]); // the server is told what kind of file is coming
     expect(calls).toEqual([
-      "POST /apk/uploads",
-      "PUT /apk/uploads/u1?offset=0",
-      "PUT /apk/uploads/u1?offset=4",
-      "PUT /apk/uploads/u1?offset=8",
+      "POST /uploads",
+      "PUT /uploads/u1?offset=0",
+      "PUT /uploads/u1?offset=4",
+      "PUT /uploads/u1?offset=8",
       "POST /targets/t1/apk",
     ]);
     expect(seen.map((p) => `${p.phase} ${p.sent}/${p.total}`)).toEqual([
@@ -58,7 +64,7 @@ describe("sending an APK in pieces", () => {
       "uploading 4/10",
       "uploading 8/10",
       "uploading 10/10",
-      "analysing 10/10",
+      "processing 10/10",
     ]);
   });
 
@@ -68,18 +74,18 @@ describe("sending an APK in pieces", () => {
       if (method === "PUT" && path.endsWith("offset=4") && drops-- > 0) throw new TypeError("Failed to fetch");
       return undefined;
     });
-    await expect(analyseApk("/targets/t1/apk", file(10))).resolves.toEqual(DETAIL);
-    expect(calls.filter((c) => c === "PUT /apk/uploads/u1?offset=4")).toHaveLength(3);
+    await expect(send(file(10))).resolves.toEqual(DETAIL);
+    expect(calls.filter((c) => c === "PUT /uploads/u1?offset=4")).toHaveLength(3);
 
     vi.unstubAllGlobals();
     const dead = server(4, (method) => {
       if (method === "PUT") throw new TypeError("Failed to fetch");
       return undefined;
     });
-    await expect(analyseApk("/targets/t1/apk", file(10))).rejects.toThrow(/connection was lost/);
+    await expect(send(file(10))).rejects.toThrow(/connection was lost/);
     expect(dead.calls.filter((c) => c.startsWith("PUT"))).toHaveLength(4);
     // What was sent is not left on the server.
-    expect(dead.calls.at(-1)).toBe("DELETE /apk/uploads/u1");
+    expect(dead.calls.at(-1)).toBe("DELETE /uploads/u1");
   });
 
   it("carries on from where the server says the upload is", async () => {
@@ -93,12 +99,12 @@ describe("sending an APK in pieces", () => {
       }
       return undefined;
     });
-    await expect(analyseApk("/targets/t1/apk", file(10))).resolves.toEqual(DETAIL);
+    await expect(send(file(10))).resolves.toEqual(DETAIL);
     expect(s.calls.filter((c) => c.startsWith("PUT"))).toEqual([
-      "PUT /apk/uploads/u1?offset=0",
-      "PUT /apk/uploads/u1?offset=0", // told: 4 bytes are here
-      "PUT /apk/uploads/u1?offset=4",
-      "PUT /apk/uploads/u1?offset=8",
+      "PUT /uploads/u1?offset=0",
+      "PUT /uploads/u1?offset=0", // told: 4 bytes are here
+      "PUT /uploads/u1?offset=4",
+      "PUT /uploads/u1?offset=8",
     ]);
   });
 
@@ -107,22 +113,22 @@ describe("sending an APK in pieces", () => {
     const { calls } = server(4, (method, path) =>
       method === "POST" && path === "/targets/t1/apk" && busy-- > 0 ? apiError(429, "Other APKs are being analysed") : undefined,
     );
-    await expect(analyseApk("/targets/t1/apk", file(6))).resolves.toEqual(DETAIL);
+    await expect(send(file(6))).resolves.toEqual(DETAIL);
     expect(calls.filter((c) => c === "POST /targets/t1/apk")).toHaveLength(3);
     expect(calls.filter((c) => c.startsWith("PUT"))).toHaveLength(2);
   });
 
   it("stops at once on a refusal, and says what the server said", async () => {
     stubApi((method, path) =>
-      method === "POST" && path === "/apk/uploads" ? apiError(413, "APK exceeds 200 MB") : undefined,
+      method === "POST" && path === "/uploads" ? apiError(413, "APK exceeds 200 MB") : undefined,
     );
-    const refused = analyseApk("/targets/t1/apk", file(10));
+    const refused = send(file(10));
     await expect(refused).rejects.toBeInstanceOf(ApiError);
     await expect(refused).rejects.toThrow("APK exceeds 200 MB");
 
     vi.unstubAllGlobals();
     const calls = stubApi(() => undefined);
-    await expect(analyseApk("/targets/t1/apk", file(0))).rejects.toThrow("This file is empty");
+    await expect(send(file(0))).rejects.toThrow("This file is empty");
     expect(calls).toEqual([]);
   });
 });

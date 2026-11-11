@@ -65,6 +65,16 @@ def _clean() -> Iterator[None]:
         db.commit()
 
 
+@pytest.fixture(autouse=True)
+def staging_dir(tmp_path_factory, monkeypatch):
+    """Uploads sent in pieces are kept in a directory of the test's own."""
+    from app import staging
+
+    root = tmp_path_factory.mktemp("uploads")
+    monkeypatch.setattr(staging, "root", lambda: str(root))
+    return root
+
+
 @pytest.fixture
 def db() -> Iterator[Session]:
     with get_sessionmaker()() as s:

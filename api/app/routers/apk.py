@@ -6,9 +6,9 @@ already has that app — analyses the upload as its next build. A build can also
 be uploaded on the app's own target (``POST /targets/{id}/apk``).
 
 Either request takes the APK as its ``file``, or names an upload that was sent
-in pieces first (``POST /apk/uploads``, then ``PUT /apk/uploads/{id}``) — which
-is how the web app sends it, so a large APK gets through a reverse proxy that
-limits how long or how big one request may be (app/apk/staging.py).
+in pieces first (app/routers/uploads.py) — which is how the web app sends it,
+so a large APK gets through a reverse proxy that limits how long or how big
+one request may be.
 
 Analysis reads the uploaded file and nothing else — it does not install or run
 the app and sends no traffic anywhere — so it is not behind the scan gate, the
@@ -31,28 +31,16 @@ import uuid
 from dataclasses import dataclass
 from typing import Annotated
 
-from fastapi import (
-    APIRouter,
-    Depends,
-    File,
-    Form,
-    HTTPException,
-    Query,
-    Request,
-    Response,
-    UploadFile,
-    status,
-)
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app import apk as apk_engine
-from app import audit, notify
+from app import audit, notify, uploads
 from app.apk import rules as apk_rules
 from app.apk import service as apk_service
-from app.apk import staging
 from app.config import get_settings
 from app.deps import DbSession, client_ip, require
 from app.enums import NETWORK_TARGET_TYPES, ProjectStatus, TargetType
@@ -67,14 +55,11 @@ from app.schemas import (
     ApkAnalysisOut,
     ApkRuleIn,
     ApkRuleOut,
-    ApkUploadIn,
-    ApkUploadOut,
     FindingRowOut,
 )
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import apk_analysis_detail_out, apk_analysis_out
 from app.specs.parsers import clean_text
-from app.uploads import spool_bounded
 
 log = logging.getLogger("riftscope.apk")
 
@@ -159,22 +144,6 @@ def _backend_hosts(db: DbSession, project_id: uuid.UUID) -> tuple[str, ...]:
     )
 
 
-def _too_large() -> HTTPException:
-    return HTTPException(
-        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-        f"APK exceeds {get_settings().apk_max_mb} MB",
-    )
-
-
-def _staged(upload_id: str, actor: User) -> staging.StagedUpload:
-    try:
-        return staging.get(upload_id, actor.id)
-    except staging.UploadNotFound as e:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND, "This upload is not here any more. Upload the file again."
-        ) from e
-
-
 async def _receive(
     file: UploadFile | None, upload_id: str | None, actor: User, inputs: _Inputs
 ) -> _Upload:
@@ -182,19 +151,8 @@ async def _receive(
     before it — analyse it and delete it. The caller must not be holding a
     database connection: this takes a while."""
     settings = get_settings()
-    if (file is None) == (upload_id is None):
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "Send the APK as `file`, or name a finished upload as `upload` — one of the two",
-        )
-    staged = _staged(upload_id, actor) if upload_id is not None else None
-    if staged is not None and not staged.complete:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"This upload is not finished: {staged.received} of {staged.size} bytes arrived",
-        )
-    name = staged.filename if staged is not None else (file.filename if file else "") or ""
-    filename = clean_text(name).strip()[:255] or "app.apk"
+    apk = uploads.incoming(file, upload_id, actor, uploads.APK)
+    filename = apk.filename or "app.apk"
     # An upload turned away here, because the analyser is busy, is left where
     # it is: the request can be made again without sending the file again.
     if not _SLOTS.acquire(blocking=False):
@@ -202,20 +160,14 @@ async def _receive(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "Other APKs are being analysed right now. Try again in a minute.",
         )
-    path = ""
     try:
-        if staged is not None:
-            path = staged.path
-        elif file is not None:
-            path = await spool_bounded(
-                file, settings.apk_max_mb * MB, str(_too_large().detail), suffix=".apk"
+        async with apk.on_disk(suffix=".apk") as path:  # the file is not kept
+            size = os.path.getsize(path)
+            if size == 0:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded file is empty")
+            sha256, report = await run_in_threadpool(
+                _digest_and_analyse, path, inputs, settings.apk_analysis_seconds
             )
-        size = os.path.getsize(path)
-        if size == 0:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded file is empty")
-        sha256, report = await run_in_threadpool(
-            _digest_and_analyse, path, inputs, settings.apk_analysis_seconds
-        )
     except apk_engine.ApkError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, clean_text(str(e))[:500]) from e
     except HTTPException:
@@ -227,11 +179,6 @@ async def _receive(
             f"This file could not be analysed ({type(e).__name__})",
         ) from e
     finally:
-        # The file is not kept, whatever came of it.
-        if staged is not None:
-            staging.discard(staged.id)
-        elif path and os.path.exists(path):
-            os.unlink(path)
         _SLOTS.release()
     return _Upload(filename, size, sha256, report)
 
@@ -406,84 +353,6 @@ async def upload_apk(
             "project as its own mobile app.",
         )
     return apk_analysis_detail_out(_store(db, target, actor, up, request))
-
-
-# ── An APK sent in pieces ────────────────────────────────────────────────────
-
-
-def _upload_out(up: staging.StagedUpload) -> ApkUploadOut:
-    return ApkUploadOut(
-        id=up.id, size=up.size, received=up.received, chunk_bytes=staging.CHUNK_BYTES
-    )
-
-
-@router.post("/apk/uploads", response_model=ApkUploadOut, status_code=status.HTTP_201_CREATED)
-def begin_apk_upload(body: ApkUploadIn, actor: Runner, db: DbSession) -> ApkUploadOut:
-    """Start an upload that arrives in pieces. The size is checked against the
-    APK limit here, before anything is sent."""
-    offline_service.assert_mutations(db)  # refused now, not after the file was sent
-    if body.size > get_settings().apk_max_mb * MB:
-        raise _too_large()
-    filename = clean_text(body.filename).strip()[:255] or "app.apk"
-    return _upload_out(staging.begin(actor.id, filename, body.size))
-
-
-@router.put("/apk/uploads/{upload_id}", response_model=ApkUploadOut)
-async def send_apk_upload_piece(
-    upload_id: str,
-    request: Request,
-    actor: Runner,
-    db: DbSession,
-    offset: int = Query(ge=0),
-) -> ApkUploadOut:
-    """The next piece of an upload: the request body is the bytes, ``offset``
-    is where they go. A piece must start where the upload ends — when it does
-    not (the answer to an earlier piece was lost, say) the 409 says how many
-    bytes arrived, and the sender carries on from there."""
-    staged = _staged(upload_id, actor)
-    db.commit()  # no connection is held while the piece arrives
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > staging.MAX_CHUNK_BYTES:
-        raise _piece_too_large()
-    data = bytearray()
-    async for part in request.stream():
-        data += part
-        if len(data) > staging.MAX_CHUNK_BYTES:
-            raise _piece_too_large()
-    if not data:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This piece is empty")
-    try:
-        staging.append(staged, offset, bytes(data))
-    except staging.OffsetMismatch as e:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {
-                "message": f"The upload has {e.received} bytes; this piece starts at {offset}",
-                "received": e.received,
-            },
-        ) from e
-    except staging.TooLarge as e:
-        raise HTTPException(
-            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            f"This is more than the {staged.size} bytes the upload said it would be",
-        ) from e
-    except staging.UploadNotFound as e:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "This upload is not here any more") from e
-    return _upload_out(_staged(upload_id, actor))
-
-
-def _piece_too_large() -> HTTPException:
-    return HTTPException(
-        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-        f"One piece may be at most {staging.MAX_CHUNK_BYTES // MB} MB",
-    )
-
-
-@router.delete("/apk/uploads/{upload_id}", status_code=status.HTTP_204_NO_CONTENT)
-def cancel_apk_upload(upload_id: str, actor: Runner) -> Response:
-    """Drop an upload that will not be finished."""
-    staging.discard(_staged(upload_id, actor).id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/apk", response_model=list[ApkAnalysisOut])

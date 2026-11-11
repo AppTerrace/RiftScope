@@ -38,19 +38,19 @@ export function stubApi(handler: (method: string, path: string, body: unknown) =
   return calls;
 }
 
-/** Answers the requests that send an APK in pieces (see features/apk/upload.ts),
- *  so a test's own handler only has to answer the request that analyses it.
+/** Answers the requests that send a file in pieces (see lib/upload.ts), so a
+ *  test's own handler only has to answer the request that uses the upload.
  *  Returns `undefined` for anything else. */
-export function apkUploadStub(method: string, path: string, body: unknown): unknown {
-  if (method === "POST" && path === "/apk/uploads") {
+export function uploadStub(method: string, path: string, body: unknown): unknown {
+  if (method === "POST" && path === "/uploads") {
     return { id: "u1", size: (body as { size: number }).size, received: 0, chunk_bytes: 4 * 1048576 };
   }
-  const piece = /^\/apk\/uploads\/u1\?offset=(\d+)$/.exec(path);
+  const piece = /^\/uploads\/u1\?offset=(\d+)$/.exec(path);
   if (method === "PUT" && piece) {
     const received = Number(piece[1]) + (body as Blob).size;
     return { id: "u1", size: received, received, chunk_bytes: 4 * 1048576 };
   }
-  if (method === "DELETE" && path === "/apk/uploads/u1") return new Response(null, { status: 204 });
+  if (method === "DELETE" && path === "/uploads/u1") return new Response(null, { status: 204 });
   return undefined;
 }
 
