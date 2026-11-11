@@ -9,6 +9,7 @@ import { ProjectDetailPage } from "@/features/projects/ProjectDetailPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { FindingsPage } from "@/features/findings/FindingsPage";
 import { ResolutionLibraryPage } from "@/features/findings/ResolutionLibraryPage";
+import { SuppressionRulesPage } from "@/features/findings/SuppressionRulesPage";
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
 import { AiConsolePage } from "@/features/ai/AiConsolePage";
 import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
@@ -97,6 +98,14 @@ export function App() {
           element={
             <ProtectedRoute permission="findings:read">
               <ResolutionLibraryPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="suppressions"
+          element={
+            <ProtectedRoute permission="findings:triage">
+              <SuppressionRulesPage />
             </ProtectedRoute>
           }
         />

@@ -1,6 +1,8 @@
 // Types for the platform features: API tokens, notifications, scan
 // configuration history, false-positive rules and issue-tracker sync.
 
+import type { Finding } from "./types";
+
 export type ApiTokenStatus = "active" | "expired" | "revoked";
 
 export interface ApiToken {
@@ -91,4 +93,33 @@ export interface NotificationMeta {
   allow_http: boolean;
   allow_private: boolean;
   max_attempts: number;
+}
+
+// ── False-positive memory ────────────────────────────────────────────────
+
+export interface SuppressionRule {
+  id: string;
+  organization_id: string;
+  organization_name: string;
+  test_class: string;
+  cwe: string;
+  param: string;
+  title: string;
+  reason: string;
+  enabled: boolean;
+  expires_on: string | null;
+  /** Enabled and not past its expiry: it is matching new findings. */
+  active: boolean;
+  source_finding_id: string | null;
+  created_by_name: string;
+  created_at: string;
+  /** Findings this rule currently holds as false positive. */
+  suppressed_findings: number;
+}
+
+export interface FalsePositiveRuleResult {
+  finding: Finding;
+  rule: SuppressionRule;
+  /** Other open findings in the organization the new rule marked. */
+  also_marked: number;
 }

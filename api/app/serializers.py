@@ -128,6 +128,9 @@ def finding_out(finding):
 
     order = {s: i for i, s in enumerate(FindingStatus)}
     out = FindingOut.model_validate(finding)
+    if finding.status != FindingStatus.FALSE_POSITIVE:
+        # The rule link only means something while the rule's verdict stands.
+        out.suppressed_by_rule_id = None
     out.allowed_transitions = sorted(
         triage.ALLOWED_TRANSITIONS.get(finding.status, set()), key=lambda s: order[s]
     )

@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import triage
+from app import suppressions, triage
 from app.enums import (
     BASELINE_TEST_CLASSES,
     DestructiveClass,
@@ -620,6 +620,9 @@ def _persist(
                 **n.extra,
             )
             db.add(finding)
+            # False-positive memory: a matching rule of this organization marks
+            # the new finding false positive (app/suppressions.py).
+            suppressions.apply_to_new(db, scan, finding)
             hit.append(finding)
             new_count += 1
         else:

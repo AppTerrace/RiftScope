@@ -658,6 +658,9 @@ class FindingOut(BaseModel):
     retest_reproduced: bool | None
     risk_accepted_until: date | None
     risk_accepted_by: _uuid.UUID | None
+    # Set while a false-positive rule (not a person) holds this finding as
+    # false positive; see app/suppressions.py.
+    suppressed_by_rule_id: _uuid.UUID | None = None
     allowed_transitions: list[FindingStatus] = Field(default_factory=list)
 
 

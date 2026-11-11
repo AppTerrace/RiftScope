@@ -393,6 +393,8 @@ export interface Finding {
   retest_reproduced: boolean | null;
   risk_accepted_until: string | null;
   risk_accepted_by: string | null;
+  /** Set while a false-positive rule (not a person) holds this as false positive. */
+  suppressed_by_rule_id?: string | null;
   allowed_transitions: FindingStatus[];
 }
 
