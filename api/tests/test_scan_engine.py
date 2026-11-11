@@ -470,6 +470,87 @@ def test_request_budget_ends_a_run_with_partial_results(db, make_project, vuln_s
     assert scan.engines["sensitive_files"]["detail"].startswith("not run")
 
 
+class _TimedOutEngine:
+    """Stands in for Nuclei: one out-of-scope request through the scope proxy,
+    one result, then the time limit."""
+
+    def is_available(self) -> bool:
+        return True
+
+    def run(self, base_url, proxy_url, **kw):
+        import socket
+        from urllib.parse import urlsplit
+
+        from app.enums import Confidence, ScanEngine
+        from app.scanning.engines import EngineResult
+        from app.scanning.normalize import RawFinding
+
+        proxy = urlsplit(proxy_url)
+        with socket.create_connection((proxy.hostname, proxy.port), timeout=5) as sock:
+            sock.sendall(b"GET http://localhost:9/ HTTP/1.1\r\nHost: localhost:9\r\n\r\n")
+            assert b" 403 " in sock.recv(200)
+        found = RawFinding(
+            title="Exposed panel",
+            description="",
+            severity=Severity.LOW,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-200",
+            owasp_category="",
+            cvss_vector="",
+            endpoint="/panel",
+            param="exposed-panel",
+            evidence="",
+            engine=ScanEngine.NUCLEI,
+        )
+        return EngineResult(
+            ScanEngine.NUCLEI, True, [found], "stopped at its 900 s time limit", 12, True
+        )
+
+
+def test_an_engine_at_its_time_limit_gives_a_partial_result_not_a_failure(
+    db, make_project, vuln_server, monkeypatch
+) -> None:
+    from app.enums import ScanEngine
+    from app.scanning import runner
+
+    monkeypatch.setitem(runner.ENGINES, ScanEngine.NUCLEI, _TimedOutEngine())
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    plan = build_plan(
+        ScanProfile.FULL,
+        ScanIntensity.PASSIVE,
+        target,
+        use_nuclei=True,
+        nuclei_available=True,
+        settings=scan_settings.ScanSettings(rate_passive=50),
+    )
+    scan = _approved_scan(db, target, plan)
+    runner.execute(db, scan)
+    db.commit()
+
+    # The scan finishes and says its result is partial…
+    assert scan.status == ScanStatus.COMPLETED, scan.error
+    assert scan.partial_reason == "the nuclei engine reached its time limit"
+    # …what the engine found before the limit is kept…
+    nuclei = scan.engines["nuclei"]
+    assert nuclei["findings"] == 1 and nuclei["requests"] == 12
+    # …it is marked partial (so its earlier findings are not read as fixed)…
+    assert nuclei["partial"] is True and nuclei["complete"] is False
+    # …and what the scope proxy refused is reported apart from the engine's own detail.
+    assert nuclei["detail"] == "stopped at its 900 s time limit"
+    assert nuclei["refused"] == 1
+    assert "port 9 on localhost is not in the project scope" in nuclei["refused_example"]
+
+
+def test_an_engine_that_breaks_off_makes_the_scan_partial() -> None:
+    from app.scanning.runner import _engine_partial_reason
+
+    crashed = {"available": True, "detail": "nuclei exited with code 1: [FTL] boom"}
+    assert _engine_partial_reason("nuclei", crashed) == "the nuclei engine did not finish"
+    assert _engine_partial_reason("nuclei", {"available": True, "detail": "80 templates run"}) == ""
+    # Not installed is its own state, already shown as unavailable.
+    assert _engine_partial_reason("nuclei", {"available": False, "detail": "not installed"}) == ""
+
+
 def test_kill_switch_mid_run_keeps_what_was_found(
     db, make_project, vuln_server, monkeypatch
 ) -> None:
