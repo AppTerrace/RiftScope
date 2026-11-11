@@ -1,210 +1,141 @@
 # RiftScope review — November 2026
 
 A review of the whole codebase (API, scan engine, reporting, AI layer, offline
-bundles, web app), done alongside the "scan configuration and engine" change.
-Part 1 lists what that change fixed. Part 2 lists what is still open, most
-severe first, each with where it is and what to do. Part 3 suggests features.
+bundles, web app), followed by implementing what it found and the features it
+suggested. Part 1 is what was fixed, Part 2 the features added, Part 3 what is
+still open — mostly limits of the new work that have not been exercised
+against a real service or deployment.
 
-Everything in Part 2 was traced through the code by a reviewer; items marked
-*(spot-checked)* were re-read a second time while writing this. None of Part 2
-has been exercised against a running system, so confirm each before fixing.
+## 1. Fixed
 
-## 1. Fixed in this change
+**Scan engine**
+- Requests connect to the address the egress policy vetted (no second DNS
+  lookup); response bodies are read up to a cap.
+- The scope is host *and* port; Nuclei is held to HTTP templates, which are the
+  only ones the scope proxy can see.
+- IPv4-mapped IPv6 addresses are judged by their IPv4 form; shared address
+  space (100.64.0.0/10) and Alibaba's metadata address are not public.
+- Nuclei results are fingerprinted by template, so results without a CWE no
+  longer collapse into one finding.
+- A retest uses the operator's probe lists and header rules, probes the
+  finding's own parameter, and is inconclusive when the target does not answer.
+- A re-scan keeps a human-confirmed severity and reopens a finding that was
+  closed as fixed and is seen again.
+- A run cut short (kill switch, Stop, request budget, a failing check) keeps
+  what it found and says why it is partial.
+- Host-wide probes run once per scan, the header checks share one page fetch,
+  and the request estimate is an upper bound.
+- A Quick, Passive, Focus or partial scan no longer makes the findings it did
+  not look for count as "no longer observed".
+- Credential headers cannot be `Host` or other routing headers; Test login
+  honours the kill switch.
 
-Scan engine
+**Access control and authentication**
+- Client viewers are pinned to one organization; scoping fails closed.
+- Document downloads are scoped to a visible project and survive non-ASCII
+  filenames; the staff roster, organization notes and licence status are not
+  returned to client viewers.
+- The `/.well-known` ownership check obeys the egress address policy and
+  returns fixed failure reasons.
+- A signed letter must be approved by someone who neither uploaded it nor
+  registered a target it covers; a failed DNS or well-known attempt no longer
+  removes a letter from review.
+- Login lockout is atomic and a locked account answers like a wrong password.
+- The audit log's client address comes from `X-Real-IP`; user management and
+  password changes are audited.
+- Generating a report needs `reports:generate`.
+- Explicit `null` and naive datetimes in project updates return 422, not 500.
+- The first SSO login of an auto-provisioned user works.
 
-| Problem | Where |
-| --- | --- |
-| The built-in checks resolved a hostname for the egress policy and then let the HTTP client resolve it again, so a rebinding name could pass the policy with a public address and connect to an internal one. Requests now connect to the vetted address (Host and TLS SNI keep the name). | `scanning/transport.py` |
-| A response body was read whole into memory before being cut to 64 KB. It is now read up to the cap. | `scanning/transport.py` |
-| Nuclei results were fingerprinted without the template id. Most templates carry no CWE, so every such result at one URL collapsed into a single finding and the rest were dropped. | `scanning/engines.py` |
-| A retest used the built-in probe lists and header rules, not the operator's. A finding from an added path or an edited rule could never reproduce and was closed as "verified fixed". | `scanning/retest.py` |
-| A retest against a target that did not answer was read as "not reproduced" and closed the finding. It is now inconclusive and the finding returns to its previous status. | `scanning/retest.py` |
-| A re-scan overwrote a severity a human had confirmed. | `scanning/runner.py` |
-| A finding closed as fixed and then observed again stayed closed. It is now reopened and counted on the scan. | `scanning/runner.py` |
-| A scan stopped by the kill switch, or failed by one check raising, lost everything it had found. Partial results are kept and the scan says why it is partial. | `scanning/runner.py` |
-| Focus scans repeated the host-wide probes (directories, sensitive files, error page) for every scoped endpoint, and the four header-reading checks each fetched the page again. | `scanning/runner.py`, `checks.py` |
-| The request estimate ignored Focus endpoints almost entirely. It is now an upper bound. | `scanning/planner.py` |
-| The cookie check judged all cookies as one string: a flag on one cookie hid its absence on another, a cookie named `secure_x` counted as Secure, and cookie values after the first could land in evidence. | `scanning/checks.py` |
-| The CORS check only saw a literal `*`. It now also detects a reflected Origin, the case browsers honour with credentials. | `scanning/checks.py` |
-| "Verbose error" matched `nginx/` and `Warning: `, which appear on ordinary pages. The signatures are now specific and editable. | `scanning/wordlists.py` |
-| Changing a header rule's CWE changed the finding's fingerprint, duplicating the finding and orphaning its triage. | `scanning/runner.py` |
-| A Quick, Passive or Focus scan made every finding it did not look for count as "no longer observed", emptying reports and lowering the risk rating. | `findings_scope.py` |
-| Scans left "running" by an API restart stayed that way forever. | `scanning/runner.py`, `main.py` |
-| Nuclei ignored the scan's rate (fixed 20 req/s). | `scanning/engines.py` |
-| A credential header could be named `Host`, steering scan traffic to an unverified virtual host. | `scanning/auth.py` |
-| "Test login" ignored the kill switch. | `routers/targets.py` |
+**Offline, specs, reports, AI**
+- Bundles: the signature is checked before anything is unpacked, and only
+  files the signed manifest lists are installed. Uploads are read with a bound.
+- Licence: expiry is judged against the latest date ever observed; an expired
+  licence, or one issued before the active one, cannot be installed.
+- Specs: YAML alias expansion is bounded; parser output is fitted to the
+  catalog; malformed input is a 422.
+- Delta report: net change is open-now minus open-in-base and every transition
+  lands in exactly one group.
+- SARIF rules are keyed by CWE and title; CSV/XLSX exports defuse formulas.
+- One redactor serves stored evidence and model input and covers JSON and
+  quoted forms; target credentials are masked before a model call.
+- AI proposals obey the finding lifecycle, are refused when their subject has
+  changed, and can be decided once. Approving a remediation no longer touches
+  the shared resolution library; promotion is a separate, human-only action.
+- Model errors (wrong shape, truncation, refusal, timeout) return 502 with the
+  reason; large function catalogs are sent in batches.
 
-Scan configuration
+**Web app**
+- Manual, Nuclei and ZAP findings can reach Closed through a manual retest.
+- A gate-blocked scan no longer crashes the page; an error boundary catches
+  render errors.
+- Panels refresh after project and verification changes; failed actions report
+  themselves; file inputs can re-pick the same file.
+- Approving a function catalog with nothing ticked excludes everything.
+- Permission gates mirror the server for New finding, Retest, the Targets panel
+  and Generate report.
 
-| Problem | Where |
-| --- | --- |
-| Rates, timeout and User-Agent were hard-coded; there was no cap on a scan's requests, no way to switch a check off, and anyone could approve their own plan. All are now settings. | `scanning/settings.py`, `routers/system.py` |
-| A probe-list value longer than its column, or a CVSS vector longer than the finding column, returned HTTP 500 (the latter on every later scan). Values are validated. | `routers/system.py`, `scanning/wordlists.py` |
-| A built-in probe entry could only be switched off by adding it as a custom entry and then disabling that. | `ScanConfigurationPage.tsx` |
-| The header-rule dialog kept the values from its previous visit after a save or reset, and could not set a title. | `ScanConfigurationPage.tsx` |
-| No way to move configuration between installs. Export / import added. | `routers/system.py` |
+## 2. Added
 
-Elsewhere
+See the README for each: engine settings and the approval policy; probe-list
+tools and configuration export/import; configuration history with revert; the
+TLS certificate check and per-target certificate acceptance; per-target scan
+settings; checks for security.txt/robots.txt, page content and API exposure;
+an opt-in crawl; the scan queue with a concurrency limit and an optional
+separate worker; scheduled scans; "what changed" and scan comparison; presets;
+paged scan lists; notifications; risk-acceptance expiry; API tokens;
+false-positive memory; Jira and GitHub issue sync.
 
-| Problem | Where |
-| --- | --- |
-| Opening a gate-blocked scan crashed the page (the plan is empty). | `ScanDetailDialog.tsx` |
-| A target's scan list and findings did not refresh when a scan finished. | `ScansPanel.tsx` |
-| Approving a function catalog with nothing ticked approved every function, widening Focus-scan scope. | `routers/specs.py`, `SpecCatalogDialog.tsx` |
-| With `RS_ADMIN_PASSWORD` left blank (the README quick start), the admin was seeded with an empty password that login rejects. | `seed.py` |
-| `test_lead_creates_project` hard-coded a November 2026 window and started failing on 1 November 2026. | `tests/test_projects.py` |
+## 3. Still open
 
-## 2. Still open
+**Not exercised against the real thing**
+- Jira and GitHub issue sync were tested only with fakes. Untested assumptions:
+  a Jira issue is "closed" when its status category is `done`; the description
+  is sent as wiki-markup text; issue type "Bug" exists and the create screen
+  has no required custom fields.
+- Email delivery was tested with a fake SMTP class; the implicit-TLS path
+  (port 465) has no test. No real chat webhook was tried.
+- The AI providers were not called; `stop_reason` handling and token headroom
+  follow the API documentation but are unexercised.
+- OIDC was not run against an identity provider.
+- The separate worker ran as a real process in a test, but not in Docker, and
+  two workers were never run at once.
+- `weak-signature` (SHA-1/MD5 certificate) is tested with a real certificate
+  fed through a fake sender; no server served it.
+- The page-content and API-exposure checks were not run against real
+  applications (a real Swagger UI, a real GraphQL server).
 
-### High
+**Known limits**
+- A separate worker has no heartbeat: one that dies and never returns under
+  the same `RS_SCAN_WORKER_ID` leaves its scans "running" and holding slots.
+- Live "which check is running" is not shown for worker-run scans, and the
+  kill switch reaches them within one poll (2 s), not at the next request.
+- Schedules are in UTC only.
+- Per-target excluded paths do not bind Nuclei (its HTTPS is a tunnel the proxy
+  cannot see into); the plan says so.
+- Per-target extra headers refuse `Authorization`, `Cookie` and `User-Agent`.
+- Behind an outbound HTTP proxy, connections cannot be pinned and the TLS check
+  cannot run (it is reported as not finished).
+- The crawl does not render JavaScript, dedupes pages by path, and reads at
+  most one extra sitemap.
+- A risk acceptance stays in force for up to an hour past its date, until the
+  hourly sweep runs.
+- A false-positive rule matches new findings only; a matching finding that
+  already existed and is seen again is not re-suppressed.
+- A licence clock that once jumped forward by mistake stays binding until
+  `system_state.clock_high_water` is cleared in the database; there is no UI.
+- No `scan.finished` notification is sent for a scan closed out directly by
+  Stop when its run was already gone, or failed by restart recovery.
+- A full (not read-only) API token of an Admin can still change configuration.
+- Behind a second proxy in front of nginx, audit addresses are that proxy's
+  unless nginx is given `set_real_ip_from`.
+- `deploy/docker-compose.coolify.yml` and `docker-compose.offline.yml` do not
+  pass the new `RS_SMTP_*`, `RS_NOTIFY_*` and `RS_SCAN_WORKER*` variables.
+- ZAP is wired but its run is still a stub.
+- `PATCH /findings/{id}` accepts a client viewer as assignee.
+- Document uploads (`api/app/documents.py`) still read the whole file.
 
-1. **Client viewers see every client's data** *(spot-checked)*.
-   `scoping.py` restricts a user only when `User.organization_id` is set, and
-   no API can set it (`schemas.py` `UserCreateIn`/`UserUpdateIn`,
-   `routers/users.py`, `routers/oidc.py`). A "Client viewer" created in the UI
-   can read all projects, findings, reports and RoE documents.
-   Fix: add `organization_id` to user create/update, require it for
-   ClientViewer, and make scoping fail closed.
-2. **Four-eyes letter approval can be done by the uploader.**
-   `approve_letter` in `routers/targets.py` blocks only the target's creator;
-   the shared-letter route is stricter. A second Lead can upload a letter and
-   approve it alone. Fix: also reject when the letter's `uploaded_by` is the
-   approver, in one helper used by both routes.
-3. **Bundle import installs files the signature never covered**
-   *(spot-checked)*. `offline/bundle.py` hash-checks only manifest-listed
-   files, then `offline/service.py` copies the whole `content/` tree. A
-   tampered bundle can add an unlisted `nuclei-templates/` directory that the
-   next Nuclei scan runs. Fix: reject or skip files not in the manifest.
-
-### Medium
-
-4. **The `.well-known` ownership check is an SSRF** *(spot-checked)*.
-   `verification.py` calls `httpx.get` on the target origin with no egress
-   policy; a target may be `http://169.254.169.254` or any internal address,
-   and the result is returned to the caller. Fix: apply
-   `scanning.policy.ip_category` and send with `transport.pinned_send`.
-5. **Bundles are extracted before the signature is checked**, with no size
-   limit (`offline/bundle.py`). Read and verify the manifest first.
-6. **AI redaction misses secrets in JSON form.** The `secret` rule in
-   `ai/redaction.py` needs `:` or `=` straight after the key, so
-   `{"password":"…"}` passes; manual-finding evidence reaches a hosted model
-   with no other scrub.
-7. **Approving an AI proposal skips the finding state machine**
-   (`ai/agents/triage.py`, `ai/agents/spec.py`): a stale proposal can force a
-   closed finding to false-positive, overwrite a confirmed severity, or
-   approve a function a tester has since excluded.
-8. **Approving one AI remediation overwrites the shared resolution guide** for
-   that CWE in every project, and the finding's fix note
-   (`ai/agents/remediation.py`).
-9. **Delta report "net change" is wrong** (`reporting/delta.py`): findings
-   that became false-positive or unobserved are not subtracted, and findings
-   new-but-already-closed are added.
-10. **A YAML alias bomb in an uploaded spec exhausts memory**
-    (`specs/parsers.py`): `safe_load` shares aliases, then the parser
-    stringifies them. Reachable by a Tester. Budget the node count.
-11. **Tracker CSV/XLSX exports allow formula injection** from finding titles,
-    endpoints and assignee names (`reporting/tracker.py`).
-12. **Manual and Nuclei findings cannot be closed from the UI**
-    (`FindingDetailDialog.tsx`): the only route to Closed is an automated
-    retest those findings do not have.
-13. **No global 401 handling in the web app** (`lib/api.ts`,
-    `AuthContext.tsx`): a revoked or expired session leaves a shell of error
-    panels. Sign-out also keeps the previous user's cached data
-    (`invalidateQueries`, not `clear`).
-
-### Lower
-
-14. Login lockout counter is a read-modify-write race, and a locked account
-    answers 423 where an unknown one answers 401 (`routers/auth.py`).
-15. The audit log's client IP is the first `X-Forwarded-For` hop, which the
-    client controls (`deps.py`, nginx configs). Use `X-Real-IP`.
-16. Document download is not scoped to a project the caller may see, and
-    returns 500 for non-Latin-1 filenames (`routers/documents.py`).
-17. `/assignees` returns the whole staff roster to client viewers
-    (`routers/findings.py`); organization `notes` are returned to them too.
-18. Risk-acceptance expiry is stored and shown but never enforced.
-19. Read-only roles can generate reports (`routers/reports.py` gates the POST
-    on `reports:read`).
-20. SARIF rules are keyed by CWE alone, so findings sharing a CWE share the
-    first one's severity (`reporting/machine.py`).
-21. Realistic specs return HTTP 500: OAuth scope lists longer than 100
-    characters, long Postman methods/paths, NUL bytes (`routers/specs.py`,
-    `specs/parsers.py`).
-22. Model-backed AI mode returns 500 on ordinary model output (uncaught
-    `ValidationError`, `content: null`); the spec agent's output budget is too
-    small beyond roughly 30 functions (`ai/service.py`, `ai/providers/`).
-23. Licence expiry trusts the wall clock, and an older validly signed licence
-    replaces a newer one (`offline/license.py`).
-24. OIDC auto-provisioning issues the session before the new user row is
-    flushed, so the first SSO login fails and the second works
-    (`routers/oidc.py`).
-25. User create, role change and deactivation write no audit entry
-    (`routers/users.py`).
-26. Explicit `null` in several PATCH bodies returns 500 (`routers/projects.py`,
-    `routers/specs.py`).
-27. Web: permission gates that do not mirror the server (New finding, Retest
-    for Testers, Targets panel for client viewers); project activate/close and
-    failed ownership checks leave stale panels; several actions have no error
-    handling; table rows cannot be opened by keyboard; "Add user" keeps the
-    last password in state; no error boundary.
-28. Scan engine, noted but not changed here:
-    - Nuclei templates that are not HTTP (`dns`, `ssl`, `tcp`, `javascript`)
-      do not go through the HTTP scope proxy. Consider restricting the run to
-      HTTP templates; untested here because the Nuclei binary is not installed
-      in this environment.
-    - The scope allow-list is the hostname only, so an external engine may
-      reach other ports on the same host.
-    - A target whose certificate does not verify cannot be scanned at all, and
-      nothing reports the certificate problem.
-    - `GET /api/scans` returns every scan with no paging.
-    - Scans run in threads of the single API process; the kill switch and
-      progress are process-local, so the API cannot be scaled to two replicas.
-    - ZAP is wired but its run is a stub.
-    - Behind an outbound HTTP proxy the connection cannot be pinned (the proxy
-      resolves the name); this is documented in `transport.py`.
-
-## 3. Suggested features
-
-Ordered by how much they would add for the effort.
-
-1. **TLS and certificate check.** Expiry, hostname mismatch, weak protocol
-   versions, plus a per-target "accept this certificate" option so targets
-   with internal CAs can be scanned. Closes a blind spot the engine has today.
-2. **Scheduled and recurring scans** inside the authorization window, with a
-   "what changed since last run" summary. The regression reopening added here
-   is the foundation.
-3. **Crawl and endpoint discovery.** A scope-bounded, non-destructive crawl
-   (links, forms, `robots.txt`, `sitemap.xml`) feeding the per-page checks,
-   so coverage does not depend on someone uploading a spec.
-4. **Notifications.** Email or webhook (Slack, Teams) when a scan finishes,
-   awaits a second approver, or reopens a finding; and when a risk acceptance
-   is about to expire.
-5. **Scan presets.** Save a named combination of profile, intensity, checks
-   and rate ("Weekly light", "Pre-release full") to pick in the Run dialog.
-6. **Per-target scan settings.** Excluded paths, a lower rate, extra request
-   headers, and maintenance windows for a fragile target, overriding the
-   global engine settings.
-7. **Scan queue and concurrency limits.** At most N scans at once and one per
-   target, with a visible queue, and a worker process separate from the API so
-   a restart does not end scans.
-8. **Cancel one scan.** The kill switch stops everything; a per-scan stop
-   (the `cancelled` status already exists) is the everyday need.
-9. **Scan comparison.** Pick two scans of a target and see new, gone and
-   changed findings side by side.
-10. **False-positive memory.** A finding marked false positive with a reason
-    could suppress the same fingerprint on the organization's other targets,
-    with an audit trail.
-11. **Issue-tracker sync.** Two-way Jira / GitHub Issues link per finding
-    (today there is a one-way Jira export).
-12. **More built-in checks:** `security.txt` and `robots.txt` review, HTTP
-    methods (`OPTIONS`/`TRACE`), mixed content, subresource integrity,
-    cache headers on authenticated pages, GraphQL introspection, exposed
-    API documentation (`/swagger`, `/openapi.json`), and header *quality*
-    (a CSP with `unsafe-inline`, HSTS with a short `max-age`) rather than
-    presence alone.
-13. **Configuration history.** The audit log already records each change;
-    a "what changed and who changed it" view on the Scan configuration page,
-    with one-click revert, would make it usable.
-14. **API tokens** for CI, so a pipeline can plan a scan and read results
-    (approval still by a human).
+**Not started**
+- Session-level heartbeat and takeover for workers.
+- Time zones for schedules.
+- A UI to test a tracker connection.

@@ -317,11 +317,15 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
 
   const st = FINDING_STATUS[f.status];
   const autoRetest = isAutoRetestable(f);
+  // The server refused to re-run the check (the target can no longer be
+  // scanned: its window or project closed). The fix can still be verified by
+  // hand, so the manual hand-over is offered instead.
+  const [autoRefused, setAutoRefused] = useState(false);
   // The Retest button stands in for the hand-over to "retest" where the check
   // can be re-run. Where it can't, that step stays a manual transition,
   // followed by a manual Close or Reopen.
   const transitions = f.allowed_transitions.filter(
-    (t) => t !== "risk_accepted" && !(t === "retest" && autoRetest),
+    (t) => t !== "risk_accepted" && !(t === "retest" && autoRetest && !autoRefused),
   );
   // The retest endpoint asks for scans:run, not findings:triage.
   const retestable = canRun && autoRetest &&
@@ -335,7 +339,10 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
   const retest = useMutation({
     mutationFn: () => api.post<Finding>(`/findings/${f.id}/retest`, {}),
     onSuccess: () => { invalidateFindings(qc, f.id); toast("Retest started", { tone: "success", description: "Re-running only this check." }); },
-    onError: (e) => toast("Couldn't retest", { tone: "error", description: (e as ApiError).message }),
+    onError: (e) => {
+      if (e instanceof ApiError && e.status === 409) setAutoRefused(true);
+      toast("Couldn't retest", { tone: "error", description: (e as ApiError).message });
+    },
   });
   const riskAccept = useMutation({
     mutationFn: () => api.post<Finding>(`/findings/${f.id}/risk-accept`, { until, reason }),
@@ -357,7 +364,16 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
       </div>
 
       {f.status === "retest" && autoRetest && (
-        <p className="mt-2 flex items-center gap-1.5 text-xs text-fg-muted"><RotateCw className="size-3 animate-spin" /> Retesting — re-running the check…</p>
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-fg-muted">
+          <RotateCw className="size-3 animate-spin" /> Retesting — re-running the check. If no result arrives,
+          verify the fix by hand and close or reopen it.
+        </p>
+      )}
+      {autoRefused && f.status !== "retest" && (
+        <p className="mt-2 text-xs text-fg-muted">
+          The automated retest was refused, so this finding can be sent to a manual retest instead: verify
+          the fix by hand, then close or reopen it.
+        </p>
       )}
       {f.status === "retest" && !autoRetest && (
         <p className="mt-2 text-xs text-fg-muted">

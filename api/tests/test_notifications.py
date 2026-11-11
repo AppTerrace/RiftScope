@@ -143,7 +143,7 @@ def _wait_for(db, event: str, count: int = 1, timeout: float = 15.0) -> list[Not
         # How Python files these two varies by version; refused either way.
         ("0.0.0.0", None),  # noqa: S104
         ("240.0.0.1", None),
-        ("100.64.0.1", "non-public"),  # carrier-grade NAT space
+        ("100.64.0.1", "private"),  # carrier-grade NAT space (the policy calls it private)
         ("::1", "loopback"),
         ("fe80::1", "link-local"),
         ("fd00::1", "private"),
