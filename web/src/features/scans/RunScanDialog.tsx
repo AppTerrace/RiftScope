@@ -52,6 +52,7 @@ const PASSIVE: TestClass[] = [
   "insecure_cookies",
   "cors_misconfig",
   "transport_security",
+  "tls_certificate",
 ];
 const ACTIVE: TestClass[] = [...PASSIVE, "verbose_errors", "input_reflection", "open_redirect", "http_methods"];
 const PRESET: Record<ScanIntensity, TestClass[]> = {

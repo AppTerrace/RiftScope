@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, ListChecks, Radar, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, ListChecks, Radar, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
@@ -27,6 +27,7 @@ import type { SpecDocument } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 import { DeleteTargetButton } from "./DeleteTargetDialog";
 import { TargetAuthPanel } from "./TargetAuthPanel";
+import { TargetScanSettingsPanel } from "./TargetScanSettingsPanel";
 import { TargetVerificationPanel } from "./TargetVerificationPanel";
 
 /** One target's workspace: whether it may be tested and why, its verification,
@@ -108,6 +109,11 @@ export function TargetPage() {
               ) : (
                 <Badge tone="outline">Locked</Badge>
               )}
+              {t.scan_settings?.accept_invalid_certificate && (
+                <Badge tone="danger" title="Scan settings: this target's certificate is accepted without verification">
+                  <ShieldAlert /> Certificate not verified
+                </Badge>
+              )}
             </div>
           </div>
           {t.actionable && can("scans:run") && (
@@ -138,6 +144,7 @@ export function TargetPage() {
           <GatePanel target={t} />
           <TargetVerificationPanel target={t} />
           {can("targets:manage") && <TargetAuthPanel target={t} />}
+          {can("targets:read") && <TargetScanSettingsPanel target={t} />}
           {can("scans:run") && <CatalogPanel target={t} />}
           {can("targets:manage") && (
             <Panel>

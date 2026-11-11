@@ -153,7 +153,18 @@ function Coverage({
   );
 }
 
+/** A TLS handshake the TLS check made: logged like a request, without an HTTP status. */
+const isTlsProbe = (r: ScanRequest) => r.method.startsWith("TLS");
+
+function statusText(r: ScanRequest): string | number {
+  if (!r.allowed) return "blocked";
+  if (isTlsProbe(r)) return r.status === null ? "refused" : "ok";
+  return r.status ?? "error";
+}
+
 function statusTone(r: ScanRequest): string {
+  // A server refusing a legacy protocol version is the good outcome, not an error.
+  if (isTlsProbe(r) && r.allowed) return r.status === null ? "text-fg-muted" : "text-fg";
   if (!r.allowed || r.status === null || r.status >= 500) return "text-danger";
   if (r.status >= 400) return "text-fg-subtle";
   if (r.status >= 300) return "text-fg-muted";
@@ -233,10 +244,14 @@ function RequestLog({
                     <span className="block font-sans text-fg-muted sm:hidden">{checkLabel(r.check)}</span>
                     <span className="text-fg-subtle">{r.method} </span>
                     {readable(u.pathname + u.search)}
-                    {r.reasons.length > 0 && <span className="block text-danger">{r.reasons.join("; ")}</span>}
+                    {r.reasons.length > 0 && (
+                      <span className={cn("block", isTlsProbe(r) && r.allowed ? "text-fg-subtle" : "text-danger")}>
+                        {r.reasons.join("; ")}
+                      </span>
+                    )}
                   </span>
                   <span className={cn("text-right font-mono tabular-nums", statusTone(r))}>
-                    {!r.allowed ? "blocked" : (r.status ?? "error")}
+                    {statusText(r)}
                   </span>
                   <span className="text-right font-mono tabular-nums text-fg-subtle">{r.elapsed_ms ?? "—"}</span>
                 </div>

@@ -1,0 +1,237 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Save, ShieldAlert } from "lucide-react";
+import { useState } from "react";
+
+import { Button, Field, Input, Panel, PanelHeader, StatusDot, Switch, inputClass } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
+import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
+import { relativeTime } from "@/lib/format";
+import { toast } from "@/lib/toast";
+import type { Target, TargetScanSettings } from "@/lib/types";
+import type { TargetRow } from "@/lib/types_ext";
+
+interface FormState {
+  excluded: string; // one path prefix per line
+  rate: string; // "" = no ceiling
+  headers: string; // "Name: value" per line
+  acceptCertificate: boolean;
+}
+
+function toForm(s: TargetScanSettings | undefined): FormState {
+  return {
+    excluded: (s?.excluded_paths ?? []).join("\n"),
+    rate: s?.max_rate_per_second != null ? String(s.max_rate_per_second) : "",
+    headers: Object.entries(s?.extra_headers ?? {})
+      .map(([name, value]) => `${name}: ${value}`)
+      .join("\n"),
+    acceptCertificate: s?.accept_invalid_certificate ?? false,
+  };
+}
+
+const lines = (text: string) =>
+  text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+/** "Name: value" lines to a header map; the first line that is not one is the error. */
+function parseHeaderLines(text: string): { headers: Record<string, string>; error: string | null } {
+  const headers: Record<string, string> = {};
+  for (const line of lines(text)) {
+    const at = line.indexOf(":");
+    const name = at > 0 ? line.slice(0, at).trim() : "";
+    const value = at > 0 ? line.slice(at + 1).trim() : "";
+    if (!name || !value) return { headers, error: `"${line}" is not a "Name: value" line` };
+    headers[name] = value;
+  }
+  return { headers, error: null };
+}
+
+/** What every scan of this one target must respect: paths to leave alone, a
+ *  rate ceiling, extra request headers, and whether its certificate is accepted
+ *  unverified. Everyone who sees the target sees these; managers change them. */
+export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const canManage = can("targets:manage");
+  const saved = target.scan_settings;
+
+  const [form, setForm] = useState<FormState>(() => toForm(saved));
+  // Re-seed when the stored settings change (saved here or elsewhere); the key
+  // lives in state, so typing is not clobbered by an unrelated refetch.
+  const seedKey = `${target.id}:${target.scan_settings_updated_at ?? ""}`;
+  const [seededKey, setSeededKey] = useState(seedKey);
+  if (seedKey !== seededKey) {
+    setSeededKey(seedKey);
+    setForm(toForm(saved));
+  }
+  const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  const parsed = parseHeaderLines(form.headers);
+  const rate = form.rate.trim() === "" ? null : Number(form.rate);
+  const rateError = rate !== null && !(rate >= 0.1 && rate <= 50) ? "Between 0.1 and 50, or empty for no ceiling" : null;
+  const badPath = lines(form.excluded).find((p) => !p.startsWith("/") || p.startsWith("//") || p === "/");
+  const pathError = badPath
+    ? badPath === "/"
+      ? "'/' would exclude the whole site"
+      : `"${badPath}" must start with a single "/"`
+    : null;
+  const invalid = !!(parsed.error || rateError || pathError);
+
+  const body = (): TargetScanSettings => ({
+    excluded_paths: lines(form.excluded),
+    max_rate_per_second: rate,
+    extra_headers: parsed.headers,
+    accept_invalid_certificate: form.acceptCertificate,
+  });
+  const dirty = JSON.stringify(toForm(saved)) !== JSON.stringify(form);
+  const customised = Object.keys(saved ?? {}).length > 0;
+
+  const save = useMutation({
+    mutationFn: () => api.putJson<Target>(`/targets/${target.id}/scan-settings`, body()),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["target", target.id] });
+      qc.invalidateQueries({ queryKey: ["audit", "target", target.id] });
+      toast("Scan settings saved", { tone: "success", description: "They apply to the next scan, retest and test login." });
+    },
+    onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
+  });
+
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Scan settings"
+        title="This target"
+        actions={
+          saved?.accept_invalid_certificate ? (
+            <StatusDot tone="danger" label="Certificate not verified" />
+          ) : (
+            <StatusDot tone={customised ? "accent" : "neutral"} label={customised ? "Customised" : "Defaults"} />
+          )
+        }
+      />
+      <div className="space-y-4 px-3.5 py-3">
+        <p className="text-xs text-fg-muted">
+          What every scan of this target must respect. A retest and a test login follow them too.
+        </p>
+
+        <Field
+          id="ts-excluded"
+          label="Excluded paths"
+          hint="One path prefix per line. The scanner never requests them; each refusal is in the scan's request log."
+          error={pathError}
+        >
+          <textarea
+            id="ts-excluded"
+            rows={3}
+            spellCheck={false}
+            disabled={!canManage}
+            aria-invalid={!!pathError}
+            className={cn(inputClass, "h-auto min-h-16 resize-y py-2 font-mono text-xs leading-5")}
+            placeholder={"/admin/\n/billing/export"}
+            value={form.excluded}
+            onChange={(e) => set("excluded", e.target.value)}
+          />
+        </Field>
+
+        <Field
+          id="ts-rate"
+          label="Maximum requests per second"
+          hint="Caps every plan's rate for this target (and Nuclei's). Empty = no ceiling."
+          error={rateError}
+        >
+          <div className="w-28">
+            <Input
+              id="ts-rate"
+              type="number"
+              min={0.1}
+              max={50}
+              step={0.5}
+              disabled={!canManage}
+              aria-invalid={!!rateError}
+              value={form.rate}
+              onChange={(e) => set("rate", e.target.value)}
+              placeholder="no ceiling"
+              className="font-mono text-xs"
+            />
+          </div>
+        </Field>
+
+        <Field
+          id="ts-headers"
+          label="Extra request headers"
+          hint="One “Name: value” per line, sent on every request. Not for secrets: credentials go under Login, where they are encrypted, and always win."
+          error={parsed.error}
+        >
+          <textarea
+            id="ts-headers"
+            rows={2}
+            spellCheck={false}
+            disabled={!canManage}
+            aria-invalid={!!parsed.error}
+            className={cn(inputClass, "h-auto min-h-12 resize-y py-2 font-mono text-xs leading-5")}
+            placeholder="X-Pentest: acme-2026"
+            value={form.headers}
+            onChange={(e) => set("headers", e.target.value)}
+          />
+        </Field>
+
+        <div
+          className={cn(
+            "rounded-[var(--radius-md)] border p-3",
+            form.acceptCertificate
+              ? "border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-danger-weak"
+              : "border-border",
+          )}
+        >
+          <div className="flex items-start gap-2.5">
+            <Switch
+              checked={form.acceptCertificate}
+              disabled={!canManage}
+              onCheckedChange={(v) => set("acceptCertificate", v)}
+              aria-label="Accept this target's certificate"
+              className="mt-0.5"
+            />
+            <span>
+              <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                {form.acceptCertificate && <ShieldAlert className="size-3.5 text-danger" />}
+                Accept this target&apos;s certificate
+              </span>
+              <span className="mt-1 block text-xs text-fg-muted">
+                The scanner&apos;s requests to this target skip certificate verification, so a target
+                with a self-signed or internal-CA certificate can be scanned. Scope, window and
+                address checks still apply, the TLS check still reports what is wrong with the
+                certificate, and the change is recorded in the audit log.
+              </span>
+            </span>
+          </div>
+        </div>
+
+        {canManage && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Button
+              variant="primary"
+              size="sm"
+              loading={save.isPending}
+              disabled={!dirty || invalid}
+              onClick={() => save.mutate()}
+            >
+              <Save /> Save
+            </Button>
+            {dirty && (
+              <Button variant="ghost" size="sm" onClick={() => setForm(toForm(saved))}>
+                Discard changes
+              </Button>
+            )}
+          </div>
+        )}
+        {target.scan_settings_updated_at && (
+          <p className="font-mono text-2xs text-fg-subtle">
+            Updated {relativeTime(target.scan_settings_updated_at)}
+          </p>
+        )}
+      </div>
+    </Panel>
+  );
+}

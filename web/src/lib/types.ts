@@ -96,6 +96,21 @@ export interface Target {
   auth_kind: TargetAuthKind;
   /** The technology it is built on; picks stack-specific remediation examples. */
   tech_stack: ResolutionStack;
+  /** The target's own scan settings: only what differs from the defaults. */
+  scan_settings?: TargetScanSettings;
+  scan_settings_updated_at?: string | null;
+}
+
+/** What every scan of one target must respect (absent = the default). */
+export interface TargetScanSettings {
+  /** Path prefixes the scanner never requests. */
+  excluded_paths?: string[];
+  /** Caps a plan's request rate; null = no ceiling. */
+  max_rate_per_second?: number | null;
+  /** Non-secret headers sent on every request. */
+  extra_headers?: Record<string, string>;
+  /** The scanner's requests skip certificate verification for this target. */
+  accept_invalid_certificate?: boolean;
 }
 
 export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form";
@@ -242,6 +257,7 @@ export type TestClass =
   | "cors_misconfig"
   | "http_methods"
   | "transport_security"
+  | "tls_certificate"
   | "nuclei"
   | "zap";
 
