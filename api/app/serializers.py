@@ -246,6 +246,7 @@ def report_out(report):
         content_type=report.content_type,
         size=report.size,
         finding_count=report.finding_count,
+        targets=list(report.scope_targets or []),
         base_report_id=report.base_report_id,
         generated_by_name=(gen.name or gen.email) if gen else "",
         created_at=report.created_at,

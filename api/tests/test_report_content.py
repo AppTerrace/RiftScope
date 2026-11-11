@@ -155,11 +155,11 @@ def test_pdf_and_docx_render_with_charts_and_fixes(
     data = build_dataset(db, eng, "en", db.query(User).first())
     for kind in ("executive", "technical", "delta", "closure"):
         page = html_r.render_html(data, kind, "en")
-        assert "RIFTSCOPE" in page
+        assert "RiftScope" in page
     technical = html_r.render_html(data, "technical", "en")
     assert "Risk matrix" in technical and "Remediation roadmap" not in technical
-    assert technical.count('class="finding"') == len(data["findings"])
-    assert technical.count('class="fix blk"') == len(data["findings"])
+    assert technical.count('<article class="tic">') == len(data["findings"])
+    assert technical.count('<div class="rem">') == len(data["findings"])
     assert "Ringkasan Eksekutif" in html_r.render_html(data, "executive", "id")
     r = _gen(client, target.project_id, "technical", "docx")
     assert r.status_code == 201, r.text

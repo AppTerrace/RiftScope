@@ -1,25 +1,422 @@
-"""DOCX renderer for the human reports, from the single-source dataset."""
+"""DOCX renderer for the human reports, from the single-source dataset.
+
+The Word edition of the "Signal" design the PDF uses: near-black bands, the
+lime accent, severity pills, dark table headers, "ticket" finding blocks and a
+lime-tinted remediation panel. Everything is native Word formatting (shaded
+table cells, borders, fonts, fields), so the document stays editable; the PDF's
+drawn charts become shaded tables and nothing is embedded as an image.
+
+Two things keep the layout the same in Word and in LibreOffice:
+
+  * every table is fixed-width with zero side cell margins, so its edge sits
+    exactly on the page margin (older Word layouts shift a table left by its
+    cell margin); the inset of the text comes from paragraph indents instead;
+  * fonts are named outright (Calibri, Consolas) rather than through the
+    document theme.
+"""
 
 from __future__ import annotations
 
 import io
+from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Any
 
 from docx import Document
-from docx.shared import Pt, RGBColor
+from docx.document import Document as DocxDocument
+from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT_RULE
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Pt, RGBColor, Twips
+from docx.table import Table, _Cell
+from docx.text.paragraph import Paragraph
+from docx.text.run import Run
 
+from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.i18n import sev_label, status_label, t
 from app.reporting.textsafe import scrub
+from app.reporting.theme import (
+    CARD,
+    DARK_MUTED,
+    DARK_TEXT,
+    INK,
+    LIME,
+    LIME_LINE,
+    LIME_SOFT,
+    LINE,
+    LINE_2,
+    MUTED,
+    OLIVE,
+    PAPER,
+    PRIORITY,
+    SEV_ORDER,
+    SEVERITY,
+    STATUS,
+    STATUS_GROUP_OF,
+    STATUS_ORDER,
+    TEXT,
+    TEXT_2,
+    heat,
+    hex_plain,
+)
 
-_SEV_HEX = {
-    "critical": "C0392B",
-    "high": "D35400",
-    "medium": "B7791F",
-    "low": "2563EB",
-    "info": "6B7280",
-}
-_SEV_ORDER = ["critical", "high", "medium", "low", "info"]
+# Geist, the PDF's typeface, cannot be embedded in a Word file; these two ship
+# with Office on Windows and macOS.
+BODY_FONT = "Calibri"
+MONO_FONT = "Consolas"
+
+# A4 in twips (1/20 pt). Every full-width table is exactly ``W`` wide.
+_PAGE_W, _PAGE_H = 11906, 16838
+_MARGIN = 1003
+W = _PAGE_W - 2 * _MARGIN
+_PAD = 110  # default inset of text from a cell's edge
+_BAR_UNITS = 24  # resolution of the proportional bars
+
+_CONFIDENCES = ("high", "medium", "low")
+_RATING_STEPS = ("minimal", "low", "medium", "high", "critical")
+_NBSP = " "
+_SQUARE = "■"
+_DOT = "●"
+_MINUS = "−"
+
+
+def _order(names: str) -> list[str]:
+    return names.split()
+
+
+# Child order the schema requires inside the property elements we add to.
+_PPR = _order(
+    "pStyle keepNext keepLines pageBreakBefore framePr widowControl numPr suppressLineNumbers "
+    "pBdr shd tabs suppressAutoHyphens kinsoku wordWrap overflowPunct topLinePunct autoSpaceDE "
+    "autoSpaceDN bidi adjustRightInd snapToGrid spacing ind contextualSpacing mirrorIndents "
+    "suppressOverlap jc textDirection textAlignment textboxTightWrap outlineLvl divId cnfStyle "
+    "rPr sectPr pPrChange"
+)
+_RPR = _order(
+    "rStyle rFonts b bCs i iCs caps smallCaps strike dstrike outline shadow emboss imprint "
+    "noProof snapToGrid vanish webHidden color spacing w kern position sz szCs highlight u "
+    "effect bdr shd fitText vertAlign rtl cs em lang eastAsianLayout specVanish oMath"
+)
+_TBLPR = _order(
+    "tblStyle tblpPr tblOverlap bidiVisual tblStyleRowBandSize tblStyleColBandSize tblW jc "
+    "tblCellSpacing tblInd tblBorders shd tblLayout tblCellMar tblLook tblCaption tblDescription"
+)
+_TCPR = _order(
+    "cnfStyle tcW gridSpan hMerge vMerge tcBorders shd noWrap tcMar textDirection tcFitText "
+    "vAlign hideMark"
+)
+
+# side -> (points, colour) for a cell edge; ``None`` draws nothing there.
+Edge = tuple[float, str] | None
+
+
+@dataclass
+class _Ctx:
+    doc: DocxDocument
+    lang: str
+    section: int = 0
+
+
+# ── Low-level XML helpers ────────────────────────────────────────────────────
+
+
+def _el(tag: str, **attrs: object) -> Any:
+    el = OxmlElement(tag)
+    for name, value in attrs.items():
+        el.set(qn(f"w:{name}"), str(value))
+    return el
+
+
+def _place(parent: Any, child: Any, order: list[str]) -> Any:
+    """Put ``child`` in ``parent`` where the schema wants it, replacing any
+    element of the same kind."""
+    for old in parent.findall(child.tag):
+        parent.remove(old)
+    name = child.tag.rsplit("}", 1)[-1]
+    later = set(order[order.index(name) + 1 :])
+    for sibling in parent:
+        if sibling.tag.rsplit("}", 1)[-1] in later:
+            sibling.addprevious(child)
+            return child
+    parent.append(child)
+    return child
+
+
+def _shd(colour: str) -> Any:
+    return _el("w:shd", val="clear", color="auto", fill=hex_plain(colour))
+
+
+def _rgb(colour: str) -> RGBColor:
+    return RGBColor.from_string(hex_plain(colour))
+
+
+def _fonts(rpr: Any, name: str) -> None:
+    """Name the font outright; drops any theme-font reference in the way."""
+    _place(rpr, _el("w:rFonts", ascii=name, hAnsi=name, cs=name, eastAsia=name), _RPR)
+
+
+def _lines(text: object) -> str:
+    return str(text).replace("\r\n", "\n").replace("\r", "\n")
+
+
+# ── Runs and paragraphs ──────────────────────────────────────────────────────
+
+
+def _run(
+    p: Paragraph,
+    text: object,
+    *,
+    size: float | None = None,
+    bold: bool = False,
+    colour: str | None = None,
+    mono: bool = False,
+    caps: bool = False,
+    track: float = 0,
+) -> Run:
+    """Add text to a paragraph. ``track`` is letter-spacing in points."""
+    run = p.add_run(_lines(text))
+    rpr = run._r.get_or_add_rPr()
+    if mono:
+        _fonts(rpr, MONO_FONT)
+    if bold:
+        run.font.bold = True
+    if caps:
+        run.font.all_caps = True
+    if colour:
+        run.font.color.rgb = _rgb(colour)
+    if track:
+        _place(rpr, _el("w:spacing", val=round(track * 20)), _RPR)
+    if size:
+        run.font.size = Pt(size)
+    return run
+
+
+def _label(p: Paragraph, text: str, colour: str = MUTED, size: float = 6.5) -> Run:
+    """The small, uppercase, letter-spaced caption used over values."""
+    return _run(p, text, size=size, bold=True, colour=colour, caps=True, track=0.7)
+
+
+def _badge(run: Run, fill: str, points: float = 2.5) -> Run:
+    """Turn a run into a badge: a background, and a border in the same colour
+    for padding (padding with spaces is not shaded the same everywhere)."""
+    rpr = run._r.get_or_add_rPr()
+    _place(rpr, _shd(fill), _RPR)
+    border = _el("w:bdr", val="single", sz=round(points * 8), space=0, color=hex_plain(fill))
+    _place(rpr, border, _RPR)
+    return run
+
+
+def _tag(p: Paragraph, text: str, fill: str, colour: str, size: float = 7) -> Run:
+    """An inline badge with uppercase text."""
+    return _badge(_run(p, text.upper(), size=size, bold=True, colour=colour, track=0.4), fill)
+
+
+def _swatch(p: Paragraph, colour: str, size: float = 8) -> None:
+    _run(p, _SQUARE, size=size, colour=colour)
+    _run(p, _NBSP + _NBSP, size=size)
+
+
+def _fmt(
+    p: Paragraph,
+    *,
+    before: float = 0,
+    after: float = 0,
+    align: WD_ALIGN_PARAGRAPH | None = None,
+    keep: bool = False,
+    left: int = 0,
+    right: int = 0,
+    line: float = 1.0,
+) -> Paragraph:
+    pf = p.paragraph_format
+    pf.space_before = Pt(before)
+    pf.space_after = Pt(after)
+    pf.line_spacing = line
+    if left:
+        pf.left_indent = Twips(left)
+    if right:
+        pf.right_indent = Twips(right)
+    if keep:
+        pf.keep_with_next = True
+    if align is not None:
+        p.alignment = align
+    return p
+
+
+def _cp(
+    cell: _Cell,
+    *,
+    before: float = 0,
+    after: float = 0,
+    align: WD_ALIGN_PARAGRAPH | None = None,
+    pad: int = _PAD,
+    indent: int = 0,
+    keep: bool = False,
+    line: float = 1.0,
+) -> Paragraph:
+    """The next paragraph of a cell (its first, empty one to begin with), inset
+    by ``pad`` on both sides."""
+    last = cell.paragraphs[-1]
+    p = last if not last.runs else cell.add_paragraph()
+    return _fmt(
+        p,
+        before=before,
+        after=after,
+        align=align,
+        keep=keep,
+        left=pad + indent,
+        right=pad,
+        line=line,
+    )
+
+
+def _body(doc: DocxDocument, text: object = "", **fmt: Any) -> Paragraph:
+    """A paragraph of running text in the document body."""
+    p = doc.add_paragraph()
+    if fmt:
+        _fmt(p, **{"after": 6, "line": 1.15, **fmt})
+    if text != "":
+        _run(p, text)
+    return p
+
+
+def _gap(doc: DocxDocument, points: float) -> None:
+    """Vertical space; also what keeps two tables from joining into one."""
+    p = doc.add_paragraph()
+    _fmt(p)
+    p.paragraph_format.line_spacing = Pt(points)
+
+
+def _box(p: Paragraph, **sides: tuple[float, str, int]) -> None:
+    """Paragraph borders: side=(points, colour, gap to the text in points)."""
+    borders = _el("w:pBdr")
+    for side in ("top", "left", "bottom", "right"):
+        if side in sides:
+            points, colour, space = sides[side]
+            borders.append(
+                _el(
+                    f"w:{side}",
+                    val="single",
+                    sz=round(points * 8),
+                    space=space,
+                    color=hex_plain(colour),
+                )
+            )
+    _place(p._p.get_or_add_pPr(), borders, _PPR)
+
+
+def _field(p: Paragraph, instruction: str, **fmt: Any) -> None:
+    """A Word field (PAGE, NUMPAGES) that Word fills in when it lays the page out."""
+    for kind in ("begin", "instr", "separate", "result", "end"):
+        run = _run(p, "1" if kind == "result" else "", **fmt)
+        if kind == "instr":
+            instr = _el("w:instrText")
+            instr.set(qn("xml:space"), "preserve")
+            instr.text = f" {instruction} "
+            run._r.append(instr)
+        elif kind != "result":
+            run._r.append(_el("w:fldChar", fldCharType=kind))
+
+
+# ── Tables ───────────────────────────────────────────────────────────────────
+
+
+def _table(doc: DocxDocument, widths: list[int], *, vpad: int = 0) -> Table:
+    """A fixed-layout table with these column widths (twips), no borders, and
+    ``vpad`` twips of padding above and below each cell's content."""
+    table = doc.add_table(rows=0, cols=len(widths))
+    table.autofit = False
+    tbl_pr = table._tbl.tblPr
+    _place(tbl_pr, _el("w:tblW", w=sum(widths), type="dxa"), _TBLPR)
+    _place(tbl_pr, _el("w:tblInd", w=0, type="dxa"), _TBLPR)
+    margins = _el("w:tblCellMar")
+    for side, size in (("top", vpad), ("left", 0), ("bottom", vpad), ("right", 0)):
+        margins.append(_el(f"w:{side}", w=size, type="dxa"))
+    _place(tbl_pr, margins, _TBLPR)
+    for column, width in zip(table.columns, widths, strict=True):
+        column.width = Twips(width)
+    return table
+
+
+def _row(
+    table: Table,
+    *,
+    split: bool = False,
+    header: bool = False,
+    height: float | None = None,
+    exact: bool = False,
+) -> list[_Cell]:
+    """Add a row and return its cells. Rows stay on one page unless ``split``;
+    a ``header`` row repeats at the top of every page the table runs onto."""
+    row = table.add_row()
+    tr_pr = row._tr.get_or_add_trPr()
+    if not split:
+        tr_pr.append(_el("w:cantSplit"))
+    if height is not None:
+        row.height = Pt(height)
+        row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY if exact else WD_ROW_HEIGHT_RULE.AT_LEAST
+    if header:
+        tr_pr.append(_el("w:tblHeader"))
+    cells = list(row.cells)
+    for cell in cells:
+        _fmt(cell.paragraphs[0])  # no body-text spacing inside a cell, even an empty one
+    return cells
+
+
+def _shade(cell: _Cell, colour: str) -> _Cell:
+    _place(cell._tc.get_or_add_tcPr(), _shd(colour), _TCPR)
+    return cell
+
+
+def _edges(cell: _Cell, **sides: Edge) -> _Cell:
+    """Cell borders, e.g. ``_edges(cell, left=(3, colour), bottom=None)``."""
+    borders = _el("w:tcBorders")
+    for side in ("top", "left", "bottom", "right"):
+        if side not in sides:
+            continue
+        spec = sides[side]
+        if spec is None:
+            borders.append(_el(f"w:{side}", val="nil"))
+        else:
+            points, colour = spec
+            borders.append(
+                _el(
+                    f"w:{side}",
+                    val="single",
+                    sz=round(points * 8),
+                    space=0,
+                    color=hex_plain(colour),
+                )
+            )
+    _place(cell._tc.get_or_add_tcPr(), borders, _TCPR)
+    return cell
+
+
+def _frame(table: Table, colour: str, *, inside: str | None = None) -> None:
+    """A hairline around the whole table, and an inner grid in the colour
+    ``inside`` (none without it)."""
+    borders = _el("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        line = inside if side.startswith("inside") else colour
+        if line is None:
+            borders.append(_el(f"w:{side}", val="nil"))
+        else:
+            borders.append(_el(f"w:{side}", val="single", sz=4, space=0, color=hex_plain(line)))
+    _place(table._tbl.tblPr, borders, _TBLPR)
+
+
+def _middle(*cells: _Cell) -> None:
+    for cell in cells:
+        cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+
+
+def _span(cells: list[_Cell], first: int, last: int) -> _Cell:
+    """Merge ``cells[first..last]`` of one row into a single cell."""
+    return cells[first] if first == last else cells[first].merge(cells[last])
+
+
+# ── Formatting of values ─────────────────────────────────────────────────────
 
 
 def _fmt_dt(iso: str | None) -> str:
@@ -35,120 +432,803 @@ def _window(eng: dict) -> str:
     return f"{_fmt_dt(eng['window_start'])} – {_fmt_dt(eng['window_end'])}"
 
 
-def _sev_run(p, lang: str, sev: str) -> None:
-    run = p.add_run(sev_label(lang, sev).upper())
-    run.bold = True
-    run.font.size = Pt(9)
-    run.font.color.rgb = RGBColor.from_string(_SEV_HEX[sev])
+def _signed(n: int) -> str:
+    return f"+{n}" if n > 0 else f"{_MINUS}{-n}" if n < 0 else "0"
 
 
-def _meta(doc, dataset: dict, lang: str) -> None:
+def _sev(severity: str) -> tuple[str, str]:
+    return SEVERITY.get(severity, SEVERITY["info"])
+
+
+def _status_colours(status: str) -> tuple[str, str, str]:
+    return STATUS[STATUS_GROUP_OF.get(status, "open")]
+
+
+# ── Page set-up ──────────────────────────────────────────────────────────────
+
+
+def _setup(doc: DocxDocument, dataset: dict, kind: str, lang: str) -> None:
+    section = doc.sections[0]
+    section.page_width, section.page_height = Twips(_PAGE_W), Twips(_PAGE_H)
+    section.left_margin = section.right_margin = Twips(_MARGIN)
+    section.top_margin = Twips(1020)
+    section.bottom_margin = Twips(1190)
+    section.footer_distance = Twips(510)
+
+    # The template's defaults and headings point at theme fonts; name ours.
+    defaults = doc.styles.element.find(qn("w:docDefaults"))
+    if defaults is not None:
+        for rpr in defaults.iter(qn("w:rPr")):
+            _fonts(rpr, BODY_FONT)
+            for proofing in rpr.findall(qn("w:lang")):
+                proofing.set(qn("w:val"), "id-ID" if lang == "id" else "en-US")
+
+    normal = doc.styles["Normal"]
+    _fonts(normal.element.get_or_add_rPr(), BODY_FONT)
+    normal.font.size = Pt(10)
+    normal.font.color.rgb = _rgb(TEXT)
+    normal.paragraph_format.space_before = Pt(0)
+    normal.paragraph_format.space_after = Pt(6)
+    normal.paragraph_format.line_spacing = 1.15
+
+    for name, size, before, after in (("Heading 1", 15, 20, 7), ("Heading 2", 13, 0, 0)):
+        style = doc.styles[name]
+        _fonts(style.element.get_or_add_rPr(), BODY_FONT)
+        style.font.size = Pt(size)
+        style.font.bold = True
+        style.font.color.rgb = _rgb(INK)
+        style.paragraph_format.space_before = Pt(before)
+        style.paragraph_format.space_after = Pt(after)
+        style.paragraph_format.line_spacing = 1.0
+        style.paragraph_format.keep_with_next = True
+
+    props = doc.core_properties
+    props.title = f"{t(lang, f'title.{kind}')} — {dataset['project']['name']}"
+    props.author = dataset["meta"].get("tool") or "RiftScope"
+    props.subject = dataset["project"]["organization"]
+    props.comments = ""
+    props.language = lang
+
+    _footer(doc, lang)
+
+
+def _footer(doc: DocxDocument, lang: str) -> None:
+    """Confidentiality line on the left, "page / pages" on the right."""
+    footer = doc.sections[0].footer
+    footer.is_linked_to_previous = False
+    p = footer.paragraphs[0]
+    p.style = doc.styles["Normal"]  # the Footer style brings a centre tab stop
+    _fmt(p)
+    _box(p, top=(0.5, LINE, 6))
+    p.paragraph_format.tab_stops.add_tab_stop(Twips(W), WD_TAB_ALIGNMENT.RIGHT)
+    small: dict[str, Any] = {"size": 7.5, "colour": MUTED}
+    _run(p, t(lang, "common.footer"), **small)
+    _run(p, "\t", **small)
+    _field(p, "PAGE", **small)
+    _run(p, " / ", **small)
+    _field(p, "NUMPAGES", **small)
+
+
+# ── Title block ──────────────────────────────────────────────────────────────
+
+
+def _cover(ctx: _Ctx, dataset: dict, kind: str) -> None:
+    """The near-black title band: wordmark, confidentiality tag, report title,
+    who it is for."""
+    doc, lang, eng = ctx.doc, ctx.lang, dataset["project"]
+    pad = 300
+    table = _table(doc, [W])
+    (cell,) = _row(table, split=True)
+    _edges(_shade(cell, INK), bottom=(4.5, LIME))
+
+    p = _cp(cell, before=17, pad=pad)
+    p.paragraph_format.tab_stops.add_tab_stop(Twips(W - pad), WD_TAB_ALIGNMENT.RIGHT)
+    _run(p, "RIFTSCOPE", size=9, bold=True, colour=CARD, track=2.6)
+    _run(p, "\t")
+    _tag(p, t(lang, "common.confidential"), LIME, INK)
+
+    p = _cp(cell, before=40, pad=pad, line=0.95)
+    _run(p, t(lang, f"title.{kind}"), size=30, bold=True, colour=CARD)
+
+    p = _cp(cell, before=7, after=22, pad=pad)
+    _run(p, eng["organization"], size=12, bold=True, colour=CARD)
+    _run(p, f" — {eng['name']}", size=12, colour=DARK_MUTED)
+
+
+def _letterhead(ctx: _Ctx) -> None:
+    """The closure letter's black strip: wordmark left, what the letter is right."""
+    doc, lang = ctx.doc, ctx.lang
+    pad = 300
+    table = _table(doc, [2600, W - 2600])
+    left, right = _row(table)
+    _edges(_shade(left, INK), bottom=(4.5, LIME))
+    _edges(_shade(right, INK), bottom=(4.5, INK))
+    _middle(left, right)
+
+    p = _cp(left, before=22, after=22, pad=pad)
+    _run(p, "RIFTSCOPE", size=12, bold=True, colour=CARD, track=3)
+
+    p = _cp(right, before=14, pad=pad, align=WD_ALIGN_PARAGRAPH.RIGHT)
+    _tag(p, t(lang, "common.confidential"), LIME, INK)
+    p = _cp(right, before=5, after=14, pad=pad, align=WD_ALIGN_PARAGRAPH.RIGHT)
+    _run(p, t(lang, "title.closure"), size=12, bold=True, colour=CARD)
+
+
+def _facts(ctx: _Ctx, dataset: dict, since: str | None = None) -> None:
+    """Who, what and when, as small labels over values."""
+    doc, lang = ctx.doc, ctx.lang
     eng, meta = dataset["project"], dataset["meta"]
-    rows = [
-        (t(lang, "common.organization"), eng["organization"]),
-        (t(lang, "common.project"), eng["name"]),
-        (t(lang, "common.window"), _window(eng)),
-        (t(lang, "common.authorized_by"), eng["roe_signed_by"] or "—"),
-        (t(lang, "common.generated"), f"{_fmt_dt(meta['generated_at'])} · {meta['generated_by']}"),
+    coverage = dataset.get("coverage") or {}
+    hosts = [x["hostname"] for x in dataset["targets"]]
+    shown = hosts[:6] + ([f"+{len(hosts) - 6}"] if len(hosts) > 6 else [])
+    last_scan = coverage.get("last_scan_at")
+
+    # (label, lines, monospace, columns it spans)
+    facts: list[tuple[str, list[str], bool, int]] = [
+        (t(lang, "common.prepared_for"), [eng["organization"]], False, 1),
+        (t(lang, "common.project"), [eng["name"]], False, 1),
+        (t(lang, "common.window"), [_window(eng)], False, 1),
+        (t(lang, "common.authorized_by"), [eng["roe_signed_by"] or "—"], False, 1),
+        (
+            f"{t(lang, 'common.targets')} · {len(hosts)}",
+            shown or ["—"],
+            True,
+            1 if since is not None else 2,
+        ),
     ]
-    table = doc.add_table(rows=0, cols=2)
-    table.style = "Table Grid"
-    for k, v in rows:
-        cells = table.add_row().cells
-        cells[0].text = k
-        cells[1].text = str(v)
-
-
-def _stat_line(doc, dataset: dict, lang: str) -> None:
-    s = dataset["stats"]
-    p = doc.add_paragraph()
-    parts = [
-        f"{t(lang, 'stat.total')}: {s['total']}",
-        f"{t(lang, 'stat.open')}: {s['open']}",
-        f"{t(lang, 'stat.resolved')}: {s['resolved']}",
-        f"{t(lang, 'stat.accepted')}: {s['risk_accepted']}",
-        f"{t(lang, 'stat.remediation')}: {s['remediation_pct']}%",
+    if since is not None:
+        facts.append((t(lang, "delta.since"), [since], False, 1))
+    facts += [
+        (
+            t(lang, "common.last_scan"),
+            [_fmt_dt(last_scan) if last_scan else t(lang, "common.no_scan")],
+            False,
+            1,
+        ),
+        (
+            t(lang, "common.generated"),
+            [_fmt_dt(meta["generated_at"]), f"{t(lang, 'common.by')} {meta['generated_by']}"],
+            False,
+            1,
+        ),
     ]
-    p.add_run("   ·   ".join(parts)).bold = True
+
+    _gap(doc, 8)
+    table = _table(doc, [W // 4] * 4)
+    cells: list[_Cell] = []
+    column = 0
+    for label, lines, mono, span in facts:
+        if column == 0:
+            cells = _row(table)
+        cell = _span(cells, column, column + span - 1)
+        column = (column + span) % 4
+        _edges(cell, bottom=(0.5, LINE))
+        p = _cp(cell, before=7, after=2)
+        _label(p, label)
+        for i, line in enumerate(lines):
+            p = _cp(cell, after=7 if i == len(lines) - 1 else 0)
+            if mono:
+                _run(p, line, size=8.5, mono=True)
+            elif i:
+                _run(p, line, size=9, colour=MUTED)
+            else:
+                _run(p, line, size=10, bold=True)
+
+    note = _body(doc, before=7, after=0, line=1.1, left=_PAD, right=_PAD)
+    _run(
+        note,
+        f"{t(lang, 'common.tool_by')}. {t(lang, 'common.distribution')}",
+        size=7.5,
+        colour=MUTED,
+    )
 
 
-def _findings_table(doc, findings: list[dict], lang: str) -> None:
-    table = doc.add_table(rows=1, cols=5)
-    table.style = "Table Grid"
-    hdr = table.rows[0].cells
-    for i, key in enumerate(
-        ["fld.severity", "fld.priority", "fld.finding", "fld.target", "fld.status"]
-    ):
-        hdr[i].paragraphs[0].add_run(t(lang, key)).bold = True
-    for f in findings:
-        cells = table.add_row().cells
-        _sev_run(cells[0].paragraphs[0], lang, f["severity"])
-        cells[1].text = (f["priority"] or "").upper()
-        cells[2].text = (
-            f"{f['title']}\n{f['cwe']}"
-            + (f" · {f['cve']}" if f["cve"] else "")
-            + (f" · {f['endpoint']}" if f["endpoint"] else "")
+# ── Building blocks ──────────────────────────────────────────────────────────
+
+
+def _heading(ctx: _Ctx, text: str) -> Paragraph:
+    """A numbered section heading: lime number badge, then the title."""
+    ctx.section += 1
+    p = ctx.doc.add_paragraph(style="Heading 1")
+    p.paragraph_format.left_indent = Pt(3)  # the badge's border hangs left of its text
+    _badge(_run(p, f"{ctx.section:02d}", size=10, bold=True, mono=True, colour=INK), LIME, 3)
+    _run(p, _NBSP * 3)
+    _run(p, text)
+    return p
+
+
+def _chart_head(doc: DocxDocument, title: str, caption: str = "") -> None:
+    p = _body(doc, before=14, after=5, line=1.0, keep=True)
+    _run(p, title, size=11, bold=True)
+    if caption:
+        _run(p, f"{_NBSP * 3}{caption}", size=7.5, colour=MUTED)
+
+
+def _block_label(doc: DocxDocument, text: str) -> None:
+    p = _body(doc, before=10, after=4, line=1.0, keep=True, left=_PAD)
+    _swatch(p, LIME, size=7)
+    _label(p, text, colour=INK, size=7)
+
+
+def _tiles(doc: DocxDocument, tiles: list[tuple[str, str, str]]) -> None:
+    """A row of KPI tiles (number, label, small print): the first lime, the
+    rest near-black."""
+    n = len(tiles)
+    widths = [W // n] * n
+    widths[-1] += W - sum(widths)
+    table = _table(doc, widths)
+    cells = _row(table)
+    for i, (cell, (value, label, sub)) in enumerate(zip(cells, tiles, strict=True)):
+        fill, colour, quiet = (LIME, INK, INK) if i == 0 else (INK, CARD, DARK_MUTED)
+        _shade(cell, fill)
+        # White rules between the tiles read as gaps.
+        _edges(
+            cell,
+            left=(3, CARD) if i else None,
+            right=(3, CARD) if i < n - 1 else None,
         )
-        cells[3].text = f["target_hostname"]
-        cells[4].text = status_label(lang, f["status"])
+        _run(_cp(cell, before=10, pad=170), value, size=24, bold=True, colour=colour)
+        _run(
+            _cp(cell, before=1, pad=170, after=0 if sub else 11),
+            label,
+            size=9,
+            bold=True,
+            colour=colour,
+        )
+        if sub:
+            _run(_cp(cell, before=1, after=11, pad=170), sub, size=7.5, colour=quiet)
+    _gap(doc, 6)
 
 
-def _finding_block(doc, f: dict, lang: str) -> None:
-    h = doc.add_paragraph()
-    _sev_run(h, lang, f["severity"])
-    r = h.add_run(f"  {f['title']}")
-    r.bold = True
-    r.font.size = Pt(12)
+def _stat_tiles(ctx: _Ctx, dataset: dict) -> None:
+    s, lang = dataset["stats"], ctx.lang
+    _tiles(
+        ctx.doc,
+        [
+            (str(s["total"]), t(lang, "stat.total"), ""),
+            (str(s["open"]), t(lang, "stat.open"), ""),
+            (str(s["resolved"]), t(lang, "stat.resolved"), ""),
+            (str(s["risk_accepted"]), t(lang, "stat.accepted"), ""),
+            (f"{s['remediation_pct']}%", t(lang, "stat.remediation"), ""),
+        ],
+    )
 
-    doc.add_paragraph(f["description"])
-    table = doc.add_table(rows=0, cols=2)
-    table.style = "Table Grid"
-    kv = [
-        (
-            t(lang, "fld.severity"),
-            f"{sev_label(lang, f['severity'])} · CVSS 4.0 {f['cvss4_score']:.1f}",
-        ),
-        (t(lang, "fld.priority"), (f["priority"] or "—").upper()),
-        (t(lang, "fld.status"), status_label(lang, f["status"])),
-        (
-            t(lang, "fld.location"),
-            (f["endpoint"] or "—") + (f" · {f['param']}" if f["param"] else ""),
-        ),
-        ("CWE / OWASP", f"{f['cwe'] or '—'} · {f['owasp_category'] or '—'}"),
-        (t(lang, "fld.confidence"), f["confidence"].capitalize()),
+
+def _kpi_tiles(ctx: _Ctx, dataset: dict) -> None:
+    s, lang = dataset["stats"], ctx.lang
+    coverage = dataset.get("coverage") or {}
+    urgent = s["open_by_severity"]["critical"] + s["open_by_severity"]["high"]
+    _tiles(
+        ctx.doc,
+        [
+            (str(s["open"]), t(lang, "tile.open"), t(lang, "tile.of_total", n=s["total"])),
+            (str(urgent), t(lang, "tile.urgent"), t(lang, "tile.urgent_sub")),
+            (
+                f"{s['remediation_pct']}%",
+                t(lang, "tile.remediated"),
+                t(lang, "tile.remediated_sub"),
+            ),
+            (str(len(dataset["targets"])), t(lang, "tile.targets"), t(lang, "tile.targets_sub")),
+            (
+                str(coverage.get("scans_completed", 0)),
+                t(lang, "tile.scans"),
+                t(lang, "tile.requests", n=f"{coverage.get('requests_latest', 0):,}"),
+            ),
+        ],
+    )
+
+
+def _rating_card(ctx: _Ctx, stats: dict) -> None:
+    """Overall risk: the rating word, and a five-step scale filled up to it."""
+    doc, lang = ctx.doc, ctx.lang
+    highest = stats["highest_open_severity"]
+    rating = stats.get("risk_rating") or ("minimal" if highest in (None, "info") else highest)
+    if rating not in _RATING_STEPS:
+        rating = "minimal"
+    at = _RATING_STEPS.index(rating)
+
+    def name(step: str) -> str:
+        return t(lang, "rating.minimal") if step == "minimal" else sev_label(lang, step)
+
+    def fill(step: str) -> str:
+        return _sev("info" if step == "minimal" else step)[0]
+
+    table = _table(doc, [4400, *([1000] * 5), 500])
+    _frame(table, LINE, inside=PAPER)
+    spacer = _row(table, height=28)
+    scale = _row(table, height=15, exact=True)
+    labels = _row(table)
+    left = spacer[0].merge(labels[0])
+    top = _span(spacer, 1, 6)
+    for cell in (left, scale[0], labels[0], top, scale[6], labels[6]):
+        _shade(cell, PAPER)
+    _middle(left)
+
+    _label(_cp(left, before=12, pad=260), t(lang, "rating.overall"))
+    p = _cp(left, before=1, pad=260)
+    _run(p, _DOT, size=15, colour=fill(rating))
+    _run(p, _NBSP, size=15)
+    _run(p, name(rating), size=25, bold=True)
+    _run(
+        _cp(left, before=1, after=13, pad=260, line=1.1),
+        t(lang, f"rating.{rating}.desc"),
+        size=9,
+        colour=TEXT_2,
+    )
+
+    for i, step in enumerate(_RATING_STEPS):
+        bar = _shade(scale[1 + i], fill(step) if i <= at else LINE_2)
+        _edges(bar, left=(2, PAPER), right=(2, PAPER))
+        cell = _shade(labels[1 + i], PAPER)
+        p = _cp(cell, before=4, after=10, pad=50)
+        _label(p, name(step), colour=INK if i == at else MUTED, size=6)
+    _gap(doc, 10)
+
+
+def _severity_chart(ctx: _Ctx, stats: dict) -> None:
+    """Open findings per severity: label, proportional bar, count."""
+    doc, lang = ctx.doc, ctx.lang
+    counts = stats["open_by_severity"]
+    most = max(counts.values(), default=0)
+    unit = 270
+    table = _table(doc, [2300, *([unit] * _BAR_UNITS), W - 2300 - unit * _BAR_UNITS])
+    for sev in SEV_ORDER:
+        n = counts.get(sev, 0)
+        filled = max(1, round(n / most * _BAR_UNITS)) if n else 0
+        cells = _row(table, height=12)
+        _middle(cells[0], cells[-1])
+        p = _cp(cells[0])
+        _swatch(p, _sev(sev)[0])
+        _run(p, sev_label(lang, sev), size=9.5)
+        # White rules above and below keep the bars apart.
+        if filled:
+            bar = _shade(_span(cells, 1, filled), _sev(sev)[0])
+            _edges(bar, top=(6, CARD), bottom=(6, CARD))
+        if filled < _BAR_UNITS:
+            track = _shade(_span(cells, filled + 1, _BAR_UNITS), LINE_2)
+            _edges(track, top=(6, CARD), bottom=(6, CARD))
+        _run(_cp(cells[-1], align=WD_ALIGN_PARAGRAPH.RIGHT), str(n), size=10, bold=True)
+
+
+def _status_chart(ctx: _Ctx, stats: dict) -> None:
+    """Remediation status: colour swatch, group, count, share of all findings."""
+    doc, lang = ctx.doc, ctx.lang
+    groups = stats.get("by_status_group")
+    if groups is None:
+        groups = dict.fromkeys(STATUS_ORDER, 0)
+        for status, n in stats["by_status"].items():
+            groups[STATUS_GROUP_OF.get(status, "open")] += n
+    total = stats["total"]
+    table = _table(doc, [220, W - 220 - 2400, 1200, 1200])
+    for group in STATUS_ORDER:
+        n = groups.get(group, 0)
+        swatch, label, count, share = _row(table, height=12)
+        _middle(label, count, share)
+        _edges(_shade(swatch, STATUS[group][0]), top=(6, CARD), bottom=(6, CARD))
+        _run(_cp(label, pad=150), t(lang, f"group.{group}"), size=9.5)
+        _run(_cp(count, align=WD_ALIGN_PARAGRAPH.RIGHT), str(n), size=10, bold=True)
+        pct = f"{round(n / total * 100)}%" if total else "—"
+        _run(_cp(share, align=WD_ALIGN_PARAGRAPH.RIGHT), pct, size=8.5, colour=MUTED)
+    p = _body(doc, before=4, after=0, line=1.0, align=WD_ALIGN_PARAGRAPH.RIGHT, right=_PAD)
+    _run(p, t(lang, "chart.meter", pct=stats["remediation_pct"]), size=8.5, bold=True, colour=OLIVE)
+
+
+def _matrix_chart(ctx: _Ctx, matrix: dict) -> None:
+    """Open findings by severity and confidence; more findings, darker cell."""
+    doc, lang = ctx.doc, ctx.lang
+    most = max((n for row in matrix.values() for n in row.values()), default=0)
+    table = _table(doc, [2400, 2500, 2500, 2500])
+    head = _row(table, header=True)
+    for cell, conf in zip(head[1:], _CONFIDENCES, strict=True):
+        _label(_cp(cell, after=3, align=WD_ALIGN_PARAGRAPH.CENTER), t(lang, f"conf.{conf}"))
+    for sev in SEV_ORDER:
+        cells = _row(table, height=21)
+        _middle(*cells)
+        p = _cp(cells[0])
+        _swatch(p, _sev(sev)[0])
+        _run(p, sev_label(lang, sev), size=9.5)
+        for cell, conf in zip(cells[1:], _CONFIDENCES, strict=True):
+            n = matrix.get(sev, {}).get(conf, 0)
+            fill, colour = heat(n, most)
+            _shade(cell, fill)
+            _edges(cell, top=(2, CARD), left=(2, CARD), bottom=(2, CARD), right=(2, CARD))
+            _run(
+                _cp(cell, align=WD_ALIGN_PARAGRAPH.CENTER),
+                str(n),
+                size=10,
+                bold=bool(n),
+                colour=colour,
+            )
+
+
+def _weakness_chart(ctx: _Ctx, categories: list[dict]) -> None:
+    """The most frequent weaknesses: CWE, name, count, worst severity."""
+    doc, lang = ctx.doc, ctx.lang
+    if not categories:
+        _run(_body(doc, after=0, left=_PAD), t(lang, "chart.none_open"), size=9.5, colour=MUTED)
+        return
+    table = _table(doc, [1400, W - 1400 - 900 - 1700, 900, 1700])
+    for c in categories:
+        cwe, name, count, pill = _row(table, height=16)
+        _middle(cwe, name, count, pill)
+        for cell in (cwe, name, count):
+            _edges(cell, bottom=(0.5, LINE))
+        _run(_cp(cwe), c["cwe"], size=8.5, mono=True, colour=TEXT_2)
+        _run(_cp(name), c["name"] if c["name"] != c["cwe"] else "—", size=9.5, bold=True)
+        _run(_cp(count, align=WD_ALIGN_PARAGRAPH.RIGHT), str(c["count"]), size=10, bold=True)
+        _pill(pill, lang, c["worst"])
+        _edges(pill, top=(5, CARD), left=(6, CARD), bottom=(5, CARD))
+
+
+def _charts(ctx: _Ctx, dataset: dict) -> None:
+    doc, lang, stats = ctx.doc, ctx.lang, dataset["stats"]
+    _chart_head(doc, t(lang, "sec.by_severity"), t(lang, "chart.by_severity_cap"))
+    _severity_chart(ctx, stats)
+    _chart_head(doc, t(lang, "chart.status"), t(lang, "chart.status_cap", n=stats["total"]))
+    _status_chart(ctx, stats)
+    _chart_head(doc, t(lang, "chart.matrix"), t(lang, "chart.matrix_cap"))
+    _matrix_chart(ctx, dataset.get("matrix") or {})
+    _chart_head(doc, t(lang, "chart.categories"), t(lang, "chart.categories_cap"))
+    _weakness_chart(ctx, dataset.get("categories") or [])
+
+
+# ── Findings ─────────────────────────────────────────────────────────────────
+
+
+def _pill(cell: _Cell, lang: str, severity: str, *, keep: bool = False) -> None:
+    """A severity cell: the theme's fill with the text colour that reads on it."""
+    fill, colour = _sev(severity)
+    _shade(cell, fill)
+    p = _cp(cell, align=WD_ALIGN_PARAGRAPH.CENTER, pad=40, keep=keep)
+    _run(p, sev_label(lang, severity), size=6.5, bold=True, colour=colour, caps=True, track=0.5)
+
+
+def _priority_badge(cell: _Cell, priority: str | None, *, keep: bool = False) -> None:
+    p = _cp(cell, align=WD_ALIGN_PARAGRAPH.CENTER, pad=40, keep=keep)
+    if not priority or priority not in PRIORITY:
+        _run(p, "—", size=8.5, colour=MUTED)
+        return
+    fill, colour = PRIORITY[priority]
+    _shade(cell, fill)
+    _run(p, priority.upper(), size=8, bold=True, mono=True, colour=colour)
+
+
+def _findings_table(ctx: _Ctx, findings: list[dict]) -> None:
+    """One row per finding under a dark header that repeats on every page."""
+    doc, lang = ctx.doc, ctx.lang
+    table = _table(doc, [800, 1250, 3400, 2050, 950, 1450])
+    head = _row(table, header=True, height=20)
+    keys = ("fld.ref", "fld.severity", "fld.finding", "fld.target", "fld.priority", "fld.status")
+    for cell, key in zip(head, keys, strict=True):
+        _shade(cell, INK)
+        _label(_cp(cell, pad=90), t(lang, key), colour=CARD)
+    _middle(*head)
+
+    rule: Edge = (0.5, LINE)
+    for f in findings:
+        ref, sev, finding, target, prio, status = _row(table, height=30)
+        _middle(ref, sev, finding, target, prio, status)
+        fill = _sev(f["severity"])[0]
+
+        _edges(ref, left=(3, fill), bottom=rule)
+        _run(_cp(ref, pad=90), f.get("ref") or "—", size=8, bold=True, mono=True)
+
+        # White rules around the two colour cells set them apart as tiles.
+        _pill(sev, lang, f["severity"])
+        _edges(sev, left=(3, CARD), right=(3, CARD), top=(2.5, CARD), bottom=(2.5, CARD))
+
+        _edges(finding, bottom=rule)
+        _run(_cp(finding, before=5, pad=90), f["title"], size=9.5, bold=True)
+        meta = " · ".join(x for x in (f["cwe"], f["cve"], f["endpoint"]) if x)
+        if meta:
+            _run(_cp(finding, before=1, pad=90), meta, size=7, mono=True, colour=MUTED)
+        finding.paragraphs[-1].paragraph_format.space_after = Pt(5)
+
+        _edges(target, bottom=rule)
+        _run(_cp(target, pad=90), f["target_hostname"], size=7, mono=True)
+
+        _priority_badge(prio, f["priority"])
+        _edges(prio, left=(8, CARD), right=(8, CARD), top=(2.5, CARD), bottom=(2.5, CARD))
+
+        _edges(status, bottom=rule)
+        p = _cp(status, pad=90)
+        _swatch(p, _status_colours(f["status"])[0], size=7)
+        _run(p, status_label(lang, f["status"]), size=8.5)
+    _gap(doc, 6)
+
+
+def _code(cell: _Cell, text: str, caption: str = "") -> None:
+    """Evidence or code: light monospace on a near-black cell."""
+    _shade(cell, INK)
+    if caption:
+        _label(_cp(cell, before=6, pad=170), caption, colour=DARK_MUTED, size=6)
+    p = _cp(cell, before=3 if caption else 7, after=8, pad=170, line=1.1)
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    _run(p, text.strip("\n"), size=8, mono=True, colour=DARK_TEXT)
+
+
+def _ticket_head(ctx: _Ctx, f: dict) -> None:
+    """The dark head of a finding: reference, severity, priority, status and
+    CVSS score, then the title on the same dark ground."""
+    doc, lang = ctx.doc, ctx.lang
+    # Ink rows above and below, and ink columns between, leave the coloured
+    # cells floating on the strip as pills.
+    fixed = [1250, 1350, 120, 620, 120, 1900, 140]
+    table = _table(doc, [*fixed[:5], W - sum(fixed), *fixed[5:]])
+
+    def spacer() -> None:
+        cell = _shade(_span(_row(table, height=7), 0, 7), INK)
+        _cp(cell, keep=True).paragraph_format.line_spacing = Pt(2)
+
+    spacer()
+    ref, sev, gap_a, prio, gap_b, status, score, gap_c = _row(table, height=24)
+    spacer()
+    for cell in (ref, gap_a, prio, gap_b, status, gap_c):
+        _shade(cell, INK)
+        _fmt(cell.paragraphs[0], keep=True)
+    _middle(ref, sev, prio, status, score)
+
+    _run(
+        _cp(ref, pad=140, keep=True),
+        f.get("ref") or "—",
+        size=10,
+        bold=True,
+        mono=True,
+        colour=LIME,
+    )
+    _pill(sev, lang, f["severity"], keep=True)
+    _priority_badge(prio, f["priority"], keep=True)
+    fill, colour, _tint = _status_colours(f["status"])
+    _tag(_cp(status, pad=140, keep=True), status_label(lang, f["status"]), fill, colour)
+
+    _shade(score, PAPER)
+    p = _cp(score, align=WD_ALIGN_PARAGRAPH.CENTER, keep=True)
+    _label(p, t(lang, "fld.cvss"))
+    _run(p, _NBSP * 2, size=8)
+    _run(p, f"{f['cvss4_score']:.1f}", size=16, bold=True, colour=INK)
+
+    # The title is a real heading (it lists the findings in Word's navigation
+    # pane) shaded to continue the dark strip above. The ink borders sit just
+    # outside the indented text, which carries the shading out to the margins.
+    p = doc.add_paragraph(style="Heading 2")
+    _fmt(p, left=140, right=140, keep=True)
+    _place(p._p.get_or_add_pPr(), _shd(INK), _PPR)
+    _box(p, top=(1, INK, 1), left=(1, INK, 6), bottom=(1, INK, 9), right=(1, INK, 6))
+    _run(p, f["title"], colour=CARD)
+
+
+def _ticket_facts(ctx: _Ctx, f: dict) -> None:
+    doc, lang = ctx.doc, ctx.lang
+    location = (f["endpoint"] or "—") + (f" · {f['param']}" if f["param"] else "")
+    weakness = " · ".join(x for x in (f["cwe"], f.get("cwe_name")) if x) or "—"
+    confidence = t(lang, f"conf.{f['confidence']}")
+    if confidence.startswith("conf."):
+        confidence = f["confidence"].capitalize()
+
+    # (label, value, monospace)
+    facts: list[tuple[str, str, bool]] = [
+        (t(lang, "fld.target"), f["target_hostname"] or "—", True),
+        (t(lang, "fld.location"), location, True),
+        (t(lang, "fld.cwe"), weakness, False),
+        (t(lang, "fld.owasp"), f.get("owasp_label") or f["owasp_category"] or "—", False),
+        (t(lang, "fld.confidence"), confidence, False),
     ]
+    if f["priority"]:
+        facts.append((t(lang, "fld.due"), t(lang, f"due.{f['priority']}"), False))
     if f["cve"]:
-        kv.insert(4, ("CVE", f["cve"]))
+        facts.append(("CVE", f["cve"], True))
+    if f.get("assignee"):
+        facts.append((t(lang, "fld.assignee"), f["assignee"], False))
+    wide: list[tuple[str, str, bool]] = []
+    if f.get("cvss4_vector"):
+        wide.append((t(lang, "fld.cvss"), f["cvss4_vector"], True))
     if f["trace"]:
         tr = f["trace"]
-        kv.append((t(lang, "fld.trace"), f"{tr['method']} {tr['path']} · {tr['source_section']}"))
-    for k, v in kv:
-        cells = table.add_row().cells
-        cells[0].text = k
-        cells[1].text = str(v)
+        wide.append(
+            (t(lang, "fld.trace"), f"{tr['method']} {tr['path']} · {tr['source_section']}", True)
+        )
+
+    table = _table(doc, [W // 4] * 4)
+    _frame(table, LINE, inside=LINE)
+
+    def fill_cell(cell: _Cell, label: str, value: str, mono: bool) -> None:
+        _label(_cp(cell, before=6, after=2, pad=150), label)
+        p = _cp(cell, after=7, pad=150)
+        if mono:
+            _run(p, value, size=8.5, mono=True)
+        else:
+            _run(p, value, size=9.5, bold=True)
+
+    cells: list[_Cell] = []
+    for i, (label, value, mono) in enumerate(facts):
+        if i % 4 == 0:
+            cells = _row(table)
+        # The last fact takes whatever is left of its row.
+        last = 3 if i == len(facts) - 1 else i % 4
+        fill_cell(_span(cells, i % 4, last), label, value, mono)
+    for label, value, mono in wide:
+        cells = _row(table)
+        fill_cell(_span(cells, 0, 3), label, value, mono)
+
+
+def _fix_panel(ctx: _Ctx, res: dict) -> None:
+    """Remediation guidance on the lime-tinted panel: numbered steps, the code
+    example and the verification commands on dark, then the references."""
+    doc, lang = ctx.doc, ctx.lang
+    side = 200
+    inner = 130
+    table = _table(doc, [side, W - 2 * side, side])
+    _frame(table, LIME_LINE)
+
+    def text_row() -> _Cell:
+        cell = _span(_row(table, split=True), 0, 2)
+        _edges(_shade(cell, LIME_SOFT), left=(3, LIME))
+        return cell
+
+    def code_row(text: str, caption: str = "") -> _Cell:
+        """Code on dark, inset in the panel; returns the text row after it."""
+        left, middle, right = _row(table, split=True)
+        _edges(_shade(left, LIME_SOFT), left=(3, LIME))
+        _shade(right, LIME_SOFT)
+        _code(middle, text, caption)
+        return text_row()
+
+    step = 0
+
+    def step_head(cell: _Cell, title: str, before: float) -> None:
+        nonlocal step
+        step += 1
+        p = _cp(cell, before=before, after=2, pad=side + inner, keep=True)
+        _badge(_run(p, str(step), size=8, bold=True, mono=True, colour=LIME), INK, 3)
+        _run(p, _NBSP * 3)
+        _run(p, title, size=10, bold=True)
+
+    cell = text_row()
+    p = _cp(cell, before=10, after=3, pad=side + inner)
+    _run(p, f"{t(lang, 'res.title')}: {res['title']}", size=11.5, bold=True)
+    if res.get("summary"):
+        _run(
+            _cp(cell, after=3, pad=side + inner, line=1.15), res["summary"], size=9.5, colour=TEXT_2
+        )
+
+    for key, text in (
+        ("res.short_term", res["short_term"]),
+        ("res.permanent", res["permanent_fix"]),
+    ):
+        if text:
+            step_head(cell, t(lang, key), before=7)
+            _run(_cp(cell, after=3, pad=side + inner, line=1.15), text, size=9.5)
+
+    if res["code_example"]:
+        _cp(cell, after=2).paragraph_format.line_spacing = Pt(4)
+        cell = code_row(res["code_example"], res.get("code_language") or "")
+
+    if res.get("engine_advice"):
+        p = _cp(cell, before=7, after=3, pad=side + inner, line=1.15)
+        _run(p, f"{t(lang, 'res.engine_advice')}: ", size=9.5, bold=True)
+        _run(p, res["engine_advice"], size=9.5)
+
+    if res.get("verify"):
+        step_head(cell, t(lang, "res.verify"), before=7)
+        for check in res["verify"]:
+            if check["run"]:
+                _cp(cell, after=2).paragraph_format.line_spacing = Pt(3)
+                cell = code_row(check["run"])
+                p = _cp(cell, before=4, after=3, pad=side + inner, line=1.15)
+                _run(p, f"{t(lang, 'res.expect')}: ", size=9.5, bold=True)
+                _run(p, check["expect"], size=9.5)
+            else:
+                _run(_cp(cell, after=3, pad=side + inner, line=1.15), check["expect"], size=9.5)
+
+    if res.get("references"):
+        p = _cp(cell, before=8, after=2, pad=side + inner)
+        _label(p, t(lang, "res.references"), colour=OLIVE)
+        for link in res["references"]:
+            _run(_cp(cell, after=1, pad=side + inner), link, size=7.5, mono=True, colour=TEXT_2)
+
+    _cp(cell).paragraph_format.line_spacing = Pt(9)  # bottom padding of the panel
+
+
+def _finding_block(ctx: _Ctx, f: dict) -> None:
+    """One finding as a "ticket": dark head, facts grid, description, evidence,
+    remediation panel."""
+    doc, lang = ctx.doc, ctx.lang
+    _ticket_head(ctx, f)
+    _ticket_facts(ctx, f)
+
+    _block_label(doc, t(lang, "fld.description"))
+    _body(doc, f["description"], after=4, left=_PAD, right=_PAD)
+
+    if f.get("evidence"):
+        _block_label(doc, t(lang, "fld.evidence"))
+        table = _table(doc, [W])
+        (cell,) = _row(table, split=True)
+        _code(cell, f["evidence"])
 
     res = f.get("resolution")
     if res:
-        doc.add_paragraph(f"{t(lang, 'res.title')}: {res['title']}").runs[0].bold = True
-        doc.add_paragraph(f"{t(lang, 'res.short_term')}: {res['short_term']}")
-        doc.add_paragraph(f"{t(lang, 'res.permanent')}: {res['permanent_fix']}")
-        if res["code_example"]:
-            cp = doc.add_paragraph(res["code_example"])
-            cp.runs[0].font.name = "Consolas"
-            cp.runs[0].font.size = Pt(8)
-        if res.get("engine_advice"):
-            doc.add_paragraph(f"{t(lang, 'res.engine_advice')}: {res['engine_advice']}")
-        if res.get("verify"):
-            doc.add_paragraph(t(lang, "res.verify")).runs[0].bold = True
-            for step in res["verify"]:
-                if step["run"]:
-                    vp = doc.add_paragraph(step["run"])
-                    vp.runs[0].font.name = "Consolas"
-                    vp.runs[0].font.size = Pt(8)
-                    doc.add_paragraph(f"{t(lang, 'res.expect')}: {step['expect']}")
-                else:
-                    doc.add_paragraph(step["expect"])
-    doc.add_paragraph()
+        _gap(doc, 10)
+        _fix_panel(ctx, res)
+    _gap(doc, 22)
+
+
+# ── Delta ────────────────────────────────────────────────────────────────────
+
+
+def _net_card(ctx: _Ctx, d: dict, since: str, now: str) -> None:
+    """Open then → open now, with the signed net change on lime."""
+    doc, lang = ctx.doc, ctx.lang
+    fixed = [2900, 900, 2900, 200, 260]
+    table = _table(doc, [*fixed[:4], W - sum(fixed), fixed[4]])
+
+    def spacer() -> None:
+        cell = _shade(_span(_row(table, height=13), 0, 5), INK)
+        _cp(cell, keep=True).paragraph_format.line_spacing = Pt(2)
+
+    spacer()
+    then_cell, arrow, now_cell, gap_a, net, gap_b = _row(table)
+    spacer()
+    for cell in (then_cell, arrow, now_cell, gap_a, gap_b):
+        _shade(cell, INK)
+    _middle(then_cell, arrow, now_cell, net)
+
+    opened = t(lang, "stat.open")
+    for cell, when, value, colour in (
+        (then_cell, since, d.get("open_base", 0), DARK_MUTED),
+        (now_cell, now, d.get("open_now", 0), CARD),
+    ):
+        _label(_cp(cell, pad=300), f"{opened} · {when}", colour=DARK_MUTED)
+        _run(_cp(cell, pad=300), str(value), size=38, bold=True, colour=colour)
+    _run(_cp(arrow, align=WD_ALIGN_PARAGRAPH.CENTER, pad=0), "\u2192", size=24, colour=LIME)
+
+    _shade(net, LIME)
+    _run(
+        _cp(net, before=4, pad=240), _signed(d.get("net_change", 0)), size=28, bold=True, colour=INK
+    )
+    _label(_cp(net, after=6, pad=240), f"\u0394 {opened}", colour=INK, size=7)
+
+
+def _delta_tiles(ctx: _Ctx, d: dict) -> None:
+    """One tile per group: what entered the open set (+), what left it (−),
+    and the two groups that do not move the count."""
+    doc, lang = ctx.doc, ctx.lang
+    table = _table(doc, [W // 4] * 4)
+    _frame(table, LINE, inside=LINE)
+    cells: list[_Cell] = []
+    for i, (key, name) in enumerate(DELTA_GROUPS):
+        if i % 4 == 0:
+            cells = _row(table)
+        n = len(d.get(name, []))
+        value = _signed(n) if name in INTO_OPEN else _signed(-n) if name in OUT_OF_OPEN else str(n)
+        cell = _shade(cells[i % 4], CARD if n else PAPER)
+        _run(_cp(cell, before=9, pad=170), value, size=20, bold=True, colour=INK if n else MUTED)
+        _run(_cp(cell, before=1, after=10, pad=170), t(lang, key), size=9, bold=True, colour=TEXT_2)
+    _gap(doc, 6)
+
+
+# ── Closure ──────────────────────────────────────────────────────────────────
+
+
+def _closure_strip(ctx: _Ctx, stats: dict) -> None:
+    """Found · remediated · risk-accepted."""
+    doc, lang = ctx.doc, ctx.lang
+    table = _table(doc, [W // 3, W // 3, W - 2 * (W // 3)])
+    _frame(table, LINE, inside=LINE)
+    figures = (
+        (stats["total"], "stat.total", None),
+        (stats["resolved"], "stat.resolved", STATUS["resolved"][0]),
+        (stats["risk_accepted"], "stat.accepted", STATUS["risk_accepted"][0]),
+    )
+    for i, (cell, (value, key, swatch)) in enumerate(zip(_row(table), figures, strict=True)):
+        _shade(cell, LIME if i == 0 else CARD)
+        _run(_cp(cell, before=11, pad=220), str(value), size=26, bold=True, colour=INK)
+        p = _cp(cell, before=1, after=12, pad=220)
+        if swatch:
+            _swatch(p, swatch, size=7)
+        _run(p, t(lang, key), size=9, bold=True, colour=INK)
+
+
+# ── Entry point ──────────────────────────────────────────────────────────────
 
 
 def render_docx(
@@ -156,12 +1236,18 @@ def render_docx(
 ) -> bytes:
     # python-docx raises on a control character anywhere in a run; one odd
     # finding title must not fail the whole document.
-    dataset, delta = scrub(dataset), scrub(delta)
+    dataset, delta, base_meta = scrub(dataset), scrub(delta), scrub(base_meta)
     doc = Document()
-    doc.add_paragraph(t(lang, "common.tool_by") + " · " + t(lang, "common.confidential"))
-    doc.add_heading(t(lang, f"title.{kind}"), level=0)
-    _meta(doc, dataset, lang)
+    ctx = _Ctx(doc, lang)
+    _setup(doc, dataset, kind, lang)
     stats = dataset["stats"]
+    since = _fmt_dt(base_meta["generated_at"]) if base_meta else t(lang, "delta.baseline")
+
+    if kind == "closure":
+        _letterhead(ctx)
+    else:
+        _cover(ctx, dataset, kind)
+    _facts(ctx, dataset, since if kind == "delta" else None)
 
     if kind == "executive":
         if stats["open"] == 0:
@@ -175,59 +1261,74 @@ def render_docx(
                 sev=sev_label(lang, stats["highest_open_severity"] or "info"),
                 pct=stats["remediation_pct"],
             )
-        doc.add_paragraph()
-        doc.add_paragraph(intro)
-        _stat_line(doc, dataset, lang)
-        doc.add_heading(t(lang, "sec.by_severity"), level=1)
-        for s in _SEV_ORDER:
-            p = doc.add_paragraph()
-            _sev_run(p, lang, s)
-            p.add_run(f"   {stats['open_by_severity'][s]}")
+        _heading(ctx, t(lang, "sec.overview"))
+        _rating_card(ctx, stats)
+        _body(doc, intro, after=10)
+        _kpi_tiles(ctx, dataset)
+        _charts(ctx, dataset)
         top = [f for f in dataset["findings"] if f["priority"] in ("p1", "p2")][:10]
         if top:
-            doc.add_heading(t(lang, "sec.key_findings"), level=1)
-            _findings_table(doc, top, lang)
+            _heading(ctx, t(lang, "sec.key_findings"))
+            _findings_table(ctx, top)
     elif kind == "technical":
-        doc.add_heading(t(lang, "sec.scope_auth"), level=1)
-        doc.add_paragraph(", ".join(x["hostname"] for x in dataset["targets"]))
-        doc.add_paragraph(t(lang, "method.text"))
-        _stat_line(doc, dataset, lang)
-        doc.add_heading(f"{t(lang, 'sec.all_findings')} ({stats['total']})", level=1)
+        _heading(ctx, t(lang, "sec.scope_auth"))
+        hosts = _body(doc, after=6)
+        _run(hosts, ", ".join(x["hostname"] for x in dataset["targets"]), size=9, mono=True)
+        _body(doc, t(lang, "method.text"), after=10)
+        _stat_tiles(ctx, dataset)
+        _heading(ctx, t(lang, "sec.index"))
+        _charts(ctx, dataset)
+        if dataset["findings"]:
+            _gap(doc, 12)
+            _findings_table(ctx, dataset["findings"])
+        _heading(ctx, f"{t(lang, 'sec.all_findings')} ({stats['total']})")
+        if not dataset["findings"]:
+            _run(_body(doc), t(lang, "chart.none_open"), colour=MUTED)
         for f in dataset["findings"]:
-            _finding_block(doc, f, lang)
+            _finding_block(ctx, f)
     elif kind == "delta":
         d = delta or {}
-        since = _fmt_dt(base_meta["generated_at"]) if base_meta else t(lang, "delta.baseline")
-        doc.add_paragraph(f"{t(lang, 'delta.since')}: {since}")
-        _stat_line(doc, dataset, lang)
         net = d.get("net_change", 0)
-        doc.add_paragraph(
+        _gap(doc, 10)
+        _stat_tiles(ctx, dataset)
+        _net_card(ctx, d, since, _fmt_dt(dataset["meta"]["generated_at"]))
+        _body(
+            doc,
             t(
                 lang,
                 "delta.net",
                 n=f"{net:+d}",
                 base=d.get("open_base", 0),
                 now=d.get("open_now", 0),
-            )
+            ),
+            before=8,
+            after=4,
         )
         groups = [(key, d.get(name, [])) for key, name in DELTA_GROUPS]
         removed = d.get("removed", [])
         # Everything but "still open" is a change.
         if not removed and not any(items for key, items in groups if key != "delta.still_open"):
-            doc.add_paragraph(t(lang, "delta.none"))
+            _body(doc, t(lang, "delta.none"))
+        _heading(ctx, t(lang, "sec.changes"))
+        _delta_tiles(ctx, d)
         for key, items in groups:
             if items:
-                doc.add_heading(f"{t(lang, key)} ({len(items)})", level=1)
-                _findings_table(doc, items, lang)
+                _heading(ctx, f"{t(lang, key)} ({len(items)})")
+                _findings_table(ctx, items)
             if key == "delta.closed_other" and removed:
                 titles = "; ".join(str(r.get("title") or r.get("id")) for r in removed)
-                doc.add_paragraph(t(lang, "delta.removed", n=len(removed), titles=titles))
+                _body(doc, t(lang, "delta.removed", n=len(removed), titles=titles), before=6)
     elif kind == "closure":
         eng = dataset["project"]
-        doc.add_paragraph()
-        doc.add_paragraph(t(lang, "closure.subject", eng=eng["name"])).runs[0].bold = True
+        p = _body(doc, before=16, after=10)
+        _run(p, _fmt_dt(date.today().isoformat()), size=8.5, mono=True, colour=MUTED)
+        _run(_body(doc, after=0), eng["organization"], size=11, bold=True)
+        _run(_body(doc, after=14), eng["name"], colour=TEXT_2)
+        p = _body(doc, after=10, line=1.05)
+        _run(p, t(lang, "closure.subject", eng=eng["name"]), size=15, bold=True)
         for key in ("closure.body1", "closure.body2", "closure.body3"):
-            doc.add_paragraph(
+            _body(
+                doc,
                 t(
                     lang,
                     key,
@@ -237,14 +1338,19 @@ def render_docx(
                     total=stats["total"],
                     resolved=stats["resolved"],
                     accepted=stats["risk_accepted"],
-                )
+                ),
+                after=8,
+                line=1.3,
             )
-        doc.add_paragraph()
-        doc.add_paragraph(t(lang, "closure.regards"))
-        sp = doc.add_paragraph()
-        sp.add_run("RiftScope").bold = True
-        sp.add_run(
-            f"\n{t(lang, 'closure.prepared_by')}: {dataset['meta']['generated_by']}\n{_fmt_dt(date.today().isoformat())}"
+        _gap(doc, 8)
+        _closure_strip(ctx, stats)
+        _body(doc, t(lang, "closure.regards"), before=22, after=10)
+        _run(_body(doc, after=0), "RiftScope", size=11, bold=True)
+        _run(
+            _body(doc, after=0),
+            f"{t(lang, 'closure.prepared_by')}: {dataset['meta']['generated_by']}",
+            size=9,
+            colour=TEXT_2,
         )
 
     out = io.BytesIO()

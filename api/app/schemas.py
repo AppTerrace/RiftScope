@@ -914,8 +914,17 @@ class ReportGenerateIn(BaseModel):
     kind: ReportKind
     format: ReportFormat
     lang: ReportLang = ReportLang.EN
-    # Delta reports diff against this prior report (defaults to the latest one).
+    # Delta reports diff against this prior report (defaults to the latest one
+    # that covers the same targets).
     base_report_id: _uuid.UUID | None = None
+    # Narrow the report to these targets of the project. Omitted, null or empty:
+    # every target registered in the project.
+    target_ids: list[_uuid.UUID] | None = Field(default=None, max_length=1000)
+
+
+class ReportTargetOut(BaseModel):
+    id: _uuid.UUID
+    hostname: str
 
 
 class ReportOut(BaseModel):
@@ -931,6 +940,8 @@ class ReportOut(BaseModel):
     content_type: str
     size: int
     finding_count: int
+    # The targets the report was narrowed to; empty = the whole project.
+    targets: list[ReportTargetOut]
     base_report_id: _uuid.UUID | None
     generated_by_name: str
     created_at: datetime

@@ -1,9 +1,10 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
 import { useState } from "react";
 
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogClose,
   DialogContent,
@@ -15,11 +16,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { displayAddress, relativeTime } from "@/lib/format";
 import { REPORT_FORMAT, REPORT_FORMATS, REPORT_KIND, REPORT_LANG } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Report, ReportFormat, ReportKind, ReportLang } from "@/lib/types";
+import type { TargetSummary } from "@/lib/types_ext";
+import { coversTargets, reportScope } from "./scope";
 
 export function GenerateReportDialog({
   projectId,
@@ -34,6 +38,33 @@ export function GenerateReportDialog({
   const [format, setFormat] = useState<ReportFormat>("pdf");
   const [lang, setLang] = useState<ReportLang>("en");
   const [baseId, setBaseId] = useState<string>("latest");
+  // null = every target registered in the project, including ones added later.
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+
+  const { can } = useAuth();
+  // The same list the project page shows, so it is usually already loaded.
+  const targetsQ = useQuery({
+    queryKey: ["project-targets", projectId],
+    queryFn: () => api.get<TargetSummary[]>(`/projects/${projectId}/targets`),
+    enabled: open && can("targets:read"),
+  });
+  const targets = targetsQ.data ?? [];
+  // Targets can be deleted under a selection; only the ones still there count.
+  const chosen = picked === null ? targets : targets.filter((t) => picked.has(t.id));
+  const allTargets = picked === null || chosen.length === targets.length;
+  const targetIds = allTargets ? null : chosen.map((t) => t.id);
+  const noneChosen = targetIds !== null && targetIds.length === 0;
+
+  function toggleTarget(id: string, on: boolean) {
+    const next = new Set(chosen.map((t) => t.id));
+    if (on) next.add(id);
+    else next.delete(id);
+    setPicked(next.size === targets.length ? null : next);
+  }
+
+  // A delta needs a base that looked at every target it reports on.
+  const bases = reports.filter((r) => coversTargets(r, targetIds));
+  const base = bases.some((r) => r.id === baseId) ? baseId : "latest";
 
   function pickKind(k: ReportKind) {
     setKind(k);
@@ -46,14 +77,15 @@ export function GenerateReportDialog({
         kind,
         format,
         lang,
-        base_report_id: kind === "delta" && baseId !== "latest" ? baseId : null,
+        base_report_id: kind === "delta" && base !== "latest" ? base : null,
+        target_ids: targetIds,
       }),
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ["reports", projectId] });
       setOpen(false);
       toast("Report generated", {
         tone: "success",
-        description: `${REPORT_KIND[r.kind].label} · ${REPORT_FORMAT[r.format]}`,
+        description: [REPORT_KIND[r.kind].label, REPORT_FORMAT[r.format], reportScope(r) ?? "All targets"].join(" · "),
       });
     },
     onError: (e) => toast("Couldn't generate", { tone: "error", description: (e as ApiError).message }),
@@ -71,7 +103,13 @@ export function GenerateReportDialog({
         footer={
           <>
             <DialogClose asChild><Button size="sm">Cancel</Button></DialogClose>
-            <Button size="sm" variant="primary" loading={generate.isPending} onClick={() => generate.mutate()}>
+            <Button
+              size="sm"
+              variant="primary"
+              loading={generate.isPending}
+              disabled={noneChosen}
+              onClick={() => generate.mutate()}
+            >
               Generate
             </Button>
           </>
@@ -88,6 +126,58 @@ export function GenerateReportDialog({
               </SelectContent>
             </Select>
           </Field>
+          {targets.length > 1 && (
+            <Field
+              id="r-targets"
+              label="Targets"
+              aside={
+                <span className="text-xs text-fg-subtle tabular-nums">
+                  {chosen.length} of {targets.length}
+                </span>
+              }
+              error={noneChosen ? "Pick at least one target." : null}
+              hint={
+                allTargets
+                  ? "Covers every target registered in this project."
+                  : "Covers only the selected targets and their findings."
+              }
+            >
+              <div
+                id="r-targets"
+                role="group"
+                aria-label="Targets"
+                className="rounded-[var(--radius-md)] border border-border"
+              >
+                <label
+                  htmlFor="r-targets-all"
+                  className="flex cursor-pointer items-center gap-2.5 border-b border-border bg-bg-subtle px-3 py-2 text-sm text-fg"
+                >
+                  <Checkbox
+                    id="r-targets-all"
+                    checked={allTargets ? true : noneChosen ? false : "indeterminate"}
+                    onCheckedChange={() => setPicked(allTargets ? new Set() : null)}
+                  />
+                  All targets
+                </label>
+                <ul className="max-h-44 divide-y divide-border overflow-y-auto overscroll-contain">
+                  {targets.map((t) => (
+                    <li key={t.id}>
+                      <label className="flex cursor-pointer items-center gap-2.5 px-3 py-2 hover:bg-surface-hover">
+                        <Checkbox
+                          checked={chosen.includes(t)}
+                          onCheckedChange={(on) => toggleTarget(t.id, on === true)}
+                        />
+                        <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg">
+                          {displayAddress(t.base_url)}
+                        </span>
+                        {t.label && <span className="max-w-[40%] truncate text-xs text-fg-subtle">{t.label}</span>}
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </Field>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <Field id="r-format" label="Format">
               <Select value={format} onValueChange={(v) => setFormat(v as ReportFormat)}>
@@ -112,14 +202,24 @@ export function GenerateReportDialog({
           </div>
 
           {kind === "delta" && (
-            <Field id="r-base" label="Compare against" hint="The delta diffs against this prior report.">
-              <Select value={baseId} onValueChange={setBaseId}>
+            <Field
+              id="r-base"
+              label="Compare against"
+              hint={
+                allTargets
+                  ? "The delta diffs against this prior report."
+                  : "The delta diffs against this prior report. Only reports that cover the selected targets are listed."
+              }
+            >
+              <Select value={base} onValueChange={setBaseId}>
                 <SelectTrigger id="r-base"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="latest">Most recent report</SelectItem>
-                  {reports.map((r) => (
+                  {bases.map((r) => (
                     <SelectItem key={r.id} value={r.id}>
-                      {REPORT_KIND[r.kind].label} · {relativeTime(r.created_at)}
+                      {[REPORT_KIND[r.kind].label, reportScope(r), relativeTime(r.created_at)]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </SelectItem>
                   ))}
                 </SelectContent>
