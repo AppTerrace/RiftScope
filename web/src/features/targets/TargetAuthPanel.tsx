@@ -39,6 +39,7 @@ interface FormState {
   location: "header" | "query";
   login_url: string;
   login_method: "POST" | "GET";
+  login_format: "form" | "json";
   username: string;
   username_field: string;
   password_field: string;
@@ -62,6 +63,7 @@ function initialForm(auth: TargetAuth | undefined): FormState {
     location: c.location === "query" ? "query" : "header",
     login_url: str(c.login_url),
     login_method: c.login_method === "GET" ? "GET" : "POST",
+    login_format: c.login_format === "json" ? "json" : "form",
     username: str(c.username),
     username_field: str(c.username_field, "username"),
     password_field: str(c.password_field, "password"),
@@ -146,6 +148,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     ]),
   );
   const invalid = form.kind === "form" && !!extra.error;
+  const asJson = form.login_format === "json";
 
   const payload = () => {
     const p: Record<string, unknown> = { kind: form.kind };
@@ -167,7 +170,9 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     if (form.kind === "form") {
       Object.assign(p, {
         login_url: form.login_url,
-        login_method: form.login_method,
+        // A JSON login is always a POST; the page has no input for the method.
+        login_method: form.login_format === "json" ? "POST" : form.login_method,
+        login_format: form.login_format,
         username: form.username,
         username_field: form.username_field,
         password_field: form.password_field,
@@ -310,16 +315,43 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
             {form.kind === "form" && (
               <>
                 <Field
+                  id="auth-login-format"
+                  label="Credentials sent as"
+                  hint={
+                    asJson
+                      ? "For a sign-in page built with JavaScript: the scanner calls the same API the page does, and carries the cookie or bearer token it answers with."
+                      : "For a login page with an HTML form. If the page is built with JavaScript, choose JSON."
+                  }
+                >
+                  <Select
+                    value={form.login_format}
+                    onValueChange={(v) => set("login_format", v as "form" | "json")}
+                    disabled={!canManage}
+                  >
+                    <SelectTrigger id="auth-login-format">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="form">Form fields (HTML form)</SelectItem>
+                      <SelectItem value="json">JSON (API login)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field
                   id="auth-login-url"
                   label="Login URL"
-                  hint="The page with the login form, or the URL the form posts to"
+                  hint={
+                    asJson
+                      ? "The URL the sign-in calls: browser dev tools → Network, sign in, the POST request"
+                      : "The page with the login form, or the URL the form posts to"
+                  }
                 >
                   <Input
                     id="auth-login-url"
                     value={form.login_url}
                     disabled={!canManage}
                     onChange={(e) => set("login_url", e.target.value)}
-                    placeholder={`${target.base_url}/login`}
+                    placeholder={`${target.base_url}${asJson ? "/api/auth/login" : "/login"}`}
                   />
                 </Field>
                 <div className="grid grid-cols-2 gap-2">
@@ -371,25 +403,28 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     placeholder="Sign out"
                   />
                 </Field>
-                <div className="flex items-start gap-2 text-sm text-fg">
-                  <Switch
-                    checked={form.prefetch_login}
-                    disabled={!canManage}
-                    onCheckedChange={(v) => set("prefetch_login", v)}
-                    aria-label="Fetch the login page first"
-                  />
-                  <span>
-                    Fetch the login page first
-                    <span className="block text-xs text-fg-subtle">
-                      Picks up hidden fields (CSRF tokens) and session cookies. Leave on unless the
-                      login is a plain API endpoint.
+                {/* An API endpoint has no page to read first. */}
+                {!asJson && (
+                  <div className="flex items-start gap-2 text-sm text-fg">
+                    <Switch
+                      checked={form.prefetch_login}
+                      disabled={!canManage}
+                      onCheckedChange={(v) => set("prefetch_login", v)}
+                      aria-label="Fetch the login page first"
+                    />
+                    <span>
+                      Fetch the login page first
+                      <span className="block text-xs text-fg-subtle">
+                        Picks up hidden fields (CSRF tokens) and session cookies. Leave on unless the
+                        login is a plain API endpoint.
+                      </span>
                     </span>
-                  </span>
-                </div>
+                  </div>
+                )}
                 <Field
                   id="auth-extra-fields"
                   label="Extra form fields"
-                  hint="One “name=value” per line, posted with the login (a tenant, a fixed hidden field). Not for secrets: these are stored unencrypted and shown here."
+                  hint="One “name=value” per line, sent with the login (a tenant, a fixed hidden field). Not for secrets: these are stored unencrypted and shown here."
                   error={extra.error}
                 >
                   <textarea

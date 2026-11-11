@@ -2,6 +2,7 @@
 the test-login probe, and that secrets never leak into logs or findings."""
 
 import http.server
+import json
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ from app.rbac import Role
 
 _PASSWORD = "hunter2"
 _SESSION = "sess=LET-ME-IN"
+_TOKEN = "eyJ-SECRET-TOKEN"
 
 
 class _AuthHandler(http.server.BaseHTTPRequestHandler):
@@ -37,6 +39,15 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
         # to the login page when not. Mirrors a typical index.php.
         if path == "/gate":
             self._redirect("/dashboard" if authed else "/login")
+            return
+        # An API that wants the bearer token a login answered with.
+        if path == "/api/me":
+            ok = self.headers.get("Authorization") == f"Bearer {_TOKEN}"
+            self._send(200 if ok else 401, "api user operator" if ok else "no token")
+            return
+        # A JavaScript sign-in page: no form in the HTML, and (below) no POST.
+        if path == "/spa-login":
+            self._send(200, '<html><body><div id="root"></div><script src="/app.js"></script>')
             return
         if path == "/dashboard":
             self._send(200 if authed else 401, "Signed in as operator" if authed else "nope")
@@ -159,19 +170,38 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
             else:
                 self._send(401, "bad credentials")
             return
-        # A JSON API login: refuses a form-encoded body, and answers a JSON one
-        # with a token in the body rather than a cookie.
+        if path == "/spa-login":
+            self._send(405, "method not allowed")
+            return
+        # A JSON API login, as a JavaScript sign-in page calls it: refuses a
+        # form-encoded body, wants "email" (not "username"), and answers with a
+        # token in the body rather than a cookie.
         if path == "/api/login":
             if "json" not in (self.headers.get("Content-Type") or ""):
                 self._send(415, "unsupported media type")
+                return
+            try:
+                sent = json.loads(body)
+            except ValueError:
+                sent = {}
+            if "email" not in sent:
+                self._send(422, '{"detail": "email is required"}')
+            elif sent.get("password") != _PASSWORD or "Authorization" in self.headers:
+                self._send(401, '{"detail": "bad credentials"}')
+            else:
+                self._json({"data": {"access_token": _TOKEN, "token_type": "bearer"}})
             return
+        # A form-encoded login that answers with a token (OAuth2 password style).
         if path == "/token-login":
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(b'{"access_token": "eyJ-SECRET-TOKEN", "token_type": "bearer"}')
+            self._json({"access_token": _TOKEN, "token_type": "bearer"})
             return
         self._send(404, "nope")
+
+    def _json(self, doc: dict) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(json.dumps(doc).encode())
 
     def _redirect(self, location: str) -> None:
         self.send_response(302)
@@ -559,7 +589,7 @@ def test_form_login_failures_say_what_the_server_answered(
     login(admin)
     target = _ready_target(db, make_project, auth_server)
 
-    def probe(path: str) -> str:
+    def probe(path: str, **changes) -> str:
         r = client.post(
             f"/api/targets/{target.id}/auth/test",
             json={
@@ -567,6 +597,7 @@ def test_form_login_failures_say_what_the_server_answered(
                 "login_url": f"http://localhost:{auth_server}{path}",
                 "username": "operator",
                 "secret": _PASSWORD,
+                **changes,
             },
         )
         assert r.status_code == 200, r.text
@@ -576,13 +607,134 @@ def test_form_login_failures_say_what_the_server_answered(
     # A JSON API that refuses a form-encoded body.
     detail = probe("/api/login")
     assert "HTTP 415" in detail and "/api/login" in detail and "JSON" in detail
-    # A URL that is not a login endpoint at all.
-    detail = probe("/no-such-login")
+    # A URL that is not a login endpoint, with no page looked at to say more.
+    detail = probe("/no-such-login", prefetch_login=False)
     assert "HTTP 404" in detail and "form's action" in detail
-    # A token in the response body instead of a cookie; the token is not echoed.
-    detail = probe("/token-login")
-    assert "token in the response body" in detail and "Request header" in detail
-    assert "eyJ-SECRET-TOKEN" not in detail
+    # A JavaScript sign-in page: nothing to replay, and where to go instead.
+    detail = probe("/spa-login")
+    assert "HTTP 405" in detail and "no HTML login form" in detail
+    assert "Credentials sent as" in detail and "Session cookie" in detail
+
+
+def test_json_api_login_carries_the_bearer_token(
+    client, db, make_user, login, make_project, auth_server
+) -> None:
+    """A site whose sign-in page is JavaScript logs in through a JSON API that
+    answers with a token. The login is sent as JSON, and the token is carried as
+    ``Authorization: Bearer`` on what follows."""
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    target = _ready_target(db, make_project, auth_server)
+    base = f"http://localhost:{auth_server}"
+
+    def probe(**changes) -> dict:
+        body = {
+            "kind": "form",
+            "login_format": "json",
+            "login_url": f"{base}/api/login",
+            "username_field": "email",
+            "username": "operator@example.test",
+            "logged_in_url": f"{base}/api/me",
+            "logged_in_contains": "api user",
+            "secret": _PASSWORD,
+            **changes,
+        }
+        r = client.post(f"/api/targets/{target.id}/auth/test", json=body)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    ok = probe()
+    assert ok["ok"] is True, ok
+    assert "a bearer token" in ok["detail"]
+    assert _TOKEN not in ok["detail"] and _PASSWORD not in ok["detail"]
+    # Without a logged-in check, the token itself is the session.
+    unchecked = probe(logged_in_url="", logged_in_contains="")
+    assert unchecked["ok"] is True and "a bearer token" in unchecked["detail"]
+    # The API names its field "email": the default name is refused, and says how.
+    wrong_field = probe(username_field="username")
+    assert wrong_field["ok"] is False
+    assert "HTTP 422" in wrong_field["detail"] and "field names" in wrong_field["detail"]
+    assert probe(secret="wrong")["detail"] == "login rejected (HTTP 401)"
+
+    # A form-encoded login that answers with a token carries it the same way.
+    oauth = probe(login_format="form", login_url=f"{base}/token-login")
+    assert oauth["ok"] is True and "a bearer token" in oauth["detail"], oauth
+
+    # Stored, the format is part of the configuration.
+    saved = client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_format": "json",
+            "login_url": f"{base}/api/login",
+            "username_field": "email",
+            "username": "operator@example.test",
+            "secret": _PASSWORD,
+        },
+    )
+    assert saved.json()["config"]["login_format"] == "json"
+    bad = client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_format": "json",
+            "login_method": "GET",
+            "login_url": f"{base}/api/login",
+            "secret": _PASSWORD,
+        },
+    )
+    assert bad.status_code == 422
+
+
+def test_bearer_token_rides_on_requests_and_is_renewed_on_relogin() -> None:
+    """The captured token is sent on the session's requests and to the external
+    engines, is scrubbed as a secret, and is not presented to the login itself
+    when the session is renewed."""
+    from app.enums import TargetAuthKind
+    from app.scanning.auth import AuthSession, build_auth_spec, find_bearer_token
+
+    tokens = iter(["token-number-one", "token-number-two"])
+    logins: list[dict] = []
+
+    def send(method, url, headers, body):
+        logins.append({"headers": headers, "body": json.loads(body)})
+        doc = {"result": {"session": {"accessToken": next(tokens)}}}
+        return (200, {"content-type": "application/json"}, json.dumps(doc))
+
+    spec = build_auth_spec(
+        kind=TargetAuthKind.FORM,
+        config={"login_url": "https://t.test/api/login", "login_format": "json", "username": "u"},
+        secret={"password": "pw"},
+    )
+    session = AuthSession(spec)
+    session.login(send)
+    # One request, JSON, and no page fetched first (an API has none).
+    assert logins == [
+        {
+            "headers": {"Content-Type": "application/json", "Accept": "application/json"},
+            "body": {"username": "u", "password": "pw"},
+        }
+    ]
+    _url, headers = session.decorate("https://t.test/x", {})
+    assert headers == {"Authorization": "Bearer token-number-one"}
+    assert session.engine_headers() == {"Authorization": "Bearer token-number-one"}
+    assert session.scrubber()("got token-number-one") == "got [REDACTED:credential]"
+
+    session.invalidate()
+    session.login(send)
+    assert "Authorization" not in logins[1]["headers"]  # the dead token stays home
+    assert session.decorate("https://t.test/x", {})[1] == {
+        "Authorization": "Bearer token-number-two"
+    }
+
+    json_type = {"content-type": "application/json"}
+    assert find_bearer_token(json_type, '{"token": "abcdefgh"}') == "abcdefgh"
+    # Not JSON, not a token, or not something that can go in a header.
+    assert find_bearer_token({"content-type": "text/html"}, '{"token": "abcdefgh"}') == ""
+    assert find_bearer_token(json_type, '{"csrf": "abcdefgh", "token": 12345678}') == ""
+    assert find_bearer_token(json_type, '{"token": "two words\r\nX-Evil: 1"}') == ""
+    assert find_bearer_token(json_type, "[1, 2]") == ""
+    assert find_bearer_token(json_type, "not json") == ""
 
 
 def test_test_login_tries_unsaved_values_without_storing_them(
@@ -598,7 +750,7 @@ def test_test_login_tries_unsaved_values_without_storing_them(
         f"/api/targets/{target.id}/auth",
         json={
             "kind": "form",
-            "login_url": f"http://localhost:{auth_server}/token-login",
+            "login_url": f"http://localhost:{auth_server}/spa-login",
             "secret": "whatever",
         },
     )
