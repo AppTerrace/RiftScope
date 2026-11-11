@@ -208,7 +208,7 @@ class AuthSession:
             raise AuthError(
                 "login redirected back to the login page — the credentials were not accepted. "
                 "Check the username/password field names and values, or whether the form "
-                "needs a CSRF/hidden field (add it under extra fields)."
+                "needs another hidden field (add it under Extra form fields)."
             )
         # Any other error status is the server refusing the request itself, not
         # a session: say which, instead of going on to look for a cookie.

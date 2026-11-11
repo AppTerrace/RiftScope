@@ -243,8 +243,11 @@ The `/gallery` page renders every token and component.
   being stored). A form login posts where the login page's own form posts (its
   `action`, on the same host), so the login URL may be the page that shows the
   form; a login that cannot work is reported with the server's answer and a
-  next step. Form login carries cookies only: a site that signs in through a
-  JSON API or returns a token is scanned with the cookie or header method.
+  next step. **Extra form fields** (a tenant, a fixed hidden field) are posted
+  with the login; they are plain configuration, not encrypted, so the panel
+  refuses one that would replace the username or password. Form login carries
+  cookies only: a site that signs in through a JSON API or returns a token is
+  scanned with the cookie or header method.
   Credential changes are recorded in the audit log (kind only, never the
   secret).
 

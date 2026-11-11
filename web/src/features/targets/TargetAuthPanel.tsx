@@ -16,9 +16,11 @@ import {
   SelectValue,
   StatusDot,
   Switch,
+  inputClass,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { relativeTime } from "@/lib/format";
 import { TARGET_AUTH_KIND } from "@/lib/labels";
 import { toast } from "@/lib/toast";
@@ -43,7 +45,11 @@ interface FormState {
   logged_in_url: string;
   logged_in_contains: string;
   prefetch_login: boolean;
+  extra_fields: string; // "name=value" per line
 }
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
 function initialForm(auth: TargetAuth | undefined): FormState {
   const c = (auth?.config ?? {}) as Record<string, unknown>;
@@ -63,7 +69,30 @@ function initialForm(auth: TargetAuth | undefined): FormState {
     logged_in_contains: str(c.logged_in_contains),
     // Default on; only an explicit false turns it off.
     prefetch_login: c.prefetch_login !== false,
+    extra_fields: Object.entries(isRecord(c.extra_fields) ? c.extra_fields : {})
+      .map(([name, value]) => `${name}=${String(value)}`)
+      .join("\n"),
   };
+}
+
+/** "name=value" lines to the extra fields a form login posts. A value may be
+ *  empty and may itself contain "="; the first line that cannot be a field, or
+ *  that would replace the username or password, is the error. */
+function parseFieldLines(
+  text: string,
+  reserved: Map<string, string>,
+): { fields: Record<string, string>; error: string | null } {
+  const fields = new Map<string, string>();
+  let error: string | null = null;
+  for (const line of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const at = line.indexOf("=");
+    const name = at > 0 ? line.slice(0, at).trim() : "";
+    if (!name) error = `"${line}" is not a "name=value" line`;
+    else if (reserved.has(name)) error = `"${name}" is already the ${reserved.get(name)} field`;
+    if (error) break;
+    fields.set(name, line.slice(at + 1).trim());
+  }
+  return { fields: Object.fromEntries(fields), error };
 }
 
 function secretLabel(kind: Kind): string {
@@ -108,9 +137,28 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     qc.invalidateQueries({ queryKey: ["audit", "target", target.id] });
   }
 
+  // Checked against the field names as typed (blank means the default name).
+  const extra = parseFieldLines(
+    form.extra_fields,
+    new Map([
+      [form.username_field.trim() || "username", "username"],
+      [form.password_field.trim() || "password", "password"],
+    ]),
+  );
+  const invalid = form.kind === "form" && !!extra.error;
+
   const payload = () => {
     const p: Record<string, unknown> = { kind: form.kind };
     if (form.secret) p.secret = form.secret;
+    // Saving replaces the whole configuration, so what this panel has no input
+    // for (set through the API) is sent back as stored rather than dropped.
+    const stored = (authQ.data?.config ?? {}) as Record<string, unknown>;
+    if (form.kind !== "none" && Array.isArray(stored.logout_markers)) {
+      p.logout_markers = stored.logout_markers;
+    }
+    if (form.kind === "form" && Array.isArray(stored.logged_out_statuses)) {
+      p.logged_out_statuses = stored.logged_out_statuses;
+    }
     if (form.kind === "header") p.header_name = form.header_name;
     if (form.kind === "api_key") {
       p.name = form.name;
@@ -126,6 +174,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
         logged_in_url: form.logged_in_url,
         logged_in_contains: form.logged_in_contains,
         prefetch_login: form.prefetch_login,
+        extra_fields: extra.fields,
       });
     }
     return p;
@@ -337,6 +386,24 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     </span>
                   </span>
                 </div>
+                <Field
+                  id="auth-extra-fields"
+                  label="Extra form fields"
+                  hint="One “name=value” per line, posted with the login (a tenant, a fixed hidden field). Not for secrets: these are stored unencrypted and shown here."
+                  error={extra.error}
+                >
+                  <textarea
+                    id="auth-extra-fields"
+                    rows={2}
+                    spellCheck={false}
+                    disabled={!canManage}
+                    aria-invalid={!!extra.error}
+                    className={cn(inputClass, "h-auto min-h-12 resize-y py-2 font-mono text-xs leading-5")}
+                    placeholder="tenant=acme"
+                    value={form.extra_fields}
+                    onChange={(e) => set("extra_fields", e.target.value)}
+                  />
+                </Field>
               </>
             )}
 
@@ -371,7 +438,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                   variant="primary"
                   size="sm"
                   loading={saveJson.isPending}
-                  disabled={needsSecret && !form.secret}
+                  disabled={invalid || (needsSecret && !form.secret)}
                   onClick={() => saveJson.mutate()}
                 >
                   <ShieldCheck /> Save
@@ -381,7 +448,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     variant="secondary"
                     size="sm"
                     loading={test.isPending}
-                    disabled={needsSecret && !form.secret}
+                    disabled={invalid || (needsSecret && !form.secret)}
                     onClick={() => test.mutate()}
                   >
                     <LogIn /> Test login

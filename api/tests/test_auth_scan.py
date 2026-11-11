@@ -672,6 +672,51 @@ def test_cookie_value_is_normalized_and_validated() -> None:
         cookie("Cookie:   ")
 
 
+def test_extra_form_fields_are_stored_and_posted_with_the_login(
+    client, db, make_user, login, make_target
+) -> None:
+    """Extra form fields round-trip through the API as plain configuration and
+    are posted alongside the credentials."""
+    from urllib.parse import parse_qs
+
+    from app import target_auth
+    from app.scanning.auth import AuthSession
+
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    target = make_target(ready=True)
+    r = client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_url": "https://t.test/login",
+            "username": "operator",
+            "prefetch_login": False,
+            "extra_fields": {"tenant": "acme", "remember": ""},
+            "logout_markers": ["/bye"],
+            "logged_out_statuses": [401, 419],
+            "secret": _PASSWORD,
+        },
+    )
+    assert r.status_code == 200, r.text
+    config = client.get(f"/api/targets/{target.id}/auth").json()["config"]
+    assert config["extra_fields"] == {"tenant": "acme", "remember": ""}
+    assert config["logout_markers"] == ["/bye"]
+    assert config["logged_out_statuses"] == [401, 419]
+
+    posted: list[dict] = []
+
+    def send(method, url, headers, body):
+        posted.append(parse_qs(body.decode(), keep_blank_values=True))
+        return (200, {"set-cookie": "sess=x; Path=/"}, "ok")
+
+    db.refresh(target)  # saved through the API, in another session
+    AuthSession(target_auth.spec_from_target(target)).login(send)
+    assert posted == [
+        {"username": ["operator"], "password": [_PASSWORD], "tenant": ["acme"], "remember": [""]}
+    ]
+
+
 def test_test_login_blocked_when_not_actionable(client, make_user, login, make_target) -> None:
     admin = make_user(Role.ADMIN, email="admin@example.test")
     login(admin)
