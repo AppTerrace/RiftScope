@@ -366,6 +366,8 @@ def test_emit_queues_for_subscribed_enabled_channels_and_delivery_is_signed(
     assert document["event"] == "scan.finished"
     assert document["data"] == {"scan": {"id": "s1"}, "counts": {"findings_new": 2}}
     assert document["delivery_id"] == str(rows[0].id)
+    assert set(document) == {"text", "event", "delivery_id", "created_at", "data"}
+    assert document["text"] == "[RiftScope] Scan finished:"  # one line, for chat tools
     headers = request["headers"]
     assert headers["Content-Type"] == "application/json"
     assert headers["X-RiftScope-Event"] == "scan.finished"
@@ -488,6 +490,9 @@ def test_test_message_and_delivery_log(client, db, make_user, login, public_dns,
     assert r.json()["status"] == "delivered" and r.json()["event"] == "test"
     sent = json.loads(fake_http.requests[0]["body"])
     assert sent["event"] == "test" and sent["data"]["channel"] == "Ops chat"
+    assert sent["text"] == (
+        "[RiftScope] Test notification — http://localhost:5173/system/notifications"
+    )
 
     fake_http.script = [502]
     r = client.post(f"{CHANNELS}/{channel['id']}/test")

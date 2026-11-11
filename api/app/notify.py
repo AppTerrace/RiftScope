@@ -317,7 +317,11 @@ def sign(secret: str, body: bytes) -> str:
 
 
 def webhook_body(delivery: NotificationDelivery) -> bytes:
+    url = (delivery.payload or {}).get("url")
     document = {
+        # One human-readable line. Chat tools' incoming webhooks display a
+        # top-level "text"; everything else is for programs.
+        "text": _subject(delivery) + (f" — {url}" if url else ""),
         "event": delivery.event,
         "delivery_id": str(delivery.id),
         "created_at": (delivery.created_at or datetime.now(UTC)).astimezone(UTC).isoformat(),

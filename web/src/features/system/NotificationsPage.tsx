@@ -144,7 +144,7 @@ export function NotificationsPage() {
             <EmptyState
               icon={Bell}
               title="No notification channels"
-              description="Add a webhook (Slack, Teams or your own endpoint) or an email list, and choose which events it receives."
+              description="Add a webhook (your own endpoint, or a chat tool's incoming webhook) or an email list, and choose which events it receives."
               action={
                 <Button size="sm" onClick={() => setEditing("new")}>
                   <Plus /> Add channel
