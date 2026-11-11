@@ -363,6 +363,13 @@ def test_probe_failures_are_logged_and_typed() -> None:
         _client(FakeTls(_good_cert())).tls_probe(BASE, version="SSLv3")
 
 
+def test_a_client_with_a_stand_in_sender_never_handshakes_for_real() -> None:
+    client = _client(None, sender=lambda m, u, t, h=None, b=None: (200, {}, ""))
+    with pytest.raises(RequestFailed):
+        client.tls_probe(BASE)
+    assert run_check(TestClass.TLS_CERTIFICATE, client, BASE) == []
+
+
 def test_a_refused_handshake_counts_as_an_answer() -> None:
     client = _client(FakeTls(_good_cert()))
     client.tls_probe(BASE, version="TLSv1.0")

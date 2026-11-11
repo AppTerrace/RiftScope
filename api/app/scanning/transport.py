@@ -669,6 +669,10 @@ class ScopedHttpClient:
         t0 = _time.monotonic()
         send = self.tls_sender or pinned_tls_handshake
         try:
+            if self.tls_sender is None and self.sender is not None:
+                # A client given a stand-in HTTP sender (a test double) must not
+                # reach the real network through the side door.
+                raise RuntimeError("no TLS sender is configured for this client")
             result = send(host, port, ips, self.timeout, verify, version)
         except Exception as e:  # no TCP connection, timeout, or no direct route
             elapsed = int((_time.monotonic() - t0) * 1000)

@@ -500,6 +500,14 @@ def test_scan_with_a_crawl_checks_the_pages_it_finds(
     probed = [p for p in _SiteHandler.seen if "needle=" in p]
     assert probed and all(urlsplit(p).path == "/find" for p in probed)
 
+    # A retest has no crawl to tell it about "needle": it asks for the finding's
+    # own parameter, so a finding that is still there is not closed as fixed.
+    from .test_triage import _poll_status
+
+    assert client.post(f"/api/findings/{reflected[0]['id']}/retest", json={}).status_code == 200
+    done = _poll_status(client, reflected[0]["id"], ("reopened", "closed"))
+    assert done["status"] == "reopened" and done["retest_reproduced"] is True
+
 
 def test_request_budget_cuts_a_crawl_short_and_says_so(db, make_project, site) -> None:
     from app.models import Scan, User

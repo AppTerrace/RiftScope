@@ -9,6 +9,7 @@ REOPENED, gone -> CLOSED (verified fixed).
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.enums import BASELINE_TEST_CLASSES, FindingStatus, TestClass
@@ -73,6 +74,26 @@ def retest_finding(db, finding: Finding) -> bool:
         cve_matcher=feed.match if feed is not None else None,
         authenticated=auth_session is not None,
     )
+
+    # A parameter probe reproduces only if it asks about the finding's own
+    # parameter — which a crawl may have discovered, so the probe lists do not
+    # have it — and it stops at the first parameter that hits. Ask for this one
+    # first; without that, a still-present finding would be closed as fixed.
+    if tc in (TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT) and finding.param:
+        try:
+            name = wordlists.clean_value(wordlists.REFLECTION_PARAM, finding.param)
+        except ValueError:
+            name = ""
+        if name:
+            wl = check_ctx.wordlists
+            check_ctx = replace(
+                check_ctx,
+                wordlists=replace(
+                    wl,
+                    reflection_params=(name, *(p for p in wl.reflection_params if p != name)),
+                    redirect_params=(name, *(p for p in wl.redirect_params if p != name)),
+                ),
+            )
 
     # Re-run the check at the base URL and, for a concrete path, at that path too
     # (host-wide checks probe fixed paths, so once is the whole check).
