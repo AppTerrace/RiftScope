@@ -130,6 +130,38 @@ describe("TargetAuthPanel", () => {
     expect(saves(calls)[0]?.body).toMatchObject(wanted);
   });
 
+  it("sends a JSON login as stored, without the options that only a form has", async () => {
+    const calls = renderPanel({
+      ...FORM_LOGIN,
+      config: {
+        login_url: "https://shop.example.test/api/auth/login",
+        login_format: "json",
+        username_field: "email",
+        username: "ops@example.test",
+      },
+    });
+    expect(await screen.findByLabelText("Login URL")).toHaveValue(
+      "https://shop.example.test/api/auth/login",
+    );
+    // There is no login page to fetch first when the login is an API call.
+    expect(screen.queryByRole("switch", { name: "Fetch the login page first" })).toBeNull();
+    await userEvent.type(screen.getByLabelText("Password"), "hunter2");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(saves(calls)[0]?.body).toMatchObject({
+      kind: "form",
+      login_format: "json",
+      login_method: "POST",
+      username_field: "email",
+      username: "ops@example.test",
+      secret: "hunter2",
+    });
+  });
+
+  it("shows the option to fetch the login page for an HTML form login", async () => {
+    renderPanel(FORM_LOGIN);
+    expect(await screen.findByRole("switch", { name: "Fetch the login page first" })).toBeChecked();
+  });
+
   it("refuses a line that is not a field, or that would replace the password", async () => {
     const calls = renderPanel(FORM_LOGIN);
     const extra = await screen.findByLabelText("Extra form fields");

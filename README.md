@@ -229,9 +229,10 @@ The `/gallery` page renders every token and component.
   credentials so it reaches the target's authenticated surface, not just what a
   logged-out visitor sees. Four shapes (`api/app/scanning/auth.py`): a static
   request **header** (e.g. `Authorization: Bearer …`), a session **cookie**, an
-  **API key** (header or query parameter), or a replayed **form login** that
-  captures the session cookie and re-logs-in if the session is dropped
-  mid-scan. The session is applied to the built-in checks, to retests, and to
+  **API key** (header or query parameter), or a replayed **login** — an HTML
+  form, or the JSON API a JavaScript sign-in page calls — that captures the
+  session (a cookie, or a bearer token in the response) and re-logs-in if the
+  session is dropped mid-scan. The session is applied to the built-in checks, to retests, and to
   the external engines (Nuclei `-H`, ZAP replacer rules). Credentials are
   supplied only after ownership is verified; the login request goes through the
   same scope/window/address egress checks as every probe; logout links are
@@ -245,9 +246,12 @@ The `/gallery` page renders every token and component.
   form; a login that cannot work is reported with the server's answer and a
   next step. **Extra form fields** (a tenant, a fixed hidden field) are posted
   with the login; they are plain configuration, not encrypted, so the panel
-  refuses one that would replace the username or password. Form login carries
-  cookies only: a site that signs in through a JSON API or returns a token is
-  scanned with the cookie or header method.
+  refuses one that would replace the username or password. A sign-in page
+  built with JavaScript has no form to replay: set **Credentials sent as** to
+  JSON and give the URL the page itself calls (e.g. `/api/auth/login`); a
+  token the API answers with (`access_token`, `token`, `jwt`…) is carried as
+  `Authorization: Bearer`. A header that call needs (a CSRF header, say) goes
+  under the target's extra request headers, which ride on the login too.
   Credential changes are recorded in the audit log (kind only, never the
   secret).
 

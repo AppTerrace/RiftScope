@@ -60,7 +60,10 @@ export const TARGET_AUTH_KIND: Record<
   header: { label: "Request header", hint: "A static header, e.g. Authorization: Bearer <token>" },
   cookie: { label: "Session cookie", hint: "A Cookie header, e.g. a session pasted from a browser" },
   api_key: { label: "API key", hint: "A key sent as a header or a query parameter" },
-  form: { label: "Form login", hint: "Replay a login form and carry the session" },
+  form: {
+    label: "Login with username & password",
+    hint: "Replay the sign-in — an HTML form or a JSON API — and carry the session",
+  },
 };
 
 /** One-line summary of an audit entry's details, e.g. `profile=full  intensity=active`. */

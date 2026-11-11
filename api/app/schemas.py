@@ -299,6 +299,9 @@ class TargetAuthIn(BaseModel):
     # FORM
     login_url: str | None = Field(default=None, max_length=2048)
     login_method: Literal["POST", "GET"] = "POST"
+    # How the credentials are sent: an HTML form's body, or the JSON an API
+    # login (the call a JavaScript sign-in page makes) expects.
+    login_format: Literal["form", "json"] = "form"
     username_field: str = Field(default="username", max_length=128)
     password_field: str = Field(default="password", max_length=128)
     username: str = Field(default="", max_length=320)

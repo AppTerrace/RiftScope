@@ -37,6 +37,7 @@ def _config_for(body: TargetAuthIn) -> dict:
             {
                 "login_url": (body.login_url or "").strip(),
                 "login_method": body.login_method,
+                "login_format": body.login_format,
                 "username_field": body.username_field,
                 "password_field": body.password_field,
                 "username": body.username,

@@ -9,8 +9,9 @@ shapes are supported, from simplest to most involved:
   * ``COOKIE``  — a static ``Cookie`` header (e.g. a session cookie pasted from
     a browser).
   * ``API_KEY`` — a key sent as a header or a query parameter.
-  * ``FORM``    — replay a form login once, capture the ``Set-Cookie`` session,
-    and re-login mid-scan if the session is dropped.
+  * ``FORM``    — replay a login once — an HTML form, or the JSON API a
+    JavaScript sign-in page calls — capture the session (``Set-Cookie``, or a
+    bearer token in the response), and re-login mid-scan if it is dropped.
 
 Everything here runs *through* the scoped transport, so a login request is
 scope-, window- and address-checked exactly like a probe. Credentials never
@@ -20,6 +21,7 @@ leave the egress boundary and are scrubbed from evidence and request logs
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Callable
@@ -94,6 +96,9 @@ class AuthSpec:
     login_url: str = ""
     login_method: str = "POST"
     login_fields: dict[str, str] = field(default_factory=dict)
+    # How the credentials are sent: "form" (an HTML form's urlencoded body) or
+    # "json" (the API a JavaScript sign-in page calls).
+    login_format: str = "form"
     logged_in_url: str = ""
     logged_in_contains: str = ""
     # GET the login page before posting, to pick up hidden form fields (CSRF
@@ -141,6 +146,8 @@ class AuthSession:
     def __init__(self, spec: AuthSpec) -> None:
         self.spec = spec
         self._cookies: dict[str, str] = {}
+        # A bearer token a login answered with in its body (API logins).
+        self._token = ""
         self._logged_in = not spec.is_form  # static kinds are "ready" immediately
         self.login_detail = ""
 
@@ -150,6 +157,8 @@ class AuthSession:
         h = dict(headers)
         for name, value in self.spec.static_headers.items():
             h[name] = value
+        if self._token:
+            h["Authorization"] = f"Bearer {self._token}"
         cookie = self._cookie_header()
         if cookie:
             h["Cookie"] = cookie
@@ -188,14 +197,23 @@ class AuthSession:
         spec = self.spec
         fields = dict(spec.login_fields)
         post_url = spec.login_url
+        as_json = spec.login_format == "json"
         prefetched = 0
-        if spec.prefetch_login:
-            hidden, action_url = self._prefetch_login_form(send)
+        page_has_form: bool | None = None  # None: the login page was not looked at
+        # An API endpoint has no page to read: a JSON login is sent as configured.
+        if spec.prefetch_login and not as_json:
+            hidden, action_url, page_has_form = self._prefetch_login_form(send)
             prefetched = len(hidden)
             fields = {**hidden, **fields}  # operator-supplied values take precedence
             post_url = action_url or post_url
-        body = urlencode(fields).encode("utf-8")
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        if as_json:
+            body = json.dumps(fields).encode("utf-8")
+            headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        else:
+            body = urlencode(fields).encode("utf-8")
+            headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        # A token from an earlier login must not ride on the login itself.
+        self._token = ""
         status, resp_headers, text, final_url, hops = self._send_following(
             send, spec.login_method, post_url, headers, body
         )
@@ -213,17 +231,26 @@ class AuthSession:
         # Any other error status is the server refusing the request itself, not
         # a session: say which, instead of going on to look for a cookie.
         if status >= 400:
-            raise AuthError(_login_error_detail(status, spec.login_method, final_url))
-        if not self._cookies and not spec.logged_in_url:
-            raise AuthError(_no_session_detail(status, resp_headers, text))
+            raise AuthError(
+                _login_error_detail(status, spec.login_method, final_url, as_json, page_has_form)
+            )
+        # An API login usually answers with a token in its body, not a cookie.
+        self._token = find_bearer_token(resp_headers, text)
+        if not self._cookies and not self._token and not spec.logged_in_url:
+            raise AuthError(_no_session_detail(status, as_json, page_has_form))
         self._verify(send)
         self._logged_in = True
-        extra = f", {prefetched} prefetched field(s)" if prefetched else ""
-        self.login_detail = f"logged in (HTTP {status}, {len(self._cookies)} cookie(s){extra})"
+        held = [f"{len(self._cookies)} cookie(s)"]
+        if self._token:
+            held.append("a bearer token")
+        if prefetched:
+            held.append(f"{prefetched} prefetched field(s)")
+        self.login_detail = f"logged in (HTTP {status}, {', '.join(held)})"
 
-    def _prefetch_login_form(self, send: LoginSender) -> tuple[dict[str, str], str]:
-        """GET the login page; return its hidden form fields and the URL its login
-        form submits to ("" when the page has no login form). Best-effort.
+    def _prefetch_login_form(self, send: LoginSender) -> tuple[dict[str, str], str, bool | None]:
+        """GET the login page; return its hidden form fields, the URL its login
+        form submits to ("" to keep the configured one) and whether the page
+        holds a login form at all (None when the page could not be fetched).
 
         Cookies the page sets are captured along the way. A failure here is not
         fatal — the POST still runs and surfaces the real error."""
@@ -233,11 +260,12 @@ class AuthSession:
                 send, "GET", login_url, {}, None
             )
         except AuthError:
-            return {}, ""
+            return {}, "", None
         login_path = urlsplit(login_url).path
         return (
             extract_hidden_fields(text, login_path),
             login_form_action(text, final_url, login_url),
+            bool(_login_form_block(text, login_path)),
         )
 
     def _verify(self, send: LoginSender) -> None:
@@ -331,33 +359,76 @@ class AuthSession:
     def engine_headers(self) -> dict[str, str]:
         """Static headers plus the live cookie jar, for Nuclei/ZAP (-H)."""
         h = dict(self.spec.static_headers)
+        if self._token:
+            h["Authorization"] = f"Bearer {self._token}"
         cookie = self._cookie_header()
         if cookie:
             h["Cookie"] = cookie
         return h
 
     def secret_values(self) -> tuple[str, ...]:
-        """Every secret string to scrub, including captured session cookies."""
-        return tuple(self.spec.secrets) + tuple(self._cookies.values())
+        """Every secret string to scrub, including captured session cookies and
+        a captured bearer token."""
+        token = (self._token,) if self._token else ()
+        return tuple(self.spec.secrets) + tuple(self._cookies.values()) + token
 
     def scrubber(self) -> Scrubber:
         return Scrubber(self.secret_values())
 
 
-def _login_error_detail(status: int, method: str, url: str) -> str:
+# Where a JavaScript sign-in page's API login is found, said once.
+_API_LOGIN_HOWTO = (
+    "Set 'Credentials sent as' to JSON and enter the URL the sign-in calls (browser dev "
+    "tools → Network, sign in, the POST request), or sign in with a browser and use the "
+    "Session cookie or Request header method."
+)
+
+
+def _login_error_detail(
+    status: int, method: str, url: str, as_json: bool = False, page_has_form: bool | None = None
+) -> str:
     """Why a login request that drew an error status (other than the configured
-    "rejected" ones) most likely failed, in terms the operator can act on."""
+    "rejected" ones) most likely failed, in terms the operator can act on.
+    ``page_has_form`` is whether the fetched login page held a login form."""
     path = urlsplit(url).path or "/"
-    if status in (404, 405):
+    if as_json:
+        if status in (404, 405):
+            hint = (
+                f"that URL does not accept a {method} login. Use the URL the site's "
+                "sign-in itself calls (browser dev tools → Network, sign in, the POST request)."
+            )
+        elif status in (400, 415, 422):
+            hint = (
+                "the API did not accept the login as sent. Check the field names it expects "
+                "(for example email rather than username) and the values; a field the "
+                "sign-in sends besides those goes under Extra form fields."
+            )
+        elif status == 403:
+            hint = (
+                "the request was refused before the credentials were checked. If the site's "
+                "own sign-in sends a header with the call (a CSRF header, say), add it under "
+                "this target's Extra request headers."
+            )
+        elif status >= 500:
+            hint = "the server failed while handling the login request."
+        else:
+            hint = "the login was not accepted."
+    elif status in (404, 405) and page_has_form is False:
+        # No form on the page and no POST accepted: the sign-in is JavaScript.
+        hint = (
+            "that page has no HTML login form to replay: the site signs in with JavaScript, "
+            "through an API. " + _API_LOGIN_HOWTO
+        )
+    elif status in (404, 405):
         hint = (
             f"that URL does not accept a {method} login. Use the URL the login form "
-            "submits to (the form's action), not only the page that shows it."
+            "submits to (the form's action), not only the page that shows it. If the site "
+            "signs in with JavaScript instead: " + _API_LOGIN_HOWTO
         )
     elif status in (400, 415, 422):
         hint = (
             "the server did not accept a form-encoded login. If the site signs in through "
-            "a JSON API, form login cannot replay it — sign in with a browser and use the "
-            "Session cookie or Request header method instead."
+            "a JSON API: " + _API_LOGIN_HOWTO
         )
     elif status == 403:
         hint = (
@@ -371,28 +442,71 @@ def _login_error_detail(status: int, method: str, url: str) -> str:
     return f"login answered HTTP {status} at {path} — {hint}"
 
 
-_TOKEN_KEY_RE = re.compile(
-    r"""["'](access_?token|id_?token|auth_?token|token|jwt)["']\s*:""", re.IGNORECASE
-)
-
-
-def _no_session_detail(status: int, resp_headers: dict[str, str], text: str) -> str:
-    """The login was answered without an error but nothing set a cookie, and no
-    logged-in check is configured: there is no session to carry. Never quotes
-    the response body (it may hold a token)."""
-    ctype = (resp_headers.get("content-type") or resp_headers.get("Content-Type") or "").lower()
-    if "json" in ctype and _TOKEN_KEY_RE.search(text or ""):
+def _no_session_detail(status: int, as_json: bool, page_has_form: bool | None) -> str:
+    """The login was answered without an error, but it set no cookie, returned
+    no token, and no logged-in check is configured: there is no session to
+    carry. Never quotes the response body."""
+    if as_json:
         return (
-            f"login answered HTTP {status} with a token in the response body instead of a "
-            "session cookie. Form login only carries cookies — send the token with the "
-            "Request header method (Authorization: Bearer <token>)."
+            f"login answered HTTP {status} but returned neither a session cookie nor a token "
+            "the scanner recognises (access_token, token, jwt…), so there is no session to "
+            "scan with. Check that this is the URL the site's sign-in calls; if it returns "
+            "its token under another name, send it with the Request header method."
+        )
+    if page_has_form is False:
+        return (
+            f"login answered HTTP {status} but set no session cookie, and the login page has "
+            "no HTML form to replay: the site signs in with JavaScript, through an API. "
+            + _API_LOGIN_HOWTO
         )
     return (
         f"login answered HTTP {status} but set no session cookie, so there is no session to "
         "scan with. Check that the login URL is the one the form submits to and that the "
-        "field names match the form. If the site signs in through a JSON API, sign in with "
-        "a browser and use the Session cookie or Request header method instead."
+        "field names match the form. If the site signs in with JavaScript instead: "
+        + _API_LOGIN_HOWTO
     )
+
+
+# The names an API login gives the token it answers with, most specific first.
+_TOKEN_KEYS = (
+    "access_token",
+    "accesstoken",
+    "id_token",
+    "idtoken",
+    "auth_token",
+    "authtoken",
+    "jwt",
+    "token",
+)
+
+
+# One printable word: what may be put after "Bearer " in a request header.
+_TOKEN_VALUE_RE = re.compile(r"^[\x21-\x7e]{8,8192}$")
+
+
+def find_bearer_token(resp_headers: dict[str, str], text: str) -> str:
+    """The bearer token a login response carries in a JSON body, or "".
+
+    Looked for under the usual names, at the top level first and then up to two
+    objects down (``{"data": {"token": …}}``). Only a single printable word is
+    taken: it goes into a request header."""
+    ctype = (resp_headers.get("content-type") or resp_headers.get("Content-Type") or "").lower()
+    if "json" not in ctype:
+        return ""
+    try:
+        doc = json.loads(text or "")
+    except ValueError:
+        return ""
+    level = [doc] if isinstance(doc, dict) else []
+    for _depth in range(3):
+        for obj in level:
+            named = {str(k).lower(): v for k, v in obj.items()}
+            for key in _TOKEN_KEYS:
+                value = named.get(key)
+                if isinstance(value, str) and _TOKEN_VALUE_RE.match(value):
+                    return value
+        level = [v for obj in level for v in obj.values() if isinstance(v, dict)]
+    return ""
 
 
 def _append_query(url: str, params: dict[str, str]) -> str:
@@ -619,11 +733,18 @@ def build_auth_spec(
         if isinstance(extra, dict):
             fields.update({str(k): str(v) for k, v in extra.items()})
         statuses = config.get("logged_out_statuses") or [401]
+        login_format = config.get("login_format") or "form"
+        if login_format not in ("form", "json"):
+            raise ValueError("the login must be sent as 'form' or 'json'")
+        method = (config.get("login_method") or "POST").upper()
+        if login_format == "json" and method != "POST":
+            raise ValueError("a JSON login is sent with POST")
         return AuthSpec(
             kind=kind,
             login_url=login_url,
-            login_method=(config.get("login_method") or "POST").upper(),
+            login_method=method,
             login_fields=fields,
+            login_format=login_format,
             logged_in_url=(config.get("logged_in_url") or "").strip(),
             logged_in_contains=config.get("logged_in_contains", ""),
             prefetch_login=bool(config.get("prefetch_login", True)),
