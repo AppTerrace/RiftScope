@@ -318,6 +318,7 @@ type NumericKey =
   | "max_requests_per_scan"
   | "nuclei_rate_limit"
   | "nuclei_timeout_seconds"
+  | "zap_timeout_seconds"
   | "max_concurrent_scans"
   | "crawl_max_pages"
   | "crawl_max_depth";
@@ -330,6 +331,7 @@ const NUMERIC: { key: NumericKey; label: string; hint: string; min: number; max:
   { key: "max_requests_per_scan", label: "Request budget", hint: "Most requests the built-in checks send in one scan; 0 = no cap", min: 0, max: 1000000, step: 100 },
   { key: "nuclei_rate_limit", label: "Nuclei rate", hint: "Requests per second for the Nuclei engine", min: 1, max: 500, step: 1 },
   { key: "nuclei_timeout_seconds", label: "Nuclei time limit", hint: "Seconds before a Nuclei run is stopped and its findings kept; rate × limit caps its requests", min: 60, max: 86400, step: 60 },
+  { key: "zap_timeout_seconds", label: "ZAP time limit", hint: "Seconds one ZAP passive scan may take: its spider gets part of it, and at the limit ZAP is stopped", min: 120, max: 86400, step: 60 },
   { key: "max_concurrent_scans", label: "Max concurrent scans", hint: "Scans running at once, one per target; the rest wait in the queue", min: 1, max: 20, step: 1 },
   { key: "crawl_max_pages", label: "Crawl page cap", hint: "Most pages an opted-in crawl fetches; each gets the per-page checks", min: 1, max: 500, step: 5 },
   { key: "crawl_max_depth", label: "Crawl depth", hint: "Links followed from the base URL; 0 = the base page only", min: 0, max: 10, step: 1 },
@@ -375,6 +377,7 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
       max_requests_per_scan: Math.round(Number(value("max_requests_per_scan"))),
       nuclei_rate_limit: Math.round(Number(value("nuclei_rate_limit"))),
       nuclei_timeout_seconds: Math.round(Number(value("nuclei_timeout_seconds"))),
+      zap_timeout_seconds: Math.round(Number(value("zap_timeout_seconds"))),
       max_concurrent_scans: Math.round(Number(value("max_concurrent_scans"))),
       crawl_max_pages: Math.round(Number(value("crawl_max_pages"))),
       crawl_max_depth: Math.round(Number(value("crawl_max_depth"))),

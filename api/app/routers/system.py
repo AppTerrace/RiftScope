@@ -113,9 +113,9 @@ def _wordlists_payload(db: DbSession) -> WordlistsOut:
 @router.get("/scan-engines")
 def get_scan_engines(_: Operator, db: DbSession) -> dict:
     """Which optional scan engines can actually run here (binary + content)."""
-    from app.scanning import nuclei
+    from app.scanning import engines, nuclei
 
-    return {"nuclei": nuclei.availability(db)}
+    return {"nuclei": nuclei.availability(db), "zap": {"available": engines.zap_available()}}
 
 
 @router.post("/nuclei-templates")

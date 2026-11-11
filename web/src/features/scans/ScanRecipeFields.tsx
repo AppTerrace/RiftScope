@@ -104,7 +104,7 @@ export function ScanRecipeFields({
             })}
           </div>
         )}
-        {custom && (value.checks?.length ?? 0) === 0 && !value.useNuclei && (
+        {custom && (value.checks?.length ?? 0) === 0 && !value.useNuclei && value.options.zap !== true && (
           <p className="mt-2 text-xs text-danger">Select at least one check.</p>
         )}
       </div>
@@ -136,6 +136,20 @@ export function ScanRecipeFields({
           aria-label="Include Nuclei templates"
         />
         <span>Include Nuclei templates</span>
+        <span className="text-xs text-fg-subtle">when the engine is available</span>
+      </div>
+
+      <div className="flex items-center gap-2 text-sm text-fg">
+        <Switch
+          checked={value.options.zap === true}
+          onCheckedChange={(zap) => {
+            // Stored as an option, like the crawl; absent means off.
+            const rest = Object.fromEntries(Object.entries(value.options).filter(([k]) => k !== "zap"));
+            set({ options: zap ? { ...rest, zap: true } : rest });
+          }}
+          aria-label="Include ZAP passive scan"
+        />
+        <span>Include ZAP passive scan</span>
         <span className="text-xs text-fg-subtle">when the engine is available</span>
       </div>
 

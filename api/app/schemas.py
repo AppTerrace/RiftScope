@@ -426,6 +426,9 @@ class ScanStartIn(BaseModel):
     # Opt in to the Nuclei template engine. Honored only when Nuclei is runnable
     # (binary installed and templates imported); silently ignored otherwise.
     use_nuclei: bool = False
+    # Opt in to ZAP's passive scan (its spider, then what ZAP reads in the
+    # responses). Honored only when ZAP is installed; silently ignored otherwise.
+    use_zap: bool = False
     # Run only these built-in checks instead of the intensity's preset. Checks
     # switched off in Scan configuration are still not run.
     checks: list[TestClass] | None = None

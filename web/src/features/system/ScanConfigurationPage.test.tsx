@@ -15,6 +15,7 @@ const SETTINGS = {
   user_agent: "RiftScope",
   nuclei_rate_limit: 20,
   nuclei_timeout_seconds: 3600,
+  zap_timeout_seconds: 900,
   max_concurrent_scans: 2,
   crawl_max_pages: 30,
   crawl_max_depth: 2,

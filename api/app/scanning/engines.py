@@ -77,6 +77,8 @@ class Engine:
         auth_headers: dict[str, str] | None = None,
         rate_limit: int | None = None,
         urls: list[str] | None = None,
+        excluded_paths: tuple[str, ...] = (),
+        user_agent: str | None = None,
     ) -> EngineResult:
         """``urls`` are further addresses on the same target to test beside
         ``base_url``: the approved functions a scan is scoped to (which is how
@@ -225,6 +227,8 @@ class NucleiEngine(Engine):
         auth_headers: dict[str, str] | None = None,
         rate_limit: int | None = None,
         urls: list[str] | None = None,
+        excluded_paths: tuple[str, ...] = (),
+        user_agent: str | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(self.engine, False, [], "nuclei is not installed on this host")
@@ -412,6 +416,8 @@ class ZapEngine(Engine):
         auth_headers: dict[str, str] | None = None,
         rate_limit: int | None = None,
         urls: list[str] | None = None,
+        excluded_paths: tuple[str, ...] = (),
+        user_agent: str | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(
@@ -450,3 +456,8 @@ ENGINES: dict[ScanEngine, Engine] = {
     ScanEngine.NUCLEI: NucleiEngine(),
     ScanEngine.ZAP: ZapEngine(),
 }
+
+
+def zap_available() -> bool:
+    """Whether a plan can include ZAP: it needs nothing but its program."""
+    return ENGINES[ScanEngine.ZAP].is_available()

@@ -59,6 +59,10 @@ class ScanSettings(BaseModel):
     # requests a run can send, so the default — 20/s for an hour, 72,000
     # requests — leaves room for a full template library on one target.
     nuclei_timeout_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # Wall-clock cap on one ZAP run: starting ZAP, its spider, and the passive
+    # scan of what the spider fetched. The spider is given part of it, so that
+    # ZAP normally ends by itself with a report; at the cap it is stopped.
+    zap_timeout_seconds: int = Field(default=900, ge=120, le=86_400)
     # How many scans may run at once (and never two on one target). An approved
     # scan beyond that waits in the queue. Read by the dispatcher when it starts
     # a scan — unlike the values above it is not frozen into a plan.

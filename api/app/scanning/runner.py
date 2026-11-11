@@ -209,7 +209,11 @@ def _run_engines(
     halt_check: Callable[[], bool] = killswitch.is_halted,
     timeout: int | None = None,
     urls: list[str] | None = None,
+    zap_timeout: int | None = None,
+    excluded_paths: tuple[str, ...] = (),
+    user_agent: str | None = None,
 ) -> tuple[list, dict]:
+    """``timeout`` and ``rate_limit`` are Nuclei's; ZAP has its own time limit."""
     raw: list = []
     report: dict = {}
     for tc in engine_classes:
@@ -224,12 +228,14 @@ def _run_engines(
                     base_url,
                     proxy.proxy_url,
                     templates_dir=nuclei_templates_dir,
-                    timeout=timeout,
+                    timeout=zap_timeout if tc == TestClass.ZAP else timeout,
                     halt_check=halt_check,
                     on_progress=live.update,
                     auth_headers=auth_headers,
                     rate_limit=rate_limit,
                     urls=urls,
+                    excluded_paths=excluded_paths,
+                    user_agent=user_agent,
                 )
                 refused = list(proxy.denials)
         else:
@@ -602,6 +608,12 @@ def run_scan(
             # A scan scoped to approved functions gives their addresses to the
             # external engines as well as to the built-in checks.
             urls=engine_urls(target.base_url, scoped),
+            zap_timeout=int(
+                scan.plan.get("zap_timeout_seconds", scan_settings.DEFAULTS.zap_timeout_seconds)
+            ),
+            # ZAP is told which paths to leave alone and how to name itself.
+            excluded_paths=tsettings.excluded_paths,
+            user_agent=user_agent,
         )
         for rf in engine_raw:
             raw_pairs.append((rf, None))

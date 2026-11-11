@@ -128,6 +128,7 @@ export function PlanAgainButton({ scan }: { scan: Scan }) {
         profile: scan.profile,
         intensity: scan.intensity,
         use_nuclei: (scan.plan.test_classes ?? []).includes("nuclei"),
+        use_zap: (scan.plan.test_classes ?? []).includes("zap"),
         function_ids: (scan.plan.scoped_endpoints ?? []).map((ep) => ep.function_id),
       }),
     onSuccess: () => {

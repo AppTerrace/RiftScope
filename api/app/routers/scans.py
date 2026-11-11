@@ -15,7 +15,7 @@ from app.offline import service as offline_service
 from app.rbac import Permission
 from app.scan_schemas import ScanCompareOut
 from app.scanning import changes as scan_changes
-from app.scanning import dispatch, killswitch, nuclei, runner, wordlists
+from app.scanning import dispatch, engines, killswitch, nuclei, runner, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
@@ -100,6 +100,8 @@ def plan_scan(
         only_checks=body.checks,
         rate_per_second=body.rate_per_second,
         crawl=body.crawl,
+        use_zap=body.use_zap,
+        zap_available=engines.zap_available(),
     )
     if not plan.test_classes and not plan.destructive_classes:
         raise HTTPException(
