@@ -531,6 +531,13 @@ class Finding(TimestampMixin, Base):
     risk_accepted_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
+    # The acceptance date the "expiring soon" notice was last sent for, so the
+    # hourly sweep announces each acceptance once (app/risk_acceptance.py).
+    risk_expiry_notified_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Set when a false-positive rule (app/suppressions.py) marked this finding.
+    suppressed_by_rule_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("suppression_rules.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     assignee: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[assignee_id])
 
@@ -769,3 +776,177 @@ class SystemState(Base):
     halted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     halted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     halt_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+# ── Platform features (migration 0026): notifications, API tokens, scan ──────
+# configuration history, false-positive rules and issue-tracker sync.
+
+
+class NotificationChannel(TimestampMixin, Base):
+    """Where notifications go: a webhook URL or a list of email recipients, and
+    the events it wants. A webhook's signing secret is encrypted at rest
+    (app/crypto.py) and never returned by the API."""
+
+    __tablename__ = "notification_channels"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # webhook | email
+    url: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
+    recipients: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    secret_enc: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    has_secret: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    events: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class NotificationDelivery(Base):
+    """One notification for one channel: the payload, and how sending it went.
+    The background sender retries a failed attempt a bounded number of times."""
+
+    __tablename__ = "notification_deliveries"
+    __table_args__ = (Index("ix_notification_deliveries_due", "status", "next_attempt_at"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("notification_channels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    channel: Mapped[NotificationChannel] = relationship(lazy="joined")
+
+
+class ApiToken(Base):
+    """A personal API token for CI. Only its SHA-256 hash is stored; the token
+    itself is shown once, at creation. It authenticates as its user, with that
+    user's current role (GET only when read_only)."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    # The first characters of the token, to tell tokens apart in lists and logs.
+    prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    user: Mapped[User] = relationship(lazy="joined")
+
+
+class ScanConfigVersion(Base):
+    """The whole scan configuration as it stood after one change — exactly the
+    export document — with who changed it, when and how. See
+    app/scan_config_history.py."""
+
+    __tablename__ = "scan_config_versions"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    actor_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
+    action: Mapped[str] = mapped_column(String(100), nullable=False)
+    # What changed relative to the version before it, as short sentences.
+    summary: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    document: Mapped[dict[str, Any]] = deferred(mapped_column(JSONB, nullable=False))
+
+
+class SuppressionRule(TimestampMixin, Base):
+    """False-positive memory: findings in one organization that match on check,
+    CWE, parameter and title are marked false positive. See app/suppressions.py."""
+
+    __tablename__ = "suppression_rules"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    test_class: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    cwe: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    param: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Last day the rule applies; null = until it is disabled or deleted.
+    expires_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # The finding the rule was made from (no foreign key: informational only).
+    source_finding_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+    organization: Mapped[Organization] = relationship(lazy="joined")
+    creator: Mapped[User] = relationship(lazy="joined", foreign_keys=[created_by])
+
+
+class TrackerConnection(TimestampMixin, Base):
+    """A project's link to one issue tracker (Jira or GitHub Issues). Only
+    non-secret settings live in ``config``; the API token is encrypted in
+    ``secret_enc`` and never returned."""
+
+    __tablename__ = "tracker_connections"
+    __table_args__ = (UniqueConstraint("project_id", name="uq_tracker_connection_project"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)  # jira | github
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    secret_enc: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class FindingIssueLink(TimestampMixin, Base):
+    """The external issue filed for a finding, and its last known state."""
+
+    __tablename__ = "finding_issue_links"
+    __table_args__ = (UniqueConstraint("finding_id", name="uq_finding_issue_link_finding"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    external_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    url: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
+    # open | closed | unknown, plus the tracker's own wording ("In Review").
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    state_detail: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sync_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # When the "closed in RiftScope" comment was posted (best effort), and how
+    # many times posting it has failed.
+    closed_comment_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    closed_comment_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)

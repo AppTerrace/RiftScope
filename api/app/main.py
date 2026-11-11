@@ -5,19 +5,23 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
+from app import api_tokens as token_auth
 from app.config import get_settings
 from app.routers import (
     ai,
+    api_tokens,
     audit,
     auth,
     documents,
     findings,
     health,
+    notifications,
     offline,
     oidc,
     organizations,
     projects,
     reports,
+    scan_config_history,
     scans,
     specs,
     system,
@@ -54,7 +58,18 @@ def create_app() -> FastAPI:
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         # Cookie sessions + SameSite=Lax, plus a custom header that cross-site forms cannot set.
-        if request.method not in SAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
+        # The header guards the ambient cookie. A request that authenticates with an
+        # API token in the Authorization header and carries no session cookie has
+        # no ambient credential a foreign page could ride on, so it is exempt.
+        token_only = (
+            token_auth.bearer_token(request) is not None
+            and settings.session_cookie not in request.cookies
+        )
+        if (
+            request.method not in SAFE_METHODS
+            and request.headers.get(CSRF_HEADER) != "1"
+            and not token_only
+        ):
             return JSONResponse({"detail": "Missing CSRF header"}, status_code=403)
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -100,6 +115,27 @@ def create_app() -> FastAPI:
         except Exception as e:  # DB may not be ready in some contexts
             logging.getLogger("riftscope").warning("startup sync skipped: %s", e)
 
+    @app.on_event("startup")
+    def _startup_background() -> None:
+        """Platform housekeeping: the configuration-history baseline, the
+        notification sender and the hourly sweep. Like the hook above, this runs
+        only when the server starts — never under the test client."""
+        import logging
+
+        from app import notify, sweeps
+        from app import scan_config_history as config_history
+        from app.db import get_sessionmaker
+
+        try:
+            with get_sessionmaker()() as db:
+                config_history.ensure_baseline(db)
+                db.commit()
+        except Exception as e:
+            logging.getLogger("riftscope").warning("configuration baseline skipped: %s", e)
+        if settings.background_jobs:
+            notify.start_worker(get_sessionmaker())
+            sweeps.start(get_sessionmaker())
+
     for r in (
         health.router,
         auth.router,
@@ -114,6 +150,9 @@ def create_app() -> FastAPI:
         reports.router,
         offline.router,
         system.router,
+        scan_config_history.router,
+        notifications.router,
+        api_tokens.router,
         documents.router,
         audit.router,
         ai.router,
