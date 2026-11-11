@@ -13,7 +13,8 @@ out=${1:?usage: build.sh <out.apk>}
 here=$(cd "$(dirname "$0")" && pwd)
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?the Android SDK is needed: set ANDROID_HOME}}
 tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -n 1)
-platform=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -n 1)
+# The newest released platform (android-36), not a preview beside it.
+platform=$(ls -d "$sdk"/platforms/android-* | grep -E '/android-[0-9]+$' | sort -V | tail -n 1)
 echo "build-tools: $tools"
 echo "platform:    $platform"
 

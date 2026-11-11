@@ -165,12 +165,13 @@ def _jvm_home(home: str) -> tuple[dict[str, str], str]:
     environment that says so, and the JVM options that do.
 
     A JVM takes ``user.home`` from the account's passwd entry, not from $HOME,
-    and both tools make directories under it before they read the APK: jadx its
-    configuration and cache, apktool its framework store. The account a
+    and both tools keep files under it: jadx its configuration and cache, made
+    before it reads the APK, and apktool its framework store. The account a
     container runs as often has no home directory (the image's service user
-    does not), and then both stop there. So each is pointed into the private
-    directory by the names it reads, and ``user.home`` with them for anything
-    else that asks. Their temporary files go there too, to be removed with it.
+    does not). jadx then stops there; apktool falls back to the shared
+    temporary directory. So each is pointed into the private directory by the
+    names it reads, and ``user.home`` with them for anything else that asks.
+    Their temporary files go there too, to be removed with it.
     """
     dirs = {
         "XDG_CONFIG_HOME": os.path.join(home, ".config"),

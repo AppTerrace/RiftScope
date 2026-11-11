@@ -510,7 +510,7 @@ def test_the_decompilers_get_a_home_inside_the_private_directory(
     tmp_path, fake_tools, monkeypatch
 ) -> None:
     """A JVM's home is the account's passwd entry, not $HOME, and both tools
-    make directories under it before they read the APK: each is told where."""
+    keep files under it (jadx stops when it cannot): each is told where."""
     apk = tmp_path / "a.apk"
     apk.write_bytes(b"PK")
     seen = tmp_path / "seen"

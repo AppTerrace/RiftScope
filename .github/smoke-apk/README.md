@@ -6,7 +6,7 @@ A one-activity Android app that CI builds and then decompiles inside the
 
 The API tests stand in shell scripts for jadx and apktool, and the engines
 check only asks whether both are installed. Neither shows that the real tools
-run in the image: they once could not, because a JVM looks for its home
+run in the image: jadx once could not, because a JVM looks for its home
 directory in the passwd entry and the service user has none. This does.
 
 - `build.sh <out.apk>` builds the APK with the Android SDK on the runner
