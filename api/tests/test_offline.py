@@ -304,6 +304,28 @@ def test_clock_set_back_does_not_revive_a_license(client, make_user, login, db) 
     assert service.observe_date(db, date.today()) == later
 
 
+def test_date_is_observed_even_while_the_caller_holds_the_state_row(make_user, db) -> None:
+    """The kill switch writes the same single row. A request that has it locked
+    and then checks the license must not wait on itself: the date is recorded
+    in its own transaction instead."""
+    from app.models import SystemState
+    from app.offline import service
+    from app.scanning import killswitch
+
+    admin = make_user(Role.ADMIN)
+    try:
+        killswitch.halt(db, admin, "maintenance")  # row written, not yet committed
+        later = date.today() + timedelta(days=5)
+        assert service.observe_date(db, later) == later
+        db.commit()
+        db.expire_all()
+        state = db.get(SystemState, 1)
+        assert state.clock_high_water == later and state.scanning_halted is True
+    finally:
+        killswitch.resume(db, admin)
+        db.commit()
+
+
 def test_install_refuses_expired_license(client, make_user, login) -> None:
     login(make_user(Role.ADMIN))
     for expires in (_past(3), _past(30)):  # in grace, and past it

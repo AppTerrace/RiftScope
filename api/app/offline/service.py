@@ -17,7 +17,7 @@ from datetime import date
 
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -94,11 +94,17 @@ def observe_date(db: Session, observed: date | None = None) -> date:
         # kill switch writes the same row). Record the date there instead.
         row = db.get(SystemState, 1)
         if row is None:
-            row = SystemState(id=1, scanning_halted=False)
-            db.add(row)
+            try:
+                with db.begin_nested():  # someone else may be creating the row too
+                    db.add(SystemState(id=1, scanning_halted=False, clock_high_water=observed))
+            except IntegrityError:
+                pass
+            row = db.get(SystemState, 1)
+        if row is None:
+            return observed
         if row.clock_high_water is None or row.clock_high_water < observed:
             row.clock_high_water = observed
-        db.flush()
+            db.flush()
         return row.clock_high_water
     if row is not None:
         db.expire(row, ["clock_high_water"])
