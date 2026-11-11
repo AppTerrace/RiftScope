@@ -64,13 +64,17 @@ export function ScansPanel({ targetId }: { targetId: string }) {
   const [comparing, setComparing] = useState<[ScanRow, ScanRow] | null>(null);
   const qc = useQueryClient();
   const query = useQuery({
-    queryKey: ["target", targetId, "scans"],
-    queryFn: () => api.get<ScanRow[]>(`/targets/${targetId}/scans`),
+    // The newest page with the server's total (a scheduled target outgrows one
+    // page); under the same key prefix the other "target scans" queries use.
+    queryKey: ["target", targetId, "scans", "page"],
+    queryFn: () => api.getPage<ScanRow>(`/targets/${targetId}/scans`),
     // Follow a run to its end; without this the row would say "Running" until a reload.
-    refetchInterval: (q) => ((q.state.data ?? []).some((s) => LIVE.has(s.status)) ? 1500 : false),
+    refetchInterval: (q) => ((q.state.data?.items ?? []).some((s) => LIVE.has(s.status)) ? 1500 : false),
   });
+  const all = useMemo(() => query.data?.items ?? [], [query.data]);
+  const total = query.data?.total ?? all.length;
   // When the last live run ends, what it found belongs on this page straight away.
-  const liveRuns = (query.data ?? []).filter((s) => LIVE.has(s.status)).length;
+  const liveRuns = all.filter((s) => LIVE.has(s.status)).length;
   const hadLive = useRef(false);
   useEffect(() => {
     if (hadLive.current && liveRuns === 0) {
@@ -82,7 +86,6 @@ export function ScansPanel({ targetId }: { targetId: string }) {
     hadLive.current = liveRuns > 0;
   }, [liveRuns, qc, targetId]);
 
-  const all = useMemo(() => query.data ?? [], [query.data]);
   // Ticking a third scan replaces the one ticked first.
   const togglePick = (id: string) =>
     setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2)));
@@ -112,8 +115,13 @@ export function ScansPanel({ targetId }: { targetId: string }) {
         title="Scans"
         actions={
           all.length > 0 ? (
-            <Badge tone="outline" mono>
-              {all.length} {all.length === 1 ? "run" : "runs"}
+            <Badge
+              tone="outline"
+              mono
+              title={total > all.length ? `The newest ${all.length} are listed here` : undefined}
+            >
+              {total > all.length && `newest ${all.length} of `}
+              {total.toLocaleString()} {total === 1 ? "run" : "runs"}
             </Badge>
           ) : undefined
         }
