@@ -1,10 +1,41 @@
-"""Delta report: diff the current findings against a prior report's snapshot."""
+"""Delta report: diff the current findings against a prior report's snapshot.
+
+A finding is *open* in a report when its status is active and the report lists
+it in its body (``dataset["findings"]``): a finding the latest scan no longer
+reports is set aside under ``not_observed`` and is not counted as open.
+
+The net change is simply open-now minus open-then. Every finding that moved
+across that line lands in exactly one group, so the groups always add up:
+
+    net_change = new + reopened
+                 - newly_resolved - newly_accepted - closed_other
+                 - no_longer_observed - removed
+"""
 
 from __future__ import annotations
 
 from app import triage
 from app.enums import FindingStatus
 from app.reporting.dataset import RESOLVED_STATUSES
+
+# Groups that explain the net change, in reading order: into the open set, then
+# out of it. ``still_open`` and ``other_changes`` do not move the count.
+INTO_OPEN = ("new", "reopened")
+OUT_OF_OPEN = ("newly_resolved", "newly_accepted", "closed_other", "no_longer_observed")
+GROUPS = (*INTO_OPEN, *OUT_OF_OPEN, "other_changes", "still_open")
+
+# (i18n key, group) in the order the human reports show them. The first six are
+# the ones that add up to the net change.
+LABELLED_GROUPS = (
+    ("delta.new", "new"),
+    ("delta.reopened", "reopened"),
+    ("delta.resolved", "newly_resolved"),
+    ("delta.accepted", "newly_accepted"),
+    ("delta.closed_other", "closed_other"),
+    ("delta.no_longer_observed", "no_longer_observed"),
+    ("delta.other_changes", "other_changes"),
+    ("delta.still_open", "still_open"),
+)
 
 
 def build_snapshot(dataset: dict) -> dict:
@@ -20,55 +51,81 @@ def build_snapshot(dataset: dict) -> dict:
     }
 
 
+def _status(value: object) -> FindingStatus | None:
+    try:
+        return FindingStatus(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def _base_status(base_snapshot: dict, fid: str) -> FindingStatus | None:
+    entry = base_snapshot.get(fid)
+    return _status(entry.get("status")) if isinstance(entry, dict) else None
+
+
 def compute_delta(dataset: dict, base_snapshot: dict) -> dict:
-    cur = {f["id"]: f for f in dataset["findings"]}
-    new: list[dict] = []
-    newly_resolved: list[dict] = []
-    newly_accepted: list[dict] = []
-    reopened: list[dict] = []
-    still_open: list[dict] = []
+    observed = {f["id"]: f for f in dataset["findings"]}
+    unobserved = {f["id"]: f for f in dataset.get("not_observed", [])}
+    groups: dict[str, list[dict]] = {name: [] for name in GROUPS}
 
-    for fid, f in cur.items():
-        base = base_snapshot.get(fid)
-        status = FindingStatus(f["status"])
+    for fid, f in observed.items():
+        status = _status(f["status"])
+        base = _base_status(base_snapshot, fid)
+        now_open = status is not None and triage.is_active(status)
+        was_open = base is not None and triage.is_active(base)
+        if now_open:
+            if was_open:
+                groups["still_open"].append(f)
+            elif base is None:
+                groups["new"].append(f)  # first reported since the base, and open
+            else:
+                groups["reopened"].append(f)  # closed in the base, open again
+        elif was_open:
+            if status in RESOLVED_STATUSES:
+                groups["newly_resolved"].append(f)
+            elif status == FindingStatus.RISK_ACCEPTED:
+                groups["newly_accepted"].append(f)
+            else:
+                groups["closed_other"].append(f)  # false positive, or closed some other way
+        elif base != status:
+            # Never counted as open on either side: first reported and already
+            # closed, or closed then and closed differently now.
+            groups["other_changes"].append(f)
+
+    # Still open by status, but the latest scan no longer reports them.
+    for fid, f in unobserved.items():
+        base = _base_status(base_snapshot, fid)
         if base is None:
-            new.append(f)
-            continue
-        base_status = FindingStatus(base["status"])
-        was_active = triage.is_active(base_status)
-        now_active = triage.is_active(status)
-        if was_active and status in RESOLVED_STATUSES:
-            newly_resolved.append(f)
-        elif base_status != FindingStatus.RISK_ACCEPTED and status == FindingStatus.RISK_ACCEPTED:
-            newly_accepted.append(f)
-        elif not was_active and now_active:
-            reopened.append(f)
-        elif now_active:
-            still_open.append(f)
+            continue  # in neither report's body: nothing changed
+        if triage.is_active(base):
+            groups["no_longer_observed"].append(f)
+        else:
+            groups["other_changes"].append(f)
 
-    # Active last time and still open, but the latest scan no longer reports them.
-    no_longer_observed = [
-        f
-        for f in dataset.get("not_observed", [])
-        if f["id"] in base_snapshot
-        and triage.is_active(FindingStatus(base_snapshot[f["id"]]["status"]))
+    # Open in the base and no longer on record at all. Findings are not normally
+    # deleted, but the numbers must still add up if one is.
+    removed = [
+        {"id": fid, **{k: entry.get(k) for k in ("title", "severity", "priority", "status")}}
+        for fid, entry in base_snapshot.items()
+        if fid not in observed
+        and fid not in unobserved
+        and (base := _base_status(base_snapshot, fid)) is not None
+        and triage.is_active(base)
     ]
 
-    counts = {
-        "new": len(new),
-        "no_longer_observed": len(no_longer_observed),
-        "newly_resolved": len(newly_resolved),
-        "newly_accepted": len(newly_accepted),
-        "reopened": len(reopened),
-        "still_open": len(still_open),
-    }
+    open_now = len(groups["still_open"]) + sum(len(groups[g]) for g in INTO_OPEN)
+    open_base = sum(
+        1
+        for fid in base_snapshot
+        if (base := _base_status(base_snapshot, fid)) is not None and triage.is_active(base)
+    )
+    counts = {name: len(items) for name, items in groups.items()}
+    counts["removed"] = len(removed)
     return {
-        "new": new,
-        "newly_resolved": newly_resolved,
-        "newly_accepted": newly_accepted,
-        "reopened": reopened,
-        "still_open": still_open,
-        "no_longer_observed": no_longer_observed,
+        **groups,
+        "removed": removed,
         "counts": counts,
-        "net_change": len(new) + len(reopened) - len(newly_resolved) - len(newly_accepted),
+        "open_base": open_base,
+        "open_now": open_now,
+        "net_change": open_now - open_base,
     }

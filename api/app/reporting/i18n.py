@@ -465,8 +465,22 @@ _STRINGS: dict[str, dict[str, str]] = {
         "id": "Tidak lagi terlihat",
     },
     "delta.net": {
-        "en": "Net change in open findings since the previous report: {n}.",
-        "id": "Perubahan bersih temuan terbuka sejak laporan sebelumnya: {n}.",
+        "en": "Net change in open findings since the previous report: {n} "
+        "({base} then, {now} now).",
+        "id": "Perubahan bersih temuan terbuka sejak laporan sebelumnya: {n} "
+        "({base} saat itu, {now} sekarang).",
+    },
+    "delta.closed_other": {
+        "en": "False positive or otherwise closed",
+        "id": "Positif palsu atau ditutup dengan cara lain",
+    },
+    "delta.other_changes": {
+        "en": "Other status changes",
+        "id": "Perubahan status lainnya",
+    },
+    "delta.removed": {
+        "en": "{n} finding(s) open in the previous report are no longer on record: {titles}",
+        "id": "{n} temuan yang terbuka pada laporan sebelumnya sudah tidak tercatat: {titles}",
     },
 }
 

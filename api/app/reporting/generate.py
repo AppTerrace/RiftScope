@@ -17,6 +17,7 @@ from app.reporting import docx_report, machine, tracker
 from app.reporting import html as html_r
 from app.reporting.i18n import t
 from app.reporting.pdf import html_to_pdf
+from app.reporting.textsafe import scrub
 
 _CONTENT_TYPE = {
     ReportFormat.PDF: "application/pdf",
@@ -69,7 +70,9 @@ def generate(
         allowed = ", ".join(f.value for f in REPORT_FORMATS[kind])
         raise ReportFormatError(f"{kind.value} reports support: {allowed}")
 
-    data = ds.build_dataset(db, project, lang.value, generated_by)
+    # Scrubbed once, here, so no renderer meets a character it cannot write and
+    # every format still describes exactly the same findings.
+    data = scrub(ds.build_dataset(db, project, lang.value, generated_by))
 
     delta_result = None
     base_meta = None

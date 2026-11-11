@@ -6,6 +6,7 @@ same findings as the human reports.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 
@@ -23,11 +24,24 @@ def json_bytes(dataset: dict) -> bytes:
     return json.dumps(dataset, indent=2, ensure_ascii=False).encode("utf-8")
 
 
+_SLUG_MAX = 80
+
+
 def _rule_id(f: dict) -> str:
-    if f["cwe"]:
-        return f["cwe"]
-    slug = re.sub(r"[^a-z0-9]+", "-", f["title"].lower()).strip("-")
-    return f"riftscope-{slug or 'finding'}"
+    """One rule per kind of finding: its CWE *and* its title.
+
+    A CWE alone is too coarse a key. A missing CSP and a clickjackable page are
+    both CWE-1021, and a rule carries one description, one help text and one
+    severity; keyed by CWE, every finding after the first would be shown under
+    the first one's.
+    """
+    title = f["title"].lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", title).strip("-") or "finding"
+    if len(slug) > _SLUG_MAX:
+        # Keep long titles apart even when they share their first 80 characters.
+        digest = hashlib.sha256(title.encode("utf-8", "replace")).hexdigest()[:8]
+        slug = f"{slug[:_SLUG_MAX].rstrip('-')}-{digest}"
+    return f"{f['cwe']}/{slug}" if f["cwe"] else f"riftscope-{slug}"
 
 
 def _cves(f: dict) -> list[str]:
@@ -40,15 +54,30 @@ def sarif_bytes(dataset: dict) -> bytes:
 
     for f in dataset["findings"]:
         rid = _rule_id(f)
-        if rid not in rules:
+        score = float(f["cvss4_score"] or 0.0)
+        if rid in rules:
+            # The same issue on another target or endpoint. Results carry their
+            # own level and score; the rule shows the worst of them.
+            props = rules[rid]["properties"]
+            props["security-severity"] = f"{max(float(props['security-severity']), score):.1f}"
+            props["tags"] += [c for c in _cves(f) if c not in props["tags"]]
+        else:
             rule: dict = {
                 "id": rid,
                 "name": f["cwe"] or f["title"][:80],
                 "shortDescription": {"text": f["title"]},
                 "properties": {
-                    "security-severity": f"{f['cvss4_score']:.1f}",
+                    "security-severity": f"{score:.1f}",
                     "tags": [
-                        t for t in ("security", f["cwe"], f["owasp_category"], *_cves(f)) if t
+                        t
+                        for t in (
+                            "security",
+                            f["cwe"],
+                            f"external/cwe/{f['cwe'].lower()}" if f["cwe"] else "",
+                            f["owasp_category"],
+                            *_cves(f),
+                        )
+                        if t
                     ],
                 },
             }
@@ -82,6 +111,8 @@ def sarif_bytes(dataset: dict) -> bytes:
                     }
                 ],
                 "properties": {
+                    "severity": f["severity"],
+                    "security-severity": f"{score:.1f}",
                     "cvss4_score": f["cvss4_score"],
                     "cvss4_vector": f["cvss4_vector"],
                     "priority": f["priority"],
