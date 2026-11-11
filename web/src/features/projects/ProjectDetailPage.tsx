@@ -44,6 +44,7 @@ import {
   Tooltip,
   Tr,
 } from "@/components/ui";
+import { TrackerPanel } from "@/features/projects/TrackerPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
 import { PendingLetters, VerifyWithLetterDialog } from "@/features/targets/SharedLetter";
@@ -166,6 +167,7 @@ export function ProjectDetailPage() {
 
           <RoePanel project={e} />
           <DestructiveAuthPanel project={e} />
+          <TrackerPanel projectId={e.id} />
         </div>
       </PageBody>
     </div>

@@ -27,6 +27,7 @@ from app.routers import (
     suppressions,
     system,
     targets,
+    trackers,
     users,
 )
 
@@ -155,6 +156,7 @@ def create_app() -> FastAPI:
         notifications.router,
         api_tokens.router,
         suppressions.router,
+        trackers.router,
         documents.router,
         audit.router,
         ai.router,

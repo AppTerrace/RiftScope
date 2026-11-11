@@ -26,6 +26,7 @@ import { toast } from "@/lib/toast";
 import type { Assignee, Finding, FindingStatus, Priority } from "@/lib/types";
 import { Cvss4Builder } from "./Cvss4Builder";
 import { FalsePositiveMemory } from "./FalsePositiveMemory";
+import { IssueTrackerCard } from "./IssueTrackerCard";
 import { RemediationCard } from "./RemediationCard";
 
 const cveList = (cve: string) => (cve ? cve.split(", ") : []);
@@ -133,6 +134,7 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
       <RatingsRow finding={f} canTriage={canTriage} qc={qc} />
       <LifecycleCard finding={f} canTriage={canTriage} canRun={canRun} qc={qc} />
       <FalsePositiveMemory finding={f} />
+      <IssueTrackerCard finding={f} />
       <RemediationCard finding={f} />
 
       <dl className="divide-y divide-border rounded-[var(--radius-md)] border border-border text-xs">

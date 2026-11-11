@@ -123,3 +123,45 @@ export interface FalsePositiveRuleResult {
   /** Other open findings in the organization the new rule marked. */
   also_marked: number;
 }
+
+// ── Issue-tracker sync ───────────────────────────────────────────────────
+
+export type TrackerProvider = "jira" | "github";
+
+export interface TrackerConnection {
+  provider: TrackerProvider;
+  /** Non-secret settings: base_url/project_key/email/issue_type, or repo. */
+  config: Record<string, string>;
+  /** An API token is stored. The token itself is never returned. */
+  has_token: boolean;
+  linked_findings: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IssueLink {
+  provider: TrackerProvider;
+  external_key: string;
+  url: string;
+  state: "open" | "closed" | "unknown";
+  state_detail: string;
+  last_synced_at: string | null;
+  sync_error: string;
+  closed_comment_at: string | null;
+  created_at: string;
+}
+
+export interface FindingIssue {
+  /** The tracker this finding's project is connected to, if any. */
+  tracker: TrackerProvider | null;
+  link: IssueLink | null;
+}
+
+export interface TrackerSyncResult {
+  links: number;
+  synced: number;
+  closed_externally: number;
+  moved_to_fix_claimed: number;
+  comments_posted: number;
+  errors: number;
+}
