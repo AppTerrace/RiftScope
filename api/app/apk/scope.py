@@ -22,12 +22,12 @@ from app.models import ApkAnalysis, Finding
 
 def looked(entry: dict | None) -> bool:
     """Did a check, by its coverage entry, look at everything it reports on?
-    Not when it was incomplete, and not when it was skipped for want of
-    something to check against (no CVE feed): what such a check did not report
-    is not gone."""
+    Not when it was incomplete, not when it was skipped for want of something
+    to check against (no CVE feed), and not when it only ever reads a choice of
+    the app (a code review): what such a check did not report is not gone."""
     if not entry:
         return False
-    return entry.get("complete") is True and not entry.get("skipped")
+    return entry.get("complete") is True and not entry.get("skipped") and not entry.get("sampled")
 
 
 class ApkScope:

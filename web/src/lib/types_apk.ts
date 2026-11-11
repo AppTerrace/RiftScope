@@ -26,6 +26,60 @@ export interface ApkAnalysis {
   findings_reopened: number;
   uploaded_by_name: string;
   created_at: string;
+  /** The deep analysis after the built-in checks. Absent on older responses. */
+  job_status?: "none" | "queued" | "running" | "done";
+}
+
+export type ApkStageStatus = "queued" | "running" | "done" | "failed" | "unavailable" | "skipped";
+
+/** One stage of the deep analysis: MobSF, decompiling, the AI review. */
+export interface ApkStage {
+  status: ApkStageStatus;
+  /** What came of it, or why it did not run. */
+  detail: string;
+  seconds?: number;
+  info?: {
+    security_score?: number | null;
+    version?: string;
+    proposal_id?: string;
+    proposed?: number;
+    [key: string]: unknown;
+  };
+}
+
+export interface ApkEndpointPath {
+  path: string;
+  /** Empty when the app's code does not say. */
+  methods: string[];
+  params: string[];
+  /** The files it was found in. */
+  sources: string[];
+}
+
+export interface ApkEndpointHost {
+  host: string;
+  schemes: string[];
+  /** Set when the host is one of the project's own targets. */
+  target_id: string | null;
+  paths: ApkEndpointPath[];
+}
+
+/** The URLs and API paths the app names, by host. */
+export interface ApkEndpoints {
+  hosts: ApkEndpointHost[];
+  /** Paths with no host of their own: what the app's API client appends to its base URL. */
+  relative: ApkEndpointPath[];
+  host_count: number;
+  path_count: number;
+  dropped: number;
+}
+
+/** Which deep-analysis stages can run on this installation. */
+export interface ApkEngines {
+  stages: Record<string, { status: ApkStageStatus; detail: string }>;
+  mobsf: { configured: boolean; reachable: boolean | null; detail: string };
+  jadx: boolean;
+  apktool: boolean;
 }
 
 export interface ApkCheckCoverage {
@@ -37,6 +91,8 @@ export interface ApkCheckCoverage {
   failed?: boolean;
   /** It had nothing to check against (no CVE feed imported): not clean, not failed. */
   skipped?: boolean;
+  /** It reads a choice of the app (a code review): what it did not report is not fixed. */
+  sampled?: boolean;
 }
 
 /** A third-party library an APK bundles, by a marker its build left. */
@@ -123,6 +179,8 @@ export interface ApkAnalysisDetail extends ApkAnalysis {
   /** null for the first analysis of an app. */
   summary: ApkSummary | null;
   finding_ids: string[];
+  stages?: Record<string, ApkStage>;
+  endpoints?: ApkEndpoints;
 }
 
 /** One rule of the APK analysis, as it applies now (System → Scan configuration). */

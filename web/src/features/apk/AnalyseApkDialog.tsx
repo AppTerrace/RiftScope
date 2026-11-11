@@ -17,7 +17,7 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { Project } from "@/lib/types";
-import type { ApkAnalysisDetail } from "@/lib/types_apk";
+import type { ApkAnalysisDetail, ApkEngines } from "@/lib/types_apk";
 import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { apkAnalysed } from "./analysed";
 import { ApkFileField } from "./ApkFileField";
@@ -39,6 +39,13 @@ export function AnalyseApkDialog({
   const [file, setFile] = useState<File | null>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
 
+  // What the deep analysis can run here decides what is said about the file.
+  const engines = useQuery({
+    queryKey: ["apk-engines"],
+    queryFn: () => api.get<ApkEngines>("/system/apk-engines"),
+    enabled: open,
+    staleTime: 60_000,
+  });
   const projects = useQuery({
     queryKey: ["projects"],
     queryFn: () => api.get<Project[]>("/projects"),
@@ -72,7 +79,10 @@ export function AnalyseApkDialog({
       <DialogContent
         style={{ maxWidth: "32rem" }}
         title="Analyse an APK"
-        description="The file is read here and not kept. Nothing is installed, run or sent anywhere."
+        description={
+          "The app is never installed or run. The file is kept only while it is analysed" +
+          (engines.data?.mobsf.configured ? ", and is sent to this installation's MobSF for that." : ".")
+        }
         footer={
           <>
             <DialogClose asChild>

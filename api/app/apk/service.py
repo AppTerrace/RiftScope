@@ -18,10 +18,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.apk.analyzer import ApkReport
+from app.apk.endpoints import EndpointSet
 from app.apk.scope import looked
-from app.enums import FindingStatus, Severity
+from app.enums import NETWORK_TARGET_TYPES, FindingStatus, Severity
 from app.models import ApkAnalysis, Finding, Target, User
-from app.scanning.normalize import NormalizedFinding, normalize
+from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.runner import upsert_findings
 
 # Enough to read at the top of a dialog; the counts carry the full totals.
@@ -63,17 +64,43 @@ def _listed(items: list[Finding]) -> list[dict[str, Any]]:
     return [_brief(f) for f in ranked[:MAX_LISTED]]
 
 
+def backend_targets(db: Session, project_id: uuid.UUID) -> dict[str, str]:
+    """Host name -> target id of the project's network targets: the servers an
+    app of this project may talk to."""
+    rows = db.execute(
+        select(Target.hostname, Target.id).where(
+            Target.project_id == project_id, Target.type.in_(NETWORK_TARGET_TYPES)
+        )
+    )
+    return {host.lower(): str(target_id) for host, target_id in rows}
+
+
+def endpoint_set(
+    db: Session, analysis: ApkAnalysis, urls: list[tuple[str, str]] | None = None
+) -> tuple[EndpointSet, dict[str, str]]:
+    """The analysis's endpoints so far, with ``urls`` added, and the project's
+    backends to tell them apart by."""
+    targets = backend_targets(db, analysis.project_id)
+    found = EndpointSet(own_hosts=targets)
+    found.merge_dict(analysis.endpoints)
+    for url, source in urls or []:
+        found.add_url(url, source)
+    return found, targets
+
+
 def _summary(
     db: Session,
     previous: ApkAnalysis | None,
-    report: ApkReport,
-    new: list[Finding],
-    reopened: list[Finding],
+    checks: dict[str, Any],
+    new_ids: set[str],
+    reopened_ids: set[str],
     hit: list[Finding],
 ) -> dict[str, Any] | None:
     """What this build changed against the previous analysis of the same app."""
     if previous is None:
         return None
+    new = [f for f in hit if str(f.id) in new_ids]
+    reopened = [f for f in hit if str(f.id) in reopened_ids]
     now_ids = {str(f.id) for f in hit}
     missing_ids = [i for i in (previous.finding_ids or []) if i not in now_ids]
     missing: list[Finding] = []
@@ -86,7 +113,7 @@ def _summary(
                 continue
         missing = list(db.scalars(select(Finding).where(Finding.id.in_(wanted))))
     # "Gone" only when this analysis's check looked at everything.
-    gone = [f for f in missing if looked(report.checks.get(f.test_class))]
+    gone = [f for f in missing if looked(checks.get(f.test_class))]
     changed = {f.id for f in new} | {f.id for f in reopened}
     return {
         "previous_analysis_id": str(previous.id),
@@ -136,6 +163,12 @@ def store(
     checks = {
         name: {**entry, "findings": kept.get(name, 0)} for name, entry in report.checks.items()
     }
+    targets = backend_targets(db, target.project_id)
+    endpoints = EndpointSet(own_hosts=targets)
+    for url, source in report.urls:
+        endpoints.add_url(url, source)
+    new_ids = {str(f.id) for f in new}
+    reopened_ids = {str(f.id) for f in reopened}
     analysis = ApkAnalysis(
         project_id=target.project_id,
         target_id=target.id,
@@ -155,9 +188,95 @@ def store(
         findings_new=len(new),
         findings_total=len(hit),
         findings_reopened=len(reopened),
-        summary=_summary(db, previous, report, new, reopened, hit),
+        summary=_summary(db, previous, checks, new_ids, reopened_ids, hit),
+        endpoints=endpoints.as_dict(targets),
         uploaded_by=actor.id,
     )
     db.add(analysis)
     db.flush()
     return analysis, reopened
+
+
+def extend(
+    db: Session,
+    analysis: ApkAnalysis,
+    check: str,
+    raw: list[RawFinding],
+    *,
+    complete: bool,
+    sampled: bool = False,
+    detail: str = "",
+    notes: list[str] | None = None,
+) -> tuple[list[Finding], list[Finding]]:
+    """Add what a later stage found to an analysis that is already stored: its
+    findings (the same way the first ones went in), its line in the coverage,
+    and the comparison with the previous build, worked out again now that
+    there is more to compare. Returns (new, reopened). Flushes; the caller
+    commits.
+
+    ``complete`` says whether the stage looked at everything it reports on. A
+    stage that did not leaves the findings it reported for an earlier build
+    alone: they are *not checked*, not gone. ``sampled`` says the same of a
+    stage that only ever reads a choice (a code review): nothing went wrong,
+    but its silence proves nothing."""
+    by_fingerprint: dict[str, NormalizedFinding] = {}
+    for item in raw:
+        n = normalize(item, str(analysis.target_id))
+        by_fingerprint.setdefault(n.fingerprint, n)
+    new, reopened, hit = upsert_findings(
+        db,
+        project_id=analysis.project_id,
+        target_id=analysis.target_id,
+        findings=list(by_fingerprint.values()),
+    )
+    known = [str(i) for i in (analysis.finding_ids or [])]
+    added = [str(f.id) for f in hit if str(f.id) not in known]
+    analysis.finding_ids = [*known, *added]
+    analysis.checks = {
+        **(analysis.checks or {}),
+        check: {
+            "findings": len(hit),
+            "complete": complete,
+            "detail": detail,
+            "notes": (notes or [])[:10],
+            **({"sampled": True} if sampled else {}),
+        },
+    }
+    analysis.findings_total = len(analysis.finding_ids)
+    analysis.findings_new += len(new)
+    analysis.findings_reopened += len(reopened)
+
+    # The build before this one — not a newer one uploaded while this job ran.
+    previous = db.scalar(
+        select(ApkAnalysis)
+        .where(
+            ApkAnalysis.target_id == analysis.target_id,
+            ApkAnalysis.package == analysis.package,
+            ApkAnalysis.id != analysis.id,
+            ApkAnalysis.created_at < analysis.created_at,
+        )
+        .order_by(ApkAnalysis.created_at.desc())
+        .limit(1)
+    )
+    if previous is not None:
+        ids = []
+        for raw_id in analysis.finding_ids:
+            try:
+                ids.append(uuid.UUID(str(raw_id)))
+            except ValueError:
+                continue
+        everything = list(db.scalars(select(Finding).where(Finding.id.in_(ids)))) if ids else []
+        before = analysis.summary or {}
+        new_ids = {i["id"] for i in before.get("new", [])} | {str(f.id) for f in new}
+        reopened_ids = {i["id"] for i in before.get("reopened", [])} | {str(f.id) for f in reopened}
+        analysis.summary = _summary(
+            db, previous, analysis.checks, new_ids, reopened_ids, everything
+        )
+    incomplete = [
+        f"{name}: {entry.get('detail', '')}"
+        for name, entry in analysis.checks.items()
+        if not entry.get("complete") and not entry.get("skipped") and entry.get("detail")
+    ]
+    analysis.partial_reason = "; ".join(incomplete)
+    db.flush()
+    return new, reopened

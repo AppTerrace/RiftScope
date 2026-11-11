@@ -42,11 +42,43 @@ services:
       RS_SMTP_STARTTLS: ${RS_SMTP_STARTTLS:-true}
       RS_NOTIFY_ALLOW_HTTP: ${RS_NOTIFY_ALLOW_HTTP:-false}
       RS_NOTIFY_ALLOW_PRIVATE: ${RS_NOTIFY_ALLOW_PRIVATE:-false}
+      # APK deep analysis (optional). MobSF is called over its REST API when a
+      # URL is set; blank = that stage is off. See the mobsf service below.
+      RS_MOBSF_URL: ${RS_MOBSF_URL:-}
+      RS_MOBSF_API_KEY: ${RS_MOBSF_API_KEY:-}
+      RS_MOBSF_TIMEOUT_SECONDS: ${RS_MOBSF_TIMEOUT_SECONDS:-1800}
+      RS_APK_MAX_MB: ${RS_APK_MAX_MB:-200}
+      RS_APK_DECOMPILE: ${RS_APK_DECOMPILE:-true}
+      RS_APK_REVIEW_HOSTED: ${RS_APK_REVIEW_HOSTED:-false}
     depends_on:
       db:
         condition: service_healthy
     expose:
       - "8000"
+
+  # OPTIONAL — MobSF, for the deep analysis of uploaded APKs. To use it:
+  # uncomment this service and the `mobsf` network at the end of this file, add
+  #   networks: [default, mobsf]
+  # to the api service (and the worker, if you run one), and set in .env
+  #   RS_MOBSF_URL=http://mobsf:8000
+  #   RS_MOBSF_API_KEY=<a long random string>
+  # RiftScope uploads each APK to it, reads the report and deletes the scan
+  # from it again.
+  #
+  # MobSF is not behind RiftScope's scope proxy, and left to itself it contacts
+  # hosts an app names (domain reputation and geolocation lookups, App Link
+  # assetlinks.json checks). The `mobsf` network is internal: on it MobSF can
+  # be reached by the api and reaches nothing outside. Keep it that way unless
+  # you mean MobSF to make those requests.
+  #
+  # mobsf:
+  #   image: opensecurity/mobile-security-framework-mobsf:latest
+  #   environment:
+  #     MOBSF_API_KEY: ${RS_MOBSF_API_KEY:?set RS_MOBSF_API_KEY in .env}
+  #     MOBSF_DOMAIN_MALWARE_SCAN: "0"
+  #   networks: [mobsf]
+  #   expose:
+  #     - "8000"
 
   # OPTIONAL — a separate scan worker, so restarting the api does not end
   # running scans. By default (nothing below enabled) the api process runs
@@ -65,6 +97,11 @@ services:
   #     RS_ENV: ${RS_ENV:-development}
   #     RS_SCAN_WORKER: external
   #     # RS_SCAN_WORKER_ID: worker-1   # give each worker its own id if you run several
+  #     # The worker runs the APK deep analysis too: give it the same MobSF
+  #     # settings as the api, and the same RS_OFFLINE_DATA_DIR volume — the
+  #     # APK waits there for its job.
+  #     RS_MOBSF_URL: ${RS_MOBSF_URL:-}
+  #     RS_MOBSF_API_KEY: ${RS_MOBSF_API_KEY:-}
   #   depends_on:
   #     db:
   #       condition: service_healthy
@@ -87,3 +124,8 @@ services:
 
 volumes:
   db-data:
+
+# For the optional mobsf service above: a network with no way out.
+# networks:
+#   mobsf:
+#     internal: true

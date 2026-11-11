@@ -86,6 +86,37 @@ class Settings(BaseSettings):
     # reported as incomplete. Kept under the proxy's 300 s read timeout.
     apk_analysis_seconds: float = Field(default=120.0, ge=5.0, le=280.0)
 
+    # ── APK deep analysis (app/apk/pipeline.py) ─────────────────────────────
+    # After the built-in checks, a background job runs the stages below on the
+    # scan executor. Each is optional: one that is not configured or installed
+    # is reported as unavailable and the others still run. The APK is kept
+    # under RS_OFFLINE_DATA_DIR only until the job ends.
+    #
+    # MobSF, called over its REST API (upload, scan, report). Blank = off.
+    mobsf_url: str = ""  # e.g. http://mobsf:8000
+    mobsf_api_key: str = ""  # MobSF's MOBSF_API_KEY
+    # One MobSF scan, upload to report. A large app takes many minutes.
+    mobsf_timeout_seconds: int = Field(default=1800, ge=60, le=14_400)
+    # MobSF keeps what it is sent. By default the scan is deleted from it once
+    # the report has been read, so the APK lives in one place only.
+    mobsf_keep_scans: bool = False
+    # Decompiling with jadx and apktool, when they are installed.
+    apk_decompile: bool = True
+    # The commands: a name on PATH, or a full path.
+    jadx_path: str = "jadx"
+    apktool_path: str = "apktool"
+    apk_decompile_seconds: int = Field(default=900, ge=30, le=7200)
+    # Heap for the decompilers' JVMs, in megabytes.
+    apk_decompile_memory_mb: int = Field(default=2048, ge=256, le=32_768)
+    # Decompiled code handed to the AI layer for review: how many files, and
+    # how much of each. The review is a proposal; a person approves it.
+    apk_review_max_files: int = Field(default=40, ge=1, le=400)
+    apk_review_file_chars: int = Field(default=6000, ge=500, le=40_000)
+    # The review runs by itself when the AI layer works offline (the built-in
+    # proposer or a self-hosted model). With a hosted model the code would
+    # leave this installation, so that needs this switch as well.
+    apk_review_hosted: bool = False
+
     # ── Phase 8: AI layer (optional, propose-only) ──────────────────────────
     # The AI layer only ever PROPOSES; a human approves and the deterministic
     # engine acts. It can be turned off entirely (ai_enabled=False or mode

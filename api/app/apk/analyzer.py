@@ -49,6 +49,8 @@ class ApkReport:
     checks: dict[str, dict[str, Any]]
     partial_reason: str = ""
     limits: Limits = field(default_factory=Limits)
+    # (url, the file it is in) for every URL the app's files carry.
+    urls: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _not_an_apk(apk: ApkArchive) -> ApkError:
@@ -263,4 +265,5 @@ def analyze(
                 "; ".join(f"{n}: {coverage[n]['detail']}" for n in incomplete) if incomplete else ""
             ),
             limits=apk.limits,
+            urls=list(ctx.corpus.urls.items()),
         )

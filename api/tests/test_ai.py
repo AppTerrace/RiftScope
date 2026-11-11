@@ -151,7 +151,14 @@ def test_ai_status_and_agents(client, make_user, login) -> None:
     assert s["enabled"] is True and s["mode"] == "heuristic" and s["offline"] is True
     assert "built-in" in s["model_label"]
     agents = c.get("/api/ai/agents").json()
-    assert {a["kind"] for a in agents} == {"spec", "planner", "triage", "reporter", "remediation"}
+    assert {a["kind"] for a in agents} == {
+        "spec",
+        "planner",
+        "triage",
+        "reporter",
+        "remediation",
+        "apk_review",
+    }
 
 
 # ── API: triage propose → approve (the canonical loop) ──────────────────────────

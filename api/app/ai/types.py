@@ -14,6 +14,7 @@ class AgentKind(StrEnum):
     TRIAGE = "triage"
     REPORTER = "reporter"
     REMEDIATION = "remediation"
+    APK_REVIEW = "apk_review"  # decompiled Android code, reviewed for vulnerabilities
 
 
 class ProposalStatus(StrEnum):

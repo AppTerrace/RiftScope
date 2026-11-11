@@ -51,28 +51,6 @@ def add_app(client, project, data: bytes, filename: str = "app-release.apk"):
 
 
 @pytest.fixture
-def make_app(db, make_project, make_user):
-    """A mobile app target, as adding its APK to a project leaves it."""
-
-    def _make(*, project=None, package: str = "com.example.app") -> Target:
-        project = project or make_project(status=ProjectStatus.ACTIVE)
-        creator = db.query(User).first() or make_user(Role.LEAD, email="creator@example.test")
-        t = Target(
-            project_id=project.id,
-            type=TargetType.MOBILE_APP,
-            label="Example",
-            base_url=f"android://{package}",
-            hostname=package,
-            created_by=creator.id,
-        )
-        db.add(t)
-        db.commit()
-        return t
-
-    return _make
-
-
-@pytest.fixture
 def tester(make_user, login):
     user = make_user(Role.TESTER)
     return login(user)
@@ -575,7 +553,7 @@ def test_a_network_scan_does_not_retire_apk_findings(db, make_target, make_user)
 
 
 def test_reports_follow_the_latest_build(tester, db, make_app):
-    from app.models import Project, User
+    from app.models import Project
     from app.reporting.dataset import build_dataset
 
     target = make_app()

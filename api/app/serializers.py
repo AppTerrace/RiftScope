@@ -212,6 +212,8 @@ def apk_analysis_detail_out(analysis):
         checks=analysis.checks or {},
         summary=analysis.summary,
         finding_ids=[str(i) for i in (analysis.finding_ids or [])],
+        stages=analysis.stages or {},
+        endpoints=analysis.endpoints or {},
     )
 
 
@@ -240,6 +242,7 @@ def _apk_analysis_fields(analysis) -> dict:
         "findings_reopened": analysis.findings_reopened,
         "uploaded_by_name": (who.name or who.email) if who else "",
         "created_at": analysis.created_at,
+        "job_status": analysis.job_status or "none",
     }
 
 

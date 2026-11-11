@@ -1068,8 +1068,9 @@ class FindingIssueLink(TimestampMixin, Base):
 
 class ApkAnalysis(TimestampMixin, Base):
     """One static analysis of an uploaded Android app (APK) for a target — the
-    mobile client of that target. The file itself is not kept: only its hash,
-    what the app is (``report``) and what the checks found. Findings go into
+    mobile client of that target. The file itself is not kept beyond the
+    analysis: only its hash, what the app is (``report``) and what the checks
+    and the deep-analysis stages found. Findings go into
     ``findings`` like any engine's, with ``engine = 'apk'``. See app/apk/."""
 
     __tablename__ = "apk_analyses"
@@ -1106,6 +1107,21 @@ class ApkAnalysis(TimestampMixin, Base):
     # target: new, reopened and no-longer-observed findings (None for the first).
     summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    # The deep analysis that follows the built-in checks (app/apk/pipeline.py):
+    # none | queued | running | done, the executor that claimed it, and how
+    # often it was started (a job that keeps killing its executor is given up).
+    job_status: Mapped[str] = mapped_column(String(16), nullable=False, default="none", index=True)
+    job_owner: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    job_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Per stage (mobsf, decompile, ai_review): status, detail, times, counts.
+    stages: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # The URLs and API paths the app names, by host (app/apk/endpoints.py).
+    endpoints: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # Decompiled code chosen for review: bounded, secrets masked. What the AI
+    # layer is given; not part of what a list or a detail returns.
+    code_excerpts: Mapped[list[dict[str, Any]]] = deferred(
+        mapped_column(JSONB, nullable=False, default=list)
+    )
 
     uploader: Mapped["User"] = relationship(lazy="joined", foreign_keys=[uploaded_by])
     target: Mapped[Target] = relationship(lazy="joined")

@@ -149,7 +149,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
         title="Add targets"
         description={
           mobile
-            ? "Upload the app's APK. It is read here — never installed, run or sent anywhere — and becomes a target named after its package."
+            ? "Upload the app's APK. It is analysed here — never installed or run — and becomes a target named after its package."
             : "Paste one target per line. Each starts unverified: nothing can act on it until ownership is proven."
         }
         footer={

@@ -145,7 +145,7 @@ describe("MobileAppsPage", () => {
     const { unmount } = renderApp(<MobileAppsPage />, { permissions: ["scans:run"] });
     expect(await screen.findByText("No app analysed yet")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Analyse APK" })[0]).toBeEnabled();
-    expect(screen.getByText(/never installed, run or sent anywhere/)).toBeInTheDocument();
+    expect(screen.getByText(/never installed or run/)).toBeInTheDocument();
     unmount();
 
     renderApp(<MobileAppsPage />, { permissions: [] });

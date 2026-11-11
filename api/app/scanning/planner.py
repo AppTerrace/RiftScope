@@ -330,6 +330,11 @@ def build_plan(
             f"(about {nuclei_rate * limit:,} requests); a template set that needs more "
             "ends as a partial result"
         )
+        if scoped:
+            notes.append(
+                "Nuclei also runs against the approved function paths this scan is scoped "
+                "to, not only the base address"
+            )
         if nuclei_rate < cfg.nuclei_rate_limit:
             notes.append(
                 f"Nuclei rate capped at {nuclei_rate} requests/second by this target's "

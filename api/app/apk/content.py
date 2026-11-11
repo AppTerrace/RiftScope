@@ -178,6 +178,9 @@ SECRET_PATTERNS: tuple[SecretPattern, ...] = (
 _PLACEHOLDERS = (b"EXAMPLE", b"example", b"user:pass", b"username:password", b"user:password")
 
 _URL = re.compile(rb"(https?)://([A-Za-z0-9](?:[A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?)(?::\d{1,5})?")
+# What follows the host in a URL: its path and query, as far as they go.
+_URL_TAIL = re.compile(rb"/[A-Za-z0-9_\-./%{}~+=:@,$!*'()?&]{0,300}")
+MAX_URLS = 4000
 _FIREBASE = re.compile(
     rb"https://([a-z0-9\-]{3,60})(?:\.firebaseio\.com|\.[a-z0-9\-]+\.firebasedatabase\.app)"
 )
@@ -341,6 +344,8 @@ class Corpus:
     keystore_files: list[str] = field(default_factory=list)
 
     http_hosts: dict[str, str] = field(default_factory=dict)  # host -> file it is in
+    # Every URL with its path, as written: url -> file (app/apk/endpoints.py).
+    urls: dict[str, str] = field(default_factory=dict)
     https_hosts: set[str] = field(default_factory=set)
     firebase_databases: dict[str, str] = field(default_factory=dict)  # url -> file
 
@@ -415,6 +420,12 @@ def _scan_urls(corpus: Corpus, source: str, data: bytes) -> None:
         host = m.group(2).decode("ascii", "replace").lower().rstrip(".")
         if not _is_endpoint(host, corpus.target_hosts):
             continue
+        if len(corpus.urls) < MAX_URLS:
+            # The host is what the checks below ask about; the path after it
+            # is what a tester asks about.
+            tail = _URL_TAIL.match(data, m.end())
+            url = (m.group(0) + (tail.group(0) if tail else b"")).decode("ascii", "replace")
+            corpus.urls.setdefault(url, source)
         if m.group(1) == b"http":
             if host not in corpus.http_hosts and len(corpus.http_hosts) < MAX_HOSTS:
                 corpus.http_hosts[host] = source
