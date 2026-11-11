@@ -10,6 +10,9 @@ export interface User {
   sso_linked: boolean;
   last_login_at: string | null;
   created_at: string;
+  /** The one organization a client viewer may see; null for staff roles. */
+  organization_id: string | null;
+  organization_name: string | null;
 }
 
 export interface Me extends User {
