@@ -81,6 +81,14 @@ class Settings(BaseSettings):
     # How often the executor checks for due scan schedules.
     schedule_tick_seconds: float = Field(default=30.0, ge=1.0, le=3600.0)
 
+    # ── APK static analysis (app/apk/) ──────────────────────────────────────
+    # The largest APK accepted for analysis. The reverse proxy caps a request
+    # body at 512 MB (web/nginx.conf, deploy/nginx.conf).
+    apk_max_mb: int = Field(default=200, ge=1, le=500)
+    # Wall-clock budget for one analysis; the checks that did not finish are
+    # reported as incomplete. Kept under the proxy's 300 s read timeout.
+    apk_analysis_seconds: float = Field(default=120.0, ge=5.0, le=280.0)
+
     # ── Phase 8: AI layer (optional, propose-only) ──────────────────────────
     # The AI layer only ever PROPOSES; a human approves and the deterministic
     # engine acts. It can be turned off entirely (ai_enabled=False or mode

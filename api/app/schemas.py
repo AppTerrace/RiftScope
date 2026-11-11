@@ -834,6 +834,40 @@ class SpecDocumentDetailOut(SpecDocumentOut):
     functions: list[CatalogFunctionOut]
 
 
+class ApkAnalysisOut(BaseModel):
+    """One static analysis of an uploaded Android app."""
+
+    id: _uuid.UUID
+    project_id: _uuid.UUID
+    target_id: _uuid.UUID
+    filename: str
+    size: int
+    sha256: str
+    package: str
+    app_label: str
+    version_name: str
+    version_code: str
+    min_sdk: int | None
+    target_sdk: int | None
+    # Why the results are incomplete ("" = every check looked at everything).
+    partial_reason: str
+    findings_new: int
+    findings_total: int
+    findings_reopened: int
+    uploaded_by_name: str
+    created_at: datetime
+
+
+class ApkAnalysisDetailOut(ApkAnalysisOut):
+    # What the app is: flags, components, permissions, signing, hosts.
+    report: dict
+    # Per check: findings kept, whether it looked at everything, and why not.
+    checks: dict
+    # What changed against the previous analysis of the same app (None = first).
+    summary: dict | None
+    finding_ids: list[str]
+
+
 class CatalogFunctionUpdateIn(BaseModel):
     """Refine a function before approving the catalog."""
 

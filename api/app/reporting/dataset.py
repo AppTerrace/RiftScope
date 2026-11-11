@@ -14,7 +14,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import triage
-from app.enums import FindingStatus, Priority, ResolutionStack, ScanStatus, Severity
+from app.apk.scope import ApkScope
+from app.enums import (
+    FindingStatus,
+    Priority,
+    ResolutionStack,
+    ScanEngine,
+    ScanStatus,
+    Severity,
+)
 from app.findings_scope import in_latest_scan, latest_scans
 from app.models import Finding, Project, ResolutionGuide, Scan, Target, User
 from app.reporting.mitigation import mitigation_for
@@ -350,6 +358,7 @@ def build_dataset(db: Session, project: Project, lang: str, generated_by: User) 
     findings = db.scalars(select(Finding).where(Finding.project_id == project.id)).all()
     idx = _resolution_index(db, {f.cwe for f in findings if f.cwe})
     latest = latest_scans(db, {t.id for t in targets})
+    apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
 
     current: list[dict] = []
     not_observed: list[dict] = []
@@ -361,7 +370,7 @@ def build_dataset(db: Session, project: Project, lang: str, generated_by: User) 
             idx,
             url_by_id.get(f.target_id, ""),
         )
-        if in_latest_scan(f, latest) or not triage.is_active(f.status):
+        if in_latest_scan(f, latest, apk) or not triage.is_active(f.status):
             current.append(d)
         else:
             not_observed.append(d)

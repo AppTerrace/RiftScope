@@ -1,0 +1,250 @@
+"""DEX: the compiled code of an Android app (classes.dex, classes2.dex, …).
+
+The checks do not decompile. They read the tables at the front of the file —
+which strings, classes, methods and fields the code refers to — and, for a few
+precise questions ("does this class's checkServerTrusted do nothing?"), the
+first instructions of one method.
+
+Hostile input: every index and offset is checked against the buffer before it
+is used, and a table that claims more rows than the file can hold is cut to
+what is there.
+"""
+
+from __future__ import annotations
+
+import struct
+from array import array
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+NO_INDEX = 0xFFFFFFFF
+MAX_TABLE_ROWS = 65_536
+MAX_INTERFACES = 256
+MAX_CLASS_MEMBERS = 20_000
+MAX_CODE_UNITS = 4_096
+MAX_STRING_BYTES = 64 * 1024
+
+
+class DexError(ValueError):
+    """Not a DEX file, or damaged beyond reading."""
+
+
+@dataclass(frozen=True)
+class ClassDef:
+    name: str  # a type descriptor, e.g. "Lcom/example/TrustAll;"
+    superclass: str
+    interfaces: tuple[str, ...]
+    class_data_off: int
+
+
+@dataclass(frozen=True)
+class Method:
+    name: str
+    index: int  # into the method id table
+    code_off: int  # 0 for an abstract or native method
+
+
+def pretty(descriptor: str) -> str:
+    """``Lcom/example/Foo;`` as ``com.example.Foo``."""
+    if descriptor.startswith("L") and descriptor.endswith(";"):
+        return descriptor[1:-1].replace("/", ".")
+    return descriptor
+
+
+class DexFile:
+    def __init__(self, data: bytes) -> None:
+        if len(data) < 0x70 or data[:4] != b"dex\n":
+            raise DexError("not a DEX file")
+        self.data = data
+        n = len(data)
+        (
+            self._string_count,
+            self._string_off,
+            self._type_count,
+            self._type_off,
+            _proto_count,
+            _proto_off,
+            self._field_count,
+            self._field_off,
+            self._method_count,
+            self._method_off,
+            self._class_count,
+            self._class_off,
+        ) = struct.unpack_from("<12I", data, 0x38)
+        # Instructions index types, fields and methods with 16 bits, so a real
+        # DEX file never holds more than 65,536 of each; more is a lie.
+        cap = MAX_TABLE_ROWS
+        self._string_count = self._fit(self._string_off, self._string_count, 4, n)
+        self._type_count = min(cap, self._fit(self._type_off, self._type_count, 4, n))
+        self._field_count = min(cap, self._fit(self._field_off, self._field_count, 8, n))
+        self._method_count = min(cap, self._fit(self._method_off, self._method_count, 8, n))
+        self._class_count = min(cap, self._fit(self._class_off, self._class_count, 32, n))
+        self._strings: dict[int, str] = {}
+        self._types = array("I")
+        self._types.frombytes(data[self._type_off : self._type_off + self._type_count * 4])
+        if struct.pack("=H", 1) != struct.pack("<H", 1):  # pragma: no cover — big-endian host
+            self._types.byteswap()
+
+    @staticmethod
+    def _fit(offset: int, count: int, row: int, size: int) -> int:
+        if offset <= 0 or offset >= size:
+            return 0
+        return max(0, min(count, (size - offset) // row))
+
+    # ── Strings and types ────────────────────────────────────────────────────
+
+    def string(self, index: int) -> str:
+        if index < 0 or index >= self._string_count:
+            return ""
+        hit = self._strings.get(index)
+        if hit is not None:
+            return hit
+        (off,) = struct.unpack_from("<I", self.data, self._string_off + index * 4)
+        value = self._string_at(off)
+        self._strings[index] = value
+        return value
+
+    def _string_at(self, off: int) -> str:
+        data = self.data
+        if off <= 0 or off >= len(data):
+            return ""
+        # utf16 length as uleb128 (skipped), then MUTF-8 up to a NUL.
+        for _ in range(5):
+            if off >= len(data):
+                return ""
+            byte = data[off]
+            off += 1
+            if not byte & 0x80:
+                break
+        end = data.find(b"\x00", off, off + MAX_STRING_BYTES)
+        if end < 0:
+            end = min(len(data), off + MAX_STRING_BYTES)
+        # MUTF-8 differs from UTF-8 only for NUL and astral characters; neither
+        # occurs in the class and method names the checks compare.
+        return data[off:end].decode("utf-8", "replace")
+
+    def type_name(self, index: int) -> str:
+        if index < 0 or index >= len(self._types):
+            return ""
+        return self.string(self._types[index])
+
+    # ── References: what the code names ──────────────────────────────────────
+
+    def method_refs(self) -> Iterator[tuple[int, str, str]]:
+        """(method index, class descriptor, method name) for every method the
+        code refers to — its own and the platform's and libraries' it calls."""
+        table = self.data[self._method_off : self._method_off + self._method_count * 8]
+        for i, (class_idx, _proto, name_idx) in enumerate(struct.iter_unpack("<HHI", table)):
+            yield i, self.type_name(class_idx), self.string(name_idx)
+
+    def methods_named(self, names: frozenset[str]) -> dict[str, list[tuple[int, str]]]:
+        """For each wanted method name that the code refers to: the (method
+        index, class descriptor) pairs. Only the name is decoded per row."""
+        out: dict[str, list[tuple[int, str]]] = {}
+        table = self.data[self._method_off : self._method_off + self._method_count * 8]
+        wanted_ids: dict[int, str] = {}
+        seen: set[int] = set()
+        for i, (class_idx, _proto, name_idx) in enumerate(struct.iter_unpack("<HHI", table)):
+            if name_idx not in seen:
+                seen.add(name_idx)
+                name = self.string(name_idx)
+                if name in names:
+                    wanted_ids[name_idx] = name
+            hit = wanted_ids.get(name_idx)
+            if hit is not None:
+                out.setdefault(hit, []).append((i, self.type_name(class_idx)))
+        return out
+
+    def field_refs_of(self, classes: frozenset[str]) -> set[tuple[str, str]]:
+        """(class descriptor, field name) for every field of ``classes`` the
+        code refers to."""
+        out: set[tuple[str, str]] = set()
+        table = self.data[self._field_off : self._field_off + self._field_count * 8]
+        for class_idx, _type_idx, name_idx in struct.iter_unpack("<HHI", table):
+            owner = self.type_name(class_idx)
+            if owner in classes:
+                out.add((owner, self.string(name_idx)))
+        return out
+
+    def type_descriptors(self) -> Iterator[str]:
+        for i in range(len(self._types)):
+            yield self.string(self._types[i])
+
+    # ── Classes the app defines ──────────────────────────────────────────────
+
+    def classes(self) -> Iterator[ClassDef]:
+        table = self.data[self._class_off : self._class_off + self._class_count * 32]
+        for row in struct.iter_unpack("<8I", table):
+            class_idx, _flags, super_idx, interfaces_off, _src, _ann, class_data_off, _static = row
+            yield ClassDef(
+                name=self.type_name(class_idx),
+                superclass=self.type_name(super_idx) if super_idx != NO_INDEX else "",
+                interfaces=self._type_list(interfaces_off),
+                class_data_off=class_data_off,
+            )
+
+    def _type_list(self, off: int) -> tuple[str, ...]:
+        if off <= 0 or off + 4 > len(self.data):
+            return ()
+        (size,) = struct.unpack_from("<I", self.data, off)
+        size = min(size, MAX_INTERFACES, (len(self.data) - off - 4) // 2)
+        return tuple(
+            self.type_name(idx)
+            for (idx,) in struct.iter_unpack("<H", self.data[off + 4 : off + 4 + size * 2])
+        )
+
+    def _uleb(self, pos: int) -> tuple[int, int]:
+        result = 0
+        for shift in range(0, 35, 7):
+            if pos >= len(self.data):
+                raise DexError("a class runs past the end of the file")
+            byte = self.data[pos]
+            pos += 1
+            result |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                break
+        return result, pos
+
+    def methods(self, cls: ClassDef) -> list[Method]:
+        """The methods ``cls`` defines, with where their code is."""
+        pos = cls.class_data_off
+        if pos <= 0 or pos >= len(self.data):
+            return []
+        try:
+            static_fields, pos = self._uleb(pos)
+            instance_fields, pos = self._uleb(pos)
+            direct, pos = self._uleb(pos)
+            virtual, pos = self._uleb(pos)
+            if static_fields + instance_fields + direct + virtual > MAX_CLASS_MEMBERS:
+                return []
+            for _ in range(static_fields + instance_fields):
+                _, pos = self._uleb(pos)
+                _, pos = self._uleb(pos)
+            out: list[Method] = []
+            for group in (direct, virtual):
+                index = 0
+                for _ in range(group):
+                    diff, pos = self._uleb(pos)
+                    _access, pos = self._uleb(pos)
+                    code_off, pos = self._uleb(pos)
+                    index += diff
+                    out.append(Method(self._method_name(index), index, code_off))
+            return out
+        except DexError:
+            return []
+
+    def _method_name(self, index: int) -> str:
+        if index < 0 or index >= self._method_count:
+            return ""
+        (name_idx,) = struct.unpack_from("<I", self.data, self._method_off + index * 8 + 4)
+        return self.string(name_idx)
+
+    def code(self, method: Method) -> tuple[int, ...]:
+        """The method's instructions as 16-bit code units (the first
+        ``MAX_CODE_UNITS`` of them); empty when it has no code."""
+        off = method.code_off
+        if off <= 0 or off + 16 > len(self.data):
+            return ()
+        (units,) = struct.unpack_from("<I", self.data, off + 12)
+        units = min(units, MAX_CODE_UNITS, (len(self.data) - off - 16) // 2)
+        return struct.unpack_from(f"<{units}H", self.data, off + 16)

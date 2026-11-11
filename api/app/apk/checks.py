@@ -1,0 +1,1408 @@
+"""The APK checks: what the manifest, the signature and the shipped code say
+about the app, as findings.
+
+Five checks, each a ``Finding.test_class``:
+
+  ``apk_manifest``  application flags, SDK levels, exported components,
+                    permissions, deep-link schemes;
+  ``apk_network``   cleartext traffic, the network security configuration,
+                    cleartext URLs in the app, Firebase databases;
+  ``apk_signing``   signature schemes and the signing certificate;
+  ``apk_secrets``   credentials and key files shipped inside the app;
+  ``apk_code``      TLS validation that was switched off, WebView bridges,
+                    weak ciphers.
+
+Everything is read from the uploaded file. Nothing here installs or runs the
+app, and nothing sends traffic. Like the web checks, these flag and a person
+confirms: a finding from the code check names a class to read, not a proven
+exploit.
+
+A finding's ``endpoint`` is ``apk://<package>/<where>`` and its ``param`` the
+rule (and component) it is about, so the same issue in the next build of the
+same app is the same finding.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+from app.apk import axml
+from app.apk.container import ApkArchive, Incomplete
+from app.apk.content import Corpus
+from app.apk.manifest import Component, Manifest, custom_schemes
+from app.apk.signing import SigningInfo
+from app.enums import Confidence, ScanEngine, Severity
+from app.scanning.normalize import RawFinding
+
+MANIFEST = "apk_manifest"
+NETWORK = "apk_network"
+SIGNING = "apk_signing"
+SECRETS = "apk_secrets"
+CODE = "apk_code"
+CHECKS = (MANIFEST, NETWORK, SIGNING, SECRETS, CODE)
+
+# Exported components reported one by one, per kind; the rest are counted.
+MAX_COMPONENT_FINDINGS = 25
+MAX_NSC_BYTES = 1024 * 1024
+
+_DOCS = "https://developer.android.com"
+_MANIFEST_APP = f"{_DOCS}/guide/topics/manifest/application-element"
+_NSC_DOC = f"{_DOCS}/privacy-and-security/security-config"
+_SECURITY_TIPS = f"{_DOCS}/privacy-and-security/security-tips"
+_RISKS = f"{_DOCS}/privacy-and-security/risks"
+_MASVS = "https://mas.owasp.org/MASVS/"
+_MOBILE_TOP10 = "https://owasp.org/www-project-mobile-top-10/"
+
+
+def _cwe(n: int) -> str:
+    return f"https://cwe.mitre.org/data/definitions/{n}.html"
+
+
+@dataclass
+class NetworkConfig:
+    """What the network security configuration says, outside debug-overrides."""
+
+    path: str = ""
+    cleartext_base: bool | None = None  # base-config cleartextTrafficPermitted
+    cleartext_domains: list[str] = field(default_factory=list)
+    user_ca: bool = False
+    user_ca_where: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Context:
+    apk: ApkArchive
+    manifest: Manifest
+    signing: SigningInfo
+    corpus: Corpus
+    target_host: str = ""
+    network_config: NetworkConfig | None = None
+    # Per check: why it could not look at everything ("" entries are dropped).
+    incomplete: dict[str, list[str]] = field(default_factory=dict)
+    # Per check: things it deliberately left out of the findings.
+    notes: dict[str, list[str]] = field(default_factory=dict)
+
+    def unfinished(self, check: str, why: str) -> None:
+        bucket = self.incomplete.setdefault(check, [])
+        if why and why not in bucket:
+            bucket.append(why)
+
+    def note(self, check: str, text: str) -> None:
+        self.notes.setdefault(check, []).append(text)
+
+
+def _finding(
+    ctx: Context,
+    check: str,
+    key: str,
+    *,
+    title: str,
+    description: str,
+    severity: Severity,
+    confidence: Confidence,
+    cwe: str,
+    owasp: str,
+    cvss: str,
+    remediation: str,
+    evidence: str = "",
+    where: str = "AndroidManifest.xml",
+    references: list[str] | None = None,
+    cve: str = "",
+) -> RawFinding:
+    return RawFinding(
+        title=title[:300],
+        description=description,
+        severity=severity,
+        confidence=confidence,
+        cwe=cwe,
+        owasp_category=owasp,
+        cvss_vector=cvss,
+        endpoint=f"apk://{ctx.manifest.package or 'unknown'}/{where}"[:2048],
+        param=key[:200],
+        evidence=evidence,
+        engine=ScanEngine.APK,
+        test_class=check,
+        cve=cve,
+        remediation=remediation,
+        references=references or [],
+    )
+
+
+def _listed(items: list[str], limit: int = 12) -> str:
+    shown = ", ".join(items[:limit])
+    return shown + (f" and {len(items) - limit} more" if len(items) > limit else "")
+
+
+def _short(class_name: str) -> str:
+    return class_name.rsplit(".", 1)[-1] or class_name
+
+
+# ── apk_manifest ─────────────────────────────────────────────────────────────
+
+_SENSITIVE_PERMISSIONS = {
+    "READ_SMS": "read text messages",
+    "RECEIVE_SMS": "receive text messages",
+    "SEND_SMS": "send text messages",
+    "READ_CALL_LOG": "read the call log",
+    "WRITE_CALL_LOG": "change the call log",
+    "PROCESS_OUTGOING_CALLS": "see and redirect outgoing calls",
+    "CALL_PHONE": "place calls",
+    "READ_PHONE_STATE": "read the phone's identity and call state",
+    "READ_PHONE_NUMBERS": "read the device's phone numbers",
+    "READ_CONTACTS": "read contacts",
+    "WRITE_CONTACTS": "change contacts",
+    "GET_ACCOUNTS": "list the accounts on the device",
+    "READ_CALENDAR": "read the calendar",
+    "WRITE_CALENDAR": "change the calendar",
+    "RECORD_AUDIO": "record audio",
+    "CAMERA": "use the camera",
+    "ACCESS_FINE_LOCATION": "read the precise location",
+    "ACCESS_BACKGROUND_LOCATION": "read the location in the background",
+    "BODY_SENSORS": "read body sensors",
+    "READ_EXTERNAL_STORAGE": "read shared storage",
+    "WRITE_EXTERNAL_STORAGE": "write shared storage",
+    "MANAGE_EXTERNAL_STORAGE": "manage all files on shared storage",
+    "SYSTEM_ALERT_WINDOW": "draw over other apps",
+    "REQUEST_INSTALL_PACKAGES": "install other apps",
+    "QUERY_ALL_PACKAGES": "list every installed app",
+    "PACKAGE_USAGE_STATS": "read which apps are used",
+    "WRITE_SETTINGS": "change system settings",
+    "BIND_ACCESSIBILITY_SERVICE": "act as an accessibility service",
+    "BIND_DEVICE_ADMIN": "act as a device administrator",
+}
+
+_COMPONENT_SEVERITY = {
+    "provider": Severity.HIGH,
+    "service": Severity.MEDIUM,
+    "receiver": Severity.MEDIUM,
+    "activity": Severity.LOW,
+}
+_COMPONENT_CVSS = {
+    "provider": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
+    "service": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:L",
+    "receiver": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
+    "activity": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:L/I:N/A:N",
+}
+_COMPONENT_RISK = {
+    "provider": "read or change the data it serves",
+    "service": "start or bind to it and call what it offers",
+    "receiver": "send it broadcasts it will act on as if they came from the app or the system",
+    "activity": "open it directly, skipping the screens that normally lead to it",
+}
+
+
+def _guard(permission: str, m: Manifest) -> str:
+    """How well ``permission`` keeps other apps out: "none", "weak" (any app
+    can be granted it) or "ok"."""
+    if not permission:
+        return "none"
+    level = m.declared_permissions.get(permission)
+    if level is None:
+        return "ok"  # the platform's or another app's permission: not ours to judge
+    return "ok" if level.startswith("signature") else "weak"
+
+
+def _exposure(c: Component, m: Manifest) -> tuple[str, str] | None:
+    """(what is wrong, the evidence line) for an exported component that other
+    apps can reach, or None when it is guarded."""
+    if c.kind == "provider":
+        read = _guard(c.read_permission or c.permission, m)
+        write = _guard(c.write_permission or c.permission, m)
+        if read == "ok" and write == "ok":
+            return None
+        if read == "none" and write == "none":
+            return "none", "no permission, readPermission or writePermission"
+        sides = [n for n, g in (("reading", read), ("writing", write)) if g != "ok"]
+        weak = [g for g in (read, write) if g == "weak"]
+        return (
+            "weak" if weak and "none" not in (read, write) else "none",
+            f"{' and '.join(sides)} is open to other apps "
+            f"(read: {c.read_permission or c.permission or 'none'}, "
+            f"write: {c.write_permission or c.permission or 'none'})",
+        )
+    guard = _guard(c.permission, m)
+    if guard == "ok":
+        return None
+    if guard == "weak":
+        level = m.declared_permissions.get(c.permission, "normal")
+        return "weak", f"permission {c.permission} has protection level “{level}”"
+    return "none", "no permission"
+
+
+def _exported(ctx: Context) -> Iterator[RawFinding]:
+    m = ctx.manifest
+    reported: dict[str, int] = {}
+    left_out: dict[str, int] = {}
+    for c in sorted(m.components, key=lambda c: (c.kind, c.name)):
+        if not (c.exported and c.enabled) or c.launcher:
+            continue
+        exposure = _exposure(c, m)
+        if exposure is None:
+            continue
+        if reported.get(c.kind, 0) >= MAX_COMPONENT_FINDINGS:
+            left_out[c.kind] = left_out.get(c.kind, 0) + 1
+            continue
+        reported[c.kind] = reported.get(c.kind, 0) + 1
+        problem, detail = exposure
+        how = (
+            'android:exported="true"'
+            if c.exported_explicit
+            else "exported by default (it has an intent filter and no android:exported)"
+            if c.kind != "provider"
+            else "exported by default (the app targets an API level below 17)"
+        )
+        lines = [f'<{c.kind} android:name="{c.name}"> — {how}; {detail}']
+        if c.actions:
+            lines.append("Intent actions: " + _listed(c.actions, 8))
+        if c.schemes:
+            lines.append("URL schemes: " + _listed(c.schemes, 8))
+        if c.authorities:
+            lines.append("Authorities: " + c.authorities)
+        if c.grant_uri_permissions:
+            lines.append('android:grantUriPermissions="true"')
+        guarded = (
+            "guarded only by a permission any app can hold"
+            if problem == "weak"
+            else ("without a permission")
+        )
+        yield _finding(
+            ctx,
+            MANIFEST,
+            f"exported:{c.kind}:{c.name}",
+            title=f"Exported {c.kind} {guarded}: {_short(c.name)}",
+            description=(
+                f"The {c.kind} {c.name} is exported, so any other app on the device can "
+                f"{_COMPONENT_RISK[c.kind]}. "
+                + (
+                    "The permission that guards it is declared by this app with a protection "
+                    "level every app can be granted, so it keeps nobody out. "
+                    if problem == "weak"
+                    else "Nothing restricts who the caller is. "
+                )
+                + "Whether that matters depends on what the component does with its input: "
+                "read its code before rating this."
+            ),
+            severity=_COMPONENT_SEVERITY[c.kind],
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-926",
+            owasp="M8:2024",
+            cvss=_COMPONENT_CVSS[c.kind],
+            evidence="\n".join(lines),
+            remediation=(
+                f'If no other app needs this {c.kind}, set android:exported="false". If your own '
+                "apps need it, guard it with a permission you declare with "
+                'android:protectionLevel="signature". If it must stay open (a deep-link or share '
+                "target), treat every Intent, extra and URI it receives as untrusted input and "
+                "never return or act on private data without checking the caller."
+            ),
+            references=[
+                f"{_DOCS}/guide/topics/manifest/{c.kind}-element#exported",
+                _SECURITY_TIPS,
+                _cwe(926),
+            ],
+        )
+    for kind, count in left_out.items():
+        ctx.note(
+            MANIFEST,
+            f"{count} more exported {kind} component(s) are not reported one by one "
+            f"(the first {MAX_COMPONENT_FINDINGS} are); see the component list",
+        )
+
+
+def check_manifest(ctx: Context) -> Iterator[RawFinding]:
+    m = ctx.manifest
+    target = m.effective_target_sdk()
+    minimum = m.effective_min_sdk()
+    for name in m.unresolved:
+        if name in ("debuggable", "allowBackup", "testOnly", "exported", "permission"):
+            ctx.unfinished(MANIFEST, f"android:{name} points at a resource that could not be read")
+
+    if m.debuggable:
+        yield _finding(
+            ctx,
+            MANIFEST,
+            "debuggable",
+            title="Android app is debuggable",
+            description=(
+                'The manifest sets android:debuggable="true". Anyone with the device in hand and '
+                "USB debugging on can attach a debugger to the running app, run code as it, and "
+                "read its private files and databases with run-as — the app's sandbox no longer "
+                "protects its data. A release build must not ship like this."
+            ),
+            severity=Severity.HIGH,
+            confidence=Confidence.HIGH,
+            cwe="CWE-489",
+            owasp="M8:2024",
+            cvss="CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
+            evidence='<application android:debuggable="true">',
+            remediation=(
+                "Publish the release build type, which sets debuggable to false, and remove any "
+                'android:debuggable attribute or "debuggable true" from the release configuration '
+                "in build.gradle. Then check the published APK, not the project: "
+                "aapt dump badging app.apk must not print application-debuggable."
+            ),
+            references=[f"{_MANIFEST_APP}#debug", _SECURITY_TIPS, _cwe(489)],
+        )
+
+    if m.has_application and m.allow_backup is not False:
+        explicit = m.allow_backup is True
+        yield _finding(
+            ctx,
+            MANIFEST,
+            "allow_backup",
+            title="Android app data can be copied out by backup",
+            description=(
+                "The app allows backup"
+                + ("" if explicit else " (android:allowBackup is absent, and its default is true)")
+                + ". Its private data — tokens, databases, preferences — is included in device "
+                "backups and device-to-device transfers"
+                + (
+                    ", and with this target API level in adb backup, which anyone holding the "
+                    "unlocked device can run."
+                    if target < 31
+                    else "; adb backup no longer includes it at this target API level."
+                )
+                + (
+                    " A backup rules file is set; check that it excludes everything sensitive."
+                    if m.backup_rules
+                    else ""
+                )
+            ),
+            severity=Severity.MEDIUM if target < 31 and not m.backup_rules else Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-530",
+            owasp="M9:2024",
+            cvss="CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            evidence=(
+                '<application android:allowBackup="true">'
+                if explicit
+                else "<application> has no android:allowBackup attribute (default: true)"
+            )
+            + f"\ntargetSdkVersion: {target}",
+            remediation=(
+                'Set android:allowBackup="false" if the app does not need backup. If it does, '
+                "keep credentials and session tokens out of it with android:dataExtractionRules "
+                "(Android 12+) and android:fullBackupContent (older), and store secrets in the "
+                "Android Keystore, which is never backed up."
+            ),
+            references=[
+                f"{_MANIFEST_APP}#allowbackup",
+                f"{_DOCS}/guide/topics/data/autobackup",
+                _cwe(530),
+            ],
+        )
+
+    if m.test_only:
+        yield _finding(
+            ctx,
+            MANIFEST,
+            "test_only",
+            title="Android app is marked testOnly",
+            description=(
+                'The manifest sets android:testOnly="true": this is a build Android Studio made '
+                "for running from the IDE. It installs only with adb install -t, and it is not "
+                "the build users get — findings here may not hold for the release."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-489",
+            owasp="M8:2024",
+            cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+            evidence='<application android:testOnly="true">',
+            remediation=(
+                "Build the release APK with Gradle (assembleRelease / bundleRelease) rather than "
+                "taking the file the IDE's Run button produced, and analyse that one."
+            ),
+            references=[f"{_MANIFEST_APP}#testOnly", _cwe(489)],
+        )
+
+    yield from _exported(ctx)
+
+    if target < 31:
+        missing = [
+            text
+            for level, text in (
+                (24, "user-installed CA certificates are trusted for the app's TLS connections"),
+                (28, "cleartext HTTP is allowed unless the app says otherwise"),
+                (29, "the app can use the whole of shared storage (no scoped storage)"),
+                (31, "components with an intent filter are exported without saying so"),
+            )
+            if target < level
+        ]
+        yield _finding(
+            ctx,
+            MANIFEST,
+            "target_sdk",
+            title=f"App targets an old Android API level (targetSdkVersion {target})",
+            description=(
+                "Android switches on its newer security defaults only for apps that target a "
+                "recent API level. By targeting "
+                f"API {target} this app opts out of them on every device: "
+                + "; ".join(missing)
+                + "."
+            ),
+            severity=Severity.MEDIUM if target < 28 else Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-1104",
+            owasp="M8:2024",
+            cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+            evidence=(
+                f"targetSdkVersion: {m.target_sdk if m.target_sdk is not None else 'not set'}"
+                f"\nminSdkVersion: {m.min_sdk if m.min_sdk is not None else 'not set'}"
+            ),
+            remediation=(
+                "Raise targetSdkVersion to the current API level and work through the behaviour "
+                "changes for each level you cross. Google Play requires new releases to target a "
+                "recent level in any case."
+            ),
+            references=[f"{_DOCS}/google/play/requirements/target-sdk", _cwe(1104)],
+        )
+
+    if minimum < 24:
+        yield _finding(
+            ctx,
+            MANIFEST,
+            "min_sdk",
+            title=f"App installs on Android versions without current protections "
+            f"(minSdkVersion {minimum})",
+            description=(
+                f"The app installs on Android versions down to API {minimum}. Devices that old "
+                "no longer get security patches, and below API 24 they trust user-installed CA "
+                "certificates for every app and do not honour a network security configuration. "
+                "The app's data is only as safe as the oldest device it runs on."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-1104",
+            owasp="M8:2024",
+            cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+            evidence=f"minSdkVersion: {m.min_sdk if m.min_sdk is not None else 'not set (1)'}",
+            remediation=(
+                "Raise minSdkVersion to at least 24 (Android 7.0), higher if your users' devices "
+                "allow it. If old versions must stay supported, do not rely on platform defaults "
+                "there: pin certificates in code and keep sensitive features off those devices."
+            ),
+            references=[f"{_DOCS}/guide/topics/manifest/uses-sdk-element", _cwe(1104)],
+        )
+
+    sensitive = [p for p in m.uses_permissions if p.rsplit(".", 1)[-1] in _SENSITIVE_PERMISSIONS]
+    if sensitive:
+        yield _finding(
+            ctx,
+            MANIFEST,
+            "sensitive_permissions",
+            title=f"App requests {len(sensitive)} sensitive permission(s)",
+            description=(
+                "The app asks for permissions that reach personal data or powerful device "
+                "features. Each one is a way for a flaw in the app to become a privacy incident, "
+                "and each needs a reason a user and a store reviewer would accept. This is a "
+                "list to check against what the app actually does, not a defect in itself."
+            ),
+            severity=Severity.INFO,
+            confidence=Confidence.HIGH,
+            cwe="CWE-250",
+            owasp="M6:2024",
+            cvss="",
+            evidence="\n".join(
+                f"{p} — {_SENSITIVE_PERMISSIONS[p.rsplit('.', 1)[-1]]}" for p in sensitive[:40]
+            ),
+            remediation=(
+                "Remove every permission the app does not need (libraries add them too: check "
+                "the merged manifest). For those it needs, request them at the moment of use and "
+                "keep working when the user says no."
+            ),
+            references=[f"{_DOCS}/guide/topics/permissions/overview", _cwe(250)],
+        )
+
+    schemes = custom_schemes(m)
+    if schemes:
+        yield _finding(
+            ctx,
+            MANIFEST,
+            "custom_schemes",
+            title="Custom URL scheme can be claimed by another app",
+            description=(
+                "The app opens links with a URL scheme of its own. Android does not reserve "
+                "custom schemes: any other app can register the same one and receive the links "
+                "meant for this app, including whatever they carry — a sign-in code, a reset "
+                "token. And every app or web page can send this app a link of its own making."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-939",
+            owasp="M4:2024",
+            cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+            evidence="\n".join(
+                f"{scheme}:// → {_listed(sorted(set(names)), 4)}"
+                for scheme, names in sorted(schemes.items())[:20]
+            ),
+            remediation=(
+                "For links that carry secrets (OAuth redirects, magic links) use verified "
+                'https App Links (android:autoVerify="true" with a Digital Asset Links file on '
+                "your domain), which only your app can claim. Keep custom schemes for links that "
+                "would be harmless in another app's hands, and validate every parameter of an "
+                "incoming link before acting on it."
+            ),
+            references=[f"{_DOCS}/training/app-links", _cwe(939)],
+        )
+
+
+# ── apk_network ──────────────────────────────────────────────────────────────
+
+
+def _flag(el: axml.Element, name: str) -> bool | None:
+    attr = el.attrs.get(name)
+    if attr is None:
+        return None
+    value = attr.plain()
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value) if value is not None else None
+
+
+def _text(el: axml.Element, name: str) -> str:
+    attr = el.attrs.get(name)
+    value = attr.plain() if attr is not None else None
+    return str(value) if isinstance(value, str) else ""
+
+
+def _user_anchors(el: axml.Element) -> bool:
+    anchors = el.first("trust-anchors")
+    return anchors is not None and any(
+        _text(c, "src").lower() == "user" for c in anchors.all("certificates")
+    )
+
+
+def read_network_config(data: bytes, path: str) -> NetworkConfig:
+    """The parts of a network security configuration the checks need.
+    ``debug-overrides`` is ignored: it applies only to a debuggable build."""
+    root = axml.parse(data)
+    cfg = NetworkConfig(path=path)
+    base = root.first("base-config")
+    if base is not None:
+        cfg.cleartext_base = _flag(base, "cleartextTrafficPermitted")
+        if _user_anchors(base):
+            cfg.user_ca = True
+            cfg.user_ca_where.append("base-config")
+
+    def domains(el: axml.Element, inherited: bool | None) -> None:
+        own = _flag(el, "cleartextTrafficPermitted")
+        allowed = inherited if own is None else own
+        names = [d.text.strip()[:253] for d in el.all("domain") if d.text.strip()] or [
+            "(a domain-config)"
+        ]
+        if own is True:
+            for n in names:
+                if n not in cfg.cleartext_domains and len(cfg.cleartext_domains) < 50:
+                    cfg.cleartext_domains.append(n)
+        if _user_anchors(el):
+            cfg.user_ca = True
+            cfg.user_ca_where.append("domain-config")
+        for child in el.all("domain-config"):
+            domains(child, allowed)
+
+    for dc in root.all("domain-config"):
+        domains(dc, cfg.cleartext_base)
+    return cfg
+
+
+def load_network_config(ctx: Context) -> None:
+    """Find and read the network security configuration the manifest names."""
+    path = ctx.manifest.network_security_config
+    if path == "":
+        return
+    candidates = [path] if path else []
+    if not path:
+        # The resource id did not resolve: try where the file conventionally is.
+        candidates = [
+            n for n in ctx.apk.names if n.startswith("res/xml") and "network" in n.lower()
+        ]
+    for name in candidates[:3]:
+        if not ctx.apk.has(name):
+            continue
+        try:
+            ctx.network_config = read_network_config(ctx.apk.read(name, MAX_NSC_BYTES), name)
+            return
+        except (Incomplete, axml.AxmlError) as e:
+            ctx.unfinished(NETWORK, f"the network security configuration could not be read ({e})")
+            return
+    ctx.unfinished(
+        NETWORK, "the manifest names a network security configuration that could not be found"
+    )
+
+
+def _related(host: str, target: str) -> bool:
+    return bool(target) and (host == target or host.endswith("." + target))
+
+
+def check_network(ctx: Context) -> Iterator[RawFinding]:
+    m = ctx.manifest
+    target = m.effective_target_sdk()
+    cfg = ctx.network_config
+    declares_config = m.network_security_config != ""
+    for why in ctx.corpus.skipped_code + ctx.corpus.skipped_content:
+        ctx.unfinished(NETWORK, why)
+
+    # Cleartext for every host. A network security configuration, when the
+    # platform honours one (API 24+), overrides the manifest attribute.
+    reason = ""
+    if cfg is not None and cfg.cleartext_base is not None:
+        if cfg.cleartext_base:
+            reason = f'{cfg.path}: <base-config cleartextTrafficPermitted="true">'
+    elif m.uses_cleartext is True:
+        reason = '<application android:usesCleartextTraffic="true">'
+    elif m.uses_cleartext is None and target < 28 and (cfg is not None or not declares_config):
+        reason = (
+            f"android:usesCleartextTraffic is not set and targetSdkVersion is {target}; "
+            "below 28 the default is to allow cleartext"
+        )
+    if reason:
+        yield _finding(
+            ctx,
+            NETWORK,
+            "cleartext_allowed",
+            title="App permits cleartext (HTTP) traffic",
+            description=(
+                "The app is allowed to talk to any host without TLS. Anything it sends or "
+                "receives over http:// can be read and changed by whoever shares the network — "
+                "a café Wi-Fi, a rogue access point, a compromised router. One forgotten http:// "
+                "URL or one redirect is enough; the platform will not stop it."
+            ),
+            severity=Severity.MEDIUM,
+            confidence=Confidence.HIGH,
+            cwe="CWE-319",
+            owasp="M5:2024",
+            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            evidence=reason,
+            where=cfg.path if cfg is not None and cfg.cleartext_base else "AndroidManifest.xml",
+            remediation=(
+                'Serve everything over HTTPS and set android:usesCleartextTraffic="false", or in '
+                "the network security configuration "
+                '<base-config cleartextTrafficPermitted="false">. '
+                "If one legacy host truly cannot do TLS, allow cleartext for that domain alone in "
+                "a <domain-config> and send nothing sensitive to it."
+            ),
+            references=[_NSC_DOC, f"{_MANIFEST_APP}#usesCleartextTraffic", _cwe(319)],
+        )
+    elif cfg is not None and cfg.cleartext_domains:
+        yield _finding(
+            ctx,
+            NETWORK,
+            "cleartext_domains",
+            title="App permits cleartext (HTTP) traffic to specific domains",
+            description=(
+                "The network security configuration allows connections without TLS to the "
+                "domains listed. Traffic to them can be read and changed on the network. That "
+                "is a deliberate exception; check that each one is still needed and that "
+                "nothing sensitive goes to it."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-319",
+            owasp="M5:2024",
+            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N",
+            evidence=f'{cfg.path}: cleartextTrafficPermitted="true" for '
+            + _listed(cfg.cleartext_domains),
+            where=cfg.path,
+            remediation=(
+                "Move each listed host to HTTPS and remove its <domain-config>, or set "
+                'cleartextTrafficPermitted="false" on it.'
+            ),
+            references=[_NSC_DOC, _cwe(319)],
+        )
+
+    if cfg is not None and cfg.user_ca:
+        yield _finding(
+            ctx,
+            NETWORK,
+            "user_ca_trusted",
+            title="App trusts user-installed CA certificates",
+            description=(
+                "The network security configuration adds the user certificate store to the "
+                "app's trust anchors. Any CA installed on the device — by its owner, by a "
+                "device-management profile, or by someone who had the unlocked phone for a "
+                "minute — can then issue certificates the app accepts, and read its TLS traffic."
+            ),
+            severity=Severity.MEDIUM,
+            confidence=Confidence.HIGH,
+            cwe="CWE-295",
+            owasp="M5:2024",
+            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
+            evidence=f'{cfg.path}: <certificates src="user"/> in '
+            + _listed(sorted(set(cfg.user_ca_where))),
+            where=cfg.path,
+            remediation=(
+                'Remove <certificates src="user"/> from <base-config> and <domain-config>; keep '
+                "it only inside <debug-overrides>, which applies to debuggable builds and lets "
+                "testers use an intercepting proxy."
+            ),
+            references=[_NSC_DOC, _cwe(295)],
+        )
+    elif cfg is None and not declares_config and target < 24:
+        yield _finding(
+            ctx,
+            NETWORK,
+            "user_ca_trusted",
+            title="App trusts user-installed CA certificates",
+            description=(
+                f"The app targets API {target} and has no network security configuration. Below "
+                "API 24 the default is to trust CA certificates the user installed, so any CA "
+                "added to the device can issue certificates the app accepts."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-295",
+            owasp="M5:2024",
+            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
+            evidence=f"targetSdkVersion: {target}; no android:networkSecurityConfig",
+            remediation=(
+                "Target API 24 or later, where only system CAs are trusted by default, or add a "
+                "network security configuration whose trust anchors are "
+                '<certificates src="system"/>.'
+            ),
+            references=[_NSC_DOC, _cwe(295)],
+        )
+
+    hosts = ctx.corpus.http_hosts
+    if hosts:
+        own = sorted(h for h in hosts if _related(h, ctx.target_host))
+        ordered = own + sorted(h for h in hosts if h not in own)
+        yield _finding(
+            ctx,
+            NETWORK,
+            "cleartext_urls",
+            title="Cleartext http:// URLs embedded in the app",
+            description=(
+                (
+                    f"The app contains http:// URLs for this target ({_listed(own, 4)}). If the "
+                    "app requests them, that traffic — and any session it carries — crosses the "
+                    "network unencrypted. "
+                    if own
+                    else ""
+                )
+                + f"{len(hosts)} host(s) appear in the app with an http:// URL. Some are never "
+                "fetched (a library's documentation link, an XML namespace); the ones the app "
+                "does request are sent in the clear. Check each against what the app does."
+            ),
+            severity=Severity.MEDIUM if own else Severity.LOW,
+            confidence=Confidence.MEDIUM if own else Confidence.LOW,
+            cwe="CWE-319",
+            owasp="M5:2024",
+            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N",
+            evidence="\n".join(f"http://{h}  (in {hosts[h]})" for h in ordered[:20])
+            + (f"\n… and {len(ordered) - 20} more" if len(ordered) > 20 else ""),
+            where="code",
+            remediation=(
+                "Change the URLs the app really requests to https://, and block the rest by "
+                "disallowing cleartext traffic (see the network security configuration), so a "
+                "URL that slips through fails instead of leaking."
+            ),
+            references=[_NSC_DOC, _cwe(319)],
+        )
+
+    if ctx.corpus.firebase_databases:
+        urls = ctx.corpus.firebase_databases
+        yield _finding(
+            ctx,
+            NETWORK,
+            "firebase_database",
+            title="App uses a Firebase Realtime Database — check its rules",
+            description=(
+                "The app points at a Firebase Realtime Database. Such a database is only as "
+                "private as its security rules: one left in test mode answers anyone who "
+                "requests <database-url>/.json, no credentials needed. RiftScope did not request "
+                "it — the database is hosted by Google, outside this target's scope."
+            ),
+            severity=Severity.INFO,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-284",
+            owasp="M8:2024",
+            cvss="",
+            evidence="\n".join(f"{u}  (in {src})" for u, src in sorted(urls.items())[:10]),
+            where="code",
+            remediation=(
+                "In the Firebase console, make sure the database rules require authentication "
+                "and limit each user to their own data; nothing should be readable or writable "
+                'with ".read": true or ".write": true at the root. With the owner\'s agreement, '
+                "confirm by requesting <database-url>/.json without credentials: it must be denied."
+            ),
+            references=["https://firebase.google.com/docs/database/security", _cwe(284)],
+        )
+
+
+# ── apk_signing ──────────────────────────────────────────────────────────────
+
+_SIGNING_DOC = "https://source.android.com/docs/security/features/apksigning"
+_WEAK_HASHES = ("md5", "sha1")
+
+
+def check_signing(ctx: Context) -> Iterator[RawFinding]:
+    s = ctx.signing
+    minimum = ctx.manifest.effective_min_sdk()
+    if s.detail:
+        ctx.unfinished(SIGNING, s.detail)
+
+    if not s.signed:
+        yield _finding(
+            ctx,
+            SIGNING,
+            "unsigned",
+            title="APK is not signed",
+            description=(
+                "The file carries no v1, v2 or v3 signature. Android will not install it, so "
+                "this is a build artefact rather than what users receive: the release is signed "
+                "afterwards, and its signature and certificate were not checked here."
+            ),
+            severity=Severity.INFO,
+            confidence=Confidence.HIGH,
+            cwe="CWE-347",
+            owasp="M7:2024",
+            cvss="",
+            evidence="No META-INF signature block and no APK Signing Block",
+            where="signature",
+            remediation="Upload the signed release APK, exactly as it is distributed.",
+            references=[_SIGNING_DOC],
+        )
+        return
+
+    if s.v1 and not (s.v2 or s.v3):
+        yield _finding(
+            ctx,
+            SIGNING,
+            "v1_only",
+            title="APK is signed with the v1 (JAR) scheme only",
+            description=(
+                "v1 signing covers the files inside the archive, not the archive itself. On "
+                "Android 5.0 to 8.0 without the December 2017 patch, that lets an attacker "
+                "prepend code to the APK without breaking its signature (the Janus flaw, "
+                "CVE-2017-13156), so a tampered update still installs over the real app. "
+                "Schemes v2 and later sign the whole file."
+                + (
+                    f" With minSdkVersion {minimum} the app installs on affected versions."
+                    if minimum < 27
+                    else ""
+                )
+            ),
+            severity=Severity.MEDIUM if minimum < 27 else Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-347",
+            owasp="M7:2024",
+            cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
+            evidence="Signature schemes present: v1 only",
+            where="signature",
+            cve="CVE-2017-13156",
+            remediation=(
+                "Sign with APK Signature Scheme v2 and v3 as well. The Android Gradle plugin and "
+                "apksigner do this by default; check that v2 signing was not switched off "
+                "(v2SigningEnabled false) and that no later step re-signs or re-zips the APK. "
+                "Verify with: apksigner verify --verbose app.apk"
+            ),
+            references=[
+                f"{_SIGNING_DOC}/v2",
+                "https://nvd.nist.gov/vuln/detail/CVE-2017-13156",
+                _cwe(347),
+            ],
+        )
+
+    for cert in s.certificates:
+        subject = cert.subject
+        known = (
+            "a debug certificate"
+            if cert.debug
+            else "the Android Open Source Project test key"
+            if "android@android.com" in subject and "CN=Android," in subject + ","
+            else ""
+        )
+        if known:
+            yield _finding(
+                ctx,
+                SIGNING,
+                f"known_key:{cert.sha256[:16]}",
+                title=f"APK is signed with {known}",
+                description=(
+                    (
+                        "The signing certificate is the one the Android build tools generate for "
+                        "debug builds. Its key lives unprotected on a developer machine with a "
+                        "password everyone knows, "
+                        if cert.debug
+                        else "The signing certificate is the test key published in the Android "
+                        "source tree. Its private key is public, "
+                    )
+                    + "so the signature proves nothing about who built this file: someone else "
+                    "can sign a modified copy that Android accepts as an update to this app. "
+                    "App stores reject such builds; if this one reaches users another way, that "
+                    "is the risk."
+                ),
+                severity=Severity.HIGH,
+                confidence=Confidence.HIGH,
+                cwe="CWE-321",
+                owasp="M7:2024",
+                cvss="CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
+                evidence=f"Subject: {subject}\nSHA-256: {cert.sha256}\n"
+                f"Schemes: {', '.join(s.schemes)}",
+                where="signature",
+                remediation=(
+                    "Sign the release with your own release key, kept in a keystore only the "
+                    "release process can use (or use Play App Signing), and distribute only "
+                    "that build."
+                ),
+                references=[f"{_DOCS}/studio/publish/app-signing", _cwe(321)],
+            )
+        if cert.signature_hash in _WEAK_HASHES:
+            yield _finding(
+                ctx,
+                SIGNING,
+                f"weak_cert_hash:{cert.sha256[:16]}",
+                title=f"Signing certificate is signed with {cert.signature_hash.upper()}",
+                description=(
+                    f"The signing certificate's own signature uses {cert.signature_hash.upper()}, "
+                    "a hash for which collisions can be produced. Android pins the certificate "
+                    "itself rather than a chain, so this does not let someone forge the app "
+                    "today, but it is a sign of an old key that is due for replacement."
+                ),
+                severity=Severity.LOW,
+                confidence=Confidence.HIGH,
+                cwe="CWE-328",
+                owasp="M10:2024",
+                cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N",
+                evidence=f"Subject: {subject}\nSignature algorithm hash: {cert.signature_hash}\n"
+                f"Valid: {cert.not_before} to {cert.not_after}",
+                where="signature",
+                remediation=(
+                    "Rotate to a new signing key with a SHA-256 certificate. APK Signature "
+                    "Scheme v3 key rotation (or Play App Signing's key upgrade) lets existing "
+                    "installs accept updates signed with the new key."
+                ),
+                references=[f"{_SIGNING_DOC}/v3", _cwe(328)],
+            )
+        if (cert.key_type in ("RSA", "DSA") and 0 < cert.key_bits < 2048) or (
+            cert.key_type == "EC" and 0 < cert.key_bits < 224
+        ):
+            yield _finding(
+                ctx,
+                SIGNING,
+                f"weak_cert_key:{cert.sha256[:16]}",
+                title=f"Signing key is too short ({cert.key_bits}-bit {cert.key_type})",
+                description=(
+                    f"The app is signed with a {cert.key_bits}-bit {cert.key_type} key. Keys of "
+                    "that size are within reach of a well-resourced attacker, and whoever "
+                    "recovers the key can sign updates Android accepts as this app."
+                ),
+                severity=Severity.MEDIUM,
+                confidence=Confidence.HIGH,
+                cwe="CWE-326",
+                owasp="M10:2024",
+                cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
+                evidence=f"Subject: {subject}\nKey: {cert.key_type} {cert.key_bits} bits",
+                where="signature",
+                remediation=(
+                    "Rotate to an RSA key of at least 2048 bits (or an EC P-256 key) using APK "
+                    "Signature Scheme v3 key rotation or Play App Signing's key upgrade."
+                ),
+                references=[f"{_SIGNING_DOC}/v3", _cwe(326)],
+            )
+
+
+# ── apk_secrets ──────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _SecretRule:
+    label: str
+    severity: Severity
+    confidence: Confidence
+    cvss: str
+    risk: str
+    fix: str
+
+
+_C_HIGH = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
+_C_MED = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N"
+_C_LOW = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"
+
+_SECRET_RULES: dict[str, _SecretRule] = {
+    "private_key": _SecretRule(
+        "private key",
+        Severity.HIGH,
+        Confidence.MEDIUM,
+        _C_HIGH,
+        "Whatever that key signs or decrypts — API requests, tokens, stored data — can be "
+        "forged or read by anyone who unpacks the app.",
+        "Generate keys on the device in the Android Keystore, or keep the private half on your "
+        "server. Replace this key: it has been published.",
+    ),
+    "aws_access_key": _SecretRule(
+        "AWS access key ID",
+        Severity.HIGH,
+        Confidence.MEDIUM,
+        _C_HIGH,
+        "An access key ID is half of a long-lived AWS credential, and the secret half is "
+        "usually stored next to it. With both, anyone can act in the AWS account as that "
+        "identity.",
+        "Deactivate the key in IAM and look at what it was used for. Give the app short-lived, "
+        "narrowly scoped credentials at run time instead (Amazon Cognito identity pools, or "
+        "pre-signed URLs issued by your backend).",
+    ),
+    "google_api_key": _SecretRule(
+        "Google API key",
+        Severity.LOW,
+        Confidence.HIGH,
+        _C_LOW,
+        "A Google API key in an app is expected for some services (Maps, Firebase) and is not "
+        "secret, but an unrestricted one can be copied and used from anywhere, for any enabled "
+        "API, on your bill and quota.",
+        "In Google Cloud Console restrict the key to this app (package name and signing "
+        "certificate SHA-1) and to the APIs it needs. Keys for server-side APIs do not belong "
+        "in the app at all: call those from your backend.",
+    ),
+    "fcm_server_key": _SecretRule(
+        "Firebase Cloud Messaging server key",
+        Severity.HIGH,
+        Confidence.HIGH,
+        _C_HIGH,
+        "The server key lets its holder send push notifications to every user of the app, "
+        "with any content.",
+        "Delete the key in the Firebase console and send messages only from your server, using "
+        "the HTTP v1 API with a service account. An app needs no server key to receive messages.",
+    ),
+    "slack_token": _SecretRule(
+        "Slack token",
+        Severity.HIGH,
+        Confidence.HIGH,
+        _C_HIGH,
+        "The token acts in a Slack workspace with the permissions it was issued: reading "
+        "channels, posting, sometimes more.",
+        "Revoke the token in Slack and move whatever used it behind your backend.",
+    ),
+    "slack_webhook": _SecretRule(
+        "Slack incoming-webhook URL",
+        Severity.MEDIUM,
+        Confidence.HIGH,
+        _C_MED,
+        "Anyone with the URL can post messages into that Slack channel, as the integration.",
+        "Revoke the webhook in Slack and post through your backend instead.",
+    ),
+    "stripe_secret_key": _SecretRule(
+        "Stripe live secret key",
+        Severity.CRITICAL,
+        Confidence.HIGH,
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:N",
+        "A live secret (or restricted) key can read customers and payments and create charges "
+        "and refunds in the Stripe account.",
+        "Roll the key in the Stripe dashboard now. An app only ever needs the publishable key "
+        "(pk_live_…); everything else is called from your server.",
+    ),
+    "github_token": _SecretRule(
+        "GitHub token",
+        Severity.HIGH,
+        Confidence.HIGH,
+        _C_HIGH,
+        "The token reads — and depending on its scopes writes — the repositories its owner can "
+        "reach, which usually includes source code and more secrets.",
+        "Revoke the token on GitHub and check the audit log for use you do not recognise.",
+    ),
+    "sendgrid_key": _SecretRule(
+        "SendGrid API key",
+        Severity.HIGH,
+        Confidence.HIGH,
+        _C_HIGH,
+        "The key sends email as your domain, and depending on its scopes reads contact lists.",
+        "Delete the key in SendGrid and send mail from your backend.",
+    ),
+    "url_credentials": _SecretRule(
+        "credentials in a URL",
+        Severity.MEDIUM,
+        Confidence.LOW,
+        _C_MED,
+        "A user name and password are written into a URL in the app. If that URL is real, the "
+        "account is open to everyone who unpacks the app. (Library sample URLs match too: "
+        "check where each one is from.)",
+        "Remove the credentials, change the password, and have the app authenticate as its "
+        "user, or through your backend.",
+    ),
+}
+
+
+def check_secrets(ctx: Context) -> Iterator[RawFinding]:
+    corpus = ctx.corpus
+    for why in corpus.skipped_code + corpus.skipped_content:
+        ctx.unfinished(SECRETS, why)
+
+    for kind, hits in sorted(corpus.secrets.items()):
+        rule = _SECRET_RULES.get(kind)
+        if rule is None or not hits:
+            continue
+        total = corpus.secret_totals.get(kind, len(hits))
+        yield _finding(
+            ctx,
+            SECRETS,
+            f"secret:{kind}",
+            title=f"Hardcoded {rule.label} in the app",
+            description=(
+                f"A {rule.label} is stored in the app's files. An APK is a public archive: "
+                "everything in it can be read by anyone who downloads the app, however the code "
+                f"was obfuscated. {rule.risk}"
+            ),
+            severity=rule.severity,
+            confidence=rule.confidence,
+            cwe="CWE-798",
+            owasp="M1:2024",
+            cvss=rule.cvss,
+            # Values are masked: the evidence says where to look, it is not
+            # another copy of the credential.
+            evidence="\n".join(f"{h.masked}  (in {h.source})" for h in hits[:15])
+            + (f"\n{total} occurrence(s) in all" if total > len(hits[:15]) else ""),
+            where="files",
+            remediation=(
+                f"{rule.fix} Removing it from the next build is not enough on its own: the "
+                "builds already published still contain it."
+            ),
+            references=[_RISKS, _MASVS, _cwe(798)],
+        )
+
+    if corpus.keystore_files:
+        files = corpus.keystore_files
+        yield _finding(
+            ctx,
+            SECRETS,
+            "bundled_keystore",
+            title="Keystore file bundled in the APK",
+            description=(
+                "The APK ships a keystore file. A keystore holds private keys or the "
+                "certificates the app pins; its password, if the app opens it, is in the code "
+                "next to it. If it holds a private key — a client certificate, or worse the "
+                "signing key — that key is now public. A keystore holding only public "
+                "certificates (a trust store) is harmless: open it to tell which this is."
+            ),
+            severity=Severity.MEDIUM,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-321",
+            owasp="M1:2024",
+            cvss=_C_MED,
+            evidence="\n".join(files[:20]),
+            where="files",
+            remediation=(
+                "Do not ship private keys in the app. Generate per-device keys in the Android "
+                "Keystore, or enrol the device with your server to obtain a client certificate. "
+                "Replace any private key that was shipped."
+            ),
+            references=[f"{_DOCS}/privacy-and-security/keystore", _cwe(321)],
+        )
+
+
+# ── apk_code ─────────────────────────────────────────────────────────────────
+
+_TLS_FIX = (
+    "Delete the override and let the platform validate the connection. For a server with a "
+    "private CA or a self-signed certificate, add that certificate as a trust anchor for its "
+    "domain in the network security configuration; for testing, put it under <debug-overrides>. "
+    "If the class belongs to a library, update the library or configure it to validate."
+)
+
+
+def check_code(ctx: Context) -> Iterator[RawFinding]:
+    corpus = ctx.corpus
+    minimum = ctx.manifest.effective_min_sdk()
+    for why in corpus.skipped_code:
+        ctx.unfinished(CODE, why)
+    if not corpus.dex_files and not corpus.skipped_code:
+        ctx.note(CODE, "the APK has no classes.dex (a resource-only or split APK)")
+
+    if corpus.trust_all_classes:
+        classes = corpus.trust_all_classes
+        yield _finding(
+            ctx,
+            CODE,
+            "trust_all_certificates",
+            title="App accepts any TLS certificate (empty X509TrustManager)",
+            description=(
+                "The app contains a trust manager whose checkServerTrusted() does nothing. A "
+                "connection that uses it accepts whatever certificate the other side presents, "
+                "so anyone on the network path can impersonate the server and read or change "
+                "the traffic, credentials and session tokens included. Whether the app's own "
+                "connections use this class is what to confirm: find where it is installed "
+                "(SSLContext.init, an OkHttp or HttpsURLConnection socket factory)."
+            ),
+            severity=Severity.HIGH,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-295",
+            owasp="M5:2024",
+            cvss="CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            evidence="checkServerTrusted() returns without checking in:\n"
+            + "\n".join(classes[:20]),
+            where="code",
+            remediation=_TLS_FIX,
+            references=[_NSC_DOC, _SECURITY_TIPS, _cwe(295)],
+        )
+
+    if corpus.hostname_all_classes or corpus.allow_all_references:
+        lines: list[str] = []
+        if corpus.hostname_all_classes:
+            lines.append("HostnameVerifier.verify() always returns true in:")
+            lines.extend(corpus.hostname_all_classes[:20])
+        if corpus.allow_all_references:
+            lines.append("The code refers to: " + _listed(corpus.allow_all_references, 6))
+        yield _finding(
+            ctx,
+            CODE,
+            "hostname_verification_disabled",
+            title="App accepts a TLS certificate for any host name",
+            description=(
+                "The app contains a hostname verifier that accepts every name. A connection "
+                "that uses it checks that the certificate is valid but not that it belongs to "
+                "the server being called, so a valid certificate for any other site is enough "
+                "to impersonate the server."
+            ),
+            severity=Severity.HIGH,
+            confidence=Confidence.MEDIUM if corpus.hostname_all_classes else Confidence.LOW,
+            cwe="CWE-297",
+            owasp="M5:2024",
+            cvss="CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            evidence="\n".join(lines),
+            where="code",
+            remediation=_TLS_FIX,
+            references=[_NSC_DOC, _SECURITY_TIPS, _cwe(297)],
+        )
+
+    if corpus.ssl_proceed_classes:
+        yield _finding(
+            ctx,
+            CODE,
+            "webview_ssl_error_ignored",
+            title="WebView continues loading after a TLS certificate error",
+            description=(
+                "A WebViewClient in the app answers onReceivedSslError() by calling "
+                "handler.proceed(). The page then loads although its certificate failed "
+                "validation, so an attacker on the network can serve the WebView any content — "
+                "including script that runs with whatever the page and its JavaScript bridges "
+                "can reach. Google Play rejects apps that do this unconditionally; check whether "
+                "the call is behind a condition."
+            ),
+            severity=Severity.HIGH,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-295",
+            owasp="M5:2024",
+            cvss="CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            evidence="onReceivedSslError() calls SslErrorHandler.proceed() in:\n"
+            + "\n".join(corpus.ssl_proceed_classes[:20]),
+            where="code",
+            remediation=(
+                "Call handler.cancel() in onReceivedSslError(), or do not override it (cancel is "
+                "the default). Fix the certificate on the server rather than accepting the error "
+                "in the app."
+            ),
+            references=[f"{_DOCS}/reference/android/webkit/WebViewClient", _cwe(295)],
+        )
+
+    if corpus.js_interface_receivers:
+        old = minimum < 17
+        yield _finding(
+            ctx,
+            CODE,
+            "webview_javascript_interface",
+            title="WebView exposes a JavaScript interface",
+            description=(
+                "The app calls addJavascriptInterface(), which hands a Java object to the "
+                "JavaScript of whatever page the WebView shows. "
+                + (
+                    f"With minSdkVersion {minimum} the app runs on Android versions below 4.2, "
+                    "where page script can use reflection through that object to run arbitrary "
+                    "code as the app (CVE-2012-6636). "
+                    if old
+                    else "Every method annotated @JavascriptInterface becomes callable by that "
+                    "script. "
+                )
+                + "If the WebView can ever show content the app does not control — a third-party "
+                "page, an http:// page, a link the user followed — that content gets the bridge."
+            ),
+            severity=Severity.HIGH if old else Severity.LOW,
+            confidence=Confidence.MEDIUM if old else Confidence.LOW,
+            cwe="CWE-749",
+            owasp="M4:2024",
+            cvss=(
+                "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
+                if old
+                else "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N"
+            ),
+            evidence="addJavascriptInterface() is called on: "
+            + _listed(corpus.js_interface_receivers, 10),
+            where="code",
+            remediation=(
+                "Load only your own HTTPS content in a WebView that has a bridge, and check the "
+                "page's origin before acting on a bridge call. Keep the bridge's methods few and "
+                "harmless, validate their arguments, and prefer WebMessageListener "
+                "(androidx.webkit), which is bound to the origins you list."
+                + (" Raise minSdkVersion to 17 or later." if old else "")
+            ),
+            references=[f"{_DOCS}/reference/android/webkit/WebView", _RISKS, _cwe(749)],
+        )
+
+    if corpus.file_access_methods:
+        yield _finding(
+            ctx,
+            CODE,
+            "webview_file_access",
+            title="WebView file-URL access settings are changed by the app",
+            description=(
+                "The app calls " + " and ".join(f"{m}()" for m in corpus.file_access_methods) + ". "
+                "Set to true, these let script in a file:// page read other local files, and "
+                "with universal access send them to any origin — so a single HTML file an "
+                "attacker gets the WebView to open can take the app's private files. The call "
+                "may also be setting them to false, which is the safe value: read the call "
+                "sites to see which."
+            ),
+            severity=Severity.MEDIUM,
+            confidence=Confidence.LOW,
+            cwe="CWE-200",
+            owasp="M4:2024",
+            cvss="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:N/A:N",
+            evidence="Referenced: " + ", ".join(corpus.file_access_methods),
+            where="code",
+            remediation=(
+                "Leave both settings false (the default since Android 4.1) and do not load "
+                "file:// URLs; serve bundled pages through WebViewAssetLoader "
+                "(androidx.webkit) under an https://appassets.androidplatform.net origin."
+            ),
+            references=[f"{_DOCS}/reference/android/webkit/WebSettings", _cwe(200)],
+        )
+
+    if corpus.weak_ciphers:
+        ciphers = corpus.weak_ciphers
+        broken = [c for c in ciphers if c.split("/")[0] in ("DES", "RC2", "RC4", "ARCFOUR")]
+        yield _finding(
+            ctx,
+            CODE,
+            "weak_cipher",
+            title="App uses a weak cipher or cipher mode",
+            description=(
+                "The code names cipher transformations that do not protect data well: "
+                + _listed(sorted(ciphers), 8)
+                + ". DES, RC2 and RC4 are broken, Triple DES is deprecated, and ECB mode "
+                "encrypts equal blocks to equal output, which leaks the structure of the data "
+                "and lets blocks be reordered. What each is used for decides how much this "
+                "matters: a library's legacy fallback is not the app's token storage."
+            ),
+            severity=Severity.MEDIUM,
+            confidence=Confidence.MEDIUM if broken else Confidence.LOW,
+            cwe="CWE-327",
+            owasp="M10:2024",
+            cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            evidence="\n".join(f"{c}  (in {src})" for c, src in sorted(ciphers.items())[:20]),
+            where="code",
+            remediation=(
+                "Encrypt with AES-256 in GCM mode (AES/GCM/NoPadding) with a fresh random nonce "
+                "per message and a key held in the Android Keystore. Jetpack Security or Tink "
+                "does this correctly so the app does not have to."
+            ),
+            references=[f"{_DOCS}/privacy-and-security/cryptography", _cwe(327)],
+        )
+
+
+RUNNERS = {
+    MANIFEST: check_manifest,
+    NETWORK: check_network,
+    SIGNING: check_signing,
+    SECRETS: check_secrets,
+    CODE: check_code,
+}

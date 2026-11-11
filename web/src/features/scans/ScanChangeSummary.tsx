@@ -21,27 +21,47 @@ const GROUPS: {
   },
 ];
 
+/** The counts and lists a change summary carries, whatever produced it. */
+export type ChangeSummary = Pick<ScanSummary, "counts" | "new" | "reopened" | "no_longer_observed">;
+
 /** What this run changed against the target's previous completed scan: new
- *  findings, regressions, and findings it looked for and no longer saw. */
-export function ScanChangeSummary({ summary }: { summary: ScanSummary }) {
+ *  findings, regressions, and findings it looked for and no longer saw.
+ *
+ *  The APK analysis shows the same summary against the previous build of an
+ *  app; it passes `since` (the caption) and `notCheckedWhy` in its own words. */
+export function ScanChangeSummary({
+  summary,
+  since,
+  notCheckedWhy = "outside what this run looked at (a narrower profile, selection or scope)",
+  previous = "scan",
+}: {
+  summary: ScanSummary | ChangeSummary;
+  /** The caption on the right of the header; defaults to the scan wording. */
+  since?: string;
+  notCheckedWhy?: string;
+  /** What the thing compared against is called. */
+  previous?: string;
+}) {
   const [openGroup, setOpenGroup] = useState<(typeof GROUPS)[number]["key"] | null>(null);
   const [findingId, setFindingId] = useState<string | null>(null);
   const { counts } = summary;
-  const first = summary.previous_scan_id === null;
+  const scan = "previous_scan_id" in summary ? summary : null;
+  const first = scan !== null && scan.previous_scan_id === null;
   const nothing = counts.new + counts.reopened + counts.no_longer_observed === 0;
   const shown: ScanFindingBrief[] = openGroup ? summary[openGroup] : [];
+  const caption =
+    since ??
+    (first
+      ? "First completed scan of this target — everything it found is new"
+      : `Since the previous completed scan${
+          scan?.previous_finished_at ? ` (${absoluteTime(scan.previous_finished_at)})` : ""
+        }`);
 
   return (
     <section aria-label="What changed" className="rounded-[var(--radius-md)] border border-border">
       <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-3 py-2">
         <span className="label-mono">What changed</span>
-        <span className="text-xs text-fg-muted">
-          {first
-            ? "First completed scan of this target — everything it found is new"
-            : `Since the previous completed scan${
-                summary.previous_finished_at ? ` (${absoluteTime(summary.previous_finished_at)})` : ""
-              }`}
-        </span>
+        <span className="text-xs text-fg-muted">{caption}</span>
       </header>
       <div className="grid grid-cols-3 gap-px bg-border">
         {GROUPS.map((g) => {
@@ -104,9 +124,9 @@ export function ScanChangeSummary({ summary }: { summary: ScanSummary }) {
         {nothing && !first ? "Nothing changed: " : ""}
         {counts.unchanged} seen again unchanged.
         {counts.not_checked > 0 &&
-          ` ${counts.not_checked} from the previous scan ${
+          ` ${counts.not_checked} from the previous ${previous} ${
             counts.not_checked === 1 ? "was" : "were"
-          } outside what this run looked at (a narrower profile, selection or scope), so ${
+          } ${notCheckedWhy}, so ${
             counts.not_checked === 1 ? "it is" : "they are"
           } not counted as gone.`}
       </p>

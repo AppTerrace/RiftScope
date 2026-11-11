@@ -27,6 +27,7 @@ from app.enums import (
 )
 from app.gate import TargetNotActionable, assert_actionable, evaluate_target
 from app.models import (
+    ApkAnalysis,
     CatalogFunction,
     Document,
     Finding,
@@ -670,11 +671,20 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
         "findings": _count(Finding),
         "scans": _count(Scan),
         "specs": _count(SpecDocument),
+        "apk_analyses": _count(ApkAnalysis),
         "verification_attempts": _count(VerificationAttempt),
     }
     # Children first: findings point at scans and catalog functions, which point at specs.
     # Schedules too: deleting them here keeps row locks ahead of the audit lock.
-    for model in (Finding, Scan, ScanSchedule, CatalogFunction, SpecDocument, VerificationAttempt):
+    for model in (
+        Finding,
+        Scan,
+        ScanSchedule,
+        CatalogFunction,
+        SpecDocument,
+        ApkAnalysis,
+        VerificationAttempt,
+    ):
         db.execute(delete(model).where(model.target_id == target.id))
     letter_id = target.letter_document_id
     audit.record(

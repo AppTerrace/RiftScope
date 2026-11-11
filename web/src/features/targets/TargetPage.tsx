@@ -14,6 +14,7 @@ import {
   PanelHeader,
   StatusDot,
 } from "@/components/ui";
+import { ApkPanel } from "@/features/apk/ApkPanel";
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
 import { FindingsPanel } from "@/features/findings/FindingsPanel";
@@ -137,6 +138,7 @@ export function TargetPage() {
         <div className="space-y-5">
           {can("targets:read") && <ScansPanel targetId={t.id} />}
           {can("targets:read") && <SchedulesPanel targetId={t.id} />}
+          {can("targets:read") && <ApkPanel targetId={t.id} />}
           {can("findings:read") && <FindingsPanel targetId={t.id} />}
           {can("audit:read") && <ActivityPanel targetId={t.id} />}
         </div>

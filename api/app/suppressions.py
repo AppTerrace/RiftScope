@@ -113,14 +113,22 @@ def apply_to_new(db: Session, scan: Scan, finding: Finding) -> SuppressionRule |
 
     If an active rule of the scan's organization matches, the finding is created
     as false positive (and audited). Returns the rule that applied, if any."""
-    project = db.get(Project, scan.project_id)
+    return apply_to_created(db, finding, scan_id=scan.id)
+
+
+def apply_to_created(
+    db: Session, finding: Finding, *, scan_id: uuid.UUID | None = None
+) -> SuppressionRule | None:
+    """The same hook for a finding no scan made (an APK analysis): the rule is
+    looked up through the finding's own project."""
+    project = db.get(Project, finding.project_id)
     if project is None:
         return None
     with db.no_autoflush:  # the finding is still being assembled by the caller
         rule = active_rule_for(db, project.organization_id, finding)
     if rule is None:
         return None
-    _mark(db, finding, rule, actor=None, scan_id=scan.id)
+    _mark(db, finding, rule, actor=None, scan_id=scan_id)
     return rule
 
 

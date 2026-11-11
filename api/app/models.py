@@ -1058,3 +1058,47 @@ class FindingIssueLink(TimestampMixin, Base):
     )
     closed_comment_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class ApkAnalysis(TimestampMixin, Base):
+    """One static analysis of an uploaded Android app (APK) for a target — the
+    mobile client of that target. The file itself is not kept: only its hash,
+    what the app is (``report``) and what the checks found. Findings go into
+    ``findings`` like any engine's, with ``engine = 'apk'``. See app/apk/."""
+
+    __tablename__ = "apk_analyses"
+    __table_args__ = (Index("ix_apk_analyses_target_package", "target_id", "package"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    package: Mapped[str] = mapped_column(String(255), nullable=False)
+    app_label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    version_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    version_code: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    min_sdk: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    target_sdk: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Components, permissions, signing certificates, hosts — what the page shows.
+    report: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # Per check: findings kept, whether it looked at everything, and why not.
+    checks: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    # Why the results are incomplete ("" = every check looked at everything).
+    partial_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Ids of the findings this analysis produced or re-observed.
+    finding_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    findings_new: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    findings_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    findings_reopened: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # What changed against the previous analysis of the same app on this
+    # target: new, reopened and no-longer-observed findings (None for the first).
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+    uploader: Mapped["User"] = relationship(lazy="joined", foreign_keys=[uploaded_by])

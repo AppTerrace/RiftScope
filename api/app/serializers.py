@@ -197,6 +197,48 @@ def spec_detail_out(spec):
     )
 
 
+def apk_analysis_out(analysis):
+    from app.schemas import ApkAnalysisOut
+
+    return ApkAnalysisOut(**_apk_analysis_fields(analysis))
+
+
+def apk_analysis_detail_out(analysis):
+    from app.schemas import ApkAnalysisDetailOut
+
+    return ApkAnalysisDetailOut(
+        **_apk_analysis_fields(analysis),
+        report=analysis.report or {},
+        checks=analysis.checks or {},
+        summary=analysis.summary,
+        finding_ids=[str(i) for i in (analysis.finding_ids or [])],
+    )
+
+
+def _apk_analysis_fields(analysis) -> dict:
+    who = analysis.uploader
+    return {
+        "id": analysis.id,
+        "project_id": analysis.project_id,
+        "target_id": analysis.target_id,
+        "filename": analysis.filename,
+        "size": analysis.size,
+        "sha256": analysis.sha256,
+        "package": analysis.package,
+        "app_label": analysis.app_label,
+        "version_name": analysis.version_name,
+        "version_code": analysis.version_code,
+        "min_sdk": analysis.min_sdk,
+        "target_sdk": analysis.target_sdk,
+        "partial_reason": analysis.partial_reason,
+        "findings_new": analysis.findings_new,
+        "findings_total": analysis.findings_total,
+        "findings_reopened": analysis.findings_reopened,
+        "uploaded_by_name": (who.name or who.email) if who else "",
+        "created_at": analysis.created_at,
+    }
+
+
 def finding_row_out(finding, hostname: str, in_latest_scan: bool = True):
     from app.schemas import FindingRowOut
 
