@@ -62,21 +62,60 @@ def _vtuple(v: str) -> tuple[int, ...]:
     return tuple(int(p) for p in re.findall(r"\d+", v)) or (0,)
 
 
-_LETTERED = re.compile(r"^(\d+(?:\.\d+)*)([a-z])$")
+# A version as a library states it: dotted numbers, OpenSSL's patch letters
+# (1.1.1k; after z come za, zb, …), and a qualifier (-RC1, -android, +build).
+_COMPONENT_VERSION = re.compile(r"^v?(\d+(?:\.\d+)*)([a-z]{1,2}(?![a-z0-9]))?[-._+~]?(.*)$")
+# Qualifiers that come before the release they name, in their order.
+_PRE_RELEASE = (
+    ("snapshot", 1),
+    ("dev", 1),
+    ("preview", 1),
+    ("pre", 1),
+    ("alpha", 2),
+    ("beta", 3),
+    ("milestone", 4),
+    ("m", 4),
+    ("rc", 5),
+    ("cr", 5),
+)
+_PRE = re.compile(r"^(snapshot|dev|preview|pre|alpha|beta|milestone|m|rc|cr)[-._]?(\d*)(?![a-z])")
 
 
-def _vtuple_lettered(v: str) -> tuple[int, ...]:
-    """Like :func:`_vtuple`, and a trailing letter counts: OpenSSL's 1.1.1k is
-    later than 1.1.1 and earlier than 1.1.1l. Used where the version is read
-    whole from a file, not cut out of a banner (which loses the letter)."""
-    m = _LETTERED.match(v.strip().lower())
-    if m:
-        return (*_vtuple(m.group(1)), ord(m.group(2)) - 96)
-    return _vtuple(v)
+def _vtuple_lettered(v: str) -> tuple:
+    """A sort key for a version read whole from a file (a bundled library's),
+    not cut out of a banner — which loses everything after the digits.
+
+    - ``4.9`` and ``4.9.0`` are the same version;
+    - a trailing letter counts: OpenSSL's 1.1.1k is later than 1.1.1 and
+      earlier than 1.1.1l, and 1.0.2zd is later than 1.0.2z;
+    - a pre-release comes before its release: 4.9.0-RC1 is not yet 4.9.0;
+    - any other qualifier (``-android``, ``-fips``, build metadata) leaves the
+      version where it is."""
+    m = _COMPONENT_VERSION.match(v.strip().lower())
+    if not m:
+        return (_vtuple(v), 0, (0, 0), 0)
+    core = [int(p) for p in m.group(1).split(".")]
+    while len(core) > 1 and core[-1] == 0:
+        core.pop()
+    letters = m.group(2) or ""
+    letter_rank = 0
+    for ch in letters:
+        letter_rank = letter_rank * 27 + (ord(ch) - 96)
+    qualifier = m.group(3) or ""
+    pre = _PRE.match(qualifier)
+    if pre:
+        stage = dict(_PRE_RELEASE)[pre.group(1)]
+        # Before the release (0, 0): the stage, then its number.
+        return (tuple(core), letter_rank, (stage - 10, int(pre.group(2) or 0)), 0)
+    # 1.8.0_292: a numeric qualifier is one more step of the same version.
+    extra = int(qualifier) if qualifier.isdigit() and len(qualifier) < 10 else 0
+    return (tuple(core), letter_rank, (0, 0), extra)
 
 
 def _in_range(version: str, entry: dict, vtuple=_vtuple) -> bool:
     exact = entry.get("affected") or entry.get("versions")
+    if isinstance(exact, str):
+        exact = [exact]  # one version given bare; "in" would match part of it
     if exact and version in exact:
         return True
     v = vtuple(version)

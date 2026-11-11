@@ -28,7 +28,7 @@ MAX_LIBRARIES = 2_000
 MAX_MARKER_FILES = 3_000
 MAX_MARKER_BYTES = 4_096
 
-_VERSION = re.compile(r"^\d+(?:\.\d+){0,4}[a-z]?(?:[-.+][A-Za-z0-9]+){0,4}$")
+_VERSION = re.compile(r"^\d+(?:\.\d+){0,4}[a-z]{0,2}(?:[-.+][A-Za-z0-9]+){0,4}$")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 _VERSION_FILE = re.compile(r"^META-INF/([A-Za-z0-9._-]+)\.version$")
 _POM = re.compile(r"^META-INF/maven/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pom\.properties$")
@@ -75,7 +75,7 @@ _MARKERS: tuple[_Marker, ...] = (
         "OpenSSL",
         ("openssl",),
         b"OpenSSL ",
-        re.compile(rb"OpenSSL (\d+\.\d+\.\d+[a-z]?)\s{1,3}\d{1,2} [A-Z][a-z]{2} \d{4}"),
+        re.compile(rb"OpenSSL (\d+\.\d+\.\d+[a-z]{0,2})\s{1,3}\d{1,2} [A-Z][a-z]{2} \d{4}"),
     ),
     _Marker(
         "libcurl",
@@ -214,6 +214,18 @@ class Libraries:
             if marker.anchor not in data:
                 continue
             for n, m in enumerate(marker.regex.finditer(data)):
-                self.add(marker.name, m.group(1).decode("ascii", "replace"), source, marker.names)
+                version = m.group(1).decode("ascii", "replace")
+                # A library its marker file already named (pom.properties for
+                # okhttp, say) is that library, not a second one: listed twice
+                # it would be reported twice for each CVE.
+                if not self._known(marker, version):
+                    self.add(marker.name, version, source, marker.names)
                 if n >= 20:
                     break
+
+    def _known(self, marker: _Marker, version: str) -> bool:
+        wanted = {n.lower() for n in marker.names}
+        return any(
+            lib.version == version and lib.name != marker.name and wanted & set(lib.names)
+            for lib in self._found.values()
+        )

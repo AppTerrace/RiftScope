@@ -34,8 +34,14 @@ TYPE_INT_BOOLEAN = 0x12
 
 MAX_ELEMENTS = 100_000
 MAX_DEPTH = 100
-MAX_ATTRIBUTES = 4_096
 MAX_STRING_BYTES = 256 * 1024
+# All the text one string pool may hand out, decoded. Strings are cut to
+# MAX_STRING_BYTES each, but a pool can point a million indexes at long,
+# overlapping stretches of the same bytes: without a total, a file of a few
+# hundred kilobytes decodes into gigabytes.
+MAX_POOL_TEXT = 48 * 1024 * 1024
+# The character data of one document, all elements together.
+MAX_DOCUMENT_TEXT = 8 * 1024 * 1024
 
 # Framework attribute ids for the attributes the checks read. The framework
 # identifies an attribute by this id, not by its name, and some build tools
@@ -62,9 +68,12 @@ ATTR_NAMES = {
     0x01010270: "targetSdkVersion",
     0x01010272: "testOnly",
     0x01010280: "allowBackup",
+    0x010104EB: "fullBackupContent",
     0x010104EC: "usesCleartextTraffic",
     0x01010527: "networkSecurityConfig",
+    0x0101063E: "dataExtractionRules",
 }
+_FRAMEWORK_NAMES = frozenset(ATTR_NAMES.values())
 
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -96,7 +105,10 @@ class StringPool:
             self._end = offset + styles_start
         # A count larger than the chunk can hold is a lie; trust the bytes.
         self.count = max(0, min(count, (self.chunk_end - self._offsets) // 4))
+        # By where the string is, not by its index: two indexes that point at
+        # the same bytes are one string, held once.
         self._cache: dict[int, str] = {}
+        self._decoded = 0
 
     def __len__(self) -> int:
         return self.count
@@ -106,14 +118,17 @@ class StringPool:
         "no string" throughout the format)."""
         if index < 0 or index >= self.count:
             return ""
-        hit = self._cache.get(index)
+        (rel,) = struct.unpack_from("<I", self._data, self._offsets + index * 4)
+        hit = self._cache.get(rel)
         if hit is not None:
             return hit
-        (rel,) = struct.unpack_from("<I", self._data, self._offsets + index * 4)
+        if self._decoded > MAX_POOL_TEXT:
+            raise AxmlError("the strings of this file are larger than can be read")
         # Control characters (a NUL above all) have no business in a name or a
         # value, and the database cannot store one.
         value = _CONTROL.sub("", self._decode(self._base + rel))
-        self._cache[index] = value
+        self._decoded += len(value)
+        self._cache[rel] = value
         return value
 
     def _decode(self, pos: int) -> str:
@@ -169,7 +184,9 @@ class Attr:
             return self.text
         if self.type == TYPE_INT_BOOLEAN:
             return self.data != 0
-        if self.type in (TYPE_INT_DEC, TYPE_INT_HEX):
+        if 0x10 <= self.type <= 0x1F:
+            # Every integer type (decimal, hex, a colour): the platform reads
+            # any of them as a number, and as "true" when it is not zero.
             return self.data
         if self.is_reference:
             return None
@@ -182,6 +199,10 @@ class Element:
     attrs: dict[str, Attr] = field(default_factory=dict)
     children: list[Element] = field(default_factory=list)
     text: str = ""  # character data directly inside the element
+    # On the root: the document stops before its end (a chunk that runs past
+    # the file, an element never closed). What was read is kept, and whoever
+    # reads it must not take it for the whole.
+    truncated: bool = False
 
     def all(self, tag: str) -> list[Element]:
         return [c for c in self.children if c.tag == tag]
@@ -223,16 +244,23 @@ def _parse(data: bytes) -> Element:
     root: Element | None = None
     stack: list[Element] = []
     elements = 0
+    text_left = MAX_DOCUMENT_TEXT
+    truncated = False
+    started = False  # the first node has been read
     while pos + 8 <= len(data):
         kind, chunk_header, size = struct.unpack_from("<HHI", data, pos)
         if size < 8 or chunk_header < 8 or chunk_header > size or pos + size > len(data):
-            break  # truncated or nonsensical: keep what was read
-        if kind == RES_STRING_POOL and pool is None:
+            truncated = True  # cut short or nonsensical: keep what was read
+            break
+        if kind == RES_STRING_POOL and not started:
+            # The platform uses the pool and the resource map that stand last
+            # before the first node; an earlier one is a decoy.
             pool = StringPool(data, pos)
-        elif kind == RES_XML_RESOURCE_MAP:
+        elif kind == RES_XML_RESOURCE_MAP and not started:
             n = (size - chunk_header) // 4
             resource_map = struct.unpack_from(f"<{n}I", data, pos + chunk_header)
         elif kind == RES_XML_START_ELEMENT and pool is not None:
+            started = True
             elements += 1
             if elements > MAX_ELEMENTS:
                 raise AxmlError("the document has too many elements")
@@ -254,10 +282,17 @@ def _parse(data: bytes) -> Element:
             and len(stack[-1].text) < MAX_STRING_BYTES
         ):
             (index,) = struct.unpack_from("<I", data, pos + chunk_header)
-            stack[-1].text += pool.get(index)
+            more = pool.get(index)
+            text_left -= len(more)
+            if text_left < 0:
+                raise AxmlError("the document holds more text than can be read")
+            stack[-1].text += more
+        elif 0x0100 <= kind <= 0x017F:
+            started = True  # a namespace: a node all the same
         pos += size
     if root is None:
         raise AxmlError("the document has no elements")
+    root.truncated = truncated or bool(stack)
     return root
 
 
@@ -277,16 +312,28 @@ def _start_element(
     if attr_size < 20:
         return el
     at = base + attr_start
-    for _ in range(min(attr_count, MAX_ATTRIBUTES)):
+    by_id: set[str] = set()  # names this element holds by a framework id
+    for _ in range(attr_count):
         if at + 20 > pos + size:
             break
         _ans, aname, raw, _vsize, _res0, vtype, vdata = struct.unpack_from("<IIIHBBI", data, at)
         at += attr_size
         res_id = resource_map[aname] if aname < len(resource_map) else 0
-        text = pool.get(vdata) if vtype == TYPE_STRING else pool.get(raw)
-        attr_name = pool.get(aname) or ATTR_NAMES.get(res_id, "")
-        if not attr_name:
+        known = ATTR_NAMES.get(res_id)
+        # The platform reads a framework attribute by its id and nothing else.
+        # So an attribute is what its id says, whatever it is called; and one
+        # that only carries the name of android:debuggable — with no id, or
+        # with another attribute's — does not stand in for the real one.
+        attr_name = known or pool.get(aname)
+        if not attr_name or (res_id and not known and attr_name in _FRAMEWORK_NAMES):
             continue
-        # A repeated attribute keeps its first value.
-        el.attrs.setdefault(attr_name, Attr(attr_name, res_id, vtype, vdata, text))
+        text = pool.get(vdata) if vtype == TYPE_STRING else pool.get(raw)
+        attr = Attr(attr_name, res_id, vtype, vdata, text)
+        if known:
+            # A repeated attribute keeps its first value.
+            if attr_name not in by_id:
+                by_id.add(attr_name)
+                el.attrs[attr_name] = attr
+        else:
+            el.attrs.setdefault(attr_name, attr)
     return el

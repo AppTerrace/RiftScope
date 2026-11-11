@@ -67,10 +67,14 @@ class NetworkConfig:
     """What the network security configuration says, outside debug-overrides."""
 
     path: str = ""
+    truncated: bool = False  # the file stops before its end
     cleartext_base: bool | None = None  # base-config cleartextTrafficPermitted
     cleartext_domains: list[str] = field(default_factory=list)
     user_ca: bool = False
     user_ca_where: list[str] = field(default_factory=list)
+    # Does a <base-config> name its own trust anchors? Without them the
+    # platform's default applies, which below API 24 includes user CAs.
+    base_anchors: bool = False
 
 
 @dataclass
@@ -93,6 +97,11 @@ class Context:
     # Checks that had nothing to check against, with why: not a clean result,
     # and not a failure either.
     skipped: dict[str, str] = field(default_factory=dict)
+    # Per check: the findings it stopped reporting one by one at a cap, by the
+    # start of their key ("exported:activity:"). Which ones fall inside the
+    # cap changes from build to build, so one of these that is not reported is
+    # not thereby gone (app/apk/scope.py).
+    capped: dict[str, list[str]] = field(default_factory=dict)
 
     def unfinished(self, check: str, why: str) -> None:
         bucket = self.incomplete.setdefault(check, [])
@@ -217,7 +226,9 @@ def _guard(permission: str, m: Manifest) -> str:
     level = m.declared_permissions.get(permission)
     if level is None:
         return "ok"  # the platform's or another app's permission: not ours to judge
-    return "ok" if level.startswith("signature") else "weak"
+    # "unknown": the level is a resource that could not be read. The check is
+    # marked incomplete for it; nobody is accused on a guess.
+    return "ok" if level.startswith(("signature", "internal", "unknown")) else "weak"
 
 
 def _exposure(c: Component, m: Manifest) -> tuple[str, str] | None:
@@ -318,6 +329,7 @@ def _exported(ctx: Context) -> Iterator[RawFinding]:
             ],
         )
     for kind, count in left_out.items():
+        ctx.capped.setdefault(MANIFEST, []).append(f"exported:{kind}:")
         ctx.note(
             MANIFEST,
             f"{count} more exported {kind} component(s) are not reported one by one "
@@ -325,13 +337,40 @@ def _exported(ctx: Context) -> Iterator[RawFinding]:
         )
 
 
+# Manifest attributes a verdict of this check rests on. One that is a reference
+# to a resource that could not be read leaves that verdict open.
+_MANIFEST_VERDICT_ATTRS = frozenset(
+    {
+        "debuggable",
+        "allowBackup",
+        "testOnly",
+        "exported",
+        "enabled",
+        "permission",
+        "readPermission",
+        "writePermission",
+        "protectionLevel",
+        "minSdkVersion",
+        "targetSdkVersion",
+        # A component or a deep-link scheme that cannot be named is one the
+        # check did not judge.
+        "name",
+        "scheme",
+    }
+)
+
+
 def check_manifest(ctx: Context) -> Iterator[RawFinding]:
     m = ctx.manifest
     target = m.effective_target_sdk()
     minimum = m.effective_min_sdk()
     for name in m.unresolved:
-        if name in ("debuggable", "allowBackup", "testOnly", "exported", "permission"):
+        if name in _MANIFEST_VERDICT_ATTRS:
             ctx.unfinished(MANIFEST, f"android:{name} points at a resource that could not be read")
+    for why in m.unread:
+        ctx.unfinished(MANIFEST, why)
+    # An SDK level that could not be read is not API 1: nothing is said of it.
+    sdk_known = not ({"minSdkVersion", "targetSdkVersion"} & set(m.unresolved))
 
     if m.debuggable:
         yield _finding(
@@ -428,7 +467,7 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
 
     yield from _exported(ctx)
 
-    if target < 31:
+    if sdk_known and target < 31:
         missing = [
             text
             for level, text in (
@@ -466,7 +505,7 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             references=[f"{_DOCS}/google/play/requirements/target-sdk", _cwe(1104)],
         )
 
-    if minimum < 24:
+    if sdk_known and minimum < 24:
         yield _finding(
             ctx,
             MANIFEST,
@@ -579,10 +618,11 @@ def read_network_config(data: bytes, path: str) -> NetworkConfig:
     """The parts of a network security configuration the checks need.
     ``debug-overrides`` is ignored: it applies only to a debuggable build."""
     root = axml.parse(data)
-    cfg = NetworkConfig(path=path)
+    cfg = NetworkConfig(path=path, truncated=root.truncated)
     base = root.first("base-config")
     if base is not None:
         cfg.cleartext_base = _flag(base, "cleartextTrafficPermitted")
+        cfg.base_anchors = base.first("trust-anchors") is not None
         if _user_anchors(base):
             cfg.user_ca = True
             cfg.user_ca_where.append("base-config")
@@ -624,6 +664,8 @@ def load_network_config(ctx: Context) -> None:
             continue
         try:
             ctx.network_config = read_network_config(ctx.apk.read(name, MAX_NSC_BYTES), name)
+            if ctx.network_config.truncated:
+                ctx.unfinished(NETWORK, f"{name} stops before its end: what follows was not read")
             return
         except (Incomplete, axml.AxmlError) as e:
             ctx.unfinished(NETWORK, f"the network security configuration could not be read ({e})")
@@ -645,15 +687,42 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
     for why in ctx.corpus.skipped_code + ctx.corpus.skipped_content:
         ctx.unfinished(NETWORK, why)
 
-    # Cleartext for every host. A network security configuration, when the
-    # platform honours one (API 24+), overrides the manifest attribute.
+    # What a check here says about a default rests on the SDK levels, and what
+    # it says about the manifest's own switch rests on reading it.
+    unread = set(m.unresolved)
+    sdk_known = not ({"minSdkVersion", "targetSdkVersion"} & unread)
+    for name in ("usesCleartextTraffic", "minSdkVersion", "targetSdkVersion"):
+        if name in unread:
+            ctx.unfinished(NETWORK, f"android:{name} points at a resource that could not be read")
+
+    # Cleartext for every host. Where a network security configuration is
+    # declared, the platform (API 24+) takes the answer from it alone and
+    # ignores android:usesCleartextTraffic; what its <base-config> does not
+    # say is the default of the API level the app targets.
     reason = ""
-    if cfg is not None and cfg.cleartext_base is not None:
+    if cfg is not None:
         if cfg.cleartext_base:
             reason = f'{cfg.path}: <base-config cleartextTrafficPermitted="true">'
+        elif cfg.cleartext_base is None and sdk_known and target < 28:
+            reason = (
+                f"{cfg.path} does not set cleartextTrafficPermitted for all hosts and "
+                f"targetSdkVersion is {target}; below 28 the default is to allow cleartext"
+            )
+        elif m.uses_cleartext is True and sdk_known and m.effective_min_sdk() < 24:
+            reason = (
+                '<application android:usesCleartextTraffic="true">, which Android below 7.0 '
+                "follows: there the network security configuration is not read, and the app "
+                f"installs from API {m.effective_min_sdk()}"
+            )
     elif m.uses_cleartext is True:
         reason = '<application android:usesCleartextTraffic="true">'
-    elif m.uses_cleartext is None and target < 28 and (cfg is not None or not declares_config):
+    elif (
+        m.uses_cleartext is None
+        and "usesCleartextTraffic" not in unread
+        and sdk_known
+        and target < 28
+        and not declares_config
+    ):
         reason = (
             f"android:usesCleartextTraffic is not set and targetSdkVersion is {target}; "
             "below 28 the default is to allow cleartext"
@@ -674,6 +743,8 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             confidence=Confidence.HIGH,
             cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
             evidence=reason,
+            # Where it was filed before this distinction was made: under the
+            # configuration only when its base-config says so in as many words.
             where=cfg.path if cfg is not None and cfg.cleartext_base else "AndroidManifest.xml",
             remediation=(
                 'Serve everything over HTTPS and set android:usesCleartextTraffic="false", or in '
@@ -709,7 +780,37 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             references=[_NSC_DOC, _cwe(319)],
         )
 
-    if cfg is not None and cfg.user_ca:
+    # With a configuration whose <base-config> names no trust anchors, the
+    # platform's default anchors apply: below API 24 they include user CAs.
+    user_ca_by_default = (
+        cfg is not None and not cfg.user_ca and not cfg.base_anchors and sdk_known and target < 24
+    )
+    if cfg is not None and user_ca_by_default:
+        yield _finding(
+            ctx,
+            NETWORK,
+            "user_ca_trusted",
+            title="App trusts user-installed CA certificates",
+            description=(
+                f"The app targets API {target}, and its network security configuration names no "
+                "trust anchors for all hosts. Below API 24 the default is then to trust CA "
+                "certificates the user installed, so any CA added to the device can issue "
+                "certificates the app accepts."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
+            evidence=(
+                f"targetSdkVersion: {target}; {cfg.path} has no <trust-anchors> in a <base-config>"
+            ),
+            where=cfg.path,
+            remediation=(
+                "Target API 24 or later, where only system CAs are trusted by default, or give "
+                'the <base-config> the trust anchors <certificates src="system"/>.'
+            ),
+            references=[_NSC_DOC, _cwe(295)],
+        )
+    elif cfg is not None and cfg.user_ca:
         yield _finding(
             ctx,
             NETWORK,
@@ -734,7 +835,7 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             ),
             references=[_NSC_DOC, _cwe(295)],
         )
-    elif cfg is None and not declares_config and target < 24:
+    elif cfg is None and not declares_config and sdk_known and target < 24:
         yield _finding(
             ctx,
             NETWORK,
@@ -832,7 +933,7 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
     if s.detail:
         ctx.unfinished(SIGNING, s.detail)
 
-    if not s.signed:
+    if not s.signed and not s.block_unreadable:
         yield _finding(
             ctx,
             SIGNING,
@@ -853,7 +954,7 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
         )
         return
 
-    if s.v1 and not (s.v2 or s.v3):
+    if s.v1 and not (s.v2 or s.v3) and not s.block_unreadable:
         yield _finding(
             ctx,
             SIGNING,
@@ -1364,7 +1465,7 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
 
 # ── apk_components ───────────────────────────────────────────────────────────
 
-_CWE_ID = re.compile(r"^CWE-\d{1,6}$")
+_CWE_ID = re.compile(r"^CWE-[0-9]{1,6}$")
 
 
 def check_components(ctx: Context) -> Iterator[RawFinding]:
@@ -1374,10 +1475,15 @@ def check_components(ctx: Context) -> Iterator[RawFinding]:
     for why in libraries.skipped + ctx.corpus.skipped_code + ctx.corpus.skipped_content:
         ctx.unfinished(COMPONENTS, why)
     found = libraries.all()
-    if ctx.cve_feed is None:
+    if ctx.cve_feed is None or len(ctx.cve_feed) == 0:
         ctx.skipped[COMPONENTS] = (
-            f"No CVE feed is imported, so the {len(found)} libraries identified were not "
-            "checked for known CVEs. Import one under Licensing & Offline."
+            (
+                "No CVE feed is imported"
+                if ctx.cve_feed is None
+                else "The imported CVE feed has no entries"
+            )
+            + f", so the {len(found)} libraries identified were not checked for known CVEs. "
+            "Import one under Licensing & Offline."
         )
         return
     if not found:
@@ -1428,6 +1534,7 @@ def check_components(ctx: Context) -> Iterator[RawFinding]:
                 references=[f"https://nvd.nist.gov/vuln/detail/{hit.cve}", _cwe(1395)],
             )
     if left_out:
+        ctx.capped.setdefault(COMPONENTS, []).append("vulnerable_component:")
         ctx.note(
             COMPONENTS,
             f"{left_out} more known CVE(s) in bundled libraries are not reported one by one "

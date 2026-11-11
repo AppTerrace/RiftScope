@@ -71,6 +71,7 @@ class Manifest:
     network_security_config: str | None = ""
     shared_user_id: str = ""
     application_permission: str = ""
+    application_enabled: bool = True  # <application android:enabled>
     uses_permissions: list[str] = field(default_factory=list)
     # Permissions this app declares: name -> protection level, lower-cased
     # ("normal", "dangerous", "signature", "signature|privileged", …).
@@ -78,6 +79,9 @@ class Manifest:
     components: list[Component] = field(default_factory=list)
     # Resource references that could not be resolved, by attribute name.
     unresolved: list[str] = field(default_factory=list)
+    # Why not all of the manifest was read, as sentences: it stops before its
+    # end, or holds more of something than is read.
+    unread: list[str] = field(default_factory=list)
 
     def effective_target_sdk(self) -> int:
         """The platform treats a missing targetSdkVersion as minSdkVersion, and
@@ -90,7 +94,13 @@ class Manifest:
         return self.min_sdk if self.min_sdk is not None else 1
 
 
-_PROTECTION = {0: "normal", 1: "dangerous", 2: "signature", 3: "signature|privileged"}
+_PROTECTION = {
+    0: "normal",
+    1: "dangerous",
+    2: "signature",
+    3: "signature|privileged",
+    4: "internal",  # granted by the system to a role, never on request
+}
 
 
 def _protection_level(value: str | bool | int | None) -> str:
@@ -131,7 +141,8 @@ class _Reader:
         if v is None:
             return None
         if isinstance(v, str):
-            return v.strip().lower() == "true"
+            # As the platform reads a boolean given as text.
+            return v.strip().lower() in ("true", "1")
         return bool(v)
 
     def number(self, el: Element, name: str) -> int | None:
@@ -158,6 +169,8 @@ def read(root: Element, resolve: Resolver | None = None) -> Manifest:
     """Build the model from the manifest's root element. ``resolve`` turns a
     resource id into its value (see app/apk/arsc.py)."""
     m = Manifest()
+    if root.truncated:
+        m.unread.append("AndroidManifest.xml stops before its end: what follows was not read")
     r = _Reader(resolve, m.unresolved)
     m.package = r.text(root, "package")
     m.version_name = r.text(root, "versionName")[:100]
@@ -169,19 +182,25 @@ def read(root: Element, resolve: Resolver | None = None) -> Manifest:
         m.min_sdk = r.number(sdk, "minSdkVersion")
         m.target_sdk = r.number(sdk, "targetSdkVersion")
 
+    requested: set[str] = set()
     for el in root.children:
         if el.tag in ("uses-permission", "uses-permission-sdk-23"):
             name = r.text(el, "name")
-            if (
-                name
-                and name not in m.uses_permissions
-                and len(m.uses_permissions) < MAX_PERMISSIONS
-            ):
+            if name and name not in requested:
+                if len(requested) >= MAX_PERMISSIONS:
+                    _note(m, f"more than {MAX_PERMISSIONS:,} permissions are requested")
+                    continue
+                requested.add(name)
                 m.uses_permissions.append(name)
         elif el.tag == "permission":
             name = r.text(el, "name")
-            if name and len(m.declared_permissions) < MAX_PERMISSIONS:
-                m.declared_permissions[name] = _protection_level(r.value(el, "protectionLevel"))
+            if name and len(m.declared_permissions) >= MAX_PERMISSIONS:
+                _note(m, f"more than {MAX_PERMISSIONS:,} permissions are declared")
+            elif name:
+                level = r.value(el, "protectionLevel")
+                # A level that could not be read is not "normal": it is unknown.
+                unread = level is None and "protectionLevel" in el.attrs
+                m.declared_permissions[name] = "unknown" if unread else _protection_level(level)
 
     app = root.first("application")
     if app is None:
@@ -194,35 +213,54 @@ def read(root: Element, resolve: Resolver | None = None) -> Manifest:
     m.test_only = bool(r.flag(app, "testOnly"))
     m.uses_cleartext = r.flag(app, "usesCleartextTraffic")
     m.application_permission = r.text(app, "permission")
+    m.application_enabled = r.flag(app, "enabled") is not False
     if "networkSecurityConfig" in app.attrs:
         path = r.text(app, "networkSecurityConfig")
         m.network_security_config = path or None
 
     for el in app.children:
         kind = COMPONENT_TAGS.get(el.tag)
-        if kind is None or len(m.components) >= MAX_COMPONENTS:
+        if kind is None:
             continue
+        if len(m.components) >= MAX_COMPONENTS:
+            _note(m, f"more than {MAX_COMPONENTS:,} components are declared")
+            break
         m.components.append(_component(el, kind, m, r))
     return m
+
+
+def _note(m: Manifest, why: str) -> None:
+    why = f"{why}: the rest were not read"
+    if why not in m.unread:
+        m.unread.append(why)
 
 
 def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
     filters = el.all("intent-filter")
     actions: list[str] = []
-    categories: set[str] = set()
+    seen_actions: set[str] = set()
     schemes: list[str] = []
+    launcher = False
     for f in filters:
+        own_actions: set[str] = set()
+        own_categories: set[str] = set()
         for child in f.children:
             if child.tag == "action":
                 name = r.text(child, "name")
-                if name and name not in actions:
+                own_actions.add(name)
+                if name and name not in seen_actions:
+                    seen_actions.add(name)
                     actions.append(name)
             elif child.tag == "category":
-                categories.add(r.text(child, "name"))
+                own_categories.add(r.text(child, "name"))
             elif child.tag == "data":
                 scheme = r.text(child, "scheme").lower()
                 if scheme and scheme not in schemes:
                     schemes.append(scheme)
+        # The launcher entry is one filter with both: MAIN in one filter and
+        # LAUNCHER in another is not it.
+        if "android.intent.action.MAIN" in own_actions and own_categories & _LAUNCHER_CATEGORIES:
+            launcher = True
 
     explicit = r.flag(el, "exported")
     if explicit is not None:
@@ -240,14 +278,14 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
     return Component(
         kind=kind,
         name=_class_name(m.package, r.text(el, "name"))[:300],
-        enabled=True if enabled is None else enabled,
+        # A disabled application has no component that can be started.
+        enabled=(True if enabled is None else enabled) and m.application_enabled,
         exported=exported,
         exported_explicit=explicit is not None,
         permission=own_permission or m.application_permission,
         read_permission=r.text(el, "readPermission") if kind == "provider" else "",
         write_permission=r.text(el, "writePermission") if kind == "provider" else "",
-        launcher="android.intent.action.MAIN" in actions
-        and bool(categories & _LAUNCHER_CATEGORIES),
+        launcher=launcher,
         actions=actions[:20],
         schemes=schemes[:20],
         authorities=r.text(el, "authorities")[:300] if kind == "provider" else "",
