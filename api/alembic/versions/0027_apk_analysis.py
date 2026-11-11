@@ -11,8 +11,8 @@ Findings need no new column: an APK finding is an ordinary row with
 engine = 'apk' and a test_class of apk_manifest / apk_network / apk_signing /
 apk_secrets / apk_code.
 
-Revision ID: 0026
-Revises: 0025
+Revision ID: 0027
+Revises: 0026
 Create Date: 2026-11-11 00:00:00.000000
 """
 
@@ -23,8 +23,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0026"
-down_revision: str | None = "0025"
+revision: str = "0027"
+down_revision: str | None = "0026"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
