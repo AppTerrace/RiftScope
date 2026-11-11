@@ -189,7 +189,10 @@ The `/gallery` page renders every token and component.
   - **Engine settings** (`scanning/settings.py`): requests per second for each
     intensity, the request timeout, a **request budget** (a hard cap on what the
     built-in checks send in one scan), the **User-Agent** (so a target's owner
-    can recognise or allow-list assessment traffic), Nuclei's rate, built-in
+    can recognise or allow-list assessment traffic), Nuclei's rate and its
+    **time limit** (rate × limit is the most requests a Nuclei run can send; a
+    run stopped at the limit keeps what it found, is reported as partial, and
+    says how long a full run would need), built-in
     checks **switched off** for every scan, and the **approval policy** — anyone
     may approve, or a second person must (for destructive plans, or always).
     The values are frozen into each plan, so the reviewer approves exactly what

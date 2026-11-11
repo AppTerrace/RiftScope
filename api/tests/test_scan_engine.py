@@ -326,6 +326,25 @@ def test_plan_follows_settings_and_overrides(make_target) -> None:
     assert picked.second_approver_required is True
 
 
+def test_plan_says_how_much_nuclei_can_send_in_its_time_limit(make_target) -> None:
+    t = make_target(ready=True)
+    cfg = scan_settings.ScanSettings(nuclei_rate_limit=10, nuclei_timeout_seconds=1800)
+    plan = build_plan(
+        ScanProfile.FULL, ScanIntensity.PASSIVE, t, settings=cfg, use_nuclei=True,
+        nuclei_available=True,
+    )  # fmt: skip
+    assert plan.as_dict()["nuclei_timeout_seconds"] == 1800
+    assert any(
+        "at most 30 min at 10 requests/second (about 18,000 requests)" in n for n in plan.notes
+    )
+    # A plan made before the setting existed runs with the built-in limit.
+    from app.scanning.runner import _plan_settings
+
+    assert _plan_settings({})[-1] == scan_settings.DEFAULTS.nuclei_timeout_seconds
+    with pytest.raises(ValueError):
+        scan_settings.ScanSettings(nuclei_timeout_seconds=30)
+
+
 def test_stored_settings_survive_a_bad_value(db, make_user) -> None:
     from app.models import ScanSettingsRow
 
@@ -485,6 +504,7 @@ class _TimedOutEngine:
         from app.scanning.engines import EngineResult
         from app.scanning.normalize import RawFinding
 
+        self.timeout = kw.get("timeout")
         proxy = urlsplit(proxy_url)
         with socket.create_connection((proxy.hostname, proxy.port), timeout=5) as sock:
             sock.sendall(b"GET http://localhost:9/ HTTP/1.1\r\nHost: localhost:9\r\n\r\n")
@@ -513,7 +533,8 @@ def test_an_engine_at_its_time_limit_gives_a_partial_result_not_a_failure(
     from app.enums import ScanEngine
     from app.scanning import runner
 
-    monkeypatch.setitem(runner.ENGINES, ScanEngine.NUCLEI, _TimedOutEngine())
+    engine = _TimedOutEngine()
+    monkeypatch.setitem(runner.ENGINES, ScanEngine.NUCLEI, engine)
     target = _ready_scannable_target(db, make_project, vuln_server)
     plan = build_plan(
         ScanProfile.FULL,
@@ -521,11 +542,14 @@ def test_an_engine_at_its_time_limit_gives_a_partial_result_not_a_failure(
         target,
         use_nuclei=True,
         nuclei_available=True,
-        settings=scan_settings.ScanSettings(rate_passive=50),
+        settings=scan_settings.ScanSettings(rate_passive=50, nuclei_timeout_seconds=1200),
     )
     scan = _approved_scan(db, target, plan)
     runner.execute(db, scan)
     db.commit()
+
+    # The engine ran with the time limit Scan configuration froze into the plan.
+    assert scan.plan["nuclei_timeout_seconds"] == 1200 and engine.timeout == 1200
 
     # The scan finishes and says its result is partial…
     assert scan.status == ScanStatus.COMPLETED, scan.error

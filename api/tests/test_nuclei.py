@@ -163,6 +163,38 @@ def test_time_limit_keeps_the_findings_so_far_and_says_how_far_it_got(monkeypatc
     result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir="/tpl", timeout=1)
     assert result.timed_out and len(result.findings) == 1 and result.requests == 940
     assert result.detail.startswith("stopped at its 1 s time limit, 62% through its requests —")
+    # 940 of 1,500 requests in 1 s: the rest of the run is worked out from that pace.
+    assert "at this pace a full run needs about 2 s;" in result.detail
+    assert "raise the Nuclei time limit or the Nuclei rate in Scan configuration" in result.detail
+
+
+def test_full_run_estimate_is_left_out_when_nuclei_gave_no_totals() -> None:
+    assert engines._full_run_estimate({}, 900) == ""
+    assert engines._full_run_estimate({"requests": 0, "total": 500}, 900) == ""
+    # 18,000 of 30,000 requests in 15 min -> 25 min for all of them.
+    assert engines._full_run_estimate({"requests": 18000, "total": 30000}, 900) == (
+        " at this pace a full run needs about 25 min;"
+    )
+
+
+def test_the_time_limit_defaults_to_scan_configuration(monkeypatch) -> None:
+    from app.scanning import settings as scan_settings
+
+    seen: list[float] = []
+
+    def fake_wait(proc, limit, halt_check, on_line=None):
+        seen.append(limit)
+        return "", "", ""
+
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    monkeypatch.setattr(engines.subprocess, "Popen", _FakePopen())
+    monkeypatch.setattr(engines, "_wait", fake_wait)
+    NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir="/tpl")
+    NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir="/tpl", timeout=120)
+    assert seen == [scan_settings.DEFAULTS.nuclei_timeout_seconds, 120]
+    # At the default rate the default limit has room for a full template library.
+    d = scan_settings.DEFAULTS
+    assert d.nuclei_rate_limit * d.nuclei_timeout_seconds >= 50_000
 
 
 def test_a_run_that_ends_by_itself_is_not_timed_out(monkeypatch) -> None:
