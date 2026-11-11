@@ -28,7 +28,7 @@ from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_ROW_HEIGHT_RULE
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Pt, RGBColor, Twips
+from docx.shared import Emu, Pt, RGBColor, Twips
 from docx.table import Table, _Cell
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
@@ -177,19 +177,23 @@ def _run(
 ) -> Run:
     """Add text to a paragraph. ``track`` is letter-spacing in points."""
     run = p.add_run(_lines(text))
-    rpr = run._r.get_or_add_rPr()
+    # Written straight into the run's properties, in schema order: a report
+    # has thousands of runs and python-docx's setters search for each one.
+    rpr = _el("w:rPr")
     if mono:
         _fonts(rpr, MONO_FONT)
     if bold:
-        run.font.bold = True
+        rpr.append(_el("w:b"))
     if caps:
-        run.font.all_caps = True
+        rpr.append(_el("w:caps"))
     if colour:
-        run.font.color.rgb = _rgb(colour)
+        rpr.append(_el("w:color", val=hex_plain(colour)))
     if track:
-        _place(rpr, _el("w:spacing", val=round(track * 20)), _RPR)
+        rpr.append(_el("w:spacing", val=round(track * 20)))
     if size:
-        run.font.size = Pt(size)
+        rpr.append(_el("w:sz", val=round(size * 2)))
+    if len(rpr):
+        run._r.insert(0, rpr)
     return run
 
 
@@ -229,16 +233,21 @@ def _fmt(
     right: int = 0,
     line: float = 1.0,
 ) -> Paragraph:
-    pf = p.paragraph_format
-    pf.space_before = Pt(before)
-    pf.space_after = Pt(after)
-    pf.line_spacing = line
-    if left:
-        pf.left_indent = Twips(left)
-    if right:
-        pf.right_indent = Twips(right)
+    """Spacing (points), indents (twips) and line height (a multiple) of a
+    paragraph; ``keep`` keeps it on the page of the paragraph after it."""
+    ppr = p._p.get_or_add_pPr()
     if keep:
-        pf.keep_with_next = True
+        _place(ppr, _el("w:keepNext"), _PPR)
+    spacing = _el(
+        "w:spacing",
+        before=round(before * 20),
+        after=round(after * 20),
+        line=round(line * 240),
+        lineRule="auto",
+    )
+    _place(ppr, spacing, _PPR)
+    if left or right:
+        _place(ppr, _el("w:ind", left=left, right=right), _PPR)
     if align is not None:
         p.alignment = align
     return p
@@ -412,8 +421,17 @@ def _middle(*cells: _Cell) -> None:
 
 
 def _span(cells: list[_Cell], first: int, last: int) -> _Cell:
-    """Merge ``cells[first..last]`` of one row into a single cell."""
-    return cells[first] if first == last else cells[first].merge(cells[last])
+    """Merge ``cells[first..last]`` of one row (still unmerged) into one cell."""
+    cell = cells[first]
+    if last > first:
+        tc = cell._tc
+        width = sum(other._tc.width or 0 for other in cells[first : last + 1])
+        row = tc.getparent()
+        for other in cells[first + 1 : last + 1]:
+            row.remove(other._tc)
+        tc.grid_span = last - first + 1
+        tc.width = Emu(width)
+    return cell
 
 
 # ── Formatting of values ─────────────────────────────────────────────────────
@@ -481,6 +499,11 @@ def _setup(doc: DocxDocument, dataset: dict, kind: str, lang: str) -> None:
         style.paragraph_format.space_after = Pt(after)
         style.paragraph_format.line_spacing = 1.0
         style.paragraph_format.keep_with_next = True
+
+    # python-docx's template leaves out an attribute the schema requires.
+    zoom = doc.settings.element.find(qn("w:zoom"))
+    if zoom is not None and zoom.get(qn("w:percent")) is None:
+        zoom.set(qn("w:percent"), "100")
 
     props = doc.core_properties
     props.title = f"{t(lang, f'title.{kind}')} — {dataset['project']['name']}"
