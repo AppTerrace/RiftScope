@@ -1,3 +1,4 @@
+import os
 import re
 import uuid
 from typing import Annotated
@@ -37,6 +38,7 @@ from app.schemas import (
     WordlistsOut,
 )
 from app.serializers import system_state_out
+from app.uploads import spool_bounded
 
 router = APIRouter(prefix="/system", tags=["system"])
 
@@ -124,16 +126,26 @@ async def upload_nuclei_templates(
     and used by future scans — the easy alternative to a signed bundle or a mount."""
     from app.scanning import nuclei
 
-    raw = await file.read()
-    if len(raw) > _MAX_TEMPLATES_BYTES:
-        raise HTTPException(
-            http_status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            f"Archive exceeds {_MAX_TEMPLATES_BYTES // (1024 * 1024)} MB",
-        )
+    filename = file.filename or "templates"
     try:
-        meta = nuclei.store_uploaded_archive(raw, file.filename or "templates")
+        suffix = nuclei.upload_suffix(filename)
     except ValueError as e:
         raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    # Copied to disk in bounded chunks: the archive is never held in memory, and
+    # an oversized one is refused before it is read.
+    path = await spool_bounded(
+        file,
+        _MAX_TEMPLATES_BYTES,
+        f"Archive exceeds {_MAX_TEMPLATES_BYTES // (1024 * 1024)} MB",
+        suffix=suffix,
+    )
+    try:
+        meta = nuclei.store_uploaded_archive_file(path, filename)
+    except ValueError as e:
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
     audit.record(
         db,
         actor=actor,

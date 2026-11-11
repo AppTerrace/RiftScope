@@ -17,6 +17,7 @@ import os
 import shutil
 import tarfile
 import tempfile
+import threading
 import zipfile
 from datetime import UTC, datetime
 
@@ -69,35 +70,43 @@ def _extract(archive: str, dest: str) -> None:
             tf.extractall(dest, filter="data")
 
 
-def store_uploaded_archive(data: bytes, filename: str) -> dict:
-    """Extract an uploaded templates archive, replacing any previous upload.
-    Raises ValueError on a bad archive or one with no templates."""
+def upload_suffix(filename: str) -> str:
+    """The archive suffix `_extract` keys on for an uploaded file name.
+    Raises ValueError when the name is not an accepted archive type."""
     name = filename.lower()
     if not name.endswith(UPLOAD_SUFFIXES):
         raise ValueError("Upload a .zip, .tar.gz, .tgz or .tar archive of Nuclei templates")
+    if name.endswith(".zip"):
+        return ".zip"
+    return ".tar.gz" if name.endswith((".tar.gz", ".tgz")) else ".tar"
+
+
+def store_uploaded_archive(data: bytes, filename: str) -> dict:
+    """Extract an uploaded templates archive, replacing any previous upload.
+    Raises ValueError on a bad archive or one with no templates."""
+    fd, tmp = tempfile.mkstemp(suffix=upload_suffix(filename))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        return store_uploaded_archive_file(tmp, filename)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def store_uploaded_archive_file(path: str, filename: str) -> dict:
+    """As store_uploaded_archive, for an archive already on disk. ``path`` must
+    end with the suffix ``upload_suffix(filename)`` returns."""
+    upload_suffix(filename)
     dest = uploaded_dir()
     if os.path.exists(dest):
         shutil.rmtree(dest)
     os.makedirs(dest, exist_ok=True)
-    suffix = (
-        ".zip"
-        if name.endswith(".zip")
-        else ".tar.gz"
-        if name.endswith((".tar.gz", ".tgz"))
-        else ".tar"
-    )
-    fd, tmp = tempfile.mkstemp(suffix=suffix)
     try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        try:
-            _extract(tmp, dest)
-        except (tarfile.TarError, zipfile.BadZipFile, OSError, ValueError) as e:
-            shutil.rmtree(dest, ignore_errors=True)
-            raise ValueError(f"Could not extract the archive: {e}") from e
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+        _extract(path, dest)
+    except (tarfile.TarError, zipfile.BadZipFile, OSError, ValueError) as e:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise ValueError(f"Could not extract the archive: {e}") from e
     count = _count_templates(dest)
     if count == 0:
         shutil.rmtree(dest, ignore_errors=True)
@@ -125,26 +134,52 @@ def uploaded_meta() -> dict | None:
         return None
 
 
+# Archives this process has itself extracted: archive path -> (size, mtime, dest).
+_EXTRACTED: dict[str, tuple[int, int, str]] = {}
+_EXTRACT_LOCK = threading.Lock()
+
+
+def _remove_path(path: str) -> None:
+    if os.path.islink(path) or os.path.isfile(path):
+        os.unlink(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+
+
 def _extract_archive(archive: str, dest: str) -> str | None:
-    """Extract a (vendor-signed, already-verified) templates archive once to dest."""
-    marker = os.path.join(dest, ".extracted")
-    if os.path.exists(marker) and _looks_like_templates(dest):
-        return dest
+    """Extract a (vendor-signed, already-verified) templates archive to dest.
+
+    A directory already at dest is never trusted, whatever marker it carries: it
+    could have been put there by something other than this extraction. The
+    archive is extracted into a fresh directory that then replaces dest, and
+    this process remembers what it extracted, so the work happens once per
+    archive per process rather than on every scan."""
     try:
-        os.makedirs(dest, exist_ok=True)
-        if archive.endswith(".zip"):
-            with zipfile.ZipFile(archive) as zf:
-                zf.extractall(dest)  # noqa: S202 — vendor-signed bundle content
-        else:
-            with tarfile.open(archive) as tf:
-                # filter="data" blocks path traversal / unsafe members (Python 3.12+).
-                tf.extractall(dest, filter="data")
-        with open(marker, "w") as fh:
-            fh.write("ok")
-    except (OSError, tarfile.TarError, zipfile.BadZipFile) as e:
-        log.warning("could not extract Nuclei templates %s: %s", archive, e)
+        st = os.stat(archive)
+    except OSError as e:
+        log.warning("could not read Nuclei templates %s: %s", archive, e)
         return None
-    return dest if _looks_like_templates(dest) else None
+    key = (st.st_size, st.st_mtime_ns, dest)
+    with _EXTRACT_LOCK:
+        if _EXTRACTED.get(archive) == key and _looks_like_templates(dest):
+            return dest
+        _EXTRACTED.pop(archive, None)
+        fresh = None
+        try:
+            fresh = tempfile.mkdtemp(prefix=".nuclei-extract-", dir=os.path.dirname(dest) or ".")
+            _extract(archive, fresh)
+            _remove_path(dest)
+            if not _looks_like_templates(fresh):
+                shutil.rmtree(fresh, ignore_errors=True)
+                return None
+            os.replace(fresh, dest)
+        except (OSError, tarfile.TarError, zipfile.BadZipFile, ValueError) as e:
+            log.warning("could not extract Nuclei templates %s: %s", archive, e)
+            if fresh:
+                shutil.rmtree(fresh, ignore_errors=True)
+            return None
+        _EXTRACTED[archive] = key
+        return dest
 
 
 def resolve_templates_dir(db) -> str | None:
