@@ -14,6 +14,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 
+from app import redaction as shared_redaction
 from app.enums import Confidence, ScanEngine, Severity
 
 MAX_EVIDENCE = 2000
@@ -89,25 +90,17 @@ def canonical_cves(value: str | list | tuple | None) -> str:
 
 # ── Evidence redaction ───────────────────────────────────────────────────────
 
-_REDACTIONS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"(?i)(authorization:\s*)(bearer\s+)?[A-Za-z0-9._\-]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(set-cookie:\s*[^=]+=)[^;\r\n]+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(cookie:\s*)[^\r\n]+"), r"\1[REDACTED]"),
-    (
-        re.compile(
-            r"(?i)\b(api[_-]?key|secret|token|password|passwd)(\"?\s*[:=]\s*\"?)[^\s\",;}]+"
-        ),
-        r"\1\2[REDACTED]",
-    ),
-    (re.compile(r"\beyJ[A-Za-z0-9._\-]{10,}"), "[REDACTED-JWT]"),  # JWTs
-    (re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"), "[REDACTED-EMAIL]"),
-    (re.compile(r"\b(?:[0-9]{4}[ \-]?){3}[0-9]{4}\b"), "[REDACTED-PAN]"),  # card-shaped
-]
-
 
 def redact(text: str) -> str:
-    for pattern, repl in _REDACTIONS:
-        text = pattern.sub(repl, text)
+    """Mask secrets and PII in evidence before it is stored.
+
+    The rules live in :mod:`app.redaction` and are the same ones the AI layer
+    applies before a model call, so header lines, ``key=value`` pairs and JSON
+    or quoted forms (``{"password": "…"}``, ``"Authorization": "Basic …"``) are
+    all covered in both places. Evidence keeps hashes and timestamps readable:
+    the blanket high-entropy and any-13-digits rules are for model input only.
+    """
+    text = shared_redaction.redact(text, skip=shared_redaction.EVIDENCE_SKIP).text
     if len(text) > MAX_EVIDENCE:
         text = text[:MAX_EVIDENCE] + "\n…[truncated]"
     return text

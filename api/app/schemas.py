@@ -944,6 +944,13 @@ class AiProposeIn(BaseModel):
     subject_id: _uuid.UUID
 
 
+class AiPromoteIn(BaseModel):
+    """Promote an approved remediation proposal to the shared resolution library."""
+
+    # Must be set to overwrite a library entry that already exists.
+    replace: bool = False
+
+
 class AiRejectIn(BaseModel):
     note: str = Field(default="", max_length=2000)
 

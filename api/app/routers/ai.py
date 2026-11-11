@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.ai import service
 from app.ai.agents import REGISTRY, AgentError
+from app.ai.agents.remediation import GuideExists
 from app.ai.providers import AiConfigError, AiDisabled, ProviderError
 from app.ai.types import AgentKind, ProposalStatus
 from app.deps import DbSession, require
@@ -22,6 +23,7 @@ from app.models import AiProposal, User
 from app.rbac import Permission, has_permission
 from app.schemas import (
     AiAgentOut,
+    AiPromoteIn,
     AiProposalOut,
     AiProposeIn,
     AiRejectIn,
@@ -32,6 +34,8 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 
 Proposer = Annotated[User, Depends(require(Permission.AI_PROPOSE))]
 Approver = Annotated[User, Depends(require(Permission.AI_APPROVE))]
+# The resolution library is shared by every project: changing it is system management.
+LibraryManager = Annotated[User, Depends(require(Permission.SYSTEM_MANAGE))]
 
 
 def _name(u: User | None) -> str | None:
@@ -136,6 +140,30 @@ def approve_proposal(proposal_id: uuid.UUID, actor: Approver, db: DbSession) -> 
         )
     try:
         proposal = service.approve(db, proposal, actor)
+    except AgentError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    return _out(proposal)
+
+
+@router.post("/proposals/{proposal_id}/promote", response_model=AiProposalOut)
+def promote_proposal(
+    proposal_id: uuid.UUID, body: AiPromoteIn, actor: LibraryManager, db: DbSession
+) -> AiProposalOut:
+    """File an approved remediation proposal's guidance in the shared resolution
+    library (its CWE × the target's stack), where every project will read it.
+
+    Deliberately not part of approving the proposal, and limited to whoever
+    manages the system. Replacing an existing entry needs ``replace: true``.
+    """
+    proposal = service.get(db, proposal_id)
+    if proposal is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+    try:
+        proposal, _guide = service.promote_to_library(db, proposal, actor, replace=body.replace)
+    except GuideExists as e:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"code": "guide_exists", "message": str(e)}
+        ) from e
     except AgentError as e:
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
     return _out(proposal)

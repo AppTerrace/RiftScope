@@ -25,6 +25,12 @@ from app.enums import CatalogFunctionStatus, DataSensitivity
 from app.models import CatalogFunction, SpecDocument
 from app.rbac import Permission
 
+# A model answers for this many functions per call. One call for a whole catalog
+# ran out of output tokens at around thirty functions; batches keep every call
+# small enough to finish, whatever the size of the spec.
+BATCH_SIZE = 40
+TOKENS_PER_FUNCTION = 90
+
 # Path hints for a quick deterministic sensitivity/triage pass.
 _EXCLUDE_HINTS = ("/health", "/healthz", "/ping", "/status", "/favicon", "/static/", "/assets/")
 _SENSITIVE_HINTS = (
@@ -81,10 +87,12 @@ class SpecAgent(Agent):
             raise AgentError("spec document not found")
         pending = list(
             db.scalars(
-                select(CatalogFunction).where(
+                select(CatalogFunction)
+                .where(
                     CatalogFunction.spec_document_id == spec.id,
                     CatalogFunction.status == CatalogFunctionStatus.PENDING,
                 )
+                .order_by(CatalogFunction.path, CatalogFunction.method)
             )
         )
         if not pending:
@@ -157,31 +165,101 @@ class SpecAgent(Agent):
             "notes": [f"Triaged {len(dispositions)} pending function(s)."],
         }
 
+    # ── asking a model: a few dozen functions per call ───────────────────────
+    def batches(self, inp: AgentInput) -> list[AgentInput]:
+        rows = json.loads(inp.data_blocks[0][1]) if inp.data_blocks else []
+        if len(rows) <= BATCH_SIZE:
+            return [inp]
+        chunks = [rows[i : i + BATCH_SIZE] for i in range(0, len(rows), BATCH_SIZE)]
+        return [
+            AgentInput(
+                subject_id=inp.subject_id,
+                project_id=inp.project_id,
+                data_blocks=[
+                    ("pending_functions", json.dumps(chunk, ensure_ascii=False, indent=2))
+                ],
+                context={
+                    **inp.context,
+                    "pending_count": len(chunk),
+                    "function_ids": [row["function_id"] for row in chunk],
+                    "batch": f"{n} of {len(chunks)}",
+                },
+                redaction=inp.redaction,
+            )
+            for n, chunk in enumerate(chunks, start=1)
+        ]
+
+    def output_budget(self, inp: AgentInput) -> int:
+        # One disposition is a UUID, two enums and a short reason.
+        count = len(inp.context.get("function_ids", []))
+        return max(self.max_output_tokens, 400 + TOKENS_PER_FUNCTION * count)
+
+    def merge(self, parts: list[dict], inp: AgentInput, *, total: int, stopped: str = "") -> dict:
+        dispositions = [d for part in parts for d in part.get("dispositions", [])]
+        notes = list(dict.fromkeys(n for part in parts for n in part.get("notes", [])))
+        if len(parts) < total:
+            asked = len(inp.context.get("function_ids", []))
+            notes.insert(
+                0,
+                f"Only {len(parts)} of {total} batches were answered ({stopped or 'stopped'}): "
+                f"{len(dispositions)} of {asked} pending functions are covered. The rest stay "
+                "pending — request another proposal after deciding these.",
+            )
+        return {"dispositions": dispositions, "notes": notes}
+
+    def finalize(self, payload: dict, inp: AgentInput) -> dict:
+        # A disposition counts only for a function that was asked about, once.
+        asked = set(inp.context.get("function_ids", []))
+        kept: dict[str, dict] = {}
+        for item in payload.get("dispositions", []):
+            fid = item.get("function_id")
+            if fid in asked and fid not in kept:
+                kept[fid] = item
+        payload["dispositions"] = list(kept.values())
+        payload["notes"] = [str(n)[:500] for n in payload.get("notes", [])][:20]
+        return payload
+
     def summarize(self, payload: dict, inp: AgentInput) -> tuple[str, str]:
         d = payload.get("dispositions", [])
         approve = sum(1 for x in d if x["disposition"] == "approve")
         exclude = len(d) - approve
+        pending = inp.context.get("pending_count", len(d))
         return (
             f"Catalog triage — {approve} approve, {exclude} exclude",
-            f"{inp.context.get('spec_filename', '')}: {len(d)} functions reviewed.",
+            f"{inp.context.get('spec_filename', '')}: {len(d)} of {pending} pending "
+            "functions reviewed.",
         )
+
+    def subject_state(self, db: Session, subject_id: uuid.UUID) -> dict | None:
+        spec = db.get(SpecDocument, subject_id)
+        if spec is None:
+            return None
+        # A person approving the catalog decides every function in it; after
+        # that the proposal has nothing left to say. Individual decisions made
+        # in the meantime do not void it — apply() leaves those functions alone.
+        return {"catalog_approved": spec.approved_at is not None}
 
     def apply(self, db: Session, proposal, actor) -> str:
         spec_id = proposal.subject_id
-        valid_ids = set()
-        for fn in db.scalars(
-            select(CatalogFunction).where(CatalogFunction.spec_document_id == spec_id)
-        ):
-            valid_ids.add(str(fn.id))
+        functions = {
+            str(fn.id): fn
+            for fn in db.scalars(
+                select(CatalogFunction)
+                .where(CatalogFunction.spec_document_id == spec_id)
+                .with_for_update(of=CatalogFunction)
+            )
+        }
 
-        applied = 0
+        applied = skipped = 0
         now = datetime.now(UTC)
         for item in proposal.proposed.get("dispositions", []):
-            fid = item.get("function_id")
-            if fid not in valid_ids:
-                continue  # never touch a function outside this spec
-            cf = db.get(CatalogFunction, uuid.UUID(fid))
+            cf = functions.get(item.get("function_id"))
             if cf is None:
+                continue  # never touch a function outside this spec
+            if cf.status != CatalogFunctionStatus.PENDING:
+                # A person has decided this one since the proposal was made
+                # (approved it, or excluded it from scope). Their decision stands.
+                skipped += 1
                 continue
             cf.status = (
                 CatalogFunctionStatus.APPROVED
@@ -192,5 +270,8 @@ class SpecAgent(Agent):
             cf.decided_by = actor.id
             cf.decided_at = now
             applied += 1
+        if applied == 0 and skipped:
+            raise AgentError("every function in this proposal has already been decided; reject it")
         db.flush()
-        return f"catalog_functions:{applied}"
+        ref = f"catalog_functions:{applied}"
+        return f"{ref} (skipped {skipped} already decided)" if skipped else ref
