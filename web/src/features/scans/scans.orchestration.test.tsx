@@ -117,7 +117,7 @@ describe("recipes", () => {
     checks: ["security_headers", "insecure_cookies"],
     rate_per_second: 1,
     use_nuclei: true,
-    options: { crawl: { enabled: true } },
+    options: { crawl: true },
   } as unknown as ScanPreset;
   const labels = {
     profile: { quick: { label: "Quick" }, full: { label: "Full" }, focus: { label: "Focus" } },
@@ -138,7 +138,7 @@ describe("recipes", () => {
       checks: ["security_headers", "insecure_cookies"],
       rate_per_second: 1,
       use_nuclei: true,
-      options: { crawl: { enabled: true } },
+      options: { crawl: true },
     });
     expect(recipeBody({ ...draft, rate: " " }).rate_per_second).toBeNull();
   });
@@ -152,7 +152,7 @@ describe("recipes", () => {
   });
 
   it("summarises a recipe in one line", () => {
-    expect(recipeSummary(preset, labels)).toBe("Full · Passive · 2 checks · 1 req/s · Nuclei · + crawl");
+    expect(recipeSummary(preset, labels)).toBe("Full · Passive · 2 checks · 1 req/s · Nuclei · crawl");
   });
 });
 

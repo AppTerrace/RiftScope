@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ListChecks,
+  Network,
   Radar,
   ShieldAlert,
   ShieldCheck,
@@ -55,8 +56,18 @@ const PASSIVE: TestClass[] = [
   "insecure_cookies",
   "cors_misconfig",
   "transport_security",
+  "tls_certificate",
+  "well_known_files",
+  "page_content",
 ];
-const ACTIVE: TestClass[] = [...PASSIVE, "verbose_errors", "input_reflection", "open_redirect", "http_methods"];
+const ACTIVE: TestClass[] = [
+  ...PASSIVE,
+  "verbose_errors",
+  "input_reflection",
+  "open_redirect",
+  "http_methods",
+  "api_exposure",
+];
 const PRESET: Record<ScanIntensity, TestClass[]> = {
   passive: PASSIVE,
   active: ACTIVE,
@@ -80,6 +91,8 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
   const [advanced, setAdvanced] = useState(false);
   const [customChecks, setCustomChecks] = useState<TestClass[] | null>(null);
   const [rate, setRate] = useState("");
+  // Opt in to a bounded same-origin crawl; a Focus scan stays on its functions.
+  const [crawl, setCrawl] = useState(false);
 
   const settings = useQuery({
     queryKey: ["scan-settings"],
@@ -144,6 +157,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
         // scan keeps following the intensity.
         ...(customChecks ? { checks: selectedChecks } : {}),
         ...(rateNumber !== null && !rateInvalid ? { rate_per_second: rateNumber } : {}),
+        crawl: crawl && profile !== "focus",
       }),
     onSuccess: (s) => {
       setScan(s);
@@ -201,6 +215,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setAdvanced(false);
     setCustomChecks(null);
     setRate("");
+    setCrawl(false);
     setSyncedPool("");
     plan.reset();
   }
@@ -214,6 +229,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setCustomChecks(p.checks ? BASELINE.filter((c) => p.checks!.includes(c)) : null);
     setRate(p.rate_per_second === null ? "" : String(p.rate_per_second));
     setUseNuclei(p.use_nuclei);
+    setCrawl(p.options?.crawl === true);
     // Show what the preset changed from the plain intensity.
     setAdvanced(p.checks !== null || p.rate_per_second !== null);
   }
@@ -463,6 +479,32 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
                 </div>
               )}
             </div>
+
+            {profile !== "focus" && (
+              <div className="rounded-[var(--radius-md)] border border-border p-3">
+                <div className="flex items-start gap-2.5">
+                  <Switch
+                    checked={crawl}
+                    onCheckedChange={setCrawl}
+                    aria-label="Crawl the site first"
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                      <Network className="size-3.5 text-fg-muted" /> Crawl the site first
+                    </span>
+                    <span className="mt-1 block text-xs text-fg-muted">
+                      Follows links, GET forms, robots.txt and sitemap.xml on this origin
+                      {settings.data
+                        ? ` — up to ${settings.data.settings.crawl_max_pages} pages, ${settings.data.settings.crawl_max_depth} links deep`
+                        : ""}
+                      . The per-page checks then run on every page found, not just the base URL.
+                      GET only; excluded paths and logout links are left alone.
+                    </span>
+                  </span>
+                </div>
+              </div>
+            )}
 
             {nucleiAvailable && (
               <div className="rounded-[var(--radius-md)] border border-border p-3">

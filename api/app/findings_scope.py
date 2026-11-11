@@ -37,6 +37,9 @@ _HOST_LEVEL = frozenset(
         TestClass.DIRECTORY_LISTING.value,
         TestClass.SENSITIVE_FILES.value,
         TestClass.TRANSPORT_SECURITY.value,
+        TestClass.TLS_CERTIFICATE.value,
+        TestClass.WELL_KNOWN_FILES.value,
+        TestClass.API_EXPOSURE.value,
     }
 )
 _ENGINES = frozenset({TestClass.NUCLEI.value, TestClass.ZAP.value})
@@ -74,12 +77,15 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         return False  # the profile's severity floor would have dropped it
     if tc in _HOST_LEVEL or tc in _ENGINES:
         return True
-    # Per-page checks only see the URLs the run visited: the base URL and any
-    # Focus-scoped endpoints.
+    # Per-page checks only see the URLs the run visited: the base URL, any
+    # Focus-scoped endpoints, and any pages a crawl discovered.
     visited = {_path(scan.target.base_url)} if scan.target is not None else {"/"}
     for ep in (scan.plan or {}).get("scoped_endpoints", []) or []:
         if isinstance(ep, dict) and ep.get("path"):
             visited.add(_path("/" + str(ep["path"]).lstrip("/")))
+    # …and the pages an opted-in crawl found and handed to the per-page checks.
+    crawled = ((scan.engines or {}).get("crawl") or {}).get("pages") or []
+    visited.update(_path(str(p)) for p in crawled)
     return _path(f.endpoint or "/") in visited
 
 

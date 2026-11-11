@@ -132,6 +132,109 @@ BUILT_IN = [
         test_class="transport_security",
         base_url="http://shop.example.test:8080",
     ),
+    _finding(
+        "TLS certificate has expired",
+        param="certificate-expired",
+        cwe="CWE-324",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "TLS certificate expires soon",
+        param="certificate-expiring",
+        cwe="CWE-324",
+        severity="low",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "TLS certificate is not yet valid",
+        param="certificate-not-yet-valid",
+        cwe="CWE-324",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "TLS certificate does not match the host name",
+        param="hostname-mismatch",
+        cwe="CWE-297",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "TLS certificate is not trusted (self-signed)",
+        param="untrusted-chain",
+        cwe="CWE-295",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "TLS certificate is signed with a weak algorithm (sha1)",
+        param="weak-signature",
+        cwe="CWE-328",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "Legacy protocol TLS 1.0 is accepted",
+        param="tls1.0",
+        cwe="CWE-326",
+        test_class="tls_certificate",
+    ),
+    _finding(
+        "Legacy protocol TLS 1.1 is accepted",
+        param="tls1.1",
+        cwe="CWE-326",
+        test_class="tls_certificate",
+        base_url="https://shop.example.test:8443",
+    ),
+    _finding(
+        "No security.txt published",
+        param="security.txt",
+        endpoint="/.well-known/security.txt",
+        severity="info",
+        test_class="well_known_files",
+    ),
+    _finding(
+        "robots.txt discloses sensitive-looking paths",
+        param="disallow",
+        endpoint="/robots.txt",
+        cwe="CWE-200",
+        severity="info",
+        test_class="well_known_files",
+    ),
+    _finding(
+        "Mixed content: HTTPS page loads resources over HTTP",
+        param="mixed-content",
+        endpoint="/shop",
+        cwe="CWE-319",
+        test_class="page_content",
+    ),
+    _finding(
+        "Cross-origin scripts or styles loaded without Subresource Integrity",
+        param="subresource-integrity",
+        cwe="CWE-353",
+        severity="low",
+        test_class="page_content",
+    ),
+    _finding(
+        "Authenticated page served without Cache-Control: no-store",
+        param="cache-control",
+        endpoint="/account",
+        cwe="CWE-525",
+        severity="low",
+        test_class="page_content",
+    ),
+    _finding(
+        "API documentation exposed: /v3/api-docs",
+        param="api-docs",
+        endpoint="/v3/api-docs",
+        cwe="CWE-200",
+        severity="low",
+        test_class="api_exposure",
+    ),
+    _finding(
+        "GraphQL introspection is enabled",
+        param="introspection",
+        endpoint="/api/graphql",
+        cwe="CWE-200",
+        severity="low",
+        test_class="api_exposure",
+    ),
 ]
 
 
@@ -185,6 +288,68 @@ def test_verification_commands_point_at_the_finding() -> None:
     )
     # The transport check is about plain HTTP on the default port, whatever the target's.
     assert "http://shop.example.test/" in run("Site served over cleartext HTTP")
+
+
+def test_tls_advice_follows_the_problem_found() -> None:
+    by_param = {f["param"]: mitigation_for(f, None, "en") for f in BUILT_IN if f["param"]}
+    assert by_param["certificate-expired"]["title"] == (
+        "Renew the TLS certificate for shop.example.test"
+    )
+    assert by_param["certificate-expiring"]["title"] == by_param["certificate-expired"]["title"]
+    assert "names shop.example.test" in by_param["hostname-mismatch"]["title"]
+    assert "trusted authority" in by_param["untrusted-chain"]["title"]
+    assert "SHA-256" in by_param["weak-signature"]["action"]
+    # Each problem gets its own first step, one lasting fix.
+    shorts = {by_param[p]["short_term"] for p in ("certificate-expired", "hostname-mismatch")}
+    shorts |= {by_param[p]["short_term"] for p in ("untrusted-chain", "weak-signature")}
+    assert len(shorts) == 4
+    assert (
+        by_param["untrusted-chain"]["permanent_fix"]
+        == (by_param["certificate-expired"]["permanent_fix"])
+    )
+    assert by_param["certificate-expired"]["verify"][0]["run"].startswith(
+        "curl -sSv -o /dev/null https://shop.example.test/ 2>&1 | grep -i 'expire date"
+    )
+    # The protocol playbook names the version, and probes the target's own port.
+    assert by_param["tls1.0"]["title"] == "Disable TLS 1.0"
+    assert by_param["tls1.0"]["verify"][0]["run"] == (
+        "curl -sS -o /dev/null --tlsv1.0 --tls-max 1.0 https://shop.example.test/"
+    )
+    assert by_param["tls1.1"]["verify"][0]["run"] == (
+        "curl -sS -o /dev/null --tlsv1.1 --tls-max 1.1 https://shop.example.test:8443/"
+    )
+    assert "ssl_protocols TLSv1.2 TLSv1.3;" in by_param["tls1.1"]["code_example"]
+
+
+def test_new_check_advice_points_at_the_finding() -> None:
+    by_title = {f["title"]: mitigation_for(f, None, "en") for f in BUILT_IN}
+    run = lambda title: by_title[title]["verify"][0]["run"]  # noqa: E731
+    assert run("No security.txt published") == (
+        "curl -s https://shop.example.test/.well-known/security.txt"
+    )
+    assert (
+        "Contact: mailto:security@shop.example.test"
+        in (by_title["No security.txt published"]["code_example"])
+    )
+    assert run("robots.txt discloses sensitive-looking paths") == (
+        "curl -s https://shop.example.test/robots.txt"
+    )
+    assert run("Mixed content: HTTPS page loads resources over HTTP").startswith(
+        "curl -s https://shop.example.test/shop | grep -io "
+    )
+    docs = by_title["API documentation exposed: /v3/api-docs"]
+    assert docs["title"] == "Restrict access to the API documentation at /v3/api-docs"
+    assert "https://shop.example.test/v3/api-docs" in docs["verify"][0]["run"]
+    assert "location = /v3/api-docs {" in docs["code_example"]
+    graphql = by_title["GraphQL introspection is enabled"]
+    assert graphql["verify"][0]["run"] == (
+        "curl -s 'https://shop.example.test/api/graphql?query=%7B__schema%7BqueryType%7Bname%7D%7D%7D'"
+    )
+    cache = by_title["Authenticated page served without Cache-Control: no-store"]
+    assert "https://shop.example.test/account" in cache["verify"][0]["run"]
+    assert "no-store" in cache["code_example"]
+    # An informational finding with a playbook still gets one, not the generic note.
+    assert by_title["No security.txt published"]["source"] == "playbook"
 
 
 def test_verification_command_quotes_hostile_values() -> None:

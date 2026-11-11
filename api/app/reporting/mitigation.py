@@ -9,7 +9,11 @@ Every finding gets one, from the most specific source available:
   3. ``playbook``  — a fix written for what this check found, naming the cookie,
                      parameter, path or method involved (cookie flags, CORS, open
                      redirect, reflected input, exposed files, directory listing,
-                     verbose errors, HTTP methods, cleartext transport, banners).
+                     verbose errors, HTTP methods, cleartext transport, banners,
+                     TLS certificates and legacy protocol versions, security.txt
+                     and robots.txt, mixed content, subresource integrity, caching
+                     of signed-in pages, exposed API documentation, GraphQL
+                     introspection).
   4. ``library``   — the resolution library's guide for the CWE (stack-aware).
                      Not used for informational findings, whose CWE is often a
                      loose label (an IPv6 DNS record tagged CWE-200).
@@ -514,6 +518,260 @@ def _transport(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+_CERT_VARIANTS = {
+    "certificate-expired": "expiry",
+    "certificate-not-yet-valid": "expiry",
+    "certificate-expiring": "expiry",
+    "hostname-mismatch": "name",
+    "untrusted-chain": "trust",
+    "weak-signature": "signature",
+}
+
+
+def _https_root(f: dict) -> tuple[str, str]:
+    """(https URL of the site root, host name) for the TLS playbooks."""
+    parts = urlsplit(_root(f))
+    host = parts.hostname or "TARGET"
+    return f"https://{parts.netloc or host}/", host
+
+
+def _cert(f: dict, lang: str, stack: str) -> dict:
+    """A certificate problem: which one decides the title, the first step and
+    what the verification should show; the lasting fix (automated issuance,
+    full chain, monitoring) is the same for all of them."""
+    variant = _CERT_VARIANTS.get(f.get("param") or "", "trust")
+    url, host = _https_root(f)
+    return {
+        "source": "playbook",
+        "title": t(lang, f"mit.cert.title.{variant}", host=host),
+        "summary": "",
+        "short_term": t(lang, f"mit.cert.short.{variant}", host=host),
+        "permanent_fix": t(lang, "mit.cert.permanent", host=host),
+        "code_example": (
+            "# Issue and renew automatically with an ACME client (Let's Encrypt, or your CA's)\n"
+            f"certbot certonly --nginx -d {host}\n"
+            "systemctl enable --now certbot.timer   # renews before expiry\n\n"
+            "# nginx: serve the full chain (leaf + intermediates), not the leaf alone\n"
+            f"ssl_certificate     /etc/letsencrypt/live/{host}/fullchain.pem;\n"
+            f"ssl_certificate_key /etc/letsencrypt/live/{host}/privkey.pem;"
+        ),
+        "code_language": "nginx",
+        "references": [
+            f"{_OWASP_CS}/Transport_Layer_Security_Cheat_Sheet.html",
+            f"{_WSTG}/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security",
+        ],
+        "action": t(lang, f"mit.cert.action.{variant}", host=host),
+        "verify": [
+            _step(
+                f"curl -sSv -o /dev/null {shlex.quote(url)} 2>&1 | "
+                "grep -i 'expire date\\|subject:\\|issuer:\\|SSL certificate\\|signature'",
+                t(lang, f"mit.cert.expect.{variant}", host=host),
+            )
+        ],
+    }
+
+
+def _legacy_tls(f: dict, lang: str, stack: str) -> dict:
+    version = "1.1" if (f.get("param") or "").endswith("1.1") else "1.0"
+    url, _host = _https_root(f)
+    return _advice(
+        "legacytls",
+        lang,
+        code=(
+            "# nginx\n"
+            "ssl_protocols TLSv1.2 TLSv1.3;\n\n"
+            "# Apache\n"
+            "SSLProtocol -all +TLSv1.2 +TLSv1.3\n\n"
+            "# HAProxy (global)\n"
+            "ssl-default-bind-options ssl-min-ver TLSv1.2\n\n"
+            "# IIS / Windows: disable TLS 1.0 and 1.1 under SCHANNEL\\Protocols",
+            "nginx",
+        ),
+        references=[
+            "https://www.rfc-editor.org/rfc/rfc8996",
+            f"{_OWASP_CS}/Transport_Layer_Security_Cheat_Sheet.html",
+        ],
+        verify=[
+            _step(
+                f"curl -sS -o /dev/null --tlsv{version} --tls-max {version} {shlex.quote(url)}",
+                t(lang, "mit.legacytls.expect", version=version),
+            )
+        ],
+        version=version,
+    )
+
+
+def _security_txt(f: dict, lang: str, stack: str) -> dict:
+    root = _root(f)
+    host = urlsplit(root).hostname or "TARGET"
+    return _advice(
+        "securitytxt",
+        lang,
+        code=(
+            "# /.well-known/security.txt (RFC 9116), served as text/plain over HTTPS\n"
+            f"Contact: mailto:security@{host}\n"
+            "Expires: 2027-12-31T23:59:59Z\n"
+            "Preferred-Languages: en, id\n"
+            f"Canonical: https://{host}/.well-known/security.txt\n"
+            f"Policy: https://{host}/security-policy",
+            "text",
+        ),
+        references=["https://www.rfc-editor.org/rfc/rfc9116", "https://securitytxt.org/"],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(root + '/.well-known/security.txt')}",
+                t(lang, "mit.securitytxt.expect"),
+            )
+        ],
+    )
+
+
+def _robots(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "robots",
+        lang,
+        code=(
+            "# robots.txt: say what crawlers may index, not where the sensitive parts are\n"
+            "User-agent: *\n"
+            "Disallow: /search\n\n"
+            "# Keep a private area out of search results without naming it here:\n"
+            "# send this header (or the meta tag) on its responses instead\n"
+            "X-Robots-Tag: noindex, nofollow",
+            "text",
+        ),
+        references=[
+            f"{_WSTG}/01-Information_Gathering/03-Review_Webserver_Metafiles_for_Information_Leakage",
+            "https://cwe.mitre.org/data/definitions/200.html",
+        ],
+        verify=[
+            _step(f"curl -s {shlex.quote(_root(f) + '/robots.txt')}", t(lang, "mit.robots.expect"))
+        ],
+    )
+
+
+def _mixed(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "mixed",
+        lang,
+        code=(
+            "# Until every reference is fixed, have browsers upgrade them\n"
+            "Content-Security-Policy: upgrade-insecure-requests\n\n"
+            "<!-- In the pages: reference resources over HTTPS -->\n"
+            '<script src="https://cdn.example.com/app.js"></script>',
+            "http",
+        ),
+        references=[
+            "https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content",
+            "https://cwe.mitre.org/data/definitions/319.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -io '\\(src\\|href\\|action\\)=\"http://[^\"]*'",
+                t(lang, "mit.mixed.expect"),
+            )
+        ],
+    )
+
+
+def _sri(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "sri",
+        lang,
+        code=(
+            "# Compute the hash of the exact file you load\n"
+            "curl -s https://cdn.example.com/lib.min.js | openssl dgst -sha384 -binary | openssl base64 -A\n\n"
+            "<!-- ...and pin it -->\n"
+            '<script src="https://cdn.example.com/lib.min.js"\n'
+            '        integrity="sha384-BASE64HASH" crossorigin="anonymous"></script>',
+            "html",
+        ),
+        references=[
+            "https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity",
+            "https://cwe.mitre.org/data/definitions/353.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -io '<script[^>]*src=[^>]*>\\|<link[^>]*stylesheet[^>]*>'",
+                t(lang, "mit.sri.expect"),
+            )
+        ],
+    )
+
+
+def _cache(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "cache",
+        lang,
+        code=snippets.set_header_snippet(stack, "Cache-Control", "no-store"),
+        references=[
+            f"{_WSTG}/04-Authentication_Testing/06-Testing_for_Browser_Cache_Weaknesses",
+            "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control",
+        ],
+        verify=[
+            _step(
+                _grep_header(_page(f), "cache-control", extra="-H 'Cookie: SESSION=...' "),
+                t(lang, "mit.cache.expect"),
+            )
+        ],
+    )
+
+
+def _api_docs(f: dict, lang: str, stack: str) -> dict:
+    path = f.get("endpoint") or "/"
+    return _advice(
+        "apidocs",
+        lang,
+        code=(
+            "# nginx: keep the API description for the people who need it\n"
+            f"location = {path} {{\n"
+            "    allow 10.0.0.0/8;     # office / VPN\n"
+            "    deny  all;\n"
+            "}\n\n"
+            "# Spring Boot (application-prod.properties)\n"
+            "springdoc.api-docs.enabled=false\n"
+            "springdoc.swagger-ui.enabled=false\n\n"
+            "# FastAPI\n"
+            "app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)",
+            "nginx",
+        ),
+        references=[
+            "https://owasp.org/API-Security/editions/2023/en/0xa9-improper-inventory-management/",
+            "https://cwe.mitre.org/data/definitions/200.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' {shlex.quote(_root(f) + path)}",
+                t(lang, "mit.apidocs.expect"),
+            )
+        ],
+        path=path,
+    )
+
+
+def _graphql(f: dict, lang: str, stack: str) -> dict:
+    path = f.get("endpoint") or "/graphql"
+    url = f"{_root(f)}{path}?query=%7B__schema%7BqueryType%7Bname%7D%7D%7D"
+    return _advice(
+        "graphql",
+        lang,
+        code=(
+            "// Apollo Server\n"
+            "new ApolloServer({ schema, introspection: process.env.NODE_ENV !== 'production' });\n\n"
+            "# graphene-django (settings.py)\n"
+            "GRAPHENE = {'MIDDLEWARE': ['graphene.validation.DisableIntrospection']}\n\n"
+            "// graphql-java\n"
+            "GraphQL.newGraphQL(schema).instrumentation(new NoIntrospectionGraphqlFieldVisibility())",
+            "javascript",
+        ),
+        references=[
+            f"{_OWASP_CS}/GraphQL_Cheat_Sheet.html",
+            "https://portswigger.net/web-security/graphql",
+        ],
+        verify=[_step(f"curl -s {shlex.quote(url)}", t(lang, "mit.graphql.expect"))],
+        path=path,
+    )
+
+
 # What the built-in checks title their findings, mapped to the playbook for it.
 # Titles are stable engine output; a manual finding worded the same way gets the
 # same advice, which is what its author would want.
@@ -530,6 +788,15 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     (re.compile(r"^(TRACE|TRACK|TRACE/TRACK) method enabled", re.I), _trace),
     (re.compile(r"^State-changing HTTP methods advertised", re.I), _methods),
     (re.compile(r"^(Site served over cleartext HTTP|HTTP is not redirected)", re.I), _transport),
+    (re.compile(r"^TLS certificate ", re.I), _cert),
+    (re.compile(r"^Legacy protocol TLS 1\.[01] is accepted", re.I), _legacy_tls),
+    (re.compile(r"^No security\.txt published", re.I), _security_txt),
+    (re.compile(r"^robots\.txt discloses", re.I), _robots),
+    (re.compile(r"^Mixed content", re.I), _mixed),
+    (re.compile(r"^Cross-origin scripts or styles loaded without", re.I), _sri),
+    (re.compile(r"^Authenticated page served without Cache-Control", re.I), _cache),
+    (re.compile(r"^API documentation exposed", re.I), _api_docs),
+    (re.compile(r"^GraphQL introspection is enabled", re.I), _graphql),
 ]
 
 

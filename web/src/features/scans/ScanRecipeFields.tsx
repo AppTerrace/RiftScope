@@ -138,6 +138,23 @@ export function ScanRecipeFields({
         <span>Include Nuclei templates</span>
         <span className="text-xs text-fg-subtle">when the engine is available</span>
       </div>
+
+      <div className="flex items-center gap-2 text-sm text-fg">
+        <Switch
+          checked={value.options.crawl === true}
+          onCheckedChange={(crawl) => {
+            // Stored as an option; absent means off.
+            const rest = Object.fromEntries(Object.entries(value.options).filter(([k]) => k !== "crawl"));
+            set({ options: crawl ? { ...rest, crawl: true } : rest });
+          }}
+          disabled={value.profile === "focus"}
+          aria-label="Crawl the site first"
+        />
+        <span>Crawl the site first</span>
+        <span className="text-xs text-fg-subtle">
+          bounded, same-origin; the caps are set in Scan configuration
+        </span>
+      </div>
     </div>
   );
 }

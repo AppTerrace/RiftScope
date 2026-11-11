@@ -165,6 +165,9 @@ export interface ScanSettings {
   nuclei_rate_limit: number;
   /** Scans that may run at once (never two on one target); the rest queue. */
   max_concurrent_scans: number;
+  /** An opted-in crawl stops after this many pages, this many links from the base URL. */
+  crawl_max_pages: number;
+  crawl_max_depth: number;
   disabled_checks: string[];
   second_approver: SecondApprover;
 }

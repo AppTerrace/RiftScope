@@ -104,6 +104,10 @@ class TestClass(StrEnum):
     CORS_MISCONFIG = "cors_misconfig"
     HTTP_METHODS = "http_methods"
     TRANSPORT_SECURITY = "transport_security"
+    TLS_CERTIFICATE = "tls_certificate"
+    WELL_KNOWN_FILES = "well_known_files"  # security.txt, robots.txt
+    PAGE_CONTENT = "page_content"  # mixed content, subresource integrity, caching
+    API_EXPOSURE = "api_exposure"  # API documentation, GraphQL introspection
     NUCLEI = "nuclei"
     ZAP = "zap"
 
@@ -120,6 +124,10 @@ BASELINE_TEST_CLASSES = (
     TestClass.CORS_MISCONFIG,
     TestClass.HTTP_METHODS,
     TestClass.TRANSPORT_SECURITY,
+    TestClass.TLS_CERTIFICATE,
+    TestClass.WELL_KNOWN_FILES,
+    TestClass.PAGE_CONTENT,
+    TestClass.API_EXPOSURE,
 )
 
 

@@ -221,6 +221,11 @@ class TargetOut(BaseModel):
     # How the scanner authenticates to this target (``none`` = anonymous scans).
     auth_kind: TargetAuthKind = TargetAuthKind.NONE
     tech_stack: ResolutionStack = ResolutionStack.GENERIC
+    # The target's own scan settings, holding only what differs from the
+    # defaults: excluded_paths, max_rate_per_second, extra_headers,
+    # accept_invalid_certificate (see app/scanning/target_settings.py).
+    scan_settings: dict = Field(default_factory=dict)
+    scan_settings_updated_at: datetime | None = None
 
 
 class TargetCreateIn(BaseModel):
@@ -423,6 +428,10 @@ class ScanStartIn(BaseModel):
     checks: list[TestClass] | None = None
     # Requests per second for this scan, instead of the intensity's configured rate.
     rate_per_second: float | None = Field(default=None, ge=0.1, le=50.0)
+    # Opt in to a bounded, same-origin crawl (GET only) before the checks: the
+    # per-page checks then run on every page it discovers. Not for Focus scans,
+    # whose scope is the approved functions.
+    crawl: bool = False
 
     @field_validator("checks")
     @classmethod
@@ -476,7 +485,7 @@ class ScanOut(BaseModel):
     created_at: datetime
     # While running: the check or engine at work, and an engine's own counters.
     progress: dict | None = None
-    # Queue, schedules and the change summary (migration 0025).
+    # Queue, schedules and the change summary (migration 0022).
     approved_by: _uuid.UUID | None = None
     # A stop was asked for; a running scan ends at its next request.
     stop_requested: bool = False

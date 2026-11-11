@@ -2,8 +2,9 @@
 
 Probe lists and header rules say *what* a scan looks for; these say *how* it
 behaves on the wire: how fast it sends, how long it waits, how much it may send
-in total, how it identifies itself, which checks are switched off everywhere,
-and whether a plan needs a second person to approve it.
+in total, how far an opted-in crawl goes, how it identifies itself, which checks
+are switched off everywhere, and whether a plan needs a second person to approve
+it.
 
 One row (``ScanSettingsRow``, id=1) stores only the values an admin changed;
 anything absent falls back to the built-in default, so new settings added later
@@ -54,6 +55,11 @@ class ScanSettings(BaseModel):
     # scan beyond that waits in the queue. Read by the dispatcher when it starts
     # a scan — unlike the values above it is not frozen into a plan.
     max_concurrent_scans: int = Field(default=2, ge=1, le=20)
+    # An opted-in crawl stops after this many pages, and follows links at most
+    # this many steps from the target's base URL. The page cap bounds the
+    # traffic a crawl adds: every discovered page gets the per-page checks.
+    crawl_max_pages: int = Field(default=30, ge=1, le=500)
+    crawl_max_depth: int = Field(default=2, ge=0, le=10)
     # Built-in checks switched off for every scan.
     disabled_checks: tuple[str, ...] = ()
     second_approver: SecondApprover = "off"

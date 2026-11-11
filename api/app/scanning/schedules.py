@@ -265,6 +265,7 @@ def fire(
         settings=scan_settings.load(db),
         only_checks=[TestClass(c) for c in sched.checks] if sched.checks is not None else None,
         rate_per_second=sched.rate_per_second,
+        crawl=bool((sched.options or {}).get("crawl")),
     )
     if not plan.test_classes:
         return skipped("Nothing to run: every selected check is switched off in Scan configuration")

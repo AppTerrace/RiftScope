@@ -10,8 +10,8 @@ finding's status and rating, a spec's approval) at the time it was proposed.
 Approving a proposal whose subject has since changed is refused. See
 app/ai/service.py.
 
-Revision ID: 0023
-Revises: 0021
+Revision ID: 0024
+Revises: 0023
 Create Date: 2026-11-11 00:00:00.000000
 """
 
@@ -22,8 +22,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0023"
-down_revision: str | None = "0026"
+revision: str = "0024"
+down_revision: str | None = "0023"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

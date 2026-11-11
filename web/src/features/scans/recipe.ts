@@ -9,7 +9,7 @@ export interface RecipeDraft {
   checks: TestClass[] | null;
   rate: string;
   useNuclei: boolean;
-  /** Carried through untouched: options this UI does not edit (e.g. crawl). */
+  /** Extra options. `crawl: true` opts in to the crawl; others are carried through untouched. */
   options: Record<string, unknown>;
 }
 
@@ -62,7 +62,8 @@ export function recipeSummary(
   if (recipe.checks) parts.push(`${recipe.checks.length} check${recipe.checks.length === 1 ? "" : "s"}`);
   if (recipe.rate_per_second !== null) parts.push(`${recipe.rate_per_second} req/s`);
   if (recipe.use_nuclei) parts.push("Nuclei");
-  const extra = Object.keys(recipe.options ?? {});
+  if (recipe.options?.crawl === true) parts.push("crawl");
+  const extra = Object.keys(recipe.options ?? {}).filter((k) => k !== "crawl");
   if (extra.length) parts.push(`+ ${extra.join(", ")}`);
   return parts.join(" · ");
 }

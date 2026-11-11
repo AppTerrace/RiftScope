@@ -118,3 +118,20 @@ def test_rate_limiter_spaces_requests() -> None:
     rl.acquire("h")  # first, no wait
     rl.acquire("h")  # second, must wait ~0.5s
     assert waited and waited[0] > 0
+
+
+def test_mapped_and_shared_addresses_are_not_public() -> None:
+    from app.scanning.policy import ip_category
+
+    # The metadata address in its IPv4-mapped IPv6 spelling is still metadata.
+    assert ip_category("::ffff:169.254.169.254") == "metadata"
+    assert ip_category("::ffff:10.0.0.5") == "private"
+    assert ip_category("::ffff:127.0.0.1") == "loopback"
+    # Shared address space (carrier-grade NAT) is not the public internet, and
+    # one provider's metadata service lives in it.
+    assert ip_category("100.64.0.1") == "private"
+    assert ip_category("100.100.100.200") == "metadata"
+    # Ordinary public addresses, in both spellings, stay public.
+    assert ip_category("93.184.216.34") is None
+    assert ip_category("::ffff:93.184.216.34") is None
+    assert ip_category("2606:4700:4700::1111") is None

@@ -1,0 +1,109 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
+import type { TargetScanSettings } from "@/lib/types";
+import type { TargetRow } from "@/lib/types_ext";
+import { TargetScanSettingsPanel } from "./TargetScanSettingsPanel";
+
+function target(scan_settings: TargetScanSettings = {}): TargetRow {
+  return {
+    id: "t1",
+    project_id: "p1",
+    hostname: "shop.example.test",
+    base_url: "https://shop.example.test",
+    scan_settings,
+    scan_settings_updated_at: null,
+  } as TargetRow;
+}
+
+function renderPanel(t: TargetRow, can: (p: string) => boolean = () => true) {
+  const calls: { method: string; url: string; body: unknown }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(String(init.body)) : null });
+      return new Response(JSON.stringify(t), { headers: { "content-type": "application/json" } });
+    }),
+  );
+  const auth: AuthValue = { user: null, isLoading: false, can, refetch: vi.fn(), logout: vi.fn() };
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthContext value={auth}>
+        <TargetScanSettingsPanel target={t} />
+      </AuthContext>
+    </QueryClientProvider>,
+  );
+  return calls;
+}
+
+describe("TargetScanSettingsPanel", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows what is stored, and that the certificate is not verified", () => {
+    renderPanel(
+      target({
+        excluded_paths: ["/admin/", "/billing/export"],
+        max_rate_per_second: 2,
+        extra_headers: { "X-Pentest": "acme-2026" },
+        accept_invalid_certificate: true,
+      }),
+    );
+    expect(screen.getByLabelText("Excluded paths")).toHaveValue("/admin/\n/billing/export");
+    expect(screen.getByLabelText("Maximum requests per second")).toHaveValue(2);
+    expect(screen.getByLabelText("Extra request headers")).toHaveValue("X-Pentest: acme-2026");
+    expect(screen.getByRole("switch", { name: "Accept this target's certificate" })).toBeChecked();
+    expect(screen.getByText("Certificate not verified")).toBeInTheDocument();
+    // Nothing changed yet, so there is nothing to save.
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("saves every field as one document", async () => {
+    const calls = renderPanel(target());
+    expect(screen.getByText("Defaults")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Excluded paths"), "/admin/{enter}/private");
+    await userEvent.type(screen.getByLabelText("Maximum requests per second"), "1.5");
+    await userEvent.type(screen.getByLabelText("Extra request headers"), "X-Pentest: acme");
+    await userEvent.click(screen.getByRole("switch", { name: "Accept this target's certificate" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const [call] = calls;
+    expect(call?.method).toBe("PUT");
+    expect(call?.url).toBe("/api/targets/t1/scan-settings");
+    expect(call?.body).toEqual({
+      excluded_paths: ["/admin/", "/private"],
+      max_rate_per_second: 1.5,
+      extra_headers: { "X-Pentest": "acme" },
+      accept_invalid_certificate: true,
+    });
+  });
+
+  it("refuses input the server would reject", async () => {
+    renderPanel(target());
+    const save = screen.getByRole("button", { name: "Save" });
+    await userEvent.type(screen.getByLabelText("Extra request headers"), "not-a-header");
+    expect(screen.getByText(/is not a "Name: value" line/)).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await userEvent.clear(screen.getByLabelText("Extra request headers"));
+
+    await userEvent.type(screen.getByLabelText("Excluded paths"), "/");
+    expect(screen.getByText("'/' would exclude the whole site")).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Excluded paths"), "admin/");
+    expect(save).toBeEnabled();
+
+    await userEvent.type(screen.getByLabelText("Maximum requests per second"), "500");
+    expect(screen.getByText("Between 0.1 and 50, or empty for no ceiling")).toBeInTheDocument();
+    expect(save).toBeDisabled();
+  });
+
+  it("is read-only for someone who cannot manage targets", () => {
+    renderPanel(target({ excluded_paths: ["/admin/"] }), (p) => p === "targets:read");
+    expect(screen.getByLabelText("Excluded paths")).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Accept this target's certificate" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+    expect(screen.getByText("Customised")).toBeInTheDocument();
+  });
+});

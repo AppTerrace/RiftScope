@@ -99,6 +99,7 @@ def plan_scan(
         settings=scan_settings.load(db),
         only_checks=body.checks,
         rate_per_second=body.rate_per_second,
+        crawl=body.crawl,
     )
     if not plan.test_classes and not plan.destructive_classes:
         raise HTTPException(
@@ -136,6 +137,7 @@ def plan_scan(
             "destructive": body.destructive,
             "checks": [t.value for t in plan.test_classes],
             "rate_per_second": plan.rate_per_second,
+            "crawl": plan.crawl,
         },
     )
     notify.scan_awaiting_approval(db, scan)  # notification: a plan is waiting

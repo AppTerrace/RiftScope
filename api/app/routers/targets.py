@@ -417,7 +417,7 @@ def test_target_auth(
 
 def _run_auth_test(target: Target, cfg=None) -> TargetAuthTestOut:
     """Perform a one-shot login/credential probe and report the (scrubbed) outcome."""
-    from app.scanning import killswitch
+    from app.scanning import killswitch, target_settings
     from app.scanning import settings as scan_settings
     from app.scanning.auth import AuthError, AuthSession
     from app.scanning.ratelimit import RateLimiter
@@ -429,13 +429,16 @@ def _run_auth_test(target: Target, cfg=None) -> TargetAuthTestOut:
         return TargetAuthTestOut(ok=False, detail="No authentication is configured for this target")
     session = AuthSession(spec)
     cfg = cfg or scan_settings.DEFAULTS
+    # A test login honours the target's scan settings like a scan does.
+    tsettings = target_settings.load(target)
     client = ScopedHttpClient(
         build_context(target, target.project),
-        rate_limiter=RateLimiter(cfg.rate_active),
+        rate_limiter=RateLimiter(tsettings.cap_rate(cfg.rate_active)),
         auth=session,
         halt_check=killswitch.is_halted,
         timeout=cfg.request_timeout_seconds,
         user_agent=cfg.user_agent,
+        **tsettings.client_options(),
     )
     scrub = session.scrubber()
     try:
@@ -457,6 +460,50 @@ def _run_auth_test(target: Target, cfg=None) -> TargetAuthTestOut:
     opened = session.login_detail or "credentials applied"
     detail = scrub(f"{opened}; check {check_url} → HTTP {resp.status}")
     return TargetAuthTestOut(ok=ok, detail=detail)
+
+
+# ── Per-target scan settings ─────────────────────────────────────────────────
+
+
+@router.put("/targets/{target_id}/scan-settings", response_model=TargetOut)
+def set_target_scan_settings(
+    target_id: uuid.UUID, body: dict, actor: TManager, db: DbSession, request: Request
+) -> TargetOut:
+    """Replace the target's scan settings: excluded path prefixes, a request-rate
+    ceiling, extra request headers, and whether the scanner accepts the target's
+    certificate without verifying it. Send every field (a missing one returns
+    to its default). They apply to the next scan, retest and test login."""
+    from pydantic import ValidationError
+
+    from app.scanning import target_settings
+
+    target = get_target_or_404(db, actor, target_id)
+    try:
+        new = target_settings.TargetScanSettings(**body)
+    except ValidationError as e:
+        raise HTTPException(422, target_settings.validation_message(e)) from e
+    old = target_settings.load(target).model_dump(mode="json")
+    current = new.model_dump(mode="json")
+    changed = {k: {"from": old[k], "to": v} for k, v in current.items() if old[k] != v}
+    if changed:
+        target.scan_settings = target_settings.changed_values(new)
+        target.scan_settings_updated_at = datetime.now(UTC)
+        audit.record(
+            db,
+            actor=actor,
+            action="target.scan_settings.update",
+            entity_type="target",
+            entity_id=target.id,
+            project_id=target.project_id,
+            target_id=target.id,
+            ip=client_ip(request),
+            # Nothing here is secret (credentials are refused as extra headers),
+            # so the audit entry shows exactly what changed — in particular when
+            # certificate verification was switched off or back on, and by whom.
+            details={"changed": changed},
+        )
+    db.commit()
+    return target_out(target)
 
 
 # ── Verification ─────────────────────────────────────────────────────────────

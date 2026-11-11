@@ -1,0 +1,171 @@
+"""Per-target scan settings — what one target needs every scan of it to respect.
+
+Engine settings (:mod:`app.scanning.settings`) say how *every* scan behaves;
+these say how scans of *this* target behave, because targets differ: one has an
+admin area that must not be touched, one falls over above two requests a second,
+one sits behind a WAF that needs a marker header, one serves a certificate from
+an internal CA.
+
+  ``excluded_paths``              path prefixes the scanner never requests. The
+                                  transport refuses them and logs the refusal.
+  ``max_rate_per_second``         a ceiling on any plan's request rate.
+  ``extra_headers``               non-secret headers sent on every request.
+                                  Credentials belong in the target's login
+                                  settings, which are encrypted; they always win
+                                  over a header set here.
+  ``accept_invalid_certificate``  let the scanner's requests to this target skip
+                                  certificate verification, so a target with a
+                                  self-signed or internal-CA certificate can be
+                                  scanned at all. The TLS check still verifies
+                                  the certificate and reports what is wrong.
+
+Stored on ``Target.scan_settings`` as JSON holding only the values that differ
+from the defaults. The rate cap is applied when a scan is planned (and shown to
+the reviewer); the rest is enforced by the scoped transport on every request,
+whoever sends it — a scan, a retest or a test login.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from app.scanning.auth import validate_header_name
+from app.scanning.settings import MAX_RATE
+
+if TYPE_CHECKING:
+    from app.models import Target
+
+MAX_EXCLUDED_PATHS = 50
+MAX_PATH_LENGTH = 512
+MAX_EXTRA_HEADERS = 20
+MAX_HEADER_VALUE = 1000
+
+# Headers that must not be set here: these two carry credentials (which are
+# stored encrypted, under the target's login settings, never in this plain JSON),
+# and the User-Agent is one engine-wide setting so traffic stays recognisable.
+_RESERVED_HEADERS = {
+    "authorization": "credentials belong in the target's login settings, where they are encrypted",
+    "cookie": "credentials belong in the target's login settings, where they are encrypted",
+    "user-agent": "the User-Agent is set for all scans in Scan configuration",
+}
+
+
+class TargetScanSettings(BaseModel):
+    """One target's scan settings. Field defaults mean "nothing special"."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    excluded_paths: tuple[str, ...] = Field(default=(), max_length=MAX_EXCLUDED_PATHS)
+    max_rate_per_second: float | None = Field(default=None, ge=0.1, le=MAX_RATE)
+    extra_headers: dict[str, str] = Field(default_factory=dict, max_length=MAX_EXTRA_HEADERS)
+    accept_invalid_certificate: bool = False
+
+    @field_validator("excluded_paths", mode="before")
+    @classmethod
+    def _paths(cls, v: Any) -> Any:
+        if not isinstance(v, list | tuple):
+            return v
+        out: list[str] = []
+        for raw in v:
+            if not isinstance(raw, str):
+                raise ValueError("Excluded paths must be text")
+            path = raw.strip()
+            if not path:
+                continue
+            if not path.startswith("/") or path.startswith("//"):
+                raise ValueError(f"{path!r}: a path prefix starts with a single '/' (e.g. /admin/)")
+            if path == "/":
+                raise ValueError("'/' would exclude the whole site; list the paths to leave alone")
+            if len(path) > MAX_PATH_LENGTH:
+                raise ValueError(f"A path prefix is at most {MAX_PATH_LENGTH} characters")
+            if any(c in path for c in " ?#\\") or any(ord(c) < 32 or ord(c) == 127 for c in path):
+                raise ValueError(
+                    f"{path!r}: a path prefix cannot contain spaces, '?', '#', backslashes "
+                    "or control characters"
+                )
+            if path not in out:
+                out.append(path)
+        return tuple(out)
+
+    @field_validator("extra_headers")
+    @classmethod
+    def _headers(cls, v: dict[str, str]) -> dict[str, str]:
+        seen: set[str] = set()
+        out: dict[str, str] = {}
+        for raw_name, raw_value in v.items():
+            name = validate_header_name(raw_name.strip())
+            low = name.lower()
+            if low in _RESERVED_HEADERS:
+                raise ValueError(f"'{name}' cannot be set here: {_RESERVED_HEADERS[low]}")
+            if low in seen:
+                raise ValueError(f"'{name}' is listed twice")
+            seen.add(low)
+            value = raw_value.strip()
+            if not value or len(value) > MAX_HEADER_VALUE:
+                raise ValueError(f"'{name}' needs a value of 1 to {MAX_HEADER_VALUE} characters")
+            if any(not (32 <= ord(c) < 127) for c in value):
+                raise ValueError(
+                    f"'{name}': a header value is printable ASCII, with no line breaks"
+                )
+            out[name] = value
+        return out
+
+    def cap_rate(self, rate: float) -> float:
+        """``rate`` lowered to this target's ceiling, when it has one."""
+        if self.max_rate_per_second is None:
+            return rate
+        return min(rate, self.max_rate_per_second)
+
+    def cap_engine_rate(self, rate: int) -> int:
+        """The same ceiling for an external engine, which takes whole requests
+        per second (at least one)."""
+        if self.max_rate_per_second is None:
+            return rate
+        return max(1, min(rate, math.floor(self.max_rate_per_second)))
+
+    def client_options(self) -> dict[str, Any]:
+        """Keyword arguments for :class:`~app.scanning.transport.ScopedHttpClient`."""
+        return {
+            "excluded_paths": self.excluded_paths,
+            "extra_headers": dict(self.extra_headers),
+            "verify_tls": not self.accept_invalid_certificate,
+        }
+
+
+DEFAULTS = TargetScanSettings()
+
+
+def validation_message(e: ValidationError) -> str:
+    """Field errors as one readable line (for a 422 response)."""
+    parts = []
+    for err in e.errors():
+        loc = ".".join(str(p) for p in err.get("loc", ()))
+        msg = str(err.get("msg", "invalid")).removeprefix("Value error, ")
+        parts.append(f"{loc}: {msg}" if loc else msg)
+    return "; ".join(parts)[:1000]
+
+
+def changed_values(settings: TargetScanSettings) -> dict:
+    """Only the fields that differ from the defaults (what is stored)."""
+    current = settings.model_dump(mode="json")
+    base = DEFAULTS.model_dump(mode="json")
+    return {k: v for k, v in current.items() if v != base[k]}
+
+
+def parse(stored: dict | None) -> TargetScanSettings:
+    """Stored JSON -> settings. A stored value that no longer validates (a bound
+    that was tightened) is dropped rather than breaking every scan of the target."""
+    if not stored:
+        return DEFAULTS
+    try:
+        return TargetScanSettings(**stored)
+    except ValidationError as e:
+        bad = {str(err["loc"][0]) for err in e.errors() if err.get("loc")}
+        return TargetScanSettings(**{k: v for k, v in stored.items() if k not in bad})
+
+
+def load(target: Target) -> TargetScanSettings:
+    return parse(getattr(target, "scan_settings", None))

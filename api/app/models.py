@@ -246,6 +246,16 @@ class Target(TimestampMixin, Base):
     auth_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     auth_updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
+    # Per-target scan settings (excluded paths, a rate ceiling, extra request
+    # headers, "accept this target's certificate"): only the values that differ
+    # from the defaults. Validated by app/scanning/target_settings.py.
+    scan_settings: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    scan_settings_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     project: Mapped[Project] = relationship(lazy="joined")
     letter_document: Mapped[Document | None] = relationship(lazy="joined")
 
@@ -366,7 +376,7 @@ class Scan(TimestampMixin, Base):
     partial_reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Queue and worker (migration 0025). A stop asked for through the API; the
+    # Queue and worker (migration 0022). A stop asked for through the API; the
     # process running the scan may be a different one, so it is persisted.
     stop_requested: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
@@ -876,7 +886,7 @@ class ScanPreset(TimestampMixin, Base):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
-# ── Platform features (migration 0026): notifications, API tokens, scan ──────
+# ── Platform features (migration 0023): notifications, API tokens, scan ──────
 # configuration history, false-positive rules and issue-tracker sync.
 
 

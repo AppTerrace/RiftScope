@@ -70,6 +70,7 @@ interface NucleiStatus {
 const PLACEHOLDER: Record<string, string> = {
   dir: "/private/",
   sensitive_file: "/config.bak",
+  api_doc: "/internal/openapi.json",
   redirect_param: "returnUrl",
   reflection_param: "comment",
   error_signature: "Unhandled exception at",
@@ -259,7 +260,9 @@ type NumericKey =
   | "request_timeout_seconds"
   | "max_requests_per_scan"
   | "nuclei_rate_limit"
-  | "max_concurrent_scans";
+  | "max_concurrent_scans"
+  | "crawl_max_pages"
+  | "crawl_max_depth";
 
 const NUMERIC: { key: NumericKey; label: string; hint: string; min: number; max: number; step: number }[] = [
   { key: "rate_passive", label: "Passive rate", hint: "Requests per second", min: 0.1, max: 50, step: 0.5 },
@@ -269,6 +272,8 @@ const NUMERIC: { key: NumericKey; label: string; hint: string; min: number; max:
   { key: "max_requests_per_scan", label: "Request budget", hint: "Most requests the built-in checks send in one scan; 0 = no cap", min: 0, max: 1000000, step: 100 },
   { key: "nuclei_rate_limit", label: "Nuclei rate", hint: "Requests per second for the Nuclei engine", min: 1, max: 500, step: 1 },
   { key: "max_concurrent_scans", label: "Max concurrent scans", hint: "Scans running at once, one per target; the rest wait in the queue", min: 1, max: 20, step: 1 },
+  { key: "crawl_max_pages", label: "Crawl page cap", hint: "Most pages an opted-in crawl fetches; each gets the per-page checks", min: 1, max: 500, step: 5 },
+  { key: "crawl_max_depth", label: "Crawl depth", hint: "Links followed from the base URL; 0 = the base page only", min: 0, max: 10, step: 1 },
 ];
 
 /** How every scan behaves on the wire, which checks are off, and who approves. */
@@ -311,6 +316,8 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
       max_requests_per_scan: Math.round(Number(value("max_requests_per_scan"))),
       nuclei_rate_limit: Math.round(Number(value("nuclei_rate_limit"))),
       max_concurrent_scans: Math.round(Number(value("max_concurrent_scans"))),
+      crawl_max_pages: Math.round(Number(value("crawl_max_pages"))),
+      crawl_max_depth: Math.round(Number(value("crawl_max_depth"))),
       user_agent: value("user_agent").trim(),
       disabled_checks: disabledChecks,
       second_approver: approver,
@@ -902,6 +909,9 @@ function HeaderRuleDialog({
   );
 }
 
+/** Probe lists whose entries may carry a body signature the response must contain. */
+const SIGNED_CATEGORIES = new Set(["sensitive_file", "api_doc"]);
+
 function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: boolean }) {
   const qc = useQueryClient();
   const [value, setValue] = useState("");
@@ -913,7 +923,7 @@ function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: b
       api.post("/system/scan-wordlists", {
         category: cat.category,
         value: value.trim(),
-        signature: cat.category === "sensitive_file" && signature.trim() ? signature.trim() : null,
+        signature: SIGNED_CATEGORIES.has(cat.category) && signature.trim() ? signature.trim() : null,
       }),
     onSuccess: () => {
       setValue("");
@@ -982,7 +992,7 @@ function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: b
                 className="font-mono text-xs"
               />
             </div>
-            {cat.category === "sensitive_file" && (
+            {SIGNED_CATEGORIES.has(cat.category) && (
               <div className="w-64 max-w-full">
                 <Input
                   value={signature}
