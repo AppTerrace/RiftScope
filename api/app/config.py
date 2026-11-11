@@ -97,6 +97,33 @@ class Settings(BaseSettings):
     ai_max_evidence_chars: int = 6000  # evidence is truncated to this before redaction
     ai_redact_pii: bool = True  # redact emails/PII in addition to secrets
 
+    # ── Notifications (app/notify.py) ───────────────────────────────────────
+    # Webhooks are outbound requests to an admin-supplied URL, so they are
+    # guarded against SSRF (app/outbound.py): https only, and no private /
+    # loopback / link-local / reserved / metadata destinations. The two switches
+    # below relax that for a lab or an internal chat server. The same guard (and
+    # the same switches) covers a Jira base URL in issue-tracker sync.
+    notify_allow_http: bool = False
+    notify_allow_private: bool = False
+    notify_timeout_seconds: float = 10.0
+    # Email goes through this SMTP relay. With no host set, email channels are
+    # shown as "not configured" and their deliveries fail with that reason.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str = "RiftScope <riftscope@localhost>"
+    smtp_starttls: bool = True
+
+    # Background workers (notification sender, hourly sweep). They start only
+    # from the app's startup hook; set false to keep this process from running
+    # them (e.g. a second replica).
+    background_jobs: bool = True
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host)
+
     @property
     def vendor_public_key_bytes(self) -> bytes:
         return self.vendor_public_key.encode("utf-8")

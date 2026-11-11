@@ -32,6 +32,16 @@ services:
       RS_OIDC_CLIENT_ID: ${RS_OIDC_CLIENT_ID:-}
       RS_OIDC_CLIENT_SECRET: ${RS_OIDC_CLIENT_SECRET:-}
       RS_OIDC_PROVIDER_NAME: ${RS_OIDC_PROVIDER_NAME:-SSO}
+      # Notifications: SMTP relay for email channels (blank host = email off),
+      # and the two switches that relax the webhook / Jira SSRF guard.
+      RS_SMTP_HOST: ${RS_SMTP_HOST:-}
+      RS_SMTP_PORT: ${RS_SMTP_PORT:-587}
+      RS_SMTP_USER: ${RS_SMTP_USER:-}
+      RS_SMTP_PASSWORD: ${RS_SMTP_PASSWORD:-}
+      RS_SMTP_FROM: ${RS_SMTP_FROM:-RiftScope <riftscope@localhost>}
+      RS_SMTP_STARTTLS: ${RS_SMTP_STARTTLS:-true}
+      RS_NOTIFY_ALLOW_HTTP: ${RS_NOTIFY_ALLOW_HTTP:-false}
+      RS_NOTIFY_ALLOW_PRIVATE: ${RS_NOTIFY_ALLOW_PRIVATE:-false}
     depends_on:
       db:
         condition: service_healthy

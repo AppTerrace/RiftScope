@@ -1,6 +1,8 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  Bell,
   BookOpen,
+  BrainCircuit,
   Building2,
   Component,
   Crosshair,
@@ -47,6 +49,9 @@ export const NAV: NavItem[] = [
   { id: "resolutions", label: "Resolutions", to: "/resolutions", icon: BookOpen, group: "Assess",
     key: "r", permission: "findings:read",
     description: "Remediation guidance keyed by CWE × stack" },
+  { id: "suppressions", label: "False-positive rules", to: "/suppressions", icon: BrainCircuit,
+    group: "Assess", key: "x", permission: "findings:triage",
+    description: "What is already known to be a false alarm, per organization" },
   { id: "organizations", label: "Organizations", to: "/organizations", icon: Building2,
     group: "Govern", key: "c", permission: "orgs:manage",
     description: "Client organizations you assess for" },
@@ -63,6 +68,9 @@ export const NAV: NavItem[] = [
   { id: "offline", label: "Licensing & Offline", to: "/system/offline", icon: KeyRound, group: "System",
     key: "l", permission: "system:manage",
     description: "Signed licenses and offline content bundles" },
+  { id: "notifications", label: "Notifications", to: "/system/notifications", icon: Bell, group: "System",
+    key: "m", permission: "system:manage",
+    description: "Webhook and email channels, and the delivery log" },
   { id: "gallery", label: "Design system", to: "/gallery", icon: Component, group: "System",
     key: "d", description: "Tokens and base components" },
 ];

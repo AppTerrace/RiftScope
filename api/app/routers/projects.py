@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy import select
 
 from app import audit
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.enums import DocumentKind, ProjectStatus
 from app.models import Organization, Project, User
@@ -173,7 +173,9 @@ def activate_project(
     return project_out(eng)
 
 
-@router.post("/{project_id}/destructive-authorization", response_model=ProjectOut)
+@router.post(
+    "/{project_id}/destructive-authorization", response_model=ProjectOut, dependencies=[HumanOnly]
+)
 def authorize_destructive(
     project_id: uuid.UUID, actor: Manager, db: DbSession, request: Request
 ) -> ProjectOut:

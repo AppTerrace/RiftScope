@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app import audit
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.models import Organization, User
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
 from app.schemas import RoleOut, UserCreateIn, UserOut, UserUpdateIn
@@ -53,7 +53,9 @@ def _organization_for(
     return organization_id
 
 
-@router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/users", response_model=UserOut, status_code=status.HTTP_201_CREATED, dependencies=[HumanOnly]
+)
 def create_user(body: UserCreateIn, actor: UserManager, db: DbSession, request: Request) -> UserOut:
     user = User(
         email=body.email,
@@ -96,7 +98,7 @@ def _active_admin_count(db: DbSession) -> int:
     )
 
 
-@router.patch("/users/{user_id}", response_model=UserOut)
+@router.patch("/users/{user_id}", response_model=UserOut, dependencies=[HumanOnly])
 def update_user(
     user_id: uuid.UUID, body: UserUpdateIn, actor: UserManager, db: DbSession, request: Request
 ) -> UserOut:

@@ -14,9 +14,9 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 
-from app import audit, triage
+from app import audit, notify, triage
 from app.db import get_sessionmaker
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import FindingStatus, Priority, ResolutionStack, Severity
 from app.findings_scope import in_latest_scan, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
@@ -484,13 +484,17 @@ def retest_finding_endpoint(
                 ip=ip,
                 details={"reproduced": reproduced, "status": done.status.value},
             )
+            if reproduced:
+                notify.finding_reopened(adb, done)  # notification: a regression
             adb.commit()
 
     retest_mod.launch_retest(finding.id, prior, get_sessionmaker(), on_done=_audit_done)
     return finding_out(db.get(Finding, finding.id))
 
 
-@router.post("/findings/{finding_id}/risk-accept", response_model=FindingOut)
+@router.post(
+    "/findings/{finding_id}/risk-accept", response_model=FindingOut, dependencies=[HumanOnly]
+)
 def risk_accept(
     finding_id: uuid.UUID, body: RiskAcceptIn, actor: Triager, db: DbSession, request: Request
 ) -> FindingOut:

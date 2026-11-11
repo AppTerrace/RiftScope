@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy import select
 
 from app import audit
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import CatalogFunctionStatus
 from app.models import CatalogFunction, SpecDocument, Target, User
 from app.offline import service as offline_service
@@ -222,7 +222,10 @@ def update_function(
     return catalog_function_out(fn)
 
 
-@router.post("/specs/{spec_id}/approve", response_model=SpecDocumentDetailOut)
+# Approving a catalog sets what a Focus scan may touch: a person's decision.
+@router.post(
+    "/specs/{spec_id}/approve", response_model=SpecDocumentDetailOut, dependencies=[HumanOnly]
+)
 def approve_catalog(
     spec_id: uuid.UUID,
     body: CatalogApproveIn,

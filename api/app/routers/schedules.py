@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app import audit
 from app.db import get_sessionmaker
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.models import ScanSchedule, User
 from app.rbac import Permission
 from app.scan_schemas import ScanScheduleIn, ScanScheduleOut
@@ -215,7 +215,11 @@ def update_schedule(
     return schedule_out(db, sched)
 
 
-@router.post("/schedules/{schedule_id}/approve", response_model=ScanScheduleOut)
+# A standing approval lets scans run unattended, so a person gives it — never
+# an API token.
+@router.post(
+    "/schedules/{schedule_id}/approve", response_model=ScanScheduleOut, dependencies=[HumanOnly]
+)
 def approve_schedule(
     schedule_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
 ) -> ScanScheduleOut:

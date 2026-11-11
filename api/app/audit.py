@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, String, Text, cast, func, literal_column, select
 from sqlalchemy.orm import Session
 
+from app import api_tokens, scan_config_history
 from app.models import AuditLog, User
 
 GENESIS = "genesis"
@@ -64,6 +65,11 @@ def record(
     details: dict[str, Any] | None = None,
 ) -> AuditLog:
     """Append one entry. Must run inside a transaction; the caller commits."""
+    # An action taken through an API token says so (the token's display prefix,
+    # never the token). Done here so no route has to remember it.
+    via = api_tokens.via_token(actor)
+    if via:
+        details = {**(details or {}), "via_token": via}
     db.execute(select(func.pg_advisory_xact_lock(_LOCK_KEY)))
     prev_hash = db.scalar(select(AuditLog.hash).order_by(AuditLog.id.desc()).limit(1)) or GENESIS
 
@@ -83,6 +89,8 @@ def record(
     entry = AuditLog(**fields, prev_hash=prev_hash, hash=row_hash)
     db.add(entry)
     db.flush()
+    # A change to the scan configuration leaves a version when this commits.
+    scan_config_history.note_audit(db, entry)
     return entry
 
 

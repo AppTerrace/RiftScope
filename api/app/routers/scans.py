@@ -5,9 +5,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 
-from app import audit
+from app import audit, notify
 from app.db import get_sessionmaker
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
@@ -138,6 +138,7 @@ def plan_scan(
             "rate_per_second": plan.rate_per_second,
         },
     )
+    notify.scan_awaiting_approval(db, scan)  # notification: a plan is waiting
     db.commit()
     return scan_out(scan)
 
@@ -177,7 +178,7 @@ def list_scan_requests(
     return [ScanRequestOut.model_validate(r) for r in rows]
 
 
-@router.post("/scans/{scan_id}/approve", response_model=ScanOut)
+@router.post("/scans/{scan_id}/approve", response_model=ScanOut, dependencies=[HumanOnly])
 def approve_scan(
     scan_id: uuid.UUID, body: ScanDecisionIn, actor: Runner, db: DbSession, request: Request
 ) -> ScanOut:
@@ -285,7 +286,7 @@ def approve_scan(
     return scan_out(scan)
 
 
-@router.post("/scans/{scan_id}/reject", response_model=ScanOut)
+@router.post("/scans/{scan_id}/reject", response_model=ScanOut, dependencies=[HumanOnly])
 def reject_scan(
     scan_id: uuid.UUID, body: ScanDecisionIn, actor: Runner, db: DbSession, request: Request
 ) -> ScanOut:

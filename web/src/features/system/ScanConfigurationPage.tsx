@@ -40,6 +40,7 @@ import {
   TableSkeleton,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { ScanConfigHistoryPanel } from "@/features/system/ScanConfigHistoryPanel";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
@@ -113,6 +114,7 @@ export function ScanConfigurationPage() {
             <CategoryPanel key={cat.category} cat={cat} canManage={canManage} />
           ))
         )}
+        <ScanConfigHistoryPanel canManage={canManage} />
       </PageBody>
     </div>
   );

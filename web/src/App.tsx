@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 
 import { AppShell } from "@/components/layout/AppShell";
+import { ApiTokensPage } from "@/features/account/ApiTokensPage";
 import { AuditPage } from "@/features/audit/AuditPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { useAuth } from "@/features/auth/useAuth";
@@ -8,9 +9,11 @@ import { ProjectDetailPage } from "@/features/projects/ProjectDetailPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { FindingsPage } from "@/features/findings/FindingsPage";
 import { ResolutionLibraryPage } from "@/features/findings/ResolutionLibraryPage";
+import { SuppressionRulesPage } from "@/features/findings/SuppressionRulesPage";
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
 import { AiConsolePage } from "@/features/ai/AiConsolePage";
 import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
+import { NotificationsPage } from "@/features/system/NotificationsPage";
 import { OfflinePage } from "@/features/system/OfflinePage";
 import { ScanConfigurationPage } from "@/features/system/ScanConfigurationPage";
 import { TargetPage } from "@/features/targets/TargetPage";
@@ -99,6 +102,14 @@ export function App() {
           }
         />
         <Route
+          path="suppressions"
+          element={
+            <ProtectedRoute permission="findings:triage">
+              <SuppressionRulesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="organizations"
           element={
             <ProtectedRoute permission="orgs:manage">
@@ -131,6 +142,14 @@ export function App() {
           }
         />
         <Route
+          path="system/notifications"
+          element={
+            <ProtectedRoute permission="system:manage">
+              <NotificationsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="system/scan-configuration"
           element={
             <ProtectedRoute permission="scans:run">
@@ -151,6 +170,7 @@ export function App() {
             </ProtectedRoute>
           }
         />
+        <Route path="account/tokens" element={<ApiTokensPage />} />
         <Route path="gallery" element={<GalleryPage />} />
       </Route>
       <Route path="*" element={<NotFoundPage />} />

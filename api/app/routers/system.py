@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app import audit
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import BASELINE_TEST_CLASSES
 from app.models import ScanSettingsRow, ScanWordlistEntry, SecurityHeaderRule, User
 from app.rbac import Permission
@@ -76,7 +76,7 @@ def engage_kill_switch(
     return system_state_out(state)
 
 
-@router.post("/resume", response_model=SystemStateOut)
+@router.post("/resume", response_model=SystemStateOut, dependencies=[HumanOnly])
 def resume_scanning(actor: Operator, db: DbSession, request: Request) -> SystemStateOut:
     state = killswitch.resume(db, actor)
     audit.record(

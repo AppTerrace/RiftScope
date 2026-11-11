@@ -75,10 +75,20 @@ _QUEUE_ORDER = (Scan.approved_at.asc().nulls_last(), Scan.created_at.asc(), Scan
 # default audit entry instead.
 _ON_DONE: dict[uuid.UUID, Callable[[uuid.UUID], None]] = {}
 
+
 # Called with (db, scan) after every scan this process executed has ended and
 # its results are committed — whoever approved it and however it was started
 # (API approval, queue, schedule, worker). The place for notifications.
-FINISH_HOOKS: list[Callable[[Session, Scan], None]] = []
+def _notify_finished(db: Session, scan: Scan) -> None:
+    """Tell the notification channels a run ended (and about any regressions it
+    found). Registered here rather than in the approval route so scheduled and
+    worker-run scans are announced too."""
+    from app import notify
+
+    notify.scan_finished(db, scan)
+
+
+FINISH_HOOKS: list[Callable[[Session, Scan], None]] = [_notify_finished]
 
 SessionFactory = sessionmaker[Session]
 

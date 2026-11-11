@@ -17,7 +17,7 @@ from app.ai import service
 from app.ai.agents import REGISTRY, AgentError
 from app.ai.providers import AiConfigError, AiDisabled, ProviderError
 from app.ai.types import AgentKind, ProposalStatus
-from app.deps import DbSession, require
+from app.deps import DbSession, HumanOnly, require
 from app.models import AiProposal, User
 from app.rbac import Permission, has_permission
 from app.schemas import (
@@ -122,7 +122,9 @@ def get_proposal(proposal_id: uuid.UUID, user: Proposer, db: DbSession) -> AiPro
     return _out(proposal)
 
 
-@router.post("/proposals/{proposal_id}/approve", response_model=AiProposalOut)
+@router.post(
+    "/proposals/{proposal_id}/approve", response_model=AiProposalOut, dependencies=[HumanOnly]
+)
 def approve_proposal(proposal_id: uuid.UUID, actor: Approver, db: DbSession) -> AiProposalOut:
     proposal = service.get(db, proposal_id)
     if proposal is None:
@@ -141,7 +143,9 @@ def approve_proposal(proposal_id: uuid.UUID, actor: Approver, db: DbSession) -> 
     return _out(proposal)
 
 
-@router.post("/proposals/{proposal_id}/reject", response_model=AiProposalOut)
+@router.post(
+    "/proposals/{proposal_id}/reject", response_model=AiProposalOut, dependencies=[HumanOnly]
+)
 def reject_proposal(
     proposal_id: uuid.UUID, body: AiRejectIn, actor: Approver, db: DbSession
 ) -> AiProposalOut:
