@@ -137,10 +137,23 @@ function Coverage({
                 <span
                   className={cn(
                     "ml-1.5",
-                    c.available && !c.failed && c.complete !== false ? "text-fg-subtle" : "text-danger",
+                    // A time limit reached with findings kept is a partial result, not a failure.
+                    c.available && c.partial && !c.failed
+                      ? "text-sev-medium"
+                      : c.available && !c.failed && c.complete !== false
+                        ? "text-fg-subtle"
+                        : "text-danger",
                   )}
                 >
-                  · {c.detail || "unavailable"}
+                  · {c.partial ? "partial: " : ""}
+                  {c.detail || "unavailable"}
+                </span>
+              )}
+              {/* The scope proxy doing its job: worth knowing, but not an engine error. */}
+              {c && (c.refused ?? 0) > 0 && (
+                <span className="ml-1.5 text-fg-subtle" title={c.refused_example}>
+                  · {c.refused} out-of-scope connection{c.refused === 1 ? "" : "s"} blocked by the scope proxy
+                  {c.refused_example ? ` (${c.refused_example})` : ""}
                 </span>
               )}
               {tc === "crawl" && c?.pages && !c.detail && (

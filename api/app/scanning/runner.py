@@ -234,22 +234,19 @@ def _run_engines(
             result = EngineResult(
                 engine.engine, False, [], f"{tc.value} is not installed on this host"
             )
-        detail = result.detail
-        if refused:
-            # Out-of-scope traffic the engine tried; otherwise these fail silently.
-            detail = "; ".join(
-                d
-                for d in (
-                    detail,
-                    f"{len(refused)} connection(s) refused by the scope proxy: {refused[0]}",
-                )
-                if d
-            )
         report[tc.value] = {
             "available": result.available,
             "findings": len(result.findings),
-            "detail": detail,
+            "detail": result.detail,
         }
+        if result.timed_out:
+            # Cut short at the time limit with its findings kept: partial, not failed.
+            report[tc.value]["partial"] = True
+        if refused:
+            # Out-of-scope traffic the engine tried; otherwise these fail silently.
+            # Kept apart from ``detail``: the proxy doing its job is not an engine error.
+            report[tc.value]["refused"] = len(refused)
+            report[tc.value]["refused_example"] = refused[0]
         if result.requests is not None:
             report[tc.value]["requests"] = result.requests
         for rf in result.findings:
@@ -307,7 +304,21 @@ _ENGINE_CUT_SHORT = ("not run", "stopped", "exited with code", "failed to start"
 
 def _engine_ran_fully(entry: dict) -> bool:
     detail = str(entry.get("detail", ""))
-    return bool(entry.get("available")) and not any(m in detail for m in _ENGINE_CUT_SHORT)
+    return (
+        bool(entry.get("available"))
+        and not entry.get("partial")
+        and not any(m in detail for m in _ENGINE_CUT_SHORT)
+    )
+
+
+def _engine_partial_reason(name: str, entry: dict) -> str:
+    """Why an engine that ran makes the whole scan's result partial ("" = it does
+    not): it hit its time limit, or it broke off before the end."""
+    if not entry.get("available") or _engine_ran_fully(entry):
+        return ""
+    if entry.get("partial"):
+        return f"the {name} engine reached its time limit"
+    return f"the {name} engine did not finish"
 
 
 def _plan_settings(plan: dict) -> tuple[float, float, int, str, int]:
@@ -562,6 +573,11 @@ def run_scan(
         if engine_classes and halted_now():
             # An engine stops itself when halted and returns what it had.
             raise ScanHalted("Scanning halted")
+        # An engine cut short on its own (time limit, a crash) leaves the plan
+        # unfinished just as a spent request budget does, so the scan says so.
+        for name, entry in engines_report.items():
+            if why := _engine_partial_reason(name, entry):
+                partial.append(why)
 
         # Destructive classes run only when the two-key authorization held above.
         if allow_destructive and not budget_spent:

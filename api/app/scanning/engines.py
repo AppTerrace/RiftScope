@@ -52,6 +52,9 @@ class EngineResult:
     findings: list[RawFinding]
     detail: str = ""
     requests: int | None = None  # as the engine itself counted them, when it reports that
+    # The run was stopped at its time limit. What it found by then is kept, so
+    # this is a partial result rather than a failed engine.
+    timed_out: bool = False
 
 
 class Engine:
@@ -256,14 +259,27 @@ class NucleiEngine(Engine):
         if stopped == "halted":
             detail = "stopped by the kill switch"
         elif stopped == "timeout":
-            detail = f"stopped after {limit}s (RS_NUCLEI_TIMEOUT_SECONDS); results are partial"
+            detail = (
+                f"stopped at its {limit} s time limit{_progress(stats)} — what it found is "
+                "kept; raise RS_NUCLEI_TIMEOUT_SECONDS or the Nuclei rate for a full run"
+            )
         elif proc.returncode:
             detail = f"nuclei exited with code {proc.returncode}: {_error_line(stderr)}"
         elif "templates" in stats:
             detail = f"{stats['templates']} templates run"
         else:
             detail = ""
-        return EngineResult(self.engine, True, findings, detail, stats.get("requests"))
+        return EngineResult(
+            self.engine, True, findings, detail, stats.get("requests"), stopped == "timeout"
+        )
+
+
+def _progress(stats: dict[str, int]) -> str:
+    """How far a run that was cut short had got, from Nuclei's last stats line."""
+    percent = stats.get("percent")
+    if percent is None or not 0 <= percent < 100:
+        return ""
+    return f", {percent}% through its requests"
 
 
 def _wait(

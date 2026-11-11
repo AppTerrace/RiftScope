@@ -294,6 +294,11 @@ export interface Scan {
       complete?: boolean;
       /** The check crashed part-way; its result is incomplete, not clean. */
       failed?: boolean;
+      /** An engine stopped at its time limit: what it found is kept, the rest was not tested. */
+      partial?: boolean;
+      /** Connections an engine tried outside the scope, which the scope proxy refused (count, and the first). */
+      refused?: number;
+      refused_example?: string;
       /** The "crawl" entry only: paths handed to the per-page checks, and whether the page cap cut it short. */
       pages?: string[];
       truncated?: boolean;
