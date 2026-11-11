@@ -48,6 +48,24 @@ def halted_in_db(db: Session) -> bool:
     return bool(state is not None and state.scanning_halted)
 
 
+def mirror_from_db(db: Session, *, follow_resume: bool) -> bool:
+    """Bring this process's event in line with the persisted state; returns
+    whether scanning is halted.
+
+    A halt in the database always sets the event. A resume clears it only with
+    ``follow_resume`` — for a process that never engages or resumes the switch
+    itself (the worker). The API process sets and clears its own event in the
+    request that changes the row, and that request's row is not visible here
+    until it commits: following a "not halted" read there could un-halt the
+    process in the instant after someone pressed the switch."""
+    halted = halted_in_db(db)
+    if halted:
+        _HALT.set()
+    elif follow_resume:
+        _HALT.clear()
+    return halted
+
+
 def engaged(db: Session) -> bool:
     """Halted according to this process or the database — either is enough to
     refuse to start anything."""

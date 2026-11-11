@@ -1,0 +1,194 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
+import type { Scan, User } from "@/lib/types";
+import type { ScanSchedule } from "@/lib/types_scans";
+import { SchedulesPanel } from "./SchedulesPanel";
+import { approvalState, cadenceBody, cadenceProblem, lastResultText, nextRunText } from "./schedules";
+
+const NOW = Date.parse("2026-11-10T12:00:00Z");
+
+const SCHEDULE: ScanSchedule = {
+  id: "sch1",
+  project_id: "p1",
+  target_id: "t1",
+  name: "Nightly",
+  profile: "full",
+  intensity: "passive",
+  checks: null,
+  rate_per_second: null,
+  use_nuclei: false,
+  options: {},
+  cadence: "daily",
+  interval_hours: null,
+  time_of_day: "02:30",
+  weekdays: null,
+  cadence_label: "daily at 02:30 UTC",
+  enabled: true,
+  next_run_at: "2026-11-11T02:30:00Z",
+  last_run_at: null,
+  last_result: "",
+  last_detail: "",
+  last_scan: null,
+  created_by: "u1",
+  changed_by: "u1",
+  changed_by_name: "Requester",
+  approved_by: null,
+  approved_by_name: null,
+  approved_at: null,
+  second_approver_required: true,
+  approval_problem: "The schedule has no standing approval",
+  created_at: "2026-11-10T10:00:00Z",
+  updated_at: "2026-11-10T10:00:00Z",
+};
+const APPROVED: ScanSchedule = {
+  ...SCHEDULE,
+  approved_by: "u2",
+  approved_by_name: "Reviewer",
+  approved_at: "2026-11-10T11:00:00Z",
+  approval_problem: "",
+};
+
+function renderPanel(schedules: ScanSchedule[], userId: string, can: (p: string) => boolean = () => true) {
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push(`${method} ${url}`);
+      const body = method === "GET" && url.endsWith("/schedules") ? schedules : url.includes("scan-settings") ? { settings: { disabled_checks: [] }, checks: [] } : APPROVED;
+      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    }),
+  );
+  const auth: AuthValue = { user: { id: userId } as User, isLoading: false, can, refetch: vi.fn(), logout: vi.fn() };
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthContext value={auth}>
+        <SchedulesPanel targetId="t1" />
+      </AuthContext>
+    </QueryClientProvider>,
+  );
+  return calls;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("schedule helpers", () => {
+  it("lets anyone but the requester approve when a second person is required", () => {
+    const mine = approvalState(SCHEDULE, "u1");
+    expect(mine).toMatchObject({ approved: false, canApprove: false });
+    expect(mine.reason).toMatch(/second person/);
+    expect(approvalState(SCHEDULE, "u2")).toMatchObject({ approved: false, canApprove: true, reason: "" });
+    // Policy off: the requester may approve their own schedule.
+    expect(approvalState({ ...SCHEDULE, second_approver_required: false }, "u1").canApprove).toBe(true);
+    expect(approvalState(APPROVED, "u1")).toMatchObject({ approved: true, canApprove: false });
+    // An approval that no longer holds counts as none.
+    expect(approvalState({ ...APPROVED, approval_problem: "policy changed" }, "u3").approved).toBe(false);
+  });
+
+  it("builds and validates the cadence", () => {
+    expect(cadenceBody({ cadence: "interval", intervalHours: "6", time: "02:00", weekdays: [0] })).toEqual({
+      cadence: "interval",
+      interval_hours: 6,
+      time_of_day: null,
+      weekdays: null,
+    });
+    expect(cadenceBody({ cadence: "weekly", intervalHours: "6", time: "02:00", weekdays: [3, 0] })).toEqual({
+      cadence: "weekly",
+      interval_hours: null,
+      time_of_day: "02:00",
+      weekdays: [0, 3],
+    });
+    expect(cadenceBody({ cadence: "daily", intervalHours: "6", time: "23:15", weekdays: [3] }).weekdays).toBeNull();
+    expect(cadenceProblem({ cadence: "interval", intervalHours: "0", time: "", weekdays: [] })).not.toBe("");
+    expect(cadenceProblem({ cadence: "interval", intervalHours: "1.5", time: "", weekdays: [] })).not.toBe("");
+    expect(cadenceProblem({ cadence: "weekly", intervalHours: "1", time: "02:00", weekdays: [] })).toMatch(/one day/);
+    expect(cadenceProblem({ cadence: "daily", intervalHours: "1", time: "25:00", weekdays: [] })).not.toBe("");
+    expect(cadenceProblem({ cadence: "daily", intervalHours: "1", time: "02:00", weekdays: [] })).toBe("");
+  });
+
+  it("says when it runs next, or why it will not", () => {
+    expect(nextRunText(SCHEDULE, NOW)).toBe("Will not run until it is approved");
+    expect(nextRunText(APPROVED, NOW)).toMatch(/^Next run in 1[45] hr/);
+    expect(nextRunText({ ...APPROVED, enabled: false }, NOW)).toBe("Paused");
+    expect(nextRunText({ ...APPROVED, enabled: false, last_result: "disabled" }, NOW)).toBe("Disabled");
+  });
+
+  it("puts the last result into words", () => {
+    expect(lastResultText(SCHEDULE, NOW)).toBe("Has not run yet");
+    const skipped = { ...APPROVED, last_result: "skipped" as const, last_run_at: "2026-11-10T11:00:00Z", last_detail: "Scanning is halted by the kill switch" };
+    expect(lastResultText(skipped, NOW)).toBe("Skipped 1 hr. ago: Scanning is halted by the kill switch");
+    const scan = {
+      status: "completed",
+      finished_at: "2026-11-10T10:00:00Z",
+      created_at: "2026-11-10T09:59:00Z",
+      findings_total: 7,
+      error: "",
+      summary: { counts: { new: 2, reopened: 1, no_longer_observed: 0, unchanged: 4, not_checked: 0 } },
+    } as unknown as Scan;
+    expect(lastResultText({ ...APPROVED, last_result: "started", last_scan: scan }, NOW)).toBe(
+      "Last run 2 hr. ago: completed, 7 findings — 2 new, 1 reopened, 0 no longer observed",
+    );
+    const queued = { ...scan, status: "queued", queue_position: 3, finished_at: null } as unknown as Scan;
+    expect(lastResultText({ ...APPROVED, last_result: "started", last_scan: queued }, NOW)).toMatch(
+      /Queued · #3 in line$/,
+    );
+    const disabled = { ...APPROVED, enabled: false, last_result: "disabled" as const, last_detail: "The project's authorization window has closed" };
+    expect(lastResultText(disabled, NOW)).toMatch(/^Disabled itself: The project's authorization window/);
+  });
+});
+
+describe("SchedulesPanel", () => {
+  it("explains to the requester why they cannot approve their own schedule", async () => {
+    renderPanel([SCHEDULE], "u1");
+    const row = (await screen.findByText("Nightly")).closest("li")!;
+    const approve = within(row).getByRole("button", { name: /Needs a second approver/ });
+    expect(approve).toBeDisabled();
+    expect(approve).toHaveAttribute("title", expect.stringContaining("second person"));
+    // The explanation is on the page, not only in a tooltip.
+    expect(within(row).getByText(/You last changed this schedule/)).toBeInTheDocument();
+    expect(within(row).getByText("awaiting approval")).toBeInTheDocument();
+    expect(within(row).getByText("Will not run until it is approved")).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /Run now/ })).not.toBeInTheDocument();
+  });
+
+  it("lets a second person approve", async () => {
+    const calls = renderPanel([SCHEDULE], "u2");
+    const row = (await screen.findByText("Nightly")).closest("li")!;
+    await userEvent.click(within(row).getByRole("button", { name: "Approve" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /api/schedules/sch1/approve"));
+  });
+
+  it("shows an approved schedule's next run and can run it now", async () => {
+    const calls = renderPanel([APPROVED], "u1");
+    const row = (await screen.findByText("Nightly")).closest("li")!;
+    expect(within(row).getByText("approved")).toBeInTheDocument();
+    expect(within(row).getByText(/^Next run /)).toBeInTheDocument();
+    expect(within(row).getByText(/Standing approval by Reviewer/)).toBeInTheDocument();
+    expect(within(row).getByText("Has not run yet")).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole("button", { name: /Run now/ }));
+    await vi.waitFor(() => expect(calls).toContain("POST /api/schedules/sch1/run"));
+  });
+
+  it("is read-only for someone who cannot run scans", async () => {
+    renderPanel([APPROVED], "u9", (p) => p !== "scans:run");
+    const row = (await screen.findByText("Nightly")).closest("li")!;
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /New schedule/ })).not.toBeInTheDocument();
+  });
+
+  it("opens the form with a UTC time and no Focus profile", async () => {
+    renderPanel([], "u1");
+    await userEvent.click(await screen.findByRole("button", { name: /New schedule/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Time (UTC)")).toHaveValue("02:00");
+    expect(within(dialog).queryByRole("radio", { name: "Focus" })).not.toBeInTheDocument();
+    // Without a name there is nothing to create.
+    expect(within(dialog).getByRole("button", { name: "Create schedule" })).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText("Name"), "Weekly light");
+    expect(within(dialog).getByRole("button", { name: "Create schedule" })).toBeEnabled();
+  });
+});

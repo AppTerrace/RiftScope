@@ -170,6 +170,25 @@ def test_the_worker_observes_the_kill_switch_from_the_database(
         killswitch._HALT.clear()
 
 
+def test_the_embedded_loop_never_un_halts_the_api_process(db) -> None:
+    """In the API the request that engages the switch sets the in-process flag
+    before its transaction commits. A poll landing in that instant reads "not
+    halted" from the database; it must not clear the flag."""
+    embedded = dispatch.ExecutorLoop(SM, dispatch.EMBEDDED_OWNER)
+    try:
+        killswitch._HALT.set()  # the kill-switch request, not yet committed
+        embedded.poll_once()
+        assert killswitch.is_halted()
+        # A halt that is only in the database (another API replica) is still picked up.
+        killswitch._HALT.clear()
+        db.merge(SystemState(id=1, scanning_halted=True))
+        db.commit()
+        embedded.poll_once()
+        assert killswitch.is_halted()
+    finally:
+        killswitch._HALT.clear()
+
+
 def _scan_row(db, target, status, claimed_by=None) -> Scan:
     scan = Scan(
         project_id=target.project_id,

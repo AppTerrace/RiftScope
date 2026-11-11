@@ -426,12 +426,16 @@ def _finished(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
         log.exception("dispatch after scan %s failed", scan_id)
 
 
-def sync_signals(sm: SessionFactory) -> None:
+def sync_signals(sm: SessionFactory, *, follow_resume: bool = True) -> None:
     """Mirror the database's kill switch and per-scan stop requests into this
-    process, where the scan transport checks them before every request."""
+    process, where the scan transport checks them before every request.
+
+    ``follow_resume=False`` is for the API process, which changes the switch
+    itself: there a halt is picked up from the database but a resume is not
+    (see killswitch.mirror_from_db)."""
     active = list(runner._ACTIVE)
     with sm() as db:
-        killswitch.sync_from_db(db)
+        killswitch.mirror_from_db(db, follow_resume=follow_resume)
         stops = (
             list(db.scalars(select(Scan.id).where(Scan.id.in_(active), Scan.stop_requested)))
             if active
@@ -466,7 +470,9 @@ class ExecutorLoop:
         self._thread: threading.Thread | None = None
 
     def poll_once(self) -> list[uuid.UUID]:
-        sync_signals(self.sm)
+        # The embedded API engages and resumes the switch in its own requests;
+        # only a separate worker has to learn of a resume from the database.
+        sync_signals(self.sm, follow_resume=self.owner != EMBEDDED_OWNER)
         return dispatch(self.sm, self.owner)
 
     def tick_schedules(self) -> list[Any]:
