@@ -1,6 +1,7 @@
 """Phase 4 Focus Scan: spec ingest, Function Catalog, approval, and the headline
 guarantee — a Focus-scan finding traces back to its spec function and section."""
 
+import json
 import time
 
 from app.enums import ProjectStatus
@@ -240,3 +241,304 @@ def test_approving_an_empty_selection_excludes_everything(
     out = r.json()
     assert out["approved_count"] == 0
     assert {f["status"] for f in out["functions"]} == {"excluded"}
+
+
+# ── hostile and awkward specs ────────────────────────────────────────────────
+
+
+def _alias_bomb(levels: int = 9) -> str:
+    """The YAML "billion laughs": each anchor is a list of ten of the previous."""
+    lines = ["l0: &l0 [x, x, x, x, x, x, x, x, x, x]"]
+    for i in range(1, levels + 1):
+        lines.append(f"l{i}: &l{i} [" + ", ".join([f"*l{i - 1}"] * 10) + "]")
+    return "\n".join(lines) + "\n"
+
+
+def test_yaml_alias_bomb_is_refused_quickly(client, make_user, login, make_target) -> None:
+    """A few hundred bytes of YAML that stand for ten billion values. Loading it
+    is cheap (aliases are shared); the parser must refuse to walk or print it."""
+    from app.specs.parsers import SpecParseError, detect_and_parse
+
+    openapi_bomb = _alias_bomb() + (
+        "openapi: 3.0.0\n"
+        "paths:\n"
+        "  /users:\n"
+        "    get:\n"
+        "      operationId: *l9\n"
+        "      summary: *l9\n"
+        "      tags: [*l9]\n"
+        "      parameters: [{name: *l9, in: *l9}]\n"
+        "      security: [{oauth: [*l9]}]\n"
+    )
+    # A collection whose folders nest through aliases: ten billion requests.
+    postman_bomb = (
+        "info: {name: bomb}\n"
+        "r: &l0 [{request: {method: GET, url: 'https://a.example/x'}}]\n"
+        + "".join(
+            f"f{i}: &l{i} [" + ", ".join([f"{{item: *l{i - 1}}}"] * 10) + "]\n"
+            for i in range(1, 11)
+        )
+        + "item: *l10\n"
+    )
+    for name, text in (("bomb.yaml", openapi_bomb), ("collection.yml", postman_bomb)):
+        assert len(text) < 5000
+        started = time.monotonic()
+        try:
+            detect_and_parse(name, "text/plain", text.encode())
+            raise AssertionError("expected SpecParseError")
+        except SpecParseError as e:
+            assert "anchors and aliases" in str(e)
+        assert time.monotonic() - started < 5
+
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER))
+    r = client.post(
+        f"/api/targets/{target.id}/specs/text",
+        json={"filename": "bomb.yaml", "content": openapi_bomb},
+    )
+    assert r.status_code == 422 and "anchors and aliases" in r.json()["detail"]
+    # A YAML document that refers to itself never ends; it is refused the same way.
+    r = client.post(
+        f"/api/targets/{target.id}/specs/text",
+        json={"filename": "loop.yaml", "content": "openapi: 3.0.0\npaths: &p\n  /a: *p\n"},
+    )
+    assert r.status_code == 422
+
+
+def test_yaml_with_ordinary_anchors_still_parses() -> None:
+    from app.specs.parsers import detect_and_parse
+
+    text = (
+        "openapi: 3.0.0\n"
+        "x-common: &id {name: id, in: path, required: true}\n"
+        "paths:\n"
+        "  /users/{id}:\n"
+        "    get: {operationId: getUser, parameters: [*id]}\n"
+        "    delete: {operationId: deleteUser, parameters: [*id]}\n"
+    )
+    _, fns = detect_and_parse("api.yaml", "text/plain", text.encode())
+    assert [(f.method, f.name) for f in fns] == [("GET", "getUser"), ("DELETE", "deleteUser")]
+    assert fns[0].params == [{"name": "id", "in": "path", "required": True}]
+
+
+def test_openapi_names_are_only_taken_from_scalars() -> None:
+    """A mapping or list where a name belongs is ignored, never stringified."""
+    from app.specs.parsers import parse_openapi
+
+    doc = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/a": {
+                "get": {
+                    "operationId": {"nested": ["x"] * 50},
+                    "summary": ["not", "text"],
+                    "description": {"also": "not text"},
+                    "tags": [{"name": "obj"}, ["list"], "Real", 7],
+                    "parameters": [
+                        {"name": {"x": 1}, "in": "query"},
+                        {"name": ["a"], "in": "query"},
+                        {"name": "ok", "in": ["query"]},
+                        {"name": 42, "in": "path"},
+                        "not-a-parameter",
+                    ],
+                    "security": [{"oauth": [{"scope": "x"}, ["y"], "read", 5, True]}],
+                }
+            },
+            "/b": {"post": {"operationId": 12345, "security": "none"}, "x-note": "ignored"},
+            7: {"get": {"summary": "numeric path key"}},
+        },
+    }
+    a, b, seven = parse_openapi(doc)
+    assert a.name == "GET /a"  # no usable operationId or summary
+    assert a.business_rules == ""
+    assert a.source_section == "Real · /a"
+    assert a.params == [
+        {"name": "ok", "in": "query", "required": False},
+        {"name": "42", "in": "path", "required": True},
+    ]
+    assert a.role_required == "read, 5"
+    assert b.name == "12345" and b.role_required == ""
+    assert seven.path == "7"
+
+
+def test_long_scope_lists_and_names_fit_their_columns(
+    client, make_user, login, make_target
+) -> None:
+    scopes = [f"https://auth.example.test/scopes/resource{i}.readwrite" for i in range(12)]
+    doc = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/reports": {
+                "get": {
+                    "operationId": "op" * 400,
+                    "tags": ["T" * 900],
+                    "security": [{"oauth": scopes}],
+                    "parameters": [{"name": "p" * 5000, "in": "query"}],
+                }
+            }
+        },
+    }
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER))
+    spec = _ingest_text(client, target.id, "big.json", json.dumps(doc))
+    (fn,) = spec["functions"]
+    assert len(fn["role_required"]) <= 100
+    assert fn["role_required"].startswith(scopes[0]) and fn["role_required"].endswith(", …")
+    assert len(fn["name"]) == 300 and len(fn["source_section"]) == 500
+    assert len(fn["params"][0]["name"]) == 200
+
+
+def test_postman_urls_methods_and_paths(client, make_user, login, make_target) -> None:
+    def req(name, method, url):
+        return {"name": name, "request": {"method": method, "url": url}}
+
+    collection = {
+        "info": {"name": "Shop"},
+        "item": [
+            req("list users", "GET", "{{baseUrl}}/users"),
+            req("one user", "GET", "{{scheme}}://{{host}}/users/:id?expand=orders"),
+            req("absolute", "POST", "https://api.example.test:8443/orders?dry_run=1"),
+            req("no scheme", "GET", "api.example.test/health"),
+            req("raw only", "GET", {"raw": "{{baseUrl}}/reports/{{year}}"}),
+            req("segments", "PUT", {"path": ["items", ":itemId"], "query": [{"key": "v"}]}),
+            req("root", "GET", "{{baseUrl}}"),
+            # Not usable endpoints: skipped, without failing the whole collection.
+            req("templated method", "{{method}}", "{{baseUrl}}/skipped-1"),
+            req("absurd method", "PROPFINDEVERYTHINGNOW", "{{baseUrl}}/skipped-2"),
+            req("absurd path", "GET", "{{baseUrl}}/" + "a" * 3000),
+            {"name": "folder", "item": [req("nested", "DELETE", "{{baseUrl}}/users/:id")]},
+        ],
+    }
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER))
+    spec = _ingest_text(client, target.id, "shop.postman_collection.json", json.dumps(collection))
+    assert spec["source_format"] == "postman"
+    fns = {(f["method"], f["path"]): f for f in spec["functions"]}
+    assert set(fns) == {
+        ("GET", "/users"),
+        ("GET", "/users/:id"),
+        ("POST", "/orders"),
+        ("GET", "/health"),
+        ("GET", "/reports/{{year}}"),
+        ("PUT", "/items/:itemId"),
+        ("GET", "/"),
+        ("DELETE", "/users/:id"),
+    }
+    one = {(p["name"], p["in"]) for p in fns[("GET", "/users/:id")]["params"]}
+    assert one == {("expand", "query"), ("id", "path")}
+    assert fns[("DELETE", "/users/:id")]["source_section"] == "folder"
+
+    # When nothing in the collection is a usable endpoint, that is a 422, not a 500.
+    only_bad = {"info": {"name": "x"}, "item": [req("m", "X" * 40, "{{baseUrl}}/a")]}
+    r = client.post(
+        f"/api/targets/{target.id}/specs/text",
+        json={"filename": "bad.json", "content": json.dumps(only_bad)},
+    )
+    assert r.status_code == 422 and "no api functions" in r.json()["detail"].lower()
+
+
+def test_nul_bytes_are_stripped_not_fatal(client, make_user, login, make_target) -> None:
+    doc = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/a\u0000b": {
+                "get": {
+                    "operationId": "get\u0000Thing",
+                    "description": "has a \u0000 NUL",
+                    "tags": ["Ta\u0000g"],
+                    "parameters": [{"name": "q\u0000", "in": "query"}],
+                    "security": [{"oauth": ["read\u0000:all"]}],
+                }
+            }
+        },
+    }
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER))
+    r = client.post(
+        f"/api/targets/{target.id}/specs/text",
+        json={"filename": "nul\u0000.json", "content": json.dumps(doc)},
+    )
+    assert r.status_code == 201, r.text
+    spec = r.json()
+    assert spec["filename"] == "nul.json"
+    (fn,) = spec["functions"]
+    assert (fn["path"], fn["name"], fn["role_required"]) == ("/ab", "getThing", "read:all")
+    assert fn["params"] == [{"name": "q", "in": "query", "required": False}]
+    assert "\x00" not in json.dumps(spec)
+
+    # Markdown with raw NUL bytes, uploaded as a file.
+    up = client.post(
+        f"/api/targets/{target.id}/specs",
+        files={
+            "file": ("notes.md", b"# Sec\x00tion\nGET /x\x00y - fetch\x00 it\n", "text/markdown")
+        },
+    )
+    assert up.status_code == 201, up.text
+    assert up.json()["functions"][0]["path"] == "/x"  # a NUL ends the path token
+    assert "\\u0000" not in up.text
+
+    # The same holds when a function is edited afterwards.
+    r = client.patch(f"/api/functions/{fn['id']}", json={"name": "re\u0000named"})
+    assert r.status_code == 200 and r.json()["name"] == "renamed"
+
+
+def test_storage_errors_during_ingest_are_422(
+    client, make_user, login, make_target, db, monkeypatch
+) -> None:
+    """Whatever the parsers let through, a value the database refuses is reported
+    as a bad spec and nothing of it is kept."""
+    from app.models import SpecDocument
+    from app.specs import parsers
+
+    monkeypatch.setattr(parsers, "fit", lambda fn: fn)  # as if a parser forgot to fit
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER))
+    doc = {"info": {"name": "x"}, "item": [{"request": {"method": "M" * 40, "url": "/a"}}]}
+    r = client.post(
+        f"/api/targets/{target.id}/specs/text",
+        json={"filename": "wide.json", "content": json.dumps(doc)},
+    )
+    assert r.status_code == 422 and "cannot be stored" in r.json()["detail"]
+    assert db.query(SpecDocument).filter(SpecDocument.filename == "wide.json").count() == 0
+
+
+def test_patch_function_ignores_explicit_null(client, make_user, login, make_target) -> None:
+    target = make_target(ready=True)
+    login(make_user(Role.LEAD))
+    spec = _ingest_text(client, target.id, "shop.md", MARKDOWN_SPEC)
+    before = spec["functions"][0]
+    r = client.patch(
+        f"/api/functions/{before['id']}",
+        json={
+            "name": None,
+            "role_required": None,
+            "data_sensitivity": None,
+            "business_rules": None,
+            "status": None,
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json() == before  # nothing changed, and no decision was recorded
+    r = client.patch(
+        f"/api/functions/{before['id']}", json={"name": None, "role_required": "auditor"}
+    )
+    assert r.status_code == 200
+    assert r.json()["role_required"] == "auditor" and r.json()["name"] == before["name"]
+
+
+def test_spec_upload_is_read_with_a_bound(client, make_user, login, make_target, monkeypatch):
+    from app.routers import specs as specs_router
+
+    monkeypatch.setattr(specs_router, "MAX_BYTES", 64)
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER))
+    big = client.post(
+        f"/api/targets/{target.id}/specs",
+        files={"file": ("big.md", b"GET /a\n" * 100, "text/markdown")},
+    )
+    assert big.status_code == 413
+    small = client.post(
+        f"/api/targets/{target.id}/specs",
+        files={"file": ("small.md", b"GET /a\n", "text/markdown")},
+    )
+    assert small.status_code == 201
