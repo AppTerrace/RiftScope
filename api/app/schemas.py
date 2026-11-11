@@ -395,6 +395,10 @@ class ScanStartIn(BaseModel):
     checks: list[TestClass] | None = None
     # Requests per second for this scan, instead of the intensity's configured rate.
     rate_per_second: float | None = Field(default=None, ge=0.1, le=50.0)
+    # Opt in to a bounded, same-origin crawl (GET only) before the checks: the
+    # per-page checks then run on every page it discovers. Not for Focus scans,
+    # whose scope is the approved functions.
+    crawl: bool = False
 
     @field_validator("checks")
     @classmethod

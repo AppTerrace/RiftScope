@@ -163,6 +163,9 @@ export interface ScanSettings {
   max_requests_per_scan: number;
   user_agent: string;
   nuclei_rate_limit: number;
+  /** An opted-in crawl stops after this many pages, this many links from the base URL. */
+  crawl_max_pages: number;
+  crawl_max_depth: number;
   disabled_checks: string[];
   second_approver: SecondApprover;
 }

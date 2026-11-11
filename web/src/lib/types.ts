@@ -291,6 +291,9 @@ export interface Scan {
       complete?: boolean;
       /** The check crashed part-way; its result is incomplete, not clean. */
       failed?: boolean;
+      /** The "crawl" entry only: paths handed to the per-page checks, and whether the page cap cut it short. */
+      pages?: string[];
+      truncated?: boolean;
     }
   >;
   requests_made: number;
@@ -313,7 +316,9 @@ export interface Scan {
 }
 
 export interface ScanProgress {
-  phase: string; // "checks" or an engine ("nuclei", "zap")
+  phase: string; // "checks", "crawl", or an engine ("nuclei", "zap")
+  /** Crawl phase: pages fetched so far. */
+  pages?: number;
   check?: string;
   started_at?: string;
   requests?: number;
@@ -347,6 +352,10 @@ export interface ScanPlan {
   skipped_checks?: string[];
   /** The approval policy requires someone other than the requester. */
   second_approver_required?: boolean;
+  /** An opted-in same-origin crawl runs first, with these caps. */
+  crawl?: boolean;
+  crawl_max_pages?: number;
+  crawl_max_depth?: number;
 }
 
 export interface ScanRow extends Scan {

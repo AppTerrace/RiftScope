@@ -21,7 +21,9 @@ function Stat({ label, value, tone }: { label: string; value: React.ReactNode; t
   );
 }
 
-const checkLabel = (tc: string) => TEST_CLASS[tc as TestClass]?.label ?? tc;
+// Phases of a run that are not checks, as the request log and coverage name them.
+const PHASE_LABEL: Record<string, string> = { crawl: "Crawl", "auth.login": "Login" };
+const checkLabel = (tc: string) => TEST_CLASS[tc as TestClass]?.label ?? PHASE_LABEL[tc] ?? tc;
 
 /** A clock that ticks every second, for elapsed times. */
 function useNow(): number {
@@ -42,12 +44,15 @@ const elapsed = (from: string, now: number) => {
  *  with its own counters (Nuclei can take minutes, so it shows how far along it is). */
 function Running({ progress, sent }: { progress: ScanProgress | null | undefined; sent: number }) {
   const now = useNow();
-  const engine = progress && progress.phase !== "checks" ? progress : null;
-  const title = engine
-    ? `Running ${checkLabel(engine.phase)}`
-    : progress?.check
-      ? `Running ${checkLabel(progress.check)}`
-      : "Scanning…";
+  const crawling = progress?.phase === "crawl";
+  const engine = progress && !crawling && progress.phase !== "checks" ? progress : null;
+  const title = crawling
+    ? `Crawling the site · ${progress?.pages ?? 0} page${progress?.pages === 1 ? "" : "s"} read`
+    : engine
+      ? `Running ${checkLabel(engine.phase)}`
+      : progress?.check
+        ? `Running ${checkLabel(progress.check)}`
+        : "Scanning…";
   return (
     <div className="rounded-[var(--radius-md)] border border-border px-4 py-5">
       <div className="flex items-center justify-center gap-2 text-sm text-fg">
@@ -96,7 +101,11 @@ function Coverage({
   selected: string | null;
   onSelect: (tc: string | null) => void;
 }) {
-  const rows = (scan.plan.test_classes ?? []).map((tc) => ({ tc, c: scan.engines[tc] }));
+  // The crawl (when the plan had one) ran before the checks and has its own entry.
+  const rows = [...(scan.engines.crawl ? ["crawl"] : []), ...(scan.plan.test_classes ?? [])].map((tc) => ({
+    tc,
+    c: scan.engines[tc],
+  }));
   const filtered = rows.reduce((n, r) => n + (r.c?.below_floor ?? 0), 0);
   return (
     <div>
@@ -132,8 +141,14 @@ function Coverage({
                   · {c.detail || "unavailable"}
                 </span>
               )}
+              {tc === "crawl" && c?.pages && !c.detail && (
+                <span className="ml-1.5 text-fg-subtle">
+                  · {c.pages.length} page{c.pages.length === 1 ? "" : "s"} found for the per-page checks
+                  {c.truncated ? " (page cap reached)" : ""}
+                </span>
+              )}
               {/* The header-reading checks share one fetch of the page. */}
-              {c && c.complete !== false && !c.detail && c.requests === 0 && (
+              {tc !== "crawl" && c && c.complete !== false && !c.detail && c.requests === 0 && (
                 <span className="ml-1.5 text-fg-subtle">· reused the page already fetched</span>
               )}
             </span>

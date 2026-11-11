@@ -298,7 +298,10 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
             # from before coverage was recorded fall back to the scan's own totals.
             reqs = sum(int(c.get("requests", 0) or 0) for c in newest.engines.values())
             reqs = reqs or newest.requests_made
-            n_checks = len(newest.engines) or len(newest.plan.get("test_classes", []))
+            # A crawl has a coverage entry (its requests count) but is not a check.
+            n_checks = len([k for k in newest.engines if k != "crawl"]) or len(
+                newest.plan.get("test_classes", [])
+            )
         requests += reqs
         checks = max(checks, n_checks)
         for s in mine:

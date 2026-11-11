@@ -23,6 +23,7 @@ from app.enums import (
     TestClass,
 )
 from app.models import Target
+from app.scanning import crawl as crawling
 from app.scanning import settings as scan_settings
 from app.scanning import target_settings
 from app.scanning.checks import GRAPHQL_PATHS, WELL_KNOWN_REQUESTS
@@ -95,12 +96,19 @@ _PAGE_CHECKS = frozenset(
 )
 
 
-def estimate_requests(checks: list[TestClass], wordlists: Wordlists, urls: int) -> int:
+def estimate_requests(
+    checks: list[TestClass], wordlists: Wordlists, urls: int, crawl_pages: int = 0
+) -> int:
     """An upper bound on the requests the built-in checks send.
 
     ``urls`` is how many URLs the per-page checks visit (the base URL plus each
     Focus-scoped endpoint). Host-wide checks run once whatever that number is.
-    The parameter probes stop at their first hit, so real traffic is often lower."""
+    The parameter probes stop at their first hit, so real traffic is often lower.
+
+    ``crawl_pages`` is the page cap of an opted-in crawl (0 = no crawl). The
+    crawl fetches at most that many pages plus its seed files; each page then
+    gets the per-page checks, and the parameter names found on it (a bounded
+    number) join its reflection and redirect probes."""
     present = set(checks)
     per_url = 0
     if present & _PAGE_CHECKS:
@@ -129,7 +137,13 @@ def estimate_requests(checks: list[TestClass], wordlists: Wordlists, urls: int) 
         host += len(wordlists.dirs)
     if TestClass.SENSITIVE_FILES in present:
         host += len(wordlists.sensitive_files) + 1  # plus one catch-all probe
-    return per_url * max(urls, 1) + host
+    total = per_url * max(urls, 1) + host
+    if crawl_pages > 0:
+        total += crawl_pages + crawling.SEED_REQUESTS  # the crawl's own fetches
+        total += per_url * crawl_pages  # the per-page checks on what it found
+        probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
+        total += probes * crawling.MAX_PARAMS_PER_PAGE * crawl_pages  # discovered parameters
+    return total
 
 
 # Nuclei is template-driven; its real request count can't be known ahead of time.
@@ -158,6 +172,10 @@ class ScanPlan:
     skipped_checks: list[TestClass] = field(default_factory=list)
     # True when the approval policy requires someone other than the requester.
     second_approver_required: bool = False
+    # An opted-in crawl, and the caps it runs with (frozen like the other settings).
+    crawl: bool = False
+    crawl_max_pages: int = scan_settings.DEFAULTS.crawl_max_pages
+    crawl_max_depth: int = scan_settings.DEFAULTS.crawl_max_depth
 
     def as_dict(self) -> dict:
         return {
@@ -175,6 +193,9 @@ class ScanPlan:
             "nuclei_rate_limit": self.nuclei_rate_limit,
             "skipped_checks": [t.value for t in self.skipped_checks],
             "second_approver_required": self.second_approver_required,
+            "crawl": self.crawl,
+            "crawl_max_pages": self.crawl_max_pages,
+            "crawl_max_depth": self.crawl_max_depth,
         }
 
 
@@ -194,12 +215,14 @@ def build_plan(
     settings: ScanSettings | None = None,
     only_checks: list[TestClass] | None = None,
     rate_per_second: float | None = None,
+    crawl: bool = False,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
     ``only_checks`` narrows the run to those built-in checks (a custom
     selection instead of the intensity's preset); ``rate_per_second`` overrides
-    the intensity's configured rate for this one scan."""
+    the intensity's configured rate for this one scan; ``crawl`` adds a bounded
+    same-origin crawl whose pages get the per-page checks."""
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
     if only_checks is not None:
@@ -215,7 +238,14 @@ def build_plan(
     run_nuclei = use_nuclei and nuclei_available
     floor = _PROFILE_FLOOR[profile]
     scoped = scoped_endpoints or []
-    est = estimate_requests(checks, wl, urls=1 + len(scoped))
+    # A Focus scan stays on the functions a human approved; a crawl would widen it.
+    run_crawl = crawl and profile != ScanProfile.FOCUS
+    est = estimate_requests(
+        checks,
+        wl,
+        urls=1 + len(scoped),
+        crawl_pages=cfg.crawl_max_pages if run_crawl else 0,
+    )
     if run_nuclei:
         checks.append(TestClass.NUCLEI)
     rate = rate_per_second if rate_per_second is not None else cfg.rate_for(intensity)
@@ -272,6 +302,14 @@ def build_plan(
         )
     if profile == ScanProfile.FOCUS and scoped:
         notes.append(f"Focus: scoped to {len(scoped)} approved spec function(s)")
+    if run_crawl:
+        notes.append(
+            f"Crawl included: up to {cfg.crawl_max_pages} same-origin page(s), "
+            f"{cfg.crawl_max_depth} link(s) deep, GET only — the per-page checks run on "
+            "each page found, and the estimate allows for all of them"
+        )
+    elif crawl:
+        notes.append("Crawl not included: a Focus scan stays on its approved functions")
     if destructive_classes:
         notes.append(f"Destructive: {len(destructive_classes)} authorized attack class(es)")
         est += sum(_DESTRUCTIVE_REQUESTS.get(d, 1) for d in destructive_classes)
@@ -306,4 +344,7 @@ def build_plan(
         nuclei_rate_limit=nuclei_rate,
         skipped_checks=skipped,
         second_approver_required=needs_second,
+        crawl=run_crawl,
+        crawl_max_pages=cfg.crawl_max_pages,
+        crawl_max_depth=cfg.crawl_max_depth,
     )

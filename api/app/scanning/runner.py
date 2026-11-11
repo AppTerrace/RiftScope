@@ -15,6 +15,11 @@ Execution:
      by the floor) and which findings this run produced, so the scan reports
      exactly what it did and what it found.
 
+When the plan includes a crawl, it runs first (its own progress phase and
+coverage entry): the pages it discovers get the per-page checks, like
+Focus-scoped endpoints without a function, and the parameter names it saw on a
+page join that page's reflection and redirect probes.
+
 A run that is cut short — the kill switch, the request budget, or one check
 raising — keeps everything found up to that point and says why it is partial.
 """
@@ -25,7 +30,7 @@ import logging
 import threading
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -57,6 +62,7 @@ from app.scanning import (
 )
 from app.scanning import settings as scan_settings
 from app.scanning.auth import AuthError, AuthSession
+from app.scanning.crawl import Crawler
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext, normalize_host
@@ -397,8 +403,56 @@ def run_scan(
     halted = False
     partial: list[str] = []
 
+    # An opted-in crawl (never on a Focus scan — the planner leaves it out).
+    # Every fetch is the shared page fetch through the scan's client, so the
+    # crawl is scope-checked, rate-limited, budgeted and logged like a check,
+    # and a page it read is not fetched again by the header-reading checks.
+    crawler: Crawler | None = None
+    crawl_requests = 0
+    crawl_detail = ""
+    if scan.plan.get("crawl"):
+        d = scan_settings.DEFAULTS
+
+        def crawl_progress(pages: int) -> None:
+            _PROGRESS[scan_id] = {"phase": "crawl", "pages": pages}
+
+        crawler = Crawler(
+            target.base_url,
+            lambda url: checks._page(client, url, check_ctx),
+            max_pages=int(scan.plan.get("crawl_max_pages", d.crawl_max_pages)),
+            max_depth=int(scan.plan.get("crawl_max_depth", d.crawl_max_depth)),
+            skip=client.would_skip,
+            on_page=crawl_progress,
+        )
+    # Per-page contexts: the scan's own, plus the parameter names the crawl saw
+    # on that page added to its reflection and redirect probes.
+    page_contexts: dict[str, checks.CheckContext] = {}
+
+    def context_for(path: str) -> checks.CheckContext:
+        found = crawler.params_for(path) if crawler is not None else ()
+        if not found:
+            return check_ctx
+        if path not in page_contexts:
+            wl = check_ctx.wordlists
+            page_contexts[path] = replace(
+                check_ctx,  # the page cache is carried over, not copied
+                wordlists=replace(
+                    wl,
+                    reflection_params=(
+                        *wl.reflection_params,
+                        *(p for p in found if p not in wl.reflection_params),
+                    ),
+                    redirect_params=(
+                        *wl.redirect_params,
+                        *(p for p in found if p not in wl.redirect_params),
+                    ),
+                ),
+            )
+        return page_contexts[path]
+
     def run_baseline(tc: TestClass) -> None:
-        for rf in checks.iter_check(tc, client, target.base_url, check_ctx):
+        base_ctx = context_for(urlsplit(target.base_url).path or "/")
+        for rf in checks.iter_check(tc, client, target.base_url, base_ctx):
             raw_pairs.append((rf, None))
         if tc in checks.HOST_LEVEL_CHECKS:
             return  # host-wide probes: nothing new to ask per endpoint
@@ -409,9 +463,33 @@ def run_scan(
             func_id = uuid.UUID(fid) if fid else None
             for rf in checks.iter_check(tc, client, url, check_ctx):
                 raw_pairs.append((rf, func_id))
+        # Pages the crawl discovered: checked like scoped endpoints, with no
+        # function to trace to.
+        for page in crawler.checkable() if crawler is not None else ():
+            for rf in checks.iter_check(tc, client, page.url, context_for(page.path)):
+                raw_pairs.append((rf, None))
 
     try:
         budget_spent = False
+        if crawler is not None:
+            request_log.check = "crawl"
+            _PROGRESS[scan.id] = {"phase": "crawl", "pages": 0}
+            before = client.request_count
+            try:
+                crawler.run()
+            except RequestBudgetExhausted as e:
+                budget_spent = True
+                crawl_detail = f"stopped — the request budget of {e.limit} was reached"
+                partial.append(f"the request budget of {e.limit} was reached")
+            except ScanHalted:
+                crawl_detail = "stopped before it finished"
+                raise
+            except Exception as e:  # a crawl bug must not sink the checks
+                log.exception("crawl failed in scan %s", scan.id)
+                crawl_detail = f"Crawl did not finish ({type(e).__name__}: {str(e)[:200]})"
+                partial.append("the crawl failed")
+            finally:
+                crawl_requests = client.request_count - before
         for tc in baseline_classes:
             if budget_spent:
                 check_requests[tc.value] = 0
@@ -551,6 +629,25 @@ def run_scan(
         coverage[name] = {**entry, "findings": kept.get(name, 0)}
         coverage[name]["below_floor"] = below_floor.get(name, 0)
         coverage[name]["complete"] = _engine_ran_fully(entry)
+    if crawler is not None:
+        if halted and not crawler.finished and not crawl_detail:
+            crawl_detail = "not run — " + partial[0]
+        # Its own entry: what the crawl sent, and the pages it handed to the
+        # per-page checks (which is also what "latest scan" coverage reads).
+        coverage["crawl"] = {
+            "available": True,
+            "requests": crawl_requests,
+            "findings": 0,
+            "below_floor": 0,
+            "detail": crawl_detail,
+            "complete": crawler.finished,
+            "pages": [p.path for p in crawler.checkable()],
+            "discovered": len(crawler.pages),
+            "fetched": crawler.fetched,
+            # The page cap was reached with links still unvisited.
+            "truncated": crawler.truncated,
+            "skipped": dict(crawler.skipped),
+        }
 
     requests_blocked = sum(1 for r in client.records if not r.allowed)
     return ScanOutcome(
