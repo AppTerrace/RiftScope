@@ -17,6 +17,7 @@ import { REPORT_FORMAT, REPORT_KIND, REPORT_LANG } from "@/lib/labels";
 import type { Report } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
 import { GenerateReportDialog } from "./GenerateReportDialog";
+import { reportScope } from "./scope";
 
 function fmtBytes(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -67,9 +68,13 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
                       {r.format.toUpperCase()}
                     </Badge>
                   </div>
-                  <div className="truncate text-xs text-fg-subtle">
+                  <div
+                    className="truncate text-xs text-fg-subtle"
+                    title={r.targets.map((t) => t.hostname).join(", ") || undefined}
+                  >
                     {REPORT_LANG[r.lang]} · {r.finding_count} {r.finding_count === 1 ? "finding" : "findings"}
                     {r.base_report_id && " · delta"}
+                    {reportScope(r) && ` · ${reportScope(r)}`}
                   </div>
                   <div className="truncate text-xs text-fg-subtle">
                     {relativeTime(r.created_at)} · {r.generated_by_name}

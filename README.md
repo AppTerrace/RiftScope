@@ -260,6 +260,16 @@ The `/gallery` page renders every token and component.
   Playbook text is in English and Bahasa Indonesia
   (`reporting/remediation_text.py`), like the reports.
 
+- **Reports for chosen targets** *(done)*: **Generate report** covers every
+  target registered in the project by default, or only the targets ticked in
+  the dialog (`target_ids` on `POST /projects/{id}/reports`; omitted, empty or
+  naming every target means the whole project). A narrowed report holds only
+  those targets' findings, statistics and coverage, names them in its filename
+  and in the Reports list, and records them in the audit log. A delta for
+  chosen targets diffs against a prior report that covered all of them (the
+  latest such report by default) and reads only their part of it, so the other
+  targets' findings are not counted as gone.
+
 - **TLS certificate check** *(done)*: for an HTTPS target the engine reads the
   certificate and reports, each as its own finding: expired, not yet valid or
   expiring within 30 days; not issued for the host name; self-signed or not

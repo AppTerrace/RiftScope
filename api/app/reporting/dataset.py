@@ -8,6 +8,8 @@ the renderers' job (via i18n).
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -154,6 +156,7 @@ def _finding_dict(
         "times_seen": f.times_seen,
         "last_seen_at": f.last_seen_at.isoformat() if f.last_seen_at else None,
         "created_at": f.created_at.isoformat() if f.created_at else None,
+        "target_id": str(f.target_id),
         "target_hostname": hostname,
         # What the remediation advice is tailored with: which check found it,
         # where the target lives, and the stack its code examples are written for.
@@ -331,23 +334,37 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
     }
 
 
-def build_dataset(db: Session, project: Project, lang: str, generated_by: User) -> dict:
+def build_dataset(
+    db: Session,
+    project: Project,
+    lang: str,
+    generated_by: User,
+    target_ids: Collection[uuid.UUID] | None = None,
+) -> dict:
     """The single source every renderer consumes.
+
+    ``target_ids`` narrows the report to those targets of the project: their
+    findings, their statistics, their coverage. ``None`` is the whole project.
 
     Findings follow each target's latest completed scan: a finding the newest run
     no longer reports leaves the body and the statistics and is listed under
     ``not_observed`` (to verify and close) unless its lifecycle already ended
     (resolved, accepted, false positive), which stays part of the record."""
-    targets = list(
+    all_targets = list(
         db.scalars(
             select(Target).where(Target.project_id == project.id).order_by(Target.hostname)
         ).all()
     )
+    wanted = None if target_ids is None else set(target_ids)
+    targets = [t for t in all_targets if wanted is None or t.id in wanted]
     host_by_id = {t.id: t.hostname for t in targets}
     stack_by_id = {t.id: t.tech_stack for t in targets}
     url_by_id = {t.id: t.base_url for t in targets}
 
-    findings = db.scalars(select(Finding).where(Finding.project_id == project.id)).all()
+    stmt = select(Finding).where(Finding.project_id == project.id)
+    if wanted is not None:
+        stmt = stmt.where(Finding.target_id.in_([t.id for t in targets]))
+    findings = db.scalars(stmt).all()
     idx = _resolution_index(db, {f.cwe for f in findings if f.cwe})
     latest = latest_scans(db, {t.id for t in targets})
 
@@ -408,8 +425,15 @@ def build_dataset(db: Session, project: Project, lang: str, generated_by: User) 
             "roe_signed_by": project.roe_signed_by,
             "roe_signed_on": project.roe_signed_on.isoformat() if project.roe_signed_on else None,
         },
+        # Which of the project's targets this report covers.
+        "scope": {
+            "all_targets": len(targets) == len(all_targets),
+            "targets_in_report": len(targets),
+            "targets_in_project": len(all_targets),
+        },
         "targets": [
             {
+                "id": str(t.id),
                 "hostname": t.hostname,
                 "base_url": t.base_url,
                 "type": t.type.value,

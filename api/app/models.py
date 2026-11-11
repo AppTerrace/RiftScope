@@ -691,6 +691,12 @@ class Report(TimestampMixin, Base):
     # {finding_id: {status, severity, priority, title}} at generation time.
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     finding_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # The targets the report was narrowed to, as [{id, hostname}] at generation
+    # time (kept by value: a target can be renamed or deleted later). Empty means
+    # the whole project.
+    scope_targets: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     base_report_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("reports.id", ondelete="SET NULL"), nullable=True
     )

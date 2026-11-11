@@ -11,7 +11,7 @@ from sqlalchemy.orm import undefer
 from app import audit
 from app.deps import DbSession, client_ip, require
 from app.enums import ReportKind
-from app.models import Report, User
+from app.models import Project, Report, Target, User
 from app.offline import service as offline_service
 from app.rbac import Permission
 from app.reporting.generate import ReportFormatError, generate
@@ -26,6 +26,38 @@ Reader = Annotated[User, Depends(require(Permission.REPORTS_READ))]
 # Generating stores a new deliverable and writes the audit log: it is a write,
 # so the read-only roles (Developer, ClientViewer) may download but not create.
 Generator = Annotated[User, Depends(require(Permission.REPORTS_GENERATE))]
+
+
+def _selected_targets(
+    db: DbSession, project: Project, target_ids: list[uuid.UUID] | None
+) -> list[Target] | None:
+    """The targets a report is narrowed to, or ``None`` for the whole project.
+
+    Naming every target of the project is the whole project, so the two ways of
+    asking for it are stored (and compared by a later delta) as one."""
+    if not target_ids:
+        return None
+    wanted = set(target_ids)
+    targets = list(
+        db.scalars(
+            select(Target).where(Target.project_id == project.id).order_by(Target.hostname)
+        ).all()
+    )
+    if wanted - {t.id for t in targets}:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Target not found in this project")
+    if len(wanted) == len(targets):
+        return None
+    return [t for t in targets if t.id in wanted]
+
+
+def _covers(scope_targets: list[dict] | None, targets: list[Target] | None) -> bool:
+    """Whether a report with this stored scope can be the base of a delta for
+    ``targets``: it must have looked at every one of them."""
+    if not scope_targets:
+        return True  # the base covered the whole project
+    if targets is None:
+        return False  # a narrowed base says nothing about the other targets
+    return {str(t.id) for t in targets} <= {str(s.get("id")) for s in scope_targets}
 
 
 @router.get("/projects/{project_id}/reports", response_model=list[ReportOut])
@@ -51,23 +83,31 @@ def create_report(
     offline_service.assert_mutations(db)
     offline_service.assert_module(db, "reporting")
 
+    targets = _selected_targets(db, eng, body.target_ids)
+
     base: Report | None = None
     if body.kind == ReportKind.DELTA:
         if body.base_report_id:
             base = db.get(Report, body.base_report_id)
             if base is None or base.project_id != eng.id:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "Base report not found")
+            if not _covers(base.scope_targets, targets):
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST,
+                    "The base report does not cover every selected target",
+                )
         else:
-            # Diff against the most recent prior report for this project.
-            base = db.scalar(
-                select(Report)
+            # Diff against the most recent prior report that covers these targets.
+            prior = db.execute(
+                select(Report.id, Report.scope_targets)
                 .where(Report.project_id == eng.id)
                 .order_by(Report.created_at.desc())
-                .limit(1)
-            )
+            ).all()
+            base_id = next((rid for rid, scope in prior if _covers(scope, targets)), None)
+            base = db.get(Report, base_id) if base_id else None
 
     try:
-        rendered = generate(db, eng, body.kind, body.format, body.lang, actor, base)
+        rendered = generate(db, eng, body.kind, body.format, body.lang, actor, base, targets)
     except ReportFormatError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
     except PdfUnavailable as e:
@@ -87,6 +127,7 @@ def create_report(
         data=rendered.body,
         snapshot=rendered.snapshot,
         finding_count=rendered.finding_count,
+        scope_targets=[{"id": str(t.id), "hostname": t.hostname} for t in targets or []],
         base_report_id=base.id if base else None,
         generated_by=actor.id,
     )
@@ -105,6 +146,7 @@ def create_report(
             "format": body.format.value,
             "lang": body.lang.value,
             "findings": rendered.finding_count,
+            "targets": [t.hostname for t in targets] if targets else "all",
         },
     )
     db.commit()
