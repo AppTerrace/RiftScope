@@ -150,18 +150,31 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     },
     onError: (e) => toast("Couldn't clear", { tone: "error", description: (e as ApiError).message }),
   });
+  const configured = (authQ.data?.kind ?? "none") !== "none";
+  // The stored secret belongs to the stored method: it is only reusable while
+  // the method is unchanged (a cookie is not a password).
+  const secretKept = !!authQ.data?.secret_set && form.kind === authQ.data.kind;
+  const needsSecret = form.kind !== "none" && !secretKept;
+  // Edits not saved yet. The secret field starts empty, so typing one counts.
+  const dirty = JSON.stringify(form) !== JSON.stringify(initialForm(authQ.data));
+
   const test = useMutation({
-    mutationFn: () => api.post<TargetAuthTestResult>(`/targets/${target.id}/auth/test`),
+    // Try what is on screen, not only what is stored: an unsaved edit is sent
+    // along (and not stored). Unedited, the stored configuration is tried as is.
+    mutationFn: () => {
+      const unsaved = dirty;
+      return api
+        .post<TargetAuthTestResult>(`/targets/${target.id}/auth/test`, unsaved ? payload() : undefined)
+        .then((r) => ({ ...r, unsaved }));
+    },
     onSuccess: (r) =>
       toast(r.ok ? "Login succeeded" : "Login failed", {
         tone: r.ok ? "success" : "error",
-        description: r.detail,
+        description:
+          r.ok && r.unsaved ? `${r.detail} — not saved yet: Save to use it in scans.` : r.detail,
       }),
     onError: (e) => toast("Couldn't test login", { tone: "error", description: (e as ApiError).message }),
   });
-
-  const configured = (authQ.data?.kind ?? "none") !== "none";
-  const needsSecret = form.kind !== "none" && !authQ.data?.secret_set;
 
   return (
     <Panel>
@@ -247,7 +260,11 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
 
             {form.kind === "form" && (
               <>
-                <Field id="auth-login-url" label="Login URL" hint="Where the login form posts to">
+                <Field
+                  id="auth-login-url"
+                  label="Login URL"
+                  hint="The page with the login form, or the URL the form posts to"
+                >
                   <Input
                     id="auth-login-url"
                     value={form.login_url}
@@ -328,9 +345,11 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 id="auth-secret"
                 label={secretLabel(form.kind)}
                 hint={
-                  authQ.data?.secret_set
+                  secretKept
                     ? "A secret is stored. Leave blank to keep it, or enter a new one."
-                    : undefined
+                    : form.kind === "cookie"
+                      ? "The whole Cookie header value, e.g. sessionid=abc123; csrftoken=xyz"
+                      : undefined
                 }
               >
                 <Input
@@ -341,9 +360,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                   onChange={(e) => set("secret", e.target.value)}
                   autoComplete="new-password"
                   leading={<Lock />}
-                  placeholder={
-                    authQ.data?.secret_set ? "••••••••  (unchanged)" : secretLabel(form.kind)
-                  }
+                  placeholder={secretKept ? "••••••••  (unchanged)" : secretLabel(form.kind)}
                 />
               </Field>
             )}
@@ -354,16 +371,17 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                   variant="primary"
                   size="sm"
                   loading={saveJson.isPending}
-                  disabled={form.kind !== "none" && needsSecret && !form.secret}
+                  disabled={needsSecret && !form.secret}
                   onClick={() => saveJson.mutate()}
                 >
                   <ShieldCheck /> Save
                 </Button>
-                {canRun && configured && (
+                {canRun && form.kind !== "none" && (
                   <Button
                     variant="secondary"
                     size="sm"
                     loading={test.isPending}
+                    disabled={needsSecret && !form.secret}
                     onClick={() => test.mutate()}
                   >
                     <LogIn /> Test login
@@ -382,7 +400,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
               </div>
             )}
 
-            {!target.actionable && configured && canRun && (
+            {!target.actionable && form.kind !== "none" && canRun && (
               <p className="flex items-start gap-1.5 text-2xs text-fg-subtle">
                 <KeyRound className="mt-0.5 size-3 shrink-0" />
                 Test login and authenticated scans need the target to be actionable (verified, ready

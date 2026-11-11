@@ -71,12 +71,22 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(
-                b'<form action="login.php" method="post">'
+                b'<form action="dvwa-login" method="post">'
                 b'<input type="text" name="username">'
                 b'<input type="password" name="password">'
                 b'<input type="submit" value="Login" name="Login">'
                 b"<input type='hidden' name='user_token' value='tk-1' />"
                 b"</form>"
+            )
+            return
+        # A login *page* whose form posts somewhere else, and which sets no cookie
+        # of its own: an operator who enters this page's address as the login URL.
+        if path == "/signin":
+            self._send(
+                200,
+                '<html><body><form action="/session?next=%2Fme&amp;from=signin" method="post">'
+                '<input name="username"><input type="password" name="password">'
+                "</form></body></html>",
             )
             return
         self._send(200, "<html><body>home</body></html>")
@@ -135,6 +145,31 @@ class _AuthHandler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(b"<html><body>ok</body></html>")
             else:
                 self._send(401, "bad credentials")
+            return
+        # Posting to the page that only *shows* the form just renders it again.
+        if path == "/signin":
+            self._send(200, "<html>login form again</html>")
+            return
+        if path == "/session":
+            if fields.get("password", [""])[0] == _PASSWORD and "from=signin" in self.path:
+                self.send_response(302)
+                self.send_header("Set-Cookie", f"{_SESSION}; Path=/; HttpOnly")
+                self.send_header("Location", "/me")
+                self.end_headers()
+            else:
+                self._send(401, "bad credentials")
+            return
+        # A JSON API login: refuses a form-encoded body, and answers a JSON one
+        # with a token in the body rather than a cookie.
+        if path == "/api/login":
+            if "json" not in (self.headers.get("Content-Type") or ""):
+                self._send(415, "unsupported media type")
+            return
+        if path == "/token-login":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"access_token": "eyJ-SECRET-TOKEN", "token_type": "bearer"}')
             return
         self._send(404, "nope")
 
@@ -466,6 +501,175 @@ def test_form_login_without_prefetch_fails_on_csrf(
     r = client.post(f"/api/targets/{target.id}/auth/test")
     assert r.status_code == 200
     assert r.json()["ok"] is False
+
+
+def test_form_login_posts_to_the_forms_action(
+    client, db, make_user, login, make_project, auth_server
+) -> None:
+    """The operator enters the page that shows the login form; the form posts
+    elsewhere. The login follows the form's action, as a browser would, rather
+    than posting to the page and finding no session."""
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    target = _ready_target(db, make_project, auth_server)
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_url": f"http://localhost:{auth_server}/signin",
+            "username": "operator",
+            "secret": _PASSWORD,
+        },
+    )
+    r = client.post(f"/api/targets/{target.id}/auth/test")
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True, r.text
+    assert "1 cookie" in r.json()["detail"]
+
+
+def test_login_form_action_stays_on_the_login_host() -> None:
+    from app.scanning.auth import login_form_action
+
+    page = "https://t.test/account/signin"
+
+    def form(action_attr: str) -> str:
+        return f'<form {action_attr} method="post"><input type="password" name="p"></form>'
+
+    assert login_form_action(form('action="/session"'), page, page) == "https://t.test/session"
+    assert login_form_action(form('action="do"'), page, page) == "https://t.test/account/do"
+    # No action (or only a fragment): the form posts to the page it is on —
+    # which, after a redirect, is not the URL that was configured.
+    assert login_form_action(form(""), page, page) == page
+    assert login_form_action(form('action="#"'), page + "?next=%2F", page) == page + "?next=%2F"
+    # Another host, or https down to http: the password is not sent there.
+    assert login_form_action(form('action="https://sso.other.test/login"'), page, page) == ""
+    assert login_form_action(form('action="http://t.test/session"'), page, page) == ""
+    # A page with no login form (a search box is not one) leaves the URL alone.
+    assert login_form_action('<form action="/search"><input name="q"></form>', page, page) == ""
+    assert login_form_action("", page, page) == ""
+
+
+def test_form_login_failures_say_what_the_server_answered(
+    client, db, make_user, login, make_project, auth_server
+) -> None:
+    """A login that cannot work is reported with the server's own answer and a
+    next step — not as a missing cookie (the field report: "login returned no
+    session cookie and no logged-in check is set")."""
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    target = _ready_target(db, make_project, auth_server)
+
+    def probe(path: str) -> str:
+        r = client.post(
+            f"/api/targets/{target.id}/auth/test",
+            json={
+                "kind": "form",
+                "login_url": f"http://localhost:{auth_server}{path}",
+                "username": "operator",
+                "secret": _PASSWORD,
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["ok"] is False, r.text
+        return r.json()["detail"]
+
+    # A JSON API that refuses a form-encoded body.
+    detail = probe("/api/login")
+    assert "HTTP 415" in detail and "/api/login" in detail and "JSON" in detail
+    # A URL that is not a login endpoint at all.
+    detail = probe("/no-such-login")
+    assert "HTTP 404" in detail and "form's action" in detail
+    # A token in the response body instead of a cookie; the token is not echoed.
+    detail = probe("/token-login")
+    assert "token in the response body" in detail and "Request header" in detail
+    assert "eyJ-SECRET-TOKEN" not in detail
+
+
+def test_test_login_tries_unsaved_values_without_storing_them(
+    client, db, make_user, login, make_project, auth_server
+) -> None:
+    """Test login tries what was sent with it — the values on screen — not only
+    what is stored. A form login that cannot work is stored; the operator then
+    switches to a session cookie and tests before saving."""
+    admin = make_user(Role.ADMIN, email="admin@example.test")
+    login(admin)
+    target = _ready_target(db, make_project, auth_server)
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_url": f"http://localhost:{auth_server}/token-login",
+            "secret": "whatever",
+        },
+    )
+    stored = client.post(f"/api/targets/{target.id}/auth/test")
+    assert stored.json()["ok"] is False
+
+    tried = client.post(
+        f"/api/targets/{target.id}/auth/test",
+        # Pasted from browser dev tools, header name and all.
+        json={"kind": "cookie", "secret": f"Cookie: {_SESSION}"},
+    )
+    assert tried.status_code == 200, tried.text
+    assert tried.json()["ok"] is True, tried.text
+    assert "LET-ME-IN" not in tried.text  # the cookie is scrubbed from the detail
+
+    # Nothing was stored: the target still holds the form login.
+    assert client.get(f"/api/targets/{target.id}/auth").json()["kind"] == "form"
+    entry = (
+        db.query(AuditLog)
+        .filter(AuditLog.action == "target.auth.test")
+        .order_by(AuditLog.id.desc())
+        .first()
+    )
+    assert entry.details == {"kind": "cookie", "ok": True, "saved": False}
+
+    # An unsaved edit that keeps the kind reuses the stored secret, as saving does.
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_url": f"http://localhost:{auth_server}/nope",
+            "secret": _PASSWORD,
+        },
+    )
+    edited = client.post(
+        f"/api/targets/{target.id}/auth/test",
+        json={"kind": "form", "login_url": f"http://localhost:{auth_server}/login.php"},
+    )
+    assert edited.json()["ok"] is True, edited.text
+    # Switching kind without a secret has nothing to reuse.
+    missing = client.post(f"/api/targets/{target.id}/auth/test", json={"kind": "cookie"})
+    assert missing.status_code == 422
+
+
+def test_testing_unsaved_values_needs_manage_permission(
+    client, db, make_user, login, make_project, auth_server
+) -> None:
+    target = _ready_target(db, make_project, auth_server)
+    tester = make_user(Role.TESTER, email="tester@example.test")
+    login(tester)
+    r = client.post(f"/api/targets/{target.id}/auth/test", json={"kind": "cookie", "secret": "a=b"})
+    assert r.status_code == 403
+
+
+def test_cookie_value_is_normalized_and_validated() -> None:
+    from app.enums import TargetAuthKind
+    from app.scanning.auth import build_auth_spec
+
+    def cookie(value: str) -> str:
+        spec = build_auth_spec(kind=TargetAuthKind.COOKIE, config={}, secret={"cookie": value})
+        return spec.static_cookie
+
+    assert cookie("  sid=abc; theme=dark;  ") == "sid=abc; theme=dark"
+    assert cookie("Cookie: sid=abc") == "sid=abc"
+    assert cookie("cookie:sid=abc") == "sid=abc"
+    with pytest.raises(ValueError, match="name=value"):
+        cookie("abc123")  # the bare session id, without its cookie name
+    with pytest.raises(ValueError, match="line breaks"):
+        cookie("sid=abc\nX-Injected: 1")
+    with pytest.raises(ValueError, match="required"):
+        cookie("Cookie:   ")
 
 
 def test_test_login_blocked_when_not_actionable(client, make_user, login, make_target) -> None:
