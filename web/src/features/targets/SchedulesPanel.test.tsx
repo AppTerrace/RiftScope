@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
-import type { Scan, User } from "@/lib/types";
+import type { Me, Scan } from "@/lib/types";
 import type { ScanSchedule } from "@/lib/types_scans";
 import { SchedulesPanel } from "./SchedulesPanel";
 import { approvalState, cadenceBody, cadenceProblem, lastResultText, nextRunText } from "./schedules";
@@ -63,7 +63,7 @@ function renderPanel(schedules: ScanSchedule[], userId: string, can: (p: string)
       return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
     }),
   );
-  const auth: AuthValue = { user: { id: userId } as User, isLoading: false, can, refetch: vi.fn(), logout: vi.fn() };
+  const auth: AuthValue = { user: { id: userId } as Me, isLoading: false, can, refetch: vi.fn(), logout: vi.fn() };
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthContext value={auth}>

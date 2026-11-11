@@ -332,11 +332,14 @@ def stop_scan(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
         scan.status = ScanStatus.CANCELLED
         scan.error = "Stopped while queued; it never ran"
         scan.finished_at = datetime.now(UTC)
+        dispatch.forget(scan.id)
     else:
         signalled = runner.request_stop(scan.id)
-        if not signalled and not dispatch.is_external():
-            # Nothing here is executing it (the service restarted mid-run), so
-            # there is no run to signal: close the row out directly.
+        ours = scan.claimed_by in (None, dispatch.EMBEDDED_OWNER)
+        if not signalled and ours and not dispatch.is_external():
+            # This process should be running it and is not (the service restarted
+            # mid-run), so there is no run to signal: close the row out directly.
+            # A scan claimed by a worker is left to that worker, which sees the flag.
             scan.status = ScanStatus.CANCELLED
             scan.error = "Stopped; the run was no longer active"
             scan.finished_at = datetime.now(UTC)

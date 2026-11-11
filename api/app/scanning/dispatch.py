@@ -102,9 +102,16 @@ def queue_positions(db: Session) -> dict[uuid.UUID, int]:
     return {sid: i for i, sid in enumerate(ids, start=1)}
 
 
+def forget(scan_id: uuid.UUID) -> None:
+    """A waiting scan ended without running: drop its completion callback."""
+    _ON_DONE.pop(scan_id, None)
+
+
 def _record(db: Session, events: list[dict[str, Any]]) -> None:
     for e in events:
         audit.record(db, **e)
+        if e["action"] in ("scan.killed", "scan.blocked", "scan.cancelled"):
+            forget(e["entity_id"])
 
 
 def _scan_event(scan: Scan, action: str, details: dict[str, Any], **kw: Any) -> dict[str, Any]:
@@ -202,9 +209,12 @@ def _claim(db: Session, owner: str) -> list[uuid.UUID]:
             if scan is None or scan.status not in WAITING:
                 continue
             if scan.stop_requested:
+                # Normally the stop request cancels a waiting scan itself; this
+                # catches one flagged without that (never start it).
                 scan.status = ScanStatus.CANCELLED
                 scan.error = "Stopped while queued; it never ran"
                 scan.finished_at = now
+                events.append(_scan_event(scan, "scan.cancelled", {"while": "queued"}))
                 continue
             if slots <= 0:
                 event = mark_queued(db, scan, f"{limit} scan(s) already running")
@@ -313,21 +323,25 @@ def submit(
     slot is free; otherwise (or with an external worker) it is ``queued``."""
     if is_external():
         with sm() as db:
-            scan = db.get(Scan, scan_id)
+            # Under the row lock: the worker may be claiming this very scan, and
+            # writing "queued" over its "running" would let it be claimed twice.
+            scan = db.scalar(select(Scan).where(Scan.id == scan_id).with_for_update(of=Scan))
             if scan is not None:
                 event = mark_queued(db, scan, "waiting for the scan worker")
                 db.flush()
                 if event is not None:
                     audit.record(db, **event)
-                db.commit()
+            db.commit()
         return
     if on_done is not None:
         _ON_DONE[scan_id] = on_done
     dispatch(sm, EMBEDDED_OWNER)
     with sm() as db:
         scan = db.get(Scan, scan_id)
-        if scan is None or scan.status not in IN_FLIGHT:
-            _ON_DONE.pop(scan_id, None)  # blocked or killed at the door: it never runs
+        # Blocked or killed at the door: it never runs, so nothing will call
+        # on_done. (A scan that did start keeps it, however fast it finished.)
+        if scan is None or (scan.status not in IN_FLIGHT and scan.started_at is None):
+            _ON_DONE.pop(scan_id, None)
 
 
 def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:

@@ -203,6 +203,23 @@ def _scan_row(db, target, status, claimed_by=None) -> Scan:
     return scan
 
 
+def test_queueing_never_overwrites_a_worker_claim(db, make_target, external) -> None:
+    """The worker may claim an approved scan before the API gets to mark it
+    queued; the API must then leave it running, or it would be claimed twice."""
+    target = make_target(ready=True)
+    scan = _scan_row(db, target, ScanStatus.APPROVED)
+    with SM() as worker_db:
+        assert dispatch._claim(worker_db, "worker-1") == [scan.id]
+    try:
+        dispatch.submit(scan.id, SM)  # the API's "mark it queued", arriving late
+        db.refresh(scan)
+        assert scan.status == ScanStatus.RUNNING and scan.claimed_by == "worker-1"
+        with SM() as worker_db:
+            assert dispatch._claim(worker_db, "worker-2") == []
+    finally:
+        runner._ACTIVE.discard(scan.id)
+
+
 def test_recovery_only_fails_the_scans_an_executor_owned(db, make_target) -> None:
     target = make_target(ready=True)
     mine = _scan_row(db, target, ScanStatus.RUNNING, "worker-1")

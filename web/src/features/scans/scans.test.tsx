@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
-import type { Scan, ScanRow, User } from "@/lib/types";
+import type { Me, Scan, ScanRow } from "@/lib/types";
 import type { ScanPreset, ScanSummary } from "@/lib/types_scans";
 import { PresetPicker } from "./PresetPicker";
 import { approvedToast, orderForCompare, scanStatusLabel } from "./queue";
@@ -37,7 +37,7 @@ function json(body: unknown, headers: Record<string, string> = {}) {
 
 function wrap(ui: ReactNode, can: (p: string) => boolean = () => true, userId = "u1") {
   const auth: AuthValue = {
-    user: { id: userId } as User,
+    user: { id: userId } as Me,
     isLoading: false,
     can,
     refetch: vi.fn(),
