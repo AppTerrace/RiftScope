@@ -9,7 +9,7 @@ import { ProjectDetailPage } from "@/features/projects/ProjectDetailPage";
 import { TargetPage } from "@/features/targets/TargetPage";
 import type { Project } from "@/lib/types";
 import type { ApkAnalysis } from "@/lib/types_apk";
-import { apiError, renderApp, stubApi } from "@/test/harness";
+import { apiError, apkUploadStub, renderApp, stubApi } from "@/test/harness";
 
 const PROJECT = {
   id: "p1",
@@ -118,8 +118,8 @@ function Where() {
 }
 
 function serve(extra: (method: string, path: string) => unknown = () => undefined) {
-  return stubApi((method, path) => {
-    const custom = extra(method, path);
+  return stubApi((method, path, body) => {
+    const custom = extra(method, path) ?? apkUploadStub(method, path, body);
     if (custom !== undefined) return custom;
     if (path === "/projects/p1" && method === "GET") return PROJECT;
     if (path === "/projects/p1/targets") return [WEB, APP];

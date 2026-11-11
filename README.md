@@ -371,7 +371,13 @@ The `/gallery` page renders every token and component.
   in total (a ZIP bomb stops at the budget), parsers refuse rather than crash,
   and a part that could not be read makes its check *incomplete*, never
   clean. `RS_APK_MAX_MB` (200) and `RS_APK_ANALYSIS_SECONDS` (120) bound an
-  upload; two analyses run at a time.
+  upload; two analyses run at a time. The web app sends an APK **in pieces**
+  of a few megabytes (`POST /apk/uploads`, `PUT /apk/uploads/{id}`, then the
+  analysis request names the upload — `api/app/apk/staging.py`), with a
+  progress bar and a failed piece sent again, so a large APK gets through a
+  reverse proxy that limits how long one request may take to arrive (Traefik's
+  60 s default) or how big it may be (a 100 MB cap). Sending the APK as the
+  `file` of one request still works, for scripts and API tokens.
 
   - **Components** — third-party libraries the app bundles that have a known
     CVE. The libraries and their versions are read from the markers builds

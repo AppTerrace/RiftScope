@@ -21,13 +21,14 @@ import {
 } from "@/components/ui";
 import { apkAnalysed } from "@/features/apk/analysed";
 import { ApkFileField } from "@/features/apk/ApkFileField";
+import { ApkUploadStatus } from "@/features/apk/ApkUploadStatus";
+import { analyseApk, type ApkProgress } from "@/features/apk/upload";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { TARGET_TYPE } from "@/lib/labels";
 import { targetPath } from "@/lib/nav";
 import { toast } from "@/lib/toast";
 import type { Project, TargetBulkOutcome, TargetBulkResult, TargetType } from "@/lib/types";
-import type { ApkAnalysisDetail } from "@/lib/types_apk";
 
 /** Matches the API's per-paste limit. */
 const MAX_LINES = 256;
@@ -63,6 +64,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
   const [scheme, setScheme] = useState<Scheme>("https");
   const [text, setText] = useState("");
   const [apk, setApk] = useState<File | null>(null);
+  const [progress, setProgress] = useState<ApkProgress | null>(null);
   const navigate = useNavigate();
   const timer = useRef<number | undefined>(undefined);
   const mobile = type === "mobile_app";
@@ -92,7 +94,8 @@ export function AddTargetsDialog({ project }: { project: Project }) {
   });
 
   const addApp = useMutation({
-    mutationFn: () => api.postFile<ApkAnalysisDetail>(`/projects/${project.id}/apk`, apk!),
+    mutationFn: () => analyseApk(`/projects/${project.id}/apk`, apk!, setProgress),
+    onSettled: () => setProgress(null),
     onSuccess: (a) => {
       apkAnalysed(qc, a);
       close();
@@ -219,10 +222,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
                 hint="An Android APK. If this project already has the app, the upload is analysed as its next build."
               />
               {addApp.isPending && (
-                <div role="status" className="flex items-center gap-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
-                  <Spinner />
-                  <span>Uploading and analysing — a large app can take a minute.</span>
-                </div>
+                <ApkUploadStatus progress={progress} className="rounded-[var(--radius-md)] border border-border" />
               )}
               {addApp.isError && (
                 <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">

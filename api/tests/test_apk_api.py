@@ -243,6 +243,212 @@ def test_a_failed_analysis_gives_its_slot_back(tester, make_app):
     assert upload(tester, target, build()).status_code == 201
 
 
+# ── An APK sent in pieces ────────────────────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _staging_dir(tmp_path, monkeypatch):
+    """Uploads in progress are kept under the test's own directory."""
+    from app.apk import staging
+
+    root = tmp_path / "apk-uploads"
+    root.mkdir()
+    monkeypatch.setattr(staging, "root", lambda: str(root))
+    return root
+
+
+def begin(client, data: bytes, filename: str = "app-release.apk"):
+    return client.post("/api/apk/uploads", json={"filename": filename, "size": len(data)})
+
+
+def piece(client, upload_id: str, offset: int, data: bytes):
+    return client.put(
+        f"/api/apk/uploads/{upload_id}",
+        params={"offset": offset},
+        content=data,
+        headers={"content-type": "application/octet-stream"},
+    )
+
+
+def send_in_pieces(client, data: bytes, size: int = 700, filename: str = "app-release.apk") -> str:
+    """Send ``data`` as the web app does; returns the finished upload's id."""
+    r = begin(client, data, filename)
+    assert r.status_code == 201, r.text
+    upload_id = r.json()["id"]
+    for offset in range(0, len(data), size):
+        r = piece(client, upload_id, offset, data[offset : offset + size])
+        assert r.status_code == 200, r.text
+    assert r.json()["received"] == len(data)
+    return upload_id
+
+
+def test_an_apk_sent_in_pieces_is_analysed_like_one_sent_whole(tester, db, make_app, _staging_dir):
+    data = build(secret=True)
+    whole = upload(tester, make_app(package="com.example.app"), data).json()
+
+    target = make_app(project=None, package="com.example.app")
+    upload_id = send_in_pieces(tester, data, filename="shop-2.apk")
+    assert len(list(_staging_dir.iterdir())) == 2  # the bytes, and whose they are
+    r = tester.post(f"/api/targets/{target.id}/apk", data={"upload": upload_id})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert (body["sha256"], body["size"]) == (whole["sha256"], len(data))
+    assert body["filename"] == "shop-2.apk"
+    assert body["findings_total"] == whole["findings_total"] > 0
+    # The file is not kept, and the upload cannot be analysed twice.
+    assert list(_staging_dir.iterdir()) == []
+    again = tester.post(f"/api/targets/{target.id}/apk", data={"upload": upload_id})
+    assert again.status_code == 404
+
+
+def test_an_apk_sent_in_pieces_adds_the_app_to_a_project(lead, db, make_project):
+    project = make_project(status=ProjectStatus.ACTIVE)
+    upload_id = send_in_pieces(lead, build())
+    r = lead.post(f"/api/projects/{project.id}/apk", data={"upload": upload_id})
+    assert r.status_code == 201, r.text
+    target = db.scalar(select(Target).where(Target.project_id == project.id))
+    assert target.type == TargetType.MOBILE_APP and target.hostname == "com.example.app"
+
+
+def test_an_upload_too_large_is_refused_before_anything_is_sent(tester, monkeypatch, _staging_dir):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "apk_max_mb", 1)
+    r = tester.post("/api/apk/uploads", json={"filename": "big.apk", "size": 1024 * 1024 + 1})
+    assert r.status_code == 413 and "1 MB" in r.json()["detail"]
+    assert list(_staging_dir.iterdir()) == []
+    assert tester.post("/api/apk/uploads", json={"filename": "x.apk", "size": 0}).status_code == 422
+
+
+def test_a_piece_must_start_where_the_upload_ends(tester, make_app):
+    data = build()
+    upload_id = begin(tester, data).json()["id"]
+    assert piece(tester, upload_id, 0, data[:500]).json()["received"] == 500
+    # The same piece again (its answer was lost): told where the upload is…
+    r = piece(tester, upload_id, 0, data[:500])
+    assert r.status_code == 409 and r.json()["detail"]["received"] == 500
+    # …and a piece that skips ahead is refused the same way.
+    assert piece(tester, upload_id, 900, data[900:]).status_code == 409
+    # Carrying on from there finishes it.
+    assert piece(tester, upload_id, 500, data[500:]).json()["received"] == len(data)
+    r = tester.post(f"/api/targets/{make_app().id}/apk", data={"upload": upload_id})
+    assert r.status_code == 201, r.text
+
+
+def test_an_upload_takes_no_more_than_it_declared(tester, monkeypatch):
+    from app.apk import staging
+
+    upload_id = begin(tester, b"x" * 100).json()["id"]
+    r = piece(tester, upload_id, 0, b"x" * 101)
+    assert r.status_code == 413 and "100 bytes" in r.json()["detail"]
+    assert piece(tester, upload_id, 0, b"").status_code == 400
+    # One request carries one piece, not the whole file.
+    monkeypatch.setattr(staging, "MAX_CHUNK_BYTES", 50)
+    r = piece(tester, upload_id, 0, b"x" * 51)
+    assert r.status_code == 413 and "One piece" in r.json()["detail"]
+
+
+def test_an_unfinished_upload_is_not_analysed_and_stays(tester, make_app):
+    data = build()
+    target = make_app()
+    upload_id = begin(tester, data).json()["id"]
+    piece(tester, upload_id, 0, data[:300])
+    r = tester.post(f"/api/targets/{target.id}/apk", data={"upload": upload_id})
+    assert r.status_code == 409 and f"300 of {len(data)} bytes" in r.json()["detail"]
+    assert piece(tester, upload_id, 300, data[300:]).status_code == 200
+    assert (
+        tester.post(f"/api/targets/{target.id}/apk", data={"upload": upload_id}).status_code == 201
+    )
+
+
+def test_the_apk_is_a_file_or_an_upload_not_both_or_neither(tester, make_app):
+    target = make_app()
+    upload_id = send_in_pieces(tester, build())
+    r = tester.post(f"/api/targets/{target.id}/apk")
+    assert r.status_code == 422 and "one of the two" in r.json()["detail"]
+    r = tester.post(
+        f"/api/targets/{target.id}/apk", files=_file(build()), data={"upload": upload_id}
+    )
+    assert r.status_code == 422
+    r = tester.post(f"/api/targets/{target.id}/apk", data={"upload": "../../etc/passwd"})
+    assert r.status_code == 404
+
+
+def test_a_busy_analyser_leaves_the_upload_to_be_tried_again(tester, make_app):
+    from app.routers import apk as apk_router
+
+    target = make_app()
+    upload_id = send_in_pieces(tester, build())
+    held = [apk_router._SLOTS.acquire(blocking=False) for _ in range(apk_router.MAX_CONCURRENT)]
+    try:
+        r = tester.post(f"/api/targets/{target.id}/apk", data={"upload": upload_id})
+        assert r.status_code == 429
+    finally:
+        for _ in held:
+            apk_router._SLOTS.release()
+    r = tester.post(f"/api/targets/{target.id}/apk", data={"upload": upload_id})
+    assert r.status_code == 201, r.text  # without sending the file again
+
+
+def test_an_upload_that_is_not_an_apk_is_refused_and_removed(tester, make_app, _staging_dir):
+    upload_id = send_in_pieces(tester, b"MZ\x90\x00 not an apk at all")
+    r = tester.post(f"/api/targets/{make_app().id}/apk", data={"upload": upload_id})
+    assert r.status_code == 422 and "not a ZIP" in r.json()["detail"]
+    assert list(_staging_dir.iterdir()) == []
+
+
+def test_an_upload_can_be_cancelled(tester, _staging_dir):
+    upload_id = send_in_pieces(tester, build())
+    assert tester.delete(f"/api/apk/uploads/{upload_id}").status_code == 204
+    assert list(_staging_dir.iterdir()) == []
+    assert tester.delete(f"/api/apk/uploads/{upload_id}").status_code == 404
+
+
+def test_an_upload_belongs_to_whoever_started_it(make_user, login, make_app):
+    target = make_app()
+    data = build()
+    first = login(make_user(Role.TESTER, email="first@example.test"))
+    upload_id = begin(first, data).json()["id"]
+    piece(first, upload_id, 0, data[:300])
+    first.post("/api/auth/logout")
+
+    second = login(make_user(Role.TESTER, email="second@example.test"))
+    assert piece(second, upload_id, 300, data[300:]).status_code == 404
+    assert second.delete(f"/api/apk/uploads/{upload_id}").status_code == 404
+    r = second.post(f"/api/targets/{target.id}/apk", data={"upload": upload_id})
+    assert r.status_code == 404
+    second.post("/api/auth/logout")
+
+    dev = login(make_user(Role.DEVELOPER))  # may read analyses, may not upload
+    assert begin(dev, data).status_code == 403
+    dev.post("/api/auth/logout")
+    assert begin(dev, data).status_code == 401
+
+
+def test_abandoned_uploads_are_removed_and_one_user_holds_only_a_few(_staging_dir):
+    import os
+    import time
+
+    from app.apk import staging
+
+    old = staging.begin("user-1", "old.apk", 10)
+    staging.append(old, 0, b"12345")
+    stale = time.time() - staging.MAX_IDLE_SECONDS - 60
+    os.utime(old.path, (stale, stale))
+    (_staging_dir / "stray.part").write_bytes(b"x")
+    os.utime(_staging_dir / "stray.part", (stale, stale))
+
+    kept = [staging.begin("user-1", f"{n}.apk", 10) for n in range(staging.MAX_OPEN_PER_USER + 1)]
+    other = staging.begin("user-2", "theirs.apk", 10)
+    with pytest.raises(staging.UploadNotFound):
+        staging.get(old.id, "user-1")  # not added to for an hour
+    assert not (_staging_dir / "stray.part").exists()
+    with pytest.raises(staging.UploadNotFound):
+        staging.get(kept[0].id, "user-1")  # the oldest made way for the newest
+    assert [staging.get(u.id, "user-1").filename for u in kept[1:]] == ["1.apk", "2.apk", "3.apk"]
+    assert staging.get(other.id, "user-2").received == 0
+
+
 # ── Who may ──────────────────────────────────────────────────────────────────
 
 

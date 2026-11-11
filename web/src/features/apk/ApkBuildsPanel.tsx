@@ -10,7 +10,6 @@ import {
   Pagination,
   Panel,
   PanelHeader,
-  Spinner,
   Table,
   TableSkeleton,
   Tbody,
@@ -24,10 +23,12 @@ import { api, ApiError } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Target } from "@/lib/types";
-import type { ApkAnalysis, ApkAnalysisDetail } from "@/lib/types_apk";
+import type { ApkAnalysis } from "@/lib/types_apk";
 import { usePagination } from "@/lib/usePagination";
 import { apkAnalysed } from "./analysed";
 import { ApkAnalysisDialog } from "./ApkAnalysisDialog";
+import { ApkUploadStatus } from "./ApkUploadStatus";
+import { analyseApk, type ApkProgress } from "./upload";
 import { versionLabel } from "./version";
 
 const PAGE_SIZE = 5;
@@ -40,6 +41,7 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [progress, setProgress] = useState<ApkProgress | null>(null);
 
   const query = useQuery({
     queryKey: ["target", target.id, "apk"],
@@ -49,7 +51,8 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
   const paging = usePagination(all, PAGE_SIZE);
 
   const analyse = useMutation({
-    mutationFn: (file: File) => api.postFile<ApkAnalysisDetail>(`/targets/${target.id}/apk`, file),
+    mutationFn: (file: File) => analyseApk(`/targets/${target.id}/apk`, file, setProgress),
+    onSettled: () => setProgress(null),
     onSuccess: (a) => {
       apkAnalysed(qc, a);
       setOpenId(a.id);
@@ -92,13 +95,11 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
         }
       />
       {analyse.isPending && (
-        <div role="status" className="flex items-center gap-2 border-b border-border bg-bg-subtle px-3.5 py-2.5 text-xs text-fg-muted">
-          <Spinner />
-          <span>
-            Uploading and analysing <span className="font-mono text-fg">{analyse.variables?.name}</span> — a
-            large app can take a minute.
-          </span>
-        </div>
+        <ApkUploadStatus
+          progress={progress}
+          name={analyse.variables?.name}
+          className="border-b border-border px-3.5 py-2.5"
+        />
       )}
       {query.isPending ? (
         <TableSkeleton rows={2} cols={4} />
