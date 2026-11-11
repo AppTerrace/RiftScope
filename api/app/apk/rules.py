@@ -23,7 +23,8 @@ NETWORK = "apk_network"
 SIGNING = "apk_signing"
 SECRETS = "apk_secrets"
 CODE = "apk_code"
-CHECKS = (MANIFEST, NETWORK, SIGNING, SECRETS, CODE)
+COMPONENTS = "apk_components"
+CHECKS = (MANIFEST, NETWORK, SIGNING, SECRETS, CODE, COMPONENTS)
 
 _CWE_RE = re.compile(r"^CWE-\d{1,6}$")
 _OWASP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._ -]{0,31}$")
@@ -130,6 +131,15 @@ DEFAULT_RULES: tuple[ApkRule, ...] = (
         "M4:2024",
     ),
     ApkRule("weak_cipher", CODE, "Weak cipher or cipher mode", "CWE-327", "M10:2024"),
+    # Its findings carry the CVE's own CWE from the feed; this one is used when
+    # the feed gives none (or when an operator sets another here).
+    ApkRule(
+        "vulnerable_component",
+        COMPONENTS,
+        "Bundled library with a known CVE",
+        "CWE-1395",
+        "M2:2024",
+    ),
 )
 
 DEFAULT_BY_ID: dict[str, ApkRule] = {r.id: r for r in DEFAULT_RULES}

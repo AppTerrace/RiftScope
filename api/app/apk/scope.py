@@ -20,6 +20,16 @@ from app.enums import ScanEngine
 from app.models import ApkAnalysis, Finding
 
 
+def looked(entry: dict | None) -> bool:
+    """Did a check, by its coverage entry, look at everything it reports on?
+    Not when it was incomplete, and not when it was skipped for want of
+    something to check against (no CVE feed): what such a check did not report
+    is not gone."""
+    if not entry:
+        return False
+    return entry.get("complete") is True and not entry.get("skipped")
+
+
 class ApkScope:
     """For a set of targets: which APK findings the latest analysis of each app
     still reports. The counterpart of ``findings_scope.latest_scans`` for the
@@ -56,4 +66,4 @@ class ApkScope:
             return True
         if latest.created_at is not None and f.last_seen_at > latest.created_at:
             return True
-        return (latest.checks.get(f.test_class) or {}).get("complete") is not True
+        return not looked(latest.checks.get(f.test_class))

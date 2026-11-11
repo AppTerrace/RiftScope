@@ -334,7 +334,7 @@ The `/gallery` page renders every token and component.
   has no ownership check, gate, scan, schedule or login: the gate
   (`api/app/gate.py`) never opens for one, and its backends are tested as the
   project's web and API targets. The file is not kept: only its SHA-256 and the
-  result. Five checks, each reported with whether it could look at everything:
+  result. Six checks, each reported with whether it could look at everything:
   - **Manifest** — `debuggable`, backup, `testOnly`; components exported to
     other apps with no permission, or one any app can hold (one finding per
     component, the first 25 of each kind; the launcher and components behind
@@ -369,6 +369,22 @@ The `/gallery` page renders every token and component.
   and a part that could not be read makes its check *incomplete*, never
   clean. `RS_APK_MAX_MB` (200) and `RS_APK_ANALYSIS_SECONDS` (120) bound an
   upload; two analyses run at a time.
+
+  - **Components** — third-party libraries the app bundles that have a known
+    CVE. The libraries and their versions are read from the markers builds
+    leave (`META-INF/*.version`, Maven `pom.properties`, Play services and
+    Firebase `.properties`, and version strings of OkHttp, OpenSSL, libcurl,
+    zlib, libpng and Bouncy Castle in code and native libraries), listed with
+    each analysis, and matched against the imported **CVE feed** — the same
+    signed bundle the web banner check uses (`scanning/cve_feed.py`). A new
+    CVE therefore arrives by importing a newer bundle under **Licensing &
+    Offline**, not by changing code; analyse the app again to apply it. A feed
+    entry names a library in `match_tokens` by its coordinate
+    (`"com.squareup.okhttp3:okhttp"`) or a distinctive name (`"okhttp"`,
+    `"openssl"`); a trailing version letter counts (OpenSSL `1.1.1k` is before
+    `1.1.1l`). With no feed imported the check says *not checked* rather than
+    clean, and nothing it reported before is taken as fixed. No CVE data
+    ships built in. A build that strips its markers shows fewer libraries.
 
   **APK rules** (`api/app/apk/rules.py`): each finding comes from one rule,
   and a rule's CWE and OWASP Mobile category are data. On **System → Scan

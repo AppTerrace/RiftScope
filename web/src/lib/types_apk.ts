@@ -35,6 +35,16 @@ export interface ApkCheckCoverage {
   detail: string;
   notes: string[];
   failed?: boolean;
+  /** It had nothing to check against (no CVE feed imported): not clean, not failed. */
+  skipped?: boolean;
+}
+
+/** A third-party library an APK bundles, by a marker its build left. */
+export interface ApkLibrary {
+  name: string;
+  version: string;
+  /** The file that says so. */
+  source: string;
 }
 
 export interface ApkCertificate {
@@ -81,6 +91,9 @@ export interface ApkReport {
   files_scanned: number;
   dex_files: number;
   native_abis: string[];
+  /** Absent on analyses made before libraries were identified. */
+  libraries?: ApkLibrary[];
+  library_count?: number;
   hosts: string[];
   host_count: number;
   cleartext_hosts: string[];

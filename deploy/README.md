@@ -202,6 +202,26 @@ uv run python tools/riftbundle.py verify --pub vendor-public.pem \
 The version is the ordering key for the downgrade check; use a dated, sortable
 scheme like `YYYY.MM.DD`.
 
+The `--nvd` feed also drives the **mobile app** analysis: the libraries an APK
+bundles are matched against it. An entry reaches a library through
+`match_tokens` (lower-case), by Maven coordinate or by a distinctive name
+(the values below are placeholders, not a real advisory):
+
+```json
+{
+  "match_tokens": ["com.squareup.okhttp3:okhttp", "okhttp"],
+  "cve": "CVE-YYYY-NNNNN",
+  "severity": "high",
+  "cwe": "CWE-295",
+  "summary": "What the flaw is, in a sentence.",
+  "version_end_excluding": "4.9.2"
+}
+```
+
+An ordinary artifact id on its own (`core`, `runtime`, `common`) is never
+matched: give the full coordinate (`androidx.core:core`). After importing a
+newer bundle, analyse an app again to check it against the new entries.
+
 ### Issue a license
 
 ```bash

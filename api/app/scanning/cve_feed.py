@@ -53,6 +53,8 @@ class CveHit:
     product: str
     version: str
     needle: str
+    # The first version that is not affected, when the feed entry says.
+    fixed_in: str = ""
 
 
 def _vtuple(v: str) -> tuple[int, ...]:
@@ -60,17 +62,30 @@ def _vtuple(v: str) -> tuple[int, ...]:
     return tuple(int(p) for p in re.findall(r"\d+", v)) or (0,)
 
 
-def _in_range(version: str, entry: dict) -> bool:
+_LETTERED = re.compile(r"^(\d+(?:\.\d+)*)([a-z])$")
+
+
+def _vtuple_lettered(v: str) -> tuple[int, ...]:
+    """Like :func:`_vtuple`, and a trailing letter counts: OpenSSL's 1.1.1k is
+    later than 1.1.1 and earlier than 1.1.1l. Used where the version is read
+    whole from a file, not cut out of a banner (which loses the letter)."""
+    m = _LETTERED.match(v.strip().lower())
+    if m:
+        return (*_vtuple(m.group(1)), ord(m.group(2)) - 96)
+    return _vtuple(v)
+
+
+def _in_range(version: str, entry: dict, vtuple=_vtuple) -> bool:
     exact = entry.get("affected") or entry.get("versions")
     if exact and version in exact:
         return True
-    v = _vtuple(version)
+    v = vtuple(version)
     bounded = False
     for key, ok in (
-        ("version_start_including", lambda b: v >= _vtuple(b)),
-        ("version_start_excluding", lambda b: v > _vtuple(b)),
-        ("version_end_including", lambda b: v <= _vtuple(b)),
-        ("version_end_excluding", lambda b: v < _vtuple(b)),
+        ("version_start_including", lambda b: v >= vtuple(b)),
+        ("version_start_excluding", lambda b: v > vtuple(b)),
+        ("version_end_including", lambda b: v <= vtuple(b)),
+        ("version_end_excluding", lambda b: v < vtuple(b)),
     ):
         bound = entry.get(key)
         if bound is not None:
@@ -133,6 +148,41 @@ class CveFeed:
                         needle=f"{name}/{version}",
                     )
                 )
+        return hits
+
+    def match_component(self, names: tuple[str, ...], version: str, shown: str) -> list[CveHit]:
+        """CVEs affecting one bundled library (an APK's, say), known to the
+        feed under any of ``names``: an entry matches when one of its
+        ``match_tokens``, or the first word of its ``product``, is among them.
+        ``shown`` is how the library is called in what is reported."""
+        wanted = {n.lower() for n in names if n}
+        if not wanted or not version:
+            return []
+        hits: list[CveHit] = []
+        seen: set[str] = set()
+        for entry in self.entries:
+            cve = entry["cve"]
+            if cve in seen:
+                continue
+            token = next((t for t in _product_tokens(entry) if t in wanted), None)
+            if token is None or not _in_range(version, entry, _vtuple_lettered):
+                continue
+            seen.add(cve)
+            hits.append(
+                CveHit(
+                    cve=cve,
+                    severity=_SEVERITY.get(str(entry.get("severity", "")).lower(), Severity.HIGH),
+                    cwe=str(entry.get("cwe", "") or ""),
+                    cvss=str(entry.get("cvss", "") or ""),
+                    summary=str(
+                        entry.get("summary", "") or f"{shown} {version} is affected by {cve}."
+                    ),
+                    product=token,
+                    version=version,
+                    needle=f"{shown} {version}",
+                    fixed_in=str(entry.get("version_end_excluding", "") or ""),
+                )
+            )
         return hits
 
 

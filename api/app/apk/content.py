@@ -21,6 +21,7 @@ import struct
 from dataclasses import dataclass, field
 
 from app.apk.arsc import ResourceTable
+from app.apk.components import Libraries
 from app.apk.container import MB, ApkArchive, Incomplete
 from app.apk.dex import ClassDef, DexError, DexFile, pretty
 
@@ -352,6 +353,8 @@ class Corpus:
     file_access_methods: list[str] = field(default_factory=list)
     weak_ciphers: dict[str, str] = field(default_factory=dict)  # transformation -> dex file
     native_abis: list[str] = field(default_factory=list)
+    # Third-party libraries and their versions, by the markers builds leave.
+    libraries: Libraries = field(default_factory=Libraries)
 
 
 def _mask(value: bytes) -> str:
@@ -578,6 +581,7 @@ def scan(
 ) -> Corpus:
     corpus = Corpus(target_hosts=target_hosts)
     dex_files, other = _select(apk, corpus)
+    corpus.libraries.read_markers(apk)
 
     if table is not None and table.strings is not None:
         strings = table.strings.raw_text()
@@ -595,6 +599,7 @@ def scan(
         corpus.files_scanned += 1
         _scan_secrets(corpus, name, data)
         _scan_urls(corpus, name, data)
+        corpus.libraries.scan(name, data)
         try:
             _scan_dex(corpus, name, data)
         except (DexError, ValueError, IndexError, struct.error) as e:
@@ -608,6 +613,8 @@ def scan(
             continue
         corpus.files_scanned += 1
         _scan_secrets(corpus, name, data)
+        if name.endswith(".so"):
+            corpus.libraries.scan(name, data)
         if not _PROSE_FILE.search(name.rsplit("/", 1)[-1]):
             _scan_urls(corpus, name, data)
     return corpus

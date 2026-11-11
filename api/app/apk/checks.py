@@ -1,7 +1,7 @@
 """The APK checks: what the manifest, the signature and the shipped code say
 about the app, as findings.
 
-Five checks, each a ``Finding.test_class``:
+Six checks, each a ``Finding.test_class``:
 
   ``apk_manifest``  application flags, SDK levels, exported components,
                     permissions, deep-link schemes;
@@ -10,7 +10,9 @@ Five checks, each a ``Finding.test_class``:
   ``apk_signing``   signature schemes and the signing certificate;
   ``apk_secrets``   credentials and key files shipped inside the app;
   ``apk_code``      TLS validation that was switched off, WebView bridges,
-                    weak ciphers.
+                    weak ciphers;
+  ``apk_components`` bundled libraries with a known CVE, by the imported
+                    CVE feed.
 
 Everything is read from the uploaded file. Nothing here installs or runs the
 app, and nothing sends traffic. Like the web checks, these flag and a person
@@ -24,8 +26,9 @@ same app is the same finding.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from app.apk import axml
 from app.apk import rules as apk_rules
@@ -34,13 +37,16 @@ from app.apk.content import Corpus
 from app.apk.manifest import Component, Manifest, custom_schemes
 from app.apk.signing import SigningInfo
 from app.enums import Confidence, ScanEngine, Severity
+from app.scanning.cve_feed import CveFeed
 from app.scanning.normalize import RawFinding
 
-MANIFEST, NETWORK, SIGNING, SECRETS, CODE = apk_rules.CHECKS
+MANIFEST, NETWORK, SIGNING, SECRETS, CODE, COMPONENTS = apk_rules.CHECKS
 CHECKS = apk_rules.CHECKS
 
 # Exported components reported one by one, per kind; the rest are counted.
 MAX_COMPONENT_FINDINGS = 25
+# Known CVEs in bundled libraries reported one by one; the rest are counted.
+MAX_CVE_FINDINGS = 60
 MAX_NSC_BYTES = 1024 * 1024
 
 _DOCS = "https://developer.android.com"
@@ -82,6 +88,11 @@ class Context:
     incomplete: dict[str, list[str]] = field(default_factory=dict)
     # Per check: things it deliberately left out of the findings.
     notes: dict[str, list[str]] = field(default_factory=dict)
+    # The imported CVE feed, or None when none is imported.
+    cve_feed: CveFeed | None = None
+    # Checks that had nothing to check against, with why: not a clean result,
+    # and not a failure either.
+    skipped: dict[str, str] = field(default_factory=dict)
 
     def unfinished(self, check: str, why: str) -> None:
         bucket = self.incomplete.setdefault(check, [])
@@ -107,10 +118,15 @@ def _finding(
     where: str = "AndroidManifest.xml",
     references: list[str] | None = None,
     cve: str = "",
+    cwe: str = "",
 ) -> RawFinding:
     """A finding of the rule ``key`` belongs to. Its CWE and OWASP category are
-    the rule's (app/apk/rules.py), as the operator may have set them."""
+    the rule's (app/apk/rules.py), as the operator may have set them. ``cwe``
+    is a more specific weakness the source names (a CVE's own); it is used
+    unless the operator changed the rule's."""
     rule = ctx.rules[apk_rules.rule_id(key)]
+    if cwe and rule.cwe == apk_rules.DEFAULT_BY_ID[rule.id].cwe:
+        rule = replace(rule, cwe=cwe)
     return RawFinding(
         title=title[:300],
         description=description,
@@ -1346,10 +1362,84 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
         )
 
 
+# ── apk_components ───────────────────────────────────────────────────────────
+
+_CWE_ID = re.compile(r"^CWE-\d{1,6}$")
+
+
+def check_components(ctx: Context) -> Iterator[RawFinding]:
+    """Bundled libraries with a known CVE, by the imported CVE feed. New CVEs
+    reach this check by importing a newer feed, not by changing code."""
+    libraries = ctx.corpus.libraries
+    for why in libraries.skipped + ctx.corpus.skipped_code + ctx.corpus.skipped_content:
+        ctx.unfinished(COMPONENTS, why)
+    found = libraries.all()
+    if ctx.cve_feed is None:
+        ctx.skipped[COMPONENTS] = (
+            f"No CVE feed is imported, so the {len(found)} libraries identified were not "
+            "checked for known CVEs. Import one under Licensing & Offline."
+        )
+        return
+    if not found:
+        ctx.note(
+            COMPONENTS,
+            "No library with a version marker was identified in this APK, so there was "
+            "nothing to check against the CVE feed.",
+        )
+        return
+
+    reported = left_out = 0
+    for lib in found:
+        for hit in ctx.cve_feed.match_component(lib.names, lib.version, lib.name):
+            if reported >= MAX_CVE_FINDINGS:
+                left_out += 1
+                continue
+            reported += 1
+            fixed = (
+                f" Version {hit.fixed_in} is the first that is not affected."
+                if hit.fixed_in
+                else ""
+            )
+            yield _finding(
+                ctx,
+                COMPONENTS,
+                f"vulnerable_component:{lib.name}:{hit.cve}",
+                title=f"Known-vulnerable library: {lib.name} {lib.version} ({hit.cve})",
+                description=(
+                    f"The app bundles {lib.name} {lib.version}, which {hit.cve} affects. "
+                    f"{hit.summary.strip()} "
+                    "Whether the app can be attacked through it depends on whether it uses the "
+                    "affected part of the library: the version says the flaw is present, not "
+                    "that it is reachable."
+                ),
+                severity=hit.severity,
+                confidence=Confidence.MEDIUM,
+                cvss=hit.cvss[:100],
+                cve=hit.cve,
+                cwe=hit.cwe if _CWE_ID.match(hit.cwe) else "",
+                evidence=f"{lib.name} {lib.version}  (identified from {lib.source})",
+                where="libraries",
+                remediation=(
+                    f"Upgrade {lib.name} to a version {hit.cve} does not affect.{fixed} If the "
+                    "library comes in through another dependency, raise that dependency or "
+                    "force the fixed version in Gradle, then upload the new build to confirm "
+                    "the marker is gone."
+                ),
+                references=[f"https://nvd.nist.gov/vuln/detail/{hit.cve}", _cwe(1395)],
+            )
+    if left_out:
+        ctx.note(
+            COMPONENTS,
+            f"{left_out} more known CVE(s) in bundled libraries are not reported one by one "
+            f"(the first {MAX_CVE_FINDINGS} are)",
+        )
+
+
 RUNNERS = {
     MANIFEST: check_manifest,
     NETWORK: check_network,
     SIGNING: check_signing,
     SECRETS: check_secrets,
     CODE: check_code,
+    COMPONENTS: check_components,
 }

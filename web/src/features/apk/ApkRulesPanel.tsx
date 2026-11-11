@@ -23,11 +23,11 @@ import {
   Tr,
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import { APK_CHECK } from "@/lib/labels";
+import { APK_CHECK, APK_CHECK_ORDER } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { ApkRule } from "@/lib/types_apk";
 
-const CHECK_ORDER = ["apk_manifest", "apk_network", "apk_signing", "apk_secrets", "apk_code"];
+const CHECK_ORDER = APK_CHECK_ORDER;
 const CWE_RE = /^CWE-\d{1,6}$/i;
 
 /** The rules of the APK analysis, check by check: what each reports as, and
