@@ -23,3 +23,25 @@ export interface ApiToken {
 export interface ApiTokenCreated extends ApiToken {
   token: string;
 }
+
+// ── Scan configuration history ───────────────────────────────────────────
+
+export interface ScanConfigVersion {
+  id: number;
+  created_at: string;
+  actor_email: string;
+  actor_name: string;
+  action: string;
+  action_label: string;
+  /** What changed relative to the version before it. */
+  summary: string[];
+  details: Record<string, unknown>;
+  /** The newest version: the configuration in force. */
+  current: boolean;
+}
+
+export interface ScanConfigRevertPreview {
+  id: number;
+  changes: string[];
+  identical: boolean;
+}
