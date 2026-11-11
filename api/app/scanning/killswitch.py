@@ -4,7 +4,9 @@ Halting stops traffic two ways: a process-global event the in-flight scan
 transport checks before every request (so running scans abort within one
 request), and a persisted SystemState row that is the source of truth, blocks
 new scans, and is shown on the dashboard. On startup the event is synced from
-the row.
+the row, and the process that executes scans re-syncs it every few seconds
+(app/scanning/dispatch.py), so a separate worker process sees a halt that was
+engaged through the API.
 """
 
 from __future__ import annotations
@@ -37,6 +39,19 @@ def sync_from_db(db: Session) -> None:
 
 def is_halted() -> bool:
     return _HALT.is_set()
+
+
+def halted_in_db(db: Session) -> bool:
+    """The persisted state, read without touching the in-process event. The
+    process that engaged the switch may not be this one (API vs. worker)."""
+    state = db.get(SystemState, 1)
+    return bool(state is not None and state.scanning_halted)
+
+
+def engaged(db: Session) -> bool:
+    """Halted according to this process or the database — either is enough to
+    refuse to start anything."""
+    return is_halted() or halted_in_db(db)
 
 
 def halt(db: Session, user: User, reason: str) -> SystemState:
