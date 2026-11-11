@@ -7,7 +7,8 @@ When a binary is not installed the adapter reports itself unavailable instead of
 failing the scan — the baseline engine still runs.
 
 Only non-destructive configurations are used: Nuclei runs with -etags intrusive
-and dast disabled; ZAP runs the passive/baseline profile (-I, no active attack).
+and dast disabled; ZAP runs its spider (GET only) and its passive scanner, and
+no active-scan job.
 
 Nuclei is also held to its HTTP templates (``-pt http``). Its other protocols —
 dns, ssl, tcp, javascript, whois, websocket — open their own sockets and do not
@@ -22,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -29,8 +31,12 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import yaml
+
+from app.config import get_settings
 from app.enums import Confidence, ScanEngine, Severity
 from app.scanning import settings as scan_settings
+from app.scanning import zap
 from app.scanning.normalize import RawFinding, canonical_cves
 from app.scanning.settings import format_duration
 
@@ -316,15 +322,31 @@ def _full_run_estimate(stats: dict[str, int], limit: float) -> str:
     return f" at this pace a full run needs about {format_duration(limit * total / sent)};"
 
 
+def _signal(proc: subprocess.Popen, sig: int, group: bool) -> None:
+    """Send ``sig`` to a process — or, for one started in its own session, to
+    everything it started as well."""
+    if group:
+        with contextlib.suppress(AttributeError, ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, sig)
+            return
+    if sig == signal.SIGKILL:
+        proc.kill()
+    else:
+        proc.terminate()
+
+
 def _wait(
     proc: subprocess.Popen,
     limit: float,
     halt_check: Callable[[], bool] | None,
     on_stderr_line: Callable[[str], None] | None = None,
+    *,
+    group: bool = False,
 ) -> tuple[str, str, str]:
     """Collect a process's output as it is written (stderr lines go to
     ``on_stderr_line`` live), stopping it early on the kill switch or the time
-    limit. Returns (stdout, stderr, "" | "halted" | "timeout")."""
+    limit. ``group`` stops its whole process group: a launcher script and the
+    program it started. Returns (stdout, stderr, "" | "halted" | "timeout")."""
     out: list[str] = []
     err: list[str] = []
 
@@ -348,11 +370,11 @@ def _wait(
         elif time.monotonic() >= deadline:
             reason = "timeout"
         if reason:
-            proc.terminate()
+            _signal(proc, signal.SIGTERM, group)
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                _signal(proc, signal.SIGKILL, group)
                 proc.wait()
             break
         time.sleep(0.5)
@@ -375,34 +397,36 @@ def _error_line(stderr: str) -> str:
 
 
 class ZapEngine(Engine):
+    """ZAP's passive scan: one headless ZAP per scan, which runs a plan
+    (app/scanning/zap.py) and exits. Nothing of it is left running."""
+
     engine = ScanEngine.ZAP
-    binary = "zap-baseline.py"
+    binary = "zap.sh"
+
+    def is_available(self) -> bool:
+        return shutil.which(get_settings().zap_path) is not None
 
     def command(
         self,
-        base_url: str,
         proxy_url: str,
-        report: str,
-        auth_headers: dict[str, str] | None = None,
+        home: str,
+        plan: str,
+        *,
+        port: int,
+        user_agent: str | None = None,
+        rate_limit: int | None = None,
     ) -> list[str]:
-        # -I: do not fail on warnings; baseline = passive scan only (non-destructive).
-        # An authenticated session is carried as ZAP replacer rules: each header
-        # is added to every request ZAP sends.
-        header_args: list[str] = []
-        for i, (name, value) in enumerate((auth_headers or {}).items(), start=1):
-            header_args += [
-                "-config",
-                f"replacer.full_list({i}).description=rs-auth-{i}",
-                "-config",
-                f"replacer.full_list({i}).enabled=true",
-                "-config",
-                f"replacer.full_list({i}).matchtype=REQ_HEADER",
-                "-config",
-                f"replacer.full_list({i}).matchstr={name}",
-                "-config",
-                f"replacer.full_list({i}).replacement={value}",
-            ]
-        return [self.binary, "-t", base_url, "-I", "-j", "-J", report, *header_args]
+        return [
+            get_settings().zap_path,
+            "-cmd",  # run the plan and exit: no desktop, no daemon
+            # No unsolicited request: no check for updates, no telemetry, no news.
+            "-silent",
+            "-dir",
+            home,  # a fresh home per run: no settings or session of an earlier scan
+            *zap.config_args(proxy_url, port=port, user_agent=user_agent, rate_limit=rate_limit),
+            "-autorun",
+            plan,
+        ]
 
     def run(
         self,
@@ -421,13 +445,106 @@ class ZapEngine(Engine):
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(
-                self.engine, False, [], "ZAP (zap-baseline.py) is not installed on this host"
+                self.engine, False, [], "ZAP (zap.sh) is not installed on this host"
             )
-        # Full ZAP JSON parsing is wired the same way as Nuclei; the invocation and
-        # proxy configuration are the integration point. Left to run when ZAP is present.
-        return EngineResult(
-            self.engine, True, [], "ZAP present; baseline run not executed in this environment"
-        )
+        settings = get_settings()
+        # Scan configuration → Engine settings, frozen into the plan.
+        limit = timeout or scan_settings.DEFAULTS.zap_timeout_seconds
+        scoped = [u for u in dict.fromkeys(urls or []) if u != base_url]
+        with tempfile.TemporaryDirectory(prefix="rs-zap-") as work:
+            home = os.path.join(work, "home")
+            tmp = os.path.join(work, "tmp")
+            os.makedirs(home)
+            os.makedirs(tmp)
+            plan_path = os.path.join(work, "plan.yaml")
+            # The plan holds the session of an authenticated scan: the directory
+            # is this user's alone, and is removed with the run.
+            with open(plan_path, "w", encoding="utf-8") as fh:
+                yaml.safe_dump(
+                    zap.build_plan(
+                        base_url,
+                        report_dir=work,
+                        limit=limit,
+                        urls=urls,
+                        auth_headers=auth_headers,
+                        excluded_paths=excluded_paths,
+                        user_agent=user_agent,
+                    ),
+                    fh,
+                    sort_keys=False,
+                )
+            # ZAP reads what the target sends: it gets none of this process's
+            # environment (the database address, the secret key) but a PATH.
+            # A JVM takes its home from the passwd entry, not $HOME, and the
+            # image's service user has none — so it is told (see app/apk/
+            # decompile.py). _JAVA_OPTIONS also caps the heap, over zap.sh's
+            # own choice of a quarter of the machine's memory.
+            java_options = f"-Xmx{settings.zap_memory_mb}m"
+            if not any(ch.isspace() for ch in work):
+                java_options += f" -Duser.home={home} -Djava.io.tmpdir={tmp}"
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+                "HOME": home,
+                "LANG": "C.UTF-8",
+                "TMPDIR": tmp,
+                "_JAVA_OPTIONS": java_options,
+            }
+            if os.environ.get("JAVA_HOME"):
+                env["JAVA_HOME"] = os.environ["JAVA_HOME"]
+            try:
+                proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
+                    self.command(
+                        proxy_url,
+                        home,
+                        plan_path,
+                        port=zap.free_port(),
+                        user_agent=user_agent,
+                        rate_limit=rate_limit,
+                    ),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    stdin=subprocess.DEVNULL,
+                    text=True,
+                    errors="replace",
+                    env=env,
+                    cwd=work,
+                    # zap.sh starts the JVM: stopping the run stops both.
+                    start_new_session=True,
+                )
+            except OSError as e:
+                return EngineResult(self.engine, True, [], f"zap failed to start: {e}")
+            stdout, stderr, stopped = _wait(proc, limit, halt_check, group=True)
+            report = _read_text(os.path.join(work, f"{zap.REPORT_NAME}.json"))
+
+        findings = zap.parse_report(report) if report else []
+        output = stdout + "\n" + stderr
+        if stopped == "halted":
+            detail = "stopped by the kill switch"
+        elif stopped == "timeout":
+            detail = (
+                f"stopped at its {format_duration(limit)} time limit before it wrote its "
+                "report — raise the ZAP time limit in Scan configuration"
+            )
+        elif report is None:
+            detail = f"zap exited with code {proc.returncode}: {zap.error_line(output)}"
+        elif proc.returncode == 1:
+            # The plan reported an error, and still wrote a report.
+            detail = f"zap exited with code 1: {zap.error_line(output)} — what it reported is kept"
+        elif scoped:
+            detail = f"{len(scoped) + 1} addresses requested and read"
+        else:
+            found = zap.urls_found(output)
+            detail = "" if found is None else f"the spider found {found} URLs"
+        return EngineResult(self.engine, True, findings, detail, None, stopped == "timeout")
+
+
+def _read_text(path: str) -> str | None:
+    """A file an engine was to write, or None when it did not."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
 
 
 def _template_key(item: dict) -> str:

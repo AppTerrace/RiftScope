@@ -62,7 +62,7 @@ class ScanSettings(BaseModel):
     # Wall-clock cap on one ZAP run: starting ZAP, its spider, and the passive
     # scan of what the spider fetched. The spider is given part of it, so that
     # ZAP normally ends by itself with a report; at the cap it is stopped.
-    zap_timeout_seconds: int = Field(default=900, ge=120, le=86_400)
+    zap_timeout_seconds: int = Field(default=900, ge=180, le=86_400)
     # How many scans may run at once (and never two on one target). An approved
     # scan beyond that waits in the queue. Read by the dispatcher when it starts
     # a scan — unlike the values above it is not frozen into a plan.

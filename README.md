@@ -244,7 +244,7 @@ The `/gallery` page renders every token and component.
   form, or the JSON API a JavaScript sign-in page calls — that captures the
   session (a cookie, or a bearer token in the response) and re-logs-in if the
   session is dropped mid-scan. The session is applied to the built-in checks, to retests, and to
-  the external engines (Nuclei `-H`, ZAP replacer rules). Credentials are
+  the external engines (Nuclei `-H`, ZAP replacer rules in its plan). Credentials are
   supplied only after ownership is verified; the login request goes through the
   same scope/window/address egress checks as every probe; logout links are
   skipped so a scan can't log itself out. Secrets are encrypted at rest
@@ -326,6 +326,23 @@ The `/gallery` page renders every token and component.
   with a self-signed or internal-CA certificate (the TLS check still reports
   what is wrong with it). A scan, a retest and a test login honour them alike.
   Excluded paths do not bind Nuclei, and a plan that includes it says so.
+- **ZAP passive scan** *(done)*: a plan can include ZAP beside Nuclei
+  (**Include ZAP passive scan** when planning a scan, and in the recipe of a
+  preset or schedule). ZAP is started once for the scan, headless, runs a plan
+  and exits (`api/app/scanning/zap.py`); nothing of it stays running. For a
+  whole target its spider follows links and GET forms — POST forms are not
+  submitted, logout links are left alone — and ZAP's passive scanner reads the
+  responses; for a Focus scan it requests the approved function paths once
+  each and the spider stays off. There is no active scan: ZAP sends no attack
+  request. Every request goes through the scan's scope proxy, ZAP is started
+  `-silent` (no check for updates, no telemetry), keeps to the plan's request
+  rate (whole requests per second, never under one) and to the **ZAP time
+  limit** of Scan configuration (15 minutes by default). It is told the
+  target's excluded paths, extra headers and login session; the plan says
+  that nothing below ZAP enforces the excluded paths. Each alert rule that
+  fires is one finding, with the URLs it fired on as evidence. ZAP is
+  installed in the api images at build time (best-effort, like Nuclei);
+  without it the option is not offered.
 - **More built-in checks** *(done)*: *security.txt & robots.txt*; *page
   content* (mixed content, cross-origin scripts and styles without Subresource
   Integrity, authenticated pages served without `Cache-Control: no-store`);
@@ -464,8 +481,8 @@ The `/gallery` page renders every token and component.
   the **Function Catalog** of one of the project's own targets (as an OpenAPI
   document, like any spec); approved there, they scope a **Focus scan** of
   that target, and the scan hands their addresses to the external engines as
-  well as to the built-in checks (Nuclei gets them as its target list; the
-  ZAP adapter takes the same list). Requests only ever go to the target's own
+  well as to the built-in checks (Nuclei gets them as its target list; ZAP
+  requests each of them once). Requests only ever go to the target's own
   verified address.
 
   **APK rules** (`api/app/apk/rules.py`): each finding comes from one rule,

@@ -131,7 +131,9 @@ false-positive memory; Jira and GitHub issue sync.
   unless nginx is given `set_real_ip_from`.
 - `deploy/docker-compose.coolify.yml` and `docker-compose.offline.yml` do not
   pass the new `RS_SMTP_*`, `RS_NOTIFY_*` and `RS_SCAN_WORKER*` variables.
-- ZAP is wired but its run is still a stub.
+- ZAP's findings are one per alert rule: a rule that fires on a new, shorter
+  path changes that finding's endpoint, and so its fingerprint.
+- ZAP reports no request count, so a scan's coverage shows none for it.
 - `PATCH /findings/{id}` accepts a client viewer as assignee.
 - Document uploads (`api/app/documents.py`) still read the whole file.
 

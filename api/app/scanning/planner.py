@@ -11,6 +11,7 @@ before anything runs. No AI: the plan is a pure function of the inputs.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from app.enums import (
@@ -205,19 +206,44 @@ class ScanPlan:
         }
 
 
-def _zap_notes(cfg: ScanSettings, scoped: list[dict]) -> list[str]:
+def _zap_notes(
+    cfg: ScanSettings,
+    tsettings: target_settings.TargetScanSettings,
+    scoped: list[dict],
+    rate: float,
+) -> list[str]:
     """What a reviewer is told about a plan that includes ZAP."""
-    notes = [
-        "ZAP: a passive scan — its spider follows the site's links (GET only; forms are "
-        "not submitted) and ZAP reads the responses for what they give away; no attack "
-        f"requests are sent. It runs for at most {format_duration(cfg.zap_timeout_seconds)}, "
-        "through the same scope proxy; its requests are not counted against this plan's "
-        "rate or request budget"
-    ]
+    zap_rate = max(1, math.floor(rate))
+    limits = (
+        f"At most {zap_rate} request(s)/second for at most "
+        f"{format_duration(cfg.zap_timeout_seconds)}, through the same scope proxy; its "
+        "requests are not counted against this plan's request budget"
+    )
     if scoped:
+        notes = [
+            "ZAP: a passive scan of the approved function paths this scan is scoped to — "
+            "each is requested once (GET) and ZAP reads the responses for what they give "
+            "away; its spider does not run and no attack requests are sent. " + limits
+        ]
+    else:
+        notes = [
+            "ZAP: a passive scan — its spider follows the site's links and GET forms (POST "
+            "forms are not submitted, logout links are left alone) and ZAP reads the "
+            "responses for what they give away; no attack requests are sent. " + limits
+        ]
+    if rate < 1:
         notes.append(
-            "ZAP also requests the approved function paths this scan is scoped to, not "
-            "only what its spider finds"
+            f"ZAP cannot send fewer than 1 request/second: it runs at 1, above this plan's "
+            f"rate of {rate:g} — leave ZAP out if that is too fast for this target"
+        )
+    if tsettings.excluded_paths:
+        # Said plainly, as for Nuclei: the scope proxy tunnels HTTPS and sees
+        # host and port, not paths, so this rests on ZAP doing as it is told.
+        notes.append(
+            "ZAP is told to leave this target's excluded paths alone (they are outside "
+            "what its spider may follow), but nothing below ZAP enforces it as the "
+            "built-in checks' transport does — leave ZAP out if those paths must not be "
+            "requested under any circumstances"
         )
     return notes
 
@@ -377,7 +403,7 @@ def build_plan(
             )
         est += _NUCLEI_NOMINAL_REQUESTS
     if run_zap:
-        notes.extend(_zap_notes(cfg, scoped))
+        notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
         est += _ZAP_NOMINAL_REQUESTS
     needs_second = cfg.needs_second_approver(destructive=destructive)
     if needs_second:

@@ -149,10 +149,15 @@ describe("recipes", () => {
     expect(recipeProblem({ ...draft, rate: "0" })).toMatch(/between 0.1 and 50/i);
     expect(recipeProblem({ ...draft, checks: [], useNuclei: false })).toMatch(/at least one check/);
     expect(recipeProblem({ ...draft, checks: [], useNuclei: true })).toBe("");
+    // ZAP alone is something to run, like Nuclei alone.
+    expect(recipeProblem({ ...draft, checks: [], useNuclei: false, options: { zap: true } })).toBe("");
   });
 
   it("summarises a recipe in one line", () => {
     expect(recipeSummary(preset, labels)).toBe("Full · Passive · 2 checks · 1 req/s · Nuclei · crawl");
+    expect(recipeSummary({ ...preset, options: { zap: true, crawl: true, later: 1 } }, labels)).toBe(
+      "Full · Passive · 2 checks · 1 req/s · Nuclei · ZAP · crawl · + later",
+    );
   });
 });
 
