@@ -15,10 +15,14 @@ owner places, which is itself a proof of control.
 
 from __future__ import annotations
 
+import ipaddress
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urlsplit
+
+from app.scanning.policy import ip_category
 
 TOKEN_PREFIX = "riftscope-site-verification="  # noqa: S105  (public challenge marker, not a secret)
 DNS_LABEL = "_riftscope"
@@ -48,8 +52,21 @@ class DnsResolver(Protocol):
     def txt_records(self, name: str) -> list[str]: ...
 
 
+@dataclass(frozen=True)
+class FetchPolicy:
+    """Which normally-refused addresses the target's project authorizes.
+
+    Mirrors the scan engine's egress rule: private, loopback, link-local and
+    reserved addresses need the RoE to authorize internal testing, and the
+    cloud metadata address needs its own, separate authorization.
+    """
+
+    allow_private_ips: bool = False
+    allow_metadata_ip: bool = False
+
+
 class HttpFetcher(Protocol):
-    def get_text(self, url: str) -> tuple[int, str]: ...
+    def get_text(self, url: str, policy: FetchPolicy) -> tuple[int, str]: ...
 
 
 class DnspythonResolver:
@@ -67,16 +84,86 @@ class DnspythonResolver:
         return out
 
 
-class HttpxFetcher:
-    def get_text(self, url: str) -> tuple[int, str]:
-        import httpx
+# What a failed fetch reports. Deliberately fixed strings: the text reaches the
+# caller, and a raw network error ("connection refused", "certificate for
+# 10.0.0.5", a timeout on one port but not another) would turn the check into a
+# probe of whatever the API server can reach.
+FETCH_FAILED = "the request did not complete"
+FETCH_UNRESOLVED = "the host name did not resolve"
+FETCH_REFUSED = (
+    "the host resolves to a private, loopback, link-local, reserved or cloud-metadata "
+    "address, which this project's Rules of Engagement do not authorize"
+)
+FETCH_TIMEOUT = 5.0
+MAX_CHALLENGE_CHARS = 4096
 
+_PRIVATE_CATEGORIES = frozenset({"private", "loopback", "link-local", "reserved"})
+
+Resolver = Callable[[str], list[str]]
+# Shaped like :func:`app.scanning.transport.pinned_send`.
+PinnedSender = Callable[..., tuple[int, dict[str, str], str]]
+
+
+def address_allowed(ip: str, policy: FetchPolicy) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip.split("%", 1)[0])  # drop an IPv6 zone id
+    except ValueError:
+        return False
+    # ::ffff:169.254.169.254 is the metadata service spelled as IPv6; judge the
+    # IPv4 address it stands for.
+    mapped = getattr(addr, "ipv4_mapped", None)
+    if mapped is not None:
+        addr = mapped
+    category = ip_category(str(addr))
+    if category is None and not addr.is_global:
+        # Not publicly routable though no named range matched (e.g. the
+        # 100.64.0.0/10 shared space some clouds serve metadata from).
+        category = "private"
+    if category is None:
+        return True
+    if category == "metadata":
+        return policy.allow_metadata_ip
+    if category in _PRIVATE_CATEGORIES:
+        return policy.allow_private_ips
+    return False  # not an address at all
+
+
+class HttpxFetcher:
+    """Fetches the challenge file under the same address rules as a scan.
+
+    A target is only a URL someone typed, so before it is verified it may name
+    anything the API server can reach: ``http://169.254.169.254``, an internal
+    admin panel, a public name that resolves inward. The host is therefore
+    resolved first, every address is checked against the project's policy, and
+    the request is sent to exactly those vetted addresses (no second lookup that
+    a rebinding name could answer differently). Redirects are not followed and
+    the body is capped by the transport.
+    """
+
+    def __init__(self, resolver: Resolver | None = None, sender: PinnedSender | None = None):
+        # Injectable so the policy can be tested without a network.
+        self._resolver = resolver
+        self._sender = sender
+
+    def get_text(self, url: str, policy: FetchPolicy) -> tuple[int, str]:
+        from app.scanning import transport  # lazy: pulls in the HTTP stack
+
+        resolve = self._resolver or transport._resolve
+        send = self._sender or transport.pinned_send
+        host = urlsplit(url).hostname or ""
+        ips = resolve(host) if host else []
+        if not ips:
+            return 0, FETCH_UNRESOLVED
+        # One refused address refuses the request: a name that answers with both
+        # a public and an internal address must not get the benefit of the doubt.
+        if not all(address_allowed(ip, policy) for ip in ips):
+            return 0, FETCH_REFUSED
         try:
             # No redirects: the challenge must live at the exact path on the origin.
-            resp = httpx.get(url, timeout=5.0, follow_redirects=False)
-        except httpx.HTTPError as e:
-            return 0, str(e)
-        return resp.status_code, resp.text[:4096]
+            status, _headers, text = send("GET", url, FETCH_TIMEOUT, None, None, ips=ips)
+        except Exception:  # any transport failure reads the same to the caller
+            return 0, FETCH_FAILED
+        return status, text[:MAX_CHALLENGE_CHARS]
 
 
 def check_dns_txt(hostname: str, token: str, resolver: DnsResolver) -> CheckResult:
@@ -89,9 +176,11 @@ def check_dns_txt(hostname: str, token: str, resolver: DnsResolver) -> CheckResu
     return CheckResult(False, f"No TXT record found at {name}")
 
 
-def check_well_known(base_url: str, token: str, fetcher: HttpFetcher) -> CheckResult:
+def check_well_known(
+    base_url: str, token: str, fetcher: HttpFetcher, policy: FetchPolicy | None = None
+) -> CheckResult:
     url = well_known_url(base_url)
-    status, body = fetcher.get_text(url)
+    status, body = fetcher.get_text(url, policy or FetchPolicy())
     if status == 0:
         return CheckResult(False, f"Could not fetch {url}: {body}")
     if status != 200:

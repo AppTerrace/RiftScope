@@ -30,12 +30,86 @@ def test_wrong_password_and_unknown_user_look_identical(client: TestClient, make
     assert a.json() == b.json()
 
 
-def test_lockout_after_repeated_failures(client: TestClient, make_user) -> None:
+def test_lockout_after_repeated_failures(client: TestClient, make_user, db: Session) -> None:
     user = make_user()
     for _ in range(10):
         client.post("/api/auth/login", json={"email": user.email, "password": "nope"})
+    db.refresh(user)
+    assert user.locked_until is not None and user.failed_logins == 0
+
+    # Locked: even the right password is refused, and the refusal is the same
+    # 401 as a wrong password or an unknown address, so a lock cannot be told
+    # apart from (or used to confirm) an account.
+    locked = client.post("/api/auth/login", json={"email": user.email, "password": PASSWORD})
+    ghost = client.post("/api/auth/login", json={"email": "ghost@example.test", "password": "x"})
+    assert locked.status_code == ghost.status_code == 401
+    assert locked.json() == ghost.json()
+    assert "rs_session" not in client.cookies
+
+    # Attempts made while locked do not extend the lock or count again.
+    until = user.locked_until
+    client.post("/api/auth/login", json={"email": user.email, "password": "nope"})
+    db.refresh(user)
+    assert user.locked_until == until and user.failed_logins == 0
+
+
+def test_lock_expires_and_success_resets_the_counter(
+    client: TestClient, make_user, db: Session
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    user = make_user()
+    for _ in range(3):
+        client.post("/api/auth/login", json={"email": user.email, "password": "nope"})
+    db.refresh(user)
+    assert user.failed_logins == 3 and user.locked_until is None
+
+    user.locked_until = datetime.now(UTC) - timedelta(seconds=1)  # a lock that has run out
+    db.commit()
     r = client.post("/api/auth/login", json={"email": user.email, "password": PASSWORD})
-    assert r.status_code == 423
+    assert r.status_code == 200
+    db.refresh(user)
+    assert user.failed_logins == 0 and user.locked_until is None
+
+
+def test_failed_login_count_is_atomic(make_user, db: Session) -> None:
+    """Two failures that both read the counter before either wrote it used to
+    store the same value, so parallel guesses never reached the lock."""
+    from datetime import UTC, datetime
+
+    from app.db import get_sessionmaker
+    from app.routers.auth import _record_failed_login
+
+    user = make_user()
+    now = datetime.now(UTC)
+    with get_sessionmaker()() as a, get_sessionmaker()() as b:
+        stale_a = a.get(User, user.id)
+        stale_b = b.get(User, user.id)
+        assert stale_a.failed_logins == stale_b.failed_logins == 0  # both read first
+        _record_failed_login(a, stale_a, now)
+        _record_failed_login(b, stale_b, now)
+    db.refresh(user)
+    assert user.failed_logins == 2
+
+
+def test_parallel_failures_lock_the_account(make_user, db: Session) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.main import create_app
+
+    user = make_user()
+    app = create_app()
+
+    def attempt(_: int) -> int:
+        c = TestClient(app)
+        c.headers["X-RiftScope-CSRF"] = "1"
+        return c.post("/api/auth/login", json={"email": user.email, "password": "nope"}).status_code
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        assert set(pool.map(attempt, range(10))) == {401}
+    db.refresh(user)
+    # Exactly the threshold: every one of the ten counted, so the lock is set.
+    assert user.locked_until is not None and user.failed_logins == 0
 
 
 def test_inactive_user_cannot_log_in(client: TestClient, make_user) -> None:
@@ -86,6 +160,53 @@ def test_logout(client: TestClient, make_user, login) -> None:
     login(make_user())
     client.post("/api/auth/logout")
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_logout_revokes_the_session_on_the_server(client: TestClient, make_user, login) -> None:
+    """Dropping the cookie is not enough: a copy of it must stop working too."""
+    from app.main import create_app
+
+    user = make_user()
+    login(user)
+    stolen = client.cookies.get("rs_session")
+    other = TestClient(create_app())  # the same user signed in on a second device
+    other.headers["X-RiftScope-CSRF"] = "1"
+    other.post("/api/auth/login", json={"email": user.email, "password": PASSWORD})
+
+    assert client.post("/api/auth/logout").status_code == 204
+
+    replay = TestClient(create_app())
+    replay.cookies.set("rs_session", stolen)
+    assert replay.get("/api/auth/me").status_code == 401
+    assert other.get("/api/auth/me").status_code == 401  # signed out everywhere
+    # Signing in again works as normal.
+    assert (
+        other.post("/api/auth/login", json={"email": user.email, "password": PASSWORD}).status_code
+        == 200
+    )
+
+
+def test_logout_without_a_valid_session_is_harmless(
+    client: TestClient, make_user, login, db: Session
+) -> None:
+    from app.main import create_app
+
+    user = make_user()
+    login(user)
+    stale = client.cookies.get("rs_session")
+    # Signed out once; the old token is now stale.
+    client.post("/api/auth/logout")
+    login(user)
+
+    anon = TestClient(create_app())
+    anon.headers["X-RiftScope-CSRF"] = "1"
+    assert anon.post("/api/auth/logout").status_code == 204  # no cookie at all
+    anon.cookies.set("rs_session", "not-a-token")
+    assert anon.post("/api/auth/logout").status_code == 204
+    # A stale token cannot be replayed to sign the user out again.
+    anon.cookies.set("rs_session", stale)
+    assert anon.post("/api/auth/logout").status_code == 204
+    assert client.get("/api/auth/me").status_code == 200
 
 
 def test_seed_admin_is_idempotent(db: Session) -> None:

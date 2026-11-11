@@ -1,3 +1,4 @@
+import ipaddress
 from collections.abc import Callable
 from typing import Annotated
 
@@ -38,8 +39,19 @@ def require(permission: Permission) -> Callable[[User], User]:
 
 
 def client_ip(request: Request) -> str:
-    """Best-effort client IP for audit records (first X-Forwarded-For hop)."""
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()[:64]
+    """Client IP for audit records.
+
+    The reverse proxy in front of the API (web/nginx.conf, deploy/nginx.conf)
+    sets ``X-Real-IP`` to the address it accepted the connection from and
+    overwrites whatever the client sent. ``X-Forwarded-For`` is NOT used: the
+    proxy only appends to it, so its first hop is whatever the client typed and
+    would let anyone write a false address into the audit log. Without a proxy
+    (or with a value that is not an address) the socket peer is used.
+    """
+    real = (request.headers.get("x-real-ip") or "").strip()
+    if real:
+        try:
+            return str(ipaddress.ip_address(real))
+        except ValueError:
+            pass
     return (request.client.host if request.client else "")[:64]

@@ -29,6 +29,8 @@ const PAGE_SIZE = 5;
 export function ReportsPanel({ projectId }: { projectId: string }) {
   const { can } = useAuth();
   const canReport = can("reports:read");
+  // Generating stores a new deliverable; read-only roles download only.
+  const canGenerate = can("reports:generate");
   const query = useQuery({
     queryKey: ["reports", projectId],
     queryFn: () => api.get<Report[]>(`/projects/${projectId}/reports`),
@@ -43,7 +45,7 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
       <PanelHeader
         eyebrow="Deliverables"
         title="Reports"
-        actions={<GenerateReportDialog projectId={projectId} reports={query.data ?? []} />}
+        actions={canGenerate && <GenerateReportDialog projectId={projectId} reports={query.data ?? []} />}
       />
       {query.isPending ? (
         <div className="space-y-2 p-3.5">
@@ -91,7 +93,11 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
           icon={FileText}
           title="No reports yet"
           className="px-4 py-10"
-          description="Generate an executive summary, a technical report, a tracker export, a delta or a closure letter — all from the stored findings."
+          description={
+            canGenerate
+              ? "Generate an executive summary, a technical report, a tracker export, a delta or a closure letter — all from the stored findings."
+              : "Reports generated for this project will appear here to download."
+          }
         />
       )}
     </Panel>

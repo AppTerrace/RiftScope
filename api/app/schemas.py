@@ -1,8 +1,16 @@
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.rbac import Permission, Role
 from app.security import MIN_PASSWORD_LENGTH
@@ -33,6 +41,9 @@ class UserOut(BaseModel):
     sso_linked: bool
     last_login_at: datetime | None
     created_at: datetime
+    # The one organization a client viewer may see; null for staff roles.
+    organization_id: uuid.UUID | None = None
+    organization_name: str | None = None
 
 
 class MeOut(UserOut):
@@ -55,12 +66,18 @@ class UserCreateIn(BaseModel):
     role: Role
     # Omit for SSO-only accounts.
     password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=1024)
+    # Required for a ClientViewer (the organization whose data they may see);
+    # not accepted for any other role.
+    organization_id: uuid.UUID | None = None
 
 
 class UserUpdateIn(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     role: Role | None = None
     is_active: bool | None = None
+    # Moves a client viewer to another organization. Leaving it out keeps the
+    # current one; changing the role away from ClientViewer clears it.
+    organization_id: uuid.UUID | None = None
 
 
 class AuthConfigOut(BaseModel):
@@ -152,20 +169,36 @@ class ProjectCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
     criticality: Criticality = Criticality.MEDIUM
-    window_start: datetime
-    window_end: datetime
+    # The authorization window is compared with the clock, so it must carry a
+    # UTC offset; a naive timestamp is rejected rather than guessed at.
+    window_start: AwareDatetime
+    window_end: AwareDatetime
 
 
 class ProjectUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
     criticality: Criticality | None = None
-    window_start: datetime | None = None
-    window_end: datetime | None = None
+    window_start: AwareDatetime | None = None
+    window_end: AwareDatetime | None = None
     roe_signed_by: str | None = Field(default=None, max_length=200)
     roe_signed_on: date | None = None
     allow_private_ips: bool | None = None
     allow_metadata_ip: bool | None = None
+
+    # Leaving a field out keeps its value. An explicit null is only meaningful
+    # for the one column that can be empty; for the rest it is a client error,
+    # not something to write into a NOT NULL column.
+    _NULLABLE: ClassVar[frozenset[str]] = frozenset({"roe_signed_on"})
+
+    @model_validator(mode="after")
+    def _no_explicit_nulls(self) -> "ProjectUpdateIn":
+        nulls = sorted(
+            f for f in self.model_fields_set - self._NULLABLE if getattr(self, f) is None
+        )
+        if nulls:
+            raise ValueError(f"{', '.join(nulls)} cannot be null; omit a field to keep its value")
+        return self
 
 
 class TargetOut(BaseModel):

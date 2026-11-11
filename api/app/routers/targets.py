@@ -1,6 +1,7 @@
 import ipaddress
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -517,12 +518,25 @@ def _run_check(
     if method == VerificationMethod.DNS_TXT:
         result = verification.check_dns_txt(target.hostname, token, verification.default_resolver)
     else:
-        result = verification.check_well_known(target.base_url, token, verification.default_fetcher)
+        # The fetch obeys the project's address policy, like every scan request.
+        project = target.project
+        result = verification.check_well_known(
+            target.base_url,
+            token,
+            verification.default_fetcher,
+            verification.FetchPolicy(
+                allow_private_ips=project.allow_private_ips,
+                allow_metadata_ip=project.allow_metadata_ip,
+            ),
+        )
 
     outcome = "verified" if result.ok else "failed"
     if result.ok:
         _mark_verified(target, method, actor)
-    else:
+    elif target.verification_status != VerificationStatus.PENDING_REVIEW:
+        # A failed DNS or well-known attempt says nothing about a signed letter
+        # that is awaiting review: leave that target in the review queue rather
+        # than silently discarding the submission.
         target.verification_status = VerificationStatus.PENDING
     _log_attempt(db, target, method, outcome, result.detail, actor)
     audit.record(
@@ -652,6 +666,26 @@ async def upload_letter(
     return target_out(target)
 
 
+def _require_independent_reviewer(
+    db: Session, actor: User, document_id: uuid.UUID | None, targets: Sequence[Target]
+) -> None:
+    """Four-eyes for a signed letter, shared by both approval routes.
+
+    The approver must be a second person: not whoever uploaded the letter, and
+    not whoever registered any target it is being approved for. Otherwise one
+    Lead could upload a letter for a colleague's target and approve it alone.
+    """
+    doc = db.get(Document, document_id) if document_id is not None else None
+    if doc is None:
+        # Nothing to have reviewed: never approve on a missing letter.
+        raise HTTPException(status.HTTP_409_CONFLICT, "No letter is awaiting review")
+    if doc.uploaded_by == actor.id or any(t.created_by == actor.id for t in targets):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "A reviewer who neither uploaded the letter nor registered its targets must approve it",
+        )
+
+
 @router.post("/targets/{target_id}/verify/letter/approve", response_model=TargetOut)
 def approve_letter(
     target_id: uuid.UUID, actor: TVerifier, db: DbSession, request: Request
@@ -659,11 +693,7 @@ def approve_letter(
     target = get_target_or_404(db, actor, target_id)
     if target.verification_status != VerificationStatus.PENDING_REVIEW:
         raise HTTPException(status.HTTP_409_CONFLICT, "No letter is awaiting review")
-    if target.created_by == actor.id:
-        # Four-eyes: the person who registered the target can't approve its own letter.
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "A different reviewer must approve the authorization letter"
-        )
+    _require_independent_reviewer(db, actor, target.letter_document_id, [target])
     _mark_verified(target, VerificationMethod.SIGNED_LETTER, actor)
     _log_attempt(
         db,
@@ -776,16 +806,7 @@ def approve_shared_letter(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "No targets are awaiting review on this letter"
         )
-    doc = db.get(Document, document_id)
-    # Four-eyes, across the whole letter: whoever uploaded it, or registered any
-    # target it covers, can't be the one to approve it.
-    if (doc is not None and doc.uploaded_by == actor.id) or any(
-        t.created_by == actor.id for t in targets
-    ):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "A reviewer who neither uploaded the letter nor registered its targets must approve it",
-        )
+    _require_independent_reviewer(db, actor, document_id, targets)
     ip = client_ip(request)
     for target in targets:
         _mark_verified(target, VerificationMethod.SIGNED_LETTER, actor)

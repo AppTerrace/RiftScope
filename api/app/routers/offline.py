@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 
 from app import audit
 from app.config import get_settings
-from app.deps import CurrentUser, DbSession, client_ip, require
+from app.deps import DbSession, client_ip, require
 from app.models import OfflineBundle, Target, User
 from app.offline import service, signing
 from app.rbac import Permission
@@ -49,8 +49,11 @@ def _license_status_out(db: DbSession) -> LicenseStatusOut:
     )
 
 
+# Licence holder, licence id, expiry, target cap, vendor key and installed
+# content are the operator's business: the status routes take the same
+# permission as the page that shows them, not merely a signed-in user.
 @router.get("/offline", response_model=OfflineStatusOut)
-def offline_status(user: CurrentUser, db: DbSession) -> OfflineStatusOut:
+def offline_status(user: Admin, db: DbSession) -> OfflineStatusOut:
     s = get_settings()
     ab = service.active_bundle(db)
     return OfflineStatusOut(
@@ -63,7 +66,7 @@ def offline_status(user: CurrentUser, db: DbSession) -> OfflineStatusOut:
 
 
 @router.get("/bundles", response_model=list[OfflineBundleOut])
-def list_bundles(user: CurrentUser, db: DbSession) -> list[OfflineBundleOut]:
+def list_bundles(user: Admin, db: DbSession) -> list[OfflineBundleOut]:
     rows = db.scalars(select(OfflineBundle).order_by(OfflineBundle.created_at.desc()))
     return [OfflineBundleOut.model_validate(r) for r in rows]
 

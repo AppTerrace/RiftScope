@@ -11,8 +11,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app import audit
 from app.config import get_settings
 from app.db import get_sessionmaker
+from app.deps import client_ip
 from app.models import User
 from app.rbac import Role
 from app.sessions import issue_session
@@ -44,7 +46,7 @@ class SsoRejected(Exception):
         self.code = code
 
 
-def resolve_sso_user(db: Session, issuer: str, claims: dict[str, Any]) -> User:
+def resolve_sso_user(db: Session, issuer: str, claims: dict[str, Any], ip: str = "") -> User:
     """Map verified ID-token claims to a local user. Never elevates privileges."""
     settings = get_settings()
     subject = claims.get("sub")
@@ -67,15 +69,32 @@ def resolve_sso_user(db: Session, issuer: str, claims: dict[str, Any]) -> User:
     if user is None:
         if not settings.oidc_auto_provision or not email:
             raise SsoRejected("sso_not_provisioned")
+        role = Role(settings.oidc_default_role)
+        if role == Role.CLIENT_VIEWER:
+            # A client viewer is pinned to one organization, and nothing in the
+            # ID token says which. An administrator must create the account
+            # (with its organization) first; SSO then links to it by email.
+            raise SsoRejected("sso_not_provisioned")
         user = User(
             email=email.lower(),
             name=claims.get("name") or "",
-            role=Role(settings.oidc_default_role),
+            role=role,
             is_active=True,
             oidc_issuer=issuer,
             oidc_subject=subject,
         )
         db.add(user)
+        # Assign the id and column defaults now: the session token is built from
+        # user.id and user.session_version, which are unset until the INSERT.
+        db.flush()
+        audit.record(
+            db,
+            action="user.create",
+            entity_type="user",
+            entity_id=user.id,
+            ip=ip,
+            details={"email": user.email, "role": user.role.value, "via": "sso_auto_provision"},
+        )
 
     if not user.is_active:
         raise SsoRejected("account_disabled")
@@ -102,11 +121,12 @@ async def oidc_callback(request: Request) -> RedirectResponse:
         return _login_error("sso_failed")
     claims = token.get("userinfo") or {}
     issuer = claims.get("iss") or s.oidc_issuer or ""
+    ip = client_ip(request)
 
     def finish() -> RedirectResponse:
         with get_sessionmaker()() as db:
             try:
-                user = resolve_sso_user(db, issuer, dict(claims))
+                user = resolve_sso_user(db, issuer, dict(claims), ip)
             except SsoRejected as e:
                 db.rollback()
                 return _login_error(e.code)

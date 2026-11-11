@@ -2,11 +2,14 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import or_, select
 from sqlalchemy.orm import undefer
 
 from app.deps import DbSession, require
-from app.models import Document, User
+from app.documents import content_disposition
+from app.models import Document, Project, Target, User
 from app.rbac import Permission
+from app.scoping import is_restricted, visible_projects
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -14,21 +17,44 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 DocReader = Annotated[User, Depends(require(Permission.PROJECTS_READ))]
 
 
-@router.get("/{document_id}")
-def download_document(document_id: uuid.UUID, _: DocReader, db: DbSession) -> Response:
-    doc = (
-        db.query(Document)
-        .options(undefer(Document.data))
-        .filter(Document.id == document_id)
-        .first()
+def _visible_to(db: DbSession, user: User, document_id: uuid.UUID) -> bool:
+    """A document belongs to the project whose RoE it is, or whose targets it
+    is the authorization letter for; it is readable where that project is."""
+    if not is_restricted(user):
+        return True
+    owners = select(Project.id).where(
+        or_(
+            Project.roe_document_id == document_id,
+            Project.id.in_(
+                select(Target.project_id).where(Target.letter_document_id == document_id)
+            ),
+        )
     )
+    # A document no project points at any more (a replaced RoE or letter) has no
+    # owner to scope it by, so an organization-pinned user cannot read it.
+    return db.scalar(visible_projects(owners, user).limit(1)) is not None
+
+
+@router.get("/{document_id}")
+def download_document(document_id: uuid.UUID, user: DocReader, db: DbSession) -> Response:
+    doc = (
+        (
+            db.query(Document)
+            .options(undefer(Document.data))
+            .filter(Document.id == document_id)
+            .first()
+        )
+        if _visible_to(db, user, document_id)
+        else None
+    )
+    # Same answer whether it does not exist or belongs to another organization.
     if doc is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found")
     return Response(
         content=doc.data,
         media_type=doc.content_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{doc.filename}"',
+            "Content-Disposition": content_disposition(doc.filename),
             "X-Content-Type-Options": "nosniff",
         },
     )

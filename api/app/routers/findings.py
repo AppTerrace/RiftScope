@@ -21,7 +21,7 @@ from app.enums import FindingStatus, Priority, ResolutionStack, Severity
 from app.findings_scope import in_latest_scan, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Finding, ResolutionGuide, Scan, Target, User
-from app.rbac import Permission
+from app.rbac import Permission, Role
 from app.scanning import cvss4, killswitch
 from app.scanning import retest as retest_mod
 from app.scanning.normalize import canonical_cves
@@ -147,9 +147,19 @@ def list_scan_findings(scan_id: uuid.UUID, user: Reader, db: DbSession) -> list[
 
 
 @router.get("/assignees", response_model=list[AssigneeOut])
-def list_assignees(user: Reader, db: DbSession) -> list[AssigneeOut]:
-    """Active users a finding can be assigned to."""
-    users = db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.name))
+def list_assignees(user: Triager, db: DbSession) -> list[AssigneeOut]:
+    """Active staff a finding can be assigned to.
+
+    Only someone who can assign needs the list, so it takes the triage
+    permission rather than read access: a client viewer must not be handed the
+    assessment team's names, addresses and roles. Client viewers are read-only
+    and are not offered as assignees either.
+    """
+    users = db.scalars(
+        select(User)
+        .where(User.is_active.is_(True), User.role != Role.CLIENT_VIEWER)
+        .order_by(User.name)
+    )
     return [AssigneeOut.model_validate(u) for u in users]
 
 

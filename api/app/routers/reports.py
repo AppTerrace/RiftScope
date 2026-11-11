@@ -23,6 +23,9 @@ from app.serializers import report_out
 router = APIRouter(tags=["reports"])
 
 Reader = Annotated[User, Depends(require(Permission.REPORTS_READ))]
+# Generating stores a new deliverable and writes the audit log: it is a write,
+# so the read-only roles (Developer, ClientViewer) may download but not create.
+Generator = Annotated[User, Depends(require(Permission.REPORTS_GENERATE))]
 
 
 @router.get("/projects/{project_id}/reports", response_model=list[ReportOut])
@@ -40,7 +43,7 @@ def list_reports(project_id: uuid.UUID, user: Reader, db: DbSession) -> list[Rep
 def create_report(
     project_id: uuid.UUID,
     body: ReportGenerateIn,
-    actor: Reader,
+    actor: Generator,
     db: DbSession,
     request: Request,
 ) -> ReportOut:

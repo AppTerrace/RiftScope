@@ -85,6 +85,7 @@ class User(TimestampMixin, Base):
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=True
     )
+    organization: Mapped[Organization | None] = relationship(lazy="select")
 
     # Null for SSO-only accounts.
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)

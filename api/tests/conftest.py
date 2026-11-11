@@ -203,8 +203,11 @@ class FakeResolver:
 class FakeFetcher:
     def __init__(self, responses: dict[str, tuple[int, str]] | None = None) -> None:
         self.responses = responses or {}
+        # The address policy each fetch was asked to obey, in call order.
+        self.policies: list = []
 
-    def get_text(self, url: str) -> tuple[int, str]:
+    def get_text(self, url: str, policy=None) -> tuple[int, str]:
+        self.policies.append(policy)
         return self.responses.get(url, (404, "not found"))
 
 

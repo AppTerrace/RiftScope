@@ -49,3 +49,83 @@ def test_disabled_user_rejected(db: Session, make_user) -> None:
     with pytest.raises(SsoRejected) as e:
         resolve_sso_user(db, ISS, {"sub": "s1"})
     assert e.value.code == "account_disabled"
+
+
+def test_auto_provisioned_user_can_be_given_a_session_at_once(db: Session, monkeypatch) -> None:
+    """The first SSO login failed: the session token was built from a user whose
+    id and session version did not exist until the row was inserted."""
+    from fastapi import Response
+
+    from app.security import decode_session_token
+    from app.sessions import issue_session
+
+    monkeypatch.setattr(get_settings(), "oidc_auto_provision", True)
+    user = resolve_sso_user(
+        db, ISS, {"sub": "x", "email": "n@example.test", "email_verified": True}
+    )
+    assert user.id is not None and user.session_version == 0
+
+    response = Response()
+    issue_session(response, user)
+    db.commit()
+    cookie = response.headers["set-cookie"].split("rs_session=", 1)[1].split(";", 1)[0]
+    assert decode_session_token(cookie) == (user.id, 0)
+
+
+def test_first_sso_login_is_signed_in(db: Session, monkeypatch, client) -> None:
+    """Through the app: the cookie minted for a just-provisioned user works."""
+    from fastapi import Response
+
+    from app.sessions import issue_session
+
+    monkeypatch.setattr(get_settings(), "oidc_auto_provision", True)
+    user = resolve_sso_user(
+        db, ISS, {"sub": "y", "email": "m@example.test", "email_verified": True}
+    )
+    response = Response()
+    issue_session(response, user)
+    db.commit()
+    cookie = response.headers["set-cookie"].split("rs_session=", 1)[1].split(";", 1)[0]
+    client.cookies.set("rs_session", cookie)
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200 and me.json()["email"] == "m@example.test"
+
+
+def test_auto_provision_never_creates_an_unpinned_client_viewer(db: Session, monkeypatch) -> None:
+    from app.models import User
+
+    monkeypatch.setattr(get_settings(), "oidc_auto_provision", True)
+    monkeypatch.setattr(get_settings(), "oidc_default_role", "ClientViewer")
+    with pytest.raises(SsoRejected) as e:
+        resolve_sso_user(db, ISS, {"sub": "x", "email": "n@example.test", "email_verified": True})
+    assert e.value.code == "sso_not_provisioned"
+    db.rollback()
+    assert db.query(User).count() == 0
+
+
+def test_sso_links_a_client_viewer_an_admin_created(
+    db: Session, make_user, org, monkeypatch
+) -> None:
+    """The supported route for client SSO: the admin creates the pinned account,
+    and the first SSO login links to it."""
+    monkeypatch.setattr(get_settings(), "oidc_default_role", "ClientViewer")
+    viewer = make_user(Role.CLIENT_VIEWER, email="v@client.test", organization_id=org.id)
+    got = resolve_sso_user(db, ISS, {"sub": "v1", "email": "v@client.test", "email_verified": True})
+    assert got.id == viewer.id and got.organization_id == org.id
+
+
+def test_auto_provisioning_is_audited(db: Session, monkeypatch) -> None:
+    from app.models import AuditLog
+
+    monkeypatch.setattr(get_settings(), "oidc_auto_provision", True)
+    user = resolve_sso_user(
+        db, ISS, {"sub": "x", "email": "n@example.test", "email_verified": True}, "203.0.113.9"
+    )
+    db.commit()
+    (entry,) = db.query(AuditLog).filter(AuditLog.action == "user.create").all()
+    assert entry.entity_id == str(user.id) and entry.ip == "203.0.113.9"
+    assert entry.details == {
+        "email": "n@example.test",
+        "role": "Developer",
+        "via": "sso_auto_provision",
+    }
