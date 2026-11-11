@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # By hand, on any branch: Actions > CI > Run workflow.
+  workflow_dispatch:
 
 jobs:
   api:
@@ -122,6 +124,16 @@ jobs:
           docker compose ps
           docker compose ps --status running --services | grep -qx worker
           docker compose logs worker | grep -q "scan worker 'worker' started"
+      - name: The worker decompiles a real APK
+        run: |
+          # jadx and apktool being installed does not show that they run as the
+          # image's service user. Build a one-activity app with the runner's
+          # Android SDK (.github/smoke-apk) and decompile it in the worker
+          # container, the way a deep analysis does.
+          .github/smoke-apk/build.sh "$RUNNER_TEMP/smoke.apk"
+          docker compose exec -T worker sh -c 'cat > /tmp/smoke.apk' < "$RUNNER_TEMP/smoke.apk"
+          docker compose exec -T worker id
+          docker compose exec -T worker python - /tmp/smoke.apk < .github/smoke-apk/check_decompile.py
       - name: Tear down
         if: always()
         run: docker compose down -v
