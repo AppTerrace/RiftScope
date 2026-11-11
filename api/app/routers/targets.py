@@ -39,7 +39,7 @@ from app.models import (
     VerificationAttempt,
 )
 from app.offline import service as offline_service
-from app.rbac import Permission
+from app.rbac import Permission, has_permission
 from app.scanning.policy import ip_category
 from app.schemas import (
     MAX_BULK_TARGETS,
@@ -380,14 +380,27 @@ def clear_target_auth(
 
 @router.post("/targets/{target_id}/auth/test", response_model=TargetAuthTestOut)
 def test_target_auth(
-    target_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+    target_id: uuid.UUID,
+    actor: Runner,
+    db: DbSession,
+    request: Request,
+    body: TargetAuthIn | None = None,
 ) -> TargetAuthTestOut:
-    """Try the stored credentials against the target now, through the same gate
-    and egress boundary a scan uses. Sends real traffic, so the target must be
-    actionable."""
+    """Try credentials against the target now, through the same gate and egress
+    boundary a scan uses. Sends real traffic, so the target must be actionable.
+
+    Without a body the stored credentials are tried. With one (the same shape
+    as saving) those values are tried *without* being stored, so an edit can be
+    checked before it replaces what scans use; as when saving, an omitted
+    ``secret`` falls back to the stored one. Trying unsaved values needs the
+    right to manage the target as well."""
     from app.scanning import killswitch
     from app.scanning import settings as scan_settings
 
+    if body is not None and not has_permission(actor.role, Permission.TARGETS_MANAGE):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, f"Missing permission: {Permission.TARGETS_MANAGE}"
+        )
     # A test login is real traffic to the target, so the kill switch stops it too.
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
@@ -399,7 +412,17 @@ def test_target_auth(
             status.HTTP_409_CONFLICT, {"message": "Target is not actionable", "reasons": e.reasons}
         ) from e
 
-    result = _run_auth_test(target, scan_settings.load(db))
+    spec = None
+    if body is not None:
+        from app.scanning.auth import build_auth_spec
+
+        try:
+            kind, config, secret = target_auth.to_storage(body, target)
+            spec = build_auth_spec(kind=kind, config=config, secret=secret)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+
+    result = _run_auth_test(target, scan_settings.load(db), spec)
     audit.record(
         db,
         actor=actor,
@@ -409,14 +432,20 @@ def test_target_auth(
         project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
-        details={"kind": target.auth_kind.value, "ok": result.ok},
+        details={
+            "kind": (spec.kind if spec is not None else target.auth_kind).value,
+            "ok": result.ok,
+            # Which credentials were tried: the stored ones, or an unsaved edit.
+            "saved": spec is None,
+        },
     )
     db.commit()
     return result
 
 
-def _run_auth_test(target: Target, cfg=None) -> TargetAuthTestOut:
-    """Perform a one-shot login/credential probe and report the (scrubbed) outcome."""
+def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
+    """Perform a one-shot login/credential probe and report the (scrubbed) outcome.
+    ``spec`` is an unsaved configuration to try; None tries the stored one."""
     from app.scanning import killswitch, target_settings
     from app.scanning import settings as scan_settings
     from app.scanning.auth import AuthError, AuthSession
@@ -424,7 +453,13 @@ def _run_auth_test(target: Target, cfg=None) -> TargetAuthTestOut:
     from app.scanning.runner import build_context
     from app.scanning.transport import EgressDenied, RequestFailed, ScanHalted, ScopedHttpClient
 
-    spec = target_auth.spec_from_target(target)
+    if spec is None:
+        try:
+            spec = target_auth.spec_from_target(target)
+        except ValueError as e:  # a stored config the scanner can no longer use
+            return TargetAuthTestOut(
+                ok=False, detail=f"The saved authentication cannot be used: {e}. Save it again."
+            )
     if not spec.active:
         return TargetAuthTestOut(ok=False, detail="No authentication is configured for this target")
     session = AuthSession(spec)

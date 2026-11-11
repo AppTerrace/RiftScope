@@ -187,15 +187,17 @@ class AuthSession:
         fields win over scraped ones."""
         spec = self.spec
         fields = dict(spec.login_fields)
+        post_url = spec.login_url
         prefetched = 0
         if spec.prefetch_login:
-            hidden = self._prefetch_login_fields(send)
+            hidden, action_url = self._prefetch_login_form(send)
             prefetched = len(hidden)
             fields = {**hidden, **fields}  # operator-supplied values take precedence
+            post_url = action_url or post_url
         body = urlencode(fields).encode("utf-8")
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
-        status, _resp_headers, _text, final_url, hops = self._send_following(
-            send, spec.login_method, spec.login_url, headers, body
+        status, resp_headers, text, final_url, hops = self._send_following(
+            send, spec.login_method, post_url, headers, body
         )
         # 401/403 is a rejected credential.
         if status in spec.logged_out_statuses:
@@ -206,27 +208,37 @@ class AuthSession:
             raise AuthError(
                 "login redirected back to the login page — the credentials were not accepted. "
                 "Check the username/password field names and values, or whether the form "
-                "needs a CSRF/hidden field (add it under extra fields)."
+                "needs another hidden field (add it under Extra form fields)."
             )
+        # Any other error status is the server refusing the request itself, not
+        # a session: say which, instead of going on to look for a cookie.
+        if status >= 400:
+            raise AuthError(_login_error_detail(status, spec.login_method, final_url))
         if not self._cookies and not spec.logged_in_url:
-            raise AuthError("login returned no session cookie and no logged-in check is set")
+            raise AuthError(_no_session_detail(status, resp_headers, text))
         self._verify(send)
         self._logged_in = True
         extra = f", {prefetched} prefetched field(s)" if prefetched else ""
         self.login_detail = f"logged in (HTTP {status}, {len(self._cookies)} cookie(s){extra})"
 
-    def _prefetch_login_fields(self, send: LoginSender) -> dict[str, str]:
-        """GET the login page and return its hidden form fields (best-effort).
+    def _prefetch_login_form(self, send: LoginSender) -> tuple[dict[str, str], str]:
+        """GET the login page; return its hidden form fields and the URL its login
+        form submits to ("" when the page has no login form). Best-effort.
 
         Cookies the page sets are captured along the way. A failure here is not
         fatal — the POST still runs and surfaces the real error."""
+        login_url = self.spec.login_url
         try:
-            _status, _headers, text, _final, _hops = self._send_following(
-                send, "GET", self.spec.login_url, {}, None
+            _status, _headers, text, final_url, _hops = self._send_following(
+                send, "GET", login_url, {}, None
             )
         except AuthError:
-            return {}
-        return extract_hidden_fields(text, urlsplit(self.spec.login_url).path)
+            return {}, ""
+        login_path = urlsplit(login_url).path
+        return (
+            extract_hidden_fields(text, login_path),
+            login_form_action(text, final_url, login_url),
+        )
 
     def _verify(self, send: LoginSender) -> None:
         """Confirm the session works by fetching the logged-in check URL (following
@@ -332,6 +344,57 @@ class AuthSession:
         return Scrubber(self.secret_values())
 
 
+def _login_error_detail(status: int, method: str, url: str) -> str:
+    """Why a login request that drew an error status (other than the configured
+    "rejected" ones) most likely failed, in terms the operator can act on."""
+    path = urlsplit(url).path or "/"
+    if status in (404, 405):
+        hint = (
+            f"that URL does not accept a {method} login. Use the URL the login form "
+            "submits to (the form's action), not only the page that shows it."
+        )
+    elif status in (400, 415, 422):
+        hint = (
+            "the server did not accept a form-encoded login. If the site signs in through "
+            "a JSON API, form login cannot replay it — sign in with a browser and use the "
+            "Session cookie or Request header method instead."
+        )
+    elif status == 403:
+        hint = (
+            "the request was refused before the credentials were checked — usually a "
+            "missing CSRF token (keep 'Fetch the login page first' on) or a WAF rule."
+        )
+    elif status >= 500:
+        hint = "the server failed while handling the login request."
+    else:
+        hint = "the login was not accepted."
+    return f"login answered HTTP {status} at {path} — {hint}"
+
+
+_TOKEN_KEY_RE = re.compile(
+    r"""["'](access_?token|id_?token|auth_?token|token|jwt)["']\s*:""", re.IGNORECASE
+)
+
+
+def _no_session_detail(status: int, resp_headers: dict[str, str], text: str) -> str:
+    """The login was answered without an error but nothing set a cookie, and no
+    logged-in check is configured: there is no session to carry. Never quotes
+    the response body (it may hold a token)."""
+    ctype = (resp_headers.get("content-type") or resp_headers.get("Content-Type") or "").lower()
+    if "json" in ctype and _TOKEN_KEY_RE.search(text or ""):
+        return (
+            f"login answered HTTP {status} with a token in the response body instead of a "
+            "session cookie. Form login only carries cookies — send the token with the "
+            "Request header method (Authorization: Bearer <token>)."
+        )
+    return (
+        f"login answered HTTP {status} but set no session cookie, so there is no session to "
+        "scan with. Check that the login URL is the one the form submits to and that the "
+        "field names match the form. If the site signs in through a JSON API, sign in with "
+        "a browser and use the Session cookie or Request header method instead."
+    )
+
+
 def _append_query(url: str, params: dict[str, str]) -> str:
     sep = "&" if urlsplit(url).query else "?"
     return f"{url}{sep}{urlencode(params)}"
@@ -389,10 +452,9 @@ def _tag_attrs(tag: str) -> dict[str, str]:
     return attrs
 
 
-def _login_form_html(html: str, login_path: str) -> str:
-    """The <form> block most likely to be the login form: the one with a password
-    field (preferring one whose action matches the login path). Falls back to the
-    whole document when no form is found."""
+def _login_form_block(html: str, login_path: str) -> str:
+    """The <form> block that is the login form: the one with a password field
+    (preferring one whose action matches the login path), or "" when none has."""
     best = ""
     for block in _FORM_BLOCK_RE.findall(html):
         if not _PASSWORD_RE.search(block):
@@ -401,7 +463,40 @@ def _login_form_html(html: str, login_path: str) -> str:
             return block  # action points at the login URL: the strongest match
         if not best:
             best = block
-    return best or html
+    return best
+
+
+def _login_form_html(html: str, login_path: str) -> str:
+    """The login form's HTML, falling back to the whole document when no form
+    with a password field is found."""
+    return _login_form_block(html, login_path) or html
+
+
+def login_form_action(html: str, page_url: str, login_url: str) -> str:
+    """The URL the login form on ``page_url`` submits to, as a browser resolves
+    it — its ``action`` relative to the page, or the page itself when it has
+    none. "" when the page holds no login form (the configured URL is used).
+
+    Operators often enter the address of the page that *shows* the form; the
+    form may post somewhere else, and a POST to the page then just renders the
+    form again. The action is followed only on the login URL's own host, and
+    never from https down to http — the password goes nowhere less trusted than
+    the URL the operator typed. Scope is still checked at send time."""
+    if not html:
+        return ""
+    block = _login_form_block(html, urlsplit(login_url).path)
+    if not block:
+        return ""
+    form_tag = re.match(r"<form\b[^>]*>", block, re.IGNORECASE)
+    action = unescape(_tag_attrs(form_tag.group(0)).get("action", "")) if form_tag else ""
+    # A fragment is never sent; an action that is only one means "this page".
+    target = urljoin(page_url, action.strip()).split("#", 1)[0]
+    want, got = urlsplit(login_url), urlsplit(target)
+    if got.scheme not in ("http", "https") or got.netloc.lower() != want.netloc.lower():
+        return ""
+    if want.scheme == "https" and got.scheme != "https":
+        return ""
+    return target
 
 
 def extract_hidden_fields(html: str, login_path: str = "") -> dict[str, str]:
@@ -426,6 +521,16 @@ def extract_hidden_fields(html: str, login_path: str = "") -> dict[str, str]:
         if itype in ("hidden", "submit"):
             fields[name] = unescape(attrs.get("value", ""))
     return fields
+
+
+def normalize_cookie(value: str) -> str:
+    """A pasted cookie as a ``Cookie`` header value: surrounding whitespace and a
+    leading ``Cookie:`` (copied along with the header from browser dev tools)
+    are dropped."""
+    value = (value or "").strip()
+    if value[:7].lower() == "cookie:":
+        value = value[7:].strip()
+    return value.rstrip(";").strip()
 
 
 def build_auth_spec(
@@ -459,9 +564,13 @@ def build_auth_spec(
         )
 
     if kind == TargetAuthKind.COOKIE:
-        value = secret.get("cookie", "")
+        value = normalize_cookie(secret.get("cookie", ""))
         if not value:
             raise ValueError("a cookie value is required")
+        if "\r" in value or "\n" in value:
+            raise ValueError("a cookie value cannot contain line breaks")
+        if "=" not in value:
+            raise ValueError("a cookie must be written as name=value (e.g. sessionid=abc123)")
         return AuthSpec(
             kind=kind,
             static_cookie=value,
