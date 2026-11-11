@@ -185,7 +185,8 @@ describe("SchedulesPanel", () => {
     await userEvent.click(await screen.findByRole("button", { name: /New schedule/ }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("Time (UTC)")).toHaveValue("02:00");
-    expect(within(dialog).queryByRole("radio", { name: "Focus" })).not.toBeInTheDocument();
+    const profiles = within(within(dialog).getByRole("radiogroup", { name: "Scan profile" })).getAllByRole("radio");
+    expect(profiles.map((p) => p.textContent)).toEqual(["Quick", "Full"]);
     // Without a name there is nothing to create.
     expect(within(dialog).getByRole("button", { name: "Create schedule" })).toBeDisabled();
     await userEvent.type(within(dialog).getByLabelText("Name"), "Weekly light");
