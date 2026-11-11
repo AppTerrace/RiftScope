@@ -182,6 +182,59 @@ BUILT_IN = [
         test_class="tls_certificate",
         base_url="https://shop.example.test:8443",
     ),
+    _finding(
+        "No security.txt published",
+        param="security.txt",
+        endpoint="/.well-known/security.txt",
+        severity="info",
+        test_class="well_known_files",
+    ),
+    _finding(
+        "robots.txt discloses sensitive-looking paths",
+        param="disallow",
+        endpoint="/robots.txt",
+        cwe="CWE-200",
+        severity="info",
+        test_class="well_known_files",
+    ),
+    _finding(
+        "Mixed content: HTTPS page loads resources over HTTP",
+        param="mixed-content",
+        endpoint="/shop",
+        cwe="CWE-319",
+        test_class="page_content",
+    ),
+    _finding(
+        "Cross-origin scripts or styles loaded without Subresource Integrity",
+        param="subresource-integrity",
+        cwe="CWE-353",
+        severity="low",
+        test_class="page_content",
+    ),
+    _finding(
+        "Authenticated page served without Cache-Control: no-store",
+        param="cache-control",
+        endpoint="/account",
+        cwe="CWE-525",
+        severity="low",
+        test_class="page_content",
+    ),
+    _finding(
+        "API documentation exposed: /v3/api-docs",
+        param="api-docs",
+        endpoint="/v3/api-docs",
+        cwe="CWE-200",
+        severity="low",
+        test_class="api_exposure",
+    ),
+    _finding(
+        "GraphQL introspection is enabled",
+        param="introspection",
+        endpoint="/api/graphql",
+        cwe="CWE-200",
+        severity="low",
+        test_class="api_exposure",
+    ),
 ]
 
 
@@ -266,6 +319,37 @@ def test_tls_advice_follows_the_problem_found() -> None:
         "curl -sS -o /dev/null --tlsv1.1 --tls-max 1.1 https://shop.example.test:8443/"
     )
     assert "ssl_protocols TLSv1.2 TLSv1.3;" in by_param["tls1.1"]["code_example"]
+
+
+def test_new_check_advice_points_at_the_finding() -> None:
+    by_title = {f["title"]: mitigation_for(f, None, "en") for f in BUILT_IN}
+    run = lambda title: by_title[title]["verify"][0]["run"]  # noqa: E731
+    assert run("No security.txt published") == (
+        "curl -s https://shop.example.test/.well-known/security.txt"
+    )
+    assert (
+        "Contact: mailto:security@shop.example.test"
+        in (by_title["No security.txt published"]["code_example"])
+    )
+    assert run("robots.txt discloses sensitive-looking paths") == (
+        "curl -s https://shop.example.test/robots.txt"
+    )
+    assert run("Mixed content: HTTPS page loads resources over HTTP").startswith(
+        "curl -s https://shop.example.test/shop | grep -io "
+    )
+    docs = by_title["API documentation exposed: /v3/api-docs"]
+    assert docs["title"] == "Restrict access to the API documentation at /v3/api-docs"
+    assert "https://shop.example.test/v3/api-docs" in docs["verify"][0]["run"]
+    assert "location = /v3/api-docs {" in docs["code_example"]
+    graphql = by_title["GraphQL introspection is enabled"]
+    assert graphql["verify"][0]["run"] == (
+        "curl -s 'https://shop.example.test/api/graphql?query=%7B__schema%7BqueryType%7Bname%7D%7D%7D'"
+    )
+    cache = by_title["Authenticated page served without Cache-Control: no-store"]
+    assert "https://shop.example.test/account" in cache["verify"][0]["run"]
+    assert "no-store" in cache["code_example"]
+    # An informational finding with a playbook still gets one, not the generic note.
+    assert by_title["No security.txt published"]["source"] == "playbook"
 
 
 def test_verification_command_quotes_hostile_values() -> None:

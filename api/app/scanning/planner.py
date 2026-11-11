@@ -25,6 +25,7 @@ from app.enums import (
 from app.models import Target
 from app.scanning import settings as scan_settings
 from app.scanning import target_settings
+from app.scanning.checks import GRAPHQL_PATHS, WELL_KNOWN_REQUESTS
 from app.scanning.settings import ScanSettings
 from app.scanning.tls_check import MAX_PROBES as TLS_MAX_PROBES
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
@@ -48,6 +49,10 @@ _PASSIVE_CHECKS = [
     TestClass.TRANSPORT_SECURITY,
     # Handshakes only: reads the certificate and which protocol versions answer.
     TestClass.TLS_CERTIFICATE,
+    # The two files a site publishes for crawlers and researchers.
+    TestClass.WELL_KNOWN_FILES,
+    # Reads the page already fetched: sends nothing of its own.
+    TestClass.PAGE_CONTENT,
 ]
 # Active = passive plus benign probes that send crafted parameters/paths.
 _ACTIVE_CHECKS = [
@@ -56,6 +61,7 @@ _ACTIVE_CHECKS = [
     TestClass.INPUT_REFLECTION,
     TestClass.OPEN_REDIRECT,
     TestClass.HTTP_METHODS,
+    TestClass.API_EXPOSURE,
 ]
 # Thorough = active plus wider enumeration (directories, sensitive files).
 _THOROUGH_CHECKS = [
@@ -84,6 +90,7 @@ _PAGE_CHECKS = frozenset(
         TestClass.SECURITY_HEADERS,
         TestClass.BANNER_DISCLOSURE,
         TestClass.INSECURE_COOKIES,
+        TestClass.PAGE_CONTENT,
     }
 )
 
@@ -113,6 +120,11 @@ def estimate_requests(checks: list[TestClass], wordlists: Wordlists, urls: int) 
         host += 1  # the same host over the other scheme
     if TestClass.TLS_CERTIFICATE in present:
         host += TLS_MAX_PROBES  # handshakes: the certificate, then each legacy version
+    if TestClass.WELL_KNOWN_FILES in present:
+        host += WELL_KNOWN_REQUESTS  # security.txt in its two places, robots.txt
+    if TestClass.API_EXPOSURE in present:
+        # each documentation path, one catch-all probe, each GraphQL endpoint
+        host += len(wordlists.api_docs) + 1 + len(GRAPHQL_PATHS)
     if TestClass.DIRECTORY_LISTING in present:
         host += len(wordlists.dirs)
     if TestClass.SENSITIVE_FILES in present:

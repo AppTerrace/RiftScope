@@ -282,8 +282,10 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     # shared page GET + 2 CORS probes + 1 OPTIONS, then the parameter probes
     per_url = 4 + len(wl.reflection_params) + len(wl.redirect_params)
     # error page + transport + directories + files (and their catch-all probe),
-    # plus the TLS check's handshakes
-    host = 2 + len(wl.dirs) + len(wl.sensitive_files) + 1 + 4
+    # the TLS check's four handshakes, security.txt (two places) and robots.txt,
+    # and the API documentation paths (with their catch-all probe) and GraphQL endpoints
+    host = 2 + len(wl.dirs) + len(wl.sensitive_files) + 1 + 4 + 3
+    host += len(wl.api_docs) + 1 + len(checks.GRAPHQL_PATHS)
     assert base.estimated_requests == per_url + host
     # Three more URLs for the per-page checks; the host-wide probes are not repeated.
     assert focus.estimated_requests == per_url * 4 + host
@@ -386,6 +388,8 @@ def test_disabled_check_is_left_out_of_plans(client, make_user, login, make_targ
         "cors_misconfig",
         "transport_security",
         "tls_certificate",
+        "well_known_files",
+        "page_content",
     ]
     assert scan["plan"]["skipped_checks"] == ["security_headers", "banner_disclosure"]
 

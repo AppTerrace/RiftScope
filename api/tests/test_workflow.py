@@ -11,11 +11,12 @@ def test_planner_profiles_and_intensity(make_target) -> None:
     t = make_target(ready=True)
     quick = build_plan(ScanProfile.QUICK, ScanIntensity.PASSIVE, t)
     assert quick.severity_floor == Severity.HIGH
-    # passive = reads of the base URL, plus the TLS handshakes
-    assert len(quick.test_classes) == 6
+    # passive = reads of the base URL (headers, banner, cookies, CORS, page
+    # content), the other scheme, the TLS handshakes, security.txt and robots.txt
+    assert len(quick.test_classes) == 8
     full = build_plan(ScanProfile.FULL, ScanIntensity.THOROUGH, t)
     assert full.severity_floor == Severity.INFO
-    assert len(full.test_classes) == 12  # thorough adds active probes + enumeration
+    assert len(full.test_classes) == 15  # thorough adds active probes + enumeration
     # passive is a strict subset of thorough, which probes strictly more.
     assert set(quick.test_classes) < set(full.test_classes)
     assert full.estimated_requests > quick.estimated_requests

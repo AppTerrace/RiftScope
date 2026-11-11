@@ -560,6 +560,218 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "Disable TLS {version}; allow only TLS 1.2 and 1.3.",
         "id": "Nonaktifkan TLS {version}; izinkan hanya TLS 1.2 dan 1.3.",
     },
+    # ── security.txt ─────────────────────────────────────────────────────────
+    "mit.securitytxt.title": {
+        "en": "Publish a security.txt",
+        "id": "Terbitkan security.txt",
+    },
+    "mit.securitytxt.short": {
+        "en": "Create /.well-known/security.txt (below) with a monitored contact address and "
+        "an expiry date, and serve it over HTTPS as plain text.",
+        "id": "Buat /.well-known/security.txt (di bawah) dengan alamat kontak yang dipantau dan "
+        "tanggal kedaluwarsa, dan sajikan lewat HTTPS sebagai teks biasa.",
+    },
+    "mit.securitytxt.permanent": {
+        "en": "Decide who receives vulnerability reports and how quickly they answer, write "
+        "that down as a disclosure policy, and link it from security.txt. Put a reminder on "
+        "the Expires date so the file is renewed, and deploy the same file on every site the "
+        "organisation runs.",
+        "id": "Tentukan siapa yang menerima laporan kerentanan dan seberapa cepat mereka "
+        "menjawab, tuliskan sebagai kebijakan pengungkapan, dan tautkan dari security.txt. "
+        "Pasang pengingat pada tanggal Expires agar berkas diperbarui, dan terapkan berkas yang "
+        "sama di setiap situs yang dikelola organisasi.",
+    },
+    "mit.securitytxt.action": {
+        "en": "Publish /.well-known/security.txt with a monitored security contact.",
+        "id": "Terbitkan /.well-known/security.txt dengan kontak keamanan yang dipantau.",
+    },
+    "mit.securitytxt.expect": {
+        "en": "A plain-text file with at least a Contact: line and an Expires: date in the future.",
+        "id": "Berkas teks biasa dengan setidaknya baris Contact: dan tanggal Expires: di masa "
+        "depan.",
+    },
+    # ── robots.txt ───────────────────────────────────────────────────────────
+    "mit.robots.title": {
+        "en": "Stop listing sensitive paths in robots.txt",
+        "id": "Berhenti mencantumkan path sensitif di robots.txt",
+    },
+    "mit.robots.short": {
+        "en": "Open each path the file names and confirm it demands authentication. Anything "
+        "that answers without a login is exposed now, whatever robots.txt says: restrict it "
+        "first.",
+        "id": "Buka setiap path yang disebut berkas itu dan pastikan path tersebut meminta "
+        "autentikasi. Apa pun yang menjawab tanpa login sudah terekspos sekarang, apa pun isi "
+        "robots.txt: batasi itu terlebih dahulu.",
+    },
+    "mit.robots.permanent": {
+        "en": "Protect private areas with authentication and authorization, not by asking "
+        "crawlers to stay away. Remove their paths from robots.txt and keep them out of search "
+        "results with an X-Robots-Tag: noindex header on their responses, which reveals "
+        "nothing to someone reading the file.",
+        "id": "Lindungi area privat dengan autentikasi dan otorisasi, bukan dengan meminta "
+        "crawler menjauh. Hapus path-nya dari robots.txt dan cegah muncul di hasil pencarian "
+        "dengan header X-Robots-Tag: noindex pada responsnya, yang tidak mengungkap apa pun "
+        "kepada pembaca berkas.",
+    },
+    "mit.robots.action": {
+        "en": "Remove sensitive paths from robots.txt and require authentication on them.",
+        "id": "Hapus path sensitif dari robots.txt dan wajibkan autentikasi pada path tersebut.",
+    },
+    "mit.robots.expect": {
+        "en": "No Disallow or Allow line naming an administrative, backup or internal path.",
+        "id": "Tidak ada baris Disallow atau Allow yang menyebut path administratif, cadangan, "
+        "atau internal.",
+    },
+    # ── Mixed content ────────────────────────────────────────────────────────
+    "mit.mixed.title": {
+        "en": "Load every resource over HTTPS",
+        "id": "Muat setiap sumber daya lewat HTTPS",
+    },
+    "mit.mixed.short": {
+        "en": "Send Content-Security-Policy: upgrade-insecure-requests so browsers fetch the "
+        "http:// references over HTTPS today, provided the other host serves them there.",
+        "id": "Kirim Content-Security-Policy: upgrade-insecure-requests agar peramban mengambil "
+        "rujukan http:// lewat HTTPS hari ini, asalkan host lain menyajikannya di sana.",
+    },
+    "mit.mixed.permanent": {
+        "en": "Change each http:// reference in templates, stylesheets and stored content to "
+        "https:// (or host the file yourself), and point forms at HTTPS targets. Add a check to "
+        "the build or a CSP report endpoint so a new insecure reference is caught before "
+        "release.",
+        "id": "Ubah setiap rujukan http:// di templat, stylesheet, dan konten tersimpan menjadi "
+        "https:// (atau host sendiri berkasnya), dan arahkan formulir ke target HTTPS. "
+        "Tambahkan pemeriksaan pada build atau endpoint laporan CSP agar rujukan tidak aman "
+        "yang baru tertangkap sebelum rilis.",
+    },
+    "mit.mixed.action": {
+        "en": "Reference all scripts, styles, frames, images and form targets over HTTPS.",
+        "id": "Rujuk semua skrip, gaya, bingkai, gambar, dan target formulir lewat HTTPS.",
+    },
+    "mit.mixed.expect": {
+        "en": "No output: the page no longer references anything over http://",
+        "id": "Tanpa keluaran: halaman tidak lagi merujuk apa pun lewat http://",
+    },
+    # ── Subresource Integrity ────────────────────────────────────────────────
+    "mit.sri.title": {
+        "en": "Pin third-party scripts and styles with Subresource Integrity",
+        "id": "Kunci skrip dan gaya pihak ketiga dengan Subresource Integrity",
+    },
+    "mit.sri.short": {
+        "en": "Add integrity and crossorigin attributes to each cross-origin script and "
+        "stylesheet tag, using the hash of the exact version you load (below). Load a fixed "
+        "version, never a moving 'latest' URL.",
+        "id": "Tambahkan atribut integrity dan crossorigin pada setiap tag skrip dan stylesheet "
+        "lintas origin, memakai hash dari versi persis yang Anda muat (di bawah). Muat versi "
+        "tetap, jangan URL 'latest' yang berubah-ubah.",
+    },
+    "mit.sri.permanent": {
+        "en": "Generate the integrity hashes in the build so they stay in step with the "
+        "dependency versions, or serve the files from your own origin. Scripts that change by "
+        "design (tag managers, analytics) cannot be pinned: load as few as possible and "
+        "restrict them with a Content-Security-Policy.",
+        "id": "Hasilkan hash integrity pada proses build agar selaras dengan versi dependensi, "
+        "atau sajikan berkas dari origin Anda sendiri. Skrip yang memang berubah (tag manager, "
+        "analitik) tidak dapat dikunci: muat sesedikit mungkin dan batasi dengan "
+        "Content-Security-Policy.",
+    },
+    "mit.sri.action": {
+        "en": "Add integrity attributes to cross-origin scripts and stylesheets.",
+        "id": "Tambahkan atribut integrity pada skrip dan stylesheet lintas origin.",
+    },
+    "mit.sri.expect": {
+        "en": 'Every tag that loads from another origin carries an integrity="sha384-…" attribute.',
+        "id": 'Setiap tag yang memuat dari origin lain membawa atribut integrity="sha384-…".',
+    },
+    # ── Caching of signed-in pages ───────────────────────────────────────────
+    "mit.cache.title": {
+        "en": "Send Cache-Control: no-store on signed-in pages",
+        "id": "Kirim Cache-Control: no-store pada halaman setelah login",
+    },
+    "mit.cache.short": {
+        "en": "Confirm the page shows account or personal data. If it does, add "
+        "Cache-Control: no-store to it at the reverse proxy; if it is the same for everyone, "
+        "close the finding as expected.",
+        "id": "Pastikan halaman menampilkan data akun atau pribadi. Jika ya, tambahkan "
+        "Cache-Control: no-store di reverse proxy; jika isinya sama untuk semua orang, tutup "
+        "temuan sebagai wajar.",
+    },
+    "mit.cache.permanent": {
+        "en": "Make no-store the default for every response behind the login (a middleware, "
+        "below) and opt static assets out explicitly. Check that the CDN or proxy in front of "
+        "the application does not cache responses that set or depend on a session cookie.",
+        "id": "Jadikan no-store sebagai bawaan untuk setiap respons di balik login (middleware, "
+        "di bawah) dan kecualikan aset statis secara eksplisit. Periksa bahwa CDN atau proxy di "
+        "depan aplikasi tidak menyimpan respons yang menyetel atau bergantung pada cookie sesi.",
+    },
+    "mit.cache.action": {
+        "en": "Send Cache-Control: no-store on pages that show signed-in data.",
+        "id": "Kirim Cache-Control: no-store pada halaman yang menampilkan data setelah login.",
+    },
+    "mit.cache.expect": {
+        "en": "Cache-Control: no-store (send your own session cookie in place of the placeholder).",
+        "id": "Cache-Control: no-store (kirim cookie sesi Anda sendiri sebagai pengganti "
+        "placeholder).",
+    },
+    # ── Exposed API documentation ────────────────────────────────────────────
+    "mit.apidocs.title": {
+        "en": "Restrict access to the API documentation at {path}",
+        "id": "Batasi akses ke dokumentasi API di {path}",
+    },
+    "mit.apidocs.short": {
+        "en": "Decide whether {path} is meant to be public. If not, block it at the reverse "
+        "proxy or limit it to the office network or VPN (below).",
+        "id": "Putuskan apakah {path} memang dimaksudkan publik. Jika tidak, blokir di reverse "
+        "proxy atau batasi ke jaringan kantor atau VPN (di bawah).",
+    },
+    "mit.apidocs.permanent": {
+        "en": "Switch the documentation endpoints off in the production configuration, or put "
+        "them behind the same authentication as the API. For a public API, publish a reviewed "
+        "description that leaves out internal and administrative endpoints, and make sure "
+        "every documented endpoint enforces authorization on its own.",
+        "id": "Matikan endpoint dokumentasi pada konfigurasi produksi, atau letakkan di balik "
+        "autentikasi yang sama dengan API. Untuk API publik, terbitkan deskripsi yang telah "
+        "ditinjau tanpa endpoint internal dan administratif, dan pastikan setiap endpoint yang "
+        "didokumentasikan menegakkan otorisasinya sendiri.",
+    },
+    "mit.apidocs.action": {
+        "en": "Disable or restrict the API documentation at {path} in production.",
+        "id": "Nonaktifkan atau batasi dokumentasi API di {path} pada produksi.",
+    },
+    "mit.apidocs.expect": {
+        "en": "401, 403 or 404 from outside the allowed network.",
+        "id": "401, 403, atau 404 dari luar jaringan yang diizinkan.",
+    },
+    # ── GraphQL introspection ────────────────────────────────────────────────
+    "mit.graphql.title": {
+        "en": "Disable GraphQL introspection at {path}",
+        "id": "Nonaktifkan introspeksi GraphQL di {path}",
+    },
+    "mit.graphql.short": {
+        "en": "Turn introspection off in the GraphQL server's production settings (below), or "
+        "reject queries containing __schema and __type at the gateway.",
+        "id": "Matikan introspeksi pada pengaturan produksi server GraphQL (di bawah), atau "
+        "tolak kueri yang memuat __schema dan __type di gateway.",
+    },
+    "mit.graphql.permanent": {
+        "en": "Keep introspection for development and for authenticated internal tooling only. "
+        "Hiding the schema is not access control: enforce authorization in every resolver, "
+        "limit query depth and cost, and turn off field suggestions in error messages, which "
+        "leak the schema a field at a time.",
+        "id": "Sediakan introspeksi hanya untuk pengembangan dan perkakas internal yang "
+        "terautentikasi. Menyembunyikan skema bukan kontrol akses: tegakkan otorisasi di setiap "
+        "resolver, batasi kedalaman dan biaya kueri, dan matikan saran field pada pesan galat, "
+        "yang membocorkan skema satu field demi satu.",
+    },
+    "mit.graphql.action": {
+        "en": "Disable GraphQL introspection in production at {path}.",
+        "id": "Nonaktifkan introspeksi GraphQL pada produksi di {path}.",
+    },
+    "mit.graphql.expect": {
+        "en": "An error saying introspection is not allowed, with no __schema data in the "
+        "response.",
+        "id": "Galat yang menyatakan introspeksi tidak diizinkan, tanpa data __schema dalam "
+        "respons.",
+    },
     "mit.legacytls.expect": {
         "en": "curl fails with a protocol or handshake error (exit code 35). A curl built "
         "without TLS {version} fails for its own reason and proves nothing; use Retest then.",

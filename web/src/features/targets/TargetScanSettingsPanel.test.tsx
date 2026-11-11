@@ -69,9 +69,10 @@ describe("TargetScanSettingsPanel", () => {
     await userEvent.click(screen.getByRole("switch", { name: "Accept this target's certificate" }));
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].method).toBe("PUT");
-    expect(calls[0].url).toBe("/api/targets/t1/scan-settings");
-    expect(calls[0].body).toEqual({
+    const [call] = calls;
+    expect(call?.method).toBe("PUT");
+    expect(call?.url).toBe("/api/targets/t1/scan-settings");
+    expect(call?.body).toEqual({
       excluded_paths: ["/admin/", "/private"],
       max_rate_per_second: 1.5,
       extra_headers: { "X-Pentest": "acme" },

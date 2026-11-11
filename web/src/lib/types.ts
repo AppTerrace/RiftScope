@@ -258,6 +258,9 @@ export type TestClass =
   | "http_methods"
   | "transport_security"
   | "tls_certificate"
+  | "well_known_files"
+  | "page_content"
+  | "api_exposure"
   | "nuclei"
   | "zap";
 

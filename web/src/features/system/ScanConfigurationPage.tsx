@@ -68,6 +68,7 @@ interface NucleiStatus {
 const PLACEHOLDER: Record<string, string> = {
   dir: "/private/",
   sensitive_file: "/config.bak",
+  api_doc: "/internal/openapi.json",
   redirect_param: "returnUrl",
   reflection_param: "comment",
   error_signature: "Unhandled exception at",
@@ -883,6 +884,9 @@ function HeaderRuleDialog({
   );
 }
 
+/** Probe lists whose entries may carry a body signature the response must contain. */
+const SIGNED_CATEGORIES = new Set(["sensitive_file", "api_doc"]);
+
 function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: boolean }) {
   const qc = useQueryClient();
   const [value, setValue] = useState("");
@@ -894,7 +898,7 @@ function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: b
       api.post("/system/scan-wordlists", {
         category: cat.category,
         value: value.trim(),
-        signature: cat.category === "sensitive_file" && signature.trim() ? signature.trim() : null,
+        signature: SIGNED_CATEGORIES.has(cat.category) && signature.trim() ? signature.trim() : null,
       }),
     onSuccess: () => {
       setValue("");
@@ -963,7 +967,7 @@ function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: b
                 className="font-mono text-xs"
               />
             </div>
-            {cat.category === "sensitive_file" && (
+            {SIGNED_CATEGORIES.has(cat.category) && (
               <div className="w-64 max-w-full">
                 <Input
                   value={signature}

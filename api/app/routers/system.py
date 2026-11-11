@@ -533,6 +533,9 @@ _CHECK_LABELS = {
     "http_methods": "HTTP methods",
     "transport_security": "Transport security",
     "tls_certificate": "TLS certificate & protocols",
+    "well_known_files": "security.txt & robots.txt",
+    "page_content": "Page content (mixed content, SRI, caching)",
+    "api_exposure": "API documentation & GraphQL introspection",
 }
 
 

@@ -232,6 +232,9 @@ export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine
   http_methods: { label: "HTTP methods", hint: "TRACE, PUT, DELETE advertised — read only" },
   transport_security: { label: "Transport security", hint: "Cleartext HTTP, missing HTTPS redirect" },
   tls_certificate: { label: "TLS certificate", hint: "Expiry, host name, trust, weak signature, TLS 1.0/1.1" },
+  well_known_files: { label: "security.txt & robots.txt", hint: "No security.txt; robots.txt naming sensitive paths" },
+  page_content: { label: "Page content", hint: "Mixed content, missing SRI, cacheable signed-in pages" },
+  api_exposure: { label: "API exposure", hint: "Swagger / OpenAPI docs, GraphQL introspection" },
   nuclei: { label: "Nuclei", hint: "External engine (non-destructive templates)", engine: true },
   zap: { label: "ZAP baseline", hint: "External engine (passive scan)", engine: true },
 };
