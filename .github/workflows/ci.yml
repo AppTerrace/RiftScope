@@ -134,6 +134,13 @@ jobs:
           docker compose exec -T worker sh -c 'cat > /tmp/smoke.apk' < "$RUNNER_TEMP/smoke.apk"
           docker compose exec -T worker id
           docker compose exec -T worker python - /tmp/smoke.apk < .github/smoke-apk/check_decompile.py
+      - name: The worker runs a ZAP passive scan
+        run: |
+          # The real ZAP, as the image's service user, against the stack's own
+          # web service and through a scope proxy that allows nothing else
+          # (.github/smoke-zap): its plan and options are accepted, its report
+          # is read, nothing goes around the proxy, and the rate is kept.
+          docker compose exec -T worker python - < .github/smoke-zap/check_zap.py
       - name: Tear down
         if: always()
         run: docker compose down -v
