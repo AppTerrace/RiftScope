@@ -5,6 +5,7 @@ and Nuclei is held to templates whose traffic the HTTP scope proxy can see."""
 import asyncio
 import http.server
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -171,6 +172,49 @@ def test_proxy_forwards_the_target_port_and_refuses_the_rest(two_services) -> No
         assert proxy.allowed == 1 and proxy.denied == 1
         assert f"localhost:{other_port}" in proxy.denials[0]
         assert f"port {other_port}" in proxy.denials[0]
+
+
+class _KeepAlive(http.server.BaseHTTPRequestHandler):
+    """A target that keeps connections open unless asked to close, as nginx does."""
+
+    protocol_version = "HTTP/1.1"
+    seen: list[dict[str, str]] = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        type(self).seen.append({k.lower(): v for k, v in self.headers.items()})
+        body = self.path.encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_each_plain_http_request_is_a_connection_and_a_decision_of_its_own() -> None:
+    """A client that keeps its proxy connection alive (ZAP does) must not send
+    its second request into a relay that no longer reads: the target is asked
+    to close, so every request comes in anew and is checked."""
+    _KeepAlive.seen = []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _KeepAlive)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    try:
+        with ProxyThread(_live_ctx(port)) as proxy:
+            started = time.monotonic()
+            with httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c:
+                answers = [c.get(f"http://localhost:{port}/page/{n}") for n in range(3)]
+            assert [a.text for a in answers] == ["/page/0", "/page/1", "/page/2"]
+            # The target did not say it would close; the client is told anyway.
+            assert [a.headers["connection"] for a in answers] == ["close"] * 3
+            assert time.monotonic() - started < 4  # none waited for a timeout
+            assert proxy.allowed == 3 and proxy.denied == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [h["connection"] for h in _KeepAlive.seen] == ["close"] * 3
+    assert not any("proxy-connection" in h or "keep-alive" in h for h in _KeepAlive.seen)
 
 
 def test_proxy_refuses_connect_to_another_port(two_services) -> None:

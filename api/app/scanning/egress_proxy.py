@@ -30,6 +30,11 @@ def _resolve(host: str) -> list[str]:
         return []
 
 
+# Headers that say how one hop's connection is kept. They are not passed on,
+# in either direction: the proxy decides that for its own connections.
+_HOP_HEADERS = (b"connection:", b"proxy-connection:", b"keep-alive:")
+
+
 class EgressProxy:
     def __init__(
         self,
@@ -162,10 +167,31 @@ class EgressProxy:
         )
         while True:
             line = await reader.readline()
-            upstream_w.write(line)
             if line in (b"\r\n", b"\n", b""):
+                # One request per connection. The target is asked to close after
+                # its response: that ends the relay below, and the client's next
+                # request is a new connection — and a new decision. Left open, a
+                # client that keeps connections alive (ZAP does) would send its
+                # next request into a relay that only reads the other way.
+                upstream_w.write(b"Connection: close\r\n\r\n")
                 break
+            if line.lower().startswith(_HOP_HEADERS):
+                continue
+            upstream_w.write(line)
         await upstream_w.drain()
+        # The client is told the same in the response's head, whether or not the
+        # target said it: it must not send another request down this connection.
+        while True:
+            line = await upstream_r.readline()
+            if line == b"":
+                break
+            if line in (b"\r\n", b"\n"):
+                writer.write(b"Connection: close\r\n\r\n")
+                break
+            if line.lower().startswith(_HOP_HEADERS):
+                continue
+            writer.write(line)
+        await writer.drain()
         await self._pipe(upstream_r, writer)
 
     @staticmethod
