@@ -367,6 +367,7 @@ export interface ScanPlan {
   user_agent?: string;
   nuclei_rate_limit?: number;
   nuclei_timeout_seconds?: number;
+  zap_timeout_seconds?: number;
   /** Checks the selection asked for but Scan configuration has switched off. */
   skipped_checks?: string[];
   /** The approval policy requires someone other than the requester. */

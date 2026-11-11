@@ -344,6 +344,26 @@ Things to know:
 
 ---
 
+## ZAP
+
+A scan plan can include ZAP's passive scan when `zap.sh` is on the executor's
+`PATH` (the api, or the worker when `RS_SCAN_WORKER=external`). Both api
+images install ZAP at build time, best-effort like Nuclei: the release is
+downloaded from GitHub and checked against its published SHA-256, and when
+that fails ZAP is left out and the option is simply not offered. It needs the
+JRE the images already carry for jadx (Java 17 or later).
+
+- **Nothing to run or configure.** There is no ZAP service: the executor
+  starts ZAP for one scan and it exits with it. `RS_ZAP_PATH` names another
+  launcher; `RS_ZAP_MEMORY_MB` (default 1024) caps its JVM heap. Allow for that
+  much memory per running scan that includes ZAP, on top of the executor's own.
+- **Air-gapped.** ZAP is started with `-silent`: no check for updates, no
+  telemetry. Every request it sends goes to the scan's scope proxy, which
+  opens connections to the target's verified address only.
+- **The image grows** by about 250 MB.
+
+---
+
 ## APK deep analysis: MobSF, jadx, apktool
 
 Uploading an APK runs the built-in checks in the request. Three further stages

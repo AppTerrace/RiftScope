@@ -37,7 +37,7 @@ from app.enums import ProjectStatus, ScanStatus, TestClass
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanSchedule, User
 from app.rbac import Permission, has_permission
-from app.scanning import killswitch, nuclei, wordlists
+from app.scanning import engines, killswitch, nuclei, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.planner import build_plan
 
@@ -266,6 +266,9 @@ def fire(
         only_checks=[TestClass(c) for c in sched.checks] if sched.checks is not None else None,
         rate_per_second=sched.rate_per_second,
         crawl=bool((sched.options or {}).get("crawl")),
+        # Like the crawl, ZAP is an option of the recipe.
+        use_zap=bool((sched.options or {}).get("zap")),
+        zap_available=engines.zap_available(),
     )
     if not plan.test_classes:
         return skipped("Nothing to run: every selected check is switched off in Scan configuration")

@@ -6,6 +6,7 @@ import {
   ListChecks,
   Network,
   Radar,
+  ScanSearch,
   ShieldAlert,
   ShieldCheck,
   Swords,
@@ -124,11 +125,16 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
 
   const engines = useQuery({
     queryKey: ["scan-engines"],
-    queryFn: () => api.get<{ nuclei: { available: boolean; templates: boolean } }>("/system/scan-engines"),
+    queryFn: () =>
+      api.get<{ nuclei: { available: boolean; templates: boolean }; zap?: { available: boolean } }>(
+        "/system/scan-engines",
+      ),
     enabled: open,
   });
   const nucleiAvailable = engines.data?.nuclei.available ?? false;
   const [useNuclei, setUseNuclei] = useState(false);
+  const zapAvailable = engines.data?.zap?.available ?? false;
+  const [useZap, setUseZap] = useState(false);
 
   const catalog = useQuery({
     queryKey: ["target-catalog", target.id],
@@ -153,6 +159,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
         function_ids: profile === "focus" ? functionIds : [],
         destructive: destructive && destructiveAuthorized,
         use_nuclei: useNuclei && nucleiAvailable,
+        use_zap: useZap && zapAvailable,
         // Only sent when the selection differs from the preset, so an ordinary
         // scan keeps following the intensity.
         ...(customChecks ? { checks: selectedChecks } : {}),
@@ -212,6 +219,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setFunctionIds([]);
     setDestructive(false);
     setUseNuclei(false);
+    setUseZap(false);
     setAdvanced(false);
     setCustomChecks(null);
     setRate("");
@@ -230,6 +238,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setRate(p.rate_per_second === null ? "" : String(p.rate_per_second));
     setUseNuclei(p.use_nuclei);
     setCrawl(p.options?.crawl === true);
+    setUseZap(p.options?.zap === true);
     // Show what the preset changed from the plain intensity.
     setAdvanced(p.checks !== null || p.rate_per_second !== null);
   }
@@ -248,7 +257,8 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
   const focusEmpty = profile === "focus" && (catalog.data?.length ?? 0) === 0;
   const focusUnselected = profile === "focus" && functionIds.length === 0;
 
-  const nothingToRun = selectedChecks.length === 0 && !(useNuclei && nucleiAvailable);
+  const nothingToRun =
+    selectedChecks.length === 0 && !(useNuclei && nucleiAvailable) && !(useZap && zapAvailable);
 
   const blocked = plan.error instanceof ApiError && plan.error.status === 409;
   const blockReasons = blocked ? errorReasons(plan.error) : [];
@@ -524,6 +534,30 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
                       Runs the imported Nuclei template library on top of the baseline — thousands of
                       non-destructive CVE and misconfiguration checks. All traffic goes through the
                       same scope-enforced egress proxy.
+                    </span>
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {zapAvailable && (
+              <div className="rounded-[var(--radius-md)] border border-border p-3">
+                <div className="flex items-start gap-2.5">
+                  <Switch
+                    checked={useZap}
+                    onCheckedChange={setUseZap}
+                    disabled={!canApprove}
+                    aria-label="Include ZAP passive scan"
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                      <ScanSearch className="size-3.5 text-fg-muted" /> Include ZAP passive scan
+                    </span>
+                    <span className="mt-1 block text-xs text-fg-muted">
+                      ZAP's spider follows the site's links (GET only; forms are not submitted) and ZAP
+                      reads every response for what it gives away. No attack requests are sent. All
+                      traffic goes through the same scope-enforced egress proxy.
                     </span>
                   </span>
                 </div>

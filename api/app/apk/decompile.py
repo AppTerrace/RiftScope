@@ -139,16 +139,74 @@ class Decompiled:
     seconds: dict[str, float] = field(default_factory=dict)
 
 
+# Lines of a JVM's output that are not the reason it stopped: stack frames, the
+# count of frames left out, and the JVM naming the options it was given.
+_NOT_A_REASON = re.compile(
+    r"^(?:at\s|\.\.\.\s*\d+\s+(?:more|common frames omitted)|Picked up _?JAVA_)"
+)
+
+
+def _reason(tail: str) -> str:
+    """The line of a decompiler's output that says why it stopped. Both end on a
+    Java stack trace, whose last line is a frame: the reason is the innermost
+    ``Caused by``, or else the last line that is not part of a trace."""
+    raw = [line.strip() for line in tail.splitlines() if line.strip()]
+    if not raw:
+        return "no output"
+    lines = [line for line in raw if not _NOT_A_REASON.match(line)]
+    for line in reversed(lines):
+        if line.startswith("Caused by:"):
+            return line.removeprefix("Caused by:").strip()[:200]
+    return (lines or raw)[-1][:200]
+
+
+def _jvm_home(home: str) -> tuple[dict[str, str], str]:
+    """Make the private directory the home of a decompiler's JVM. Returns the
+    environment that says so, and the JVM options that do.
+
+    A JVM takes ``user.home`` from the account's passwd entry, not from $HOME,
+    and both tools keep files under it: jadx its configuration and cache, made
+    before it reads the APK, and apktool its framework store. The account a
+    container runs as often has no home directory (the image's service user
+    does not). jadx then stops there; apktool falls back to the shared
+    temporary directory. So each is pointed into the private directory by the
+    names it reads, and ``user.home`` with them for anything else that asks.
+    Their temporary files go there too, to be removed with it.
+    """
+    dirs = {
+        "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+        "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+        "XDG_DATA_HOME": os.path.join(home, ".local", "share"),  # apktool's frameworks
+        "JADX_CONFIG_DIR": os.path.join(home, ".config", "jadx"),
+        "JADX_CACHE_DIR": os.path.join(home, ".cache", "jadx"),
+        "JADX_TMP_DIR": os.path.join(home, "tmp"),
+        "TMPDIR": os.path.join(home, "tmp"),
+    }
+    for path in dirs.values():
+        os.makedirs(path, exist_ok=True)
+    # _JAVA_OPTIONS is split on whitespace, with no quoting: a path with a space
+    # in it is left to the variables above.
+    options = (
+        ""
+        if any(ch.isspace() for ch in home)
+        else f" -Duser.home={home} -Djava.io.tmpdir={dirs['TMPDIR']}"
+    )
+    return dirs, options
+
+
 def _run(argv: list[str], *, timeout: float, home: str, heap_mb: int) -> tuple[int, str, bool]:
     """Run one decompiler. Returns (exit code, the end of its output, whether
     the time limit ended it)."""
+    dirs, home_options = _jvm_home(home)
     env = {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": home,
         "LANG": "C.UTF-8",
+        **dirs,
         # Both tools are JVM programs; this caps their heap.
         "JAVA_OPTS": f"-Xmx{heap_mb}m -XX:+UseSerialGC",
-        "_JAVA_OPTIONS": f"-Xmx{heap_mb}m",
+        # Read by every JVM, whatever script starts it.
+        "_JAVA_OPTIONS": f"-Xmx{heap_mb}m{home_options}",
     }
     java_home = os.environ.get("JAVA_HOME")
     if java_home:
@@ -175,7 +233,8 @@ def _run(argv: list[str], *, timeout: float, home: str, heap_mb: int) -> tuple[i
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, 9)
         out, _ = proc.communicate()
-    return proc.returncode, (out or "")[-2000:], timed_out
+    # Enough of the end to hold a whole stack trace, exception line included.
+    return proc.returncode, (out or "")[-8000:], timed_out
 
 
 @contextlib.contextmanager
@@ -221,8 +280,8 @@ def decompile(apk_path: str, *, seconds: float | None = None) -> Iterator[Decomp
                 "what it had written is used"
             )
         elif result.sources is None:
-            last = tail.strip().splitlines()[-1][:300] if tail.strip() else "no output"
-            result.notes.append(f"jadx wrote no source (exit code {code}): {last}")
+            result.notes.append(f"jadx wrote no source (exit code {code}): {_reason(tail)}")
+            log.warning("jadx wrote no source (exit code %s); its output ended:\n%s", code, tail)
         # jadx exits non-zero when some classes did not decompile: not a failure.
 
         left = deadline - time.monotonic()
@@ -242,8 +301,10 @@ def decompile(apk_path: str, *, seconds: float | None = None) -> Iterator[Decomp
             elif timed_out:
                 result.notes.append("apktool was stopped at the time limit")
             else:
-                last = tail.strip().splitlines()[-1][:300] if tail.strip() else "no output"
-                result.notes.append(f"apktool decoded nothing (exit code {code}): {last}")
+                result.notes.append(f"apktool decoded nothing (exit code {code}): {_reason(tail)}")
+                log.warning(
+                    "apktool decoded nothing (exit code %s); its output ended:\n%s", code, tail
+                )
         elif not found["apktool"].path:
             result.notes.append("apktool is not installed: the decoded resources were not read")
         yield result

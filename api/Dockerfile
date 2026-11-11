@@ -70,6 +70,29 @@ RUN set -eux; \
     fi; \
     rm -rf /tmp/jadx.zip /var/lib/apt/lists/*
 
+# ZAP (optional): the passive-scan engine a plan can ask for beside Nuclei
+# (app/scanning/zap.py). It is started once per scan as `zap.sh -cmd`, runs a
+# plan through that scan's scope proxy and exits; nothing of it stays running.
+# It needs the JRE installed above (Java 17 or later). Best-effort like Nuclei:
+# without build-time egress, or if the download is not the release it should
+# be, ZAP is left out, plans cannot include it, and everything else works.
+# The checksum is the one ZAP publishes for this release (ZapVersions.xml).
+ARG ZAP_VERSION=2.17.0
+ARG ZAP_SHA256=efe799aaa3627db683b43f00c9c210aea0b75c00cc8f0a0f0434d12bb3ddde5a
+RUN set -eux; \
+    if command -v java >/dev/null \
+       && curl -fsSL -o /tmp/zap.tar.gz \
+            "https://github.com/zaproxy/zaproxy/releases/download/v${ZAP_VERSION}/ZAP_${ZAP_VERSION}_Linux.tar.gz" \
+       && echo "${ZAP_SHA256}  /tmp/zap.tar.gz" | sha256sum -c -; then \
+        mkdir -p /opt/zap; \
+        tar -xzf /tmp/zap.tar.gz -C /opt/zap --strip-components=1 --no-same-owner; \
+        printf '#!/bin/sh\nexec /opt/zap/zap.sh "$@"\n' > /usr/local/bin/zap.sh; \
+        chmod +x /usr/local/bin/zap.sh; \
+    else \
+        echo "WARNING: ZAP was not installed (no build-time egress, no JRE, or a download that does not match its checksum). Scan plans cannot include ZAP until the image is rebuilt with network access; everything else is unaffected."; \
+    fi; \
+    rm -f /tmp/zap.tar.gz
+
 COPY . .
 
 # /data/offline is where compose.yaml mounts the content volume the api and the

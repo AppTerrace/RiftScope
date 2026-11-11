@@ -165,6 +165,8 @@ export interface ScanSettings {
   nuclei_rate_limit: number;
   /** Seconds a Nuclei run may take before it is stopped and its findings kept. */
   nuclei_timeout_seconds: number;
+  /** Seconds one ZAP passive scan may take before it is stopped. */
+  zap_timeout_seconds: number;
   /** Scans that may run at once (never two on one target); the rest queue. */
   max_concurrent_scans: number;
   /** An opted-in crawl stops after this many pages, this many links from the base URL. */

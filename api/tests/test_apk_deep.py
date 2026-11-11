@@ -506,6 +506,95 @@ def test_a_decompiler_that_is_missing_or_too_slow_is_reported(
         pass
 
 
+def test_the_decompilers_get_a_home_inside_the_private_directory(
+    tmp_path, fake_tools, monkeypatch
+) -> None:
+    """A JVM's home is the account's passwd entry, not $HOME, and both tools
+    keep files under it (jadx stops when it cannot): each is told where."""
+    apk = tmp_path / "a.apk"
+    apk.write_bytes(b"PK")
+    seen = tmp_path / "seen"
+    record = (
+        f'name=$(basename "$0"); env > "{seen}.$name"\n'
+        # What the real ones do first: jadx its configuration and cache,
+        # apktool its framework store. None of these is made for them here.
+        'for d in "$JADX_CONFIG_DIR" "$JADX_CACHE_DIR" "$JADX_TMP_DIR" "$XDG_DATA_HOME"; do\n'
+        '  [ -d "$d" ] && [ -w "$d" ] || exit 3\ndone\n'
+    )
+    for name in ("jadx", "apktool"):
+        path = tmp_path / name
+        path.write_text(path.read_text().replace("#!/bin/sh\n", "#!/bin/sh\n" + record, 1))
+    with decompile.decompile(str(apk)) as dec:
+        root = dec.root
+        assert dec.sources and dec.resources and dec.notes == []
+    for name in ("jadx", "apktool"):
+        env = dict(
+            line.split("=", 1) for line in (tmp_path / f"seen.{name}").read_text().splitlines()
+        )
+        assert env["HOME"] == root
+        for var in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "JADX_CONFIG_DIR",
+                    "JADX_CACHE_DIR", "JADX_TMP_DIR", "TMPDIR"):  # fmt: skip
+            assert env[var].startswith(root + os.sep), var
+        assert f"-Duser.home={root} " in env["_JAVA_OPTIONS"]
+        assert f"-Djava.io.tmpdir={root}{os.sep}tmp" in env["_JAVA_OPTIONS"]
+        assert "-Xmx" in env["_JAVA_OPTIONS"] and "-Xmx" in env["JAVA_OPTS"]
+    # _JAVA_OPTIONS cannot quote: a path with a space is left to the variables.
+    spaced = tmp_path / "with space"
+    dirs, options = decompile._jvm_home(str(spaced))
+    assert options == "" and os.path.isdir(dirs["JADX_CONFIG_DIR"])
+
+
+JADX_TRACE = """\
+Picked up _JAVA_OPTIONS: -Xmx2048m
+ERROR - Process error:
+jadx.core.utils.exceptions.JadxRuntimeException: Failed to init common directories
+\tat jadx.commons.app.JadxCommonFiles$DirsLoader.init(JadxCommonFiles.java:45)
+\tat jadx.cli.JadxCLI.main(JadxCLI.java:29)
+Caused by: java.nio.file.AccessDeniedException: /home/riftscope
+\tat java.base/sun.nio.fs.UnixException.translateToIOException(UnixException.java:90)
+\t... 12 common frames omitted
+"""
+APKTOOL_TRACE = """\
+Picked up _JAVA_OPTIONS: -Xmx2048m
+I: Using Apktool 2.11.1 on a.apk with 4 threads
+Exception in thread "main" brut.androlib.exceptions.AndrolibException: Could not create framework directory: /home/riftscope/.local/share/apktool/framework
+\tat brut.androlib.res.Framework.getDirectory(SourceFile:66)
+\tat brut.apktool.Main.cmdDecode(SourceFile:381)
+\tat brut.apktool.Main.main(SourceFile:244)
+"""  # noqa: E501
+
+
+def test_a_decompiler_that_stops_says_why_not_where(tmp_path, fake_tools, monkeypatch) -> None:
+    """Both end on a Java stack trace; its last line is a frame, not the reason."""
+    assert decompile._reason(JADX_TRACE) == "java.nio.file.AccessDeniedException: /home/riftscope"
+    assert decompile._reason(APKTOOL_TRACE).startswith(
+        'Exception in thread "main" brut.androlib.exceptions.AndrolibException: '
+        "Could not create framework directory: /home/riftscope/"
+    )
+    assert decompile._reason("") == decompile._reason(" \n") == "no output"
+    assert decompile._reason("Incorrect arguments: x\n") == "Incorrect arguments: x"
+    # A trace cut off above its first line still gives something.
+    assert decompile._reason("\tat a.B.c(D.java:1)\n\t... 3 more\n") == "... 3 more"
+
+    apk = tmp_path / "a.apk"
+    apk.write_bytes(b"PK")
+    for name, trace in (("jadx", JADX_TRACE), ("apktool", APKTOOL_TRACE)):
+        (tmp_path / f"{name}.out").write_text(trace)
+        failing = _script(
+            tmp_path / f"failing-{name}", f'cat "{tmp_path}/{name}.out" >&2\nexit 1\n'
+        )
+        monkeypatch.setattr(fake_tools, f"{name}_path", failing)
+    with decompile.decompile(str(apk)) as dec:
+        assert dec.sources is None and dec.resources is None
+        assert dec.notes == [
+            "jadx wrote no source (exit code 1): "
+            "java.nio.file.AccessDeniedException: /home/riftscope",
+            'apktool decoded nothing (exit code 1): Exception in thread "main" '
+            "brut.androlib.exceptions.AndrolibException: Could not create framework directory: "
+            "/home/riftscope/.local/share/apktool/framework",
+        ]
+
+
 # ── The AI review ────────────────────────────────────────────────────────────
 
 

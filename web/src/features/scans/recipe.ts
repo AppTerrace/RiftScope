@@ -9,7 +9,8 @@ export interface RecipeDraft {
   checks: TestClass[] | null;
   rate: string;
   useNuclei: boolean;
-  /** Extra options. `crawl: true` opts in to the crawl; others are carried through untouched. */
+  /** Extra options. `crawl: true` opts in to the crawl and `zap: true` to ZAP's
+   *  passive scan; others are carried through untouched. */
   options: Record<string, unknown>;
 }
 
@@ -49,7 +50,8 @@ export function recipeBody(draft: RecipeDraft): ScanRecipe {
 export function recipeProblem(draft: RecipeDraft): string {
   const rate = draft.rate.trim() === "" ? null : Number(draft.rate);
   if (rate !== null && !(rate >= 0.1 && rate <= 50)) return "The rate must be between 0.1 and 50";
-  if (draft.checks !== null && draft.checks.length === 0 && !draft.useNuclei) return "Select at least one check";
+  if (draft.checks !== null && draft.checks.length === 0 && !draft.useNuclei && draft.options.zap !== true)
+    return "Select at least one check";
   return "";
 }
 
@@ -62,8 +64,9 @@ export function recipeSummary(
   if (recipe.checks) parts.push(`${recipe.checks.length} check${recipe.checks.length === 1 ? "" : "s"}`);
   if (recipe.rate_per_second !== null) parts.push(`${recipe.rate_per_second} req/s`);
   if (recipe.use_nuclei) parts.push("Nuclei");
+  if (recipe.options?.zap === true) parts.push("ZAP");
   if (recipe.options?.crawl === true) parts.push("crawl");
-  const extra = Object.keys(recipe.options ?? {}).filter((k) => k !== "crawl");
+  const extra = Object.keys(recipe.options ?? {}).filter((k) => k !== "crawl" && k !== "zap");
   if (extra.length) parts.push(`+ ${extra.join(", ")}`);
   return parts.join(" · ");
 }

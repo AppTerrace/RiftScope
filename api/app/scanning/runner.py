@@ -27,6 +27,7 @@ raising — keeps everything found up to that point and says why it is partial.
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -209,7 +210,13 @@ def _run_engines(
     halt_check: Callable[[], bool] = killswitch.is_halted,
     timeout: int | None = None,
     urls: list[str] | None = None,
+    zap_timeout: int | None = None,
+    zap_rate: int | None = None,
+    excluded_paths: tuple[str, ...] = (),
+    user_agent: str | None = None,
 ) -> tuple[list, dict]:
+    """``timeout`` and ``rate_limit`` are Nuclei's; ZAP has its own time limit,
+    and keeps to the plan's own request rate."""
     raw: list = []
     report: dict = {}
     for tc in engine_classes:
@@ -224,12 +231,14 @@ def _run_engines(
                     base_url,
                     proxy.proxy_url,
                     templates_dir=nuclei_templates_dir,
-                    timeout=timeout,
+                    timeout=zap_timeout if tc == TestClass.ZAP else timeout,
                     halt_check=halt_check,
                     on_progress=live.update,
                     auth_headers=auth_headers,
-                    rate_limit=rate_limit,
+                    rate_limit=zap_rate if tc == TestClass.ZAP else rate_limit,
                     urls=urls,
+                    excluded_paths=excluded_paths,
+                    user_agent=user_agent,
                 )
                 refused = list(proxy.denials)
         else:
@@ -323,6 +332,12 @@ def _engine_partial_reason(name: str, entry: dict) -> str:
     if entry.get("partial"):
         return f"the {name} engine reached its time limit"
     return f"the {name} engine did not finish"
+
+
+def zap_rate_for(rate: float) -> int:
+    """A plan's request rate as ZAP takes one: whole requests per second, and
+    never fewer than one (the planner says so when that is above the plan's)."""
+    return max(1, math.floor(rate))
 
 
 # Each address multiplies what a template engine sends; this many at most.
@@ -602,6 +617,13 @@ def run_scan(
             # A scan scoped to approved functions gives their addresses to the
             # external engines as well as to the built-in checks.
             urls=engine_urls(target.base_url, scoped),
+            zap_timeout=int(
+                scan.plan.get("zap_timeout_seconds", scan_settings.DEFAULTS.zap_timeout_seconds)
+            ),
+            zap_rate=zap_rate_for(rate),
+            # ZAP is told which paths to leave alone and how to name itself.
+            excluded_paths=tsettings.excluded_paths,
+            user_agent=user_agent,
         )
         for rf in engine_raw:
             raw_pairs.append((rf, None))

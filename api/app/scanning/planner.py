@@ -11,6 +11,7 @@ before anything runs. No AI: the plan is a pure function of the inputs.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from app.enums import (
@@ -149,6 +150,8 @@ def estimate_requests(
 # Nuclei is template-driven; its real request count can't be known ahead of time.
 # A nominal figure keeps the reviewer's estimate sane and above a baseline scan.
 _NUCLEI_NOMINAL_REQUESTS = 150
+# ZAP's spider sends what the site's links lead it to; the same kind of figure.
+_ZAP_NOMINAL_REQUESTS = 200
 
 
 @dataclass
@@ -169,6 +172,7 @@ class ScanPlan:
     user_agent: str = scan_settings.DEFAULTS.user_agent
     nuclei_rate_limit: int = scan_settings.DEFAULTS.nuclei_rate_limit
     nuclei_timeout_seconds: int = scan_settings.DEFAULTS.nuclei_timeout_seconds
+    zap_timeout_seconds: int = scan_settings.DEFAULTS.zap_timeout_seconds
     # Checks the intensity would run but Scan configuration has switched off.
     skipped_checks: list[TestClass] = field(default_factory=list)
     # True when the approval policy requires someone other than the requester.
@@ -193,12 +197,55 @@ class ScanPlan:
             "user_agent": self.user_agent,
             "nuclei_rate_limit": self.nuclei_rate_limit,
             "nuclei_timeout_seconds": self.nuclei_timeout_seconds,
+            "zap_timeout_seconds": self.zap_timeout_seconds,
             "skipped_checks": [t.value for t in self.skipped_checks],
             "second_approver_required": self.second_approver_required,
             "crawl": self.crawl,
             "crawl_max_pages": self.crawl_max_pages,
             "crawl_max_depth": self.crawl_max_depth,
         }
+
+
+def _zap_notes(
+    cfg: ScanSettings,
+    tsettings: target_settings.TargetScanSettings,
+    scoped: list[dict],
+    rate: float,
+) -> list[str]:
+    """What a reviewer is told about a plan that includes ZAP."""
+    zap_rate = max(1, math.floor(rate))
+    limits = (
+        f"At most {zap_rate} request(s)/second for at most "
+        f"{format_duration(cfg.zap_timeout_seconds)}, through the same scope proxy; its "
+        "requests are not counted against this plan's request budget"
+    )
+    if scoped:
+        notes = [
+            "ZAP: a passive scan of the approved function paths this scan is scoped to — "
+            "each is requested once (GET) and ZAP reads the responses for what they give "
+            "away; its spider does not run and no attack requests are sent. " + limits
+        ]
+    else:
+        notes = [
+            "ZAP: a passive scan — its spider follows the site's links and GET forms (POST "
+            "forms are not submitted, logout links are left alone) and ZAP reads the "
+            "responses for what they give away; no attack requests are sent. " + limits
+        ]
+    if rate < 1:
+        notes.append(
+            f"ZAP cannot send fewer than 1 request/second: it runs at 1, above this plan's "
+            f"rate of {rate:g} — leave ZAP out if that is too fast for this target"
+        )
+    if tsettings.excluded_paths:
+        # Said plainly, as for Nuclei: the scope proxy tunnels HTTPS and sees
+        # host and port, not paths, so this rests on ZAP doing as it is told.
+        notes.append(
+            "ZAP is told to leave this target's excluded paths alone (they are outside "
+            "what its spider may follow), but nothing below ZAP enforces it as the "
+            "built-in checks' transport does — leave ZAP out if those paths must not be "
+            "requested under any circumstances"
+        )
+    return notes
 
 
 def normalize_intensity(intensity: ScanIntensity) -> ScanIntensity:
@@ -218,6 +265,8 @@ def build_plan(
     only_checks: list[TestClass] | None = None,
     rate_per_second: float | None = None,
     crawl: bool = False,
+    use_zap: bool = False,
+    zap_available: bool = False,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -238,6 +287,8 @@ def build_plan(
     # The Nuclei engine is added only when requested AND actually runnable
     # (binary present and templates imported).
     run_nuclei = use_nuclei and nuclei_available
+    # ZAP likewise: only when asked for and installed.
+    run_zap = use_zap and zap_available
     floor = _PROFILE_FLOOR[profile]
     scoped = scoped_endpoints or []
     # A Focus scan stays on the functions a human approved; a crawl would widen it.
@@ -250,6 +301,8 @@ def build_plan(
     )
     if run_nuclei:
         checks.append(TestClass.NUCLEI)
+    if run_zap:
+        checks.append(TestClass.ZAP)
     rate = rate_per_second if rate_per_second is not None else cfg.rate_for(intensity)
     # The target's own scan settings. Its rate ceiling caps whatever the
     # intensity or the requester asked for, and the external engine with it.
@@ -349,6 +402,9 @@ def build_plan(
                 "paths must not be requested"
             )
         est += _NUCLEI_NOMINAL_REQUESTS
+    if run_zap:
+        notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
+        est += _ZAP_NOMINAL_REQUESTS
     needs_second = cfg.needs_second_approver(destructive=destructive)
     if needs_second:
         notes.append("Approval policy: someone other than the requester must approve this plan")
@@ -366,6 +422,7 @@ def build_plan(
         user_agent=cfg.user_agent,
         nuclei_rate_limit=nuclei_rate,
         nuclei_timeout_seconds=cfg.nuclei_timeout_seconds,
+        zap_timeout_seconds=cfg.zap_timeout_seconds,
         skipped_checks=skipped,
         second_approver_required=needs_second,
         crawl=run_crawl,

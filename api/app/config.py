@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     # Optional path to a Nuclei templates directory mounted into the container.
     # Takes precedence over a nuclei_templates bundle. Empty => use the bundle (if any).
     nuclei_templates_dir: str = ""
+    # ZAP's launcher: a name on PATH, or a full path. ZAP is run once per scan
+    # that asks for it and exits (app/scanning/zap.py).
+    zap_path: str = "zap.sh"
+    # Heap for ZAP's JVM, in megabytes.
+    zap_memory_mb: int = Field(default=1024, ge=256, le=16_384)
 
     # ── Scan execution ──────────────────────────────────────────────────────
     # Where approved scans run. "embedded": in threads of the API process (the
