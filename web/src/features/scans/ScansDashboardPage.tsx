@@ -158,6 +158,18 @@ export function ScansDashboardPage() {
                         >
                           {s.target_hostname}
                         </Link>
+                        {/* A real button, so the scan's details open from the keyboard too. */}
+                        <button
+                          type="button"
+                          className="block text-left text-xs text-fg-subtle hover:text-fg hover:underline"
+                          aria-label={`Open scan details: ${s.target_hostname}, ${SCAN_PROFILE[s.profile].label}, ${st.label}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelected(s);
+                          }}
+                        >
+                          Scan details
+                        </button>
                         {/* The Status column folds in here when the table is narrow. */}
                         <div className="mt-1 @sm:hidden">
                           <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />

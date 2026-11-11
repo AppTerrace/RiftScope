@@ -96,7 +96,12 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
       invalidate();
       toast("Ownership verified", { tone: "success", description: target.hostname });
     },
-    onError: (e) => toast("Verification failed", { tone: "error", description: (e as ApiError).message }),
+    onError: (e) => {
+      // A failed check is still recorded as an attempt and moves the status to
+      // "Check failed", so the panel has to refetch as it does on success.
+      invalidate();
+      toast("Verification failed", { tone: "error", description: (e as ApiError).message });
+    },
   });
   const uploadLetter = useMutation({
     mutationFn: (file: File) => api.put<Target>(`/targets/${target.id}/verify/letter`, file),
@@ -128,6 +133,7 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
       invalidate();
       toast("Verification revoked", { tone: "success", description: "Target returned to draft." });
     },
+    onError: (e) => toast("Couldn't revoke", { tone: "error", description: (e as ApiError).message }),
   });
 
   const vs = VERIFICATION_STATUS[target.verification_status];
@@ -205,6 +211,8 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) uploadLetter.mutate(f);
+                    // Cleared so choosing the same file again (after a failed upload) still fires.
+                    e.target.value = "";
                   }}
                 />
                 {uploadLetter.isPending && <LoadingState label="Uploading" />}

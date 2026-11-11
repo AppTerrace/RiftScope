@@ -235,6 +235,13 @@ export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine
   zap: { label: "ZAP baseline", hint: "External engine (passive scan)", engine: true },
 };
 
+/** The built-in checks. Only a finding from one of these can be retested
+ *  automatically (the API's `is_retestable`); manual findings and those from an
+ *  external engine are verified by hand. */
+export const BASELINE_TEST_CLASSES = (Object.keys(TEST_CLASS) as TestClass[]).filter(
+  (t) => !TEST_CLASS[t].engine,
+);
+
 
 // ── Phase 4 ──────────────────────────────────────────────────────────────
 

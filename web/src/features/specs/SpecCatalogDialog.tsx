@@ -247,6 +247,8 @@ function IngestForm({
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) ingestFile.mutate(f);
+              // Cleared so choosing the same file again (after a failed upload) still fires.
+              e.target.value = "";
             }}
           />
           <div className="flex flex-col items-center gap-2 py-4 text-center">

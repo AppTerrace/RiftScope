@@ -1,0 +1,191 @@
+import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { Finding, FindingRow } from "@/lib/types";
+import { renderApp, stubApi } from "@/test/harness";
+import { FindingDetailDialog } from "./FindingDetailDialog";
+import { FindingsTable } from "./FindingsTable";
+import { ManualFindingDialog } from "./ManualFindingDialog";
+
+const finding = (over: Partial<Finding>): Finding =>
+  ({
+    id: "f1",
+    project_id: "p1",
+    target_id: "t1",
+    title: "IDOR on invoice export",
+    description: "",
+    severity: "high",
+    confidence: "high",
+    cvss_vector: "",
+    cvss_score: 0,
+    owasp_category: "",
+    cwe: "CWE-639",
+    cve: "",
+    endpoint: "/api/invoices/export",
+    param: "",
+    evidence: "",
+    engine: "baseline",
+    status: "fix_claimed",
+    times_seen: 1,
+    last_seen_at: "2026-10-27T12:00:00Z",
+    cvss4_vector: "",
+    cvss4_score: 7.1,
+    cvss4_proposed_vector: "",
+    severity_confirmed: true,
+    priority: "p2",
+    assignee: null,
+    fix_note: "",
+    test_class: "",
+    is_manual: true,
+    last_retest_at: null,
+    retest_reproduced: null,
+    risk_accepted_until: null,
+    risk_accepted_by: null,
+    trace: null,
+    allowed_transitions: ["in_progress", "retest"],
+    ...over,
+  }) as Finding;
+
+/** Serves one finding; a PATCH moves it to the requested status. */
+function serve(initial: Finding) {
+  let current = initial;
+  const calls = stubApi((method, path, body) => {
+    if (path === "/findings/f1" && method === "GET") return current;
+    if (path === "/findings/f1" && method === "PATCH") {
+      current = { ...current, status: (body as { status: Finding["status"] }).status };
+      return current;
+    }
+    if (path === "/findings/f1/retest" && method === "POST") {
+      current = { ...current, status: "retest" };
+      return current;
+    }
+    return undefined;
+  });
+  return calls;
+}
+
+const open = (permissions: string[]) =>
+  renderApp(<FindingDetailDialog findingId="f1" open onOpenChange={() => {}} />, { permissions });
+
+const TRIAGE = ["findings:read", "findings:triage"];
+const TESTER = ["findings:read", "findings:write", "scans:run"];
+
+describe("FindingDetailDialog lifecycle", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends a manual finding to a manual retest, since no check can be re-run", async () => {
+    const calls = serve(finding({}));
+    open([...TRIAGE, "scans:run"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Send to manual retest" }));
+    await vi.waitFor(() => expect(calls).toContain("PATCH /findings/f1"));
+    expect(calls).not.toContain("POST /findings/f1/retest");
+    expect(screen.queryByRole("button", { name: "Retest" })).not.toBeInTheDocument();
+  });
+
+  it("lets a manual retest be closed or reopened by hand, without a spinner or polling", async () => {
+    const calls = serve(
+      finding({ status: "retest", allowed_transitions: ["closed", "in_progress", "reopened"] }),
+    );
+    open(TRIAGE);
+    expect(await screen.findByText(/Awaiting manual retest/)).toBeInTheDocument();
+    expect(screen.queryByText(/re-running the check/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reopen" })).toBeInTheDocument();
+
+    // Longer than the 1.2s interval an automated retest is polled at.
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(calls.filter((c) => c === "GET /findings/f1")).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole("button", { name: "Close · verified" }));
+    await vi.waitFor(() => expect(calls).toContain("PATCH /findings/f1"));
+    expect(await screen.findByText("Closed")).toBeInTheDocument();
+  });
+
+  it("treats a Nuclei finding as manual: the server refuses to retest an external engine's finding", async () => {
+    serve(finding({ is_manual: false, engine: "nuclei", test_class: "nuclei" }));
+    open([...TRIAGE, "scans:run"]);
+    expect(await screen.findByRole("button", { name: "Send to manual retest" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retest" })).not.toBeInTheDocument();
+  });
+
+  it("offers the automated Retest for a built-in check to someone who can run scans but not triage", async () => {
+    const calls = serve(finding({ is_manual: false, test_class: "security_headers" }));
+    open(TESTER);
+    await userEvent.click(await screen.findByRole("button", { name: "Retest" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /findings/f1/retest"));
+    // Triage transitions stay with findings:triage.
+    expect(screen.queryByRole("button", { name: "Start fixing" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send to manual retest" })).not.toBeInTheDocument();
+  });
+
+  it("polls a running automated retest for its result", async () => {
+    const calls = serve(
+      finding({ is_manual: false, test_class: "security_headers", status: "retest", allowed_transitions: [] }),
+    );
+    open(TRIAGE);
+    expect(await screen.findByText(/re-running the check/)).toBeInTheDocument();
+    await vi.waitFor(() => expect(calls.filter((c) => c === "GET /findings/f1").length).toBeGreaterThan(1), {
+      timeout: 3000,
+    });
+  });
+
+  it("hides Retest from a triager who cannot run scans, and says who retests", async () => {
+    serve(finding({ is_manual: false, test_class: "security_headers", allowed_transitions: ["in_progress", "retest"] }));
+    open(TRIAGE);
+    expect(await screen.findByText(/someone who can run scans retests it/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retest" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send to manual retest" })).not.toBeInTheDocument();
+  });
+});
+
+describe("ManualFindingDialog", () => {
+  it("offers New finding only to someone who may record one", () => {
+    const { unmount } = renderApp(<ManualFindingDialog />, { permissions: ["findings:read", "findings:triage"] });
+    expect(screen.queryByRole("button", { name: "New finding" })).not.toBeInTheDocument();
+    unmount();
+    renderApp(<ManualFindingDialog />, { permissions: TESTER });
+    expect(screen.getByRole("button", { name: "New finding" })).toBeInTheDocument();
+  });
+});
+
+describe("FindingsTable", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const ROW = {
+    id: "f1",
+    project_id: "p1",
+    target_id: "t1",
+    title: "IDOR on invoice export",
+    severity: "high",
+    confidence: "high",
+    cvss_score: 0,
+    cvss4_score: 7.1,
+    severity_confirmed: true,
+    priority: "p2",
+    cwe: "CWE-639",
+    cve: "",
+    owasp_category: "",
+    endpoint: "/api/invoices/export",
+    param: "",
+    engine: "baseline",
+    status: "open",
+    is_manual: true,
+    last_seen_at: "2026-10-27T12:00:00Z",
+    target_hostname: "shop.example",
+    in_latest_scan: true,
+  } as FindingRow;
+
+  it("keeps the finding open when triaging it empties a filtered list", async () => {
+    serve(finding({ status: "open", allowed_transitions: ["confirmed"] }));
+    const table = (rows: FindingRow[]) => <FindingsTable rows={rows} isPending={false} isError={false} />;
+    const { rerender } = renderApp(table([ROW]), { permissions: TRIAGE });
+    await userEvent.click(screen.getByRole("row", { name: "Open finding: IDOR on invoice export" }));
+    expect(await screen.findByRole("button", { name: "Confirm" })).toBeInTheDocument();
+
+    // The row no longer matches the list's filter, so the list is now empty.
+    rerender(table([]));
+    expect(screen.getByText("No findings")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "IDOR on invoice export" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeInTheDocument();
+  });
+});

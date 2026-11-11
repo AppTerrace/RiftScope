@@ -21,7 +21,7 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, relativeTime } from "@/lib/format";
-import { CONFIDENCE, ENGINE_LABEL, FINDING_STATUS, PRIORITY } from "@/lib/labels";
+import { BASELINE_TEST_CLASSES, CONFIDENCE, ENGINE_LABEL, FINDING_STATUS, PRIORITY } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Assignee, Finding, FindingStatus, Priority } from "@/lib/types";
 import { Cvss4Builder } from "./Cvss4Builder";
@@ -37,9 +37,17 @@ const ACTION_LABEL: Partial<Record<FindingStatus, string>> = {
   assigned: "Mark assigned",
   in_progress: "Start fixing",
   fix_claimed: "Claim fix",
+  retest: "Send to manual retest",
   closed: "Close · verified",
   reopened: "Reopen",
 };
+
+/** Whether the scanner can re-run the check behind this finding. Mirrors the
+ *  API's `is_retestable`: a built-in check, not a manual or external-engine
+ *  finding. Everything else is retested by hand and closed manually. */
+function isAutoRetestable(f: Pick<Finding, "is_manual" | "test_class">): boolean {
+  return !f.is_manual && (BASELINE_TEST_CLASSES as string[]).includes(f.test_class);
+}
 
 function invalidateFindings(qc: ReturnType<typeof useQueryClient>, id: string) {
   qc.invalidateQueries({ queryKey: ["finding", id] });
@@ -62,7 +70,12 @@ export function FindingDetailDialog({
     queryKey: ["finding", findingId],
     queryFn: () => api.get<Finding>(`/findings/${findingId}`),
     enabled: open && !!findingId,
-    refetchInterval: (q) => ((q.state.data as Finding | undefined)?.status === "retest" ? 1200 : false),
+    // Follow an automated retest to its result. A manual retest has nothing to
+    // wait for: it ends when someone closes or reopens the finding.
+    refetchInterval: (q) => {
+      const d = q.state.data as Finding | undefined;
+      return d?.status === "retest" && isAutoRetestable(d) ? 1200 : false;
+    },
   });
   const f = query.data;
 
@@ -299,8 +312,15 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
   const [reason, setReason] = useState("");
 
   const st = FINDING_STATUS[f.status];
-  const transitions = f.allowed_transitions.filter((t) => t !== "risk_accepted" && t !== "retest");
-  const retestable = canRun && !f.is_manual && !!f.test_class &&
+  const autoRetest = isAutoRetestable(f);
+  // The Retest button stands in for the hand-over to "retest" where the check
+  // can be re-run. Where it can't, that step stays a manual transition,
+  // followed by a manual Close or Reopen.
+  const transitions = f.allowed_transitions.filter(
+    (t) => t !== "risk_accepted" && !(t === "retest" && autoRetest),
+  );
+  // The retest endpoint asks for scans:run, not findings:triage.
+  const retestable = canRun && autoRetest &&
     ["confirmed", "assigned", "in_progress", "fix_claimed", "reopened"].includes(f.status);
 
   const patch = useMutation({
@@ -332,8 +352,16 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
         <Badge tone={st.tone === "accent" ? "accent" : st.tone === "danger" ? "danger" : "outline"}>{st.label}</Badge>
       </div>
 
-      {f.status === "retest" && (
+      {f.status === "retest" && autoRetest && (
         <p className="mt-2 flex items-center gap-1.5 text-xs text-fg-muted"><RotateCw className="size-3 animate-spin" /> Retesting — re-running the check…</p>
+      )}
+      {f.status === "retest" && !autoRetest && (
+        <p className="mt-2 text-xs text-fg-muted">
+          Awaiting manual retest — this finding has no automated check. Verify the fix by hand, then close or reopen it.
+        </p>
+      )}
+      {f.status === "fix_claimed" && autoRetest && !canRun && (
+        <p className="mt-2 text-xs text-fg-muted">Fix claimed — someone who can run scans retests it to close or reopen.</p>
       )}
       {f.last_retest_at && f.retest_reproduced !== null && f.status !== "retest" && (
         <p className="mt-2 text-xs text-fg-muted">
@@ -345,9 +373,9 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
         <p className="mt-2 text-xs text-fg-muted">Risk accepted until <span className="text-fg">{f.risk_accepted_until}</span>.</p>
       )}
 
-      {canTriage && (
+      {(canTriage || retestable) && (
         <>
-          {(f.status === "in_progress" || f.status === "fix_claimed") && (
+          {canTriage && (f.status === "in_progress" || f.status === "fix_claimed") && (
             <div className="mt-2.5">
               <Label htmlFor="fix-note" className="mb-1 block">Fix note</Label>
               <Input id="fix-note" placeholder="What was changed to fix this" value={fixNote} onChange={(e) => setFixNote(e.target.value)} />
@@ -355,7 +383,7 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
           )}
 
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            {transitions.map((t) => (
+            {canTriage && transitions.map((t) => (
               <Button
                 key={t}
                 size="sm"
@@ -373,7 +401,7 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
                 <RotateCw /> Retest
               </Button>
             )}
-            {["open", "confirmed", "assigned", "in_progress", "reopened"].includes(f.status) && (
+            {canTriage && ["open", "confirmed", "assigned", "in_progress", "reopened"].includes(f.status) && (
               <Button size="sm" variant="ghost" onClick={() => setShowRisk((s) => !s)}>Accept risk…</Button>
             )}
           </div>

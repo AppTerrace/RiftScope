@@ -213,6 +213,7 @@ export function AuditPage() {
           <ChainStatus
             verify={verify.data}
             pending={verify.isPending}
+            failed={verify.isError}
             checking={verify.isFetching}
             onRecheck={() => verify.refetch()}
           />
@@ -445,14 +446,30 @@ function FilterSelect({
 function ChainStatus({
   verify,
   pending,
+  failed,
   checking,
   onRecheck,
 }: {
   verify: AuditVerification | undefined;
   pending: boolean;
+  failed: boolean;
   checking: boolean;
   onRecheck: () => void;
 }) {
+  // A check that failed proves nothing either way, so it replaces any earlier
+  // "intact" result instead of leaving that on screen.
+  if (failed && !checking) {
+    return (
+      <div role="alert" className="flex items-center gap-2">
+        <Badge tone="danger">
+          <ShieldAlert /> Couldn't verify the chain
+        </Badge>
+        <Button size="sm" variant="secondary" onClick={onRecheck}>
+          <CircleCheck /> Re-verify
+        </Button>
+      </div>
+    );
+  }
   if (pending || !verify) {
     return (
       <span className="flex items-center gap-2 text-xs text-fg-muted">
