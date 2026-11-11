@@ -34,12 +34,18 @@ These hold in every phase of the build:
 
 ```bash
 cp .env.example .env
-# Set a strong RS_SECRET_KEY, e.g.  openssl rand -hex 32
+# Set a strong RS_SECRET_KEY and RS_MOBSF_API_KEY, each e.g.  openssl rand -hex 32
 docker compose up --build
 ```
 
 - Web UI: http://localhost:8080
 - API docs: http://localhost:8080/api/docs
+
+`compose.yaml` starts five services: `db`, `api`, `web`, the scanner
+(`worker`: it runs the scans and the deep analysis of uploaded APKs, so
+restarting the api ends neither) and `mobsf` (MobSF, on an internal network
+that only the api and the worker reach). The first start pulls the MobSF
+image, which is large.
 
 On first boot an administrator is seeded from `RS_ADMIN_EMAIL`. If
 `RS_ADMIN_PASSWORD` is blank, a random password is generated and printed **once**
@@ -420,7 +426,8 @@ The `/gallery` page renders every token and component.
     filed with the app's target, grouped (forty exported activities are one
     finding) and without what MobSF marks as secure; possible secrets are
     named and measured, never quoted. Set `RS_MOBSF_URL` and
-    `RS_MOBSF_API_KEY`; the compose files carry an optional `mobsf` service.
+    `RS_MOBSF_API_KEY`; the root `compose.yaml` runs MobSF as its `mobsf`
+    service (the Coolify file under `deploy/` carries it as an optional block).
     MobSF is another program with its own behaviour: it is not behind the
     scope proxy and, left to itself, contacts hosts an app names (reputation
     and geolocation lookups, App Link `assetlinks.json` checks). The compose

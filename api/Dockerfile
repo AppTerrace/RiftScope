@@ -72,7 +72,11 @@ RUN set -eux; \
 
 COPY . .
 
-RUN useradd --system --uid 10001 riftscope && chown -R riftscope /app
+# /data/offline is where compose.yaml mounts the content volume the api and the
+# worker share; a new volume takes this directory's owner.
+RUN useradd --system --uid 10001 riftscope \
+ && mkdir -p /data/offline \
+ && chown -R riftscope /app /data/offline
 USER riftscope
 
 ENV PATH="/app/.venv/bin:$PATH"

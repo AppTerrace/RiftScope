@@ -285,11 +285,14 @@ Operational notes:
 
 ## Running scans in a separate worker
 
-By default the **api** process runs scans itself, in background threads
-(`RS_SCAN_WORKER=embedded`). That is the simplest deployment and needs nothing
-below. Its cost: restarting the api ends the scans it was running (they are
-marked *failed — interrupted* at the next start; scans still waiting in the
-queue are kept and start afterwards).
+Left to its defaults the **api** process runs scans itself, in background
+threads (`RS_SCAN_WORKER=embedded`) — the offline and Coolify compose files in
+this directory run it that way, and it needs nothing below. The repository's
+root `compose.yaml` runs the worker described here, as its `worker` service.
+
+The cost of the embedded mode: restarting the api ends the scans it was
+running (they are marked *failed — interrupted* at the next start; scans still
+waiting in the queue are kept and start afterwards).
 
 To keep scans running across api restarts, run them in a second process:
 
@@ -297,7 +300,7 @@ To keep scans running across api restarts, run them in a second process:
    scans; it never executes one.
 2. Start a worker from the same image with the same database settings:
    `python -m app.worker` (`uv run python -m app.worker` in the images here).
-   `compose.yaml` carries a commented `worker` service to copy.
+   The root `compose.yaml` has it as the `worker` service, to copy.
 3. If you use Nuclei templates or content bundles, mount the **same content
    volume** (`RS_OFFLINE_DATA_DIR`) in both containers — the api stores what you
    upload, the worker reads it when it scans. The worker also needs the same
@@ -364,8 +367,10 @@ installation, including whether MobSF answers.
   report and deletes the scan from it again (`RS_MOBSF_KEEP_SCANS=true` leaves
   it there, to open in MobSF's own UI). MobSF is not behind the scope proxy:
   by default it looks up the domains an app names and fetches App Link
-  `assetlinks.json` files. The `mobsf` service in the compose files sits on an
-  internal network with no route out, and sets `MOBSF_DOMAIN_MALWARE_SCAN=0`.
+  `assetlinks.json` files. The `mobsf` service in the root `compose.yaml` (a
+  commented block in the Coolify file here) sits on an internal network with
+  no route out, and sets `MOBSF_DOMAIN_MALWARE_SCAN=0`. A platform that attaches
+  its own network to every service gives MobSF a way out again.
   In an air-gapped install, load the MobSF image
   (`opensecurity/mobile-security-framework-mobsf`) the way you load
   RiftScope's.

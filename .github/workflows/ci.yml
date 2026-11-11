@@ -87,6 +87,7 @@ jobs:
         run: |
           echo "RS_SECRET_KEY=ci-secret-$(openssl rand -hex 16)" > .env
           echo "RS_ADMIN_PASSWORD=ci-admin-password-123" >> .env
+          echo "RS_MOBSF_API_KEY=ci-mobsf-$(openssl rand -hex 16)" >> .env
           docker compose up -d --build
       - name: Wait for the API to become healthy
         run: |
@@ -96,6 +97,31 @@ jobs:
           done
           docker compose logs
           exit 1
+      - name: The scanner runs, and reaches MobSF and the decompilers
+        run: |
+          # Sign in as the seeded admin and ask what the APK deep analysis can
+          # run: MobSF answering on its internal network, jadx and apktool in
+          # the image. MobSF takes a while to start.
+          api=http://localhost:8080/api
+          curl -fsS -c jar -H 'X-RiftScope-CSRF: 1' -H 'Content-Type: application/json' \
+            -d '{"email":"admin@riftscope.local","password":"ci-admin-password-123"}' \
+            "$api/auth/login" > /dev/null
+          for i in $(seq 1 90); do
+            engines=$(curl -fsS -b jar "$api/system/apk-engines" || true)
+            if echo "$engines" | jq -e '.mobsf.reachable == true and .jadx == true and .apktool == true' > /dev/null; then
+              echo "$engines" | jq -c '{mobsf, jadx, apktool}'
+              break
+            fi
+            if [ "$i" = 90 ]; then
+              echo "not ready: $engines"
+              docker compose logs mobsf worker api
+              exit 1
+            fi
+            sleep 4
+          done
+          docker compose ps
+          docker compose ps --status running --services | grep -qx worker
+          docker compose logs worker | grep -q "scan worker 'worker' started"
       - name: Tear down
         if: always()
         run: docker compose down -v
