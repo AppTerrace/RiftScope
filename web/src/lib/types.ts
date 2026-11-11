@@ -291,6 +291,14 @@ export interface Scan {
   created_at: string;
   /** While running: the check or engine at work; Nuclei adds its own counters. */
   progress?: ScanProgress | null;
+  /** 1-based place in line while the scan waits for a free slot. */
+  queue_position?: number | null;
+  /** A stop was asked for; a running scan ends at its next request. */
+  stop_requested?: boolean;
+  /** The schedule that created this run under its standing approval, if any. */
+  schedule_id?: string | null;
+  /** What changed against the target's previous completed scan (completed runs). */
+  summary?: import("./types_scans").ScanSummary | null;
 }
 
 export interface ScanProgress {
@@ -328,6 +336,8 @@ export interface ScanPlan {
   skipped_checks?: string[];
   /** The approval policy requires someone other than the requester. */
   second_approver_required?: boolean;
+  /** Present on a run a schedule created. */
+  schedule?: { id: string; name: string; trigger: "schedule" | "manual" };
 }
 
 export interface ScanRow extends Scan {

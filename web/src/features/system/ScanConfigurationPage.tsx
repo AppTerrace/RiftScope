@@ -43,6 +43,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
+import { ScanPresetsPanel } from "./ScanPresetsPanel";
 import type {
   HeaderRule,
   HeaderRules,
@@ -100,6 +101,7 @@ export function ScanConfigurationPage() {
           </p>
         )}
         <EngineSettingsPanel canManage={canManage} />
+        <ScanPresetsPanel canManage={canManage} />
         <NucleiTemplatesPanel canManage={canManage} />
         <SecurityHeaderRulesPanel canManage={canManage} />
         {query.isPending ? (
@@ -141,12 +143,14 @@ function ConfigTransfer() {
       api.post<ScanConfigImportResult>("/system/scan-config/import", doc),
     onSuccess: (r) => {
       setPending(null);
-      for (const key of ["scan-settings", "scan-wordlists", "scan-header-rules"]) {
+      for (const key of ["scan-settings", "scan-wordlists", "scan-header-rules", "scan-presets"]) {
         qc.invalidateQueries({ queryKey: [key] });
       }
       toast("Configuration imported", {
         tone: "success",
-        description: `${r.wordlist_entries} probe-list entries, ${r.header_rules} header rules, ${r.settings_changed} settings changed.`,
+        description:
+          `${r.wordlist_entries} probe-list entries, ${r.header_rules} header rules, ${r.settings_changed} settings changed` +
+          (r.presets != null ? `, ${r.presets} presets.` : "; presets kept as they were."),
       });
     },
     onError: (e) => toast("Import refused — nothing was changed", { tone: "error", description: (e as ApiError).message }),
@@ -187,7 +191,7 @@ function ConfigTransfer() {
       <Dialog open={pending !== null} onOpenChange={(o) => !o && setPending(null)}>
         <DialogContent
           title="Replace the scan configuration?"
-          description="Importing replaces the engine settings, every probe-list edit and every header-rule override with the file's contents. Built-in defaults are untouched. The file is checked first; if anything in it is invalid, nothing changes."
+          description="Importing replaces the engine settings, every probe-list edit, every header-rule override and (when the file carries them) the scan presets with the file's contents. Built-in defaults are untouched. The file is checked first; if anything in it is invalid, nothing changes."
           footer={
             <>
               <DialogClose asChild>
@@ -217,6 +221,15 @@ function ConfigTransfer() {
                 <span className="font-mono tabular-nums">{pending.header_rules?.length ?? 0}</span> header-rule
                 overrides
               </li>
+              <li>
+                {Array.isArray(pending.presets) ? (
+                  <>
+                    <span className="font-mono tabular-nums">{pending.presets.length}</span> scan presets
+                  </>
+                ) : (
+                  "No presets in this file — the current presets are kept"
+                )}
+              </li>
             </ul>
           )}
         </DialogContent>
@@ -242,7 +255,8 @@ type NumericKey =
   | "rate_thorough"
   | "request_timeout_seconds"
   | "max_requests_per_scan"
-  | "nuclei_rate_limit";
+  | "nuclei_rate_limit"
+  | "max_concurrent_scans";
 
 const NUMERIC: { key: NumericKey; label: string; hint: string; min: number; max: number; step: number }[] = [
   { key: "rate_passive", label: "Passive rate", hint: "Requests per second", min: 0.1, max: 50, step: 0.5 },
@@ -251,6 +265,7 @@ const NUMERIC: { key: NumericKey; label: string; hint: string; min: number; max:
   { key: "request_timeout_seconds", label: "Request timeout", hint: "Seconds before a request is abandoned", min: 1, max: 60, step: 1 },
   { key: "max_requests_per_scan", label: "Request budget", hint: "Most requests the built-in checks send in one scan; 0 = no cap", min: 0, max: 1000000, step: 100 },
   { key: "nuclei_rate_limit", label: "Nuclei rate", hint: "Requests per second for the Nuclei engine", min: 1, max: 500, step: 1 },
+  { key: "max_concurrent_scans", label: "Max concurrent scans", hint: "Scans running at once, one per target; the rest wait in the queue", min: 1, max: 20, step: 1 },
 ];
 
 /** How every scan behaves on the wire, which checks are off, and who approves. */
@@ -292,6 +307,7 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
       request_timeout_seconds: Number(value("request_timeout_seconds")),
       max_requests_per_scan: Math.round(Number(value("max_requests_per_scan"))),
       nuclei_rate_limit: Math.round(Number(value("nuclei_rate_limit"))),
+      max_concurrent_scans: Math.round(Number(value("max_concurrent_scans"))),
       user_agent: value("user_agent").trim(),
       disabled_checks: disabledChecks,
       second_approver: approver,

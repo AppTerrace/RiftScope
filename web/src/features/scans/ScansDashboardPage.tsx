@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Radar } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
   Badge,
+  Button,
   EmptyState,
   ErrorState,
   Pagination,
@@ -23,7 +24,6 @@ import {
   Tr,
 } from "@/components/ui";
 import { targetPath } from "@/lib/nav";
-import { api } from "@/lib/api";
 import { absoluteTime, relativeTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanRow } from "@/lib/types";
@@ -31,10 +31,12 @@ import { usePagination } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useSort } from "@/lib/useSort";
 import { KillSwitch } from "./KillSwitch";
+import { scanStatusLabel } from "./queue";
+import { loadScanPages, SCAN_PAGE_SIZE } from "./scanPages";
 import { ScanActions } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
 
-const ACTIVE = new Set(["awaiting_approval", "approved", "running"]);
+const ACTIVE = new Set(["awaiting_approval", "approved", "queued", "running"]);
 const FILTERS = ["all", "active", "awaiting_approval"] as const;
 type Filter = (typeof FILTERS)[number];
 
@@ -42,7 +44,8 @@ type SortKey = "target" | "profile" | "status" | "findings" | "when";
 const SORT: Record<SortKey, (s: ScanRow) => string | number | null> = {
   target: (s) => s.target_hostname,
   profile: (s) => `${SCAN_PROFILE[s.profile].label} ${SCAN_INTENSITY[s.intensity].label}`,
-  status: (s) => SCAN_STATUS[s.status].label,
+  // Queued scans sort in their order in line.
+  status: (s) => `${SCAN_STATUS[s.status].label} ${String(s.queue_position ?? 0).padStart(6, "0")}`,
   findings: (s) => (s.status === "completed" ? s.findings_total : null),
   when: (s) => Date.parse(s.created_at),
 };
@@ -52,16 +55,22 @@ export function ScansDashboardPage() {
   const filter = oneOf<Filter>(params.filter, FILTERS, "all");
   const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
   const [selected, setSelected] = useState<Scan | null>(null);
+  // The list arrives newest first, a page at a time; older pages load on demand.
+  const [pages, setPages] = useState(1);
 
   const query = useQuery({
-    queryKey: ["scans"],
-    queryFn: () => api.get<ScanRow[]>("/scans"),
+    queryKey: ["scans", "pages", pages],
+    queryFn: () => loadScanPages(pages),
+    // Keep the rows on screen while a further page loads.
+    placeholderData: keepPreviousData,
     // Poll so the dashboard shows live status while scans run.
     refetchInterval: (q) =>
-      (q.state.data ?? []).some((s) => ACTIVE.has(s.status)) ? 1500 : 8000,
+      (q.state.data?.items ?? []).some((s) => ACTIVE.has(s.status)) ? 1500 : 8000,
   });
 
-  const all = useMemo(() => query.data ?? [], [query.data]);
+  const all = useMemo(() => query.data?.items ?? [], [query.data]);
+  const total = query.data?.total ?? all.length;
+  const more = Math.max(0, total - all.length);
   // Search first, so the tabs count what each would show.
   const searched = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -160,7 +169,7 @@ export function ScansDashboardPage() {
                         </Link>
                         {/* The Status column folds in here when the table is narrow. */}
                         <div className="mt-1 @sm:hidden">
-                          <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />
+                          <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
                         </div>
                       </Td>
                       <Td>
@@ -170,7 +179,7 @@ export function ScansDashboardPage() {
                         </span>
                       </Td>
                       <Td>
-                        <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />
+                        <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
                       </Td>
                       <Td className="font-mono text-xs tabular-nums text-fg">
                         {s.status === "completed" ? s.findings_total : live ? "…" : "—"}
@@ -191,14 +200,32 @@ export function ScansDashboardPage() {
             </Table>
             <Pagination {...paging} />
             </>
-          ) : query.data && query.data.length > 0 ? (
-            <EmptyState title="No scans match" description="Try a different search or filter." />
+          ) : all.length > 0 ? (
+            <EmptyState
+              title="No scans match"
+              description={
+                more > 0
+                  ? "Try a different search or filter, or load older scans below."
+                  : "Try a different search or filter."
+              }
+            />
           ) : (
             <EmptyState
               icon={Radar}
               title="No scans yet"
               description="Open a verified, ready target and plan a scan."
             />
+          )}
+          {/* Search, filters and counts cover what is loaded; say so and offer the rest. */}
+          {more > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2">
+              <span className="font-mono text-xs text-fg-muted tabular-nums">
+                Newest {all.length.toLocaleString()} of {total.toLocaleString()} scans loaded
+              </span>
+              <Button size="sm" loading={query.isFetching && query.isPlaceholderData} onClick={() => setPages((p) => p + 1)}>
+                Load {Math.min(SCAN_PAGE_SIZE, more).toLocaleString()} older
+              </Button>
+            </div>
           )}
         </Panel>
       </PageBody>

@@ -6,6 +6,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { Scan } from "@/lib/types";
+import { approvedToast, WAITING } from "./queue";
 
 /** Inline approve/reject actions, reused in the dashboard and detail. */
 export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) {
@@ -13,6 +14,8 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
   const { can, user } = useAuth();
   // Four eyes: when the approval policy asks for it, the requester cannot approve.
   const needsOther = !!scan.plan.second_approver_required && scan.requested_by === user?.id;
+  // Approved but not started: Stop takes it out of the queue.
+  const waiting = WAITING.has(scan.status);
   function invalidate() {
     qc.invalidateQueries({ queryKey: ["scans"] });
     qc.invalidateQueries({ queryKey: ["scan", scan.id] });
@@ -23,9 +26,10 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
   }
   const approve = useMutation({
     mutationFn: () => api.post<Scan>(`/scans/${scan.id}/approve`, {}),
-    onSuccess: () => {
+    onSuccess: (s) => {
       invalidate();
-      toast("Scan approved — running", { tone: "success" });
+      const { title, description } = approvedToast(s);
+      toast(title, { tone: "success", description });
     },
     onError: (e) => toast("Couldn't approve", { tone: "error", description: (e as ApiError).message }),
   });
@@ -43,7 +47,13 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
     onSuccess: (s) => {
       invalidate();
       // A live run ends at its next request; the poll picks up the final status.
-      toast(s.status === "cancelled" ? "Scan stopped" : "Stopping — it ends at its next request");
+      toast(
+        s.status !== "cancelled"
+          ? "Stopping — it ends at its next request"
+          : waiting
+            ? "Removed from the queue — it never ran"
+            : "Scan stopped",
+      );
     },
     onError: (e) => toast("Couldn't stop", { tone: "error", description: (e as ApiError).message }),
   });
@@ -51,20 +61,22 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
   // All actions call scans:run endpoints; viewers without it would only get a 403.
   if (!can("scans:run")) return null;
 
-  if (scan.status === "running" || scan.status === "approved") {
+  if (scan.status === "running" || waiting) {
+    // A stop already asked for (here or by someone else) is winding the run down.
+    const stopping = stop.isSuccess || (scan.status === "running" && !!scan.stop_requested);
     return (
       <Button
         size={size}
         variant="danger"
         loading={stop.isPending}
-        // After a successful request the run is already winding down.
-        disabled={stop.isSuccess}
+        disabled={stopping}
+        title={waiting ? "Take this scan out of the queue; it will not run" : undefined}
         onClick={(e) => {
           e.stopPropagation();
           stop.mutate();
         }}
       >
-        <Square /> {stop.isSuccess ? "Stopping…" : "Stop"}
+        <Square /> {stopping ? "Stopping…" : "Stop"}
       </Button>
     );
   }
