@@ -283,6 +283,22 @@ The `/gallery` page renders every token and component.
   latest such report by default) and reads only their part of it, so the other
   targets' findings are not counted as gone.
 
+- **Report design: "Signal"** *(done)*: the PDF, Word and Excel reports share
+  one look, the product's own: near-black covers and bands, warm paper and the
+  lime accent, with severity and status colours defined once in
+  `api/app/reporting/theme.py`. The PDF (`reporting/html.py`, stylesheet in
+  `reporting/html_css.py`) has a scope-motif cover with the risk rating, a dark
+  headline band over dashboard cards, key findings as cards, each finding as a
+  "ticket" with numbered evidence and code listings and a remediation panel,
+  and a delta that opens on the change in open findings with a waterfall that
+  adds up. Everything that repeats flows across pages. Geist and Geist Mono
+  (SIL Open Font License, `reporting/fonts/`) are embedded in the document, so
+  nothing is fetched at render time. The Word report uses the same colours with
+  native tables and shading (no cover art; Office falls back to Calibri and
+  Consolas), and the Excel tracker gets a styled Findings sheet plus a Summary
+  sheet. PDF export relies on Chromium's `@page` margin boxes and
+  `box-decoration-break: clone` for blocks (Chromium 131 or newer).
+
 - **TLS certificate check** *(done)*: for an HTTPS target the engine reads the
   certificate and reports, each as its own finding: expired, not yet valid or
   expiring within 30 days; not issued for the host name; self-signed or not
