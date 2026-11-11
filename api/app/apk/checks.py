@@ -28,6 +28,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from app.apk import axml
+from app.apk import rules as apk_rules
 from app.apk.container import ApkArchive, Incomplete
 from app.apk.content import Corpus
 from app.apk.manifest import Component, Manifest, custom_schemes
@@ -35,12 +36,8 @@ from app.apk.signing import SigningInfo
 from app.enums import Confidence, ScanEngine, Severity
 from app.scanning.normalize import RawFinding
 
-MANIFEST = "apk_manifest"
-NETWORK = "apk_network"
-SIGNING = "apk_signing"
-SECRETS = "apk_secrets"
-CODE = "apk_code"
-CHECKS = (MANIFEST, NETWORK, SIGNING, SECRETS, CODE)
+MANIFEST, NETWORK, SIGNING, SECRETS, CODE = apk_rules.CHECKS
+CHECKS = apk_rules.CHECKS
 
 # Exported components reported one by one, per kind; the rest are counted.
 MAX_COMPONENT_FINDINGS = 25
@@ -78,6 +75,8 @@ class Context:
     corpus: Corpus
     # Host names of the backends the app belongs to (the project's targets).
     target_hosts: tuple[str, ...] = ()
+    # Every rule as it applies now: built-in, with the operator's changes.
+    rules: dict[str, apk_rules.ApkRule] = field(default_factory=apk_rules.effective)
     network_config: NetworkConfig | None = None
     # Per check: why it could not look at everything ("" entries are dropped).
     incomplete: dict[str, list[str]] = field(default_factory=dict)
@@ -102,8 +101,6 @@ def _finding(
     description: str,
     severity: Severity,
     confidence: Confidence,
-    cwe: str,
-    owasp: str,
     cvss: str,
     remediation: str,
     evidence: str = "",
@@ -111,13 +108,16 @@ def _finding(
     references: list[str] | None = None,
     cve: str = "",
 ) -> RawFinding:
+    """A finding of the rule ``key`` belongs to. Its CWE and OWASP category are
+    the rule's (app/apk/rules.py), as the operator may have set them."""
+    rule = ctx.rules[apk_rules.rule_id(key)]
     return RawFinding(
         title=title[:300],
         description=description,
         severity=severity,
         confidence=confidence,
-        cwe=cwe,
-        owasp_category=owasp,
+        cwe=rule.cwe,
+        owasp_category=rule.owasp,
         cvss_vector=cvss,
         endpoint=f"apk://{ctx.manifest.package or 'unknown'}/{where}"[:2048],
         param=key[:200],
@@ -286,8 +286,6 @@ def _exported(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=_COMPONENT_SEVERITY[c.kind],
             confidence=Confidence.MEDIUM,
-            cwe="CWE-926",
-            owasp="M8:2024",
             cvss=_COMPONENT_CVSS[c.kind],
             evidence="\n".join(lines),
             remediation=(
@@ -333,8 +331,6 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.HIGH,
             confidence=Confidence.HIGH,
-            cwe="CWE-489",
-            owasp="M8:2024",
             cvss="CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
             evidence='<application android:debuggable="true">',
             remediation=(
@@ -372,8 +368,6 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.MEDIUM if target < 31 and not m.backup_rules else Severity.LOW,
             confidence=Confidence.HIGH,
-            cwe="CWE-530",
-            owasp="M9:2024",
             cvss="CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
             evidence=(
                 '<application android:allowBackup="true">'
@@ -407,8 +401,6 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.LOW,
             confidence=Confidence.HIGH,
-            cwe="CWE-489",
-            owasp="M8:2024",
             cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
             evidence='<application android:testOnly="true">',
             remediation=(
@@ -445,8 +437,6 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.MEDIUM if target < 28 else Severity.LOW,
             confidence=Confidence.HIGH,
-            cwe="CWE-1104",
-            owasp="M8:2024",
             cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
             evidence=(
                 f"targetSdkVersion: {m.target_sdk if m.target_sdk is not None else 'not set'}"
@@ -475,8 +465,6 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.LOW,
             confidence=Confidence.HIGH,
-            cwe="CWE-1104",
-            owasp="M8:2024",
             cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
             evidence=f"minSdkVersion: {m.min_sdk if m.min_sdk is not None else 'not set (1)'}",
             remediation=(
@@ -502,8 +490,6 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.INFO,
             confidence=Confidence.HIGH,
-            cwe="CWE-250",
-            owasp="M6:2024",
             cvss="",
             evidence="\n".join(
                 f"{p} — {_SENSITIVE_PERMISSIONS[p.rsplit('.', 1)[-1]]}" for p in sensitive[:40]
@@ -531,8 +517,6 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.LOW,
             confidence=Confidence.MEDIUM,
-            cwe="CWE-939",
-            owasp="M4:2024",
             cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
             evidence="\n".join(
                 f"{scheme}:// → {_listed(sorted(set(names)), 4)}"
@@ -672,8 +656,6 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.MEDIUM,
             confidence=Confidence.HIGH,
-            cwe="CWE-319",
-            owasp="M5:2024",
             cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
             evidence=reason,
             where=cfg.path if cfg is not None and cfg.cleartext_base else "AndroidManifest.xml",
@@ -700,8 +682,6 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.LOW,
             confidence=Confidence.HIGH,
-            cwe="CWE-319",
-            owasp="M5:2024",
             cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N",
             evidence=f'{cfg.path}: cleartextTrafficPermitted="true" for '
             + _listed(cfg.cleartext_domains),
@@ -727,8 +707,6 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.MEDIUM,
             confidence=Confidence.HIGH,
-            cwe="CWE-295",
-            owasp="M5:2024",
             cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
             evidence=f'{cfg.path}: <certificates src="user"/> in '
             + _listed(sorted(set(cfg.user_ca_where))),
@@ -753,8 +731,6 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.LOW,
             confidence=Confidence.HIGH,
-            cwe="CWE-295",
-            owasp="M5:2024",
             cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
             evidence=f"targetSdkVersion: {target}; no android:networkSecurityConfig",
             remediation=(
@@ -788,8 +764,6 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.MEDIUM if own else Severity.LOW,
             confidence=Confidence.MEDIUM if own else Confidence.LOW,
-            cwe="CWE-319",
-            owasp="M5:2024",
             cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N",
             evidence="\n".join(f"http://{h}  (in {hosts[h]})" for h in ordered[:20])
             + (f"\n… and {len(ordered) - 20} more" if len(ordered) > 20 else ""),
@@ -817,8 +791,6 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.INFO,
             confidence=Confidence.MEDIUM,
-            cwe="CWE-284",
-            owasp="M8:2024",
             cvss="",
             evidence="\n".join(f"{u}  (in {src})" for u, src in sorted(urls.items())[:10]),
             where="code",
@@ -857,8 +829,6 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.INFO,
             confidence=Confidence.HIGH,
-            cwe="CWE-347",
-            owasp="M7:2024",
             cvss="",
             evidence="No META-INF signature block and no APK Signing Block",
             where="signature",
@@ -887,8 +857,6 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.MEDIUM if minimum < 27 else Severity.LOW,
             confidence=Confidence.HIGH,
-            cwe="CWE-347",
-            owasp="M7:2024",
             cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
             evidence="Signature schemes present: v1 only",
             where="signature",
@@ -937,8 +905,6 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
                 ),
                 severity=Severity.HIGH,
                 confidence=Confidence.HIGH,
-                cwe="CWE-321",
-                owasp="M7:2024",
                 cvss="CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
                 evidence=f"Subject: {subject}\nSHA-256: {cert.sha256}\n"
                 f"Schemes: {', '.join(s.schemes)}",
@@ -964,8 +930,6 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
                 ),
                 severity=Severity.LOW,
                 confidence=Confidence.HIGH,
-                cwe="CWE-328",
-                owasp="M10:2024",
                 cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N",
                 evidence=f"Subject: {subject}\nSignature algorithm hash: {cert.signature_hash}\n"
                 f"Valid: {cert.not_before} to {cert.not_after}",
@@ -992,8 +956,6 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
                 ),
                 severity=Severity.MEDIUM,
                 confidence=Confidence.HIGH,
-                cwe="CWE-326",
-                owasp="M10:2024",
                 cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
                 evidence=f"Subject: {subject}\nKey: {cert.key_type} {cert.key_bits} bits",
                 where="signature",
@@ -1147,8 +1109,6 @@ def check_secrets(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=rule.severity,
             confidence=rule.confidence,
-            cwe="CWE-798",
-            owasp="M1:2024",
             cvss=rule.cvss,
             # Values are masked: the evidence says where to look, it is not
             # another copy of the credential.
@@ -1178,8 +1138,6 @@ def check_secrets(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.MEDIUM,
             confidence=Confidence.MEDIUM,
-            cwe="CWE-321",
-            owasp="M1:2024",
             cvss=_C_MED,
             evidence="\n".join(files[:20]),
             where="files",
@@ -1227,8 +1185,6 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.HIGH,
             confidence=Confidence.MEDIUM,
-            cwe="CWE-295",
-            owasp="M5:2024",
             cvss="CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
             evidence="checkServerTrusted() returns without checking in:\n"
             + "\n".join(classes[:20]),
@@ -1257,8 +1213,6 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.HIGH,
             confidence=Confidence.MEDIUM if corpus.hostname_all_classes else Confidence.LOW,
-            cwe="CWE-297",
-            owasp="M5:2024",
             cvss="CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
             evidence="\n".join(lines),
             where="code",
@@ -1282,8 +1236,6 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.HIGH,
             confidence=Confidence.MEDIUM,
-            cwe="CWE-295",
-            owasp="M5:2024",
             cvss="CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
             evidence="onReceivedSslError() calls SslErrorHandler.proceed() in:\n"
             + "\n".join(corpus.ssl_proceed_classes[:20]),
@@ -1319,8 +1271,6 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.HIGH if old else Severity.LOW,
             confidence=Confidence.MEDIUM if old else Confidence.LOW,
-            cwe="CWE-749",
-            owasp="M4:2024",
             cvss=(
                 "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
                 if old
@@ -1355,8 +1305,6 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.MEDIUM,
             confidence=Confidence.LOW,
-            cwe="CWE-200",
-            owasp="M4:2024",
             cvss="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:N/A:N",
             evidence="Referenced: " + ", ".join(corpus.file_access_methods),
             where="code",
@@ -1386,8 +1334,6 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.MEDIUM,
             confidence=Confidence.MEDIUM if broken else Confidence.LOW,
-            cwe="CWE-327",
-            owasp="M10:2024",
             cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
             evidence="\n".join(f"{c}  (in {src})" for c, src in sorted(ciphers.items())[:20]),
             where="code",

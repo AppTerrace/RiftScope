@@ -40,6 +40,10 @@ import {
   Td,
   Th,
   Thead,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   Tooltip,
   Tr,
 } from "@/components/ui";
@@ -203,6 +207,28 @@ export function GalleryPage() {
                   <Kbd>K</Kbd>
                 </span>
               </div>
+            </Panel>
+            <Panel className="mt-3 px-4 pt-1">
+              <Tabs defaultValue="engine">
+                <div className="border-b border-border">
+                  <TabsList aria-label="Example tabs">
+                    <TabsTrigger value="engine">Engine</TabsTrigger>
+                    <TabsTrigger value="rules" count={8}>
+                      Rules
+                    </TabsTrigger>
+                    <TabsTrigger value="history">History</TabsTrigger>
+                  </TabsList>
+                </div>
+                <TabsContent value="engine" className="py-3 text-sm text-fg-muted">
+                  Tabs split one page into parts, one shown at a time. Arrow keys move between them.
+                </TabsContent>
+                <TabsContent value="rules" className="py-3 text-sm text-fg-muted">
+                  A tab can carry a count.
+                </TabsContent>
+                <TabsContent value="history" className="py-3 text-sm text-fg-muted">
+                  Only the open tab's content is mounted.
+                </TabsContent>
+              </Tabs>
             </Panel>
           </Section>
 

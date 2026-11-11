@@ -1,0 +1,210 @@
+"""The APK rules: what each check can report, and how it is classified.
+
+Every finding the APK analysis produces comes from one rule here. A rule's
+weakness (CWE) and OWASP Mobile category are data, not code, so an operator can
+change them — or switch a rule off — under System → Scan configuration, as
+with the security-header rules. What is stored is only what differs from the
+defaults below (``ScanSettings.apk_rules``).
+
+A finding's ``param`` starts with its rule's id (``exported:service:com.x.Sync``
+is rule ``exported``; ``secret:aws_access_key`` is itself a rule).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+MANIFEST = "apk_manifest"
+NETWORK = "apk_network"
+SIGNING = "apk_signing"
+SECRETS = "apk_secrets"
+CODE = "apk_code"
+CHECKS = (MANIFEST, NETWORK, SIGNING, SECRETS, CODE)
+
+_CWE_RE = re.compile(r"^CWE-\d{1,6}$")
+_OWASP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._ -]{0,31}$")
+
+
+@dataclass(frozen=True)
+class ApkRule:
+    id: str
+    check: str  # the check (a finding's test_class) the rule belongs to
+    title: str  # what it reports, for the configuration page
+    cwe: str
+    owasp: str
+    enabled: bool = True
+
+
+def _secret(kind: str, label: str) -> ApkRule:
+    return ApkRule(f"secret:{kind}", SECRETS, f"Hardcoded {label}", "CWE-798", "M1:2024")
+
+
+# The built-in rules, in the order the checks report them.
+DEFAULT_RULES: tuple[ApkRule, ...] = (
+    ApkRule("debuggable", MANIFEST, "App is debuggable", "CWE-489", "M8:2024"),
+    ApkRule("allow_backup", MANIFEST, "App data can be copied out by backup", "CWE-530", "M9:2024"),
+    ApkRule("test_only", MANIFEST, "App is marked testOnly", "CWE-489", "M8:2024"),
+    ApkRule("exported", MANIFEST, "Exported component other apps can reach", "CWE-926", "M8:2024"),
+    ApkRule("target_sdk", MANIFEST, "Old targetSdkVersion", "CWE-1104", "M8:2024"),
+    ApkRule("min_sdk", MANIFEST, "Old minSdkVersion", "CWE-1104", "M8:2024"),
+    ApkRule(
+        "sensitive_permissions", MANIFEST, "Sensitive permissions requested", "CWE-250", "M6:2024"
+    ),
+    ApkRule(
+        "custom_schemes", MANIFEST, "Custom URL scheme another app can claim", "CWE-939", "M4:2024"
+    ),
+    ApkRule(
+        "cleartext_allowed", NETWORK, "Cleartext (HTTP) traffic permitted", "CWE-319", "M5:2024"
+    ),
+    ApkRule(
+        "cleartext_domains",
+        NETWORK,
+        "Cleartext traffic permitted to specific domains",
+        "CWE-319",
+        "M5:2024",
+    ),
+    ApkRule(
+        "user_ca_trusted", NETWORK, "User-installed CA certificates trusted", "CWE-295", "M5:2024"
+    ),
+    ApkRule("cleartext_urls", NETWORK, "Cleartext http:// URLs in the app", "CWE-319", "M5:2024"),
+    ApkRule(
+        "firebase_database", NETWORK, "Firebase Realtime Database to check", "CWE-284", "M8:2024"
+    ),
+    ApkRule("unsigned", SIGNING, "APK is not signed", "CWE-347", "M7:2024"),
+    ApkRule("v1_only", SIGNING, "Signed with the v1 (JAR) scheme only", "CWE-347", "M7:2024"),
+    ApkRule(
+        "known_key", SIGNING, "Signed with a debug or published test key", "CWE-321", "M7:2024"
+    ),
+    ApkRule(
+        "weak_cert_hash", SIGNING, "Signing certificate uses SHA-1 or MD5", "CWE-328", "M10:2024"
+    ),
+    ApkRule("weak_cert_key", SIGNING, "Signing key is too short", "CWE-326", "M10:2024"),
+    _secret("private_key", "private key"),
+    _secret("aws_access_key", "AWS access key ID"),
+    _secret("google_api_key", "Google API key"),
+    _secret("fcm_server_key", "Firebase Cloud Messaging server key"),
+    _secret("slack_token", "Slack token"),
+    _secret("slack_webhook", "Slack incoming-webhook URL"),
+    _secret("stripe_secret_key", "Stripe live secret key"),
+    _secret("github_token", "GitHub token"),
+    _secret("sendgrid_key", "SendGrid API key"),
+    _secret("url_credentials", "credentials in a URL"),
+    ApkRule("bundled_keystore", SECRETS, "Keystore file bundled in the APK", "CWE-321", "M1:2024"),
+    ApkRule(
+        "trust_all_certificates",
+        CODE,
+        "Any TLS certificate accepted (empty X509TrustManager)",
+        "CWE-295",
+        "M5:2024",
+    ),
+    ApkRule(
+        "hostname_verification_disabled",
+        CODE,
+        "TLS certificate accepted for any host name",
+        "CWE-297",
+        "M5:2024",
+    ),
+    ApkRule(
+        "webview_ssl_error_ignored",
+        CODE,
+        "WebView continues after a TLS certificate error",
+        "CWE-295",
+        "M5:2024",
+    ),
+    ApkRule(
+        "webview_javascript_interface",
+        CODE,
+        "WebView exposes a JavaScript interface",
+        "CWE-749",
+        "M4:2024",
+    ),
+    ApkRule(
+        "webview_file_access",
+        CODE,
+        "WebView file-URL access settings changed",
+        "CWE-200",
+        "M4:2024",
+    ),
+    ApkRule("weak_cipher", CODE, "Weak cipher or cipher mode", "CWE-327", "M10:2024"),
+)
+
+DEFAULT_BY_ID: dict[str, ApkRule] = {r.id: r for r in DEFAULT_RULES}
+
+
+def rule_id(param: str) -> str:
+    """The id of the rule a finding's ``param`` belongs to: the param itself,
+    or the longest rule id it starts with (``exported:service:…`` → ``exported``)."""
+    if param in DEFAULT_BY_ID:
+        return param
+    parts = param.split(":")
+    for n in range(len(parts) - 1, 0, -1):
+        candidate = ":".join(parts[:n])
+        if candidate in DEFAULT_BY_ID:
+            return candidate
+    return param
+
+
+class ApkRuleOverride(BaseModel):
+    """What an operator changed about one rule. A field left out keeps the
+    built-in value."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    cwe: str | None = Field(default=None, max_length=32)
+    owasp: str | None = Field(default=None, max_length=32)
+    enabled: bool = True
+
+    @field_validator("cwe")
+    @classmethod
+    def _cwe(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip().upper()
+        if not _CWE_RE.match(v):
+            raise ValueError("CWE must look like 'CWE-489'")
+        return v
+
+    @field_validator("owasp")
+    @classmethod
+    def _owasp(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        if not _OWASP_RE.match(v):
+            raise ValueError("OWASP category must be short plain text, like 'M8:2024'")
+        return v
+
+
+def canonical(overrides: Mapping[str, ApkRuleOverride]) -> dict[str, ApkRuleOverride]:
+    """``overrides`` with unknown rules refused and no-op entries dropped, so
+    what is stored is exactly what differs from the built-in rules."""
+    out: dict[str, ApkRuleOverride] = {}
+    for rid in DEFAULT_BY_ID:  # the built-in order, whatever order they came in
+        if rid not in overrides:
+            continue
+        o, base = overrides[rid], DEFAULT_BY_ID[rid]
+        cwe = o.cwe if o.cwe and o.cwe != base.cwe else None
+        owasp = o.owasp if o.owasp and o.owasp != base.owasp else None
+        if cwe is None and owasp is None and o.enabled:
+            continue
+        out[rid] = ApkRuleOverride(cwe=cwe, owasp=owasp, enabled=o.enabled)
+    unknown = sorted(set(overrides) - set(DEFAULT_BY_ID))
+    if unknown:
+        raise ValueError(f"Unknown APK rule(s): {', '.join(unknown[:5])}")
+    return out
+
+
+def effective(overrides: Mapping[str, ApkRuleOverride] | None = None) -> dict[str, ApkRule]:
+    """Every rule as it applies: the built-in with the operator's changes on top."""
+    rules = dict(DEFAULT_BY_ID)
+    for rid, o in (overrides or {}).items():
+        base = rules.get(rid)
+        if base is not None:
+            rules[rid] = replace(
+                base, cwe=o.cwe or base.cwe, owasp=o.owasp or base.owasp, enabled=o.enabled
+            )
+    return rules

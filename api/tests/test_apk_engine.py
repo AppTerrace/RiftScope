@@ -876,3 +876,130 @@ def test_a_sparse_resource_type_is_searched_not_walked():
     table = ResourceTable(struct.pack("<HHII", 0x0002, 12, 12 + len(body), 1) + body)
     assert table.resolve(0x7F010000 | 4_998) == "res/xml/found.xml"
     assert table.resolve(0x7F010000 | 4_999) is None  # odd indices have no entry
+
+
+# ── Rules: classification is data ────────────────────────────────────────────
+
+
+def _everything_wrong() -> bytes:
+    """One app that trips a rule of every check."""
+    code = b.dex(
+        [
+            b.DexClass(
+                "Lcom/x/T;", interfaces=(X509_TM,), methods={"checkServerTrusted": b.RETURN_VOID}
+            ),
+            b.DexClass("Lcom/x/H;", interfaces=(HOST_VERIFIER,), methods={"verify": b.RETURN_TRUE}),
+        ],
+        strings=["http://tracker.adnetwork.com/p", AWS, STRIPE, "DES/CBC/PKCS5Padding"],
+        method_refs=[
+            ("Landroid/webkit/WebView;", "addJavascriptInterface"),
+            ("Ljavax/crypto/Cipher;", "getInstance"),
+        ],
+    )
+    cert, key = b.certificate("Android Debug")
+    return b.apk(
+        b.manifest(
+            min_sdk=19,
+            target_sdk=27,
+            application={"debuggable": True, "allowBackup": True, "testOnly": True},
+            permissions=["android.permission.READ_SMS"],
+            components=[
+                b.el("service", name=".Sync", exported=True),
+                b.el(
+                    "activity",
+                    b.el(
+                        "intent-filter", b.el("action", name="a.VIEW"), b.el("data", scheme="myapp")
+                    ),
+                    name=".Link",
+                    exported=True,
+                ),
+            ],
+        ),
+        dex_files=[code],
+        files={"assets/release.jks": b"\xfe\xed"},
+        sign=("v1",),
+        cert=cert,
+        key=key,
+    )
+
+
+def test_every_finding_belongs_to_a_rule_and_carries_its_classification(run):
+    from app.apk import rules
+
+    report = run(_everything_wrong())
+    assert len(report.findings) >= 15
+    seen = set()
+    for f in report.findings:
+        rule = rules.DEFAULT_BY_ID[rules.rule_id(f.param)]  # KeyError = a finding with no rule
+        assert (f.cwe, f.owasp_category, f.test_class) == (rule.cwe, rule.owasp, rule.check), (
+            f.param
+        )
+        seen.add(rule.id)
+    assert {"exported", "secret:aws_access_key", "secret:stripe_secret_key", "known_key"} <= seen
+    assert {f.test_class for f in report.findings} == set(apk_checks.CHECKS)
+
+
+def test_rule_ids_are_unique_and_resolve_from_a_findings_param():
+    from app.apk import rules
+
+    assert len(rules.DEFAULT_BY_ID) == len(rules.DEFAULT_RULES)
+    assert {r.check for r in rules.DEFAULT_RULES} == set(rules.CHECKS)
+    assert rules.rule_id("debuggable") == "debuggable"
+    assert rules.rule_id("exported:service:com.example.app.Sync") == "exported"
+    assert rules.rule_id("known_key:9c01e21ddab27658") == "known_key"
+    assert rules.rule_id("secret:aws_access_key") == "secret:aws_access_key"
+
+
+def test_an_override_changes_a_rules_cwe_and_owasp_category(run):
+    from app.apk.rules import ApkRuleOverride
+
+    overrides = {
+        "debuggable": ApkRuleOverride(cwe="cwe-215", owasp="M7:2024"),
+        "exported": ApkRuleOverride(cwe="CWE-927"),
+    }
+    data = clean_app(
+        application={"debuggable": True}, components=[b.el("service", name=".Sync", exported=True)]
+    )
+    found = by_key(run(data, rule_overrides=overrides))
+    assert (found["debuggable"].cwe, found["debuggable"].owasp_category) == ("CWE-215", "M7:2024")
+    exported = found["exported:service:com.example.app.Sync"]
+    assert (exported.cwe, exported.owasp_category) == ("CWE-927", "M8:2024")  # OWASP left alone
+    # Nothing else about the finding moves: it is still the same rule's finding.
+    assert found["debuggable"].endpoint == "apk://com.example.app/AndroidManifest.xml"
+
+
+def test_a_rule_switched_off_reports_nothing(run):
+    from app.apk.rules import ApkRuleOverride
+
+    data = clean_app(
+        application={"debuggable": True}, components=[b.el("service", name=".Sync", exported=True)]
+    )
+    report = run(data, rule_overrides={"exported": ApkRuleOverride(enabled=False)})
+    assert keys(report) == {"debuggable"}
+    assert report.checks[apk_checks.MANIFEST] == {
+        "findings": 1,
+        "complete": True,
+        "detail": "",
+        "notes": [],
+    }
+
+
+def test_overrides_are_validated_and_kept_only_where_they_differ():
+    from pydantic import ValidationError
+
+    from app.apk.rules import ApkRuleOverride, canonical
+
+    for bad in ({"cwe": "489"}, {"cwe": "CWE-"}, {"owasp": "<script>"}, {"severity": "low"}):
+        with pytest.raises(ValidationError):
+            ApkRuleOverride(**bad)
+    kept = canonical(
+        {
+            "debuggable": ApkRuleOverride(cwe="CWE-489", owasp="M8:2024"),  # the defaults: a no-op
+            "weak_cipher": ApkRuleOverride(cwe="CWE-326"),
+            "min_sdk": ApkRuleOverride(enabled=False),
+        }
+    )
+    assert set(kept) == {"min_sdk", "weak_cipher"}
+    assert kept["weak_cipher"] == ApkRuleOverride(cwe="CWE-326", owasp=None, enabled=True)
+    with pytest.raises(ValueError, match="Unknown APK rule"):
+        canonical({"no_such_rule": ApkRuleOverride(cwe="CWE-1")})

@@ -28,11 +28,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app import apk as apk_engine
 from app import audit, notify
+from app.apk import rules as apk_rules
 from app.apk import service as apk_service
 from app.config import get_settings
 from app.deps import DbSession, client_ip, require
@@ -41,7 +43,14 @@ from app.models import ApkAnalysis, Finding, Project, Target, User
 from app.offline import service as offline_service
 from app.rbac import Permission, has_permission
 from app.routers.findings import _rows as finding_rows
-from app.schemas import ApkAnalysisDetailOut, ApkAnalysisOut, FindingRowOut
+from app.scanning import settings as scan_settings
+from app.schemas import (
+    ApkAnalysisDetailOut,
+    ApkAnalysisOut,
+    ApkRuleIn,
+    ApkRuleOut,
+    FindingRowOut,
+)
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import apk_analysis_detail_out, apk_analysis_out
 from app.specs.parsers import clean_text
@@ -76,14 +85,15 @@ def mobile_base_url(package: str) -> str:
 
 
 def _digest_and_analyse(
-    path: str, hosts: tuple[str, ...], seconds: float
+    path: str, hosts: tuple[str, ...], seconds: float, overrides: dict
 ) -> tuple[str, apk_engine.ApkReport]:
     sha = hashlib.sha256()
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(MB), b""):
             sha.update(chunk)
     limits = apk_engine.Limits(seconds=seconds)
-    return sha.hexdigest(), apk_engine.analyze(path, target_hosts=hosts, limits=limits)
+    report = apk_engine.analyze(path, target_hosts=hosts, limits=limits, rule_overrides=overrides)
+    return sha.hexdigest(), report
 
 
 @dataclass
@@ -106,9 +116,10 @@ def _backend_hosts(db: DbSession, project_id: uuid.UUID) -> tuple[str, ...]:
     )
 
 
-async def _receive(file: UploadFile, hosts: tuple[str, ...]) -> _Upload:
+async def _receive(file: UploadFile, hosts: tuple[str, ...], overrides: dict) -> _Upload:
     """Spool the upload to a private file, analyse it and delete it. The caller
-    must not be holding a database connection: this takes a while."""
+    must not be holding a database connection: this takes a while. ``overrides``
+    is what the operator changed about the APK rules."""
     settings = get_settings()
     filename = clean_text(file.filename or "").strip()[:255] or "app.apk"
     if not _SLOTS.acquire(blocking=False):
@@ -126,7 +137,7 @@ async def _receive(file: UploadFile, hosts: tuple[str, ...]) -> _Upload:
             if size == 0:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded file is empty")
             sha256, report = await run_in_threadpool(
-                _digest_and_analyse, path, hosts, settings.apk_analysis_seconds
+                _digest_and_analyse, path, hosts, settings.apk_analysis_seconds, overrides
             )
         finally:
             if os.path.exists(path):
@@ -220,10 +231,11 @@ async def add_mobile_app(
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
     offline_service.assert_mutations(db)
     hosts = _backend_hosts(db, project_id)
+    overrides = dict(scan_settings.load(db).apk_rules)
     # The upload and the analysis take a while; do not hold a database
     # connection through them.
     db.commit()
-    up = await _receive(file, hosts)
+    up = await _receive(file, hosts, overrides)
 
     package = up.report.package
     if len(package) > MAX_PACKAGE or not _PACKAGE.match(package):
@@ -300,8 +312,9 @@ async def upload_apk(
         )
     offline_service.assert_mutations(db)
     hosts = _backend_hosts(db, target.project_id)
+    overrides = dict(scan_settings.load(db).apk_rules)
     db.commit()  # as above: no connection is held through the upload
-    up = await _receive(file, hosts)
+    up = await _receive(file, hosts, overrides)
 
     # The target may have been deleted while the file was being read.
     target = get_target_or_404(db, actor, target_id)
@@ -372,3 +385,106 @@ def list_apk_findings(
     if not ids:
         return []
     return finding_rows(db, list(db.scalars(select(Finding).where(Finding.id.in_(ids)))))
+
+
+# ── The rules: what each check reports, and how it is classified ─────────────
+#
+# Served under /system/, next to the other parts of the scan configuration.
+
+Operator = Annotated[User, Depends(require(Permission.SCANS_RUN))]
+Manager = Annotated[User, Depends(require(Permission.SYSTEM_MANAGE))]
+
+
+def _rule_out(rule: apk_rules.ApkRule) -> ApkRuleOut:
+    base = apk_rules.DEFAULT_BY_ID[rule.id]
+    edited = (rule.cwe, rule.owasp) != (base.cwe, base.owasp)
+    return ApkRuleOut(
+        id=rule.id,
+        check=rule.check,
+        title=rule.title,
+        cwe=rule.cwe,
+        owasp=rule.owasp,
+        enabled=rule.enabled,
+        default_cwe=base.cwe,
+        default_owasp=base.owasp,
+        origin="disabled" if not rule.enabled else "overridden" if edited else "builtin",
+    )
+
+
+def _rules_out(db: DbSession) -> list[ApkRuleOut]:
+    effective = apk_rules.effective(scan_settings.load(db).apk_rules)
+    return [_rule_out(effective[r.id]) for r in apk_rules.DEFAULT_RULES]
+
+
+def _known_rule(rule_id: str) -> apk_rules.ApkRule:
+    base = apk_rules.DEFAULT_BY_ID.get(rule_id)
+    if base is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such APK rule")
+    return base
+
+
+def _save_rule(
+    db: DbSession,
+    actor: User,
+    request: Request,
+    rule_id: str,
+    override: apk_rules.ApkRuleOverride | None,
+    action: str,
+) -> ApkRuleOut:
+    """Store (or, with None, remove) the override for one rule, audited."""
+    settings = scan_settings.load(db)
+    before = apk_rules.effective(settings.apk_rules)[rule_id]
+    overrides = {k: v for k, v in settings.apk_rules.items() if k != rule_id}
+    if override is not None:
+        overrides[rule_id] = override
+    new = settings.model_copy(update={"apk_rules": apk_rules.canonical(overrides)})
+    after = apk_rules.effective(new.apk_rules)[rule_id]
+    changed = {
+        name: {"from": getattr(before, name), "to": getattr(after, name)}
+        for name in ("cwe", "owasp", "enabled")
+        if getattr(before, name) != getattr(after, name)
+    }
+    if changed:
+        scan_settings.save(db, new, actor.id)
+        audit.record(
+            db,
+            actor=actor,
+            action=action,
+            entity_type="system",
+            entity_id=f"apk-rule:{rule_id}"[:64],
+            ip=client_ip(request),
+            details={"rule": rule_id, "changed": changed},
+        )
+        db.commit()
+    return _rule_out(after)
+
+
+@router.get("/system/apk-rules", response_model=list[ApkRuleOut])
+def list_apk_rules(_: Operator, db: DbSession) -> list[ApkRuleOut]:
+    """Every APK rule as it applies now, with its built-in classification."""
+    return _rules_out(db)
+
+
+@router.put("/system/apk-rules/{rule_id}", response_model=ApkRuleOut)
+def put_apk_rule(
+    rule_id: str, body: ApkRuleIn, actor: Manager, db: DbSession, request: Request
+) -> ApkRuleOut:
+    """Change a rule's CWE or OWASP category, or switch it off. It applies to
+    the next APK analysed; a finding the rule already made keeps its history
+    and takes the new classification when its app is analysed again."""
+    _known_rule(rule_id)
+    offline_service.assert_mutations(db)
+    try:
+        override = apk_rules.ApkRuleOverride(cwe=body.cwe, owasp=body.owasp, enabled=body.enabled)
+    except ValidationError as e:
+        message = "; ".join(str(err.get("msg", "invalid")) for err in e.errors())
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, message[:500]) from e
+    return _save_rule(db, actor, request, rule_id, override, "scan_settings.apk_rule")
+
+
+@router.delete("/system/apk-rules/{rule_id}", response_model=ApkRuleOut)
+def reset_apk_rule(rule_id: str, actor: Manager, db: DbSession, request: Request) -> ApkRuleOut:
+    """Return a rule to its built-in CWE and OWASP category, switched on."""
+    _known_rule(rule_id)
+    offline_service.assert_mutations(db)
+    return _save_rule(db, actor, request, rule_id, None, "scan_settings.apk_rule_reset")

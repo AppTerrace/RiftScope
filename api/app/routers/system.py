@@ -604,6 +604,13 @@ def _apply_settings(db: DbSession, actor: User, request: Request, values: dict) 
     return len(changed)
 
 
+def _keeping_apk_rules(db: DbSession, values: dict) -> dict:
+    if "apk_rules" in values:
+        return values
+    current = scan_settings.load(db).model_dump(mode="json")["apk_rules"]
+    return {**values, "apk_rules": current}
+
+
 @router.get("/scan-settings", response_model=ScanSettingsOut)
 def get_scan_settings(_: Operator, db: DbSession) -> ScanSettingsOut:
     return _settings_payload(db)
@@ -614,16 +621,18 @@ def put_scan_settings(
     body: dict, actor: Manager, db: DbSession, request: Request
 ) -> ScanSettingsOut:
     """Replace the engine settings. Send every field (a missing one returns to
-    its default); the next planned scan uses them."""
-    _apply_settings(db, actor, request, body)
+    its default); the next planned scan uses them. The APK rules have their own
+    endpoints and are left as they are unless the body names them."""
+    _apply_settings(db, actor, request, _keeping_apk_rules(db, body))
     db.commit()
     return _settings_payload(db)
 
 
 @router.delete("/scan-settings", response_model=ScanSettingsOut)
 def reset_scan_settings(actor: Manager, db: DbSession, request: Request) -> ScanSettingsOut:
-    """Return every engine setting to its built-in default."""
-    _apply_settings(db, actor, request, {})
+    """Return every engine setting to its built-in default. The APK rules are
+    reset rule by rule, on their own tab."""
+    _apply_settings(db, actor, request, _keeping_apk_rules(db, {}))
     db.commit()
     return _settings_payload(db)
 

@@ -183,7 +183,9 @@ The `/gallery` page renders every token and component.
 - **Scan configuration** *(done)*: a page (**System → Scan configuration**,
   `api/app/routers/system.py`) that controls what every scan does without a
   code change — anyone who runs scans can read it, only an Admin can change it,
-  and every change is audited and applies to the next planned scan. It covers:
+  and every change is audited and applies to the next planned scan. It is laid
+  out in tabs (Engine, Presets, Nuclei templates, Header rules, Probe lists,
+  APK rules, History); the open tab is in the URL (`?tab=…`). It covers:
   - **Engine settings** (`scanning/settings.py`): requests per second for each
     intensity, the request timeout, a **request budget** (a hard cap on what the
     built-in checks send in one scan), the **User-Agent** (so a target's owner
@@ -367,6 +369,13 @@ The `/gallery` page renders every token and component.
   and a part that could not be read makes its check *incomplete*, never
   clean. `RS_APK_MAX_MB` (200) and `RS_APK_ANALYSIS_SECONDS` (120) bound an
   upload; two analyses run at a time.
+
+  **APK rules** (`api/app/apk/rules.py`): each finding comes from one rule,
+  and a rule's CWE and OWASP Mobile category are data. On **System → Scan
+  configuration → APK rules** an admin can change either, switch a rule off,
+  or reset it; the change is audited, versioned with the configuration
+  history and carried by export/import, and applies to the next APK analysed.
+  Changing a rule's CWE keeps the same finding (and its triage history).
 
   What it is not: no decompilation or data-flow analysis (a code finding names
   a class to read, with a confidence, not a proven exploit), no dynamic

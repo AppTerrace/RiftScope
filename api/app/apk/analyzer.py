@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import logging
 import struct
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.apk import arsc, axml, checks, content, manifest, signing
+from app.apk import rules as apk_rules
 from app.apk.container import ApkArchive, ApkError, Incomplete, Limits
 from app.scanning.normalize import RawFinding
 
@@ -164,11 +165,15 @@ def analyze(
     target_host: str = "",
     target_hosts: Collection[str] = (),
     limits: Limits | None = None,
+    rule_overrides: Mapping[str, apk_rules.ApkRuleOverride] | None = None,
 ) -> ApkReport:
     """Analyse the APK at ``path``. ``target_hosts`` (or the single
     ``target_host``) are the host names of the backends the app belongs to —
     the project's other targets — so its own servers are recognised among the
-    URLs the app carries. Raises :class:`ApkError` when the file is not an APK."""
+    URLs the app carries. ``rule_overrides`` is what the operator changed about
+    the rules (their CWE, OWASP category, or off). Raises :class:`ApkError`
+    when the file is not an APK."""
+    effective_rules = apk_rules.effective(rule_overrides)
     hosts = tuple(
         dict.fromkeys(
             h.strip().lower().rstrip(".") for h in (target_host, *target_hosts) if h and h.strip()
@@ -182,6 +187,7 @@ def analyze(
             signing=signing.SigningInfo(),
             corpus=content.Corpus(),
             target_hosts=hosts,
+            rules=effective_rules,
         )
         if table_detail and (model.unresolved or model.network_security_config is None):
             ctx.unfinished(checks.MANIFEST, table_detail)
@@ -206,7 +212,9 @@ def analyze(
             found: list[RawFinding] = []
             try:
                 for raw in checks.RUNNERS[name](ctx):
-                    found.append(raw)
+                    # A rule switched off reports nothing.
+                    if effective_rules[apk_rules.rule_id(raw.param)].enabled:
+                        found.append(raw)
             except Exception as e:  # noqa: BLE001 — one broken check must not sink the rest
                 log.exception("APK check %s failed for %s", name, model.package)
                 ctx.unfinished(name, f"the check did not finish ({type(e).__name__})")

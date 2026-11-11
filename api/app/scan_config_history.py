@@ -54,6 +54,8 @@ ACTION_LABELS = {
     "header_rule.reset": "Header rule reset",
     "header_rule.delete": "Header rule removed",
     "scan_settings.update": "Engine settings changed",
+    "scan_settings.apk_rule": "APK rule changed",
+    "scan_settings.apk_rule_reset": "APK rule reset",
     "scan_config.import": "Configuration imported",
     "scan_config.revert": "Reverted to an earlier version",
 }

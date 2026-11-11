@@ -677,11 +677,14 @@ def _find_existing(db: Session, target_id: uuid.UUID, n: NormalizedFinding) -> F
     existing = db.scalar(
         select(Finding).where(Finding.target_id == target_id, Finding.fingerprint == n.fingerprint)
     )
-    if existing is not None or n.test_class != TestClass.SECURITY_HEADERS.value:
+    editable_cwe = n.test_class == TestClass.SECURITY_HEADERS.value or n.engine == ScanEngine.APK
+    if existing is not None or not editable_cwe:
         return existing
-    # A header rule's CWE is operator-editable and part of the fingerprint. When
-    # it was changed, the same missing header must stay the same finding (with
-    # its triage history), not become a duplicate under a new fingerprint.
+    # A header rule's CWE is operator-editable and part of the fingerprint, and
+    # so is an APK rule's. When it was changed, the same missing header (or the
+    # same issue in the app) must stay the same finding, with its triage
+    # history, not become a duplicate under a new fingerprint. Endpoint and
+    # param name one header on one page, or one rule's finding in one app.
     moved = db.scalar(
         select(Finding).where(
             Finding.target_id == target_id,
@@ -781,6 +784,9 @@ def upsert_findings(
             # unless a human confirmed the severity, which then stands.
             if not existing.severity_confirmed:
                 existing.severity = n.severity
+            if n.engine == ScanEngine.APK:
+                # An APK rule's OWASP category is editable too, and follows the rule.
+                existing.owasp_category = n.owasp_category[:32]
             existing.cvss_vector = n.cvss_vector[:100]
             existing.cvss_score = n.cvss_score
             existing.evidence = n.evidence
