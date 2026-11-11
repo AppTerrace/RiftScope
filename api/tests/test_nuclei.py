@@ -150,7 +150,26 @@ def test_run_stops_at_the_time_limit(monkeypatch) -> None:
     fake = _FakePopen(hang=True)
     monkeypatch.setattr(engines.subprocess, "Popen", fake)
     result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir="/tpl", timeout=1)
-    assert fake.terminated and result.detail.startswith("stopped after 1s")
+    assert fake.terminated and result.detail.startswith("stopped at its 1 s time limit —")
+    assert result.timed_out
+
+
+def test_time_limit_keeps_the_findings_so_far_and_says_how_far_it_got(monkeypatch) -> None:
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    line = json.dumps({"template-id": "x", "info": {"name": "X", "severity": "low"}})
+    stats = json.dumps({"requests": "940", "total": "1500", "percent": "62", "templates": "80"})
+    fake = _FakePopen(stdout=line + "\n", stderr=stats + "\n", hang=True)
+    monkeypatch.setattr(engines.subprocess, "Popen", fake)
+    result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir="/tpl", timeout=1)
+    assert result.timed_out and len(result.findings) == 1 and result.requests == 940
+    assert result.detail.startswith("stopped at its 1 s time limit, 62% through its requests —")
+
+
+def test_a_run_that_ends_by_itself_is_not_timed_out(monkeypatch) -> None:
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    monkeypatch.setattr(engines.subprocess, "Popen", _FakePopen())
+    result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir="/tpl")
+    assert not result.timed_out
 
 
 def test_scope_proxy_refuses_everything_once_halted() -> None:

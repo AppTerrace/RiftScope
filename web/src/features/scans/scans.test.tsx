@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -80,6 +80,51 @@ describe("scan lists · keyboard access", () => {
     await screen.findByRole("button", { name: "Open scan details: shop.example, Full, Completed" });
     await openByKeyboard(/^Open scan details/);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("scan detail · an engine stopped at its time limit", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const PARTIAL: ScanRow = {
+    ...SCAN,
+    test_classes: ["nuclei"],
+    plan: { test_classes: ["nuclei"] },
+    partial_reason: "the nuclei engine reached its time limit",
+    engines: {
+      nuclei: {
+        available: true,
+        findings: 2,
+        requests: 9399,
+        below_floor: 0,
+        complete: false,
+        partial: true,
+        detail: "stopped at its 900 s time limit, 62% through its requests — what it found is kept",
+        refused: 3,
+        refused_example: "app.example:43800 — port 43800 on app.example is not in the project scope",
+      },
+    },
+  };
+
+  it("shows a partial result, not a failed engine, and the scope refusals apart from it", async () => {
+    stubApi((_method, path) => {
+      if (path.split("?")[0] === "/targets/t1/scans") return [PARTIAL];
+      if (path === "/scans/s1") return PARTIAL;
+      if (path === "/scans/s1/findings" || path.startsWith("/scans/s1/requests")) return [];
+      return undefined;
+    });
+    renderApp(<ScansPanel targetId="t1" />, { permissions: ["targets:read"] });
+    await userEvent.click(await screen.findByRole("button", { name: /^Open scan details/ }));
+    const dialog = await screen.findByRole("dialog");
+
+    expect(await within(dialog).findByText("Partial results")).toBeInTheDocument();
+    expect(within(dialog).getByText(/the nuclei engine reached its time limit/)).toBeInTheDocument();
+    const detail = within(dialog).getByText(/partial: stopped at its 900 s time limit, 62% through/);
+    expect(detail).toHaveClass("text-sev-medium");
+    expect(detail).not.toHaveClass("text-danger");
+    const refused = within(dialog).getByText(/3 out-of-scope connections blocked by the scope proxy/);
+    expect(refused).toHaveClass("text-fg-subtle");
+    expect(refused).toHaveTextContent("app.example:43800");
   });
 });
 
