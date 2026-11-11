@@ -529,6 +529,8 @@ export interface Report {
   content_type: string;
   size: number;
   finding_count: number;
+  /** The targets the report was narrowed to; empty = the whole project. */
+  targets: { id: string; hostname: string }[];
   base_report_id: string | null;
   generated_by_name: string;
   created_at: string;

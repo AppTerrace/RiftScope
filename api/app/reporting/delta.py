@@ -46,9 +46,25 @@ def build_snapshot(dataset: dict) -> dict:
             "severity": f["severity"],
             "priority": f["priority"],
             "title": f["title"],
+            # Lets a later delta for some of the targets pick out their part.
+            "target_id": f.get("target_id"),
         }
         for f in dataset["findings"]
     }
+
+
+def restrict_snapshot(snapshot: dict, target_ids: set[str], target_of: dict[str, str]) -> dict:
+    """The part of a stored snapshot that belongs to the given targets.
+
+    Snapshots written before reports could be narrowed carry no ``target_id``;
+    for those ``target_of`` (finding id -> target id, from the findings still on
+    record) says where a finding belongs."""
+    kept = {}
+    for fid, entry in snapshot.items():
+        tid = entry.get("target_id") if isinstance(entry, dict) else None
+        if (tid or target_of.get(fid)) in target_ids:
+            kept[fid] = entry
+    return kept
 
 
 def _status(value: object) -> FindingStatus | None:

@@ -3,47 +3,47 @@
 One template set, driven by `kind` and `lang`, consuming the single-source
 dataset. The HTML is print-styled (A4) and handed to Chromium to make the PDF.
 
-Charts are plain HTML/CSS and inline SVG: the API runs air-gapped, so nothing is
-loaded from a CDN, and every chart prints its numbers (legend counts, direct
-labels or cell values) so no value depends on colour alone.
+The design is "Signal": near-black covers and bands, warm paper, the product's
+lime as the one accent. Colours live in `theme.py` (shared with the Word and
+Excel renderers) and the stylesheet in `html_css.py`.
 
-Colour, validated with the data-viz palette checker:
-  * severity is ordinal — one red ramp, darkest = critical, plus neutral gray for
-    informational; always shown with its label;
-  * remediation status uses the categorical palette in its fixed order;
-  * the risk matrix uses a single-hue blue ramp.
+Charts are plain HTML/CSS and inline SVG: the API runs air-gapped, so nothing is
+loaded from a CDN (the two typefaces are embedded), and every chart prints its
+numbers (legend counts, direct labels or cell values) so no value depends on
+colour alone:
+  * severity is ordinal — one ember ramp, darkest = critical; always shown with
+    its label;
+  * remediation status is categorical, in a fixed order;
+  * the risk matrix is a single-hue ramp, more findings = darker.
+
+Everything that repeats (finding rows, tickets, target rows, delta lists) flows
+and breaks across pages; only the cover is a fixed page.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime
 from html import escape as _e
 
+from app.reporting import theme
+from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
+from app.reporting.html_css import stylesheet
 from app.reporting.i18n import sev_label, status_label, t
+from app.reporting.theme import SEV_COLOR, SEV_ORDER, SEVERITY, STATUS, STATUS_ORDER
 
-SEV_ORDER = ["critical", "high", "medium", "low", "info"]
-SEV_COLOR = {
-    "critical": "#7f1d1d",
-    "high": "#b42318",
-    "medium": "#e04f3a",
-    "low": "#f08c78",
-    "info": "#a3a8b0",
-}
-# Gauge segments, left to right: least to most severe.
+# Rating scale, left to right: least to most severe, and the ramp step each uses.
 _RATING_ORDER = ["minimal", "low", "medium", "high", "critical"]
-_RATING_COLOR = {**SEV_COLOR, "minimal": SEV_COLOR["info"]}
+_RATING_SEV = dict(zip(_RATING_ORDER, ["info", "low", "medium", "high", "critical"], strict=True))
 
-_GROUP_ORDER = ["open", "in_remediation", "resolved", "risk_accepted", "false_positive"]
-_GROUP_COLOR = {
-    "open": "#2a78d6",
-    "in_remediation": "#eb6834",
-    "resolved": "#1baf7a",
-    "risk_accepted": "#eda100",
-    "false_positive": "#e87ba4",
-}
-_MATRIX_RAMP = ["#8ab4e6", "#5f96dc", "#3a78cc", "#1f57a6"]
+_DONE = {"closed", "remediated", "risk_accepted", "false_positive"}
+_PRIORITIES = ("p1", "p2", "p3", "p4")
+# How many rows the compact lists show before saying how many more there are.
+_COVER_TARGETS = 5
+_CHART_TARGETS = 6
+_KEY_FINDINGS = 10
 
 
 # ── formatting ───────────────────────────────────────────────────────────────
@@ -70,217 +70,293 @@ def _plural(lang: str, n: int, key: str) -> str:
     return t(lang, f"{key}.one" if n == 1 else f"{key}.many", n=n)
 
 
-# ── stylesheet ───────────────────────────────────────────────────────────────
+def _signed(n: int) -> str:
+    """A change with its sign, using a real minus."""
+    return f"+{n}" if n > 0 else f"−{abs(n)}" if n < 0 else "0"
 
 
-def _css(lang: str) -> str:
-    footer = _e(t(lang, "common.footer")).replace('"', "'")
-    return """
-@page { size: A4; margin: 18mm 16mm 20mm 16mm;
-  @bottom-left { content: "%FOOTER%"; font: 8px "Liberation Sans", Arial, sans-serif; color: #8a8f98; }
-  @bottom-right { content: counter(page) " / " counter(pages); font: 8px "Liberation Sans", Arial, sans-serif; color: #8a8f98; } }
-@page cover { margin: 0; @bottom-left { content: none; } @bottom-right { content: none; } }
-* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-html, body { margin: 0; }
-body { font: 10.5px/1.55 "Liberation Sans", Arial, Helvetica, sans-serif; color: #16181d; }
-.mono { font-family: "Liberation Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace; }
-.muted { color: #5b616b; } .subtle { color: #8a8f98; }
-h1, h2, h3 { color: #0b0c0f; margin: 0; }
-h2.sec { font-size: 15px; letter-spacing: -0.01em; margin: 0 0 4px; }
-.sec-head { display: flex; align-items: baseline; gap: 10px; border-bottom: 1.5px solid #0b0c0f;
-  padding-bottom: 5px; margin: 22px 0 12px; break-after: avoid; }
-.sec-head .num { font: 600 10px "Liberation Mono", monospace; color: #8a8f98; }
-.sec-head .lead { margin-left: auto; font-size: 9px; color: #8a8f98; }
-h3 { font-size: 11.5px; margin: 0 0 6px; }
-.eyebrow { font-size: 8.5px; letter-spacing: 0.16em; text-transform: uppercase; color: #8a8f98; }
-p { margin: 0 0 8px; }
-.page-break { break-before: page; }
-.avoid { break-inside: avoid; }
+def _pretty(value: str) -> str:
+    return value.replace("_", " ").capitalize() if value else "—"
 
-/* cover */
-.cover { page: cover; height: 297mm; display: flex; flex-direction: column; break-after: page; }
-.cover .band { background: #111318; color: #f4f5f7; padding: 22mm 18mm 16mm; }
-.cover .band .brand { display: flex; justify-content: space-between; align-items: center; }
-.cover .band .brand .name { font: 700 11px "Liberation Mono", monospace; letter-spacing: 0.28em; }
-.cover .band .conf { font-size: 8.5px; letter-spacing: 0.18em; border: 1px solid #e04f3a; color: #f08c78;
-  padding: 3px 8px; border-radius: 3px; }
-.cover .band h1 { color: #fff; font-size: 30px; line-height: 1.15; letter-spacing: -0.02em; margin: 26mm 0 6px; }
-.cover .band .for { font-size: 14px; color: #c9ccd2; }
-.cover .body { flex: 1; padding: 14mm 18mm; display: flex; flex-direction: column; gap: 10mm; }
-.cover .grid { display: grid; grid-template-columns: 1fr 210px; gap: 12mm; align-items: start; }
-.meta { width: 100%; border-collapse: collapse; }
-.meta td { padding: 6px 0; border-bottom: 1px solid #eceef1; vertical-align: top; font-size: 10.5px; }
-.meta td:first-child { color: #5b616b; width: 42%; }
-.rating-box { border: 1px solid #e3e6ea; border-radius: 8px; padding: 12px 14px 10px; text-align: center; }
-.rating-box .lbl { font-size: 8.5px; letter-spacing: 0.14em; text-transform: uppercase; color: #5b616b; }
-.rating-box .val { font-size: 20px; font-weight: 700; margin-top: 2px; }
-.rating-box .sub { font-size: 9px; color: #5b616b; margin-top: 2px; }
-.cover .foot { margin-top: auto; font-size: 8.5px; color: #8a8f98; border-top: 1px solid #eceef1; padding-top: 8px; }
 
-/* narrative + tiles */
-.summary { font-size: 11.5px; line-height: 1.6; margin: 0 0 14px; }
-.tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 0 0 16px; }
-.tiles-6 { grid-template-columns: repeat(6, 1fr); }
-.tile { border: 1px solid #e3e6ea; border-radius: 6px; padding: 9px 11px; }
-.tile .n { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
-.tile .l { font-size: 8.5px; letter-spacing: 0.08em; text-transform: uppercase; color: #5b616b; margin-top: 3px; }
-.tile .s { font-size: 8.5px; color: #8a8f98; margin-top: 1px; }
-
-/* chart cards */
-.cards2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
-.card { border: 1px solid #e3e6ea; border-radius: 6px; padding: 10px 12px 12px; break-inside: avoid; }
-.card h3 { font-size: 10.5px; }
-.card .cap { font-size: 8.5px; color: #8a8f98; margin: -3px 0 8px; }
-.hbar { display: grid; grid-template-columns: 92px 1fr 26px; align-items: center; gap: 8px; margin: 5px 0; }
-.hbar .k { display: flex; align-items: center; gap: 6px; font-size: 9.5px; white-space: nowrap; overflow: hidden; }
-.hbar .track { height: 9px; background: #f1f2f4; border-radius: 0 4px 4px 0; }
-.hbar .fill { height: 9px; border-radius: 0 4px 4px 0; min-width: 0; }
-.hbar .v { text-align: right; font: 9.5px "Liberation Mono", monospace; }
-.hbar.wide { grid-template-columns: 168px 1fr 26px; }
-.hbar.wide .k { white-space: normal; line-height: 1.25; }
-.sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; flex: none; }
-.stack { display: flex; gap: 2px; height: 14px; margin: 4px 0 10px; }
-.stack span { display: block; height: 14px; }
-.stack span:first-child { border-radius: 3px 0 0 3px; } .stack span:last-child { border-radius: 0 3px 3px 0; }
-.stack span:only-child { border-radius: 3px; }
-.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-size: 9.5px; }
-.legend div { display: flex; align-items: center; gap: 6px; }
-.legend b { margin-left: auto; font: 400 9.5px "Liberation Mono", monospace; }
-.meter { height: 8px; background: #f1f2f4; border-radius: 4px; overflow: hidden; margin: 6px 0 3px; }
-.meter span { display: block; height: 8px; background: #1baf7a; border-radius: 4px; }
-.matrix { width: 100%; border-collapse: separate; border-spacing: 2px; font-size: 9px; }
-.matrix th { font-weight: 400; color: #5b616b; text-align: left; padding: 2px 4px; }
-.matrix th.c { text-align: center; }
-.matrix td { text-align: center; height: 20px; border-radius: 3px; font: 9.5px "Liberation Mono", monospace; }
-
-/* tables */
-table.data { width: 100%; border-collapse: collapse; font-size: 9.5px; }
-table.data th { text-align: left; font-size: 8px; letter-spacing: 0.08em; text-transform: uppercase; color: #5b616b;
-  font-weight: 600; border-bottom: 1px solid #c9ccd2; padding: 5px 6px; }
-table.data td { border-bottom: 1px solid #eceef1; padding: 6px; vertical-align: top; }
-table.data tr { break-inside: avoid; }
-table.data thead { display: table-header-group; }
-table.data .ref { font: 9px "Liberation Mono", monospace; color: #5b616b; white-space: nowrap; }
-.sev { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-weight: 600; }
-.pill { display: inline-block; font: 600 8.5px "Liberation Mono", monospace; border: 1px solid #c9ccd2;
-  border-radius: 3px; padding: 0 4px; color: #3b4048; white-space: nowrap; }
-
-/* finding cards */
-.finding { border: 1px solid #e3e6ea; border-radius: 6px; margin: 0 0 12px; overflow: hidden; break-inside: avoid; }
-.finding .fh { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center;
-  padding: 9px 12px; border-left: 5px solid #a3a8b0; background: #fafbfc; border-bottom: 1px solid #eceef1; }
-.finding .fh .ref { font: 600 9px "Liberation Mono", monospace; color: #5b616b; }
-.finding .fh .t { font-size: 12.5px; font-weight: 700; margin-top: 1px; }
-.score { text-align: center; min-width: 64px; }
-.score .n { font-size: 17px; font-weight: 700; line-height: 1; }
-.score .l { font-size: 7.5px; letter-spacing: 0.08em; text-transform: uppercase; color: #5b616b; margin-top: 3px; }
-.finding .fb { padding: 10px 12px; }
-.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 14px; margin: 0 0 10px; font-size: 9.5px; }
-.facts .k { font-size: 7.5px; letter-spacing: 0.08em; text-transform: uppercase; color: #8a8f98; }
-.facts .v { overflow-wrap: anywhere; }
-.blk { margin: 0 0 9px; }
-.blk .k { font-size: 8px; letter-spacing: 0.1em; text-transform: uppercase; color: #5b616b; font-weight: 600; margin-bottom: 3px; }
-pre { background: #f6f7f8; border: 1px solid #e3e6ea; border-radius: 4px; padding: 7px 9px; font: 8.5px/1.45 "Liberation Mono", monospace;
-  white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
-.fix { border: 1px solid #cfe9df; background: #f3fbf8; border-radius: 5px; padding: 9px 11px; }
-.fix .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; }
-.fix .head b { font-size: 10.5px; }
-.fix .src { font-size: 8px; color: #5b616b; }
-.fix .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 6px; }
-.fix .refs { font-size: 8.5px; color: #3a78cc; overflow-wrap: anywhere; }
-.toc { width: 100%; border-collapse: collapse; font-size: 11px; }
-.toc td { padding: 6px 0; border-bottom: 1px solid #eceef1; }
-.toc td:first-child { width: 34px; font: 10px "Liberation Mono", monospace; color: #8a8f98; }
-.note { border-left: 3px solid #eda100; background: #fffaf0; padding: 7px 10px; font-size: 9.5px; margin: 0 0 10px; }
-.letter { max-width: 150mm; font-size: 11px; line-height: 1.65; } .letter p { margin: 0 0 12px; }
-.sign { margin-top: 30px; }
-""".replace("%FOOTER%", footer)
+def _active(f: dict) -> bool:
+    return f["status"] not in _DONE
 
 
 # ── small pieces ─────────────────────────────────────────────────────────────
 
 
-def _sev(lang: str, sev: str) -> str:
-    return f'<span class="sev"><span class="sw" style="background:{SEV_COLOR[sev]}"></span>{_e(sev_label(lang, sev))}</span>'
-
-
-def _sec(num: str, title: str, lead: str = "") -> str:
-    lead_html = f'<span class="lead">{_e(lead)}</span>' if lead else ""
-    return f'<div class="sec-head"><span class="num">{_e(num)}</span><h2 class="sec">{_e(title)}</h2>{lead_html}</div>'
-
-
-def _gauge(rating: str) -> str:
-    """Semicircle in five ordered segments with a needle on the rating."""
-    cx, cy, r, w = 90, 86, 70, 15
-    gap = 2.2  # degrees between segments
-    parts = []
-    for i, name in enumerate(_RATING_ORDER):
-        a0 = math.radians(180 - i * 36 - gap / 2) if i else math.radians(180)
-        a1 = math.radians(180 - (i + 1) * 36 + gap / 2) if i < 4 else 0.0
-        x0, y0 = cx + r * math.cos(a0), cy - r * math.sin(a0)
-        x1, y1 = cx + r * math.cos(a1), cy - r * math.sin(a1)
-        parts.append(
-            f'<path d="M{x0:.1f} {y0:.1f} A{r} {r} 0 0 1 {x1:.1f} {y1:.1f}" fill="none" '
-            f'stroke="{_RATING_COLOR[name]}" stroke-width="{w}" '
-            f'opacity="{1 if name == rating else 0.35}"/>'
-        )
-    idx = _RATING_ORDER.index(rating)
-    a = math.radians(180 - (idx + 0.5) * 36)
-    nx, ny = cx + (r - 22) * math.cos(a), cy - (r - 22) * math.sin(a)
-    needle = (
-        f'<line x1="{cx}" y1="{cy}" x2="{nx:.1f}" y2="{ny:.1f}" stroke="#16181d" '
-        f'stroke-width="2.5" stroke-linecap="round"/><circle cx="{cx}" cy="{cy}" r="5" fill="#16181d"/>'
-    )
-    return f'<svg viewBox="0 0 180 96" width="180" height="96" role="img">{"".join(parts)}{needle}</svg>'
-
-
-def _rating_box(dataset: dict, lang: str) -> str:
-    stats = dataset["stats"]
-    rating = stats["risk_rating"]
+def _mark(size: int, edge: str = "#2a2a2f") -> str:
+    """The RiftScope mark: a scope reticle with the lime signal across it."""
     return (
-        f'<div class="rating-box"><div class="lbl">{_e(t(lang, "rating.overall"))}</div>'
-        f"{_gauge(rating)}"
-        f'<div class="val">{_e(_rating_label(lang, rating))}</div>'
-        f'<div class="sub">{_e(t(lang, f"rating.{rating}.desc"))}</div></div>'
+        f'<svg class="mark" width="{size}" height="{size}" viewBox="0 0 24 24" aria-hidden="true">'
+        f'<rect x="0.5" y="0.5" width="23" height="23" rx="5" fill="{theme.INK}" stroke="{edge}"/>'
+        '<circle cx="12" cy="12" r="6.25" fill="none" stroke="#ededef" stroke-width="1.4"/>'
+        '<path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3" stroke="#ededef" stroke-width="1.4" '
+        'stroke-linecap="round"/>'
+        f'<path d="M9.4 14.6 14.6 9.4" stroke="{theme.LIME}" stroke-width="1.6" stroke-linecap="round"/>'
+        f'<circle cx="12" cy="12" r="1.15" fill="{theme.LIME}"/></svg>'
     )
 
 
-def _cover(dataset: dict, lang: str, kind: str, with_rating: bool = True, extra: str = "") -> str:
+def _brand(size: int = 26, cls: str = "") -> str:
+    return f'<div class="brand {cls}">{_mark(size, "#3a3a41")}<span>RiftScope</span></div>'
+
+
+def _sw(colour: str) -> str:
+    return f'<i class="sw" style="background:{colour}"></i>'
+
+
+def _chip(lang: str, sev: str) -> str:
+    fill, ink = SEVERITY[sev]
+    return f'<span class="chip" style="background:{fill};color:{ink}">{_e(sev_label(lang, sev))}</span>'
+
+
+def _status_tag(lang: str, status: str, cls: str = "") -> str:
+    colour = theme.STATUS_COLOR[theme.STATUS_GROUP_OF.get(status, "open")]
+    return (
+        f'<span class="st {cls}"><i style="background:{colour}"></i>'
+        f"{_e(status_label(lang, status))}</span>"
+    )
+
+
+def _prio(priority: str | None) -> str:
+    if not priority:
+        return '<span class="pb pb-none">—</span>'
+    fill, ink = theme.PRIORITY.get(priority, theme.PRIORITY["p4"])
+    return (
+        f'<span class="pb pb-{_e(priority)}" style="background:{fill};color:{ink}">'
+        f"{_e(priority.upper())}</span>"
+    )
+
+
+def _due(lang: str, prio: str | None) -> str:
+    return t(lang, f"due.{prio}") if prio else "—"
+
+
+def _sec(num: str, title: str, meta: str = "", cls: str = "") -> str:
+    meta_html = f'<span class="sh-m">{_e(meta)}</span>' if meta else ""
+    return (
+        f'<div class="sh {cls}"><span class="sh-n">{_e(num)}</span><h2>{_e(title)}</h2>'
+        f'<i class="sh-r"></i>{meta_html}</div>'
+    )
+
+
+def _loc(f: dict) -> str:
+    parts = [f["target_hostname"], f["endpoint"]]
+    if f["param"] and f["param"] != f["cve"]:
+        parts.append(f["param"])
+    return " · ".join(p for p in parts if p)
+
+
+def _segbar(parts: list[tuple[int, str, str]]) -> str:
+    """One whole split into parts: (value, fill, text colour). A segment wide
+    enough carries its count; every count is also in the legend beside it."""
+    total = sum(v for v, _, _ in parts)
+    if not total:
+        return '<div class="seg none"></div>'
+    segs = "".join(
+        f'<i style="flex:{v} 0 0;background:{fill};color:{ink}">{v if v / total >= 0.07 else ""}</i>'
+        for v, fill, ink in parts
+        if v > 0
+    )
+    return f'<div class="seg">{segs}</div>'
+
+
+def _thinbar(by_sev: dict[str, int], scale_max: int) -> str:
+    total = sum(by_sev.values())
+    if not total or not scale_max:
+        return ""
+    segs = "".join(
+        f'<i style="flex:{by_sev[s]} 0 0;background:{SEV_COLOR[s]}"></i>'
+        for s in SEV_ORDER
+        if by_sev[s]
+    )
+    return f'<div class="thin" style="width:{total / scale_max * 100:.2f}%">{segs}</div>'
+
+
+def _per_target(dataset: dict) -> list[dict]:
+    """Findings per target, in the order of ``dataset["targets"]`` (which is the
+    order of the coverage rows): how many the report holds and how many are open
+    at each severity."""
+    rows = [
+        {"hostname": tg["hostname"], "findings": 0, "open": dict.fromkeys(SEV_ORDER, 0)}
+        for tg in dataset["targets"]
+    ]
+    by_id = {tg.get("id"): row for tg, row in zip(dataset["targets"], rows, strict=True)}
+    by_host = {row["hostname"]: row for row in reversed(rows)}
+    for f in dataset["findings"]:
+        row = by_id.get(f.get("target_id")) or by_host.get(f["target_hostname"])
+        if row is None:
+            continue
+        row["findings"] += 1
+        if _active(f):
+            row["open"][f["severity"]] += 1
+    return rows
+
+
+# ── cover ────────────────────────────────────────────────────────────────────
+
+
+def _motif(cx: int, cy: int, fade_y: int) -> str:
+    """The cover's scope: the mark enlarged into rings, ticks and a lime sweep.
+    Decorative only — it carries no data."""
+
+    def pol(r: float, deg: float) -> tuple[str, str]:
+        return f"{r * math.cos(math.radians(deg)):.1f}", f"{r * math.sin(math.radians(deg)):.1f}"
+
+    def wedge(r: float, a0: float, a1: float) -> str:
+        (x0, y0), (x1, y1) = pol(r, a0), pol(r, a1)
+        return f"M0 0L{x0} {y0}A{r} {r} 0 0 1 {x1} {y1}Z"
+
+    lead, span, steps = -45, 64, 32
+    sweep = "".join(
+        f'<path d="{wedge(350, lead - span + i * span / steps, lead - span + (i + 1) * span / steps + 0.12)}" '
+        f'fill="{theme.LIME}" opacity="{0.012 + 0.2 * ((i + 1) / steps) ** 2.2:.3f}"/>'
+        for i in range(steps)
+    )
+    lx, ly = pol(350, lead)
+    bx, by = pol(172, -80)
+    dots = "".join(
+        f'<circle cx="{x}" cy="{y}" r="2.2" fill="#55555e"/>'
+        for x, y in (
+            pol(r, a) for r, a in ((168, 152), (316, 118), (118, -158), (392, 12), (228, 62))
+        )
+    )
+    rings = "".join(
+        f'<circle r="{r}" stroke="{"#4a4a53" if r == 280 else "#2a2a30"}" '
+        f'stroke-width="{1.4 if r == 280 else 1}"/>'
+        for r in (70, 140, 210, 280, 350, 420, 490)
+    )
+    c280, c350 = 2 * math.pi * 291, 2 * math.pi * 356
+    return f"""<svg class="motif" viewBox="0 0 794 1123" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <defs>
+    <pattern id="g" width="35" height="35" patternUnits="userSpaceOnUse" patternTransform="translate({cx % 35} {cy % 35})"><path d="M35 0H0V35" fill="none" stroke="#1b1b1f" stroke-width="1"/></pattern>
+    <radialGradient id="gf" gradientUnits="userSpaceOnUse" cx="{cx}" cy="{cy}" r="640"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".55" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <mask id="gm"><rect width="794" height="1123" fill="url(#gf)"/></mask>
+    <linearGradient id="vf" gradientUnits="userSpaceOnUse" x1="0" y1="{fade_y - 170}" x2="0" y2="{fade_y + 20}"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset="1" stop-color="#fff" stop-opacity=".1"/></linearGradient>
+    <mask id="vm"><rect width="794" height="1123" fill="url(#vf)"/></mask>
+  </defs>
+  <g mask="url(#vm)"><g mask="url(#gm)">
+    <rect width="794" height="1123" fill="url(#g)"/>
+    <g transform="translate({cx} {cy})" fill="none">
+      {rings}
+      <circle r="291" stroke="#4a4a53" stroke-width="7" stroke-dasharray="1 {c280 / 180 - 1:.3f}"/>
+      <circle r="356" stroke="#34343b" stroke-width="12" stroke-dasharray="1.2 {c350 / 36 - 1.2:.3f}"/>
+      <path d="M-640 0H640M0 -640V640" stroke="#232328" stroke-width="1"/>
+      <path d="M0 -350V-210M0 210V350M-350 0H-210M210 0H350" stroke="#ededef" stroke-width="2" stroke-linecap="round" opacity=".85"/>
+      {sweep}
+      <path d="M0 0L{lx} {ly}" stroke="{theme.LIME}" stroke-width="1.6"/>
+      <path d="M-34 34 34 -34" stroke="{theme.LIME}" stroke-width="7" stroke-linecap="round"/>
+      <circle r="5.5" fill="{theme.INK}" stroke="{theme.LIME}" stroke-width="2.5"/>
+      {dots}
+      <g transform="translate({bx} {by})"><circle r="4.5" fill="{theme.LIME}"/><circle r="11" stroke="{theme.LIME}" stroke-width="1" opacity=".55"/><path d="M-19 -11V-19H-11M11 -19H19V-11M19 11V19H11M-11 19H-19V11" stroke="#ededef" stroke-width="1.3"/></g>
+    </g>
+  </g></g>
+</svg>"""
+
+
+def _meter(lang: str, rating: str) -> str:
+    """Signal meter: five ascending bars, filled up to the rating."""
+    idx = _RATING_ORDER.index(rating)
+    bars = ""
+    for i, name in enumerate(_RATING_ORDER):
+        on = i <= idx
+        fill = f"background:{SEV_COLOR[_RATING_SEV[name]]}" if on else ""
+        cls = "mt" + (" on" if on else "") + (" cur" if i == idx else "")
+        bars += (
+            f'<div class="{cls}"><i style="height:{12 + i * 8}px;{fill}"></i>'
+            f"<span>{_e(_rating_label(lang, name))}</span></div>"
+        )
+    return f'<div class="meter">{bars}</div>'
+
+
+def _rate_card(dataset: dict, lang: str, cls: str) -> str:
+    rating = dataset["stats"]["risk_rating"]
+    return (
+        f'<div class="rate {cls}"><div class="rate-a"><div class="eb">'
+        f"{_e(t(lang, 'rating.overall'))}</div>"
+        f'<div class="rate-v"><i style="background:{SEV_COLOR[_RATING_SEV[rating]]}"></i>'
+        f"{_e(_rating_label(lang, rating))}</div></div>"
+        f'<div class="rate-b">{_meter(lang, rating)}</div>'
+        f'<p class="rate-d">{_e(t(lang, f"rating.{rating}.desc"))}</p></div>'
+    )
+
+
+def _title_class(title: str) -> str:
+    """The cover title steps down in size as it gets longer, so a translated
+    title still fits above the rating card."""
+    longest = max((len(w) for w in title.split()), default=0)
+    if len(title) <= 22 and longest <= 11:
+        return ""
+    return "long" if len(title) <= 40 else "xlong"
+
+
+def _cover(
+    dataset: dict, lang: str, kind: str, toc: list[tuple[str, str, str]] | None = None
+) -> str:
     eng = dataset["project"]
     meta = dataset["meta"]
     cov = dataset["coverage"]
-    rows = [
-        (t(lang, "common.prepared_for"), eng["organization"]),
-        (t(lang, "common.project"), eng["name"]),
-        (t(lang, "common.window"), _window(eng)),
-        (t(lang, "common.targets"), ", ".join(x["hostname"] for x in dataset["targets"]) or "—"),
-        (t(lang, "common.authorized_by"), eng["roe_signed_by"] or "—"),
+    hosts = [x["hostname"] for x in dataset["targets"]]
+    shown = "<br>".join(f'<span class="mono">{_e(h)}</span>' for h in hosts[:_COVER_TARGETS])
+    if len(hosts) > _COVER_TARGETS:
+        extra = t(lang, "common.more", n=len(hosts) - _COVER_TARGETS)
+        shown += f'<br><span class="dim">{_e(extra)}</span>'
+    signed = (
+        f'<br><span class="dim">'
+        f"{_e(t(lang, 'common.roe_signed', date=_fmt_dt(eng['roe_signed_on'])))}</span>"
+        if eng.get("roe_signed_on")
+        else ""
+    )
+    last_scan = _fmt_dt(cov["last_scan_at"]) if cov["last_scan_at"] else t(lang, "common.no_scan")
+    cells = [
+        (t(lang, "common.prepared_for"), _e(eng["organization"])),
+        (t(lang, "common.project"), _e(eng["name"])),
+        (t(lang, "common.window"), _e(_window(eng))),
+        (t(lang, "common.criticality"), _e(sev_label(lang, eng["criticality"]))),
+        (f"{t(lang, 'common.targets')} · {len(hosts)}", shown or "—"),
+        (t(lang, "common.authorized_by"), _e(eng["roe_signed_by"] or "—") + signed),
+        (t(lang, "common.last_scan"), _e(last_scan)),
         (
-            t(lang, "common.last_scan"),
-            _fmt_dt(cov["last_scan_at"]) if cov["last_scan_at"] else t(lang, "common.no_scan"),
+            t(lang, "common.generated"),
+            f"{_e(_fmt_dt(meta['generated_at']))}<br>"
+            f'<span class="dim">{_e(t(lang, "common.by"))} {_e(meta["generated_by"])}</span>',
         ),
-        (t(lang, "common.generated"), f"{_fmt_dt(meta['generated_at'])} · {meta['generated_by']}"),
     ]
-    rowhtml = "".join(f"<tr><td>{_e(k)}</td><td>{_e(str(v))}</td></tr>" for k, v in rows)
-    side = _rating_box(dataset, lang) if with_rating else ""
+    meta_html = "".join(
+        f'<div><div class="eb">{_e(k)}</div><div class="c-mv">{v}</div></div>' for k, v in cells
+    )
+    title = t(lang, f"title.{kind}")
+    if toc:
+        rows = "".join(
+            f'<div class="toc-r"><b>{_e(n)}</b><span>{_e(name)}</span><em>{_e(note)}</em></div>'
+            for n, name, note in toc
+        )
+        middle = (
+            f'<div class="c-split">{_rate_card(dataset, lang, "v")}<div class="toc">'
+            f'<div class="eb">{_e(t(lang, "sec.contents"))}</div>{rows}</div></div>'
+        )
+    else:
+        middle = _rate_card(dataset, lang, "h")
     return f"""<section class="cover">
-  <div class="band">
-    <div class="brand"><span class="name">RIFTSCOPE</span><span class="conf">{_e(t(lang, "common.confidential"))}</span></div>
-    <h1>{_e(t(lang, f"title.{kind}"))}</h1>
-    <div class="for">{_e(eng["name"])} · {_e(eng["organization"])}</div>
-  </div>
-  <div class="body">
-    <div class="grid"><table class="meta">{rowhtml}</table>{side}</div>
-    {extra}
-    <div class="foot">{_e(t(lang, "common.distribution"))}</div>
-  </div>
+  {_motif(586, 258 if toc else 308, 480 if toc else 512)}
+  <div class="c-top">{_brand(30)}<span class="conf">{_e(t(lang, "common.confidential"))}</span></div>
+  <div class="c-spacer"></div>
+  <div class="c-eb">{_e(t(lang, "cover.eyebrow"))}</div>
+  <h1 class="c-title {_title_class(title)}">{_e(title)}</h1>
+  <div class="c-org">{_e(eng["organization"])}<span class="c-proj"> — {_e(eng["name"])}</span></div>
+  {middle}
+  <div class="c-meta">{meta_html}</div>
+  <div class="c-foot"><span>{_e(t(lang, "common.distribution"))}</span><span>RiftScope · {_e(_fmt_dt(meta["generated_at"]))}</span></div>
 </section>"""
 
 
-# ── summary page (shared by executive and technical) ────────────────────────
+# ── risk overview (shared by executive, technical and delta) ─────────────────
 
 
-def _narrative(dataset: dict, lang: str) -> str:
+def _narrative(dataset: dict, lang: str) -> list[str]:
+    """The overview in sentences; the first one states the rating."""
     s = dataset["stats"]
     rating = s["risk_rating"]
     parts = [t(lang, "exec.rating", rating=_rating_label(lang, rating))]
@@ -314,7 +390,7 @@ def _narrative(dataset: dict, lang: str) -> str:
     parts.append(t(lang, "exec.progress", pct=s["remediation_pct"]))
     if s["not_observed"]:
         parts.append(t(lang, "exec.not_observed", n=s["not_observed"]))
-    return f'<p class="summary">{_e(" ".join(parts))}</p>'
+    return parts
 
 
 def _tiles(dataset: dict, lang: str) -> str:
@@ -333,169 +409,318 @@ def _tiles(dataset: dict, lang: str) -> str:
         ),
     ]
     return (
-        '<div class="tiles">'
+        '<div class="kpis">'
         + "".join(
-            f'<div class="tile"><div class="n">{_e(n)}</div><div class="l">{_e(lbl)}</div>'
-            f'<div class="s">{_e(sub)}</div></div>'
-            for n, lbl, sub in tiles
+            f'<div class="kpi{" hero" if i == 0 else ""}"><b>{_e(n)}</b><span>{_e(lbl)}</span>'
+            f"<small>{_e(sub)}</small></div>"
+            for i, (n, lbl, sub) in enumerate(tiles)
         )
         + "</div>"
     )
 
 
-def _severity_chart(dataset: dict, lang: str) -> str:
-    by = dataset["stats"]["open_by_severity"]
+def _band_top(dataset: dict, lang: str, kind: str) -> str:
+    eng = dataset["project"]
+    line = f"{t(lang, f'title.{kind}')} · {eng['organization']} · {eng['name']}"
+    return f'<div class="band-top">{_brand(20, "sm")}<span class="eb">{_e(line)}</span></div>'
+
+
+def _band(dataset: dict, lang: str, kind: str, num: str) -> str:
+    """The dark headline band that opens the overview page: the rating in a
+    sentence, the rating card and the five headline numbers. It has to be the
+    first thing on its page, so it always follows the cover."""
+    cov = dataset["coverage"]
+    lead, *rest = _narrative(dataset, lang)
+    latest = (
+        f"{t(lang, 'common.last_scan')} {_fmt_dt(cov['last_scan_at'])}"
+        if cov["last_scan_at"]
+        else t(lang, "common.no_scan")
+    )
+    return f"""<header class="band">
+  {_band_top(dataset, lang, kind)}
+  {_sec(num, t(lang, "sec.overview"), latest, "dark")}
+  <div class="ov">
+    <div><p class="lead">{_e(lead)}</p><p class="narr">{_e(" ".join(rest))}</p></div>
+    {_rate_card(dataset, lang, "v")}
+  </div>
+  {_tiles(dataset, lang)}
+</header>"""
+
+
+def _severity_card(dataset: dict, lang: str) -> str:
+    stats = dataset["stats"]
+    by = stats["open_by_severity"]
     peak = max(max(by.values()), 1)
-    rows = "".join(
-        f'<div class="hbar"><span class="k"><span class="sw" style="background:{SEV_COLOR[s]}"></span>'
-        f"{_e(sev_label(lang, s))}</span>"
-        f'<span class="track"><span class="fill" style="display:block;width:{by[s] / peak * 100:.1f}%;'
-        f'background:{SEV_COLOR[s]}"></span></span><span class="v">{by[s]}</span></div>'
+    bars = "".join(
+        f'<div class="r"><div class="l">{_sw(SEV_COLOR[s])}{_e(sev_label(lang, s))}</div>'
+        f'<div class="trk"><i style="width:{by[s] / peak * 100:.1f}%;background:{SEV_COLOR[s]}'
+        f'{";min-width:0" if not by[s] else ""}"></i></div><div class="v">{by[s]}</div></div>'
         for s in SEV_ORDER
     )
+    # Which targets carry the open findings, busiest first.
+    targets = sorted(_per_target(dataset), key=lambda r: -sum(r["open"].values()))
+    rows = ""
+    if len(targets) > 1:
+        scale = max(sum(r["open"].values()) for r in targets)
+        keys = "".join(
+            f'<span class="k">{_sw(SEV_COLOR[s])}{_e(sev_label(lang, s)[:1].upper())}</span>'
+            for s in SEV_ORDER
+        )
+        body = ""
+        for r in targets[:_CHART_TARGETS]:
+            nums = "".join(
+                f'<span class="n{"" if r["open"][s] else " z"}">{r["open"][s]}</span>'
+                for s in SEV_ORDER
+            )
+            body += (
+                f'<div class="bt-r"><div class="bt-n"><span class="mono">{_e(r["hostname"])}</span>'
+                f"{_thinbar(r['open'], scale)}</div>{nums}"
+                f'<span class="n tot">{sum(r["open"].values())}</span></div>'
+            )
+        more = (
+            f'<div class="bt-more">{_e(t(lang, "common.more", n=len(targets) - _CHART_TARGETS))}</div>'
+            if len(targets) > _CHART_TARGETS
+            else ""
+        )
+        rows = (
+            f'<div class="bt"><div class="bt-h"><span class="eb">{_e(t(lang, "chart.by_target"))}</span>'
+            f'{keys}<span class="k tot">{_e(t(lang, "chart.all"))}</span></div>{body}{more}</div>'
+        )
     return (
-        f'<div class="card"><h3>{_e(t(lang, "chart.by_severity"))}</h3>'
-        f'<div class="cap">{_e(t(lang, "chart.by_severity_cap"))}</div>{rows}</div>'
+        f'<div class="card"><div class="card-h"><h3>{_e(t(lang, "chart.by_severity"))}</h3>'
+        f"<span>{_e(_plural(lang, stats['open'], 'n.open'))}</span></div>"
+        f'<div class="bars">{bars}</div>{rows}</div>'
     )
 
 
-def _status_chart(dataset: dict, lang: str) -> str:
+def _status_parts(groups: dict) -> list[tuple[int, str, str]]:
+    return [(groups[g], STATUS[g][0], STATUS[g][1]) for g in STATUS_ORDER]
+
+
+def _status_card(dataset: dict, lang: str) -> str:
     s = dataset["stats"]
     groups = s["by_status_group"]
     total = sum(groups.values())
-    segs = "".join(
-        f'<span style="flex:{groups[g]};background:{_GROUP_COLOR[g]}"></span>'
-        for g in _GROUP_ORDER
-        if groups[g]
-    )
     legend = "".join(
-        f'<div><span class="sw" style="background:{_GROUP_COLOR[g]}"></span>'
-        f"{_e(t(lang, f'group.{g}'))}<b>{groups[g]}</b></div>"
-        for g in _GROUP_ORDER
+        f"{_sw(STATUS[g][0])}<span>{_e(t(lang, f'group.{g}'))}</span><b>{groups[g]}</b>"
+        f"<em>{round(groups[g] / total * 100) if total else 0}%</em>"
+        for g in STATUS_ORDER
     )
-    stack = f'<div class="stack">{segs}</div>' if total else '<div class="stack"></div>'
     return (
-        f'<div class="card"><h3>{_e(t(lang, "chart.status"))}</h3>'
-        f'<div class="cap">{_e(t(lang, "chart.status_cap", n=total))}</div>{stack}'
-        f'<div class="legend">{legend}</div>'
-        f'<div class="meter"><span style="width:{s["remediation_pct"]}%"></span></div>'
-        f'<div class="subtle" style="font-size:8.5px">{_e(t(lang, "chart.meter", pct=s["remediation_pct"]))}</div></div>'
+        f'<div class="card"><div class="card-h"><h3>{_e(t(lang, "chart.status"))}</h3>'
+        f"<span>{_e(t(lang, 'chart.status_cap', n=total))}</span></div>"
+        f"{_segbar(_status_parts(groups))}"
+        f'<div class="lg" style="margin-top:12px">{legend}</div>'
+        f'<div class="mtr"><div class="mtr-h"><span>{_e(t(lang, "tile.remediated"))} '
+        f"{_e(t(lang, 'tile.remediated_sub'))}</span><b>{s['remediation_pct']}%</b></div>"
+        f'<div class="mtr-t"><i style="width:{s["remediation_pct"]}%"></i></div></div></div>'
     )
 
 
-def _categories_chart(dataset: dict, lang: str) -> str:
+def _categories_card(dataset: dict, lang: str) -> str:
     cats = dataset["categories"]
-    if not cats:
-        body = f'<p class="subtle">{_e(t(lang, "chart.none_open"))}</p>'
-    else:
+    if cats:
         peak = max(c["count"] for c in cats)
-        body = "".join(
-            f'<div class="hbar wide"><span class="k" title="{_e(c["cwe"])}">{_e(c["name"])}</span>'
-            f'<span class="track"><span class="fill" style="display:block;width:{c["count"] / peak * 100:.1f}%;'
-            f'background:#2a78d6"></span></span><span class="v">{c["count"]}</span></div>'
-            for c in cats
+        body = (
+            '<div class="cats">'
+            + "".join(
+                f'<div class="r"><span class="cw">{_e(c["cwe"])}</span><span class="nm">{_e(c["name"])}</span>'
+                f'<div class="trk"><i style="width:{c["count"] / peak * 100:.1f}%"></i></div>'
+                f"<b>{c['count']}</b>{_chip(lang, c['worst'])}</div>"
+                for c in cats
+            )
+            + "</div>"
         )
+    else:
+        body = f'<p class="muted">{_e(t(lang, "chart.none_open"))}</p>'
     return (
-        f'<div class="card"><h3>{_e(t(lang, "chart.categories"))}</h3>'
-        f'<div class="cap">{_e(t(lang, "chart.categories_cap"))}</div>{body}</div>'
+        f'<div class="card"><div class="card-h"><h3>{_e(t(lang, "chart.categories"))}</h3>'
+        f"<span>{_e(t(lang, 'chart.categories_cap'))}</span></div>{body}</div>"
     )
 
 
-def _matrix_chart(dataset: dict, lang: str) -> str:
+def _matrix_card(dataset: dict, lang: str) -> str:
     grid = dataset["matrix"]
-    peak = max((v for row in grid.values() for v in row.values()), default=0)
-    head = (
-        f"<tr><th></th><th class='c'>{_e(t(lang, 'conf.high'))}</th>"
-        f"<th class='c'>{_e(t(lang, 'conf.medium'))}</th><th class='c'>{_e(t(lang, 'conf.low'))}</th></tr>"
+    confs = ("high", "medium", "low")
+    peak = max((grid[s].get(c, 0) for s in SEV_ORDER for c in confs), default=0)
+    head = "<span></span>" + "".join(
+        f'<span class="mx-c">{_e(t(lang, f"conf.{c}"))}</span>' for c in confs
     )
     body = ""
     for sev in SEV_ORDER:
-        cells = ""
-        for conf in ("high", "medium", "low"):
+        body += f'<span class="mx-l">{_sw(SEV_COLOR[sev])}{_e(sev_label(lang, sev))}</span>'
+        for conf in confs:
             n = grid[sev].get(conf, 0)
-            if n == 0 or peak == 0:
-                cells += '<td style="background:#f4f5f7;color:#b4b8be">·</td>'
-                continue
-            step = min(len(_MATRIX_RAMP) - 1, math.ceil(n / peak * len(_MATRIX_RAMP)) - 1)
-            ink = "#ffffff" if step >= 2 else "#0b0c0f"
-            cells += f'<td style="background:{_MATRIX_RAMP[step]};color:{ink}">{n}</td>'
-        body += f"<tr><th>{_sev(lang, sev)}</th>{cells}</tr>"
+            fill, ink = theme.heat(n, peak)
+            body += f'<span class="mx-v" style="background:{fill};color:{ink}">{n}</span>'
+    scale = "".join(f'<i style="background:{theme.heat(n, 9)[0]}"></i>' for n in (1, 3, 5, 7, 9))
     return (
-        f'<div class="card"><h3>{_e(t(lang, "chart.matrix"))}</h3>'
-        f'<div class="cap">{_e(t(lang, "chart.matrix_cap"))}</div>'
-        f'<table class="matrix">{head}{body}</table></div>'
+        f'<div class="card"><div class="card-h"><h3>{_e(t(lang, "chart.matrix"))}</h3>'
+        f"<span>{_e(t(lang, 'chart.matrix_cap'))}</span></div>"
+        f'<div class="mx">{head}{body}</div>'
+        f'<div class="mx-k"><span>{_e(t(lang, "chart.matrix_axis"))}</span>'
+        f'<span class="mx-s">{_e(t(lang, "chart.fewer"))}{scale}{_e(t(lang, "chart.more"))}</span>'
+        "</div></div>"
     )
 
 
-def _overview(dataset: dict, lang: str, num: str) -> str:
+def _dash(dataset: dict, lang: str) -> str:
     return (
-        _sec(num, t(lang, "sec.overview"))
-        + _narrative(dataset, lang)
-        + _tiles(dataset, lang)
-        + f'<div class="cards2">{_severity_chart(dataset, lang)}{_status_chart(dataset, lang)}</div>'
-        + f'<div class="cards2">{_categories_chart(dataset, lang)}{_matrix_chart(dataset, lang)}</div>'
+        '<div class="grid dash">'
+        + _severity_card(dataset, lang)
+        + _status_card(dataset, lang)
+        + _categories_card(dataset, lang)
+        + _matrix_card(dataset, lang)
+        + "</div>"
     )
 
 
 # ── tables ───────────────────────────────────────────────────────────────────
 
 
-def _due(lang: str, prio: str | None) -> str:
-    return t(lang, f"due.{prio}") if prio else "—"
+def _schedule(findings: list[dict], lang: str) -> str:
+    """How many open findings fall under each fix-by window."""
+    counts = dict.fromkeys(_PRIORITIES, 0)
+    for f in findings:
+        if f["priority"] in counts:
+            counts[f["priority"]] += 1
+    cells = "".join(
+        f'<span class="ps-c">{_prio(p)}<b>{_e(_due(lang, p))}</b>'
+        f"<em>{_e(_plural(lang, counts[p], 'n.open'))}</em></span>"
+        for p in _PRIORITIES
+    )
+    return f'<div class="ps"><span class="eb">{_e(t(lang, "key.schedule"))}</span>{cells}</div>'
 
 
-def _key_findings(findings: list[dict], lang: str, with_action: bool = True) -> str:
+def _key_findings(findings: list[dict], lang: str) -> str:
+    cards = ""
+    for f in findings:
+        score = f"{f['cvss4_score']:.1f}" if f["cvss4_score"] > 0 else "—"
+        due = (
+            f"<span>{_e(t(lang, 'key.fix_within', due=_due(lang, f['priority'])))}</span>"
+            if f["priority"]
+            else ""
+        )
+        cards += f"""<article class="kf" style="border-left-color:{SEV_COLOR[f["severity"]]}">
+  <div class="kf-m">
+    <div><div class="ref">{_e(f["ref"])}</div>{_chip(lang, f["severity"])}</div>
+    <div class="kf-b"><h4>{_e(f["title"])}</h4><div class="loc">{_e(_loc(f))}</div></div>
+    <div class="kf-c"><div class="kf-p">{_prio(f["priority"])}{due}</div>{_status_tag(lang, f["status"])}</div>
+    <div class="cv"><span class="eb">CVSS 4.0</span><b>{score}</b></div>
+  </div>
+  <div class="kf-act"><span class="eb">{_e(t(lang, "fld.action"))}</span><p>{_e(f["mitigation"]["action"])}</p></div>
+</article>"""
+    return cards
+
+
+def _findings_index(findings: list[dict], lang: str, cls: str = "ix") -> str:
+    """Every finding as one row. ``dt`` is the narrower table the delta uses."""
+    delta = cls == "dt"
     head = (
-        f"<tr><th>{_e(t(lang, 'fld.ref'))}</th><th>{_e(t(lang, 'fld.severity'))}</th>"
+        f"<th>{_e(t(lang, 'fld.ref'))}</th><th>{_e(t(lang, 'fld.severity'))}</th>"
         f"<th>{_e(t(lang, 'fld.finding'))}</th>"
-        + (f"<th>{_e(t(lang, 'fld.action'))}</th>" if with_action else "")
-        + f"<th>{_e(t(lang, 'fld.due'))}</th></tr>"
+        + (
+            f"<th>{_e(t(lang, 'fld.target'))}</th><th>{_e(t(lang, 'fld.priority'))}</th>"
+            f"<th>{_e(t(lang, 'delta.status_now'))}</th>"
+            if delta
+            else f"<th>CWE</th><th class='num'>CVSS 4.0</th><th>{_e(t(lang, 'fld.priority'))}</th>"
+            f"<th>{_e(t(lang, 'fld.status'))}</th><th>{_e(t(lang, 'fld.assignee'))}</th>"
+        )
     )
     body = ""
     for f in findings:
-        loc = f["target_hostname"] + (f" · {f['endpoint']}" if f["endpoint"] else "")
-        body += (
-            f"<tr><td class='ref'>{_e(f['ref'])}</td><td>{_sev(lang, f['severity'])}</td>"
-            f"<td><b>{_e(f['title'])}</b><br><span class='subtle mono' style='font-size:8.5px'>{_e(loc)}</span></td>"
-            + (f"<td>{_e(f['mitigation']['action'])}</td>" if with_action else "")
-            + f"<td style='white-space:nowrap'>{_e((f['priority'] or '').upper())} · {_e(_due(lang, f['priority']))}</td></tr>"
+        lead = (
+            f'<td class="edge ref" style="border-left-color:{SEV_COLOR[f["severity"]]}">'
+            f"{_e(f['ref'])}</td><td>{_chip(lang, f['severity'])}</td>"
         )
-    return f'<table class="data"><thead>{head}</thead><tbody>{body}</tbody></table>'
-
-
-def _findings_index(findings: list[dict], lang: str) -> str:
-    head = (
-        f"<tr><th>{_e(t(lang, 'fld.ref'))}</th><th>{_e(t(lang, 'fld.severity'))}</th>"
-        f"<th>{_e(t(lang, 'fld.finding'))}</th><th>CVSS 4.0</th><th>{_e(t(lang, 'fld.priority'))}</th>"
-        f"<th>{_e(t(lang, 'fld.status'))}</th></tr>"
+        if delta:
+            body += (
+                f'<tr>{lead}<td class="t">{_e(f["title"])}</td>'
+                f'<td class="hst">{_e(f["target_hostname"])}</td><td>{_prio(f["priority"])}</td>'
+                f"<td>{_status_tag(lang, f['status'])}</td></tr>"
+            )
+            continue
+        score = f["cvss4_score"]
+        body += (
+            f'<tr>{lead}<td><div class="t">{_e(f["title"])}</div>'
+            f'<div class="loc">{_e(_loc(f))}</div></td>'
+            f'<td><span class="cwe">{_e(f["cwe"] or "—")}</span></td>'
+            f'<td class="num cvss"><b>{score:.1f}</b><i><u style="width:{min(score, 10) * 10:.0f}%;'
+            f'background:{SEV_COLOR[f["severity"]]}"></u></i></td>'
+            f"<td>{_prio(f['priority'])}</td><td>{_status_tag(lang, f['status'])}</td>"
+            f'<td class="as">{_e(f["assignee"] or "—")}</td></tr>'
+        )
+    return (
+        f'<div class="tw"><table class="tbl {cls}"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
     )
-    body = "".join(
-        f"<tr><td class='ref'>{_e(f['ref'])}</td><td>{_sev(lang, f['severity'])}</td>"
-        f"<td>{_e(f['title'])}<br><span class='subtle mono' style='font-size:8.5px'>"
-        f"{_e(f['target_hostname'])}{(' · ' + _e(f['endpoint'])) if f['endpoint'] else ''}</span></td>"
-        f"<td class='mono'>{f['cvss4_score']:.1f}</td><td>{_e((f['priority'] or '—').upper())}</td>"
-        f"<td>{_e(status_label(lang, f['status']))}</td></tr>"
-        for f in findings
-    )
-    return f'<table class="data"><thead>{head}</thead><tbody>{body}</tbody></table>'
 
 
 def _coverage(dataset: dict, lang: str) -> str:
+    """Scope and method, then what was tested on each target."""
+    eng = dataset["project"]
     cov = dataset["coverage"]
+    stats = dataset["stats"]
+    facts = [
+        (t(lang, "common.window"), _window(eng)),
+        (t(lang, "common.authorized_by"), eng["roe_signed_by"] or "—"),
+        (t(lang, "common.criticality"), sev_label(lang, eng["criticality"])),
+        (
+            t(lang, "common.last_scan"),
+            _fmt_dt(cov["last_scan_at"]) if cov["last_scan_at"] else t(lang, "common.no_scan"),
+        ),
+    ]
+    facts_html = "".join(
+        f'<div><span class="eb">{_e(k)}</span><b>{_e(v)}</b></div>' for k, v in facts
+    )
+    per_target = _per_target(dataset)
+    scale = max((sum(r["open"].values()) for r in per_target), default=0)
+    letters = {s: sev_label(lang, s)[:1].upper() for s in SEV_ORDER}
+
+    def open_cell(by_sev: dict[str, int], bar: bool) -> str:
+        nums = "".join(
+            f"<span{'' if by_sev[s] else ' class=z'}>{_e(letters[s])} {by_sev[s]}</span>"
+            for s in SEV_ORDER
+        )
+        return (
+            f'<td class="ob"><div class="ob-n"><b>{sum(by_sev.values())}</b>{nums}</div>'
+            f"{_thinbar(by_sev, scale) if bar else ''}</td>"
+        )
+
+    rows = ""
+    for tg, x, mine in zip(dataset["targets"], cov["targets"], per_target, strict=True):
+        profile = t(lang, "profile." + x["latest_profile"]) if x["latest_profile"] else "—"
+        if x["latest_intensity"]:
+            profile += " · " + t(lang, "intensity." + x["latest_intensity"])
+        rows += (
+            f'<tr><td><div class="ref host">{_e(x["hostname"])}</div>'
+            f'<div class="loc">{_e(_pretty(tg["type"]))}</div></td>'
+            f'<td>{_e(profile)}</td><td class="num">{x["scans"]}</td>'
+            f'<td style="white-space:nowrap">{_e(_fmt_dt(x["last_scan_at"]))}</td>'
+            f'<td class="num">{x["latest_checks"]}</td><td class="num">{x["latest_requests"]:,}</td>'
+            f'<td class="num">{mine["findings"]}</td>{open_cell(mine["open"], True)}</tr>'
+        )
+    if len(cov["targets"]) > 1:
+        rows += (
+            f'<tr class="sum"><td>{_e(_plural(lang, len(cov["targets"]), "n.target"))}</td><td></td>'
+            f'<td class="num">{cov["scans_completed"]}</td>'
+            f"<td>{_e(_fmt_dt(cov['last_scan_at']))}</td><td></td>"
+            f'<td class="num">{cov["requests_latest"]:,}</td><td class="num">{stats["total"]}</td>'
+            f"{open_cell(stats['open_by_severity'], False)}</tr>"
+        )
     head = (
-        f"<tr><th>{_e(t(lang, 'fld.target'))}</th><th>{_e(t(lang, 'cov.scans'))}</th>"
-        f"<th>{_e(t(lang, 'cov.last'))}</th><th>{_e(t(lang, 'cov.profile'))}</th>"
-        f"<th>{_e(t(lang, 'cov.checks'))}</th><th>{_e(t(lang, 'cov.requests'))}</th></tr>"
+        f"<th>{_e(t(lang, 'fld.target'))}</th><th>{_e(t(lang, 'cov.profile'))}</th>"
+        f"<th class='num'>{_e(t(lang, 'cov.scans'))}</th><th>{_e(t(lang, 'cov.last'))}</th>"
+        f"<th class='num'>{_e(t(lang, 'cov.checks'))}</th>"
+        f"<th class='num'>{_e(t(lang, 'cov.requests'))}</th>"
+        f"<th class='num'>{_e(t(lang, 'cov.findings'))}</th><th>{_e(t(lang, 'cov.open'))}</th>"
     )
-    body = "".join(
-        f"<tr><td class='mono'>{_e(x['hostname'])}</td><td>{x['scans']}</td>"
-        f"<td>{_e(_fmt_dt(x['last_scan_at']))}</td>"
-        f"<td>{_e(t(lang, 'profile.' + x['latest_profile']) if x['latest_profile'] else '—')}"
-        f"{(' · ' + _e(t(lang, 'intensity.' + x['latest_intensity']))) if x['latest_intensity'] else ''}</td>"
-        f"<td>{x['latest_checks']}</td><td class='mono'>{x['latest_requests']:,}</td></tr>"
-        for x in cov["targets"]
+    return (
+        f'<div class="scope"><p class="method">{_e(t(lang, "method.text"))}</p>'
+        f'<div class="facts">{facts_html}</div></div>'
+        f'<div class="tw"><table class="tbl tg"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{rows}</tbody></table></div>"
     )
-    return f'<table class="data"><thead>{head}</thead><tbody>{body}</tbody></table>'
 
 
 def _not_observed(dataset: dict, lang: str, num: str) -> str:
@@ -503,274 +728,548 @@ def _not_observed(dataset: dict, lang: str, num: str) -> str:
     if not items:
         return ""
     return (
-        _sec(num, t(lang, "sec.not_observed"), _plural(lang, len(items), "n.finding"))
-        + f'<div class="note">{_e(t(lang, "not_observed.text"))}</div>'
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.not_observed"), _plural(lang, len(items), "n.finding"))
+        + f'<p class="note">{_e(t(lang, "not_observed.text"))}</p>'
         + _findings_index(items, lang)
     )
 
 
 def _definitions(lang: str, num: str) -> str:
-    sev_rows = "".join(
-        f"<tr><td>{_sev(lang, s)}</td><td>{_e(t(lang, f'def.{s}'))}</td></tr>" for s in SEV_ORDER
+    scale = "".join(
+        f"<div>{_chip(lang, s)}<p>{_e(t(lang, f'def.{s}'))}</p></div>" for s in SEV_ORDER
     )
     prio_rows = "".join(
-        f"<tr><td class='mono'>{p.upper()}</td><td>{_e(t(lang, f'due.{p}'))}</td>"
+        f"<tr><td>{_prio(p)}</td><td>{_e(t(lang, f'due.{p}'))}</td>"
         f"<td>{_e(t(lang, f'urgency.{p}'))}</td></tr>"
-        for p in ("p1", "p2", "p3", "p4")
+        for p in _PRIORITIES
     )
     return (
-        _sec(num, t(lang, "sec.definitions"))
-        + f'<div class="cards2"><div class="card"><h3>{_e(t(lang, "def.sev_title"))}</h3>'
-        f'<table class="data">{sev_rows}</table></div>'
-        f'<div class="card"><h3>{_e(t(lang, "def.prio_title"))}</h3>'
-        f'<table class="data">{prio_rows}</table>'
-        f'<p class="subtle" style="margin-top:6px;font-size:8.5px">{_e(t(lang, "def.cvss"))}</p></div></div>'
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.definitions"))
+        + f'<div class="card defs"><div class="card-h"><h3>{_e(t(lang, "def.sev_title"))}</h3></div>'
+        f'<div class="defs-g">{scale}</div></div>'
+        f'<div class="card"><div class="card-h"><h3>{_e(t(lang, "def.prio_title"))}</h3></div>'
+        f'<table class="tbl prio"><tbody>{prio_rows}</tbody></table>'
+        f'<p class="small">{_e(t(lang, "def.cvss"))}</p></div>'
     )
 
 
-# ── finding detail (technical) ───────────────────────────────────────────────
+# ── finding detail (technical): the "ticket" ─────────────────────────────────
+
+_METHOD_LINE = re.compile(r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) ")
+_STATUS_LINE = re.compile(r"HTTP/[\d.]+ ")
+_COMMENT_LINE = re.compile(r"\s*(#|//)")
+_TRAILING_COMMENT = re.compile(r"\s{2,}(#|//).*$")
+
+
+def _listing(text: str, param: str = "") -> str:
+    """Evidence or code as numbered lines, lightly tinted: request and status
+    lines stand out, comments recede, and the tested parameter's value in a
+    request line is marked."""
+    out = ""
+    for raw in text.split("\n"):
+        cls, line = "", _e(raw)
+        if _COMMENT_LINE.match(raw):
+            cls = "c"
+        elif _METHOD_LINE.match(raw):
+            cls = "rq"
+            hit = re.search(r"[?&]" + re.escape(param) + r"=([^\s&]+)", raw) if param else None
+            if hit:
+                line = (
+                    f"{_e(raw[: hit.start(1)])}<mark>{_e(hit.group(1))}</mark>"
+                    f"{_e(raw[hit.end(1) :])}"
+                )
+        elif _STATUS_LINE.match(raw):
+            cls = "rs"
+        elif tail := _TRAILING_COMMENT.search(raw):
+            line = f'{_e(raw[: tail.start()])}<span class="c">{_e(tail.group())}</span>'
+        out += f'<div class="ln {cls}">{line or "&nbsp;"}</div>'
+    return out
+
+
+def _term(inner: str, label: str = "", right: str = "", cls: str = "") -> str:
+    head = (
+        f'<div class="term-h"><span><i></i>{_e(label)}</span><span>{_e(right)}</span></div>'
+        if label
+        else ""
+    )
+    return f'<div class="term {cls}">{head}<pre>{inner}</pre></div>'
 
 
 def _fix(f: dict, lang: str) -> str:
+    """The remediation panel: what to do now, what to do for good, an example,
+    and how to confirm it worked. Steps are numbered in the order shown."""
     m = f["mitigation"]
-    cols = ""
-    if m["short_term"]:
-        cols += (
-            f'<div><div class="k">{_e(t(lang, "res.short_term"))}</div>{_e(m["short_term"])}</div>'
+    n = 0
+
+    def step(title: str, body: str, cls: str = "") -> str:
+        nonlocal n
+        n += 1
+        return (
+            f'<div class="step {cls}"><span class="sn">{n}</span>'
+            f"<div><h5>{_e(title)}</h5>{body}</div></div>"
         )
-    if m["permanent_fix"]:
-        cols += f'<div><div class="k">{_e(t(lang, "res.permanent"))}</div>{_e(m["permanent_fix"])}</div>'
+
+    fixes = [
+        step(t(lang, title), f"<p>{_e(m[key])}</p>")
+        for title, key in (("res.short_term", "short_term"), ("res.permanent", "permanent_fix"))
+        if m[key]
+    ]
+    steps = (
+        f'<div class="steps{" solo" if len(fixes) == 1 else ""}">{"".join(fixes)}</div>'
+        if fixes
+        else ""
+    )
     code = (
-        f'<div class="blk" style="margin:4px 0 6px"><pre>{_e(m["code_example"])}</pre></div>'
+        _term(_listing(m["code_example"]), t(lang, "res.code"), m.get("code_language") or "")
         if m["code_example"]
         else ""
     )
-    refs = (
-        f'<div class="refs">{_e(t(lang, "res.references"))}: {" · ".join(_e(r) for r in m["references"])}</div>'
-        if m["references"]
-        else ""
-    )
-    summary = (
-        f'<p class="muted" style="margin-bottom:6px">{_e(m["summary"])}</p>' if m["summary"] else ""
-    )
-    # How the reader confirms the fix: a command and what it should show.
-    steps = "".join(
-        "<li>"
-        + (f"<code>{_e(v['run'])}</code><br>" if v["run"] else "")
-        + (_e(t(lang, "res.expect")) + ": " if v["run"] else "")
-        + f"{_e(v['expect'])}</li>"
-        for v in m.get("verify", [])
-    )
-    verify = (
-        f'<div style="margin:4px 0 6px"><div class="k">{_e(t(lang, "res.verify"))}</div>'
-        f'<ol style="margin:2px 0 0 16px;padding:0">{steps}</ol></div>'
-        if steps
-        else ""
-    )
     engine = (
-        f'<div style="margin:4px 0 6px"><div class="k">{_e(t(lang, "res.engine_advice"))}</div>'
-        f"{_e(m['engine_advice'])}</div>"
+        f'<div class="step vf"><span class="sn">·</span><div>'
+        f"<h5>{_e(t(lang, 'res.engine_advice'))}</h5><p>{_e(m['engine_advice'])}</p></div></div>"
         if m.get("engine_advice")
         else ""
     )
+    # How the reader confirms the fix: a command and what it should show.
+    checks = ""
+    for v in m.get("verify", []):
+        if v["run"]:
+            checks += _term(f'<div class="ln">{_e(v["run"])}</div>', cls="one")
+            checks += f'<p class="exp"><b>{_e(t(lang, "res.expect"))}:</b> {_e(v["expect"])}</p>'
+        else:
+            checks += f'<p class="exp">{_e(v["expect"])}</p>'
+    verify = step(t(lang, "res.verify"), checks, "vf") if checks else ""
+    refs = (
+        f'<div class="refs"><span class="eb">{_e(t(lang, "res.references"))}</span>'
+        + "".join(f'<span class="mono">{_e(r)}</span>' for r in m["references"])
+        + "</div>"
+        if m["references"]
+        else ""
+    )
+    summary = f'<p class="rem-s">{_e(m["summary"])}</p>' if m["summary"] else ""
     return (
-        f'<div class="fix blk"><div class="head"><b>{_e(t(lang, "res.title"))}: {_e(m["title"])}</b>'
-        f'<span class="src">{_e(t(lang, "src." + m["source"]))}</span></div>{summary}'
-        f'<div class="cols">{cols}</div>{code}{engine}{verify}{refs}</div>'
+        f'<div class="rem"><div class="rem-h"><h4>{_e(t(lang, "res.title"))}: {_e(m["title"])}</h4>'
+        f'<span class="stack">{_e(t(lang, "src." + m["source"]))}</span></div>{summary}'
+        f"{steps}{code}{engine}{verify}{refs}</div>"
     )
 
 
+_CHECK = (
+    '<svg width="9" height="9" viewBox="0 0 10 10"><path d="M1.8 5.4 4 7.6l4.3-5" fill="none" '
+    f'stroke="{theme.LIME}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+)
+
+
 def _finding_detail(f: dict, lang: str) -> str:
+    sev = f["severity"]
     cwe = f["cwe"] + (f" · {f['cwe_name']}" if f["cwe_name"] else "")
-    facts = [
-        (t(lang, "fld.target"), f["target_hostname"]),
-        (
-            t(lang, "fld.location"),
-            (f["endpoint"] or "—")
-            + (f" · {f['param']}" if f["param"] and f["param"] != f["cve"] else ""),
-        ),
-        (t(lang, "fld.status"), status_label(lang, f["status"])),
-        ("CWE", cwe or "—"),
-        ("OWASP", f["owasp_label"] or "—"),
-        (
-            t(lang, "fld.priority"),
-            f"{(f['priority'] or '—').upper()} · {_due(lang, f['priority'])}",
-        ),
-        (t(lang, "fld.confidence"), t(lang, f"conf.{f['confidence']}")),
+    location = (f["endpoint"] or "—") + (
+        f" · {f['param']}" if f["param"] and f["param"] != f["cve"] else ""
+    )
+    # (label, value, set in monospace)
+    facts: list[tuple[str, str, bool]] = [
+        (t(lang, "fld.target"), f["target_hostname"], True),
+        (t(lang, "fld.location"), location, True),
+        ("CWE", cwe or "—", False),
+        ("OWASP", f["owasp_label"] or "—", False),
+        (t(lang, "fld.confidence"), t(lang, f"conf.{f['confidence']}"), False),
         (
             t(lang, "fld.seen"),
             f"{_fmt_dt(f['last_seen_at'])} · {_plural(lang, f['times_seen'], 'n.time')}",
+            False,
         ),
         (
             t(lang, "fld.engine"),
             t(lang, "engine." + f["engine"])
             + (" · " + t(lang, "fld.manual") if f["is_manual"] else ""),
+            False,
         ),
+        (t(lang, "fld.assignee"), f["assignee"] or "—", False),
     ]
     if f["cve"]:
-        facts.insert(5, ("CVE", f["cve"]))
-    if f["assignee"]:
-        facts.append((t(lang, "fld.assignee"), f["assignee"]))
+        facts.insert(4, ("CVE", f["cve"], True))
     if f["risk_accepted_until"]:
-        facts.append((t(lang, "fld.risk_until"), _fmt_dt(f["risk_accepted_until"])))
+        facts.append((t(lang, "fld.risk_until"), _fmt_dt(f["risk_accepted_until"]), False))
+    facts_html = "".join(
+        f'<div><div class="eb">{_e(k)}</div><div class="v{" mono" if mono else ""}">{_e(v)}</div></div>'
+        for k, v, mono in facts
+    )
+
+    due = (
+        f'<span class="tic-due">{_e(t(lang, "key.fix_within", due=_due(lang, f["priority"])))}</span>'
+        if f["priority"]
+        else ""
+    )
+    vector = f'<div class="tic-vec">{_e(f["cvss4_vector"])}</div>' if f["cvss4_vector"] else ""
+    confirmed = (
+        f'<div class="tic-conf">{_CHECK}{_e(t(lang, "tk.confirmed"))}</div>'
+        if f["severity_confirmed"]
+        else ""
+    )
+    score = f["cvss4_score"]
+    steps = "".join(
+        f"<i{f' style=background:{SEV_COLOR[sev]}' if i < round(score) else ''}></i>"
+        for i in range(10)
+    )
+    cvss3 = (
+        f'<div class="tic-s2"><span>CVSS 3.x</span><b>{f["cvss3_score"]:.1f}</b></div>'
+        if f["cvss3_score"]
+        else ""
+    )
+
+    def block(label: str, inner: str) -> str:
+        return f'<div class="blk"><div class="bl">{_e(label)}</div>{inner}</div>'
+
+    body = ""
+    if f["description"]:
+        body += block(t(lang, "fld.description"), f'<p class="desc">{_e(f["description"])}</p>')
+    if f["evidence"]:
+        body += block(t(lang, "fld.evidence"), _term(_listing(f["evidence"], f["param"])))
     if f["trace"]:
         tr = f["trace"]
-        facts.append((t(lang, "fld.trace"), f"{tr['method']} {tr['path']}"))
-    facts_html = "".join(
-        f'<div><div class="k">{_e(k)}</div><div class="v">{_e(str(v))}</div></div>'
-        for k, v in facts
-    )
-    vector = (
-        f'<div class="blk"><div class="k">CVSS 4.0</div><div class="mono" style="font-size:8.5px">{_e(f["cvss4_vector"])}</div></div>'
-        if f["cvss4_vector"]
-        else ""
-    )
-    desc = (
-        f'<div class="blk"><div class="k">{_e(t(lang, "fld.description"))}</div>{_e(f["description"])}</div>'
-        if f["description"]
-        else ""
-    )
-    evidence = (
-        f'<div class="blk"><div class="k">{_e(t(lang, "fld.evidence"))}</div><pre>{_e(f["evidence"])}</pre></div>'
-        if f["evidence"]
-        else ""
-    )
-    notes = (
-        f'<div class="blk"><div class="k">{_e(t(lang, "fld.fix_note"))}</div>{_e(f["fix_note"])}</div>'
-        if f["fix_note"]
-        else ""
-    )
-    score = f"{f['cvss4_score']:.1f}" if f["cvss4_score"] > 0 else "—"
-    return (
-        f'<div class="finding"><div class="fh" style="border-left-color:{SEV_COLOR[f["severity"]]}">'
-        f'<div><div class="ref">{_e(f["ref"])} · {_sev(lang, f["severity"])}</div><div class="t">{_e(f["title"])}</div></div>'
-        f'<div class="score"><div class="n">{score}</div><div class="l">CVSS 4.0</div></div></div>'
-        f'<div class="fb"><div class="facts">{facts_html}</div>{desc}{vector}{evidence}{_fix(f, lang)}{notes}</div></div>'
-    )
+        cells = [
+            (t(lang, "trace.function"), tr["function_name"], False),
+            (t(lang, "trace.operation"), f"{tr['method']} {tr['path']}", True),
+            (t(lang, "trace.spec"), tr["spec_filename"] or "—", True),
+            (t(lang, "trace.section"), tr["source_section"] or "—", False),
+        ]
+        body += block(
+            t(lang, "fld.trace"),
+            '<div class="trace">'
+            + "".join(
+                f'<div><span class="eb">{_e(k)}</span><b{" class=mono" if mono else ""}>{_e(v)}</b></div>'
+                for k, v, mono in cells
+            )
+            + "</div>",
+        )
+    body += _fix(f, lang)
+    if f["fix_note"]:
+        body += block(t(lang, "fld.fix_note"), f'<p class="desc">{_e(f["fix_note"])}</p>')
+
+    return f"""<article class="tic">
+  <header class="tic-h" style="border-left-color:{SEV_COLOR[sev]}">
+    <div class="tic-hl">
+      <div class="tic-tags"><span class="tic-ref">{_e(f["ref"])}</span>{_chip(lang, sev)}{_prio(f["priority"])}{due}{_status_tag(lang, f["status"], "dk")}</div>
+      <h3>{_e(f["title"])}</h3>
+      {vector}{confirmed}
+    </div>
+    <div class="tic-score"><div class="eb">CVSS 4.0</div><b>{f"{score:.1f}" if score > 0 else "—"}</b><div class="tic-m">{steps}</div>{cvss3}</div>
+  </header>
+  <div class="tic-meta">{facts_html}</div>
+  <div class="tic-body">{body}</div>
+</article>"""
 
 
 # ── documents ────────────────────────────────────────────────────────────────
 
 
-def _doc(lang: str, inner: str) -> str:
+def _doc(lang: str, kind: str, inner: str) -> str:
+    title = t(lang, f"title.{kind}")
+    css = stylesheet(t(lang, "common.footer"), title)
     return (
         f"<!doctype html><html lang='{_e(lang)}'><head><meta charset='utf-8'>"
-        f"<style>{_css(lang)}</style></head><body>{inner}</body></html>"
+        f"<title>{_e(title)}</title><style>{css}</style></head><body>{inner}</body></html>"
     )
 
 
 def _executive(dataset: dict, lang: str) -> str:
     # Open findings, most urgent first (the dataset is already in priority order).
-    active = [f for f in dataset["findings"] if f["status"] not in _DONE]
-    key = active[:12]
-    key_html = (
-        _sec("02", t(lang, "sec.key_findings"), _plural(lang, len(active), "n.open"))
-        + _key_findings(key, lang)
-        + (
-            f'<p class="subtle" style="font-size:8.5px;margin-top:4px">'
-            f"{_e(t(lang, 'exec.more', n=len(active) - len(key)))}</p>"
+    active = [f for f in dataset["findings"] if _active(f)]
+    key = active[:_KEY_FINDINGS]
+    key_html = ""
+    if key:
+        more = (
+            f'<div class="more"><i></i>{_e(t(lang, "exec.more", n=len(active) - len(key)))}</div>'
             if len(active) > len(key)
             else ""
         )
-        if key
-        else ""
-    )
+        key_html = (
+            _sec("02", t(lang, "sec.key_findings"), _plural(lang, len(active), "n.open"))
+            + _schedule(active, lang)
+            + _key_findings(key, lang)
+            + more
+            + '<div class="sec-gap"></div>'
+        )
     return (
         _cover(dataset, lang, "executive")
-        + _overview(dataset, lang, "01")
-        + '<div class="page-break"></div>'
+        + _band(dataset, lang, "executive", "01")
+        + '<main class="flow">'
+        + _dash(dataset, lang)
+        + '<section class="sec">'
         + key_html
-        + '<div class="avoid">'
-        + _sec("03", t(lang, "sec.coverage"))
-        + f'<p class="muted">{_e(t(lang, "method.text"))}</p>'
+        + _sec("03", t(lang, "sec.coverage"), _plural(lang, len(dataset["targets"]), "n.target"))
         + _coverage(dataset, lang)
-        + "</div>"
         + _not_observed(dataset, lang, "04")
+        + "</section></main>"
     )
 
 
-_DONE = {"closed", "remediated", "risk_accepted", "false_positive"}
+def _summary_cards(dataset: dict, lang: str) -> str:
+    s = dataset["stats"]
+    sev_legend = "".join(
+        f"<span>{_sw(SEV_COLOR[k])}{_e(sev_label(lang, k))} <b>{s['by_severity'][k]}</b></span>"
+        for k in SEV_ORDER
+    )
+    status_legend = "".join(
+        f"<span>{_sw(STATUS[g][0])}{_e(t(lang, f'group.{g}'))} <b>{s['by_status_group'][g]}</b></span>"
+        for g in STATUS_ORDER
+    )
+    total = _plural(lang, s["total"], "n.finding")
+    return (
+        f'<div class="grid sumg"><div class="card big"><div class="eb">{_e(t(lang, "sum.in_report"))}</div>'
+        f'<b>{s["total"]}</b><div class="big-s"><span><b>{s["open"]}</b> {_e(t(lang, "sum.open"))}</span>'
+        f"<span><b>{s['total'] - s['open']}</b> {_e(t(lang, 'sum.closed'))}</span></div></div>"
+        f'<div class="card"><div class="card-h"><h3>{_e(t(lang, "chart.sev_all"))}</h3>'
+        f"<span>{_e(total)}</span></div>"
+        f"{_segbar([(s['by_severity'][k], *SEVERITY[k]) for k in SEV_ORDER])}"
+        f'<div class="lgi">{sev_legend}</div></div>'
+        f'<div class="card"><div class="card-h"><h3>{_e(t(lang, "chart.status"))}</h3>'
+        f"<span>{_e(total)}</span></div>{_segbar(_status_parts(s['by_status_group']))}"
+        f'<div class="lgi">{status_legend}</div></div></div>'
+    )
 
 
 def _technical(dataset: dict, lang: str) -> str:
     stats = dataset["stats"]
-    sections = [
-        ("01", t(lang, "sec.overview")),
-        ("02", t(lang, "sec.coverage")),
-        ("03", t(lang, "sec.index")),
-        ("04", t(lang, "sec.details")),
+    n_findings = _plural(lang, stats["total"], "n.finding")
+    toc = [
+        ("01", t(lang, "sec.overview"), ""),
+        ("02", t(lang, "sec.coverage"), _plural(lang, len(dataset["targets"]), "n.target")),
+        ("03", t(lang, "sec.index"), n_findings),
+        ("04", t(lang, "sec.details"), n_findings),
     ]
     if dataset["not_observed"]:
-        sections.append(("A", t(lang, "sec.not_observed")))
-    sections.append(("B", t(lang, "sec.definitions")))
-    toc = "".join(f"<tr><td>{n}</td><td>{_e(title)}</td></tr>" for n, title in sections)
-    contents = (
-        f'<div><h3 class="eyebrow" style="margin-bottom:4px">{_e(t(lang, "sec.contents"))}</h3>'
-        f'<table class="toc">{toc}</table></div>'
-    )
+        toc.append(
+            (
+                "A",
+                t(lang, "sec.not_observed"),
+                _plural(lang, len(dataset["not_observed"]), "n.finding"),
+            )
+        )
+    toc.append(("B", t(lang, "sec.definitions"), ""))
     details = "".join(_finding_detail(f, lang) for f in dataset["findings"]) or (
         f'<p class="muted">{_e(t(lang, "exec.clean"))}</p>'
     )
     return (
-        _cover(dataset, lang, "technical", extra=contents)
-        + _overview(dataset, lang, "01")
-        + '<div class="page-break"></div>'
-        + _sec("02", t(lang, "sec.coverage"))
-        + f'<p class="muted">{_e(t(lang, "method.text"))}</p>'
+        _cover(dataset, lang, "technical", toc)
+        + _band(dataset, lang, "technical", "01")
+        + '<main class="flow">'
+        + _dash(dataset, lang)
+        + '<section class="sec">'
+        + _sec("02", t(lang, "sec.coverage"), _plural(lang, len(dataset["targets"]), "n.target"))
         + _coverage(dataset, lang)
-        + _sec("03", t(lang, "sec.index"), _plural(lang, stats["total"], "n.finding"))
-        + _findings_index(dataset["findings"], lang)
-        + '<div class="page-break"></div>'
-        + _sec("04", t(lang, "sec.details"))
+        + '<div class="sec-gap"></div>'
+        + _sec("03", t(lang, "sec.index"), n_findings)
+        + _summary_cards(dataset, lang)
+        + (_findings_index(dataset["findings"], lang) if dataset["findings"] else "")
+        + '</section><section class="sec">'
+        + _sec("04", t(lang, "sec.details"), n_findings)
         + details
         + _not_observed(dataset, lang, "A")
         + _definitions(lang, "B")
+        + "</section></main>"
+    )
+
+
+def _arrow(direction: str, colour: str, size: int = 11) -> str:
+    if direction == "none":
+        return (
+            f'<svg width="{size}" height="{size}" viewBox="0 0 10 10"><path d="M2 5h6" '
+            f'stroke="{colour}" stroke-width="1.8" stroke-linecap="round"/></svg>'
+        )
+    flip = ' style="transform:rotate(180deg)"' if direction == "out" else ""
+    return (
+        f'<svg width="{size}" height="{size}" viewBox="0 0 10 10"{flip}><path d="M5 8.5v-7M2 4.2 5 1.2l3 3" '
+        f'fill="none" stroke="{colour}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    )
+
+
+_DIR_COLOUR = {"into": theme.DELTA_ADDED, "out": theme.DELTA_REMOVED, "none": "#8e8e96"}
+_DIR_LABEL = {"into": "delta.into", "out": "delta.out", "none": "delta.no_effect"}
+
+
+def _direction(group: str) -> str:
+    return "into" if group in INTO_OPEN else "out" if group in OUT_OF_OPEN else "none"
+
+
+def _axis_step(peak: int) -> int:
+    """The tick spacing that fits ``peak`` on a five-division axis."""
+    for magnitude in (1, 10, 100, 1000, 10000):
+        for base in (1, 2, 5):
+            if base * magnitude * 5 >= peak:
+                return base * magnitude
+    return max(1, math.ceil(peak / 5))
+
+
+def _waterfall(
+    lang: str, base: int, now: int, moves: list[tuple[str, str, int]], dates: tuple[str, str]
+) -> str:
+    """How the open count moved from the previous report to this one: a bar per
+    group, drawn from the running total, between the two totals. Every bar
+    carries its signed count and the total it leaves behind."""
+    rows: list[dict] = [
+        {
+            "kind": "tt",
+            "label": t(lang, "delta.prev"),
+            "sub": dates[0],
+            "lo": 0,
+            "hi": base,
+            "to": base,
+        }
+    ]
+    run = base
+    for label, direction, count in moves:
+        to = run + count if direction == "into" else run - count
+        rows.append(
+            {
+                "kind": "up" if direction == "into" else "dn",
+                "label": label,
+                "sub": "",
+                "lo": min(run, to),
+                "hi": max(run, to),
+                "to": to,
+                "count": count,
+            }
+        )
+        run = to
+    rows.append(
+        {
+            "kind": "tt",
+            "label": t(lang, "delta.now"),
+            "sub": dates[1],
+            "lo": 0,
+            "hi": now,
+            "to": now,
+        }
+    )
+    step = _axis_step(max([r["hi"] for r in rows] + [1]))
+    scale = step * 5
+
+    def pct(v: float) -> str:
+        return f"{v / scale * 100:.2f}%"
+
+    html = ""
+    for i, r in enumerate(rows):
+        value = (
+            f"<b>{r['to']}</b>"
+            if r["kind"] == "tt"
+            else f"<b>{'+' if r['kind'] == 'up' else '−'}{r['count']}</b><em>{r['to']}</em>"
+        )
+        link = f'<s style="left:{pct(r["to"])}"></s>' if i + 1 < len(rows) else ""
+        sub = f"<small>{_e(r['sub'])}</small>" if r["sub"] else ""
+        html += (
+            f'<div class="wf-r {r["kind"]}"><div class="wf-l"><span>{_e(r["label"])}</span>{sub}</div>'
+            f'<div class="wf-p"><i style="left:{pct(r["lo"])};width:{pct(r["hi"] - r["lo"])}"></i>{link}'
+            f'<span class="wf-v" style="left:{pct(r["hi"])}">{value}</span></div></div>'
+        )
+    ticks = "".join(f'<u style="left:{i * 20}%">{i * step}</u>' for i in range(6))
+    return (
+        html + f'<div class="wf-r ax"><div class="wf-l"></div><div class="wf-p">{ticks}</div></div>'
     )
 
 
 def _delta(dataset: dict, lang: str, delta: dict | None, base_meta: dict | None) -> str:
     d = delta or {}
+    eng = dataset["project"]
+    meta = dataset["meta"]
     since = _fmt_dt(base_meta["generated_at"]) if base_meta else t(lang, "delta.baseline")
-    groups = [(key, d.get(name, [])) for key, name in DELTA_GROUPS]
+    generated = _fmt_dt(meta["generated_at"])
     removed = d.get("removed", [])
-    # The six tiles are the groups that add up to the net change; findings that
-    # no longer exist at all are counted with the other closures.
-    tiles = "".join(
-        f'<div class="tile"><div class="n">'
-        f"{len(items) + (len(removed) if key == 'delta.closed_other' else 0)}"
-        f'</div><div class="l">{_e(t(lang, key))}</div></div>'
-        for key, items in groups[:6]
+    # (i18n key, group, findings, count). Findings that no longer exist at all
+    # are counted with the other closures, so the groups add up to the net change.
+    groups = [
+        (
+            key,
+            name,
+            d.get(name, []),
+            len(d.get(name, [])) + (len(removed) if name == "closed_other" else 0),
+        )
+        for key, name in DELTA_GROUPS
+    ]
+    base, now, net = d.get("open_base", 0), d.get("open_now", 0), d.get("net_change", 0)
+    wide = " wide" if max(base, now) > 999 else ""
+    net_line = t(lang, "delta.net", n=f"{net:+d}", base=base, now=now)
+    moves = [
+        (t(lang, key), _direction(name), count)
+        for key, name, _, count in groups
+        if _direction(name) != "none" and count
+    ]
+    legend = "".join(
+        f'<span><i style="background:{colour}"></i>{_e(t(lang, key))}</span>'
+        for key, colour in (
+            ("delta.into", theme.DELTA_ADDED),
+            ("delta.out", theme.DELTA_REMOVED),
+            ("delta.total", theme.DELTA_TOTAL),
+        )
     )
-    sections = ""
-    for key, items in groups:
-        if items:
-            sections += _sec(
-                "·", t(lang, key), _plural(lang, len(items), "n.finding")
-            ) + _key_findings(items, lang)
-        if key == "delta.closed_other" and removed:
+    hero = f"""<header class="band dh">
+  <div class="band-top">{_brand(24, "sm")}<span class="conf">{_e(t(lang, "common.confidential"))}</span></div>
+  <div class="dh-t">
+    <div><div class="c-eb">{_e(t(lang, "cover.eyebrow"))}</div><h1>{_e(t(lang, "title.delta"))}</h1><div class="dh-o">{_e(eng["organization"])}<span> — {_e(eng["name"])}</span></div></div>
+    <dl class="dh-m"><div><dt>{_e(t(lang, "delta.since"))}</dt><dd>{_e(since)}</dd></div><div><dt>{_e(t(lang, "common.window"))}</dt><dd>{_e(_window(eng))}</dd></div><div><dt>{_e(t(lang, "common.generated"))}</dt><dd>{_e(generated)} · {_e(meta["generated_by"])}</dd></div></dl>
+  </div>
+  <div class="dh-hero">
+    <div class="dh-n{wide}"><span class="eb">{_e(t(lang, "delta.open_prev"))}</span><b class="was">{base}</b></div>
+    <svg class="dh-ar" viewBox="40 0 80 40" width="80" height="40"><path d="M42 20h66" stroke="{theme.LIME}" stroke-width="4" stroke-linecap="round"/><path d="M96 6l14 14-14 14" fill="none" stroke="{theme.LIME}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="dh-n{wide}"><span class="eb">{_e(t(lang, "delta.open_now"))}</span><b>{now}</b></div>
+    <div class="dh-net"><div class="net"><b>{_signed(net)}</b><span>{_e(t(lang, "delta.net_label"))}</span></div><p>{_e(net_line)}</p></div>
+  </div>
+  <div class="wf">
+    <div class="wf-h"><h3>{_e(t(lang, "delta.how", base=base, now=now))}</h3><div class="wf-k">{legend}</div></div>
+    {_waterfall(lang, base, now, moves, (since, generated))}
+  </div>
+</header>"""
+
+    tiles = ""
+    lists = ""
+    for key, name, items, count in groups:
+        direction = _direction(name)
+        sign = ("+" if direction == "into" else "−" if direction == "out" else "") if count else ""
+        icon = f'<span class="g-i">{_arrow(direction, _DIR_COLOUR[direction])}</span>'
+        tiles += (
+            f'<div class="card g {direction}"><div class="g-t">{icon}'
+            f'<span class="eb">{_e(t(lang, _DIR_LABEL[direction]))}</span></div>'
+            f'<b>{sign}{count}</b><span class="g-l">{_e(t(lang, key))}</span></div>'
+        )
+        gone = ""
+        if name == "closed_other" and removed:
             titles = "; ".join(str(r.get("title") or r.get("id")) for r in removed)
-            sections += f"<p>{_e(t(lang, 'delta.removed', n=len(removed), titles=titles))}</p>"
-    if not sections:
-        sections = f"<p>{_e(t(lang, 'delta.none'))}</p>"
-    net = d.get("net_change", 0)
-    net_line = t(
-        lang, "delta.net", n=f"{net:+d}", base=d.get("open_base", 0), now=d.get("open_now", 0)
-    )
+            gone = (
+                f'<p class="note">{_e(t(lang, "delta.removed", n=len(removed), titles=titles))}</p>'
+            )
+        if items or gone:
+            table = _findings_index(items, lang, "dt") if items else ""
+            lists += (
+                f'<section class="dl"><div class="dl-h">{icon}<h3>{_e(t(lang, key))}</h3>'
+                f'<span class="dl-c">{count}</span><i class="sh-r"></i>'
+                f'<span class="eb">{_e(t(lang, _DIR_LABEL[direction]))}</span></div>{table}{gone}</section>'
+            )
+    if not lists:
+        lists = f'<p class="note">{_e(t(lang, "delta.none"))}</p>'
     return (
-        _cover(dataset, lang, "delta")
+        hero
+        + '<main class="flow">'
         + _sec("01", t(lang, "sec.changes"), f"{t(lang, 'delta.since')}: {since}")
-        + f'<p class="summary">{_e(net_line)}</p>'
-        + f'<div class="tiles tiles-6">{tiles}</div>'
-        + sections
-        + _overview(dataset, lang, "02")
+        + f'<div class="grid gt">{tiles}</div>'
+        + '<section class="sec">'
+        + _sec("02", t(lang, "delta.moved"), f"{since} – {generated}")
+        + lists
+        + '</section><section class="sec">'
+        + _sec("03", t(lang, "sec.overview"))
+        + f'<p class="plain">{_e(" ".join(_narrative(dataset, lang)))}</p>'
+        + _dash(dataset, lang)
+        + "</section></main>"
     )
 
 
 def _closure(dataset: dict, lang: str) -> str:
     eng = dataset["project"]
     stats = dataset["stats"]
-    p = [
-        t(lang, "closure.subject", eng=eng["name"]),
+    meta = dataset["meta"]
+    today = _fmt_dt(date.today().isoformat())
+    paragraphs = [
         t(lang, "closure.body1", org=eng["organization"], eng=eng["name"], window=_window(eng)),
         t(
             lang,
@@ -781,17 +1280,49 @@ def _closure(dataset: dict, lang: str) -> str:
         ),
         t(lang, "closure.body3"),
     ]
-    body = "".join(f"<p>{_e(x)}</p>" for x in p)
-    sign = (
-        f'<div class="sign"><p>{_e(t(lang, "closure.regards"))}</p>'
-        f'<p><strong>RiftScope</strong><br><span class="muted">{_e(t(lang, "closure.prepared_by"))}: '
-        f"{_e(dataset['meta']['generated_by'])}</span><br>"
-        f'<span class="muted">{_fmt_dt(date.today().isoformat())}</span></p></div>'
+    rail = [
+        (t(lang, "common.date"), today),
+        (t(lang, "common.prepared_for"), eng["organization"]),
+        (t(lang, "common.project"), eng["name"]),
+        (t(lang, "common.window"), _window(eng)),
+        (t(lang, "common.authorized_by"), eng["roe_signed_by"] or "—"),
+        (t(lang, "closure.prepared_by"), meta["generated_by"]),
+    ]
+    rail_html = "".join(
+        f'<div><span class="eb">{_e(k)}</span><b>{_e(v)}</b></div>' for k, v in rail
     )
-    return (
-        _cover(dataset, lang, "closure", with_rating=False)
-        + f'<div class="letter">{body}{sign}</div>'
+    resolved, accepted = stats["resolved"], stats["risk_accepted"]
+    resolved_c, accepted_c = STATUS["resolved"][0], STATUS["risk_accepted"][0]
+    bar = "".join(
+        f'<i style="flex:{n} 0 0;background:{colour}"></i>'
+        for n, colour in ((resolved, resolved_c), (accepted, accepted_c))
+        if n
     )
+    return f"""<header class="band lh">
+  <div class="lh-r">{_brand(38)}<div class="lh-t"><span class="conf">{_e(t(lang, "common.confidential"))}</span><b>{_e(t(lang, "title.closure"))}</b></div></div>
+  <div class="lh-s"></div>
+</header>
+<main class="flow">
+  <div class="lt">
+    <aside class="rail">{rail_html}</aside>
+    <div class="letter">
+      <div class="date">{_e(today)}</div>
+      <div class="to">{_e(eng["organization"])}<span>{_e(eng["name"])}</span></div>
+      <h1 class="subj">{_e(t(lang, "closure.subject", eng=eng["name"]))}</h1>
+      {"".join(f"<p>{_e(p)}</p>" for p in paragraphs)}
+      <div class="sumstrip">
+        <div><b>{stats["total"]}</b><span>{_e(t(lang, "closure.found"))}</span></div>
+        <div><b>{resolved}</b><span>{_sw(resolved_c)}{_e(t(lang, "closure.remediated"))}</span></div>
+        <div><b>{accepted}</b><span>{_sw(accepted_c)}{_e(t(lang, "closure.accepted"))}</span></div>
+      </div>
+      <div class="cbar">{bar}</div>
+      <div class="sign">
+        <p class="rg">{_e(t(lang, "closure.regards"))}</p>
+        <div class="sig">{_mark(40)}<div><b>RiftScope</b><span>{_e(t(lang, "closure.prepared_by"))}: {_e(meta["generated_by"])}</span></div></div>
+      </div>
+    </div>
+  </div>
+</main>"""
 
 
 def render_html(
@@ -807,4 +1338,4 @@ def render_html(
         inner = _closure(dataset, lang)
     else:
         inner = _cover(dataset, lang, kind)
-    return _doc(lang, inner)
+    return _doc(lang, kind, inner)

@@ -462,7 +462,7 @@ def test_delta_report_end_to_end(client, make_user, login, make_target, db) -> N
         page = html_r.render_html(data, "delta", lang, delta, None)
         assert closed_label in page and other_label in page and net in page
         assert "Turns out to be a false positive" in page and "Deleted finding" in page
-        assert page.count('class="tile"') >= 6
+        assert page.count('<div class="card g ') == 8  # one tile per group
         doc = Document(io.BytesIO(docx_report.render_docx(data, "delta", lang, delta, None)))
         text = "\n".join(p.text for p in doc.paragraphs)
         assert f"{closed_label} (1)" in text and f"{other_label} (1)" in text and net in text

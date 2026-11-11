@@ -17,6 +17,7 @@ const REPORT = {
   content_type: "application/pdf",
   size: 2048,
   finding_count: 3,
+  targets: [],
   base_report_id: null,
   generated_by_name: "Lead",
   created_at: "2026-11-01T00:00:00Z",
