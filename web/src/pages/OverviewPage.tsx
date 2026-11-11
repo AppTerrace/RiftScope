@@ -553,7 +553,9 @@ export function OverviewPage() {
       count: drafts,
     });
   }
-  const unverified = targets.data?.filter((t) => t.verification_status !== "verified").length ?? 0;
+  // A mobile app is analysed from its file: there is no ownership to verify.
+  const unverified =
+    targets.data?.filter((t) => t.type !== "mobile_app" && t.verification_status !== "verified").length ?? 0;
   if (unverified > 0 && can("targets:verify")) {
     attention.push({
       id: "unverified",

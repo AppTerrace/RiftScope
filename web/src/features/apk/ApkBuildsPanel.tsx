@@ -23,17 +23,18 @@ import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
+import type { Target } from "@/lib/types";
 import type { ApkAnalysis, ApkAnalysisDetail } from "@/lib/types_apk";
 import { usePagination } from "@/lib/usePagination";
+import { apkAnalysed } from "./analysed";
 import { ApkAnalysisDialog } from "./ApkAnalysisDialog";
 import { versionLabel } from "./version";
 
 const PAGE_SIZE = 5;
 
-/** The target's Android app: upload a build (APK) to have it analysed, and the
- *  builds analysed so far. What an analysis finds lands in the target's
- *  findings; this panel is the record of each build. */
-export function ApkPanel({ targetId }: { targetId: string }) {
+/** A mobile app target's builds — where another target has its scans. Upload
+ *  the next build to see what it fixed and what it brought back. */
+export function ApkBuildsPanel({ target }: { target: Target }) {
   const { can } = useAuth();
   const canRun = can("scans:run");
   const qc = useQueryClient();
@@ -41,59 +42,26 @@ export function ApkPanel({ targetId }: { targetId: string }) {
   const [openId, setOpenId] = useState<string | null>(null);
 
   const query = useQuery({
-    queryKey: ["target", targetId, "apk"],
-    queryFn: () => api.get<ApkAnalysis[]>(`/targets/${targetId}/apk`),
+    queryKey: ["target", target.id, "apk"],
+    queryFn: () => api.get<ApkAnalysis[]>(`/targets/${target.id}/apk`),
   });
   const all = query.data ?? [];
   const paging = usePagination(all, PAGE_SIZE);
 
   const analyse = useMutation({
-    mutationFn: (file: File) => api.postFile<ApkAnalysisDetail>(`/targets/${targetId}/apk`, file),
+    mutationFn: (file: File) => api.postFile<ApkAnalysisDetail>(`/targets/${target.id}/apk`, file),
     onSuccess: (a) => {
-      qc.invalidateQueries({ queryKey: ["target", targetId, "apk"] });
-      // What it found belongs on this page straight away.
-      qc.invalidateQueries({ queryKey: ["target", targetId, "findings"] });
-      qc.invalidateQueries({ queryKey: ["audit", "target", targetId] });
-      qc.invalidateQueries({ queryKey: ["findings"] });
-      qc.setQueryData(["apk", a.id], a);
+      apkAnalysed(qc, a);
       setOpenId(a.id);
-      const n = a.findings_total;
-      toast(`Analysed ${a.app_label || a.package}`, {
-        tone: a.partial_reason ? "default" : "success",
-        description:
-          `${n} finding${n === 1 ? "" : "s"}, ${a.findings_new} new` +
-          (a.findings_reopened ? `, ${a.findings_reopened} reopened` : "") +
-          (a.partial_reason ? " — some checks could not look at everything" : ""),
-      });
     },
     onError: (e) => toast("Couldn't analyse this file", { tone: "error", description: (e as ApiError).message }),
   });
 
-  const pick = (
-    <>
-      <input
-        ref={fileRef}
-        type="file"
-        accept=".apk,application/vnd.android.package-archive"
-        className="hidden"
-        aria-label="APK file"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) analyse.mutate(f);
-          e.target.value = ""; // the same file can be picked again
-        }}
-      />
-      <Button size="sm" variant="secondary" disabled={analyse.isPending} onClick={() => fileRef.current?.click()}>
-        <Upload /> Analyse APK
-      </Button>
-    </>
-  );
-
   return (
     <Panel className="overflow-hidden">
       <PanelHeader
-        eyebrow="Mobile app"
-        title="APK analysis"
+        eyebrow="Static analysis"
+        title="Builds"
         actions={
           <>
             {all.length > 0 && (
@@ -101,7 +69,25 @@ export function ApkPanel({ targetId }: { targetId: string }) {
                 {all.length} {all.length === 1 ? "build" : "builds"}
               </Badge>
             )}
-            {canRun && pick}
+            {canRun && (
+              <>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".apk,application/vnd.android.package-archive"
+                  className="hidden"
+                  aria-label="APK file"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) analyse.mutate(f);
+                    e.target.value = ""; // the same file can be picked again
+                  }}
+                />
+                <Button size="sm" variant="primary" disabled={analyse.isPending} onClick={() => fileRef.current?.click()}>
+                  <Upload /> Analyse a build
+                </Button>
+              </>
+            )}
           </>
         }
       />
@@ -115,29 +101,24 @@ export function ApkPanel({ targetId }: { targetId: string }) {
         </div>
       )}
       {query.isPending ? (
-        <TableSkeleton rows={2} cols={5} />
+        <TableSkeleton rows={2} cols={4} />
       ) : query.isError ? (
         <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
       ) : all.length === 0 ? (
         <EmptyState
           icon={Smartphone}
-          title="No app analysed yet"
-          description={
-            canRun
-              ? "Upload the Android app (APK) that talks to this target. It is read here — never installed, run or sent anywhere — and what it finds joins this target's findings."
-              : "When someone uploads this target's Android app (APK), its analysis appears here."
-          }
+          title="No build analysed yet"
+          description={`Upload an APK of ${target.hostname}. It is read here — never installed, run or sent anywhere.`}
         />
       ) : (
         <>
-          <Table className="@max-2xl:[&_tr>*:nth-child(4)]:hidden @max-md:[&_tr>*:nth-child(2)]:hidden" framed={false}>
+          <Table className="@max-xl:[&_tr>*:nth-child(3)]:hidden" framed={false}>
             <Thead>
               <Tr>
-                <Th>App</Th>
-                <Th>Version</Th>
+                <Th>Build</Th>
                 <Th>Findings</Th>
                 <Th>SDK</Th>
-                <Th className="text-right">When</Th>
+                <Th className="text-right">Analysed</Th>
               </Tr>
             </Thead>
             <Tbody>
@@ -147,18 +128,17 @@ export function ApkPanel({ targetId }: { targetId: string }) {
                     {/* A real button, so the analysis opens from the keyboard too. */}
                     <button
                       type="button"
-                      className="block text-left text-sm text-fg hover:underline"
-                      aria-label={`Open the analysis of ${a.app_label || a.package} ${versionLabel(a)}, ${relativeTime(a.created_at)}`}
+                      className="block text-left font-mono text-xs text-fg hover:underline"
+                      aria-label={`Open the analysis of build ${versionLabel(a)}, ${relativeTime(a.created_at)}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         setOpenId(a.id);
                       }}
                     >
-                      {a.app_label || a.package}
+                      {versionLabel(a)}
                     </button>
-                    <div className="font-mono text-xs [overflow-wrap:anywhere] text-fg-subtle">{a.package}</div>
+                    <div className="font-mono text-2xs [overflow-wrap:anywhere] text-fg-subtle">{a.filename}</div>
                   </Td>
-                  <Td className="font-mono text-xs text-fg-muted">{versionLabel(a)}</Td>
                   <Td>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-xs tabular-nums text-fg">{a.findings_total}</span>

@@ -24,17 +24,18 @@ import {
   Tr,
 } from "@/components/ui";
 import { targetPath } from "@/lib/nav";
-import { absoluteTime, relativeTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanRow } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
+import { useNow } from "@/lib/useNow";
 import { useSort } from "@/lib/useSort";
 import { KillSwitch } from "./KillSwitch";
 import { scanStatusLabel } from "./queue";
 import { loadScanPages, SCAN_PAGE_SIZE } from "./scanPages";
 import { ScanActions } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
+import { ScanWhen } from "./ScanWhen";
 
 const ACTIVE = new Set(["awaiting_approval", "approved", "queued", "running"]);
 const FILTERS = ["all", "active", "awaiting_approval"] as const;
@@ -47,7 +48,7 @@ const SORT: Record<SortKey, (s: ScanRow) => string | number | null> = {
   // Queued scans sort in their order in line.
   status: (s) => `${SCAN_STATUS[s.status].label} ${String(s.queue_position ?? 0).padStart(6, "0")}`,
   findings: (s) => (s.status === "completed" ? s.findings_total : null),
-  when: (s) => Date.parse(s.created_at),
+  when: (s) => Date.parse(s.started_at ?? s.created_at),
 };
 
 export function ScansDashboardPage() {
@@ -98,6 +99,8 @@ export function ScansDashboardPage() {
     [searched, filter],
   );
   const { sort, toggle, sorted } = useSort(rows, SORT, { key: "when", dir: "desc" });
+  // A running scan's duration counts up; nothing ticks when none is running.
+  const now = useNow(rows.some((s) => s.status === "running"));
   const paging = usePagination(sorted, 15);
 
   return (
@@ -149,7 +152,7 @@ export function ScansDashboardPage() {
                   <SortTh sortKey="profile" sort={sort} onSort={toggle}>Profile</SortTh>
                   <SortTh sortKey="status" sort={sort} onSort={toggle}>Status</SortTh>
                   <SortTh sortKey="findings" sort={sort} onSort={toggle}>Findings</SortTh>
-                  <SortTh sortKey="when" sort={sort} onSort={toggle}>Requested</SortTh>
+                  <SortTh sortKey="when" sort={sort} onSort={toggle}>When</SortTh>
                   <Th className="text-right">Action</Th>
                 </Tr>
               </Thead>
@@ -197,7 +200,7 @@ export function ScansDashboardPage() {
                         {s.status === "completed" ? s.findings_total : live ? "…" : "—"}
                       </Td>
                       <Td className="font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
-                        <span title={absoluteTime(s.created_at)}>{relativeTime(s.created_at)}</span>
+                        <ScanWhen scan={s} now={now} />
                       </Td>
                       <Td className="text-right">
                         <div className="flex justify-end">

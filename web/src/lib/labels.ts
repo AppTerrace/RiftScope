@@ -33,6 +33,7 @@ export const TARGET_TYPE: Record<TargetType, string> = {
   web_app: "Web app",
   api: "API",
   host: "Host",
+  mobile_app: "Mobile app",
 };
 
 export const VERIFICATION_STATUS: Record<

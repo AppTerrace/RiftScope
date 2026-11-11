@@ -6,7 +6,8 @@ and is enforced now (see /api/targets/{id}/gate and the guarded preflight
 action), so that when the engine arrives it cannot reach a target the gate
 would refuse.
 
-A target is actionable only when ALL hold:
+A mobile app target is never actionable: it has no address to send traffic to.
+Any other target is actionable only when ALL hold:
   - the target is 'ready' and ownership is 'verified';
   - its project is 'active' with a signed RoE on file;
   - the current time is inside the project's authorization window.
@@ -15,8 +16,12 @@ A target is actionable only when ALL hold:
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from app.enums import ProjectStatus, TargetStatus, VerificationStatus
+from app.enums import ProjectStatus, TargetStatus, TargetType, VerificationStatus
 from app.models import Target
+
+# A mobile app target is a file that was analysed, not an address. Nothing that
+# sends traffic may act on it, whatever state it is in, so the gate never opens.
+MOBILE_APP_REASON = "A mobile app is analysed from its APK; it is not scanned over the network"
 
 
 class TargetNotActionable(Exception):
@@ -35,6 +40,8 @@ class GateDecision:
 
 def evaluate_target(target: Target, now: datetime | None = None) -> GateDecision:
     """Pure decision function. Requires target.project to be loaded."""
+    if target.type == TargetType.MOBILE_APP:
+        return GateDecision(actionable=False, reasons=[MOBILE_APP_REASON])
     now = now or datetime.now(UTC)
     reasons: list[str] = []
     eng = target.project

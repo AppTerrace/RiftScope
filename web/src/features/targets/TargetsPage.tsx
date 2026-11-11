@@ -46,6 +46,8 @@ const SORT: Record<SortKey, (t: TargetRow) => string | number | null> = {
 
 const PAGE_SIZE = 25;
 
+const isApp = (t: TargetRow) => t.type === "mobile_app";
+
 export function TargetsPage() {
   const [params, setParams] = useQueryState({ q: "", filter: "all" });
   const filter = oneOf<Filter>(params.filter, FILTERS, "all");
@@ -66,8 +68,9 @@ export function TargetsPage() {
     () => ({
       all: searched.length,
       actionable: searched.filter((t) => t.actionable).length,
-      locked: searched.filter((t) => !t.actionable).length,
-      unverified: searched.filter((t) => t.verification_status !== "verified").length,
+      // A mobile app has no gate and no ownership check: neither locked nor unverified.
+      locked: searched.filter((t) => !isApp(t) && !t.actionable).length,
+      unverified: searched.filter((t) => !isApp(t) && t.verification_status !== "verified").length,
     }),
     [searched],
   );
@@ -80,8 +83,8 @@ export function TargetsPage() {
           : filter === "actionable"
             ? t.actionable
             : filter === "locked"
-              ? !t.actionable
-              : t.verification_status !== "verified",
+              ? !isApp(t) && !t.actionable
+              : !isApp(t) && t.verification_status !== "verified",
       ),
     [searched, filter],
   );
@@ -164,15 +167,29 @@ export function TargetsPage() {
                         </Link>
                       </Td>
                       <Td>
-                        <StatusDot tone={vs.tone} label={vs.label} />
+                        {isApp(t) ? (
+                          <span className="text-xs text-fg-subtle">Not needed</span>
+                        ) : (
+                          <StatusDot tone={vs.tone} label={vs.label} />
+                        )}
                       </Td>
                       <Td>
-                        <Badge tone={t.status === "ready" ? "accent" : "outline"} mono>
-                          {t.status}
-                        </Badge>
+                        {isApp(t) ? (
+                          <span className="text-xs text-fg-subtle">—</span>
+                        ) : (
+                          <Badge tone={t.status === "ready" ? "accent" : "outline"} mono>
+                            {t.status}
+                          </Badge>
+                        )}
                       </Td>
                       <Td className="text-right">
-                        {t.actionable ? (
+                        {isApp(t) ? (
+                          <Tooltip content={t.gate_reasons.join(" · ")}>
+                            <button type="button" className="cursor-default">
+                              <Badge tone="outline">static analysis</Badge>
+                            </button>
+                          </Tooltip>
+                        ) : t.actionable ? (
                           <Badge tone="accent">
                             <ShieldCheck /> actionable
                           </Badge>

@@ -76,7 +76,8 @@ class Context:
     manifest: Manifest
     signing: SigningInfo
     corpus: Corpus
-    target_host: str = ""
+    # Host names of the backends the app belongs to (the project's targets).
+    target_hosts: tuple[str, ...] = ()
     network_config: NetworkConfig | None = None
     # Per check: why it could not look at everything ("" entries are dropped).
     incomplete: dict[str, list[str]] = field(default_factory=dict)
@@ -632,8 +633,8 @@ def load_network_config(ctx: Context) -> None:
     )
 
 
-def _related(host: str, target: str) -> bool:
-    return bool(target) and (host == target or host.endswith("." + target))
+def _related(host: str, targets: tuple[str, ...]) -> bool:
+    return any(host == t or host.endswith("." + t) for t in targets)
 
 
 def check_network(ctx: Context) -> Iterator[RawFinding]:
@@ -766,7 +767,7 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
 
     hosts = ctx.corpus.http_hosts
     if hosts:
-        own = sorted(h for h in hosts if _related(h, ctx.target_host))
+        own = sorted(h for h in hosts if _related(h, ctx.target_hosts))
         ordered = own + sorted(h for h in hosts if h not in own)
         yield _finding(
             ctx,
@@ -775,9 +776,9 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             title="Cleartext http:// URLs embedded in the app",
             description=(
                 (
-                    f"The app contains http:// URLs for this target ({_listed(own, 4)}). If the "
-                    "app requests them, that traffic — and any session it carries — crosses the "
-                    "network unencrypted. "
+                    "The app contains http:// URLs for this project's own targets "
+                    f"({_listed(own, 4)}). If the app requests them, that traffic — and any "
+                    "session it carries — crosses the network unencrypted. "
                     if own
                     else ""
                 )

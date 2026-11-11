@@ -840,6 +840,10 @@ class ApkAnalysisOut(BaseModel):
     id: _uuid.UUID
     project_id: _uuid.UUID
     target_id: _uuid.UUID
+    # The target the app belongs to, for a list that spans targets.
+    target_hostname: str
+    target_label: str
+    project_name: str
     filename: str
     size: int
     sha256: str

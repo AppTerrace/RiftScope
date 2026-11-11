@@ -1108,3 +1108,4 @@ class ApkAnalysis(TimestampMixin, Base):
     uploaded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
 
     uploader: Mapped["User"] = relationship(lazy="joined", foreign_keys=[uploaded_by])
+    target: Mapped[Target] = relationship(lazy="joined")

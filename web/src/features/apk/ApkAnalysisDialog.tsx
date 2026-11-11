@@ -50,6 +50,8 @@ export function ApkAnalysisDialog({
           a ? (
             <span className="font-mono text-xs">
               {a.package} · {versionLabel(a)}
+              {/* An analysis from before apps were targets hangs off a web or API target. */}
+              {a.target_hostname && a.target_hostname !== a.package && ` · ${a.target_hostname}`}
             </span>
           ) : undefined
         }

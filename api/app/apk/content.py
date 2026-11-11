@@ -326,8 +326,8 @@ class SecretHit:
 class Corpus:
     """What the pass found, and what it could not look at."""
 
-    # The host name of the target the app belongs to ("" = unknown).
-    target_host: str = ""
+    # Host names of the backends the app belongs to (none = unknown).
+    target_hosts: tuple[str, ...] = ()
     dex_files: list[str] = field(default_factory=list)
     files_scanned: int = 0
     # Files a limit kept out of the pass, as "why" sentences, split by what
@@ -392,11 +392,11 @@ def _scan_secrets(corpus: Corpus, source: str, data: bytes) -> None:
             del corpus.secrets[pattern.kind]
 
 
-def _is_endpoint(host: str, target_host: str = "") -> bool:
+def _is_endpoint(host: str, target_hosts: tuple[str, ...] = ()) -> bool:
     if "." not in host or host.startswith(_LOOPBACK):
         return False
-    if target_host and (host == target_host or host.endswith("." + target_host)):
-        return True  # the target's own name, whatever it ends in
+    if any(host == t or host.endswith("." + t) for t in target_hosts):
+        return True  # a target's own name, whatever it ends in
     if _IPV4.match(host):
         return True
     tld = host.rsplit(".", 1)[-1]
@@ -410,7 +410,7 @@ def _scan_urls(corpus: Corpus, source: str, data: bytes) -> None:
         return
     for m in _URL.finditer(data):
         host = m.group(2).decode("ascii", "replace").lower().rstrip(".")
-        if not _is_endpoint(host, corpus.target_host):
+        if not _is_endpoint(host, corpus.target_hosts):
             continue
         if m.group(1) == b"http":
             if host not in corpus.http_hosts and len(corpus.http_hosts) < MAX_HOSTS:
@@ -573,8 +573,10 @@ def _select(apk: ApkArchive, corpus: Corpus) -> tuple[list[str], list[str]]:
     return dex, other
 
 
-def scan(apk: ApkArchive, table: ResourceTable | None, target_host: str = "") -> Corpus:
-    corpus = Corpus(target_host=target_host)
+def scan(
+    apk: ApkArchive, table: ResourceTable | None, target_hosts: tuple[str, ...] = ()
+) -> Corpus:
+    corpus = Corpus(target_hosts=target_hosts)
     dex_files, other = _select(apk, corpus)
 
     if table is not None and table.strings is not None:

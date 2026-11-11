@@ -32,11 +32,13 @@ import { relativeTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanProfile, ScanRow, ScanStatus } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
+import { useNow } from "@/lib/useNow";
 import { useSort } from "@/lib/useSort";
 import { scanStatusLabel } from "./queue";
 import { ScanActions } from "./ScanActions";
 import { ScanCompareDialog } from "./ScanCompareDialog";
 import { ScanDetailDialog } from "./ScanDetailDialog";
+import { ScanWhen } from "./ScanWhen";
 
 const PAGE_SIZE = 5;
 // Approved and not finished — waiting in the queue counts: the row must turn live by itself.
@@ -51,7 +53,7 @@ const SORT: Record<SortKey, (s: ScanRow) => string | number | null> = {
   status: (s) => `${SCAN_STATUS[s.status].label} ${String(s.queue_position ?? 0).padStart(6, "0")}`,
   findings: (s) => (s.status === "completed" ? s.findings_total : null),
   requests: (s) => s.requests_made,
-  when: (s) => Date.parse(s.created_at),
+  when: (s) => Date.parse(s.started_at ?? s.created_at),
 };
 
 /** One target's scan history, newest first. */
@@ -75,6 +77,8 @@ export function ScansPanel({ targetId }: { targetId: string }) {
   const total = query.data?.total ?? all.length;
   // When the last live run ends, what it found belongs on this page straight away.
   const liveRuns = all.filter((s) => LIVE.has(s.status)).length;
+  // A running scan's duration counts up; nothing ticks when none is running.
+  const now = useNow(all.some((s) => s.status === "running"));
   const hadLive = useRef(false);
   useEffect(() => {
     if (hadLive.current && liveRuns === 0) {
@@ -243,13 +247,14 @@ export function ScansPanel({ targetId }: { targetId: string }) {
                     {s.status === "completed" ? s.findings_total : "—"}
                   </Td>
                   <Td className="font-mono text-xs tabular-nums text-fg-muted">
-                    {s.requests_made}
+                    {/* The count is written when the run ends; until then 0 would read as "sent nothing". */}
+                    {LIVE.has(s.status) ? "—" : s.requests_made}
                     {s.requests_blocked > 0 && (
                       <Badge tone="danger" className="ml-1.5">{s.requests_blocked} blocked</Badge>
                     )}
                   </Td>
                   <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
-                    {relativeTime(s.created_at)}
+                    <ScanWhen scan={s} now={now} />
                   </Td>
                   <Td className="text-right">
                     <div className="flex justify-end">

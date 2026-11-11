@@ -14,6 +14,8 @@ from sqlalchemy import select
 from app import audit
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
+from app.enums import TargetType
+from app.gate import MOBILE_APP_REASON
 from app.models import ScanSchedule, User
 from app.rbac import Permission
 from app.scan_schemas import ScanScheduleIn, ScanScheduleOut
@@ -146,6 +148,8 @@ def create_schedule(
 ) -> ScanScheduleOut:
     """Create a schedule. It does not run until someone approves it."""
     target = get_target_or_404(db, actor, target_id)
+    if target.type == TargetType.MOBILE_APP:
+        raise HTTPException(status.HTTP_409_CONFLICT, MOBILE_APP_REASON)
     now = datetime.now(UTC)
     sched = ScanSchedule(
         project_id=target.project_id,

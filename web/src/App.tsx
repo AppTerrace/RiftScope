@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation, useParams } from "react-router-do
 
 import { AppShell } from "@/components/layout/AppShell";
 import { ApiTokensPage } from "@/features/account/ApiTokensPage";
+import { MobileAppsPage } from "@/features/apk/MobileAppsPage";
 import { AuditPage } from "@/features/audit/AuditPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { useAuth } from "@/features/auth/useAuth";
@@ -138,6 +139,15 @@ export function App() {
           element={
             <ProtectedRoute permission="system:manage">
               <OfflinePage />
+            </ProtectedRoute>
+          }
+        />
+        {/* The whole APK feature is this one route (and one nav entry). */}
+        <Route
+          path="mobile"
+          element={
+            <ProtectedRoute permission="targets:read">
+              <MobileAppsPage />
             </ProtectedRoute>
           }
         />

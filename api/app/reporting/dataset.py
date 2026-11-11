@@ -24,9 +24,10 @@ from app.enums import (
     ScanEngine,
     ScanStatus,
     Severity,
+    TargetType,
 )
 from app.findings_scope import in_latest_scan, latest_scans
-from app.models import Finding, Project, ResolutionGuide, Scan, Target, User
+from app.models import ApkAnalysis, Finding, Project, ResolutionGuide, Scan, Target, User
 from app.reporting.mitigation import mitigation_for
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
@@ -296,11 +297,37 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
             Scan.target_id.in_([t.id for t in targets]), Scan.status == ScanStatus.COMPLETED
         )
     ).all()
+    # A mobile app is analysed, not scanned: its analyses stand where another
+    # target's completed scans do (app/apk/).
+    analyses: dict = {}
+    for a in db.scalars(
+        select(ApkAnalysis)
+        .where(ApkAnalysis.target_id.in_([t.id for t in targets]))
+        .order_by(ApkAnalysis.created_at)
+    ):
+        analyses.setdefault(a.target_id, []).append(a)
     per_target = []
     requests = checks = 0
     first: datetime | None = None
     last: datetime | None = None
     for t in targets:
+        builds = analyses.get(t.id, [])
+        if t.type == TargetType.MOBILE_APP and builds:
+            for a in builds:
+                first = a.created_at if first is None or a.created_at < first else first
+                last = a.created_at if last is None or a.created_at > last else last
+            per_target.append(
+                {
+                    "hostname": t.hostname,
+                    "scans": len(builds),
+                    "last_scan_at": builds[-1].created_at.isoformat(),
+                    "latest_requests": 0,  # nothing is sent: the file is read
+                    "latest_checks": len(builds[-1].checks or {}),
+                    "latest_profile": "apk",
+                    "latest_intensity": None,
+                }
+            )
+            continue
         mine = [s for s in scans if s.target_id == t.id]
         newest = next((s for s in mine if s.id == latest.get(t.id)), None)
         reqs = n_checks = 0

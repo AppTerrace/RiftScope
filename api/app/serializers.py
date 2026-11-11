@@ -217,10 +217,14 @@ def apk_analysis_detail_out(analysis):
 
 def _apk_analysis_fields(analysis) -> dict:
     who = analysis.uploader
+    target = analysis.target
     return {
         "id": analysis.id,
         "project_id": analysis.project_id,
         "target_id": analysis.target_id,
+        "target_hostname": target.hostname if target else "",
+        "target_label": target.label if target else "",
+        "project_name": target.project.name if target and target.project else "",
         "filename": analysis.filename,
         "size": analysis.size,
         "sha256": analysis.sha256,

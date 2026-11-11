@@ -321,11 +321,17 @@ The `/gallery` page renders every token and component.
   *API exposure* (Swagger/OpenAPI documentation at an editable list of paths,
   and GraphQL introspection asked by GET). Each has remediation advice in
   English and Bahasa Indonesia.
-- **APK analysis** *(done)*: a target's Android app can be uploaded on the
-  target page (**Mobile app → Analyse APK**, `scans:run`) and is analysed
-  statically (`api/app/apk/`). Nothing is installed, run or sent anywhere — the
-  analysis reads the uploaded file — so it needs no gate, approval or kill
-  switch, like spec ingest. The file is not kept: only its SHA-256 and the
+- **Mobile app targets (APK analysis)** *(done)*: an Android app is a target
+  of its project, like a web app or an API. In a project's **Add targets**,
+  choose the type **Mobile app** and upload the APK (`targets:manage`): the
+  app becomes a target named after its package and is analysed statically on
+  the spot (`api/app/apk/`). Later builds are uploaded on the app's own page
+  or again under Add targets (`scans:run`); the **Mobile apps** page lists
+  every analysed build across projects. Nothing is installed, run or sent
+  anywhere — the analysis reads the uploaded file — so a mobile app target
+  has no ownership check, gate, scan, schedule or login: the gate
+  (`api/app/gate.py`) never opens for one, and its backends are tested as the
+  project's web and API targets. The file is not kept: only its SHA-256 and the
   result. Five checks, each reported with whether it could look at everything:
   - **Manifest** — `debuggable`, backup, `testOnly`; components exported to
     other apps with no permission, or one any app can hold (one finding per
@@ -336,7 +342,8 @@ The `/gallery` page renders every token and component.
   - **Network** — cleartext traffic allowed (manifest, API-level default or
     the network security configuration, which is read and takes precedence);
     user-installed CAs trusted; `http://` URLs in the app, rated higher when
-    they are this target's own host; Firebase Realtime Databases to check.
+    they are one of the project's own targets; Firebase Realtime Databases to
+    check.
   - **Signing** — v1-only signatures (Janus, CVE-2017-13156), a debug
     certificate or the AOSP test key, a SHA-1/MD5-signed certificate, a short
     key, an unsigned file.
@@ -348,8 +355,9 @@ The `/gallery` page renders every token and component.
     verifier that always returns true (lambdas included), a WebView that
     proceeds past TLS errors, JavaScript bridges, file-URL access, weak ciphers.
 
-  Findings join the target's findings (`engine: apk`) with the check's own fix
-  advice, and are triaged, reported and tracked like any other. Uploading the
+  Findings are the app target's findings (`engine: apk`) with the check's own
+  fix advice, and are triaged, reported and tracked like any other; in reports
+  the app's builds stand where another target's scans do. Uploading the
   next build re-observes them: nothing is duplicated, a human-confirmed
   severity stands, and a finding closed as fixed that is back is reopened.
   What the new build no longer shows is listed and marked *earlier build* —

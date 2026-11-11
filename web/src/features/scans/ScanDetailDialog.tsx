@@ -8,6 +8,7 @@ import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/lab
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { FindingRow, Scan, ScanProgress, ScanRequest, TestClass } from "@/lib/types";
+import { useNow } from "@/lib/useNow";
 import { isInFlight, scanStatusLabel } from "./queue";
 import { PlanAgainButton, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
@@ -26,16 +27,6 @@ function Stat({ label, value, tone }: { label: string; value: React.ReactNode; t
 // Phases of a run that are not checks, as the request log and coverage name them.
 const PHASE_LABEL: Record<string, string> = { crawl: "Crawl", "auth.login": "Login" };
 const checkLabel = (tc: string) => TEST_CLASS[tc as TestClass]?.label ?? PHASE_LABEL[tc] ?? tc;
-
-/** A clock that ticks every second, for elapsed times. */
-function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  return now;
-}
 
 const elapsed = (from: string, now: number) => {
   const s = Math.max(0, Math.floor((now - new Date(from).getTime()) / 1000));

@@ -18,6 +18,13 @@ class TargetType(StrEnum):
     WEB_APP = "web_app"
     API = "api"
     HOST = "host"
+    # An Android app, added by uploading its APK and analysed from that file
+    # (app/apk/). It is never scanned over the network: see app/gate.py.
+    MOBILE_APP = "mobile_app"
+
+
+# Targets that live on the network: verified, scanned, scheduled, logged in to.
+NETWORK_TARGET_TYPES = (TargetType.WEB_APP, TargetType.API, TargetType.HOST)
 
 
 class TargetStatus(StrEnum):
