@@ -134,13 +134,29 @@ def test_presets_travel_with_the_configuration_export(client, make_user, login, 
     old = {k: v for k, v in doc.items() if k != "presets"}
     r = client.post("/api/system/scan-config/import", json=old)
     assert r.status_code == 200, r.text
-    assert r.json()["presets"] is None
+    # The response is what it was before presets existed (callers compare it).
+    assert set(r.json()) == {"settings_changed", "wordlist_entries", "header_rules"}
     assert len(client.get("/api/system/scan-presets").json()) == 2
+
+    def last_import_audit() -> dict:
+        db.expire_all()
+        return (
+            db.scalars(
+                select(AuditLog)
+                .where(AuditLog.action == "scan_config.import")
+                .order_by(AuditLog.id.desc())
+            )
+            .first()
+            .details
+        )
+
+    assert last_import_audit()["presets"] is None  # kept, and the audit entry says so
 
     # A document with presets replaces them.
     doc["presets"] = [{"name": "Only one", "intensity": "thorough"}]
     r = client.post("/api/system/scan-config/import", json=doc)
-    assert r.status_code == 200 and r.json()["presets"] == 1
+    assert r.status_code == 200, r.text
+    assert last_import_audit()["presets"] == 1
     assert [p["name"] for p in client.get("/api/system/scan-presets").json()] == ["Only one"]
     # … and the round trip is exact.
     again = client.get("/api/system/scan-config/export").json()
@@ -149,8 +165,9 @@ def test_presets_travel_with_the_configuration_export(client, make_user, login, 
 
     # An explicitly empty list removes them all.
     doc["presets"] = []
-    assert client.post("/api/system/scan-config/import", json=doc).json()["presets"] == 0
+    assert client.post("/api/system/scan-config/import", json=doc).status_code == 200
     assert client.get("/api/system/scan-presets").json() == []
+    assert last_import_audit()["presets"] == 0
 
 
 def test_a_bad_preset_fails_the_whole_import(client, make_user, login) -> None:

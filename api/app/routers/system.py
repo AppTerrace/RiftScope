@@ -745,13 +745,14 @@ def import_scan_config(
             "settings_changed": changed,
             "wordlist_entries": len(entries),
             "header_rules": len(rules),
+            # None = the document carried no presets, so they were kept.
             "presets": preset_count,
         },
     )
     db.commit()
+    # The response keeps its three counts (callers compare it exactly); how
+    # many presets were replaced is in the audit entry above, and the caller
+    # knows what its own document held.
     return ScanConfigImportOut(
-        settings_changed=changed,
-        wordlist_entries=len(entries),
-        header_rules=len(rules),
-        presets=preset_count,
+        settings_changed=changed, wordlist_entries=len(entries), header_rules=len(rules)
     )

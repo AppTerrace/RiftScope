@@ -141,16 +141,17 @@ function ConfigTransfer() {
   const importConfig = useMutation({
     mutationFn: (doc: ScanConfigDocument) =>
       api.post<ScanConfigImportResult>("/system/scan-config/import", doc),
-    onSuccess: (r) => {
+    onSuccess: (r, doc) => {
       setPending(null);
       for (const key of ["scan-settings", "scan-wordlists", "scan-header-rules", "scan-presets"]) {
         qc.invalidateQueries({ queryKey: [key] });
       }
       toast("Configuration imported", {
         tone: "success",
+        // A file from before presets existed carries none: those are kept.
         description:
           `${r.wordlist_entries} probe-list entries, ${r.header_rules} header rules, ${r.settings_changed} settings changed` +
-          (r.presets != null ? `, ${r.presets} presets.` : "; presets kept as they were."),
+          (Array.isArray(doc.presets) ? `, ${doc.presets.length} presets.` : "; presets kept as they were."),
       });
     },
     onError: (e) => toast("Import refused — nothing was changed", { tone: "error", description: (e as ApiError).message }),

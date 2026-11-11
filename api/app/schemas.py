@@ -602,8 +602,6 @@ class ScanConfigImportOut(BaseModel):
     settings_changed: int
     wordlist_entries: int
     header_rules: int
-    # None when the imported document carried no presets (they were kept).
-    presets: int | None = None
 
 
 class HeaderRulesOut(BaseModel):

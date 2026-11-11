@@ -196,6 +196,4 @@ export interface ScanConfigImportResult {
   settings_changed: number;
   wordlist_entries: number;
   header_rules: number;
-  /** null when the document carried no presets (they were kept). */
-  presets?: number | null;
 }
