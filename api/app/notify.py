@@ -286,6 +286,18 @@ def finding_reopened(db: Session, finding: Finding, *, source: str = "retest") -
     return emit(db, FINDING_REOPENED, payload)
 
 
+def findings_reopened(db: Session, findings: list[Finding], *, source: str) -> int:
+    """One run that is not a scan (an APK analysis) observed findings again
+    that had been closed as fixed."""
+    if not findings:
+        return 0
+    payload = _finding_payload(db, findings[0])
+    payload["source"] = source
+    payload["count"] = len(findings)
+    payload["findings"] = [_finding_ref(f) for f in findings[:_LISTED]]
+    return emit(db, FINDING_REOPENED, payload)
+
+
 def risk_acceptance(db: Session, event: str, finding: Finding, until: date) -> int:
     """``risk_acceptance.expiring`` / ``risk_acceptance.expired`` for one finding."""
     payload = _finding_payload(db, finding)

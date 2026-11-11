@@ -18,6 +18,9 @@ Every finding gets one, from the most specific source available:
                      Not used for informational findings, whose CWE is often a
                      loose label (an IPv6 DNS record tagged CWE-200).
   5. ``engine``    — the scan engine's own advice (a Nuclei template's remediation).
+                     For a finding from the APK analysis this comes first: its
+                     checks write advice for the app, and sources 1-4 are about
+                     a web server.
   6. ``informational`` / ``generic`` — a plain next step when nothing else fits.
 
 A CWE alone is too coarse to choose by: the header checks share CWE-1021 and
@@ -859,6 +862,11 @@ def _choose(f: dict, guide: dict | None, lang: str, stack: str) -> dict:
     weak = _WEAK_HEADER_RE.match(f["title"])
     if weak and (h := _header(weak.group(1), lang, stack, f, weak=True)):
         return h
+    if f.get("engine") == "apk" and f["remediation"]:
+        # The APK checks write their advice for what they found in the app. A
+        # CWE guide or a "TLS certificate" playbook is about a web server, and
+        # a CVE here (Janus) names a platform flaw, not a component to upgrade.
+        return _engine(f, lang)
     if f["cve"]:
         return _component(f, lang)
     if p := _playbook(f, lang, stack):

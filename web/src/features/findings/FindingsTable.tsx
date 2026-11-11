@@ -135,11 +135,16 @@ export function FindingsTable({
                 <div className="flex items-center gap-1.5">
                   <span className="font-medium text-fg">{f.title}</span>
                   {f.is_manual && <Badge tone="outline" mono>manual</Badge>}
-                  {!f.in_latest_scan && (
-                    <Badge tone="outline" mono title="The latest scan of this target did not report it">
-                      earlier scan
-                    </Badge>
-                  )}
+                  {!f.in_latest_scan &&
+                    (f.engine === "apk" ? (
+                      <Badge tone="outline" mono title="The latest analysed build of this app did not report it">
+                        earlier build
+                      </Badge>
+                    ) : (
+                      <Badge tone="outline" mono title="The latest scan of this target did not report it">
+                        earlier scan
+                      </Badge>
+                    ))}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-subtle">
                   <span className="font-mono whitespace-nowrap">{f.cwe}</span>
@@ -147,7 +152,8 @@ export function FindingsTable({
                   {f.endpoint && (
                     <span className="min-w-0 font-mono [overflow-wrap:anywhere]">
                       · {f.endpoint}
-                      {f.param && f.param !== f.cve && `?${f.param}`}
+                      {/* An APK finding's param is the rule it came from, not a query parameter. */}
+                      {f.param && f.param !== f.cve && f.engine !== "apk" && `?${f.param}`}
                     </span>
                   )}
                   <span>· {CONFIDENCE[f.confidence]} confidence</span>

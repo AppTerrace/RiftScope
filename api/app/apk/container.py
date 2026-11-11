@@ -1,0 +1,126 @@
+"""Bounded reads from an APK, which is a ZIP archive and is treated as hostile input.
+
+An uploaded file is whatever the uploader made it: a ZIP bomb, an archive with
+a million entries, an entry that claims one size and inflates to another.
+Nothing here extracts to disk or trusts a declared size. Every read is capped
+per entry, counted against one budget for the whole analysis, and refused once
+the analysis deadline has passed.
+"""
+
+from __future__ import annotations
+
+import time
+import zipfile
+from dataclasses import dataclass
+
+MB = 1024 * 1024
+
+
+class ApkError(Exception):
+    """The upload is not an APK this analyser can read. The message is shown to
+    the uploader."""
+
+
+class Incomplete(Exception):
+    """A read was refused by a limit; the check that asked is left unfinished
+    and says why."""
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_entries: int = 100_000
+    # One entry, inflated. The largest things read whole are DEX files and
+    # native libraries.
+    max_entry_bytes: int = 96 * MB
+    # Everything read across one analysis, inflated.
+    max_total_bytes: int = 1024 * MB
+    # A real manifest is well under a megabyte; every attribute read costs memory.
+    max_manifest_bytes: int = 4 * MB
+    max_resources_bytes: int = 128 * MB
+    max_dex_files: int = 100
+    # Wall-clock budget for one analysis.
+    seconds: float = 120.0
+
+
+class ApkArchive:
+    """The archive, opened read-only, with the limits applied to every read."""
+
+    def __init__(self, path: str, limits: Limits | None = None) -> None:
+        self.limits = limits or Limits()
+        self._deadline = time.monotonic() + self.limits.seconds
+        self._spent = 0
+        try:
+            self._zip = zipfile.ZipFile(path)
+        except (zipfile.BadZipFile, OSError, ValueError) as e:
+            raise ApkError("This file is not a ZIP archive, so it is not an APK") from e
+        infos = self._zip.infolist()
+        if len(infos) > self.limits.max_entries:
+            self._zip.close()
+            raise ApkError(
+                f"The archive holds {len(infos)} entries; at most "
+                f"{self.limits.max_entries} are accepted"
+            )
+        # A name listed twice: the last entry wins, as in zipfile.getinfo().
+        self._infos: dict[str, zipfile.ZipInfo] = {i.filename: i for i in infos if not i.is_dir()}
+        self.duplicate_names = len([i for i in infos if not i.is_dir()]) - len(self._infos)
+        # Where the central directory starts: the APK Signing Block sits just
+        # before it (app/apk/signing.py).
+        self.central_directory_offset: int = int(getattr(self._zip, "start_dir", 0) or 0)
+        self.path = path
+
+    def close(self) -> None:
+        self._zip.close()
+
+    def __enter__(self) -> ApkArchive:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    @property
+    def names(self) -> list[str]:
+        return list(self._infos)
+
+    def has(self, name: str) -> bool:
+        return name in self._infos
+
+    def declared_size(self, name: str) -> int:
+        info = self._infos.get(name)
+        return info.file_size if info is not None else 0
+
+    def check_deadline(self) -> None:
+        if time.monotonic() > self._deadline:
+            raise Incomplete(f"the analysis time limit of {self.limits.seconds:.0f} s was reached")
+
+    def read(self, name: str, limit: int | None = None) -> bytes:
+        """The inflated bytes of one entry. Raises :class:`Incomplete` when the
+        entry is larger than ``limit``, the analysis budget is spent or the
+        deadline has passed; :class:`KeyError` when there is no such entry."""
+        info = self._infos[name]
+        self.check_deadline()
+        cap = min(limit or self.limits.max_entry_bytes, self.limits.max_entry_bytes)
+        if info.file_size > cap:
+            raise Incomplete(f"{name} is larger than {cap // MB} MB")
+        left = self.limits.max_total_bytes - self._spent
+        if left <= 0:
+            raise Incomplete(
+                f"more than {self.limits.max_total_bytes // MB} MB of the archive was read"
+            )
+        want = min(cap, left)
+        try:
+            with self._zip.open(info) as fh:
+                # One byte more than allowed: an entry that inflates past its
+                # declared size is caught here, not after it filled memory.
+                data = fh.read(want + 1)
+        except Incomplete:
+            raise
+        except Exception as e:  # noqa: BLE001 — corrupt, encrypted or unsupported entry
+            raise Incomplete(f"{name} could not be read ({type(e).__name__})") from e
+        self._spent += min(len(data), want)
+        if len(data) > want:
+            if want < cap:
+                raise Incomplete(
+                    f"more than {self.limits.max_total_bytes // MB} MB of the archive was read"
+                )
+            raise Incomplete(f"{name} is larger than {cap // MB} MB")
+        return data

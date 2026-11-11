@@ -1,0 +1,330 @@
+import { useQuery } from "@tanstack/react-query";
+import { Check, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { Badge, Dialog, DialogContent, ErrorState, LoadingState } from "@/components/ui";
+import { FindingsTable } from "@/features/findings/FindingsTable";
+import { ScanChangeSummary } from "@/features/scans/ScanChangeSummary";
+import { api } from "@/lib/api";
+import { absoluteTime } from "@/lib/format";
+import { APK_CHECK } from "@/lib/labels";
+import type { FindingRow } from "@/lib/types";
+import type { ApkAnalysisDetail, ApkComponent } from "@/lib/types_apk";
+import { versionLabel } from "./version";
+
+const CHECK_ORDER = ["apk_manifest", "apk_network", "apk_signing", "apk_secrets", "apk_code"];
+
+function fileSize(n: number): string {
+  return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+}
+
+/** One analysed build: what the app is, what each check covered, what changed
+ *  since the previous build, and the findings this build was seen with. */
+export function ApkAnalysisDialog({
+  analysisId,
+  open,
+  onOpenChange,
+}: {
+  analysisId: string | null;
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+}) {
+  const detail = useQuery({
+    queryKey: ["apk", analysisId],
+    queryFn: () => api.get<ApkAnalysisDetail>(`/apk/${analysisId}`),
+    enabled: open && !!analysisId,
+  });
+  const findings = useQuery({
+    queryKey: ["apk", analysisId, "findings"],
+    queryFn: () => api.get<FindingRow[]>(`/apk/${analysisId}/findings`),
+    enabled: open && !!analysisId,
+  });
+  const a = detail.data;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        style={{ maxWidth: "60rem" }}
+        title={a ? a.app_label || a.package : "APK analysis"}
+        description={
+          a ? (
+            <span className="font-mono text-xs">
+              {a.package} · {versionLabel(a)}
+            </span>
+          ) : undefined
+        }
+      >
+        {detail.isPending ? (
+          <LoadingState label="Loading analysis" />
+        ) : detail.isError || !a ? (
+          <ErrorState message={(detail.error as Error | null)?.message} onRetry={() => void detail.refetch()} />
+        ) : (
+          <div className="space-y-4">
+            {a.partial_reason && (
+              <div role="status" className="flex items-start gap-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3 text-xs">
+                <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-fg-muted" aria-hidden />
+                <p className="text-fg-muted">
+                  <span className="font-medium text-fg">Some checks could not look at everything.</span> A check
+                  marked incomplete below may have missed findings, and what it did not report is not
+                  counted as fixed.
+                </p>
+              </div>
+            )}
+
+            {a.summary && (
+              <ScanChangeSummary
+                summary={a.summary}
+                previous="build"
+                since={`Since the previous build analysed, ${
+                  a.summary.previous_version_name || a.summary.previous_version_code || "an earlier upload"
+                }${a.summary.previous_created_at ? ` (${absoluteTime(a.summary.previous_created_at)})` : ""}`}
+                notCheckedWhy="in a check that could not look at everything this time"
+              />
+            )}
+
+            <Facts analysis={a} />
+            <Checks analysis={a} />
+
+            <section aria-label="Findings of this build" className="overflow-hidden rounded-[var(--radius-md)] border border-border">
+              <header className="flex items-baseline justify-between gap-2 border-b border-border px-3 py-2">
+                <span className="label-mono">Findings of this build</span>
+                <span className="text-xs text-fg-muted">
+                  {a.findings_total} · {a.findings_new} new
+                  {a.findings_reopened > 0 && ` · ${a.findings_reopened} reopened`}
+                </span>
+              </header>
+              <FindingsTable
+                rows={findings.data}
+                isPending={findings.isPending}
+                isError={findings.isError}
+                error={findings.error}
+                onRetry={() => void findings.refetch()}
+                showHost={false}
+                emptyTitle="Nothing found"
+                emptyDescription="The checks that ran reported nothing for this build."
+              />
+            </section>
+
+            <Surface analysis={a} />
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-3 px-3 py-2">
+      <dt className="shrink-0 text-fg-muted">{label}</dt>
+      <dd className="min-w-0 text-right text-fg [overflow-wrap:anywhere]">{children}</dd>
+    </div>
+  );
+}
+
+function Facts({ analysis: a }: { analysis: ApkAnalysisDetail }) {
+  const { signing, flags } = a.report;
+  const cert = signing.certificates[0];
+  const marks = [
+    flags.debuggable && "debuggable",
+    flags.test_only && "testOnly",
+    flags.allow_backup !== false && "backup allowed",
+    flags.uses_cleartext_traffic === true && "cleartext allowed",
+  ].filter((m): m is string => !!m);
+  return (
+    <dl className="grid divide-y divide-border rounded-[var(--radius-md)] border border-border text-xs sm:grid-cols-2 sm:divide-x sm:[&>div:nth-child(-n+2)]:border-t-0 sm:[&>div:nth-child(odd)]:border-l-0">
+      <Fact label="File">
+        <span className="font-mono">{a.filename}</span> · {fileSize(a.size)}
+      </Fact>
+      <Fact label="SHA-256">
+        <span className="font-mono" title={a.sha256}>
+          {a.sha256.slice(0, 16)}…
+        </span>
+      </Fact>
+      <Fact label="Android versions">
+        <span className="font-mono tabular-nums">
+          min API {a.min_sdk ?? "—"} · target API {a.target_sdk ?? "—"}
+        </span>
+      </Fact>
+      <Fact label="Manifest flags">
+        {marks.length > 0 ? (
+          <span className="flex flex-wrap justify-end gap-1">
+            {marks.map((m) => (
+              <Badge key={m} tone={m === "debuggable" || m === "testOnly" ? "danger" : "outline"} mono>
+                {m}
+              </Badge>
+            ))}
+          </span>
+        ) : (
+          "None of note"
+        )}
+      </Fact>
+      <Fact label="Signature">
+        {signing.schemes.length > 0 ? (
+          <span className="font-mono">{signing.schemes.join(" + ")}</span>
+        ) : (
+          <Badge tone="danger">not signed</Badge>
+        )}
+      </Fact>
+      <Fact label="Signed by">
+        {cert ? (
+          <span title={`SHA-256 ${cert.sha256}`}>
+            <span className="font-mono">{cert.subject}</span>
+            <span className="block text-fg-subtle">
+              {cert.key_type} {cert.key_bits || ""} · {cert.signature_hash || "unknown hash"} · until {cert.not_after}
+            </span>
+          </span>
+        ) : (
+          "—"
+        )}
+      </Fact>
+      <Fact label="Analysed">
+        {absoluteTime(a.created_at)}
+        {a.uploaded_by_name && <span className="text-fg-subtle"> · {a.uploaded_by_name}</span>}
+      </Fact>
+      <Fact label="Read">
+        <span className="tabular-nums">
+          {a.report.files_scanned} of {a.report.files} files · {a.report.dex_files} DEX
+          {a.report.native_abis.length > 0 && ` · native: ${a.report.native_abis.join(", ")}`}
+        </span>
+      </Fact>
+    </dl>
+  );
+}
+
+function Checks({ analysis: a }: { analysis: ApkAnalysisDetail }) {
+  const names = [...CHECK_ORDER.filter((n) => n in a.checks), ...Object.keys(a.checks).filter((n) => !CHECK_ORDER.includes(n))];
+  return (
+    <section aria-label="Checks" className="rounded-[var(--radius-md)] border border-border">
+      <header className="border-b border-border px-3 py-2">
+        <span className="label-mono">Checks</span>
+      </header>
+      <ul className="divide-y divide-border text-xs">
+        {names.map((name) => {
+          const c = a.checks[name]!;
+          const meta = APK_CHECK[name];
+          return (
+            <li key={name} className="flex items-start justify-between gap-3 px-3 py-2">
+              <div className="min-w-0">
+                <div className="text-sm text-fg">{meta?.label ?? name}</div>
+                <div className="text-fg-subtle">{meta?.hint}</div>
+                {!c.complete && c.detail && <div className="mt-1 text-fg-muted">Incomplete: {c.detail}</div>}
+                {c.notes.map((n) => (
+                  <div key={n} className="mt-1 text-fg-muted">
+                    {n}
+                  </div>
+                ))}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="font-mono tabular-nums text-fg-muted">
+                  {c.findings} finding{c.findings === 1 ? "" : "s"}
+                </span>
+                {c.complete ? (
+                  <Badge tone="outline">
+                    <Check /> complete
+                  </Badge>
+                ) : (
+                  <Badge tone="danger">
+                    <TriangleAlert /> incomplete
+                  </Badge>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** The app's attack surface as the manifest declares it — for the tester, not
+ *  findings: exported components, permissions, and the hosts its files name. */
+function Surface({ analysis: a }: { analysis: ApkAnalysisDetail }) {
+  const r = a.report;
+  const exported = r.components.filter((c) => c.exported && c.enabled);
+  return (
+    <div className="space-y-2">
+      <Fold title="Exported components" count={exported.length} of={r.component_count}>
+        {exported.length === 0 ? (
+          <p className="px-3 py-2 text-xs text-fg-muted">No component is exported to other apps.</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {exported.map((c) => (
+              <ComponentRow key={`${c.kind}:${c.name}`} component={c} />
+            ))}
+          </ul>
+        )}
+      </Fold>
+      <Fold title="Permissions requested" count={r.permissions.length}>
+        <MonoList items={r.permissions} empty="The app requests no permissions." />
+      </Fold>
+      <Fold title="Hosts named in the app" count={r.host_count}>
+        <MonoList
+          items={r.hosts}
+          empty="No host names were found in the app's files."
+          mark={(h) => (r.cleartext_hosts.includes(h) ? "http://" : null)}
+        />
+      </Fold>
+    </div>
+  );
+}
+
+function Fold({ title, count, of, children }: { title: string; count: number; of?: number; children: ReactNode }) {
+  return (
+    <details className="group rounded-[var(--radius-md)] border border-border">
+      <summary className="flex cursor-pointer items-baseline justify-between gap-2 px-3 py-2 marker:text-fg-subtle">
+        <span className="label-mono">{title}</span>
+        <span className="font-mono text-xs tabular-nums text-fg-muted">
+          {count}
+          {of !== undefined && of !== count && ` of ${of}`}
+        </span>
+      </summary>
+      <div className="max-h-64 overflow-auto border-t border-border">{children}</div>
+    </details>
+  );
+}
+
+function ComponentRow({ component: c }: { component: ApkComponent }) {
+  return (
+    <li className="flex items-start justify-between gap-3 px-3 py-1.5 text-xs">
+      <div className="min-w-0">
+        <span className="font-mono [overflow-wrap:anywhere] text-fg">{c.name}</span>
+        {c.schemes.length > 0 && <span className="ml-1.5 font-mono text-fg-subtle">{c.schemes.map((s) => `${s}://`).join(" ")}</span>}
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {c.launcher && (
+          <Badge tone="outline" mono>
+            launcher
+          </Badge>
+        )}
+        <Badge tone="outline" mono>
+          {c.kind}
+        </Badge>
+        <span className="font-mono text-fg-subtle" title={c.permission ? "Callers must hold this permission" : undefined}>
+          {c.permission ? c.permission.split(".").pop() : "no permission"}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+function MonoList({ items, empty, mark }: { items: string[]; empty: string; mark?: (item: string) => string | null }) {
+  if (items.length === 0) return <p className="px-3 py-2 text-xs text-fg-muted">{empty}</p>;
+  return (
+    <ul className="divide-y divide-border">
+      {items.map((item) => {
+        const m = mark?.(item);
+        return (
+          <li key={item} className="flex items-center justify-between gap-3 px-3 py-1.5 font-mono text-xs text-fg-muted">
+            <span className="[overflow-wrap:anywhere]">{item}</span>
+            {m && (
+              <Badge tone="danger" mono>
+                {m}
+              </Badge>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

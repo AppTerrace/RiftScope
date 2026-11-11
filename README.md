@@ -27,7 +27,7 @@ These hold in every phase of the build:
 | Frontend  | React + Vite + TypeScript + Tailwind v4 + Radix   |
 | Backend   | Python FastAPI, SQLAlchemy 2, Alembic             |
 | Database  | PostgreSQL 16                                     |
-| Scan      | Baseline engine + Nuclei / ZAP adapters, egress proxy |
+| Scan      | Baseline engine + Nuclei / ZAP adapters, egress proxy; static APK analysis |
 | Packaging | Docker Compose                                    |
 
 ## Quick start (Docker)
@@ -321,6 +321,50 @@ The `/gallery` page renders every token and component.
   *API exposure* (Swagger/OpenAPI documentation at an editable list of paths,
   and GraphQL introspection asked by GET). Each has remediation advice in
   English and Bahasa Indonesia.
+- **APK analysis** *(done)*: a target's Android app can be uploaded on the
+  target page (**Mobile app → Analyse APK**, `scans:run`) and is analysed
+  statically (`api/app/apk/`). Nothing is installed, run or sent anywhere — the
+  analysis reads the uploaded file — so it needs no gate, approval or kill
+  switch, like spec ingest. The file is not kept: only its SHA-256 and the
+  result. Five checks, each reported with whether it could look at everything:
+  - **Manifest** — `debuggable`, backup, `testOnly`; components exported to
+    other apps with no permission, or one any app can hold (one finding per
+    component, the first 25 of each kind; the launcher and components behind
+    a signature or platform permission are left alone); old
+    `targetSdkVersion` / `minSdkVersion`;
+    sensitive permissions; custom URL schemes.
+  - **Network** — cleartext traffic allowed (manifest, API-level default or
+    the network security configuration, which is read and takes precedence);
+    user-installed CAs trusted; `http://` URLs in the app, rated higher when
+    they are this target's own host; Firebase Realtime Databases to check.
+  - **Signing** — v1-only signatures (Janus, CVE-2017-13156), a debug
+    certificate or the AOSP test key, a SHA-1/MD5-signed certificate, a short
+    key, an unsigned file.
+  - **Secrets** — private keys, AWS, Google, FCM, Slack, Stripe, GitHub and
+    SendGrid credentials and credentials in URLs, searched in the code,
+    resource strings, assets and native libraries, plus bundled keystore
+    files. Evidence names the file and shows a masked value, never the secret.
+  - **Code** — a trust manager whose `checkServerTrusted` is empty, a hostname
+    verifier that always returns true (lambdas included), a WebView that
+    proceeds past TLS errors, JavaScript bridges, file-URL access, weak ciphers.
+
+  Findings join the target's findings (`engine: apk`) with the check's own fix
+  advice, and are triaged, reported and tracked like any other. Uploading the
+  next build re-observes them: nothing is duplicated, a human-confirmed
+  severity stands, and a finding closed as fixed that is back is reopened.
+  What the new build no longer shows is listed and marked *earlier build* —
+  closing it stays a person's decision — and reports follow the latest build
+  of each app. The file is treated as hostile: reads are bounded per entry and
+  in total (a ZIP bomb stops at the budget), parsers refuse rather than crash,
+  and a part that could not be read makes its check *incomplete*, never
+  clean. `RS_APK_MAX_MB` (200) and `RS_APK_ANALYSIS_SECONDS` (120) bound an
+  upload; two analyses run at a time.
+
+  What it is not: no decompilation or data-flow analysis (a code finding names
+  a class to read, with a confidence, not a proven exploit), no dynamic
+  analysis, native code is searched for strings only, and an App Bundle
+  (`.aab`) or split set must be turned into an APK first. iOS apps are not
+  supported. The checks' advice is in English.
 - **Crawl** *(done)*: a scan can opt in to a bounded, same-origin crawl — GET
   only, through the scan's client, following links, GET forms, robots.txt and
   sitemap.xml, never excluded paths or logout links, stopping at a page cap and

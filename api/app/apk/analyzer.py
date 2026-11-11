@@ -1,0 +1,229 @@
+"""Static analysis of one APK file: read it, run the checks, report.
+
+``analyze`` is the whole engine. It takes a path to an uploaded file and
+returns what the app is (package, version, SDK levels, components,
+permissions, signing), what the checks found, and — per check — whether it got
+to look at everything. It touches no database and sends no traffic; the caller
+(app/apk/service.py) stores the result.
+
+The file is hostile input. Every read goes through :class:`ApkArchive`, which
+bounds it; a part that cannot be read makes the checks that needed it
+*incomplete* rather than clean; and only a file that is not an APK at all is an
+error (:class:`ApkError`).
+"""
+
+from __future__ import annotations
+
+import logging
+import struct
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.apk import arsc, axml, checks, content, manifest, signing
+from app.apk.container import ApkArchive, ApkError, Incomplete, Limits
+from app.scanning.normalize import RawFinding
+
+log = logging.getLogger("riftscope.apk")
+
+MAX_LISTED_COMPONENTS = 500
+MAX_LISTED_PERMISSIONS = 300
+MAX_LISTED_HOSTS = 200
+
+
+@dataclass
+class ApkReport:
+    package: str
+    version_name: str
+    version_code: str
+    min_sdk: int | None
+    target_sdk: int | None
+    label: str
+    # What the app is, for the analysis page (JSON-safe).
+    metadata: dict[str, Any]
+    findings: list[RawFinding]
+    # Per check: {"findings", "complete", "detail", "notes"}.
+    checks: dict[str, dict[str, Any]]
+    partial_reason: str = ""
+    limits: Limits = field(default_factory=Limits)
+
+
+def _not_an_apk(apk: ApkArchive) -> ApkError:
+    names = apk.names
+    if (
+        any(n.endswith("/manifest/AndroidManifest.xml") for n in names)
+        or "BundleConfig.pb" in names
+    ):
+        return ApkError(
+            "This is an Android App Bundle (.aab), not an APK. Upload the APK built from it "
+            "(for example the universal APK from bundletool)."
+        )
+    if any(n.lower().endswith(".apk") for n in names):
+        return ApkError(
+            "This archive contains APK files (an .xapk or .apks set). Unpack it and upload the "
+            "base APK."
+        )
+    return ApkError("This archive has no AndroidManifest.xml, so it is not an APK")
+
+
+def _read_manifest(apk: ApkArchive) -> tuple[manifest.Manifest, arsc.ResourceTable | None, str]:
+    """(manifest, resource table or None, why the table is missing)."""
+    if not apk.has("AndroidManifest.xml"):
+        raise _not_an_apk(apk)
+    try:
+        raw = apk.read("AndroidManifest.xml", apk.limits.max_manifest_bytes)
+    except Incomplete as e:
+        raise ApkError(f"AndroidManifest.xml could not be read: {e}") from e
+    if not axml.is_binary_xml(raw):
+        raise ApkError(
+            "AndroidManifest.xml is not in compiled (binary) form. Upload the built APK, "
+            "not a source or decoded archive."
+        )
+    table: arsc.ResourceTable | None = None
+    table_detail = ""
+    if apk.has("resources.arsc"):
+        try:
+            table = arsc.ResourceTable(apk.read("resources.arsc", apk.limits.max_resources_bytes))
+        except Incomplete as e:
+            table_detail = str(e)
+        except (arsc.ArscError, struct.error, IndexError, ValueError) as e:
+            table_detail = f"resources.arsc could not be parsed ({type(e).__name__})"
+    try:
+        root = axml.parse(raw)
+        if root.tag != "manifest":
+            raise ApkError("AndroidManifest.xml does not start with a <manifest> element")
+        model = manifest.read(root, table.resolve if table is not None else None)
+    except ApkError:
+        raise
+    except (axml.AxmlError, struct.error, IndexError, ValueError) as e:
+        raise ApkError(f"AndroidManifest.xml could not be parsed ({e})") from e
+    if not model.package:
+        raise ApkError("AndroidManifest.xml names no package")
+    return model, table, table_detail
+
+
+def _metadata(ctx: checks.Context, apk: ApkArchive) -> dict[str, Any]:
+    m, s, c = ctx.manifest, ctx.signing, ctx.corpus
+    components = sorted(m.components, key=lambda x: (x.kind, x.name))
+    hosts = sorted(c.https_hosts | set(c.http_hosts))
+    cfg = ctx.network_config
+    return {
+        "shared_user_id": m.shared_user_id,
+        "flags": {
+            "debuggable": m.debuggable,
+            "allow_backup": m.allow_backup,
+            "test_only": m.test_only,
+            "uses_cleartext_traffic": m.uses_cleartext,
+        },
+        "network_security_config": (
+            {
+                "path": cfg.path,
+                "cleartext_base": cfg.cleartext_base,
+                "cleartext_domains": cfg.cleartext_domains[:50],
+                "user_ca": cfg.user_ca,
+            }
+            if cfg is not None
+            else None
+        ),
+        "permissions": m.uses_permissions[:MAX_LISTED_PERMISSIONS],
+        "declared_permissions": [
+            {"name": name, "protection_level": level}
+            for name, level in list(m.declared_permissions.items())[:MAX_LISTED_PERMISSIONS]
+        ],
+        "components": [
+            {
+                "kind": x.kind,
+                "name": x.name,
+                "exported": x.exported,
+                "enabled": x.enabled,
+                "permission": x.permission or x.read_permission or x.write_permission,
+                "launcher": x.launcher,
+                "schemes": x.schemes,
+            }
+            for x in components[:MAX_LISTED_COMPONENTS]
+        ],
+        "component_count": len(components),
+        "signing": {
+            "schemes": s.schemes,
+            "certificates": [cert.as_dict() for cert in s.certificates],
+        },
+        "files": len(apk.names),
+        "files_scanned": c.files_scanned,
+        "dex_files": len(c.dex_files),
+        "native_abis": c.native_abis,
+        # Every host the app's files name, for the tester: the app's backends.
+        "hosts": hosts[:MAX_LISTED_HOSTS],
+        "host_count": len(hosts),
+        "cleartext_hosts": sorted(c.http_hosts)[:MAX_LISTED_HOSTS],
+    }
+
+
+def analyze(path: str, *, target_host: str = "", limits: Limits | None = None) -> ApkReport:
+    """Analyse the APK at ``path``. ``target_host`` is the host name of the
+    target the app belongs to, so its own backend is recognised among the URLs
+    the app carries. Raises :class:`ApkError` when the file is not an APK."""
+    with ApkArchive(path, limits) as apk:
+        model, table, table_detail = _read_manifest(apk)
+        ctx = checks.Context(
+            apk=apk,
+            manifest=model,
+            signing=signing.SigningInfo(),
+            corpus=content.Corpus(),
+            target_host=target_host.strip().lower().rstrip("."),
+        )
+        if table_detail and (model.unresolved or model.network_security_config is None):
+            ctx.unfinished(checks.MANIFEST, table_detail)
+
+        try:
+            ctx.signing = signing.read(apk)
+        except Exception as e:  # noqa: BLE001 — hostile input; the check reports it
+            log.exception("could not read the signature of %s", model.package)
+            ctx.unfinished(checks.SIGNING, f"the signature could not be read ({type(e).__name__})")
+        checks.load_network_config(ctx)
+        try:
+            ctx.corpus = content.scan(apk, table, ctx.target_host)
+        except Exception as e:  # noqa: BLE001
+            log.exception("could not scan the contents of %s", model.package)
+            for name in (checks.NETWORK, checks.SECRETS, checks.CODE):
+                ctx.unfinished(name, f"the app's files could not be scanned ({type(e).__name__})")
+
+        findings: list[RawFinding] = []
+        coverage: dict[str, dict[str, Any]] = {}
+        failed: list[str] = []
+        for name in checks.CHECKS:
+            found: list[RawFinding] = []
+            try:
+                for raw in checks.RUNNERS[name](ctx):
+                    found.append(raw)
+            except Exception as e:  # noqa: BLE001 — one broken check must not sink the rest
+                log.exception("APK check %s failed for %s", name, model.package)
+                ctx.unfinished(name, f"the check did not finish ({type(e).__name__})")
+                failed.append(name)
+            findings.extend(found)
+            why = ctx.incomplete.get(name, [])
+            coverage[name] = {
+                "findings": len(found),
+                # False when the check could not look at everything, so "not
+                # reported by this build" is never read as "fixed".
+                "complete": not why,
+                "detail": "; ".join(why[:4]) + (f" (+{len(why) - 4} more)" if len(why) > 4 else ""),
+                "notes": ctx.notes.get(name, [])[:10],
+            }
+            if name in failed:
+                coverage[name]["failed"] = True
+
+        incomplete = [n for n in checks.CHECKS if not coverage[n]["complete"]]
+        return ApkReport(
+            package=model.package[:255],
+            version_name=model.version_name,
+            version_code=model.version_code,
+            min_sdk=model.min_sdk,
+            target_sdk=model.target_sdk,
+            label=model.label,
+            metadata=_metadata(ctx, apk),
+            findings=findings,
+            checks=coverage,
+            partial_reason=(
+                "; ".join(f"{n}: {coverage[n]['detail']}" for n in incomplete) if incomplete else ""
+            ),
+            limits=apk.limits,
+        )

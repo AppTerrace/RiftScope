@@ -21,7 +21,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from app.enums import ScanStatus, Severity, TestClass
+from app.apk.scope import ApkScope
+from app.enums import ScanEngine, ScanStatus, Severity, TestClass
 from app.models import Finding, Scan
 
 _SEVERITY_RANK = {
@@ -89,10 +90,16 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
     return _path(f.endpoint or "/") in visited
 
 
-def in_latest_scan(f: Finding, latest: dict[uuid.UUID, Scan]) -> bool:
+def in_latest_scan(f: Finding, latest: dict[uuid.UUID, Scan], apk: ApkScope | None = None) -> bool:
     """Still current as of its target's latest completed scan: reported by that
     run, or not something that run could have re-observed. Manual findings, and
-    targets with no completed scan, always count."""
+    targets with no completed scan, always count.
+
+    A finding from the APK analysis is not something a scan looks for; it
+    follows the latest analysis of its app instead (``apk``, see
+    app/apk/scope.py)."""
+    if f.engine == ScanEngine.APK:
+        return apk.is_current(f) if apk is not None else True
     scan = latest.get(f.target_id)
     if f.is_manual or scan is None or f.last_scan_id == scan.id:
         return True

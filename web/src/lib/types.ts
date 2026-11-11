@@ -224,7 +224,7 @@ export type ScanStatus =
   | "queued";
 export type ScanIntensity = "passive" | "active" | "thorough" | "safe";
 export type ScanProfile = "quick" | "full" | "focus";
-export type ScanEngine = "baseline" | "nuclei" | "zap";
+export type ScanEngine = "baseline" | "nuclei" | "zap" | "apk";
 export type FindingStatus =
   | "open"
   | "confirmed"
@@ -467,7 +467,9 @@ export interface FindingRow {
   is_manual: boolean;
   last_seen_at: string;
   target_hostname: string;
-  /** Reported by its target's latest completed scan (manual findings always are). */
+  /** Reported by its target's latest completed scan (manual findings always
+   *  are) — or, for a finding from an APK analysis, by the latest analysis of
+   *  its app. */
   in_latest_scan: boolean;
 }
 

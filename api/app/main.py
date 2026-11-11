@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.routers import (
     ai,
     api_tokens,
+    apk,
     audit,
     auth,
     documents,
@@ -172,6 +173,7 @@ def create_app() -> FastAPI:
         schedules.router,
         scan_presets.router,
         specs.router,
+        apk.router,
         findings.router,
         reports.router,
         offline.router,

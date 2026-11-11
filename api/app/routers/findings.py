@@ -15,9 +15,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 
 from app import audit, notify, triage
+from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
-from app.enums import FindingStatus, Priority, ResolutionStack, Severity
+from app.enums import FindingStatus, Priority, ResolutionStack, ScanEngine, Severity
 from app.findings_scope import in_latest_scan, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Finding, ResolutionGuide, Scan, Target, User
@@ -57,9 +58,12 @@ _PRIORITY_RANK = {Priority.P1: 0, Priority.P2: 1, Priority.P3: 2, Priority.P4: 3
 
 def _rows(db: DbSession, findings: list[Finding]) -> list[FindingRowOut]:
     hosts = {t.id: t.hostname for t in db.scalars(select(Target))}
-    latest = latest_scans(db, {f.target_id for f in findings})
+    target_ids = {f.target_id for f in findings}
+    latest = latest_scans(db, target_ids)
+    apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
     out = [
-        finding_row_out(f, hosts.get(f.target_id, ""), in_latest_scan(f, latest)) for f in findings
+        finding_row_out(f, hosts.get(f.target_id, ""), in_latest_scan(f, latest, apk))
+        for f in findings
     ]
     out.sort(
         key=lambda f: (

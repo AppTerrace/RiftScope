@@ -220,6 +220,16 @@ export const ENGINE_LABEL: Record<ScanEngine, string> = {
   baseline: "Baseline",
   nuclei: "Nuclei",
   zap: "ZAP",
+  apk: "APK analysis",
+};
+
+/** The checks of the APK analysis (a finding's `test_class`). */
+export const APK_CHECK: Record<string, { label: string; hint: string }> = {
+  apk_manifest: { label: "Manifest", hint: "App flags, SDK levels, exported components, permissions, link schemes" },
+  apk_network: { label: "Network", hint: "Cleartext traffic, the network security configuration, URLs in the app" },
+  apk_signing: { label: "Signing", hint: "Signature schemes and the signing certificate" },
+  apk_secrets: { label: "Secrets", hint: "Credentials and key files shipped inside the app" },
+  apk_code: { label: "Code", hint: "Switched-off TLS validation, WebView bridges, weak ciphers" },
 };
 
 export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine?: boolean }> = {

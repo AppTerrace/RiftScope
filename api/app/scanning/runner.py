@@ -673,11 +673,9 @@ def run_scan(
 _RESOLVED = (FindingStatus.CLOSED, FindingStatus.REMEDIATED)
 
 
-def _find_existing(db: Session, scan: Scan, n: NormalizedFinding) -> Finding | None:
+def _find_existing(db: Session, target_id: uuid.UUID, n: NormalizedFinding) -> Finding | None:
     existing = db.scalar(
-        select(Finding).where(
-            Finding.target_id == scan.target_id, Finding.fingerprint == n.fingerprint
-        )
+        select(Finding).where(Finding.target_id == target_id, Finding.fingerprint == n.fingerprint)
     )
     if existing is not None or n.test_class != TestClass.SECURITY_HEADERS.value:
         return existing
@@ -686,7 +684,7 @@ def _find_existing(db: Session, scan: Scan, n: NormalizedFinding) -> Finding | N
     # its triage history), not become a duplicate under a new fingerprint.
     moved = db.scalar(
         select(Finding).where(
-            Finding.target_id == scan.target_id,
+            Finding.target_id == target_id,
             Finding.test_class == n.test_class,
             Finding.endpoint == n.endpoint,
             Finding.param == n.param,
@@ -704,20 +702,44 @@ def _persist(
 ) -> tuple[int, int, list[str]]:
     """Insert new findings, refresh re-seen ones; return (new count, reopened
     count, ids this run hit)."""
-    new_count = 0
-    reopened = 0
+    new, reopened, hit = upsert_findings(
+        db,
+        project_id=scan.project_id,
+        target_id=scan.target_id,
+        findings=findings,
+        scan_id=scan.id,
+    )
+    return len(new), len(reopened), [str(f.id) for f in hit]
+
+
+def upsert_findings(
+    db: Session,
+    *,
+    project_id: uuid.UUID,
+    target_id: uuid.UUID,
+    findings: list[NormalizedFinding],
+    scan_id: uuid.UUID | None = None,
+) -> tuple[list[Finding], list[Finding], list[Finding]]:
+    """Store what an engine reported for a target: insert the findings that are
+    new, refresh the ones seen before, and reopen the ones a human had closed
+    as fixed. Returns (new, reopened, every finding hit).
+
+    ``scan_id`` is the scan that reported them; an engine that is not a scan
+    (the APK analysis) passes none, and its findings carry no scan."""
+    new: list[Finding] = []
+    reopened: list[Finding] = []
     hit: list[Finding] = []
     now = datetime.now(UTC)
     for n in findings:
-        existing = _find_existing(db, scan, n)
+        existing = _find_existing(db, target_id, n)
         if existing is None:
             # AI/engine proposes a CVSS 4.0 vector and a priority; a human confirms.
             proposed4 = cvss4.propose_from_cvss31(n.cvss_vector, n.severity)
             score4, _ = cvss4.score(proposed4)
             priority = triage.propose_priority(n.severity, n.confidence)
             finding = Finding(
-                project_id=scan.project_id,
-                target_id=scan.target_id,
+                project_id=project_id,
+                target_id=target_id,
                 fingerprint=n.fingerprint,
                 title=n.title[:300],
                 description=n.description,
@@ -739,19 +761,20 @@ def _persist(
                 evidence=n.evidence,
                 engine=n.engine,
                 test_class=n.test_class,
-                first_scan_id=scan.id,
-                last_scan_id=scan.id,
+                first_scan_id=scan_id,
+                last_scan_id=scan_id,
                 last_seen_at=now,
                 **n.extra,
             )
             db.add(finding)
             # False-positive memory: a matching rule of this organization marks
             # the new finding false positive (app/suppressions.py).
-            suppressions.apply_to_new(db, scan, finding)
+            suppressions.apply_to_created(db, finding, scan_id=scan_id)
             hit.append(finding)
-            new_count += 1
+            new.append(finding)
         else:
-            existing.last_scan_id = scan.id
+            if scan_id is not None:
+                existing.last_scan_id = scan_id
             existing.times_seen += 1
             existing.last_seen_at = now
             # The engine's rating follows the engine (a tuned rule, a new feed) —
@@ -769,10 +792,10 @@ def _persist(
             if existing.status in _RESOLVED:
                 # Verified fixed, and here it is again.
                 existing.status = FindingStatus.REOPENED
-                reopened += 1
+                reopened.append(existing)
             hit.append(existing)
     db.flush()
-    return new_count, reopened, [str(f.id) for f in hit]
+    return new, reopened, hit
 
 
 def execute(

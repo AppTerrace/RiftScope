@@ -241,6 +241,7 @@ class ScanEngine(StrEnum):
     BASELINE = "baseline"
     NUCLEI = "nuclei"
     ZAP = "zap"
+    APK = "apk"  # static analysis of an uploaded Android app (app/apk/)
 
 
 class ScanProfile(StrEnum):

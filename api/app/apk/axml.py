@@ -1,0 +1,292 @@
+"""Android binary XML (AXML): the format of AndroidManifest.xml and res/xml/*.xml
+inside a built APK.
+
+A built APK never carries text XML; ``aapt`` compiles it to chunks — a string
+pool, a map from attribute names to framework resource ids, and one chunk per
+start / end tag. This reads those chunks into a small element tree.
+
+The file is hostile input: every offset and count is checked against the
+buffer, and the tree is capped in size and depth. Text XML is refused rather
+than handed to an XML parser, so there is no entity expansion to defend
+against.
+"""
+
+from __future__ import annotations
+
+import re
+import struct
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+RES_STRING_POOL = 0x0001
+RES_XML = 0x0003
+RES_XML_START_ELEMENT = 0x0102
+RES_XML_END_ELEMENT = 0x0103
+RES_XML_CDATA = 0x0104
+RES_XML_RESOURCE_MAP = 0x0180
+
+TYPE_REFERENCE = 0x01
+TYPE_STRING = 0x03
+TYPE_DYNAMIC_REFERENCE = 0x07
+TYPE_INT_DEC = 0x10
+TYPE_INT_HEX = 0x11
+TYPE_INT_BOOLEAN = 0x12
+
+MAX_ELEMENTS = 100_000
+MAX_DEPTH = 100
+MAX_ATTRIBUTES = 4_096
+MAX_STRING_BYTES = 256 * 1024
+
+# Framework attribute ids for the attributes the checks read. The framework
+# identifies an attribute by this id, not by its name, and some build tools
+# strip the names; then the id is all there is.
+ATTR_NAMES = {
+    0x01010001: "label",
+    0x01010003: "name",
+    0x01010006: "permission",
+    0x01010007: "readPermission",
+    0x01010008: "writePermission",
+    0x01010009: "protectionLevel",
+    0x0101000B: "sharedUserId",
+    0x0101000E: "enabled",
+    0x0101000F: "debuggable",
+    0x01010010: "exported",
+    0x01010018: "authorities",
+    0x0101001B: "grantUriPermissions",
+    0x01010024: "value",
+    0x01010027: "scheme",
+    0x01010028: "host",
+    0x0101020C: "minSdkVersion",
+    0x0101021B: "versionCode",
+    0x0101021C: "versionName",
+    0x01010270: "targetSdkVersion",
+    0x01010272: "testOnly",
+    0x01010280: "allowBackup",
+    0x010104EC: "usesCleartextTraffic",
+    0x01010527: "networkSecurityConfig",
+}
+
+
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+class AxmlError(ValueError):
+    """Not binary XML, or damaged beyond reading."""
+
+
+class StringPool:
+    """A ResStringPool chunk. Strings are decoded on demand."""
+
+    def __init__(self, data: bytes, offset: int) -> None:
+        if offset < 0 or offset + 28 > len(data):
+            raise AxmlError("string pool is outside the file")
+        kind, header_size, size = struct.unpack_from("<HHI", data, offset)
+        if kind != RES_STRING_POOL or header_size < 28 or size < header_size:
+            raise AxmlError("string pool header is malformed")
+        count, _styles, flags, strings_start, styles_start = struct.unpack_from(
+            "<IIIII", data, offset + 8
+        )
+        self._data = data
+        self.utf8 = bool(flags & 0x100)
+        self.chunk_end = min(offset + size, len(data))
+        self._offsets = offset + header_size
+        self._base = offset + strings_start
+        self._end = self.chunk_end
+        if styles_start and offset + styles_start < self.chunk_end:
+            self._end = offset + styles_start
+        # A count larger than the chunk can hold is a lie; trust the bytes.
+        self.count = max(0, min(count, (self.chunk_end - self._offsets) // 4))
+        self._cache: dict[int, str] = {}
+
+    def __len__(self) -> int:
+        return self.count
+
+    def get(self, index: int) -> str:
+        """The string at ``index``, or "" when there is none (0xFFFFFFFF means
+        "no string" throughout the format)."""
+        if index < 0 or index >= self.count:
+            return ""
+        hit = self._cache.get(index)
+        if hit is not None:
+            return hit
+        (rel,) = struct.unpack_from("<I", self._data, self._offsets + index * 4)
+        # Control characters (a NUL above all) have no business in a name or a
+        # value, and the database cannot store one.
+        value = _CONTROL.sub("", self._decode(self._base + rel))
+        self._cache[index] = value
+        return value
+
+    def _decode(self, pos: int) -> str:
+        data, end = self._data, self._end
+        if pos < self._base or pos >= end:
+            return ""
+        try:
+            if self.utf8:
+                # Two lengths, each one or two bytes: characters, then bytes.
+                pos += 2 if data[pos] & 0x80 else 1
+                n = data[pos]
+                pos += 1
+                if n & 0x80:
+                    n = ((n & 0x7F) << 8) | data[pos]
+                    pos += 1
+                n = min(n, MAX_STRING_BYTES, end - pos)
+                return data[pos : pos + n].decode("utf-8", "replace")
+            (n,) = struct.unpack_from("<H", data, pos)
+            pos += 2
+            if n & 0x8000:
+                (low,) = struct.unpack_from("<H", data, pos)
+                pos += 2
+                n = ((n & 0x7FFF) << 16) | low
+            n = min(n * 2, MAX_STRING_BYTES, (end - pos) & ~1)
+            return data[pos : pos + n].decode("utf-16-le", "replace")
+        except (IndexError, struct.error):
+            return ""
+
+    def raw_text(self) -> bytes:
+        """Every string of the pool in one buffer, for pattern scans: the string
+        data as stored (UTF-8), or transcoded when the pool is UTF-16."""
+        blob = self._data[self._base : self._end]
+        if self.utf8:
+            return blob
+        return blob[: len(blob) & ~1].decode("utf-16-le", "replace").encode("utf-8", "replace")
+
+
+@dataclass
+class Attr:
+    name: str
+    res_id: int  # the framework attribute id, 0 when the attribute has none
+    type: int
+    data: int
+    text: str  # the string value, when the attribute holds one
+
+    @property
+    def is_reference(self) -> bool:
+        return self.type in (TYPE_REFERENCE, TYPE_DYNAMIC_REFERENCE)
+
+    def plain(self) -> str | bool | int | None:
+        """The value as written, when it is not a reference to a resource."""
+        if self.type == TYPE_STRING:
+            return self.text
+        if self.type == TYPE_INT_BOOLEAN:
+            return self.data != 0
+        if self.type in (TYPE_INT_DEC, TYPE_INT_HEX):
+            return self.data
+        if self.is_reference:
+            return None
+        return self.text or None
+
+
+@dataclass
+class Element:
+    tag: str
+    attrs: dict[str, Attr] = field(default_factory=dict)
+    children: list[Element] = field(default_factory=list)
+    text: str = ""  # character data directly inside the element
+
+    def all(self, tag: str) -> list[Element]:
+        return [c for c in self.children if c.tag == tag]
+
+    def first(self, tag: str) -> Element | None:
+        for c in self.children:
+            if c.tag == tag:
+                return c
+        return None
+
+    def walk(self) -> Iterator[Element]:
+        stack = [self]
+        while stack:
+            el = stack.pop()
+            yield el
+            stack.extend(reversed(el.children))
+
+
+def is_binary_xml(data: bytes) -> bool:
+    return len(data) >= 8 and struct.unpack_from("<H", data, 0)[0] == RES_XML
+
+
+def parse(data: bytes) -> Element:
+    """The root element of a binary XML document. Whatever is wrong with the
+    bytes, the only exception is :class:`AxmlError`."""
+    if not is_binary_xml(data):
+        raise AxmlError("not Android binary XML")
+    try:
+        return _parse(data)
+    except (struct.error, IndexError, OverflowError) as e:
+        raise AxmlError(f"the document is damaged ({type(e).__name__})") from e
+
+
+def _parse(data: bytes) -> Element:
+    (header_size,) = struct.unpack_from("<H", data, 2)
+    pos = max(header_size, 8)
+    pool: StringPool | None = None
+    resource_map: tuple[int, ...] = ()
+    root: Element | None = None
+    stack: list[Element] = []
+    elements = 0
+    while pos + 8 <= len(data):
+        kind, chunk_header, size = struct.unpack_from("<HHI", data, pos)
+        if size < 8 or chunk_header < 8 or chunk_header > size or pos + size > len(data):
+            break  # truncated or nonsensical: keep what was read
+        if kind == RES_STRING_POOL and pool is None:
+            pool = StringPool(data, pos)
+        elif kind == RES_XML_RESOURCE_MAP:
+            n = (size - chunk_header) // 4
+            resource_map = struct.unpack_from(f"<{n}I", data, pos + chunk_header)
+        elif kind == RES_XML_START_ELEMENT and pool is not None:
+            elements += 1
+            if elements > MAX_ELEMENTS:
+                raise AxmlError("the document has too many elements")
+            el = _start_element(data, pos, chunk_header, size, pool, resource_map)
+            if stack:
+                stack[-1].children.append(el)
+            elif root is None:
+                root = el
+            if len(stack) >= MAX_DEPTH:
+                raise AxmlError("the document is nested too deeply")
+            stack.append(el)
+        elif kind == RES_XML_END_ELEMENT and stack:
+            stack.pop()
+        elif (
+            kind == RES_XML_CDATA
+            and stack
+            and pool is not None
+            and chunk_header + 4 <= size
+            and len(stack[-1].text) < MAX_STRING_BYTES
+        ):
+            (index,) = struct.unpack_from("<I", data, pos + chunk_header)
+            stack[-1].text += pool.get(index)
+        pos += size
+    if root is None:
+        raise AxmlError("the document has no elements")
+    return root
+
+
+def _start_element(
+    data: bytes,
+    pos: int,
+    chunk_header: int,
+    size: int,
+    pool: StringPool,
+    resource_map: tuple[int, ...],
+) -> Element:
+    base = pos + chunk_header
+    if base + 20 > pos + size:
+        raise AxmlError("a start tag is truncated")
+    _ns, name, attr_start, attr_size, attr_count = struct.unpack_from("<IIHHH", data, base)
+    el = Element(tag=pool.get(name))
+    if attr_size < 20:
+        return el
+    at = base + attr_start
+    for _ in range(min(attr_count, MAX_ATTRIBUTES)):
+        if at + 20 > pos + size:
+            break
+        _ans, aname, raw, _vsize, _res0, vtype, vdata = struct.unpack_from("<IIIHBBI", data, at)
+        at += attr_size
+        res_id = resource_map[aname] if aname < len(resource_map) else 0
+        text = pool.get(vdata) if vtype == TYPE_STRING else pool.get(raw)
+        attr_name = pool.get(aname) or ATTR_NAMES.get(res_id, "")
+        if not attr_name:
+            continue
+        # A repeated attribute keeps its first value.
+        el.attrs.setdefault(attr_name, Attr(attr_name, res_id, vtype, vdata, text))
+    return el
