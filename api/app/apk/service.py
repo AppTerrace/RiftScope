@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.apk.analyzer import ApkReport
+from app.apk.scope import looked
 from app.enums import FindingStatus, Severity
 from app.models import ApkAnalysis, Finding, Target, User
 from app.scanning.normalize import NormalizedFinding, normalize
@@ -85,7 +86,7 @@ def _summary(
                 continue
         missing = list(db.scalars(select(Finding).where(Finding.id.in_(wanted))))
     # "Gone" only when this analysis's check looked at everything.
-    gone = [f for f in missing if (report.checks.get(f.test_class) or {}).get("complete") is True]
+    gone = [f for f in missing if looked(report.checks.get(f.test_class))]
     changed = {f.id for f in new} | {f.id for f in reopened}
     return {
         "previous_analysis_id": str(previous.id),

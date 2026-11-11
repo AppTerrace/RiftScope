@@ -490,7 +490,7 @@ def test_reports_follow_the_latest_build(tester, db, make_app):
     # The app's builds stand where another target's scans would.
     (row,) = data["coverage"]["targets"]
     assert (row["hostname"], row["scans"], row["latest_profile"]) == ("com.example.app", 2, "apk")
-    assert row["latest_checks"] == 5 and row["last_scan_at"]
+    assert row["latest_checks"] == 6 and row["last_scan_at"]
     assert data["coverage"]["last_scan_at"] == row["last_scan_at"]
 
 
@@ -827,3 +827,135 @@ def test_a_rule_change_is_audited_and_versioned_and_survives_other_settings(admi
     r = admin.post("/api/system/scan-config/import", json=exported)
     assert r.status_code == 200, r.text
     assert _rules(admin)["weak_cipher"]["cwe"] == "CWE-326"
+
+
+# ── Known CVEs in bundled libraries ──────────────────────────────────────────
+
+OKHTTP_CVE = {
+    "product": "okhttp",
+    "cve": "CVE-2099-1001",
+    "severity": "high",
+    "cwe": "CWE-295",
+    "cvss": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+    "summary": "Certificates are not checked against the host name in some cases.",
+    "version_end_excluding": "4.9.2",
+}
+
+
+def with_okhttp(version: str, **kw) -> bytes:
+    return b.apk(
+        b.manifest(components=[b.launcher_activity()], **kw),
+        dex_files=[b.dex(strings=[f"okhttp/{version}"])],
+    )
+
+
+@pytest.fixture
+def feed(monkeypatch):
+    """Import (or remove) a CVE feed, as an offline bundle would."""
+    from app.routers import apk as apk_router
+    from app.scanning.cve_feed import CveFeed
+
+    def _set(entries: list[dict] | None):
+        loaded = CveFeed(entries) if entries is not None else None
+        monkeypatch.setattr(apk_router.cve_feed, "load_active", lambda db: loaded)
+
+    return _set
+
+
+def test_a_bundled_library_with_a_known_cve_is_a_finding(tester, db, make_app, feed):
+    feed([OKHTTP_CVE])
+    target = make_app()
+    body = upload(tester, target, with_okhttp("4.9.0")).json()
+    assert body["checks"]["apk_components"] == {
+        "findings": 1,
+        "complete": True,
+        "detail": "",
+        "notes": [],
+    }
+    assert {"name": "OkHttp", "version": "4.9.0", "source": "classes.dex"} in body["report"][
+        "libraries"
+    ]
+    (f,) = apk_findings(db, target).values()
+    assert f.title == "Known-vulnerable library: OkHttp 4.9.0 (CVE-2099-1001)"
+    assert (f.cve, f.cwe, f.severity) == ("CVE-2099-1001", "CWE-295", Severity.HIGH)
+    assert (f.test_class, f.engine, f.owasp_category) == (
+        "apk_components",
+        ScanEngine.APK,
+        "M2:2024",
+    )
+    assert f.endpoint == "apk://com.example.app/libraries"
+    assert "4.9.2 is the first that is not affected" in f.remediation
+    # The advice is the check's own, not the web "upgrade this server" playbook.
+    advice = tester.get(f"/api/findings/{f.id}/remediation").json()
+    assert advice["source"] == "engine" and "Upgrade OkHttp" in advice["permanent_fix"]
+
+
+def test_upgrading_the_library_shows_the_cve_as_gone(tester, db, make_app, feed):
+    feed([OKHTTP_CVE])
+    target = make_app()
+    upload(tester, target, with_okhttp("4.9.0", version_name="1.0.0"))
+    fixed = upload(
+        tester, target, with_okhttp("4.9.2", version_name="1.1.0", version_code=2)
+    ).json()
+    assert fixed["findings_total"] == 0
+    assert [x["title"] for x in fixed["summary"]["no_longer_observed"]] == [
+        "Known-vulnerable library: OkHttp 4.9.0 (CVE-2099-1001)"
+    ]
+    (row,) = tester.get(f"/api/targets/{target.id}/findings").json()
+    assert row["in_latest_scan"] is False
+
+
+def test_a_new_cve_arrives_with_a_newer_feed_not_with_new_code(tester, db, make_app, feed):
+    target = make_app()
+    feed([])  # a feed that knows nothing about this library yet
+    assert upload(tester, target, with_okhttp("4.9.0")).json()["findings_total"] == 0
+    feed([OKHTTP_CVE])  # the next bundle import carries the new CVE
+    again = upload(tester, target, with_okhttp("4.9.0")).json()
+    assert (again["findings_total"], again["findings_new"]) == (1, 1)
+    assert apk_findings(db, target).popitem()[1].cve == "CVE-2099-1001"
+
+
+def test_without_a_feed_the_check_is_skipped_and_nothing_looks_fixed(tester, db, make_app, feed):
+    feed([OKHTTP_CVE])
+    target = make_app()
+    upload(tester, target, with_okhttp("4.9.0"))
+    feed(None)  # the bundle was removed
+    second = upload(
+        tester, target, with_okhttp("4.9.0", version_name="1.0.1", version_code=2)
+    ).json()
+    check = second["checks"]["apk_components"]
+    assert check["skipped"] is True and check["complete"] is True
+    assert "No CVE feed is imported" in check["notes"][0]
+    assert second["partial_reason"] == ""  # skipped is not a failure
+    counts = second["summary"]["counts"]
+    assert (counts["no_longer_observed"], counts["not_checked"]) == (0, 1)
+    (row,) = tester.get(f"/api/targets/{target.id}/findings").json()
+    assert row["in_latest_scan"] is True
+
+
+def test_an_imported_cve_bundle_is_what_the_apk_is_matched_against(make_user, login, db, make_app):
+    """No stand-in for the feed: a signed bundle is imported, as an admin does
+    under Licensing & Offline, and the next upload is checked against it."""
+    import json
+    import os
+    import tempfile
+
+    from app.offline import bundle as bundle_mod
+    from app.offline import service as offline
+    from tests.test_cve_feed import _dev_signer
+
+    admin = make_user(Role.ADMIN, email="bundle-admin@example.test")
+    with tempfile.TemporaryDirectory() as tmp:
+        feed_path = os.path.join(tmp, "nvd.json")
+        with open(feed_path, "w") as fh:
+            json.dump({"vulnerabilities": [OKHTTP_CVE]}, fh)
+        out = os.path.join(tmp, "bundle.riftbundle")
+        bundle_mod.pack({"nvd_cve": feed_path}, "2099.01.01", _dev_signer(), out)
+        with open(out, "rb") as fh:
+            offline.import_bundle(db, fh.read(), admin)
+        db.commit()
+
+    target = make_app()
+    body = upload(login(admin), target, with_okhttp("4.9.0")).json()
+    assert "skipped" not in body["checks"]["apk_components"]
+    assert [f.cve for f in apk_findings(db, target).values()] == ["CVE-2099-1001"]

@@ -890,7 +890,13 @@ def _everything_wrong() -> bytes:
             ),
             b.DexClass("Lcom/x/H;", interfaces=(HOST_VERIFIER,), methods={"verify": b.RETURN_TRUE}),
         ],
-        strings=["http://tracker.adnetwork.com/p", AWS, STRIPE, "DES/CBC/PKCS5Padding"],
+        strings=[
+            "http://tracker.adnetwork.com/p",
+            AWS,
+            STRIPE,
+            "DES/CBC/PKCS5Padding",
+            "okhttp/3.12.0",
+        ],
         method_refs=[
             ("Landroid/webkit/WebView;", "addJavascriptInterface"),
             ("Ljavax/crypto/Cipher;", "getInstance"),
@@ -925,9 +931,11 @@ def _everything_wrong() -> bytes:
 
 def test_every_finding_belongs_to_a_rule_and_carries_its_classification(run):
     from app.apk import rules
+    from app.scanning.cve_feed import CveFeed
 
-    report = run(_everything_wrong())
-    assert len(report.findings) >= 15
+    feed = CveFeed([{"product": "okhttp", "cve": "CVE-2099-1", "version_end_excluding": "9.0.0"}])
+    report = run(_everything_wrong(), cve_feed=feed)
+    assert len(report.findings) >= 16
     seen = set()
     for f in report.findings:
         rule = rules.DEFAULT_BY_ID[rules.rule_id(f.param)]  # KeyError = a finding with no rule
@@ -1003,3 +1011,189 @@ def test_overrides_are_validated_and_kept_only_where_they_differ():
     assert kept["weak_cipher"] == ApkRuleOverride(cwe="CWE-326", owasp=None, enabled=True)
     with pytest.raises(ValueError, match="Unknown APK rule"):
         canonical({"no_such_rule": ApkRuleOverride(cwe="CWE-1")})
+
+
+# ── Bundled libraries and known CVEs ─────────────────────────────────────────
+
+
+def _feed(*entries):
+    from app.scanning.cve_feed import CveFeed
+
+    return CveFeed(list(entries))
+
+
+def _cve(name: str, cve: str = "CVE-2099-0001", **over) -> dict:
+    entry = {
+        "match_tokens": [name],
+        "cve": cve,
+        "severity": "high",
+        "version_end_excluding": "2.0.0",
+    }
+    entry.update(over)
+    return entry
+
+
+def test_libraries_are_identified_from_the_markers_a_build_leaves(run):
+    native = (
+        b"\x7fELF"
+        + b"\x00" * 32
+        + b"OpenSSL 1.1.1k  25 Mar 2021\x00"
+        + b"deflate 1.2.11 Copyright 1995\x00"
+    )
+    report = run(
+        clean_app(
+            dex_files=[b.dex(strings=["okhttp/4.9.0", "BouncyCastle Security Provider v1.68"])],
+            files={
+                "META-INF/androidx.core_core.version": b"1.9.0\n",
+                "META-INF/kotlinx_coroutines_core.version": b"1.8.1",
+                "META-INF/maven/com.google.code.gson/gson/pom.properties": (
+                    b"#Generated\nversion=2.8.5\ngroupId=com.google.code.gson\nartifactId=gson\n"
+                ),
+                "play-services-basement.properties": (
+                    b"version=18.1.0\nclient=play-services-basement\n"
+                ),
+                "lib/arm64-v8a/libcrypto.so": native,
+                # Not versions: ignored rather than guessed at.
+                "META-INF/androidx.broken_broken.version": b"task ':broken' property 'version'",
+                "META-INF/empty_empty.version": b"",
+            },
+        )
+    )
+    found = {(lib["name"], lib["version"]) for lib in report.metadata["libraries"]}
+    assert found == {
+        ("androidx.core:core", "1.9.0"),
+        ("org.jetbrains.kotlinx:kotlinx-coroutines-core", "1.8.1"),
+        ("com.google.code.gson:gson", "2.8.5"),
+        ("com.google.android.gms:play-services-basement", "18.1.0"),
+        ("OkHttp", "4.9.0"),
+        ("Bouncy Castle", "1.68"),
+        ("OpenSSL", "1.1.1k"),
+        ("zlib", "1.2.11"),
+    }
+    assert report.metadata["library_count"] == 8
+    sources = {lib["name"]: lib["source"] for lib in report.metadata["libraries"]}
+    assert sources["OpenSSL"] == "lib/arm64-v8a/libcrypto.so"
+    assert sources["androidx.core:core"] == "META-INF/androidx.core_core.version"
+
+
+def test_a_library_is_matched_by_coordinate_or_by_a_distinctive_name(run):
+    files = {
+        "META-INF/androidx.core_core.version": b"1.9.0",
+        "META-INF/maven/com.google.code.gson/gson/pom.properties": b"version=2.8.5\n",
+    }
+    data = clean_app(files=files)
+    by_coordinate = by_key(run(data, cve_feed=_feed(_cve("androidx.core:core"))))
+    assert set(by_coordinate) == {"vulnerable_component:androidx.core:core:CVE-2099-0001"}
+    by_name = by_key(run(data, cve_feed=_feed(_cve("gson", version_end_excluding="2.8.9"))))
+    assert set(by_name) == {"vulnerable_component:com.google.code.gson:gson:CVE-2099-0001"}
+    # "core" names half the libraries there are: an entry for some product called
+    # core does not hit androidx.core:core.
+    assert (
+        run(
+            data,
+            cve_feed=_feed(
+                _cve("core"),
+                {"product": "core server", "cve": "CVE-2099-2", "version_end_excluding": "9"},
+            ),
+        ).findings
+        == []
+    )
+
+
+def test_only_affected_versions_are_reported(run):
+    data = clean_app(dex_files=[b.dex(strings=["okhttp/4.9.2"])])
+    feed = _feed(
+        {"product": "okhttp", "cve": "CVE-2099-0001", "version_end_excluding": "4.9.2"},
+        {
+            "product": "okhttp",
+            "cve": "CVE-2099-0002",
+            "version_start_including": "4.0.0",
+            "version_end_including": "4.9.2",
+        },
+        {"product": "okhttp", "cve": "CVE-2099-0003", "affected": ["3.12.0"]},
+        {"product": "okhttp", "cve": "CVE-2099-0004"},  # no versions: never matched on name alone
+    )
+    assert keys(run(data, cve_feed=feed)) == {"vulnerable_component:OkHttp:CVE-2099-0002"}
+
+
+def test_a_letter_at_the_end_of_a_version_counts(run):
+    def openssl(version: str) -> bytes:
+        lib = b"\x00" * 16 + f"OpenSSL {version}  25 Mar 2021".encode() + b"\x00"
+        return clean_app(files={"lib/arm64-v8a/libssl.so": lib})
+
+    feed = _feed(
+        {
+            "product": "openssl",
+            "cve": "CVE-2099-0711",
+            "version_start_including": "1.1.1",
+            "version_end_excluding": "1.1.1l",
+        }
+    )
+    assert keys(run(openssl("1.1.1k"), cve_feed=feed)) == {
+        "vulnerable_component:OpenSSL:CVE-2099-0711"
+    }
+    assert run(openssl("1.1.1l"), cve_feed=feed).findings == []
+    assert run(openssl("1.1.1w"), cve_feed=feed).findings == []
+    assert keys(run(openssl("1.1.1"), cve_feed=feed)) == {
+        "vulnerable_component:OpenSSL:CVE-2099-0711"
+    }
+
+
+def test_a_cve_finding_carries_the_feeds_rating_and_the_rules_classification(run):
+    from app.apk.rules import ApkRuleOverride
+
+    data = clean_app(dex_files=[b.dex(strings=["okhttp/3.12.0"])])
+    entry = {
+        "product": "okhttp",
+        "cve": "cve-2099-0001",
+        "severity": "critical",
+        "cwe": "CWE-295",
+        "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "summary": "Hostname verification can be bypassed.",
+        "version_end_excluding": "4.9.2",
+    }
+    (f,) = run(data, cve_feed=_feed(entry)).findings
+    assert f.title == "Known-vulnerable library: OkHttp 3.12.0 (cve-2099-0001)"
+    assert (f.severity, f.confidence, f.cwe, f.owasp_category) == (
+        Severity.CRITICAL,
+        Confidence.MEDIUM,
+        "CWE-295",  # the CVE's own weakness
+        "M2:2024",
+    )
+    assert f.cve == "cve-2099-0001" and f.test_class == apk_checks.COMPONENTS
+    assert "Hostname verification can be bypassed." in f.description
+    assert "identified from classes.dex" in f.evidence
+    assert "4.9.2 is the first that is not affected" in f.remediation
+
+    # A feed entry without a CWE falls back to the rule's; an operator's CWE wins over both.
+    (plain,) = run(data, cve_feed=_feed({**entry, "cwe": ""})).findings
+    assert plain.cwe == "CWE-1395"
+    overrides = {"vulnerable_component": ApkRuleOverride(cwe="CWE-1104")}
+    (forced,) = run(data, cve_feed=_feed(entry), rule_overrides=overrides).findings
+    assert forced.cwe == "CWE-1104"
+    off = {"vulnerable_component": ApkRuleOverride(enabled=False)}
+    assert run(data, cve_feed=_feed(entry), rule_overrides=off).findings == []
+
+
+def test_without_a_feed_the_component_check_is_skipped_not_clean(run):
+    report = run(clean_app(files={"META-INF/androidx.core_core.version": b"1.9.0"}))
+    check = report.checks[apk_checks.COMPONENTS]
+    assert check["skipped"] is True and check["complete"] is True and check["findings"] == 0
+    assert "the 1 libraries identified were not checked" in check["notes"][0]
+    assert report.partial_reason == ""
+
+    with_feed = run(clean_app(), cve_feed=_feed())
+    assert "skipped" not in with_feed.checks[apk_checks.COMPONENTS]
+    assert "No library with a version marker" in with_feed.checks[apk_checks.COMPONENTS]["notes"][0]
+
+
+def test_many_cves_are_capped_and_the_rest_counted(run):
+    feed = _feed(
+        *[
+            {"product": "okhttp", "cve": f"CVE-2099-{i:04d}", "version_end_excluding": "9"}
+            for i in range(75)
+        ]
+    )
+    report = run(clean_app(dex_files=[b.dex(strings=["okhttp/3.12.0"])]), cve_feed=feed)
+    assert len(report.findings) == apk_checks.MAX_CVE_FINDINGS
+    assert "15 more known CVE(s)" in report.checks[apk_checks.COMPONENTS]["notes"][0]

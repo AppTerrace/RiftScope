@@ -43,6 +43,7 @@ from app.models import ApkAnalysis, Finding, Project, Target, User
 from app.offline import service as offline_service
 from app.rbac import Permission, has_permission
 from app.routers.findings import _rows as finding_rows
+from app.scanning import cve_feed
 from app.scanning import settings as scan_settings
 from app.schemas import (
     ApkAnalysisDetailOut,
@@ -84,15 +85,38 @@ def mobile_base_url(package: str) -> str:
     return f"android://{package}"
 
 
+@dataclass(frozen=True)
+class _Inputs:
+    """What an analysis needs from the database, read before the upload starts."""
+
+    hosts: tuple[str, ...]  # the project's network targets: the app's own backends
+    overrides: dict  # what the operator changed about the APK rules
+    feed: cve_feed.CveFeed | None  # the imported CVE feed, if any
+
+
+def _inputs(db: DbSession, project_id: uuid.UUID) -> _Inputs:
+    return _Inputs(
+        hosts=_backend_hosts(db, project_id),
+        overrides=dict(scan_settings.load(db).apk_rules),
+        feed=cve_feed.load_active(db),
+    )
+
+
 def _digest_and_analyse(
-    path: str, hosts: tuple[str, ...], seconds: float, overrides: dict
+    path: str, inputs: _Inputs, seconds: float
 ) -> tuple[str, apk_engine.ApkReport]:
     sha = hashlib.sha256()
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(MB), b""):
             sha.update(chunk)
     limits = apk_engine.Limits(seconds=seconds)
-    report = apk_engine.analyze(path, target_hosts=hosts, limits=limits, rule_overrides=overrides)
+    report = apk_engine.analyze(
+        path,
+        target_hosts=inputs.hosts,
+        limits=limits,
+        rule_overrides=inputs.overrides,
+        cve_feed=inputs.feed,
+    )
     return sha.hexdigest(), report
 
 
@@ -116,10 +140,9 @@ def _backend_hosts(db: DbSession, project_id: uuid.UUID) -> tuple[str, ...]:
     )
 
 
-async def _receive(file: UploadFile, hosts: tuple[str, ...], overrides: dict) -> _Upload:
+async def _receive(file: UploadFile, inputs: _Inputs) -> _Upload:
     """Spool the upload to a private file, analyse it and delete it. The caller
-    must not be holding a database connection: this takes a while. ``overrides``
-    is what the operator changed about the APK rules."""
+    must not be holding a database connection: this takes a while."""
     settings = get_settings()
     filename = clean_text(file.filename or "").strip()[:255] or "app.apk"
     if not _SLOTS.acquire(blocking=False):
@@ -137,7 +160,7 @@ async def _receive(file: UploadFile, hosts: tuple[str, ...], overrides: dict) ->
             if size == 0:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded file is empty")
             sha256, report = await run_in_threadpool(
-                _digest_and_analyse, path, hosts, settings.apk_analysis_seconds, overrides
+                _digest_and_analyse, path, inputs, settings.apk_analysis_seconds
             )
         finally:
             if os.path.exists(path):
@@ -230,12 +253,11 @@ async def add_mobile_app(
     if project.status == ProjectStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
     offline_service.assert_mutations(db)
-    hosts = _backend_hosts(db, project_id)
-    overrides = dict(scan_settings.load(db).apk_rules)
+    inputs = _inputs(db, project_id)
     # The upload and the analysis take a while; do not hold a database
     # connection through them.
     db.commit()
-    up = await _receive(file, hosts, overrides)
+    up = await _receive(file, inputs)
 
     package = up.report.package
     if len(package) > MAX_PACKAGE or not _PACKAGE.match(package):
@@ -311,10 +333,9 @@ async def upload_apk(
             "under Add targets → Mobile app.",
         )
     offline_service.assert_mutations(db)
-    hosts = _backend_hosts(db, target.project_id)
-    overrides = dict(scan_settings.load(db).apk_rules)
+    inputs = _inputs(db, target.project_id)
     db.commit()  # as above: no connection is held through the upload
-    up = await _receive(file, hosts, overrides)
+    up = await _receive(file, inputs)
 
     # The target may have been deleted while the file was being read.
     target = get_target_or_404(db, actor, target_id)

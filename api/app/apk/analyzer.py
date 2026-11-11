@@ -23,6 +23,7 @@ from typing import Any
 from app.apk import arsc, axml, checks, content, manifest, signing
 from app.apk import rules as apk_rules
 from app.apk.container import ApkArchive, ApkError, Incomplete, Limits
+from app.scanning.cve_feed import CveFeed
 from app.scanning.normalize import RawFinding
 
 log = logging.getLogger("riftscope.apk")
@@ -30,6 +31,7 @@ log = logging.getLogger("riftscope.apk")
 MAX_LISTED_COMPONENTS = 500
 MAX_LISTED_PERMISSIONS = 300
 MAX_LISTED_HOSTS = 200
+MAX_LISTED_LIBRARIES = 500
 
 
 @dataclass
@@ -152,6 +154,12 @@ def _metadata(ctx: checks.Context, apk: ApkArchive) -> dict[str, Any]:
         "files_scanned": c.files_scanned,
         "dex_files": len(c.dex_files),
         "native_abis": c.native_abis,
+        # Third-party libraries identified, for the tester and the CVE check.
+        "libraries": [
+            {"name": lib.name, "version": lib.version, "source": lib.source}
+            for lib in c.libraries.all()[:MAX_LISTED_LIBRARIES]
+        ],
+        "library_count": len(c.libraries),
         # Every host the app's files name, for the tester: the app's backends.
         "hosts": hosts[:MAX_LISTED_HOSTS],
         "host_count": len(hosts),
@@ -166,13 +174,15 @@ def analyze(
     target_hosts: Collection[str] = (),
     limits: Limits | None = None,
     rule_overrides: Mapping[str, apk_rules.ApkRuleOverride] | None = None,
+    cve_feed: CveFeed | None = None,
 ) -> ApkReport:
     """Analyse the APK at ``path``. ``target_hosts`` (or the single
     ``target_host``) are the host names of the backends the app belongs to —
     the project's other targets — so its own servers are recognised among the
     URLs the app carries. ``rule_overrides`` is what the operator changed about
-    the rules (their CWE, OWASP category, or off). Raises :class:`ApkError`
-    when the file is not an APK."""
+    the rules (their CWE, OWASP category, or off). ``cve_feed`` is the imported
+    CVE feed the bundled libraries are matched against; without one that check
+    is skipped. Raises :class:`ApkError` when the file is not an APK."""
     effective_rules = apk_rules.effective(rule_overrides)
     hosts = tuple(
         dict.fromkeys(
@@ -188,6 +198,7 @@ def analyze(
             corpus=content.Corpus(),
             target_hosts=hosts,
             rules=effective_rules,
+            cve_feed=cve_feed,
         )
         if table_detail and (model.unresolved or model.network_security_config is None):
             ctx.unfinished(checks.MANIFEST, table_detail)
@@ -231,6 +242,11 @@ def analyze(
             }
             if name in failed:
                 coverage[name]["failed"] = True
+            if name in ctx.skipped and not why:
+                # It had nothing to check against: what it did not report was
+                # not looked for, though nothing went wrong.
+                coverage[name]["skipped"] = True
+                coverage[name]["notes"] = [ctx.skipped[name], *coverage[name]["notes"]][:10]
 
         incomplete = [n for n in checks.CHECKS if not coverage[n]["complete"]]
         return ApkReport(

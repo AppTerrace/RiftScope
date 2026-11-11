@@ -7,12 +7,12 @@ import { FindingsTable } from "@/features/findings/FindingsTable";
 import { ScanChangeSummary } from "@/features/scans/ScanChangeSummary";
 import { api } from "@/lib/api";
 import { absoluteTime } from "@/lib/format";
-import { APK_CHECK } from "@/lib/labels";
+import { APK_CHECK, APK_CHECK_ORDER } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
 import type { ApkAnalysisDetail, ApkComponent } from "@/lib/types_apk";
 import { versionLabel } from "./version";
 
-const CHECK_ORDER = ["apk_manifest", "apk_network", "apk_signing", "apk_secrets", "apk_code"];
+const CHECK_ORDER = APK_CHECK_ORDER;
 
 function fileSize(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -221,7 +221,10 @@ function Checks({ analysis: a }: { analysis: ApkAnalysisDetail }) {
                 <span className="font-mono tabular-nums text-fg-muted">
                   {c.findings} finding{c.findings === 1 ? "" : "s"}
                 </span>
-                {c.complete ? (
+                {c.skipped ? (
+                  // Nothing to check against: neither clean nor failed.
+                  <Badge tone="outline">not checked</Badge>
+                ) : c.complete ? (
                   <Badge tone="outline">
                     <Check /> complete
                   </Badge>
@@ -239,8 +242,9 @@ function Checks({ analysis: a }: { analysis: ApkAnalysisDetail }) {
   );
 }
 
-/** The app's attack surface as the manifest declares it — for the tester, not
- *  findings: exported components, permissions, and the hosts its files name. */
+/** What the app is made of and exposes — for the tester, not findings:
+ *  exported components, the libraries it bundles (what the CVE check matched),
+ *  permissions, and the hosts its files name. */
 function Surface({ analysis: a }: { analysis: ApkAnalysisDetail }) {
   const r = a.report;
   const exported = r.components.filter((c) => c.exported && c.enabled);
@@ -253,6 +257,26 @@ function Surface({ analysis: a }: { analysis: ApkAnalysisDetail }) {
           <ul className="divide-y divide-border">
             {exported.map((c) => (
               <ComponentRow key={`${c.kind}:${c.name}`} component={c} />
+            ))}
+          </ul>
+        )}
+      </Fold>
+      <Fold title="Libraries identified" count={r.library_count ?? 0}>
+        {(r.libraries ?? []).length === 0 ? (
+          <p className="px-3 py-2 text-xs text-fg-muted">
+            No library with a version marker was identified in this APK.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {(r.libraries ?? []).map((lib) => (
+              <li
+                key={`${lib.name}@${lib.version}`}
+                className="flex items-start justify-between gap-3 px-3 py-1.5 font-mono text-xs"
+                title={`Identified from ${lib.source}`}
+              >
+                <span className="[overflow-wrap:anywhere] text-fg-muted">{lib.name}</span>
+                <span className="shrink-0 tabular-nums text-fg">{lib.version}</span>
+              </li>
             ))}
           </ul>
         )}

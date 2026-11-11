@@ -231,7 +231,21 @@ export const APK_CHECK: Record<string, { label: string; hint: string }> = {
   apk_signing: { label: "Signing", hint: "Signature schemes and the signing certificate" },
   apk_secrets: { label: "Secrets", hint: "Credentials and key files shipped inside the app" },
   apk_code: { label: "Code", hint: "Switched-off TLS validation, WebView bridges, weak ciphers" },
+  apk_components: {
+    label: "Components",
+    hint: "Bundled libraries with a known CVE, by the imported CVE feed",
+  },
 };
+
+/** The APK checks in the order they run and are shown. */
+export const APK_CHECK_ORDER = [
+  "apk_manifest",
+  "apk_network",
+  "apk_signing",
+  "apk_secrets",
+  "apk_code",
+  "apk_components",
+];
 
 export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine?: boolean }> = {
   security_headers: { label: "Security headers", hint: "Missing or weak HSTS, CSP, nosniff, …" },

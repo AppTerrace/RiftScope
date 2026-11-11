@@ -67,6 +67,11 @@ function detail(over: Partial<ApkAnalysisDetail> = {}): ApkAnalysisDetail {
       files_scanned: 9,
       dex_files: 2,
       native_abis: ["arm64-v8a"],
+      libraries: [
+        { name: "androidx.core:core", version: "1.9.0", source: "META-INF/androidx.core_core.version" },
+        { name: "OkHttp", version: "4.9.0", source: "classes.dex" },
+      ],
+      library_count: 2,
       hosts: ["api.example.test", "cdn.acme.io"],
       host_count: 2,
       cleartext_hosts: ["api.example.test"],
@@ -248,6 +253,13 @@ describe("MobileAppsPage", () => {
       checks: {
         ...detail().checks,
         apk_secrets: { findings: 0, complete: false, detail: "assets/big.bin is larger than 48 MB", notes: [] },
+        apk_components: {
+          findings: 0,
+          complete: true,
+          skipped: true,
+          detail: "",
+          notes: ["No CVE feed is imported, so the 2 libraries identified were not checked for known CVEs."],
+        },
         apk_manifest: {
           findings: 2,
           complete: true,
@@ -279,6 +291,16 @@ describe("MobileAppsPage", () => {
     expect(
       within(dialog).getByText(/1 from the previous build was in a check that could not look at everything/),
     ).toBeInTheDocument();
+
+    // No CVE feed: the Components check says it did not check, not that it is clean.
+    const components = within(dialog).getByText("Components").closest("li")!;
+    expect(within(components).getByText("not checked")).toBeInTheDocument();
+    expect(within(components).getByText(/No CVE feed is imported/)).toBeInTheDocument();
+    // The libraries it identified are listed with their versions.
+    await userEvent.click(within(dialog).getByText("Libraries identified"));
+    const lib = within(dialog).getByText("androidx.core:core").closest("li")!;
+    expect(within(lib).getByText("1.9.0")).toBeInTheDocument();
+    expect(lib).toHaveAttribute("title", "Identified from META-INF/androidx.core_core.version");
 
     // Exported components only; the private service is not part of the surface.
     await userEvent.click(within(dialog).getByText("Exported components"));
