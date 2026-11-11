@@ -1,11 +1,11 @@
 """Editable probe wordlists.
 
-The directory, sensitive-file, redirect-parameter and reflection-parameter lists
-a scan probes are built-in defaults that an operator can extend (add their own
-entries) or trim (disable a noisy default) without a code change. ``load`` merges
-the admin-managed ``ScanWordlistEntry`` rows on top of the defaults; everything
-here stays non-destructive — these are URL paths and parameter names to GET, not
-payloads.
+The directory, sensitive-file, API-documentation, redirect-parameter,
+reflection-parameter and error-signature lists a scan uses are built-in defaults
+that an operator can extend (add their own entries) or trim (disable a noisy
+default) without a code change. ``load`` merges the admin-managed
+``ScanWordlistEntry`` rows on top of the defaults; everything here stays
+non-destructive — these are URL paths and parameter names to GET, not payloads.
 """
 
 from __future__ import annotations
@@ -17,7 +17,12 @@ DIR = "dir"
 SENSITIVE_FILE = "sensitive_file"
 REDIRECT_PARAM = "redirect_param"
 REFLECTION_PARAM = "reflection_param"
-CATEGORIES = (DIR, SENSITIVE_FILE, REDIRECT_PARAM, REFLECTION_PARAM)
+ERROR_SIGNATURE = "error_signature"
+API_DOC = "api_doc"
+CATEGORIES = (DIR, SENSITIVE_FILE, API_DOC, REDIRECT_PARAM, REFLECTION_PARAM, ERROR_SIGNATURE)
+# Categories whose entries are URL paths, and those that may carry a body signature.
+_PATH_CATEGORIES = (DIR, SENSITIVE_FILE, API_DOC)
+_SIGNATURE_CATEGORIES = (SENSITIVE_FILE, API_DOC)
 
 # Directories whose auto-index we probe for (CWE-548).
 DEFAULT_DIRS: tuple[str, ...] = (
@@ -80,6 +85,40 @@ DEFAULT_SENSITIVE_FILES: tuple[tuple[str, str | None], ...] = (
     ("/database.yml", None),
 )
 
+# Where API descriptions and their interactive consoles are commonly served.
+# Each entry is (path, signature | None): with a signature the body must contain
+# it; with None it must contain one of API_DOC_MARKERS. Either way a page the
+# server returns for every path (a catch-all) is not reported.
+DEFAULT_API_DOCS: tuple[tuple[str, str | None], ...] = (
+    ("/swagger.json", '"paths"'),
+    ("/openapi.json", '"paths"'),
+    ("/v2/api-docs", '"paths"'),
+    ("/v3/api-docs", '"paths"'),
+    ("/api-docs", None),
+    ("/api/swagger.json", '"paths"'),
+    ("/api/openapi.json", '"paths"'),
+    ("/swagger/v1/swagger.json", '"paths"'),
+    ("/openapi.yaml", "paths:"),
+    ("/swagger.yaml", "paths:"),
+    ("/swagger-ui/", "swagger-ui"),
+    ("/swagger-ui.html", "swagger-ui"),
+    ("/swagger/index.html", "swagger-ui"),
+    ("/api/docs", None),
+    ("/docs", "swagger-ui"),
+    ("/redoc", "redoc"),
+)
+# What an API description or its console contains, for entries without their
+# own signature.
+API_DOC_MARKERS: tuple[str, ...] = (
+    '"openapi"',
+    '"swagger"',
+    "openapi:",
+    "swagger:",
+    "swagger-ui",
+    "SwaggerUIBundle",
+    "redoc",
+)
+
 # Parameter names commonly used to carry a redirect destination (CWE-601).
 DEFAULT_REDIRECT_PARAMS: tuple[str, ...] = (
     "next",
@@ -122,6 +161,36 @@ DEFAULT_REFLECTION_PARAMS: tuple[str, ...] = (
     "filter",
 )
 
+# Body substrings that mark a verbose error page (CWE-209): stack traces and
+# framework/database error output. Matched case-sensitively against the response
+# to a request for a path that does not exist. Deliberately specific — a bare
+# server name or the word "Warning" appears on ordinary pages too.
+DEFAULT_ERROR_SIGNATURES: tuple[str, ...] = (
+    "Traceback (most recent call last)",
+    "Exception in thread",
+    "java.lang.",
+    "org.springframework",
+    "System.Web",
+    "ASP.NET Version:",
+    ".php on line",
+    "<b>Warning</b>:",
+    "PHP Warning:",
+    "Fatal error:",
+    "Notice: Undefined",
+    "ORA-0",
+    "SQLSTATE[",
+    "SQL syntax",
+    "You have an error in your SQL",
+    "psycopg2.",
+    "MongoError",
+    "StackTrace",
+    "NullPointerException",
+    "undefined method",
+    "Uncaught Error",
+    "Whitelabel Error Page",
+    "DEBUG = True",
+)
+
 
 @dataclass(frozen=True)
 class Wordlists:
@@ -129,8 +198,10 @@ class Wordlists:
 
     dirs: tuple[str, ...] = DEFAULT_DIRS
     sensitive_files: tuple[tuple[str, str | None], ...] = DEFAULT_SENSITIVE_FILES
+    api_docs: tuple[tuple[str, str | None], ...] = DEFAULT_API_DOCS
     redirect_params: tuple[str, ...] = DEFAULT_REDIRECT_PARAMS
     reflection_params: tuple[str, ...] = DEFAULT_REFLECTION_PARAMS
+    error_signatures: tuple[str, ...] = DEFAULT_ERROR_SIGNATURES
 
 
 DEFAULTS = Wordlists()
@@ -138,8 +209,30 @@ DEFAULTS = Wordlists()
 LABELS: dict[str, str] = {
     DIR: "Directories",
     SENSITIVE_FILE: "Sensitive files",
+    API_DOC: "API documentation paths",
     REDIRECT_PARAM: "Redirect parameters",
     REFLECTION_PARAM: "Reflection parameters",
+    ERROR_SIGNATURE: "Error signatures",
+}
+
+# One line per category for the configuration page: what the list drives.
+HINTS: dict[str, str] = {
+    DIR: "Directories probed for an automatic file index (Thorough scans).",
+    SENSITIVE_FILE: (
+        "Paths that should never be served. With a body signature the response must "
+        "contain it; without one any non-HTML 200 is flagged (Thorough scans)."
+    ),
+    API_DOC: (
+        "Paths probed for an exposed API description or console (Swagger / OpenAPI). With "
+        "a body signature the response must contain it; without one it must look like an "
+        "API description. A page served for every path is not reported (Active scans and up)."
+    ),
+    REDIRECT_PARAM: "Parameter names tested for an open redirect (Active scans and up).",
+    REFLECTION_PARAM: "Parameter names tested for unescaped reflection (Active scans and up).",
+    ERROR_SIGNATURE: (
+        "Text that marks a stack trace or framework error in the response to a "
+        "non-existent path (Active scans and up). Case-sensitive."
+    ),
 }
 
 
@@ -148,8 +241,10 @@ def default_values(category: str) -> list[str]:
     return {
         DIR: list(DEFAULT_DIRS),
         SENSITIVE_FILE: [p for p, _ in DEFAULT_SENSITIVE_FILES],
+        API_DOC: [p for p, _ in DEFAULT_API_DOCS],
         REDIRECT_PARAM: list(DEFAULT_REDIRECT_PARAMS),
         REFLECTION_PARAM: list(DEFAULT_REFLECTION_PARAMS),
+        ERROR_SIGNATURE: list(DEFAULT_ERROR_SIGNATURES),
     }.get(category, [])
 
 
@@ -158,8 +253,10 @@ def effective_values(wl: Wordlists, category: str) -> list[str]:
     return {
         DIR: list(wl.dirs),
         SENSITIVE_FILE: [p for p, _ in wl.sensitive_files],
+        API_DOC: [p for p, _ in wl.api_docs],
         REDIRECT_PARAM: list(wl.redirect_params),
         REFLECTION_PARAM: list(wl.reflection_params),
+        ERROR_SIGNATURE: list(wl.error_signatures),
     }.get(category, [])
 
 
@@ -202,6 +299,12 @@ def load(db) -> Wordlists:
             disabled[SENSITIVE_FILE],
             key=lambda x: x[0],
         ),
+        api_docs=_merge(
+            DEFAULT_API_DOCS,
+            [(r.value, r.signature or None) for r in by_cat[API_DOC]],
+            disabled[API_DOC],
+            key=lambda x: x[0],
+        ),
         redirect_params=_merge(
             DEFAULT_REDIRECT_PARAMS,
             [r.value for r in by_cat[REDIRECT_PARAM]],
@@ -212,4 +315,60 @@ def load(db) -> Wordlists:
             [r.value for r in by_cat[REFLECTION_PARAM]],
             disabled[REFLECTION_PARAM],
         ),
+        error_signatures=_merge(
+            DEFAULT_ERROR_SIGNATURES,
+            [r.value for r in by_cat[ERROR_SIGNATURE]],
+            disabled[ERROR_SIGNATURE],
+        ),
     )
+
+
+# ── Validation ───────────────────────────────────────────────────────────────
+
+MAX_VALUE = 2048  # ScanWordlistEntry.value column width
+MAX_SIGNATURE = 256  # ScanWordlistEntry.signature column width
+_PARAM_OK = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.[]")
+
+
+def clean_value(category: str, value: str) -> str:
+    """Normalise and validate one entry; raises ``ValueError`` with the reason.
+
+    Paths are origin-relative (a full URL would point the probe off the target's
+    path space), parameters are plain names, and nothing may carry control
+    characters — these values end up in request lines."""
+    if category not in CATEGORIES:
+        raise ValueError("Unknown wordlist category")
+    # A signature is matched verbatim, so its inner spacing is kept.
+    v = value.strip()
+    if not v:
+        raise ValueError("Value must not be empty")
+    if len(v) > MAX_VALUE:
+        raise ValueError(f"Value is longer than {MAX_VALUE} characters")
+    if any(ord(c) < 32 or ord(c) == 127 for c in v):
+        raise ValueError("Value must not contain control characters")
+    if category in _PATH_CATEGORIES:
+        if not v.startswith("/") or v.startswith("//"):
+            raise ValueError("Paths must start with a single '/' (e.g. /backup/)")
+        if any(c in v for c in " ?#\\"):
+            raise ValueError("Paths must not contain spaces, '?', '#' or backslashes")
+        if category == DIR and not v.endswith("/"):
+            v += "/"
+    elif category in (REDIRECT_PARAM, REFLECTION_PARAM):
+        if len(v) > 100 or not set(v) <= _PARAM_OK:
+            raise ValueError(
+                "Parameter names may use letters, digits and _ - . [ ] (max 100 characters)"
+            )
+    return v
+
+
+def clean_signature(category: str, signature: str | None) -> str | None:
+    """A body signature for a sensitive file or an API-documentation path, or
+    None. Other categories have none."""
+    if category not in _SIGNATURE_CATEGORIES or signature is None:
+        return None
+    sig = signature.strip()
+    if not sig:
+        return None
+    if len(sig) > MAX_SIGNATURE:
+        raise ValueError(f"Signature is longer than {MAX_SIGNATURE} characters")
+    return sig

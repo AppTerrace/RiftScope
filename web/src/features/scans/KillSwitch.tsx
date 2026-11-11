@@ -45,6 +45,7 @@ export function KillSwitch() {
       qc.invalidateQueries({ queryKey: ["scan-state"] });
       toast("Scanning resumed", { tone: "success" });
     },
+    onError: (e) => toast("Couldn't resume", { tone: "error", description: (e as ApiError).message }),
   });
 
   const halted = state.data?.scanning_halted;

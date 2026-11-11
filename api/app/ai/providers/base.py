@@ -47,6 +47,18 @@ class InvalidModelOutput(ProviderError):
     """The model returned something that isn't the JSON object we need."""
 
 
+class ModelTruncated(InvalidModelOutput):
+    """The reply stopped at the output-token limit, so its JSON is incomplete."""
+
+
+class ModelRefused(ProviderError):
+    """The model (or a safety filter in front of it) declined the request."""
+
+
+class ModelTimeout(ProviderError):
+    """The model did not answer within the time allowed for the call."""
+
+
 @dataclass
 class ProviderInfo:
     mode: AiMode
@@ -68,18 +80,40 @@ class Provider(ABC):
 
     @abstractmethod
     def generate(self, system: str, user: str, *, max_tokens: int, timeout_s: int) -> Generation:
-        """Send one request and return the parsed JSON object (and raw text + usage)."""
+        """Send one request and return the parsed JSON object (and raw text + usage).
+
+        ``timeout_s`` bounds the whole call — every attempt and the waits between
+        them — not one attempt: a provider that retries divides it up. Raises
+        ProviderError (ModelTimeout, ModelTruncated, ModelRefused,
+        InvalidModelOutput…) rather than returning something unusable.
+        """
+
+
+def truncated(max_tokens: int) -> ModelTruncated:
+    return ModelTruncated(
+        f"the model's reply was cut off at its output limit ({max_tokens} tokens) before the "
+        "JSON was complete; nothing was proposed"
+    )
+
+
+def as_int(value: object) -> int:
+    """A token count from a provider's usage block, or 0 when it is not one."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 
 
-def parse_json_object(text: str) -> dict:
+def parse_json_object(text: object) -> dict:
     """Best-effort extraction of a single JSON object from a model response.
 
     Tolerant of markdown fences and leading/trailing prose; strict about the result
     being an object. Raises InvalidModelOutput otherwise.
     """
+    if not isinstance(text, str):
+        raise InvalidModelOutput("the model returned no text content")
+    if not text.strip():
+        raise InvalidModelOutput("the model returned an empty reply")
     candidate = text.strip()
     m = _FENCE.search(candidate)
     if m:
@@ -92,7 +126,7 @@ def parse_json_object(text: str) -> dict:
         candidate = candidate[start : end + 1]
     try:
         value = json.loads(candidate)
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, RecursionError) as e:
         raise InvalidModelOutput(f"model output is not valid JSON: {e}") from e
     if not isinstance(value, dict):
         raise InvalidModelOutput("model output JSON is not an object")

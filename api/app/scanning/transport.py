@@ -12,15 +12,32 @@ every request, re-logs-in if the session is dropped mid-scan, and refuses to
 request logout links. A login request is authorized (not an attack), so it may
 use a state-changing method even on a non-destructive scan — it still passes the
 same scope, window and address checks as everything else.
+
+A target's own scan settings (:mod:`app.scanning.target_settings`) are enforced
+here too, so they hold for every check, the crawl, a retest and a test login
+alike: excluded paths are refused (and logged as refused), extra headers ride
+on every request, and certificate verification is skipped only when the
+target's owner accepted its certificate.
+
+A TLS handshake made to inspect a certificate or a protocol version
+(:meth:`ScopedHttpClient.tls_probe`) is traffic to the target like any request:
+it passes the same policy, rate limit, kill switch and request budget, is
+logged, and connects only to the vetted address.
 """
 
 from __future__ import annotations
 
+import contextlib
+import ipaddress
+import posixpath
 import socket
+import ssl
+import urllib.request
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.policy import EgressContext, evaluate
@@ -31,6 +48,8 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # EgressContext carries allow_destructive (the two-key destructive authorization).
 DESTRUCTIVE_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
 MAX_BODY_BYTES = 64 * 1024
+DEFAULT_USER_AGENT = "RiftScope/0.1 (+authorized assessment)"
+DEFAULT_TIMEOUT = 8.0
 
 
 class EgressDenied(Exception):
@@ -52,6 +71,17 @@ class ScanHalted(Exception):
         super().__init__(message)
         self.requests_made = requests_made
         self.requests_blocked = requests_blocked
+
+
+class RequestBudgetExhausted(Exception):
+    """Raised when a scan has sent its configured maximum number of requests.
+
+    A safety cap, not an error: the runner stops probing, keeps what it found
+    and reports the run as partial."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        super().__init__(f"Request budget of {limit} reached")
 
 
 class RequestFailed(Exception):
@@ -79,6 +109,49 @@ class RequestRecord:
     status: int | None
     reasons: list[str] = field(default_factory=list)
     elapsed_ms: int | None = None
+    # Whether the target answered. None = read it off ``status`` (an HTTP
+    # response has one). A TLS probe has no HTTP status: a server that refuses
+    # a handshake has still answered, and one that completes it logs status 0.
+    answered: bool | None = None
+
+    @property
+    def got_answer(self) -> bool:
+        return self.answered if self.answered is not None else self.status is not None
+
+
+# What a TLS probe may ask for: the library's best handshake, or one pinned to a
+# single legacy protocol version (to learn whether the server still accepts it).
+TLS_LEGACY_VERSIONS: dict[str, ssl.TLSVersion] = {
+    "TLSv1.0": ssl.TLSVersion.TLSv1,
+    "TLSv1.1": ssl.TLSVersion.TLSv1_1,
+}
+# OpenSSL reasons that mean *this host* could not offer the handshake at all, so
+# the attempt says nothing about the server.
+_TLS_LOCAL_FAILURES = frozenset(
+    {"NO_PROTOCOLS_AVAILABLE", "NO_CIPHERS_AVAILABLE", "UNSUPPORTED_PROTOCOL"}
+)
+
+
+@dataclass
+class TlsHandshake:
+    """What one TLS handshake attempt showed."""
+
+    established: bool
+    protocol: str = ""  # as negotiated, e.g. "TLSv1.3"
+    cipher: str = ""
+    cert_der: bytes | None = None  # the server's own (leaf) certificate
+    error: str = ""  # why the handshake did not complete
+    # Set when the handshake failed certificate verification (verify=True):
+    # OpenSSL's X509 error code and its message.
+    verify_code: int | None = None
+    verify_message: str = ""
+    # False when the local TLS library could not offer the requested protocol
+    # version. Nothing was learned about the server; callers must not report.
+    offered: bool = True
+
+
+class TlsProbeUnsupported(Exception):
+    """A direct TLS handshake cannot be made from here (outbound proxy)."""
 
 
 def _resolve(host: str) -> list[str]:
@@ -94,40 +167,261 @@ def _resolve(host: str) -> list[str]:
     return ips
 
 
-# Injected in production with an httpx-backed sender; tests pass a fake. The
+# Tests inject a fake with this shape; production uses :func:`pinned_send`, which
+# additionally connects to the exact address the egress policy vetted. The
 # (optional) headers and body carry authentication and login form data.
 Sender = Callable[
     [str, str, float, dict[str, str] | None, bytes | None], tuple[int, dict[str, str], str]
 ]
+# (host, port, vetted ips, timeout, verify, version) -> TlsHandshake. Production
+# uses :func:`pinned_tls_handshake`; tests inject a fake.
+TlsSender = Callable[[str, int, list[str], float, bool, str | None], TlsHandshake]
 
 
-def _httpx_sender(
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _outbound_proxy_applies(url: str) -> bool:
+    """True when the environment routes this URL through an outbound HTTP proxy.
+
+    Behind a forward proxy the proxy resolves the name itself, so a pin on our
+    side cannot bind it (and an HTTPS tunnel cannot carry a separate SNI name);
+    the request is then sent by hostname, as before."""
+    parts = urlsplit(url)
+    proxies = urllib.request.getproxies()
+    if not (proxies.get(parts.scheme) or proxies.get("all")):
+        return False
+    try:
+        return not urllib.request.proxy_bypass(parts.hostname or "")
+    except OSError:
+        return True
+
+
+def _pin_url(url: str, ip: str) -> tuple[str, str]:
+    """Rewrite ``url`` to connect to ``ip``; return (pinned url, Host header)."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    port = f":{parts.port}" if parts.port else ""
+    ip_host = f"[{ip}]" if ":" in ip else ip
+    host_header = (f"[{host}]" if ":" in host else host) + port
+    pinned = urlunsplit((parts.scheme, ip_host + port, parts.path, parts.query, ""))
+    return pinned, host_header
+
+
+def _read_capped(resp) -> str:
+    """Read at most MAX_BODY_BYTES of the body, so a huge (or endless) response
+    cannot exhaust the scanner's memory."""
+    chunks: list[bytes] = []
+    size = 0
+    for chunk in resp.iter_bytes():
+        chunks.append(chunk)
+        size += len(chunk)
+        if size >= MAX_BODY_BYTES:
+            break
+    raw = b"".join(chunks)[:MAX_BODY_BYTES]
+    try:
+        return raw.decode(resp.encoding or "utf-8", errors="replace")
+    except LookupError:  # a charset Python doesn't know
+        return raw.decode("utf-8", errors="replace")
+
+
+def pinned_send(
     method: str,
     url: str,
     timeout: float,
     headers: dict[str, str] | None = None,
     body: bytes | None = None,
+    *,
+    ips: list[str] | None = None,
+    user_agent: str = DEFAULT_USER_AGENT,
+    verify: bool = True,
 ) -> tuple[int, dict[str, str], str]:
+    """Send one request, connecting only to addresses the egress policy vetted.
+
+    Resolving the name a second time at connect would let a hostile DNS answer
+    differ from the one that was checked (DNS rebinding: public address for the
+    policy, internal address for the socket). So the connection goes to the
+    vetted IP, with the original name kept in ``Host`` and TLS SNI — certificate
+    verification still runs against the hostname.
+
+    ``verify=False`` skips certificate verification. Only a target whose owner
+    accepted its certificate (target scan settings) is sent that way; scope,
+    port, window and address checks have already run and the pin still holds."""
     import httpx
 
-    final_headers = {"User-Agent": "RiftScope/0.1 (+authorized assessment)"}
+    final_headers = {"User-Agent": user_agent}
     if headers:
         final_headers.update(headers)
-    resp = httpx.request(
-        method,
-        url,
-        timeout=timeout,
-        follow_redirects=False,
-        headers=final_headers,
-        content=body,
-    )
-    resp_headers = dict(resp.headers)
-    # dict() folds repeated headers into one comma-joined value, which is ambiguous
-    # for Set-Cookie (an Expires date has a comma too). Keep the cookies apart.
-    cookies = resp.headers.get_list("set-cookie")
-    if len(cookies) > 1:
-        resp_headers["set-cookie"] = "\n".join(cookies)
-    return resp.status_code, resp_headers, resp.text[:MAX_BODY_BYTES]
+    host = urlsplit(url).hostname or ""
+    pin = bool(ips) and not _is_ip_literal(host) and not _outbound_proxy_applies(url)
+    attempts: list[tuple[str, dict[str, str], dict]] = []
+    if pin:
+        for ip in ips or []:
+            pinned, host_header = _pin_url(url, ip)
+            # A caller-supplied Host (never set by the engine itself) must not
+            # redirect the request to another virtual host.
+            hdrs = {k: v for k, v in final_headers.items() if k.lower() != "host"}
+            hdrs["Host"] = host_header
+            # SNI carries the name without the root dot ("example.com." is the
+            # same host, but not a valid server_name).
+            attempts.append((pinned, hdrs, {"sni_hostname": host.rstrip(".")}))
+    else:
+        attempts.append((url, final_headers, {}))
+
+    last: Exception | None = None
+    with httpx.Client(timeout=timeout, follow_redirects=False, verify=verify) as client:
+        for send_url, hdrs, ext in attempts:
+            try:
+                with client.stream(
+                    method, send_url, headers=hdrs, content=body, extensions=ext
+                ) as resp:
+                    resp_headers = dict(resp.headers)
+                    # dict() folds repeated headers into one comma-joined value,
+                    # which is ambiguous for Set-Cookie (an Expires date has a
+                    # comma too). Keep the cookies apart.
+                    cookies = resp.headers.get_list("set-cookie")
+                    if len(cookies) > 1:
+                        resp_headers["set-cookie"] = "\n".join(cookies)
+                    return resp.status_code, resp_headers, _read_capped(resp)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                last = e  # this address is unreachable; try the next vetted one
+    assert last is not None  # noqa: S101 — attempts is never empty
+    raise last
+
+
+def _tls_context(verify: bool, version: str | None) -> ssl.SSLContext:
+    """The client context for one probe. Raises ``ssl.SSLError``/``ValueError``
+    when the local library cannot be configured for ``version``."""
+    if verify:
+        import httpx
+
+        # The trust store the scanner's own requests use, so "not trusted" here
+        # is exactly why a scan of this target would fail. The name is judged
+        # separately (by the check, from the certificate), not by OpenSSL.
+        ctx = httpx.create_ssl_context()
+        ctx.check_hostname = False
+        return ctx
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    if version is not None:
+        wanted = TLS_LEGACY_VERSIONS[version]
+        with warnings.catch_warnings():
+            # Python warns that TLS 1.0/1.1 are deprecated — which is the point:
+            # the probe asks whether the server still speaks them.
+            warnings.simplefilter("ignore", DeprecationWarning)
+            # OpenSSL 3 refuses these versions at its default security level.
+            ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+            ctx.minimum_version = wanted
+            ctx.maximum_version = wanted
+    return ctx
+
+
+def pinned_tls_handshake(
+    host: str,
+    port: int,
+    ips: list[str],
+    timeout: float,
+    verify: bool = False,
+    version: str | None = None,
+) -> TlsHandshake:
+    """One TLS handshake with ``host:port``, connecting only to a vetted address.
+
+    Nothing is sent after the handshake. ``verify=True`` asks whether the chain
+    is trusted (the hostname is not checked here); ``version`` pins the
+    handshake to one legacy protocol version. Raises ``OSError`` when no vetted
+    address accepts the TCP connection."""
+    if _outbound_proxy_applies(f"https://{host}:{port}/"):
+        # Behind a forward proxy the connection would have to be tunnelled and
+        # could not be pinned; say so instead of probing something else.
+        raise TlsProbeUnsupported("a direct TLS handshake is not possible behind an outbound proxy")
+    if version is not None and not (ssl.HAS_TLSv1 if version == "TLSv1.0" else ssl.HAS_TLSv1_1):
+        # Compiled out of this OpenSSL build.
+        return TlsHandshake(False, offered=False, error=f"{version} is not available locally")
+    try:
+        ctx = _tls_context(verify, version)
+    except (ssl.SSLError, ValueError) as e:
+        return TlsHandshake(False, offered=False, error=str(e)[:200])
+
+    name = host.rstrip(".")
+    sni = None if _is_ip_literal(name) else name
+    last: OSError | None = None
+    for ip in ips or [host]:
+        try:
+            sock = socket.create_connection((ip, port), timeout=timeout)
+        except OSError as e:
+            last = e  # this address is unreachable; try the next vetted one
+            continue
+        try:
+            with ctx.wrap_socket(sock, server_hostname=sni) as tls:
+                cipher = tls.cipher()
+                return TlsHandshake(
+                    True,
+                    protocol=tls.version() or "",
+                    cipher=cipher[0] if cipher else "",
+                    cert_der=tls.getpeercert(binary_form=True),
+                )
+        except ssl.SSLCertVerificationError as e:
+            return TlsHandshake(
+                False,
+                error=str(e)[:200],
+                verify_code=e.verify_code,
+                verify_message=e.verify_message,
+            )
+        except ssl.SSLError as e:
+            local = (e.reason or "") in _TLS_LOCAL_FAILURES
+            return TlsHandshake(False, offered=not local, error=(e.reason or str(e))[:200])
+        except OSError as e:
+            # The server closed or reset the connection mid-handshake: it
+            # answered, and the answer was no.
+            return TlsHandshake(False, error=(str(e) or type(e).__name__)[:200])
+        finally:
+            with contextlib.suppress(OSError):
+                sock.close()
+    assert last is not None  # noqa: S101 — the loop ran at least once
+    raise last
+
+
+def url_port(url: str) -> int:
+    """The TCP port a URL connects to (its explicit port, or the scheme's)."""
+    parts = urlsplit(url)
+    return parts.port or (443 if parts.scheme.lower() == "https" else 80)
+
+
+def path_is_excluded(url: str, prefixes: tuple[str, ...]) -> str | None:
+    """The excluded prefix ``url``'s path falls under, or None.
+
+    The path is compared as written and as the server would read it (percent-
+    decoded, ``.`` and ``..`` resolved), so ``/a/../admin/`` and ``/%61dmin/``
+    do not slip past an ``/admin`` exclusion."""
+    if not prefixes:
+        return None
+    raw = urlsplit(url).path or "/"
+    decoded = unquote(raw)
+    resolved = posixpath.normpath(decoded) if decoded.startswith("/") else decoded
+    if decoded.endswith("/") and not resolved.endswith("/"):
+        resolved += "/"
+    for prefix in prefixes:
+        if any(p.startswith(prefix) for p in (raw, decoded, resolved)):
+            return prefix
+    return None
+
+
+def _merge_headers(*layers: dict[str, str] | None) -> dict[str, str]:
+    """Combine header sets; a later layer wins, whatever the name's letter case
+    (``x-api-key`` and ``X-API-Key`` are one header on the wire)."""
+    out: dict[str, str] = {}
+    for layer in layers:
+        for name, value in (layer or {}).items():
+            for existing in [k for k in out if k.lower() == name.lower()]:
+                del out[existing]
+            out[name] = value
+    return out
 
 
 class ScopedHttpClient:
@@ -137,19 +431,38 @@ class ScopedHttpClient:
         *,
         rate_limiter: RateLimiter,
         resolver: Callable[[str], list[str]] = _resolve,
-        sender: Sender = _httpx_sender,
+        sender: Sender | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
-        timeout: float = 8.0,
+        timeout: float = DEFAULT_TIMEOUT,
         halt_check: Callable[[], bool] | None = None,
         on_record: Callable[[RequestRecord], None] | None = None,
         auth: AuthSession | None = None,
+        user_agent: str = DEFAULT_USER_AGENT,
+        max_requests: int = 0,
+        excluded_paths: tuple[str, ...] = (),
+        extra_headers: dict[str, str] | None = None,
+        verify_tls: bool = True,
+        tls_sender: TlsSender | None = None,
     ) -> None:
         self.ctx = ctx
         self.rate_limiter = rate_limiter
         self.resolver = resolver
+        # None = the built-in sender, pinned to the vetted address.
         self.sender = sender
         self.now = now
         self.timeout = timeout
+        self.user_agent = user_agent
+        # Hard cap on requests actually sent (0 = unlimited).
+        self.max_requests = max_requests
+        self.sent = 0
+        # The target's own scan settings: path prefixes never requested, headers
+        # sent on every request (a probe's own headers, then the credentials,
+        # win), and whether its certificate is verified.
+        self.excluded_paths = tuple(excluded_paths)
+        self.extra_headers = dict(extra_headers or {})
+        self.verify_tls = verify_tls
+        # None = the built-in handshake, pinned to the vetted address.
+        self.tls_sender = tls_sender
         self.halt_check = halt_check
         self.on_record = on_record  # e.g. a scan's live request log
         self.auth = auth
@@ -193,7 +506,7 @@ class ScopedHttpClient:
         are applied on top, so a probe can never replace them."""
         method = method.upper()
         self._halt_guard()
-        if self.auth is not None and self.auth.should_skip(url):
+        if self.would_skip(url) == "logout link":
             # Never follow a logout/session-ending link during a scan.
             self._record(
                 RequestRecord(self._scrub(url), method, False, None, ["logout link skipped"])
@@ -218,14 +531,29 @@ class ScopedHttpClient:
             resp = self._dispatch(method, url, headers)
         return resp
 
+    def would_skip(self, url: str) -> str | None:
+        """Why the client would refuse ``url`` before any policy check — "excluded
+        path" or "logout link" — or None. The crawl asks first, so it does not
+        queue (or log a refusal for) links it will never be allowed to follow."""
+        if path_is_excluded(url, self.excluded_paths) is not None:
+            return "excluded path"
+        if self.auth is not None and self.auth.should_skip(url):
+            return "logout link"
+        return None
+
+    def _decorate(self, url: str, own: dict[str, str] | None) -> tuple[str, dict[str, str]]:
+        """The URL and headers to send: the target's extra headers, then the
+        request's own, then the credentials — each later layer wins."""
+        if self.auth is None:
+            return url, _merge_headers(self.extra_headers, own)
+        send_url, creds = self.auth.decorate(url, {})
+        return send_url, _merge_headers(self.extra_headers, own, creds)
+
     def _dispatch(
         self, method: str, url: str, extra: dict[str, str] | None = None
     ) -> ScopedResponse:
         """One probe: apply auth, egress-check, rate-limit, send, record."""
-        base = dict(extra or {})
-        send_url, headers = (
-            (self.auth.decorate(url, base)) if self.auth is not None else (url, base)
-        )
+        send_url, headers = self._decorate(url, extra)
         status, resp_headers, text, elapsed, ips = self._egress_send(
             method, send_url, headers or None, None
         )
@@ -245,29 +573,59 @@ class ScopedHttpClient:
 
         Scope- and window-checked like any request, but not method-restricted:
         authenticating is authorized, not a destructive probe on the target."""
+        # The target's extra headers ride on the login too (a WAF allow-list
+        # header must reach the login page); what the login itself sets wins.
         status, resp_headers, text, _elapsed, _ips = self._egress_send(
-            method.upper(), url, headers or None, body
+            method.upper(), url, _merge_headers(self.extra_headers, headers) or None, body
         )
         return status, resp_headers, text
+
+    def _vet(self, url: str, method: str) -> tuple[list[str], str]:
+        """The checks every outbound connection passes, in order: kill switch /
+        stop, the target's excluded paths, the egress policy (scope, port,
+        window, resolved addresses), the request budget, then the rate limiter.
+        Returns (vetted ips, url as logged); raises when refused."""
+        self._halt_guard()
+        logged_url = self._scrub(url)
+        excluded = path_is_excluded(url, self.excluded_paths)
+        if excluded is not None:
+            self._record(RequestRecord(logged_url, method, False, None, ["excluded path skipped"]))
+            raise EgressDenied(
+                url, [f"target scan settings: paths under {excluded} are excluded from scans"]
+            )
+        host = urlsplit(url).hostname or ""
+        ips = self.resolver(host)
+        decision = evaluate(self.ctx, host, ips, self.now(), url_port(url))
+        if not decision.allowed:
+            self._record(RequestRecord(logged_url, method, False, None, decision.reasons))
+            raise EgressDenied(url, decision.reasons)
+        if self.max_requests and self.sent >= self.max_requests:
+            raise RequestBudgetExhausted(self.max_requests)
+        self.sent += 1
+        self.rate_limiter.acquire(host)
+        return ips, logged_url
 
     def _egress_send(
         self, method: str, url: str, headers: dict[str, str] | None, body: bytes | None
     ) -> tuple[int, dict[str, str], str, int, list[str]]:
-        self._halt_guard()
-        host = urlsplit(url).hostname or ""
-        ips = self.resolver(host)
-        decision = evaluate(self.ctx, host, ips, self.now())
-        logged_url = self._scrub(url)
-        if not decision.allowed:
-            self._record(RequestRecord(logged_url, method, False, None, decision.reasons))
-            raise EgressDenied(url, decision.reasons)
-
-        self.rate_limiter.acquire(host)
+        ips, logged_url = self._vet(url, method)
         import time as _time
 
         t0 = _time.monotonic()
         try:
-            status, resp_headers, text = self.sender(method, url, self.timeout, headers, body)
+            if self.sender is not None:
+                status, resp_headers, text = self.sender(method, url, self.timeout, headers, body)
+            else:
+                status, resp_headers, text = pinned_send(
+                    method,
+                    url,
+                    self.timeout,
+                    headers,
+                    body,
+                    ips=ips,
+                    user_agent=self.user_agent,
+                    verify=self.verify_tls,
+                )
         except Exception as e:  # network error, timeout, TLS failure
             elapsed = int((_time.monotonic() - t0) * 1000)
             self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
@@ -285,7 +643,63 @@ class ScopedHttpClient:
     def get(self, url: str, headers: dict[str, str] | None = None) -> ScopedResponse:
         return self.request("GET", url, headers)
 
+    def tls_probe(
+        self, url: str, *, verify: bool = False, version: str | None = None
+    ) -> TlsHandshake:
+        """One TLS handshake with the host and port of ``url`` — to read its
+        certificate (``verify`` asks whether the chain is trusted) or to learn
+        whether a legacy protocol ``version`` is still accepted.
+
+        Guarded exactly like a request: kill switch / stop, excluded paths,
+        egress policy, request budget and rate limit come first; the handshake
+        goes only to the vetted address; and it is written to the request log
+        (method ``TLS``, or the version asked for). The target's "accept this
+        certificate" setting does not reach in here: that setting is about the
+        scanner's requests, and the probe exists to report the problem."""
+        if version is not None and version not in TLS_LEGACY_VERSIONS:
+            raise ValueError(f"unsupported TLS version for a probe: {version}")
+        host = urlsplit(url).hostname or ""
+        port = url_port(url)
+        netloc = (f"[{host}]" if ":" in host else host) + f":{port}"
+        probe_url = urlunsplit(("https", netloc, "/", "", ""))
+        method = version or "TLS"
+        ips, logged_url = self._vet(probe_url, method)
+        import time as _time
+
+        t0 = _time.monotonic()
+        send = self.tls_sender or pinned_tls_handshake
+        try:
+            if self.tls_sender is None and self.sender is not None:
+                # A client given a stand-in HTTP sender (a test double) must not
+                # reach the real network through the side door.
+                raise RuntimeError("no TLS sender is configured for this client")
+            result = send(host, port, ips, self.timeout, verify, version)
+        except Exception as e:  # no TCP connection, timeout, or no direct route
+            elapsed = int((_time.monotonic() - t0) * 1000)
+            self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
+            if isinstance(e, TlsProbeUnsupported):
+                raise
+            raise RequestFailed(probe_url, str(e)) from e
+        elapsed = int((_time.monotonic() - t0) * 1000)
+        if result.established:
+            self._record(RequestRecord(logged_url, method, True, 0, [], elapsed, answered=True))
+        else:
+            # A refused handshake is an answer; a version this host could not
+            # offer is not (nothing reached the server's TLS stack).
+            self._record(
+                RequestRecord(
+                    logged_url,
+                    method,
+                    True,
+                    None,
+                    [result.error or "handshake refused"],
+                    elapsed,
+                    answered=result.offered,
+                )
+            )
+        return result
+
     @property
     def answered(self) -> bool:
         """Whether the target has answered at least one request."""
-        return any(r.status is not None for r in self.records)
+        return any(r.got_answer for r in self.records)

@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -64,6 +65,22 @@ class Settings(BaseSettings):
     # On expiry the run is stopped and the findings so far are kept.
     nuclei_timeout_seconds: int = 900
 
+    # ── Scan execution ──────────────────────────────────────────────────────
+    # Where approved scans run. "embedded": in threads of the API process (the
+    # single-process default). "external": the API only queues them and a
+    # separate `python -m app.worker` process claims and runs them, so an API
+    # restart does not end a scan.
+    scan_worker: Literal["embedded", "external"] = "embedded"
+    # Names the executor on the scans it claims. Empty = "api" for the embedded
+    # API and "worker" for the worker; give each worker its own id if you run
+    # more than one, so a restarting worker only closes out its own scans.
+    scan_worker_id: str = Field(default="", max_length=64)
+    # How often the executor looks for queued scans, per-scan stop requests and
+    # the kill switch in the database.
+    scan_poll_seconds: float = Field(default=2.0, ge=0.2, le=60.0)
+    # How often the executor checks for due scan schedules.
+    schedule_tick_seconds: float = Field(default=30.0, ge=1.0, le=3600.0)
+
     # ── Phase 8: AI layer (optional, propose-only) ──────────────────────────
     # The AI layer only ever PROPOSES; a human approves and the deterministic
     # engine acts. It can be turned off entirely (ai_enabled=False or mode
@@ -76,9 +93,39 @@ class Settings(BaseSettings):
     ai_model: str = "claude-opus-5-5"  # hosted model id, or the self-hosted served name
     ai_base_url: str | None = None  # self-hosted OpenAI-compatible base, e.g. http://llm:8000/v1
     ai_api_key: str | None = None  # hosted key, or self-hosted key if required
-    ai_timeout_s: int = 60
+    ai_timeout_s: int = 60  # one model call, its retries included
+    # A whole proposal. Most are one call; a large function catalog is several.
+    # Kept under the reverse proxy's 300 s read timeout.
+    ai_total_timeout_s: int = 240
     ai_max_evidence_chars: int = 6000  # evidence is truncated to this before redaction
     ai_redact_pii: bool = True  # redact emails/PII in addition to secrets
+
+    # ── Notifications (app/notify.py) ───────────────────────────────────────
+    # Webhooks are outbound requests to an admin-supplied URL, so they are
+    # guarded against SSRF (app/outbound.py): https only, and no private /
+    # loopback / link-local / reserved / metadata destinations. The two switches
+    # below relax that for a lab or an internal chat server. The same guard (and
+    # the same switches) covers a Jira base URL in issue-tracker sync.
+    notify_allow_http: bool = False
+    notify_allow_private: bool = False
+    notify_timeout_seconds: float = 10.0
+    # Email goes through this SMTP relay. With no host set, email channels are
+    # shown as "not configured" and their deliveries fail with that reason.
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str = "RiftScope <riftscope@localhost>"
+    smtp_starttls: bool = True
+
+    # Background workers (notification sender, hourly sweep). They start only
+    # from the app's startup hook; set false to keep this process from running
+    # them (e.g. a second replica).
+    background_jobs: bool = True
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host)
 
     @property
     def vendor_public_key_bytes(self) -> bytes:

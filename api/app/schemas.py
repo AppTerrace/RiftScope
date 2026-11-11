@@ -1,8 +1,16 @@
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.rbac import Permission, Role
 from app.security import MIN_PASSWORD_LENGTH
@@ -33,6 +41,9 @@ class UserOut(BaseModel):
     sso_linked: bool
     last_login_at: datetime | None
     created_at: datetime
+    # The one organization a client viewer may see; null for staff roles.
+    organization_id: uuid.UUID | None = None
+    organization_name: str | None = None
 
 
 class MeOut(UserOut):
@@ -55,12 +66,18 @@ class UserCreateIn(BaseModel):
     role: Role
     # Omit for SSO-only accounts.
     password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=1024)
+    # Required for a ClientViewer (the organization whose data they may see);
+    # not accepted for any other role.
+    organization_id: uuid.UUID | None = None
 
 
 class UserUpdateIn(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     role: Role | None = None
     is_active: bool | None = None
+    # Moves a client viewer to another organization. Leaving it out keeps the
+    # current one; changing the role away from ClientViewer clears it.
+    organization_id: uuid.UUID | None = None
 
 
 class AuthConfigOut(BaseModel):
@@ -83,6 +100,7 @@ from app.enums import (  # noqa: E402
     Criticality,
     DocumentKind,
     ProjectStatus,
+    ResolutionStack,
     TargetAuthKind,
     TargetStatus,
     TargetType,
@@ -151,20 +169,36 @@ class ProjectCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
     criticality: Criticality = Criticality.MEDIUM
-    window_start: datetime
-    window_end: datetime
+    # The authorization window is compared with the clock, so it must carry a
+    # UTC offset; a naive timestamp is rejected rather than guessed at.
+    window_start: AwareDatetime
+    window_end: AwareDatetime
 
 
 class ProjectUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
     criticality: Criticality | None = None
-    window_start: datetime | None = None
-    window_end: datetime | None = None
+    window_start: AwareDatetime | None = None
+    window_end: AwareDatetime | None = None
     roe_signed_by: str | None = Field(default=None, max_length=200)
     roe_signed_on: date | None = None
     allow_private_ips: bool | None = None
     allow_metadata_ip: bool | None = None
+
+    # Leaving a field out keeps its value. An explicit null is only meaningful
+    # for the one column that can be empty; for the rest it is a client error,
+    # not something to write into a NOT NULL column.
+    _NULLABLE: ClassVar[frozenset[str]] = frozenset({"roe_signed_on"})
+
+    @model_validator(mode="after")
+    def _no_explicit_nulls(self) -> "ProjectUpdateIn":
+        nulls = sorted(
+            f for f in self.model_fields_set - self._NULLABLE if getattr(self, f) is None
+        )
+        if nulls:
+            raise ValueError(f"{', '.join(nulls)} cannot be null; omit a field to keep its value")
+        return self
 
 
 class TargetOut(BaseModel):
@@ -186,6 +220,12 @@ class TargetOut(BaseModel):
     created_at: datetime
     # How the scanner authenticates to this target (``none`` = anonymous scans).
     auth_kind: TargetAuthKind = TargetAuthKind.NONE
+    tech_stack: ResolutionStack = ResolutionStack.GENERIC
+    # The target's own scan settings, holding only what differs from the
+    # defaults: excluded_paths, max_rate_per_second, extra_headers,
+    # accept_invalid_certificate (see app/scanning/target_settings.py).
+    scan_settings: dict = Field(default_factory=dict)
+    scan_settings_updated_at: datetime | None = None
 
 
 class TargetCreateIn(BaseModel):
@@ -231,6 +271,9 @@ class TargetBulkOut(BaseModel):
 class TargetUpdateIn(BaseModel):
     label: str | None = Field(default=None, max_length=200)
     type: TargetType | None = None
+    # The technology the target is built on; picks stack-specific remediation
+    # guidance and code examples for its findings.
+    tech_stack: ResolutionStack | None = None
 
 
 # ── Authenticated scanning ───────────────────────────────────────────────────
@@ -353,18 +396,19 @@ class TargetRowOut(TargetOut):
 # ── Phase 2: scans & findings ────────────────────────────────────────────────
 
 from app.enums import (  # noqa: E402
+    BASELINE_TEST_CLASSES,
     CatalogFunctionStatus,
     Confidence,
     DataSensitivity,
     FindingStatus,
     Priority,
-    ResolutionStack,
     ScanEngine,
     ScanIntensity,
     ScanProfile,
     ScanStatus,
     Severity,
     SpecFormat,
+    TestClass,
 )
 
 
@@ -379,6 +423,25 @@ class ScanStartIn(BaseModel):
     # Opt in to the Nuclei template engine. Honored only when Nuclei is runnable
     # (binary installed and templates imported); silently ignored otherwise.
     use_nuclei: bool = False
+    # Run only these built-in checks instead of the intensity's preset. Checks
+    # switched off in Scan configuration are still not run.
+    checks: list[TestClass] | None = None
+    # Requests per second for this scan, instead of the intensity's configured rate.
+    rate_per_second: float | None = Field(default=None, ge=0.1, le=50.0)
+    # Opt in to a bounded, same-origin crawl (GET only) before the checks: the
+    # per-page checks then run on every page it discovers. Not for Focus scans,
+    # whose scope is the approved functions.
+    crawl: bool = False
+
+    @field_validator("checks")
+    @classmethod
+    def _baseline_checks(cls, v: list[TestClass] | None) -> list[TestClass] | None:
+        if v is None:
+            return None
+        extra = [c.value for c in v if c not in BASELINE_TEST_CLASSES]
+        if extra:
+            raise ValueError(f"Not a built-in check: {', '.join(extra)}")
+        return v
 
 
 class ScanDecisionIn(BaseModel):
@@ -395,6 +458,8 @@ class ScanOut(BaseModel):
     id: _uuid.UUID
     project_id: _uuid.UUID
     target_id: _uuid.UUID
+    # Who planned it — the approval policy may require a different approver.
+    requested_by: _uuid.UUID
     status: ScanStatus
     profile: ScanProfile
     intensity: ScanIntensity
@@ -407,8 +472,12 @@ class ScanOut(BaseModel):
     requests_blocked: int
     findings_new: int
     findings_total: int
+    # Findings closed as fixed that this run observed again.
+    findings_reopened: int = 0
     blocked_reasons: list[str]
     error: str
+    # Why the results are incomplete (kill switch, request budget, a failed check).
+    partial_reason: str = ""
     approved_at: datetime | None
     decision_note: str
     started_at: datetime | None
@@ -416,6 +485,16 @@ class ScanOut(BaseModel):
     created_at: datetime
     # While running: the check or engine at work, and an engine's own counters.
     progress: dict | None = None
+    # Queue, schedules and the change summary (migration 0022).
+    approved_by: _uuid.UUID | None = None
+    # A stop was asked for; a running scan ends at its next request.
+    stop_requested: bool = False
+    # 1-based place in line while the scan waits for a free slot.
+    queue_position: int | None = None
+    # The schedule that created this run under its standing approval, if any.
+    schedule_id: _uuid.UUID | None = None
+    # What changed against the target's previous completed scan (completed runs).
+    summary: dict | None = None
 
 
 class ScanRowOut(ScanOut):
@@ -444,9 +523,32 @@ class SystemStateOut(BaseModel):
 
 class WordlistEntryIn(BaseModel):
     category: str
-    value: str
-    signature: str | None = None
+    value: str = Field(max_length=4096)
+    signature: str | None = Field(default=None, max_length=1024)
     enabled: bool = True
+
+
+class WordlistBulkIn(BaseModel):
+    """Add many entries to one list at once (one per line in the UI)."""
+
+    category: str
+    values: list[str] = Field(min_length=1, max_length=2000)
+
+
+class WordlistBulkOut(BaseModel):
+    added: int
+    # Already in the list (as a built-in or an earlier entry) — left as they were.
+    skipped: list[str]
+    # Rejected, with the reason.
+    invalid: list[dict[str, str]]
+
+
+class WordlistDefaultToggleIn(BaseModel):
+    """Turn a built-in entry off (enabled=false) or back on (enabled=true)."""
+
+    category: str
+    value: str = Field(max_length=4096)
+    enabled: bool
 
 
 class WordlistEntryPatch(BaseModel):
@@ -467,6 +569,7 @@ class WordlistEntryOut(BaseModel):
 class WordlistCategoryOut(BaseModel):
     category: str
     label: str
+    hint: str = ""
     defaults: list[str]
     effective: list[str]
     entries: list[WordlistEntryOut]
@@ -512,6 +615,35 @@ class HeaderRuleOut(HeaderRuleValues):
     origin: Literal["builtin", "overridden", "disabled", "custom"]
     # The built-in values for this header, when there is one (for "reset" + compare).
     default: HeaderRuleValues | None = None
+
+
+class ScanSettingsOut(BaseModel):
+    """The effective engine settings, the built-in defaults beside them, and
+    the checks an admin can switch off."""
+
+    settings: dict
+    defaults: dict
+    checks: list[dict[str, str]]
+    updated_at: datetime | None = None
+
+
+class ScanConfigExport(BaseModel):
+    """The whole scan configuration as one portable document: move it between
+    instances, keep it in version control, or restore it after a rebuild."""
+
+    version: int = 1
+    settings: dict = Field(default_factory=dict)
+    wordlists: list[dict] = Field(default_factory=list, max_length=20000)
+    header_rules: list[dict] = Field(default_factory=list, max_length=2000)
+    # Scan presets. None = the document predates presets (or leaves them out):
+    # an import then keeps the presets that are there.
+    presets: list[dict] | None = Field(default=None, max_length=200)
+
+
+class ScanConfigImportOut(BaseModel):
+    settings_changed: int
+    wordlist_entries: int
+    header_rules: int
 
 
 class HeaderRulesOut(BaseModel):
@@ -581,6 +713,9 @@ class FindingOut(BaseModel):
     retest_reproduced: bool | None
     risk_accepted_until: date | None
     risk_accepted_by: _uuid.UUID | None
+    # Set while a false-positive rule (not a person) holds this finding as
+    # false positive; see app/suppressions.py.
+    suppressed_by_rule_id: _uuid.UUID | None = None
     allowed_transitions: list[FindingStatus] = Field(default_factory=list)
 
 
@@ -709,10 +844,12 @@ class CatalogFunctionUpdateIn(BaseModel):
 class CatalogApproveIn(BaseModel):
     """Approve the catalog: the listed functions become APPROVED, the rest EXCLUDED.
 
-    An empty list approves every parsed function.
+    Omit the list to approve every parsed function. An empty list is taken at
+    its word — nothing is approved, everything is excluded — so unticking every
+    function can never widen a Focus scan's scope to all of them.
     """
 
-    approved_function_ids: list[_uuid.UUID] = Field(default_factory=list)
+    approved_function_ids: list[_uuid.UUID] | None = None
     note: str = Field(default="", max_length=2000)
 
 
@@ -732,6 +869,37 @@ class ResolutionGuideOut(BaseModel):
     code_example: str
     code_language: str
     references: list[str]
+
+
+class VerifyStepOut(BaseModel):
+    """One way to confirm a fix: a command (empty for a step done in the app)
+    and what it shows once the fix is live."""
+
+    run: str
+    expect: str
+
+
+class FindingRemediationOut(BaseModel):
+    """Remediation advice tailored to one finding (see reporting.mitigation)."""
+
+    # header | component | playbook | library | engine | informational | generic
+    source: str
+    source_label: str
+    title: str
+    summary: str
+    short_term: str
+    permanent_fix: str
+    code_example: str
+    code_language: str
+    # The stack the code example is written for, and the target's own.
+    stack: ResolutionStack
+    target_stack: ResolutionStack
+    verify: list[VerifyStepOut]
+    references: list[str]
+    # The one-line recommendation, as used in report summary tables.
+    action: str
+    # The scan engine's own advice, when a more specific source was chosen.
+    engine_advice: str
 
 
 # ── Phase 6: reporting ───────────────────────────────────────────────────────
@@ -832,6 +1000,13 @@ class AiAgentOut(BaseModel):
 class AiProposeIn(BaseModel):
     agent: AgentKind
     subject_id: _uuid.UUID
+
+
+class AiPromoteIn(BaseModel):
+    """Promote an approved remediation proposal to the shared resolution library."""
+
+    # Must be set to overwrite a library entry that already exists.
+    replace: bool = False
 
 
 class AiRejectIn(BaseModel):

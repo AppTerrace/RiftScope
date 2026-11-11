@@ -10,6 +10,9 @@ export interface User {
   sso_linked: boolean;
   last_login_at: string | null;
   created_at: string;
+  /** The one organization a client viewer may see; null for staff roles. */
+  organization_id: string | null;
+  organization_name: string | null;
 }
 
 export interface Me extends User {
@@ -94,6 +97,23 @@ export interface Target {
   created_at: string;
   /** How the scanner authenticates to this target ("none" = anonymous). */
   auth_kind: TargetAuthKind;
+  /** The technology it is built on; picks stack-specific remediation examples. */
+  tech_stack: ResolutionStack;
+  /** The target's own scan settings: only what differs from the defaults. */
+  scan_settings?: TargetScanSettings;
+  scan_settings_updated_at?: string | null;
+}
+
+/** What every scan of one target must respect (absent = the default). */
+export interface TargetScanSettings {
+  /** Path prefixes the scanner never requests. */
+  excluded_paths?: string[];
+  /** Caps a plan's request rate; null = no ceiling. */
+  max_rate_per_second?: number | null;
+  /** Non-secret headers sent on every request. */
+  extra_headers?: Record<string, string>;
+  /** The scanner's requests skip certificate verification for this target. */
+  accept_invalid_certificate?: boolean;
 }
 
 export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form";
@@ -240,6 +260,10 @@ export type TestClass =
   | "cors_misconfig"
   | "http_methods"
   | "transport_security"
+  | "tls_certificate"
+  | "well_known_files"
+  | "page_content"
+  | "api_exposure"
   | "nuclei"
   | "zap";
 
@@ -247,14 +271,17 @@ export interface Scan {
   id: string;
   project_id: string;
   target_id: string;
+  /** Who planned it — the approval policy may require a different approver. */
+  requested_by: string;
   status: ScanStatus;
   profile: ScanProfile;
   intensity: ScanIntensity;
   severity_floor: Severity;
   test_classes: string[];
   destructive: boolean;
-  plan: ScanPlan;
-  /** Per-check coverage, keyed by test class. requests/below_floor are absent on older runs. */
+  /** Empty ({}) for a scan the gate blocked before a plan was built. */
+  plan: Partial<ScanPlan>;
+  /** Per-check coverage, keyed by test class. requests/below_floor/complete are absent on older runs. */
   engines: Record<
     string,
     {
@@ -263,16 +290,25 @@ export interface Scan {
       detail: string;
       requests?: number;
       below_floor?: number;
+      /** False when the check did not run to the end (halt, budget, failure). */
+      complete?: boolean;
       /** The check crashed part-way; its result is incomplete, not clean. */
       failed?: boolean;
+      /** The "crawl" entry only: paths handed to the per-page checks, and whether the page cap cut it short. */
+      pages?: string[];
+      truncated?: boolean;
     }
   >;
   requests_made: number;
   requests_blocked: number;
   findings_new: number;
   findings_total: number;
+  /** Findings closed as fixed that this run observed again. */
+  findings_reopened: number;
   blocked_reasons: string[];
   error: string;
+  /** Why the results are incomplete (kill switch, request budget, a failed check). */
+  partial_reason: string;
   approved_at: string | null;
   decision_note: string;
   started_at: string | null;
@@ -280,10 +316,20 @@ export interface Scan {
   created_at: string;
   /** While running: the check or engine at work; Nuclei adds its own counters. */
   progress?: ScanProgress | null;
+  /** 1-based place in line while the scan waits for a free slot. */
+  queue_position?: number | null;
+  /** A stop was asked for; a running scan ends at its next request. */
+  stop_requested?: boolean;
+  /** The schedule that created this run under its standing approval, if any. */
+  schedule_id?: string | null;
+  /** What changed against the target's previous completed scan (completed runs). */
+  summary?: import("./types_scans").ScanSummary | null;
 }
 
 export interface ScanProgress {
-  phase: string; // "checks" or an engine ("nuclei", "zap")
+  phase: string; // "checks", "crawl", or an engine ("nuclei", "zap")
+  /** Crawl phase: pages fetched so far. */
+  pages?: number;
   check?: string;
   started_at?: string;
   requests?: number;
@@ -308,6 +354,21 @@ export interface ScanPlan {
   scoped_endpoints: ScopedEndpoint[];
   destructive_classes: string[];
   notes: string[];
+  // Engine settings frozen into the plan (absent on plans made before they existed).
+  timeout_seconds?: number;
+  max_requests?: number;
+  user_agent?: string;
+  nuclei_rate_limit?: number;
+  /** Checks the selection asked for but Scan configuration has switched off. */
+  skipped_checks?: string[];
+  /** The approval policy requires someone other than the requester. */
+  second_approver_required?: boolean;
+  /** Present on a run a schedule created. */
+  schedule?: { id: string; name: string; trigger: "schedule" | "manual" };
+  /** An opted-in same-origin crawl runs first, with these caps. */
+  crawl?: boolean;
+  crawl_max_pages?: number;
+  crawl_max_depth?: number;
 }
 
 export interface ScanRow extends Scan {
@@ -373,6 +434,8 @@ export interface Finding {
   retest_reproduced: boolean | null;
   risk_accepted_until: string | null;
   risk_accepted_by: string | null;
+  /** Set while a false-positive rule (not a person) holds this as false positive. */
+  suppressed_by_rule_id?: string | null;
   allowed_transitions: FindingStatus[];
 }
 
@@ -406,6 +469,32 @@ export interface FindingRow {
   target_hostname: string;
   /** Reported by its target's latest completed scan (manual findings always are). */
   in_latest_scan: boolean;
+}
+
+/** One way to confirm a fix; `run` is empty for a step done in the app. */
+export interface VerifyStep {
+  run: string;
+  expect: string;
+}
+
+/** Remediation advice tailored to one finding (GET /findings/{id}/remediation). */
+export interface FindingRemediation {
+  source: "header" | "component" | "playbook" | "library" | "engine" | "informational" | "generic";
+  source_label: string;
+  title: string;
+  summary: string;
+  short_term: string;
+  permanent_fix: string;
+  code_example: string;
+  code_language: string;
+  /** The stack the example is written for, and the target's own. */
+  stack: ResolutionStack;
+  target_stack: ResolutionStack;
+  verify: VerifyStep[];
+  references: string[];
+  action: string;
+  /** The scan engine's own advice, when a more specific source was chosen. */
+  engine_advice: string;
 }
 
 export interface ResolutionGuide {

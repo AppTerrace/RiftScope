@@ -1,0 +1,102 @@
+"""The periodic sweep: housekeeping that has to happen whether or not anyone
+is looking.
+
+Once an hour (``JOBS``):
+  - risk acceptances past their date return to ``open``, and the ones about to
+    expire are announced (``app/risk_acceptance.py``);
+  - findings linked to an external issue are synced with their tracker
+    (``app/trackers/service.py``).
+
+Once a minute (``MINUTE_JOBS``), because it is cheap and worth doing promptly:
+  - a finding closed in RiftScope gets its "closed" comment on the external issue.
+
+A daemon thread does this, started only from the app's startup hook (the test
+client never runs startup, so no thread leaks into tests). Each job is an
+ordinary function that can be called synchronously, and :func:`run_once` runs
+them exactly as the thread does. One job failing does not stop the others.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+log = logging.getLogger("riftscope.sweep")
+
+INTERVAL_SECONDS = 3600.0
+TICK_SECONDS = 60.0
+
+
+def _risk_acceptance(db: Session) -> dict[str, int]:
+    from app import risk_acceptance
+
+    return risk_acceptance.sweep(db)
+
+
+def _tracker_sync(db: Session) -> dict[str, int]:
+    from app.trackers import service
+
+    return service.sync_all(db)
+
+
+def _tracker_close_comments(db: Session) -> int:
+    from app.trackers import service
+
+    return service.post_close_comments(db)
+
+
+Job = Callable[[Session], Any]
+JOBS: dict[str, Job] = {
+    "risk_acceptance": _risk_acceptance,
+    "tracker_sync": _tracker_sync,
+}
+MINUTE_JOBS: dict[str, Job] = {
+    "tracker_close_comments": _tracker_close_comments,
+}
+
+
+def run_once(
+    sessionmaker: Callable[[], Session], jobs: dict[str, Job] | None = None
+) -> dict[str, Any]:
+    """Run every job once (the hourly ones unless ``jobs`` is given), each in
+    its own session. Returns each job's result (or ``{"error": "..."}``)."""
+    results: dict[str, Any] = {}
+    for name, job in (JOBS if jobs is None else jobs).items():
+        try:
+            with sessionmaker() as db:
+                results[name] = job(db)
+        except Exception as e:  # one job must not take the others down
+            log.exception("sweep job %s failed", name)
+            results[name] = {"error": f"{type(e).__name__}: {e}"[:300]}
+    return results
+
+
+_started = False
+_lock = threading.Lock()
+_stop = threading.Event()
+
+
+def start(sessionmaker: Callable[[], Session]) -> bool:
+    """Start the sweep thread (once per process). App startup only."""
+    global _started
+    with _lock:
+        if _started:
+            return False
+        _started = True
+
+    def _loop() -> None:
+        # The first hourly run happens on the first tick, not an hour after startup.
+        next_hourly = time.monotonic()
+        while not _stop.wait(TICK_SECONDS):
+            run_once(sessionmaker, MINUTE_JOBS)
+            if time.monotonic() >= next_hourly:
+                next_hourly = time.monotonic() + INTERVAL_SECONDS
+                log.info("sweep: %s", run_once(sessionmaker))
+
+    threading.Thread(target=_loop, name="riftscope-sweep", daemon=True).start()
+    return True

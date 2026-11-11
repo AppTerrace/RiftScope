@@ -1,32 +1,45 @@
+import os
 import re
 import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi import status as http_status
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app import audit
-from app.deps import DbSession, client_ip, require
-from app.models import ScanWordlistEntry, SecurityHeaderRule, User
+from app.deps import DbSession, HumanOnly, client_ip, require
+from app.enums import BASELINE_TEST_CLASSES
+from app.models import ScanSettingsRow, ScanWordlistEntry, SecurityHeaderRule, User
 from app.rbac import Permission
+from app.routers import scan_presets
 from app.scanning import header_rules, killswitch, wordlists
+from app.scanning import settings as scan_settings
 from app.scanning.header_rules import HeaderRule
+from app.scanning.settings import ScanSettings
 from app.schemas import (
     HeaderRuleIn,
     HeaderRuleOut,
     HeaderRulesOut,
     HeaderRuleValues,
     KillSwitchIn,
+    ScanConfigExport,
+    ScanConfigImportOut,
+    ScanSettingsOut,
     SystemStateOut,
+    WordlistBulkIn,
+    WordlistBulkOut,
     WordlistCategoryOut,
+    WordlistDefaultToggleIn,
     WordlistEntryIn,
     WordlistEntryOut,
     WordlistEntryPatch,
     WordlistsOut,
 )
 from app.serializers import system_state_out
+from app.uploads import spool_bounded
 
 router = APIRouter(prefix="/system", tags=["system"])
 
@@ -45,8 +58,13 @@ def scan_state(_: Reader, db: DbSession) -> SystemStateOut:
 def engage_kill_switch(
     body: KillSwitchIn, actor: Operator, db: DbSession, request: Request
 ) -> SystemStateOut:
-    """Halt ALL scanning immediately. Running scans abort at their next request."""
+    """Halt ALL scanning immediately. Running scans abort at their next request,
+    and scans waiting in the queue are ended: nothing starts later without a
+    new approval."""
+    from app.scanning import dispatch
+
     state = killswitch.halt(db, actor, body.reason)
+    dispatch.halt_waiting(db, actor, client_ip(request))
     audit.record(
         db,
         actor=actor,
@@ -60,7 +78,7 @@ def engage_kill_switch(
     return system_state_out(state)
 
 
-@router.post("/resume", response_model=SystemStateOut)
+@router.post("/resume", response_model=SystemStateOut, dependencies=[HumanOnly])
 def resume_scanning(actor: Operator, db: DbSession, request: Request) -> SystemStateOut:
     state = killswitch.resume(db, actor)
     audit.record(
@@ -85,6 +103,7 @@ def _wordlists_payload(db: DbSession) -> WordlistsOut:
             WordlistCategoryOut(
                 category=cat,
                 label=wordlists.LABELS[cat],
+                hint=wordlists.HINTS[cat],
                 defaults=wordlists.default_values(cat),
                 effective=wordlists.effective_values(resolved, cat),
                 entries=[WordlistEntryOut.model_validate(r) for r in rows if r.category == cat],
@@ -113,16 +132,26 @@ async def upload_nuclei_templates(
     and used by future scans — the easy alternative to a signed bundle or a mount."""
     from app.scanning import nuclei
 
-    raw = await file.read()
-    if len(raw) > _MAX_TEMPLATES_BYTES:
-        raise HTTPException(
-            http_status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            f"Archive exceeds {_MAX_TEMPLATES_BYTES // (1024 * 1024)} MB",
-        )
+    filename = file.filename or "templates"
     try:
-        meta = nuclei.store_uploaded_archive(raw, file.filename or "templates")
+        suffix = nuclei.upload_suffix(filename)
     except ValueError as e:
         raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    # Copied to disk in bounded chunks: the archive is never held in memory, and
+    # an oversized one is refused before it is read.
+    path = await spool_bounded(
+        file,
+        _MAX_TEMPLATES_BYTES,
+        f"Archive exceeds {_MAX_TEMPLATES_BYTES // (1024 * 1024)} MB",
+        suffix=suffix,
+    )
+    try:
+        meta = nuclei.store_uploaded_archive_file(path, filename)
+    except ValueError as e:
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
     audit.record(
         db,
         actor=actor,
@@ -172,16 +201,15 @@ def add_scan_wordlist_entry(
 ) -> WordlistEntryOut:
     """Add a probe-list entry (enabled=true) or pin a removal of a default
     (enabled=false with value matching a built-in)."""
-    if body.category not in wordlists.CATEGORIES:
-        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown wordlist category")
-    value = body.value.strip()
-    if not value:
-        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, "Value must not be empty")
-    signature = body.signature if body.category == wordlists.SENSITIVE_FILE else None
+    try:
+        value = wordlists.clean_value(body.category, body.value)
+        signature = wordlists.clean_signature(body.category, body.signature)
+    except ValueError as e:
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     entry = ScanWordlistEntry(
         category=body.category,
         value=value,
-        signature=(signature or None),
+        signature=signature,
         enabled=body.enabled,
         created_by=actor.id,
     )
@@ -204,6 +232,95 @@ def add_scan_wordlist_entry(
     )
     db.commit()
     return WordlistEntryOut.model_validate(entry)
+
+
+@router.post("/scan-wordlists/bulk", response_model=WordlistBulkOut)
+def bulk_add_scan_wordlist_entries(
+    body: WordlistBulkIn, actor: Manager, db: DbSession, request: Request
+) -> WordlistBulkOut:
+    """Add many entries to one probe list. Values already in the list (built-in
+    or added earlier) are skipped, invalid ones are reported with the reason,
+    and the rest are added — one bad line does not reject the batch."""
+    if body.category not in wordlists.CATEGORIES:
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown wordlist category")
+    existing = {
+        r.value
+        for r in db.scalars(
+            select(ScanWordlistEntry).where(ScanWordlistEntry.category == body.category)
+        )
+    }
+    known = existing | set(wordlists.default_values(body.category))
+    added: list[str] = []
+    skipped: list[str] = []
+    invalid: list[dict[str, str]] = []
+    for raw in body.values:
+        if not raw.strip():
+            continue
+        try:
+            value = wordlists.clean_value(body.category, raw)
+        except ValueError as e:
+            invalid.append({"value": raw.strip()[:200], "reason": str(e)})
+            continue
+        if value in known:
+            skipped.append(value)
+            continue
+        known.add(value)
+        added.append(value)
+        db.add(
+            ScanWordlistEntry(
+                category=body.category, value=value, enabled=True, created_by=actor.id
+            )
+        )
+    if added:
+        audit.record(
+            db,
+            actor=actor,
+            action="wordlist.bulk_add",
+            entity_type="scan_wordlist_entry",
+            entity_id=body.category,
+            ip=client_ip(request),
+            details={"category": body.category, "added": len(added), "values": added[:50]},
+        )
+    db.commit()
+    return WordlistBulkOut(added=len(added), skipped=skipped, invalid=invalid)
+
+
+@router.put("/scan-wordlists/default", response_model=WordlistsOut)
+def toggle_scan_wordlist_default(
+    body: WordlistDefaultToggleIn, actor: Manager, db: DbSession, request: Request
+) -> WordlistsOut:
+    """Turn one built-in entry off, or back on. Off is stored as a disabled row
+    carrying the built-in's value; on removes that row again."""
+    if body.category not in wordlists.CATEGORIES:
+        raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown wordlist category")
+    if body.value not in wordlists.default_values(body.category):
+        raise HTTPException(http_status.HTTP_404_NOT_FOUND, "Not a built-in entry of this list")
+    row = db.scalar(
+        select(ScanWordlistEntry).where(
+            ScanWordlistEntry.category == body.category, ScanWordlistEntry.value == body.value
+        )
+    )
+    if body.enabled and row is not None:
+        db.delete(row)
+    elif not body.enabled and row is None:
+        db.add(
+            ScanWordlistEntry(
+                category=body.category, value=body.value, enabled=False, created_by=actor.id
+            )
+        )
+    elif not body.enabled and row is not None:
+        row.enabled = False
+    audit.record(
+        db,
+        actor=actor,
+        action="wordlist.default_toggle",
+        entity_type="scan_wordlist_entry",
+        entity_id=body.category,
+        ip=client_ip(request),
+        details={"category": body.category, "value": body.value, "enabled": body.enabled},
+    )
+    db.commit()
+    return _wordlists_payload(db)
 
 
 @router.patch("/scan-wordlists/{entry_id}", response_model=WordlistEntryOut)
@@ -255,6 +372,7 @@ def delete_scan_wordlist_entry(
 
 _HEADER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,127}$")
 _CWE_RE = re.compile(r"^CWE-\d+$")
+_CVSS_RE = re.compile(r"^CVSS:\d\.\d(/[A-Za-z]{1,3}:[A-Za-z]{1,2})+$")
 
 
 def _values(rule: HeaderRule) -> HeaderRuleValues:
@@ -332,10 +450,11 @@ def _validate_rule(header: str, body: HeaderRuleIn) -> None:
         raise HTTPException(
             http_status.HTTP_422_UNPROCESSABLE_ENTITY, "CWE must look like 'CWE-1021'"
         )
-    if body.cvss and not body.cvss.startswith("CVSS:"):
+    if body.cvss and (len(body.cvss) > 100 or not _CVSS_RE.match(body.cvss)):
+        # Finding.cvss_vector is 100 wide; a longer vector would fail every scan.
         raise HTTPException(
             http_status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "CVSS vector must start with 'CVSS:' (e.g. CVSS:3.1/AV:N/…)",
+            "CVSS vector must look like CVSS:3.1/AV:N/AC:L/… (at most 100 characters)",
         )
 
 
@@ -410,4 +529,246 @@ def _audit_header(db, actor, request, action: str, header: str, enabled: bool) -
         entity_id=header,
         ip=client_ip(request),
         details={"header": header, "enabled": enabled},
+    )
+
+
+# ── Engine settings ──────────────────────────────────────────────────────────
+#
+# How every scan behaves on the wire (rates, timeout, request budget,
+# User-Agent), which built-in checks are switched off, and who may approve a
+# plan. Read at plan time and frozen into the plan a human approves.
+
+_CHECK_LABELS = {
+    "security_headers": "Security headers",
+    "banner_disclosure": "Version / banner disclosure",
+    "verbose_errors": "Verbose errors",
+    "directory_listing": "Directory listing",
+    "input_reflection": "Input reflection",
+    "insecure_cookies": "Insecure cookies",
+    "sensitive_files": "Sensitive files",
+    "open_redirect": "Open redirect",
+    "cors_misconfig": "CORS misconfiguration",
+    "http_methods": "HTTP methods",
+    "transport_security": "Transport security",
+    "tls_certificate": "TLS certificate & protocols",
+    "well_known_files": "security.txt & robots.txt",
+    "page_content": "Page content (mixed content, SRI, caching)",
+    "api_exposure": "API documentation & GraphQL introspection",
+}
+
+
+def _settings_payload(db: DbSession) -> ScanSettingsOut:
+    row = db.get(ScanSettingsRow, 1)
+    return ScanSettingsOut(
+        settings=scan_settings.load(db).model_dump(mode="json"),
+        defaults=scan_settings.DEFAULTS.model_dump(mode="json"),
+        checks=[
+            {"id": t.value, "label": _CHECK_LABELS.get(t.value, t.value)}
+            for t in BASELINE_TEST_CLASSES
+        ],
+        updated_at=row.updated_at if row is not None and row.values else None,
+    )
+
+
+def _validation_message(e: ValidationError) -> str:
+    parts = []
+    for err in e.errors():
+        loc = ".".join(str(p) for p in err.get("loc", ()))
+        parts.append(f"{loc}: {err.get('msg', 'invalid')}" if loc else err.get("msg", "invalid"))
+    return "; ".join(parts)[:1000]
+
+
+def _apply_settings(db: DbSession, actor: User, request: Request, values: dict) -> int:
+    """Validate and store ``values`` as the full settings; returns how many
+    fields changed. Raises 422 with the field errors."""
+    try:
+        new = ScanSettings(**values)
+    except ValidationError as e:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY, _validation_message(e)
+        ) from e
+    old = scan_settings.load(db).model_dump(mode="json")
+    current = new.model_dump(mode="json")
+    changed = {k: {"from": old[k], "to": v} for k, v in current.items() if old[k] != v}
+    if changed:
+        scan_settings.save(db, new, actor.id)
+        audit.record(
+            db,
+            actor=actor,
+            action="scan_settings.update",
+            entity_type="system",
+            entity_id="scan-settings",
+            ip=client_ip(request),
+            details={"changed": changed},
+        )
+    return len(changed)
+
+
+@router.get("/scan-settings", response_model=ScanSettingsOut)
+def get_scan_settings(_: Operator, db: DbSession) -> ScanSettingsOut:
+    return _settings_payload(db)
+
+
+@router.put("/scan-settings", response_model=ScanSettingsOut)
+def put_scan_settings(
+    body: dict, actor: Manager, db: DbSession, request: Request
+) -> ScanSettingsOut:
+    """Replace the engine settings. Send every field (a missing one returns to
+    its default); the next planned scan uses them."""
+    _apply_settings(db, actor, request, body)
+    db.commit()
+    return _settings_payload(db)
+
+
+@router.delete("/scan-settings", response_model=ScanSettingsOut)
+def reset_scan_settings(actor: Manager, db: DbSession, request: Request) -> ScanSettingsOut:
+    """Return every engine setting to its built-in default."""
+    _apply_settings(db, actor, request, {})
+    db.commit()
+    return _settings_payload(db)
+
+
+# ── Export / import the whole scan configuration ─────────────────────────────
+
+
+@router.get("/scan-config/export", response_model=ScanConfigExport)
+def export_scan_config(_: Manager, db: DbSession) -> ScanConfigExport:
+    """Everything an admin changed — engine settings, probe-list edits and
+    header-rule overrides — as one JSON document. Built-in defaults are not
+    included, so importing it elsewhere layers the same edits on that install."""
+    row = db.get(ScanSettingsRow, 1)
+    lists = db.scalars(
+        select(ScanWordlistEntry).order_by(ScanWordlistEntry.category, ScanWordlistEntry.created_at)
+    )
+    rules = db.scalars(select(SecurityHeaderRule).order_by(SecurityHeaderRule.created_at))
+    return ScanConfigExport(
+        settings=dict(row.values) if row is not None and row.values else {},
+        wordlists=[
+            {
+                "category": r.category,
+                "value": r.value,
+                "signature": r.signature,
+                "enabled": r.enabled,
+            }
+            for r in lists
+        ],
+        header_rules=[
+            {
+                "header": r.header,
+                "title": r.title,
+                "severity": r.severity.value,
+                "cwe": r.cwe,
+                "owasp": r.owasp,
+                "cvss": r.cvss,
+                "description": r.description,
+                "requires_https": r.requires_https,
+                "enabled": r.enabled,
+            }
+            for r in rules
+        ],
+        presets=scan_presets.export_presets(db),
+    )
+
+
+@router.post("/scan-config/import", response_model=ScanConfigImportOut)
+def import_scan_config(
+    body: ScanConfigExport, actor: Manager, db: DbSession, request: Request
+) -> ScanConfigImportOut:
+    """Replace the scan configuration with an exported document. All of it is
+    validated first; if anything is invalid nothing is changed."""
+    if body.version != 1:
+        raise HTTPException(
+            http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Unsupported configuration version {body.version}",
+        )
+    # Validate everything before touching the database.
+    entries: dict[tuple[str, str], tuple[str | None, bool]] = {}
+    for i, item in enumerate(body.wordlists):
+        try:
+            category = str(item.get("category", ""))
+            value = wordlists.clean_value(category, str(item.get("value", "")))
+            signature = wordlists.clean_signature(category, item.get("signature"))
+        except ValueError as e:
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY, f"wordlists[{i}]: {e}"
+            ) from e
+        entries[(category, value)] = (signature, bool(item.get("enabled", True)))
+    rules: dict[str, HeaderRuleIn] = {}
+    for i, item in enumerate(body.header_rules):
+        header = str(item.get("header", "")).strip().lower()
+        try:
+            rule_in = HeaderRuleIn(**{k: v for k, v in item.items() if k != "header"})
+        except ValidationError as e:
+            raise HTTPException(
+                http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"header_rules[{i}]: {_validation_message(e)}",
+            ) from e
+        try:
+            _validate_rule(header, rule_in)
+        except HTTPException as e:
+            raise HTTPException(e.status_code, f"header_rules[{i}]: {e.detail}") from e
+        rules[header] = rule_in
+    # A document exported before presets existed has none: leave them alone.
+    presets = None
+    if body.presets is not None:
+        try:
+            presets = scan_presets.validate_presets(body.presets)
+        except ValueError as e:
+            raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+
+    changed = _apply_settings(db, actor, request, body.settings)
+    preset_count = (
+        scan_presets.replace_presets(db, presets, actor.id) if presets is not None else None
+    )
+    for row in db.scalars(select(ScanWordlistEntry)):
+        db.delete(row)
+    for rule_row in db.scalars(select(SecurityHeaderRule)):
+        db.delete(rule_row)
+    db.flush()
+    for (category, value), (signature, enabled) in entries.items():
+        db.add(
+            ScanWordlistEntry(
+                category=category,
+                value=value,
+                signature=signature,
+                enabled=enabled,
+                created_by=actor.id,
+            )
+        )
+    for header, r in rules.items():
+        db.add(
+            SecurityHeaderRule(
+                header=header,
+                title=r.title,
+                severity=r.severity,
+                cwe=r.cwe,
+                owasp=r.owasp,
+                cvss=r.cvss,
+                description=r.description,
+                requires_https=r.requires_https,
+                enabled=r.enabled,
+                created_by=actor.id,
+            )
+        )
+    audit.record(
+        db,
+        actor=actor,
+        action="scan_config.import",
+        entity_type="system",
+        entity_id="scan-config",
+        ip=client_ip(request),
+        details={
+            "settings_changed": changed,
+            "wordlist_entries": len(entries),
+            "header_rules": len(rules),
+            # None = the document carried no presets, so they were kept.
+            "presets": preset_count,
+        },
+    )
+    db.commit()
+    # The response keeps its three counts (callers compare it exactly); how
+    # many presets were replaced is in the audit entry above, and the caller
+    # knows what its own document held.
+    return ScanConfigImportOut(
+        settings_changed=changed, wordlist_entries=len(entries), header_rules=len(rules)
     )

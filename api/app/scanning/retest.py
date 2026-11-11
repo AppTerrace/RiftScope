@@ -9,11 +9,13 @@ REOPENED, gone -> CLOSED (verified fixed).
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from app.enums import BASELINE_TEST_CLASSES, FindingStatus, TestClass
 from app.models import Finding, Project, Target
-from app.scanning import checks, killswitch
+from app.scanning import checks, cve_feed, header_rules, killswitch, target_settings, wordlists
+from app.scanning import settings as scan_settings
 from app.scanning.normalize import normalize
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.runner import _build_auth_session, build_context
@@ -27,8 +29,16 @@ def is_retestable(finding: Finding) -> bool:
     return bool(finding.test_class) and finding.test_class in _BASELINE_VALUES
 
 
+class RetestInconclusive(Exception):
+    """The retest could not reach the target, so it proves nothing either way."""
+
+
 def retest_finding(db, finding: Finding) -> bool:
-    """Re-run the finding's check and report whether it still reproduces."""
+    """Re-run the finding's check and report whether it still reproduces.
+
+    Raises :class:`RetestInconclusive` when the check did not reproduce the
+    finding but some of its probes got no answer: an unreachable target is not
+    a fixed one."""
     target = db.get(Target, finding.target_id)
     project = db.get(Project, finding.project_id)
     if target is None or project is None:
@@ -37,24 +47,76 @@ def retest_finding(db, finding: Finding) -> bool:
     ctx = build_context(target, project)
     # A finding behind the login only reproduces with the session applied.
     auth_session = _build_auth_session(target)
+    cfg = scan_settings.load(db)
+    # The target's own scan settings bind a retest as they bind a scan: its
+    # rate ceiling, excluded paths, extra headers and certificate acceptance.
+    tsettings = target_settings.load(target)
     client = ScopedHttpClient(
-        ctx, rate_limiter=RateLimiter(4.0), halt_check=killswitch.is_halted, auth=auth_session
+        ctx,
+        rate_limiter=RateLimiter(tsettings.cap_rate(cfg.rate_active)),
+        halt_check=killswitch.is_halted,
+        auth=auth_session,
+        timeout=cfg.request_timeout_seconds,
+        user_agent=cfg.user_agent,
+        **tsettings.client_options(),
     )
     if auth_session is not None:
         client.prepare()
     tc = TestClass(finding.test_class)
 
-    # Re-run the check at the base URL and, for a concrete path, at that path too.
+    # The same probe lists and header rules the scans use. With the built-in
+    # defaults instead, a finding from an operator-added path or an edited rule
+    # could never reproduce and would be closed as "fixed" while still present.
+    feed = cve_feed.load_active(db)
+    check_ctx = checks.CheckContext(
+        wordlists=wordlists.load(db),
+        header_rules=header_rules.load(db),
+        cve_matcher=feed.match if feed is not None else None,
+        authenticated=auth_session is not None,
+    )
+
+    # A parameter probe reproduces only if it asks about the finding's own
+    # parameter — which a crawl may have discovered, so the probe lists do not
+    # have it — and it stops at the first parameter that hits. Ask for this one
+    # first; without that, a still-present finding would be closed as fixed.
+    if tc in (TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT) and finding.param:
+        try:
+            name = wordlists.clean_value(wordlists.REFLECTION_PARAM, finding.param)
+        except ValueError:
+            name = ""
+        if name:
+            wl = check_ctx.wordlists
+            check_ctx = replace(
+                check_ctx,
+                wordlists=replace(
+                    wl,
+                    reflection_params=(name, *(p for p in wl.reflection_params if p != name)),
+                    redirect_params=(name, *(p for p in wl.redirect_params if p != name)),
+                ),
+            )
+
+    # Re-run the check at the base URL and, for a concrete path, at that path too
+    # (host-wide checks probe fixed paths, so once is the whole check).
     urls = [target.base_url]
     ep = finding.endpoint
-    if ep.startswith("/") and ep != "/":
+    if tc not in checks.HOST_LEVEL_CHECKS and ep.startswith("/") and ep != "/":
         urls.append(target.base_url.rstrip("/") + "/" + ep.lstrip("/"))
 
     fingerprints: set[str] = set()
     for url in urls:
-        for raw in checks.run_check(tc, client, url):
+        for raw in checks.iter_check(tc, client, url, check_ctx):
             fingerprints.add(normalize(raw, str(target.id)).fingerprint)
-    return finding.fingerprint in fingerprints
+    if finding.fingerprint in fingerprints:
+        return True
+    # Refused by policy or an excluded path, or no answer from the target: either
+    # way the check could not look. (A TLS probe the server refused IS an answer.)
+    unanswered = [r for r in client.records if not r.got_answer]
+    if unanswered or not client.records:
+        why = "; ".join(unanswered[0].reasons)[:200] if unanswered else "no request was sent"
+        raise RetestInconclusive(
+            f"{len(unanswered)} of {len(client.records)} retest request(s) got no response ({why})"
+        )
+    return False
 
 
 def launch_retest(finding_id, prior_status: FindingStatus, sessionmaker, on_done=None):

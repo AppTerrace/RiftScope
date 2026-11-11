@@ -1,6 +1,7 @@
 import ipaddress
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, target_auth, verification
 from app.crypto import encrypt_json
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.enums import (
     OPEN_FINDING_STATUSES,
@@ -31,6 +32,7 @@ from app.models import (
     Finding,
     Project,
     Scan,
+    ScanSchedule,
     SpecDocument,
     Target,
     User,
@@ -291,6 +293,8 @@ def update_target(
         target.label = body.label
     if body.type is not None:
         target.type = body.type
+    if body.tech_stack is not None:
+        target.tech_stack = body.tech_stack
     audit.record(
         db,
         actor=actor,
@@ -381,6 +385,12 @@ def test_target_auth(
     """Try the stored credentials against the target now, through the same gate
     and egress boundary a scan uses. Sends real traffic, so the target must be
     actionable."""
+    from app.scanning import killswitch
+    from app.scanning import settings as scan_settings
+
+    # A test login is real traffic to the target, so the kill switch stops it too.
+    if killswitch.is_halted():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     target = get_target_or_404(db, actor, target_id)
     try:
         assert_actionable(target)
@@ -389,7 +399,7 @@ def test_target_auth(
             status.HTTP_409_CONFLICT, {"message": "Target is not actionable", "reasons": e.reasons}
         ) from e
 
-    result = _run_auth_test(target)
+    result = _run_auth_test(target, scan_settings.load(db))
     audit.record(
         db,
         actor=actor,
@@ -405,21 +415,30 @@ def test_target_auth(
     return result
 
 
-def _run_auth_test(target: Target) -> TargetAuthTestOut:
+def _run_auth_test(target: Target, cfg=None) -> TargetAuthTestOut:
     """Perform a one-shot login/credential probe and report the (scrubbed) outcome."""
+    from app.scanning import killswitch, target_settings
+    from app.scanning import settings as scan_settings
     from app.scanning.auth import AuthError, AuthSession
     from app.scanning.ratelimit import RateLimiter
     from app.scanning.runner import build_context
-    from app.scanning.transport import EgressDenied, RequestFailed, ScopedHttpClient
+    from app.scanning.transport import EgressDenied, RequestFailed, ScanHalted, ScopedHttpClient
 
     spec = target_auth.spec_from_target(target)
     if not spec.active:
         return TargetAuthTestOut(ok=False, detail="No authentication is configured for this target")
     session = AuthSession(spec)
+    cfg = cfg or scan_settings.DEFAULTS
+    # A test login honours the target's scan settings like a scan does.
+    tsettings = target_settings.load(target)
     client = ScopedHttpClient(
         build_context(target, target.project),
-        rate_limiter=RateLimiter(4.0),
+        rate_limiter=RateLimiter(tsettings.cap_rate(cfg.rate_active)),
         auth=session,
+        halt_check=killswitch.is_halted,
+        timeout=cfg.request_timeout_seconds,
+        user_agent=cfg.user_agent,
+        **tsettings.client_options(),
     )
     scrub = session.scrubber()
     try:
@@ -433,12 +452,58 @@ def _run_auth_test(target: Target) -> TargetAuthTestOut:
         return TargetAuthTestOut(ok=False, detail=f"Blocked by egress policy: {reasons}")
     except RequestFailed as e:
         return TargetAuthTestOut(ok=False, detail=scrub(f"Request failed: {e.detail}"))
+    except ScanHalted:
+        return TargetAuthTestOut(ok=False, detail="Scanning is halted by the kill switch")
     ok = resp.status < 400
     # Captured cookies are secrets too; rebuild the scrubber before formatting.
     scrub = session.scrubber()
     opened = session.login_detail or "credentials applied"
     detail = scrub(f"{opened}; check {check_url} → HTTP {resp.status}")
     return TargetAuthTestOut(ok=ok, detail=detail)
+
+
+# ── Per-target scan settings ─────────────────────────────────────────────────
+
+
+@router.put("/targets/{target_id}/scan-settings", response_model=TargetOut)
+def set_target_scan_settings(
+    target_id: uuid.UUID, body: dict, actor: TManager, db: DbSession, request: Request
+) -> TargetOut:
+    """Replace the target's scan settings: excluded path prefixes, a request-rate
+    ceiling, extra request headers, and whether the scanner accepts the target's
+    certificate without verifying it. Send every field (a missing one returns
+    to its default). They apply to the next scan, retest and test login."""
+    from pydantic import ValidationError
+
+    from app.scanning import target_settings
+
+    target = get_target_or_404(db, actor, target_id)
+    try:
+        new = target_settings.TargetScanSettings(**body)
+    except ValidationError as e:
+        raise HTTPException(422, target_settings.validation_message(e)) from e
+    old = target_settings.load(target).model_dump(mode="json")
+    current = new.model_dump(mode="json")
+    changed = {k: {"from": old[k], "to": v} for k, v in current.items() if old[k] != v}
+    if changed:
+        target.scan_settings = target_settings.changed_values(new)
+        target.scan_settings_updated_at = datetime.now(UTC)
+        audit.record(
+            db,
+            actor=actor,
+            action="target.scan_settings.update",
+            entity_type="target",
+            entity_id=target.id,
+            project_id=target.project_id,
+            target_id=target.id,
+            ip=client_ip(request),
+            # Nothing here is secret (credentials are refused as extra headers),
+            # so the audit entry shows exactly what changed — in particular when
+            # certificate verification was switched off or back on, and by whom.
+            details={"changed": changed},
+        )
+    db.commit()
+    return target_out(target)
 
 
 # ── Verification ─────────────────────────────────────────────────────────────
@@ -501,12 +566,25 @@ def _run_check(
     if method == VerificationMethod.DNS_TXT:
         result = verification.check_dns_txt(target.hostname, token, verification.default_resolver)
     else:
-        result = verification.check_well_known(target.base_url, token, verification.default_fetcher)
+        # The fetch obeys the project's address policy, like every scan request.
+        project = target.project
+        result = verification.check_well_known(
+            target.base_url,
+            token,
+            verification.default_fetcher,
+            verification.FetchPolicy(
+                allow_private_ips=project.allow_private_ips,
+                allow_metadata_ip=project.allow_metadata_ip,
+            ),
+        )
 
     outcome = "verified" if result.ok else "failed"
     if result.ok:
         _mark_verified(target, method, actor)
-    else:
+    elif target.verification_status != VerificationStatus.PENDING_REVIEW:
+        # A failed DNS or well-known attempt says nothing about a signed letter
+        # that is awaiting review: leave that target in the review queue rather
+        # than silently discarding the submission.
         target.verification_status = VerificationStatus.PENDING
     _log_attempt(db, target, method, outcome, result.detail, actor)
     audit.record(
@@ -538,12 +616,13 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
         .select_from(Scan)
         .where(
             Scan.target_id == target.id,
-            Scan.status.in_([ScanStatus.APPROVED, ScanStatus.RUNNING]),
+            Scan.status.in_([ScanStatus.APPROVED, ScanStatus.QUEUED, ScanStatus.RUNNING]),
         )
     )
     if in_flight:
         raise HTTPException(
-            status.HTTP_409_CONFLICT, "A scan is running on this target; wait for it or kill it"
+            status.HTTP_409_CONFLICT,
+            "A scan is running or queued on this target; wait for it or stop it",
         )
 
     def _count(model) -> int:
@@ -559,7 +638,8 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
         "verification_attempts": _count(VerificationAttempt),
     }
     # Children first: findings point at scans and catalog functions, which point at specs.
-    for model in (Finding, Scan, CatalogFunction, SpecDocument, VerificationAttempt):
+    # Schedules too: deleting them here keeps row locks ahead of the audit lock.
+    for model in (Finding, Scan, ScanSchedule, CatalogFunction, SpecDocument, VerificationAttempt):
         db.execute(delete(model).where(model.target_id == target.id))
     letter_id = target.letter_document_id
     audit.record(
@@ -636,18 +716,36 @@ async def upload_letter(
     return target_out(target)
 
 
-@router.post("/targets/{target_id}/verify/letter/approve", response_model=TargetOut)
+def _require_independent_reviewer(
+    db: Session, actor: User, document_id: uuid.UUID | None, targets: Sequence[Target]
+) -> None:
+    """Four-eyes for a signed letter, shared by both approval routes.
+
+    The approver must be a second person: not whoever uploaded the letter, and
+    not whoever registered any target it is being approved for. Otherwise one
+    Lead could upload a letter for a colleague's target and approve it alone.
+    """
+    doc = db.get(Document, document_id) if document_id is not None else None
+    if doc is None:
+        # Nothing to have reviewed: never approve on a missing letter.
+        raise HTTPException(status.HTTP_409_CONFLICT, "No letter is awaiting review")
+    if doc.uploaded_by == actor.id or any(t.created_by == actor.id for t in targets):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "A reviewer who neither uploaded the letter nor registered its targets must approve it",
+        )
+
+
+@router.post(
+    "/targets/{target_id}/verify/letter/approve", response_model=TargetOut, dependencies=[HumanOnly]
+)
 def approve_letter(
     target_id: uuid.UUID, actor: TVerifier, db: DbSession, request: Request
 ) -> TargetOut:
     target = get_target_or_404(db, actor, target_id)
     if target.verification_status != VerificationStatus.PENDING_REVIEW:
         raise HTTPException(status.HTTP_409_CONFLICT, "No letter is awaiting review")
-    if target.created_by == actor.id:
-        # Four-eyes: the person who registered the target can't approve its own letter.
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "A different reviewer must approve the authorization letter"
-        )
+    _require_independent_reviewer(db, actor, target.letter_document_id, [target])
     _mark_verified(target, VerificationMethod.SIGNED_LETTER, actor)
     _log_attempt(
         db,
@@ -736,7 +834,9 @@ async def upload_shared_letter(
 
 
 @router.post(
-    "/projects/{project_id}/verify/letter/{document_id}/approve", response_model=list[TargetOut]
+    "/projects/{project_id}/verify/letter/{document_id}/approve",
+    response_model=list[TargetOut],
+    dependencies=[HumanOnly],
 )
 def approve_shared_letter(
     project_id: uuid.UUID,
@@ -760,16 +860,7 @@ def approve_shared_letter(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "No targets are awaiting review on this letter"
         )
-    doc = db.get(Document, document_id)
-    # Four-eyes, across the whole letter: whoever uploaded it, or registered any
-    # target it covers, can't be the one to approve it.
-    if (doc is not None and doc.uploaded_by == actor.id) or any(
-        t.created_by == actor.id for t in targets
-    ):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "A reviewer who neither uploaded the letter nor registered its targets must approve it",
-        )
+    _require_independent_reviewer(db, actor, document_id, targets)
     ip = client_ip(request)
     for target in targets:
         _mark_verified(target, VerificationMethod.SIGNED_LETTER, actor)

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Eye, EyeOff, MoreHorizontal, Plus, Power, Search, UserRoundX } from "lucide-react";
+import { Building2, Copy, Eye, EyeOff, MoreHorizontal, Plus, Power, Search, UserRoundX } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
@@ -40,7 +40,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, relativeTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
-import type { Role, User } from "@/lib/types";
+import type { Organization, Role, User } from "@/lib/types";
 
 const ROLES: { value: Role; label: string; hint: string }[] = [
   { value: "Admin", label: "Admin", hint: "Everything, including user management" },
@@ -50,6 +50,12 @@ const ROLES: { value: Role; label: string; hint: string }[] = [
   { value: "ClientViewer", label: "Client viewer", hint: "Read-only view of projects and reports" },
 ];
 const roleLabel = (r: Role) => ROLES.find((x) => x.value === r)?.label ?? r;
+
+/** A client viewer sees one organization's data and nothing else, so the
+ *  account is not usable until it has one. Staff roles see every organization. */
+const needsOrganization = (r: Role) => r === "ClientViewer";
+
+type UserChange = Partial<Pick<User, "role" | "is_active" | "organization_id">>;
 
 type RoleFilter = Role | "all";
 type StatusFilter = "any" | "active" | "disabled";
@@ -64,15 +70,24 @@ export function UsersPage() {
   const [role, setRole] = useState<RoleFilter>("all");
   const [status, setStatus] = useState<StatusFilter>("any");
   const [confirmDisable, setConfirmDisable] = useState<User | null>(null);
+  // The user being given an organization, and the role they take with it (when
+  // the dialog was opened by switching their role to Client viewer).
+  const [assignOrg, setAssignOrg] = useState<{ user: User; role?: Role } | null>(null);
   const update = useMutation({
-    mutationFn: (v: { user: User; body: Partial<Pick<User, "role" | "is_active">> }) =>
-      api.patch<User>(`/users/${v.user.id}`, v.body),
+    mutationFn: (v: { user: User; body: UserChange }) => api.patch<User>(`/users/${v.user.id}`, v.body),
     onSuccess: (updated, v) => {
       qc.invalidateQueries({ queryKey: ["users"] });
       if (v.body.role) {
         toast(`${updated.email} is now ${roleLabel(updated.role)}`, {
           tone: "success",
-          description: "Their existing sessions were signed out so the new permissions apply immediately.",
+          description: updated.organization_name
+            ? `They see ${updated.organization_name} only. Their existing sessions were signed out.`
+            : "Their existing sessions were signed out so the new permissions apply immediately.",
+        });
+      } else if (v.body.organization_id) {
+        toast(`${updated.email} now sees ${updated.organization_name ?? "their organization"}`, {
+          tone: "success",
+          description: "Their existing sessions were signed out so the change applies immediately.",
         });
       } else {
         toast(`${updated.email} ${updated.is_active ? "re-enabled" : "disabled"}`, {
@@ -198,7 +213,11 @@ export function UsersPage() {
                           <Select
                             value={u.role}
                             disabled={busy}
-                            onValueChange={(r) => update.mutate({ user: u, body: { role: r as Role } })}
+                            onValueChange={(r) =>
+                              needsOrganization(r as Role)
+                                ? setAssignOrg({ user: u, role: r as Role })
+                                : update.mutate({ user: u, body: { role: r as Role } })
+                            }
                           >
                             <SelectTrigger bare className="-ml-2.5 w-44" aria-label={`Role for ${u.email}`}>
                               <SelectValue />
@@ -213,6 +232,13 @@ export function UsersPage() {
                           </Select>
                         ) : (
                           <span className="text-sm text-fg">{roleLabel(u.role)}</span>
+                        )}
+                        {needsOrganization(u.role) && (
+                          <div className="truncate pb-1 text-xs text-fg-subtle">
+                            {u.organization_name ?? (
+                              <span className="text-danger">No organization — sees nothing</span>
+                            )}
+                          </div>
                         )}
                       </Td>
                       <Td>
@@ -256,6 +282,11 @@ export function UsersPage() {
                               >
                                 <Copy /> Copy email
                               </DropdownMenuItem>
+                              {needsOrganization(u.role) && (
+                                <DropdownMenuItem onSelect={() => setAssignOrg({ user: u })}>
+                                  <Building2 /> Change organization…
+                                </DropdownMenuItem>
+                              )}
                               <DropdownMenuSeparator />
                               {u.is_active ? (
                                 <DropdownMenuItem destructive disabled={isSelf} onSelect={() => setConfirmDisable(u)}>
@@ -324,13 +355,132 @@ export function UsersPage() {
           </DialogContent>
         )}
       </Dialog>
+
+      <AssignOrganizationDialog
+        request={assignOrg}
+        onClose={() => setAssignOrg(null)}
+        onSubmit={(organizationId) => {
+          if (!assignOrg) return;
+          update.mutate({
+            user: assignOrg.user,
+            body: assignOrg.role
+              ? { role: assignOrg.role, organization_id: organizationId }
+              : { organization_id: organizationId },
+          });
+          setAssignOrg(null);
+        }}
+      />
     </div>
+  );
+}
+
+/* ── Organization for a client viewer ────────────────────────────── */
+
+function OrganizationField({
+  id,
+  value,
+  onChange,
+  enabled,
+  error,
+}: {
+  id: string;
+  value: string;
+  onChange: (organizationId: string) => void;
+  enabled: boolean;
+  error?: string | null;
+}) {
+  const orgs = useQuery({
+    queryKey: ["organizations"],
+    queryFn: () => api.get<Organization[]>("/organizations"),
+    enabled,
+  });
+  const none = orgs.data?.length === 0;
+  return (
+    <Field
+      id={id}
+      label="Organization"
+      hint={
+        none
+          ? "Add the client under Organizations first."
+          : "A client viewer sees this organization's projects, findings and reports — nothing else."
+      }
+      error={orgs.isError ? (orgs.error as Error).message : error}
+    >
+      <Select value={value} onValueChange={onChange} disabled={!orgs.data || none}>
+        <SelectTrigger id={id} aria-label="Organization" aria-invalid={!!error}>
+          <SelectValue placeholder={orgs.isPending ? "Loading…" : "Select an organization"} />
+        </SelectTrigger>
+        <SelectContent>
+          {(orgs.data ?? []).map((o) => (
+            <SelectItem key={o.id} value={o.id}>
+              {o.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  );
+}
+
+function AssignOrganizationDialog({
+  request,
+  onClose,
+  onSubmit,
+}: {
+  request: { user: User; role?: Role } | null;
+  onClose: () => void;
+  onSubmit: (organizationId: string) => void;
+}) {
+  return (
+    <Dialog open={!!request} onOpenChange={(o) => !o && onClose()}>
+      {/* Keyed by user so each opening starts from that user's organization. */}
+      {request && <AssignOrganizationForm key={request.user.id} request={request} onSubmit={onSubmit} />}
+    </Dialog>
+  );
+}
+
+function AssignOrganizationForm({
+  request,
+  onSubmit,
+}: {
+  request: { user: User; role?: Role };
+  onSubmit: (organizationId: string) => void;
+}) {
+  const { user, role } = request;
+  const [organizationId, setOrganizationId] = useState(user.organization_id ?? "");
+  const unchanged = !role && organizationId === (user.organization_id ?? "");
+  return (
+    <DialogContent
+      title={role ? `Make ${user.email} a client viewer` : `Organization for ${user.email}`}
+      description={
+        role
+          ? "Client viewers are read-only and limited to one organization. Choose which one."
+          : "Moving them changes everything they can see. Their existing sessions are signed out."
+      }
+      footer={
+        <>
+          <DialogClose asChild>
+            <Button size="sm">Cancel</Button>
+          </DialogClose>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!organizationId || unchanged}
+            onClick={() => onSubmit(organizationId)}
+          >
+            {role ? "Change role" : "Save"}
+          </Button>
+        </>
+      }
+    >
+      <OrganizationField id="assign-org" value={organizationId} onChange={setOrganizationId} enabled />
+    </DialogContent>
   );
 }
 
 /* ── Add user ────────────────────────────────────────────────────── */
 
-const EMPTY = { email: "", name: "", role: "Tester" as Role, password: "" };
+const EMPTY = { email: "", name: "", role: "Tester" as Role, password: "", organization_id: "" };
 
 function CreateUserDialog() {
   const qc = useQueryClient();
@@ -338,9 +488,16 @@ function CreateUserDialog() {
   const [form, setForm] = useState(EMPTY);
   const [reveal, setReveal] = useState(false);
   const [touched, setTouched] = useState(false);
+  const resetForm = () => {
+    setForm(EMPTY);
+    setTouched(false);
+    setReveal(false);
+  };
 
   const passwordError =
     touched && form.password && form.password.length < 12 ? "Use at least 12 characters, or leave blank." : null;
+  const wantsOrg = needsOrganization(form.role);
+  const orgError = touched && wantsOrg && !form.organization_id ? "Choose the organization they belong to." : null;
 
   const create = useMutation({
     mutationFn: () =>
@@ -349,13 +506,24 @@ function CreateUserDialog() {
         name: form.name,
         role: form.role,
         password: form.password || null,
+        // Only a client viewer is assigned one; the API refuses it for staff.
+        organization_id: wantsOrg ? form.organization_id : null,
       }),
     onSuccess: (u) => {
       qc.invalidateQueries({ queryKey: ["users"] });
+      // Radix does not call onOpenChange for a programmatic close, so the reset
+      // there never runs here: without this the next "Add user" would open with
+      // this user's email and password still in the form.
       setOpen(false);
+      resetForm();
       toast(`${u.email} added as ${roleLabel(u.role)}`, {
         tone: "success",
-        description: u.has_password ? "Share the password through a secure channel." : "They'll sign in with SSO.",
+        description: [
+          u.organization_name && `They see ${u.organization_name} only.`,
+          u.has_password ? "Share the password through a secure channel." : "They'll sign in with SSO.",
+        ]
+          .filter(Boolean)
+          .join(" "),
       });
     },
   });
@@ -364,6 +532,7 @@ function CreateUserDialog() {
     e.preventDefault();
     setTouched(true);
     if (form.password && form.password.length < 12) return;
+    if (wantsOrg && !form.organization_id) return;
     create.mutate();
   }
 
@@ -373,9 +542,7 @@ function CreateUserDialog() {
       onOpenChange={(o) => {
         setOpen(o);
         if (!o) {
-          setForm(EMPTY);
-          setTouched(false);
-          setReveal(false);
+          resetForm();
           create.reset();
         }
       }}
@@ -433,6 +600,15 @@ function CreateUserDialog() {
               </SelectContent>
             </Select>
           </Field>
+          {wantsOrg && (
+            <OrganizationField
+              id="new-org"
+              value={form.organization_id}
+              onChange={(v) => setForm({ ...form, organization_id: v })}
+              enabled={open}
+              error={orgError}
+            />
+          )}
           <Field
             id="new-password"
             label="Password"

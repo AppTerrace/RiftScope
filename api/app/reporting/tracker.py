@@ -12,6 +12,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from app.reporting.i18n import sev_label, status_label, t
+from app.reporting.textsafe import clean, defuse_formula
 
 _COLS = [
     ("col.id", "id"),
@@ -43,7 +44,7 @@ def _cell(f: dict, key: str, lang: str) -> str:
     if key == "cvss4_score":
         return f"{f['cvss4_score']:.1f}" if f["cvss4_score"] else ""
     val = f.get(key)
-    return "" if val is None else str(val)
+    return "" if val is None else clean(str(val))
 
 
 def _header_cols(lang: str) -> list[str]:
@@ -51,11 +52,13 @@ def _header_cols(lang: str) -> list[str]:
 
 
 def csv_bytes(dataset: dict, lang: str) -> bytes:
+    """CSV has no cell types, so a value that a spreadsheet would run as a
+    formula is prefixed with an apostrophe to keep it text."""
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(_header_cols(lang))
     for f in dataset["findings"]:
-        w.writerow([_cell(f, key, lang) for _, key in _COLS])
+        w.writerow([defuse_formula(_cell(f, key, lang)) for _, key in _COLS])
     return buf.getvalue().encode("utf-8-sig")  # BOM so Excel reads UTF-8
 
 
@@ -73,11 +76,16 @@ def xlsx_bytes(dataset: dict, lang: str) -> bytes:
         c.fill = header_fill
         c.font = header_font
 
-    for f in dataset["findings"]:
-        ws.append([_cell(f, key, lang) for _, key in _COLS])
+    # Every data cell is written as an explicit string. Left to itself openpyxl
+    # stores a value starting with "=" as a formula.
+    for row, f in enumerate(dataset["findings"], start=2):
+        for col, (_, key) in enumerate(_COLS, start=1):
+            c = ws.cell(row=row, column=col)
+            c.value = _cell(f, key, lang)
+            c.data_type = "s"
 
     # Column widths, roughly to content.
-    widths = [12, 44, 10, 8, 14, 9, 10, 10, 20, 24, 16, 11]
+    widths = [12, 44, 10, 8, 14, 9, 10, 10, 20, 24, 16, 11, 11]
     for i, wdt in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(i)].width = wdt
     ws.freeze_panes = "A2"
@@ -113,6 +121,11 @@ def jira_bytes(dataset: dict) -> bytes:
                 f"Short-term: {res['short_term']}",
                 f"Permanent fix: {res['permanent_fix']}",
             ]
+            # So whoever picks the ticket up knows when it is done.
+            checks = [v for v in res.get("verify", []) if v["run"]]
+            if checks:
+                lines += ["", "Verify the fix:"]
+                lines += [f"  $ {v['run']}\n  Expect: {v['expect']}" for v in checks]
         issues.append(
             {
                 "summary": f"[{f['severity'].capitalize()}] {f['title']}",

@@ -10,6 +10,7 @@ from app.deps import CurrentUser, DbSession, client_ip, require
 from app.models import Organization, User
 from app.rbac import Permission
 from app.schemas import OrganizationCreateIn, OrganizationOut, OrganizationUpdateIn
+from app.scoping import is_restricted
 from app.serializers import org_out
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
@@ -28,9 +29,16 @@ def list_orgs(user: CurrentUser, db: DbSession) -> list[OrganizationOut]:
     ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Missing permission: projects:read")
     stmt = select(Organization).order_by(Organization.name)
-    if user.organization_id is not None:
-        stmt = stmt.where(Organization.id == user.organization_id)
-    return [org_out(o) for o in db.scalars(stmt)]
+    if not is_restricted(user):
+        return [org_out(o) for o in db.scalars(stmt)]
+    if user.organization_id is None:
+        return []  # a client viewer nobody assigned to an organization
+    # Notes are the assessment team's own remarks about the client (contacts,
+    # commercial context); the client's users get the name only.
+    return [
+        org_out(o).model_copy(update={"notes": ""})
+        for o in db.scalars(stmt.where(Organization.id == user.organization_id))
+    ]
 
 
 @router.post("", response_model=OrganizationOut, status_code=status.HTTP_201_CREATED)

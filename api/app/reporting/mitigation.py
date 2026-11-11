@@ -1,23 +1,47 @@
-"""Pick the remediation advice a report shows for each finding.
+"""Pick the remediation advice shown for a finding, in the app and in reports.
 
 Every finding gets one, from the most specific source available:
 
-  1. ``header``   — a missing security header: the exact header and value to send.
-  2. ``component``— a known-vulnerable version (the finding carries CVE ids):
-                    upgrade, with the NVD entry for each CVE.
-  3. ``library``  — the resolution library's guide for the CWE (stack-aware).
-                    Not used for informational findings, whose CWE is often a
-                    loose label (an IPv6 DNS record tagged CWE-200).
-  4. ``engine``   — the scan engine's own advice (a Nuclei template's remediation).
-  5. ``informational`` / ``generic`` — a plain next step when nothing else fits.
+  1. ``header``    — a security header that is missing or set to a value that
+                     does not protect: the exact header and value to send.
+  2. ``component`` — a known-vulnerable version (the finding carries CVE ids):
+                     upgrade, with the NVD entry for each CVE.
+  3. ``playbook``  — a fix written for what this check found, naming the cookie,
+                     parameter, path or method involved (cookie flags, CORS, open
+                     redirect, reflected input, exposed files, directory listing,
+                     verbose errors, HTTP methods, cleartext transport, banners,
+                     TLS certificates and legacy protocol versions, security.txt
+                     and robots.txt, mixed content, subresource integrity, caching
+                     of signed-in pages, exposed API documentation, GraphQL
+                     introspection).
+  4. ``library``   — the resolution library's guide for the CWE (stack-aware).
+                     Not used for informational findings, whose CWE is often a
+                     loose label (an IPv6 DNS record tagged CWE-200).
+  5. ``engine``    — the scan engine's own advice (a Nuclei template's remediation).
+  6. ``informational`` / ``generic`` — a plain next step when nothing else fits.
 
-``action`` is the one-line recommendation used in the summary tables.
+A CWE alone is too coarse to choose by: the header checks share CWE-1021 and
+CWE-693 with clickjacking and MIME sniffing, and a vulnerable Apache carries the
+CWE of its bug (path traversal), not "upgrade me". So 1-3 key on what the check
+reported, and the CWE library is the fallback.
+
+Beyond the advice itself each result carries:
+
+  ``action``        the one-line recommendation used in summary tables;
+  ``code_example``  configuration or code for the target's stack;
+  ``verify``        how to confirm the fix: commands to run and what to expect;
+  ``engine_advice`` the scan engine's own text, when another source was chosen.
 """
 
 from __future__ import annotations
 
 import re
+import shlex
+from collections.abc import Callable
+from urllib.parse import urlsplit
 
+from app.enums import BASELINE_TEST_CLASSES
+from app.reporting import remediation_snippets as snippets
 from app.reporting.i18n import t
 
 # header -> (recommended value, what it protects against: en, id)
@@ -71,7 +95,14 @@ _HEADERS: dict[str, tuple[str, str, str]] = {
 }
 
 _HEADER_REFS = ["https://owasp.org/www-project-secure-headers/"]
+_HEADER_EXTRA_REFS = {
+    "content-security-policy": "https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html",
+    "strict-transport-security": "https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html",
+}
 _HEADER_RE = re.compile(r"^Missing security header:\s*([a-z0-9-]+)", re.I)
+_WEAK_HEADER_RE = re.compile(r"^Weak security header:\s*([a-z0-9-]+)", re.I)
+_COMPONENT_RE = re.compile(r"^Known-vulnerable version:\s*(.+?)\s*\(CVE-", re.I)
+_RETESTABLE = {tc.value for tc in BASELINE_TEST_CLASSES}
 
 
 def _first_sentence(text: str) -> str:
@@ -80,32 +111,124 @@ def _first_sentence(text: str) -> str:
     return (m.group(1) if m else text)[:220]
 
 
-def _header(header: str, lang: str) -> dict | None:
+# ── Where the finding lives, for the verification commands ───────────────────
+
+
+def _root(f: dict) -> str:
+    """scheme://host[:port] of the finding's target."""
+    base = f.get("base_url") or ""
+    if base:
+        parts = urlsplit(base)
+        return f"{parts.scheme}://{parts.netloc}"
+    return f"https://{f.get('target_hostname') or 'TARGET'}"
+
+
+def _page(f: dict) -> str:
+    """The URL the finding was observed at (the site root when it has no path)."""
+    endpoint = f.get("endpoint") or ""
+    return _root(f) + (endpoint if endpoint.startswith("/") else "/")
+
+
+def _step(run: str, expect: str) -> dict:
+    return {"run": run, "expect": expect}
+
+
+def _grep_header(url: str, header: str, extra: str = "") -> str:
+    return f"curl -sI {extra}{shlex.quote(url)} | grep -i '^{header}'"
+
+
+def _pick(table: dict[str, tuple[str, str]], stack: str) -> tuple[str, str]:
+    return table.get(stack) or table["generic"]
+
+
+def _advice(
+    kind: str,
+    lang: str,
+    *,
+    code: tuple[str, str] = ("", ""),
+    references: list[str],
+    verify: list[dict],
+    short_key: str | None = None,
+    source: str = "playbook",
+    summary: str = "",
+    **fmt: str,
+) -> dict:
+    """Assemble a playbook's advice from its string block (see remediation_text)."""
+    return {
+        "source": source,
+        "title": t(lang, f"mit.{kind}.title", **fmt),
+        "summary": summary,
+        "short_term": t(lang, short_key or f"mit.{kind}.short", **fmt),
+        "permanent_fix": t(lang, f"mit.{kind}.permanent", **fmt),
+        "code_example": code[0],
+        "code_language": code[1],
+        "references": references,
+        "action": t(lang, f"mit.{kind}.action", **fmt),
+        "verify": verify,
+    }
+
+
+# ── 1. Security headers ──────────────────────────────────────────────────────
+
+
+def _header(header: str, lang: str, stack: str, f: dict, weak: bool = False) -> dict | None:
     spec = _HEADERS.get(header.lower())
     if spec is None:
         return None
     value, why_en, why_id = spec
     name = "-".join(p.capitalize() for p in header.split("-"))
-    return {
+    code, code_lang = snippets.set_header_snippet(stack, name, value)
+    permanent = t(lang, "mit.header.permanent", header=name, value=value)
+    if header.lower() == "content-security-policy":
+        permanent += t(lang, "mit.header.csp_rollout")
+    extra = _HEADER_EXTRA_REFS.get(header.lower())
+    out = {
         "source": "header",
         "title": t(lang, "mit.header.title", header=name),
         "summary": t(
             lang, "mit.header.summary", header=name, why=why_id if lang == "id" else why_en
         ),
         "short_term": t(lang, "mit.header.short"),
-        "permanent_fix": t(lang, "mit.header.permanent", header=name, value=value),
-        "code_example": f"{name}: {value}",
-        "code_language": "http",
-        "references": _HEADER_REFS,
+        "permanent_fix": permanent,
+        "code_example": code,
+        "code_language": code_lang,
+        "references": [*_HEADER_REFS, *([extra] if extra else [])],
         "action": t(lang, "mit.header.action", header=name, value=value),
+        "verify": [_step(_grep_header(_page(f), header.lower()), t(lang, "mit.header.expect"))],
     }
+    if weak:
+        # The header is there but its value does not protect: say what is wrong
+        # with it (the check's own words) and what to send instead.
+        out["title"] = t(lang, "mit.weak.title", header=name)
+        out["summary"] = f.get("description") or out["summary"]
+        out["short_term"] = t(lang, "mit.weak.short")
+        out["action"] = t(lang, "mit.weak.action", header=name, value=value)
+    return out
+
+
+# ── 2. Known-vulnerable component ────────────────────────────────────────────
 
 
 def _component(f: dict, lang: str) -> dict:
     cves = [c.strip() for c in f["cve"].split(",") if c.strip()]
+    verify: list[dict] = []
+    if f.get("test_class") == "banner_disclosure":
+        verify.append(
+            _step(
+                _grep_header(_page(f), "server\\|^x-powered-by"),
+                t(lang, "mit.component.expect", cves=", ".join(cves[:3])),
+            )
+        )
+    else:
+        verify.append(_step("", t(lang, "mit.verify.rescan")))
+    # "Known-vulnerable version: Apache/2.4.49 (CVE-…)" names what to upgrade.
+    named = _COMPONENT_RE.match(f["title"])
+    component = named.group(1).strip() if named else ""
     return {
         "source": "component",
-        "title": t(lang, "mit.component.title"),
+        "title": t(lang, "mit.component.title_named", component=component)
+        if component
+        else t(lang, "mit.component.title"),
         "summary": f["description"] or t(lang, "mit.component.summary"),
         "short_term": t(lang, "mit.component.short"),
         "permanent_fix": t(lang, "mit.component.permanent", cves=", ".join(cves)),
@@ -113,7 +236,578 @@ def _component(f: dict, lang: str) -> dict:
         "code_language": "",
         "references": [f"https://nvd.nist.gov/vuln/detail/{c}" for c in cves],
         "action": t(lang, "mit.component.action", cves=", ".join(cves[:3])),
+        "verify": verify,
     }
+
+
+# ── 3. Playbooks: one per thing a built-in check reports ─────────────────────
+
+_COOKIE_NAME_RE = re.compile(r"^Set-Cookie (\S+): missing", re.M)
+_OWASP_CS = "https://cheatsheetseries.owasp.org/cheatsheets"
+_WSTG = "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing"
+
+
+def _banner(f: dict, lang: str, stack: str) -> dict:
+    header = (f.get("param") or "server").lower()
+    name = "-".join(p.capitalize() for p in header.split("-"))
+    return _advice(
+        "banner",
+        lang,
+        code=snippets.banner_snippet(header, stack),
+        references=[
+            f"{_WSTG}/01-Information_Gathering/02-Fingerprint_Web_Server",
+            "https://cwe.mitre.org/data/definitions/200.html",
+        ],
+        verify=[_step(_grep_header(_page(f), header), t(lang, "mit.banner.expect", header=name))],
+        header=name,
+    )
+
+
+def _cookie(f: dict, lang: str, stack: str) -> dict:
+    found = _COOKIE_NAME_RE.findall(f.get("evidence") or "")
+    names = ", ".join(found[:5]) or ("cookie sesi" if lang == "id" else "session cookies")
+    return _advice(
+        "cookie",
+        lang,
+        code=_pick(snippets.COOKIE, stack),
+        references=[
+            f"{_OWASP_CS}/Session_Management_Cheat_Sheet.html",
+            "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie",
+        ],
+        verify=[_step(_grep_header(_page(f), "set-cookie"), t(lang, "mit.cookie.expect"))],
+        names=names,
+    )
+
+
+def _cors(f: dict, lang: str, stack: str) -> dict:
+    variant = {"origin": "origin", "origin-null": "null"}.get(f.get("param") or "", "wildcard")
+    probe = "null" if variant == "null" else "https://attacker.example"
+    return _advice(
+        "cors",
+        lang,
+        short_key=f"mit.cors.short.{variant}",
+        code=_pick(snippets.CORS, stack),
+        references=[
+            "https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS",
+            "https://portswigger.net/web-security/cors",
+        ],
+        verify=[
+            _step(
+                _grep_header(
+                    _page(f), "access-control-allow", extra=f"-H {shlex.quote('Origin: ' + probe)} "
+                ),
+                t(lang, "mit.cors.expect"),
+            )
+        ],
+    )
+
+
+def _with_query(f: dict, param: str, value: str) -> str:
+    return f"{_page(f)}?{param}={value}"
+
+
+def _redirect(f: dict, lang: str, stack: str) -> dict:
+    param = f.get("param") or "next"
+    url = _with_query(f, param, "https://example.org/")
+    return _advice(
+        "redirect",
+        lang,
+        code=_pick(snippets.REDIRECT, stack),
+        references=[
+            f"{_OWASP_CS}/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/601.html",
+        ],
+        verify=[_step(_grep_header(url, "location"), t(lang, "mit.redirect.expect"))],
+        param=param,
+    )
+
+
+def _xss(f: dict, lang: str, stack: str) -> dict:
+    param = f.get("param") or "q"
+    url = _with_query(f, param, "rsProbe%22%3Cx%3E")
+    return _advice(
+        "xss",
+        lang,
+        code=_pick(snippets.XSS, stack),
+        references=[
+            f"{_OWASP_CS}/Cross_Site_Scripting_Prevention_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/79.html",
+        ],
+        verify=[
+            _step(f"curl -s {shlex.quote(url)} | grep -F 'rsProbe\"<x>'", t(lang, "mit.xss.expect"))
+        ],
+        param=param,
+    )
+
+
+def _input(f: dict, lang: str, stack: str) -> dict:
+    param = f.get("param") or "id"
+    url = _with_query(f, param, "rsProbe%22%3Cx%3E")
+    return _advice(
+        "input",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Input_Validation_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/20.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' {shlex.quote(url)}",
+                t(lang, "mit.input.expect"),
+            )
+        ],
+        param=param,
+    )
+
+
+def _file(f: dict, lang: str, stack: str) -> dict:
+    path = f.get("endpoint") or "/"
+    return _advice(
+        "file",
+        lang,
+        code=(
+            "# nginx: never serve dotfiles, VCS data or backups\n"
+            "location ~ /\\.(?!well-known) { deny all; }\n"
+            "location ~* \\.(bak|old|orig|swp|sql|zip|tar|gz)$ { deny all; }\n\n"
+            "# Apache\n"
+            '<FilesMatch "^\\.|\\.(bak|old|orig|swp|sql|zip|tar|gz)$">\n'
+            "    Require all denied\n"
+            "</FilesMatch>",
+            "nginx",
+        ),
+        references=[
+            f"{_WSTG}/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information",
+            "https://cwe.mitre.org/data/definitions/538.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' {shlex.quote(_root(f) + path)}",
+                t(lang, "mit.file.expect"),
+            )
+        ],
+        path=path,
+    )
+
+
+def _dirlist(f: dict, lang: str, stack: str) -> dict:
+    path = f.get("endpoint") or "/"
+    return _advice(
+        "dirlist",
+        lang,
+        code=(
+            "# nginx\n"
+            "autoindex off;\n\n"
+            "# Apache\n"
+            "Options -Indexes\n\n"
+            "# IIS web.config\n"
+            '<directoryBrowse enabled="false" />',
+            "nginx",
+        ),
+        references=["https://cwe.mitre.org/data/definitions/548.html"],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_root(f) + path)} | grep -ci 'index of\\|directory listing'",
+                t(lang, "mit.dirlist.expect"),
+            )
+        ],
+        path=path,
+    )
+
+
+def _errors(f: dict, lang: str, stack: str) -> dict:
+    url = _root(f) + "/riftscope-check-404?id=%27%22"
+    return _advice(
+        "errors",
+        lang,
+        code=_pick(snippets.ERRORS, stack),
+        references=[
+            f"{_OWASP_CS}/Error_Handling_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/209.html",
+        ],
+        verify=[_step(f"curl -s {shlex.quote(url)} | head -n 20", t(lang, "mit.errors.expect"))],
+    )
+
+
+def _trace(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "trace",
+        lang,
+        code=(
+            "# Apache\n"
+            "TraceEnable off\n\n"
+            "# nginx (refuses TRACE itself; this covers a proxied upstream)\n"
+            "if ($request_method ~ ^(TRACE|TRACK)$) { return 405; }\n\n"
+            "# IIS web.config\n"
+            '<requestFiltering><verbs><add verb="TRACE" allowed="false" /></verbs></requestFiltering>',
+            "apache",
+        ),
+        references=[
+            "https://owasp.org/www-community/attacks/Cross_Site_Tracing",
+            f"{_WSTG}/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' -X TRACE {shlex.quote(_page(f))}",
+                t(lang, "mit.trace.expect"),
+            )
+        ],
+    )
+
+
+def _methods(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "methods",
+        lang,
+        code=(
+            "# nginx\n"
+            "location / {\n"
+            "    limit_except GET HEAD POST { deny all; }\n"
+            "}\n\n"
+            "# Apache\n"
+            "<LimitExcept GET HEAD POST>\n"
+            "    Require all denied\n"
+            "</LimitExcept>",
+            "nginx",
+        ),
+        references=[
+            f"{_WSTG}/02-Configuration_and_Deployment_Management_Testing/06-Test_HTTP_Methods",
+            "https://cwe.mitre.org/data/definitions/650.html",
+        ],
+        verify=[
+            _step(
+                _grep_header(_page(f), "allow", extra="-X OPTIONS "),
+                t(lang, "mit.methods.expect"),
+            )
+        ],
+    )
+
+
+def _transport(f: dict, lang: str, stack: str) -> dict:
+    host = urlsplit(_root(f)).hostname or "TARGET"
+    cleartext = (f.get("param") or "") == "scheme"
+    return _advice(
+        "transport",
+        lang,
+        short_key="mit.transport.short.cleartext" if cleartext else None,
+        code=(
+            "# nginx\n"
+            "server {\n"
+            "    listen 80;\n"
+            f"    server_name {host};\n"
+            "    return 301 https://$host$request_uri;\n"
+            "}\n"
+            "# ...and in the HTTPS server block:\n"
+            'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;\n\n'
+            "# Apache\n"
+            "<VirtualHost *:80>\n"
+            f"    ServerName {host}\n"
+            f"    Redirect permanent / https://{host}/\n"
+            "</VirtualHost>",
+            "nginx",
+        ),
+        references=[
+            f"{_OWASP_CS}/Transport_Layer_Security_Cheat_Sheet.html",
+            f"{_OWASP_CS}/HTTP_Strict_Transport_Security_Cheat_Sheet.html",
+        ],
+        verify=[
+            _step(
+                f"curl -sI {shlex.quote('http://' + host + '/')} | grep -i '^HTTP\\|^location'",
+                t(lang, "mit.transport.expect"),
+            )
+        ],
+    )
+
+
+_CERT_VARIANTS = {
+    "certificate-expired": "expiry",
+    "certificate-not-yet-valid": "expiry",
+    "certificate-expiring": "expiry",
+    "hostname-mismatch": "name",
+    "untrusted-chain": "trust",
+    "weak-signature": "signature",
+}
+
+
+def _https_root(f: dict) -> tuple[str, str]:
+    """(https URL of the site root, host name) for the TLS playbooks."""
+    parts = urlsplit(_root(f))
+    host = parts.hostname or "TARGET"
+    return f"https://{parts.netloc or host}/", host
+
+
+def _cert(f: dict, lang: str, stack: str) -> dict:
+    """A certificate problem: which one decides the title, the first step and
+    what the verification should show; the lasting fix (automated issuance,
+    full chain, monitoring) is the same for all of them."""
+    variant = _CERT_VARIANTS.get(f.get("param") or "", "trust")
+    url, host = _https_root(f)
+    return {
+        "source": "playbook",
+        "title": t(lang, f"mit.cert.title.{variant}", host=host),
+        "summary": "",
+        "short_term": t(lang, f"mit.cert.short.{variant}", host=host),
+        "permanent_fix": t(lang, "mit.cert.permanent", host=host),
+        "code_example": (
+            "# Issue and renew automatically with an ACME client (Let's Encrypt, or your CA's)\n"
+            f"certbot certonly --nginx -d {host}\n"
+            "systemctl enable --now certbot.timer   # renews before expiry\n\n"
+            "# nginx: serve the full chain (leaf + intermediates), not the leaf alone\n"
+            f"ssl_certificate     /etc/letsencrypt/live/{host}/fullchain.pem;\n"
+            f"ssl_certificate_key /etc/letsencrypt/live/{host}/privkey.pem;"
+        ),
+        "code_language": "nginx",
+        "references": [
+            f"{_OWASP_CS}/Transport_Layer_Security_Cheat_Sheet.html",
+            f"{_WSTG}/09-Testing_for_Weak_Cryptography/01-Testing_for_Weak_Transport_Layer_Security",
+        ],
+        "action": t(lang, f"mit.cert.action.{variant}", host=host),
+        "verify": [
+            _step(
+                f"curl -sSv -o /dev/null {shlex.quote(url)} 2>&1 | "
+                "grep -i 'expire date\\|subject:\\|issuer:\\|SSL certificate\\|signature'",
+                t(lang, f"mit.cert.expect.{variant}", host=host),
+            )
+        ],
+    }
+
+
+def _legacy_tls(f: dict, lang: str, stack: str) -> dict:
+    version = "1.1" if (f.get("param") or "").endswith("1.1") else "1.0"
+    url, _host = _https_root(f)
+    return _advice(
+        "legacytls",
+        lang,
+        code=(
+            "# nginx\n"
+            "ssl_protocols TLSv1.2 TLSv1.3;\n\n"
+            "# Apache\n"
+            "SSLProtocol -all +TLSv1.2 +TLSv1.3\n\n"
+            "# HAProxy (global)\n"
+            "ssl-default-bind-options ssl-min-ver TLSv1.2\n\n"
+            "# IIS / Windows: disable TLS 1.0 and 1.1 under SCHANNEL\\Protocols",
+            "nginx",
+        ),
+        references=[
+            "https://www.rfc-editor.org/rfc/rfc8996",
+            f"{_OWASP_CS}/Transport_Layer_Security_Cheat_Sheet.html",
+        ],
+        verify=[
+            _step(
+                f"curl -sS -o /dev/null --tlsv{version} --tls-max {version} {shlex.quote(url)}",
+                t(lang, "mit.legacytls.expect", version=version),
+            )
+        ],
+        version=version,
+    )
+
+
+def _security_txt(f: dict, lang: str, stack: str) -> dict:
+    root = _root(f)
+    host = urlsplit(root).hostname or "TARGET"
+    return _advice(
+        "securitytxt",
+        lang,
+        code=(
+            "# /.well-known/security.txt (RFC 9116), served as text/plain over HTTPS\n"
+            f"Contact: mailto:security@{host}\n"
+            "Expires: 2027-12-31T23:59:59Z\n"
+            "Preferred-Languages: en, id\n"
+            f"Canonical: https://{host}/.well-known/security.txt\n"
+            f"Policy: https://{host}/security-policy",
+            "text",
+        ),
+        references=["https://www.rfc-editor.org/rfc/rfc9116", "https://securitytxt.org/"],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(root + '/.well-known/security.txt')}",
+                t(lang, "mit.securitytxt.expect"),
+            )
+        ],
+    )
+
+
+def _robots(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "robots",
+        lang,
+        code=(
+            "# robots.txt: say what crawlers may index, not where the sensitive parts are\n"
+            "User-agent: *\n"
+            "Disallow: /search\n\n"
+            "# Keep a private area out of search results without naming it here:\n"
+            "# send this header (or the meta tag) on its responses instead\n"
+            "X-Robots-Tag: noindex, nofollow",
+            "text",
+        ),
+        references=[
+            f"{_WSTG}/01-Information_Gathering/03-Review_Webserver_Metafiles_for_Information_Leakage",
+            "https://cwe.mitre.org/data/definitions/200.html",
+        ],
+        verify=[
+            _step(f"curl -s {shlex.quote(_root(f) + '/robots.txt')}", t(lang, "mit.robots.expect"))
+        ],
+    )
+
+
+def _mixed(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "mixed",
+        lang,
+        code=(
+            "# Until every reference is fixed, have browsers upgrade them\n"
+            "Content-Security-Policy: upgrade-insecure-requests\n\n"
+            "<!-- In the pages: reference resources over HTTPS -->\n"
+            '<script src="https://cdn.example.com/app.js"></script>',
+            "http",
+        ),
+        references=[
+            "https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content",
+            "https://cwe.mitre.org/data/definitions/319.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -io '\\(src\\|href\\|action\\)=\"http://[^\"]*'",
+                t(lang, "mit.mixed.expect"),
+            )
+        ],
+    )
+
+
+def _sri(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "sri",
+        lang,
+        code=(
+            "# Compute the hash of the exact file you load\n"
+            "curl -s https://cdn.example.com/lib.min.js | openssl dgst -sha384 -binary | openssl base64 -A\n\n"
+            "<!-- ...and pin it -->\n"
+            '<script src="https://cdn.example.com/lib.min.js"\n'
+            '        integrity="sha384-BASE64HASH" crossorigin="anonymous"></script>',
+            "html",
+        ),
+        references=[
+            "https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity",
+            "https://cwe.mitre.org/data/definitions/353.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -io '<script[^>]*src=[^>]*>\\|<link[^>]*stylesheet[^>]*>'",
+                t(lang, "mit.sri.expect"),
+            )
+        ],
+    )
+
+
+def _cache(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "cache",
+        lang,
+        code=snippets.set_header_snippet(stack, "Cache-Control", "no-store"),
+        references=[
+            f"{_WSTG}/04-Authentication_Testing/06-Testing_for_Browser_Cache_Weaknesses",
+            "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control",
+        ],
+        verify=[
+            _step(
+                _grep_header(_page(f), "cache-control", extra="-H 'Cookie: SESSION=...' "),
+                t(lang, "mit.cache.expect"),
+            )
+        ],
+    )
+
+
+def _api_docs(f: dict, lang: str, stack: str) -> dict:
+    path = f.get("endpoint") or "/"
+    return _advice(
+        "apidocs",
+        lang,
+        code=(
+            "# nginx: keep the API description for the people who need it\n"
+            f"location = {path} {{\n"
+            "    allow 10.0.0.0/8;     # office / VPN\n"
+            "    deny  all;\n"
+            "}\n\n"
+            "# Spring Boot (application-prod.properties)\n"
+            "springdoc.api-docs.enabled=false\n"
+            "springdoc.swagger-ui.enabled=false\n\n"
+            "# FastAPI\n"
+            "app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)",
+            "nginx",
+        ),
+        references=[
+            "https://owasp.org/API-Security/editions/2023/en/0xa9-improper-inventory-management/",
+            "https://cwe.mitre.org/data/definitions/200.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' {shlex.quote(_root(f) + path)}",
+                t(lang, "mit.apidocs.expect"),
+            )
+        ],
+        path=path,
+    )
+
+
+def _graphql(f: dict, lang: str, stack: str) -> dict:
+    path = f.get("endpoint") or "/graphql"
+    url = f"{_root(f)}{path}?query=%7B__schema%7BqueryType%7Bname%7D%7D%7D"
+    return _advice(
+        "graphql",
+        lang,
+        code=(
+            "// Apollo Server\n"
+            "new ApolloServer({ schema, introspection: process.env.NODE_ENV !== 'production' });\n\n"
+            "# graphene-django (settings.py)\n"
+            "GRAPHENE = {'MIDDLEWARE': ['graphene.validation.DisableIntrospection']}\n\n"
+            "// graphql-java\n"
+            "GraphQL.newGraphQL(schema).instrumentation(new NoIntrospectionGraphqlFieldVisibility())",
+            "javascript",
+        ),
+        references=[
+            f"{_OWASP_CS}/GraphQL_Cheat_Sheet.html",
+            "https://portswigger.net/web-security/graphql",
+        ],
+        verify=[_step(f"curl -s {shlex.quote(url)}", t(lang, "mit.graphql.expect"))],
+        path=path,
+    )
+
+
+# What the built-in checks title their findings, mapped to the playbook for it.
+# Titles are stable engine output; a manual finding worded the same way gets the
+# same advice, which is what its author would want.
+_PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
+    (re.compile(r"^Version disclosure in ", re.I), _banner),
+    (re.compile(r"^Cookie set without ", re.I), _cookie),
+    (re.compile(r"^(Permissive CORS policy|CORS policy trusts)", re.I), _cors),
+    (re.compile(r"^Open redirect via parameter", re.I), _redirect),
+    (re.compile(r"^Unescaped reflection of parameter", re.I), _xss),
+    (re.compile(r"^Parameter '.*' triggers a server error", re.I), _input),
+    (re.compile(r"^Sensitive file exposed", re.I), _file),
+    (re.compile(r"^Directory listing enabled", re.I), _dirlist),
+    (re.compile(r"^Verbose error message", re.I), _errors),
+    (re.compile(r"^(TRACE|TRACK|TRACE/TRACK) method enabled", re.I), _trace),
+    (re.compile(r"^State-changing HTTP methods advertised", re.I), _methods),
+    (re.compile(r"^(Site served over cleartext HTTP|HTTP is not redirected)", re.I), _transport),
+    (re.compile(r"^TLS certificate ", re.I), _cert),
+    (re.compile(r"^Legacy protocol TLS 1\.[01] is accepted", re.I), _legacy_tls),
+    (re.compile(r"^No security\.txt published", re.I), _security_txt),
+    (re.compile(r"^robots\.txt discloses", re.I), _robots),
+    (re.compile(r"^Mixed content", re.I), _mixed),
+    (re.compile(r"^Cross-origin scripts or styles loaded without", re.I), _sri),
+    (re.compile(r"^Authenticated page served without Cache-Control", re.I), _cache),
+    (re.compile(r"^API documentation exposed", re.I), _api_docs),
+    (re.compile(r"^GraphQL introspection is enabled", re.I), _graphql),
+]
+
+
+def _playbook(f: dict, lang: str, stack: str) -> dict | None:
+    for pattern, build in _PLAYBOOKS:
+        if pattern.match(f["title"]):
+            return build(f, lang, stack)
+    return None
+
+
+# ── 4-6. Library, engine, fallback ───────────────────────────────────────────
 
 
 def _library(guide: dict) -> dict:
@@ -158,15 +852,37 @@ def _fallback(f: dict, lang: str) -> dict:
     }
 
 
-def mitigation_for(f: dict, guide: dict | None, lang: str) -> dict:
-    """The advice for one report finding (a dataset finding dict)."""
-    m = _HEADER_RE.match(f["title"])
-    if m and (h := _header(f["param"] or m.group(1), lang)):
+def _choose(f: dict, guide: dict | None, lang: str, stack: str) -> dict:
+    missing = _HEADER_RE.match(f["title"])
+    if missing and (h := _header(f["param"] or missing.group(1), lang, stack, f)):
+        return h
+    weak = _WEAK_HEADER_RE.match(f["title"])
+    if weak and (h := _header(weak.group(1), lang, stack, f, weak=True)):
         return h
     if f["cve"]:
         return _component(f, lang)
+    if p := _playbook(f, lang, stack):
+        return p
     if guide is not None and f["severity"] != "info":
         return _library(guide)
     if f["remediation"]:
         return _engine(f, lang)
     return _fallback(f, lang)
+
+
+def mitigation_for(f: dict, guide: dict | None, lang: str, stack: str = "generic") -> dict:
+    """The advice for one finding (a dataset finding dict).
+
+    ``guide`` is the resolution library's entry for the finding's CWE, if any;
+    ``stack`` is the target's technology stack, which picks the code example."""
+    m = _choose(f, guide, lang, stack)
+    verify = list(m.get("verify") or [])
+    # A finding from a built-in check can be re-run on its own: say so last.
+    if f.get("test_class") in _RETESTABLE and m["source"] not in ("informational",):
+        verify.append(_step("", t(lang, "mit.verify.retest")))
+    m["verify"] = verify
+    # The engine's own words are kept next to a more specific source, never lost.
+    m["engine_advice"] = f["remediation"] if m["source"] != "engine" else ""
+    if m["engine_advice"]:
+        m["references"] = list(dict.fromkeys([*m["references"], *f["references"]]))
+    return m

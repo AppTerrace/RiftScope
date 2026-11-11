@@ -9,25 +9,26 @@ Retest lives in retest.py.
 import hashlib
 import uuid
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 
-from app import audit, triage
+from app import audit, notify, triage
 from app.db import get_sessionmaker
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import FindingStatus, Priority, ResolutionStack, Severity
 from app.findings_scope import in_latest_scan, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Finding, ResolutionGuide, Scan, Target, User
-from app.rbac import Permission
+from app.rbac import Permission, Role
 from app.scanning import cvss4, killswitch
 from app.scanning import retest as retest_mod
 from app.scanning.normalize import canonical_cves
 from app.schemas import (
     AssigneeOut,
     FindingOut,
+    FindingRemediationOut,
     FindingRowOut,
     FindingTriageIn,
     ManualFindingIn,
@@ -146,9 +147,19 @@ def list_scan_findings(scan_id: uuid.UUID, user: Reader, db: DbSession) -> list[
 
 
 @router.get("/assignees", response_model=list[AssigneeOut])
-def list_assignees(user: Reader, db: DbSession) -> list[AssigneeOut]:
-    """Active users a finding can be assigned to."""
-    users = db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.name))
+def list_assignees(user: Triager, db: DbSession) -> list[AssigneeOut]:
+    """Active staff a finding can be assigned to.
+
+    Only someone who can assign needs the list, so it takes the triage
+    permission rather than read access: a client viewer must not be handed the
+    assessment team's names, addresses and roles. Client viewers are read-only
+    and are not offered as assignees either.
+    """
+    users = db.scalars(
+        select(User)
+        .where(User.is_active.is_(True), User.role != Role.CLIENT_VIEWER)
+        .order_by(User.name)
+    )
     return [AssigneeOut.model_validate(u) for u in users]
 
 
@@ -329,6 +340,53 @@ def finding_resolution(
     return resolution_guide_out(guide) if guide else None
 
 
+# What the endpoint passes straight through from the advice.
+_ADVICE_FIELDS = (
+    "source",
+    "title",
+    "summary",
+    "short_term",
+    "permanent_fix",
+    "code_example",
+    "code_language",
+    "verify",
+    "references",
+    "action",
+    "engine_advice",
+)
+
+
+@router.get("/findings/{finding_id}/remediation", response_model=FindingRemediationOut)
+def finding_remediation(
+    finding_id: uuid.UUID,
+    user: Reader,
+    db: DbSession,
+    stack: ResolutionStack | None = None,
+    lang: Literal["en", "id"] = "en",
+) -> FindingRemediationOut:
+    """How to fix this finding: the same advice the reports print, tailored to
+    what was found (the header, cookie, parameter or path) rather than looked up
+    by CWE alone, with a code example for the target's stack and the steps that
+    confirm the fix. ``stack`` previews another stack's example."""
+    from app.reporting.dataset import finding_advice
+    from app.reporting.i18n import t
+
+    finding = _get_finding(db, user, finding_id)
+    target = db.get(Target, finding.target_id)
+    target_stack = target.tech_stack if target else ResolutionStack.GENERIC
+    chosen = stack or target_stack
+    advice = finding_advice(db, finding, lang, chosen)
+    return FindingRemediationOut(
+        **{k: advice[k] for k in _ADVICE_FIELDS},
+        source_label=t(lang, "src." + advice["source"]),
+        # A library guide says which stack it is for; everything else follows the request.
+        stack=ResolutionStack(advice.get("stack") or chosen)
+        if advice["source"] == "library"
+        else chosen,
+        target_stack=target_stack,
+    )
+
+
 @router.post("/findings/{finding_id}/confirm-severity", response_model=FindingOut)
 def confirm_severity(
     finding_id: uuid.UUID,
@@ -426,13 +484,17 @@ def retest_finding_endpoint(
                 ip=ip,
                 details={"reproduced": reproduced, "status": done.status.value},
             )
+            if reproduced:
+                notify.finding_reopened(adb, done)  # notification: a regression
             adb.commit()
 
     retest_mod.launch_retest(finding.id, prior, get_sessionmaker(), on_done=_audit_done)
     return finding_out(db.get(Finding, finding.id))
 
 
-@router.post("/findings/{finding_id}/risk-accept", response_model=FindingOut)
+@router.post(
+    "/findings/{finding_id}/risk-accept", response_model=FindingOut, dependencies=[HumanOnly]
+)
 def risk_accept(
     finding_id: uuid.UUID, body: RiskAcceptIn, actor: Triager, db: DbSession, request: Request
 ) -> FindingOut:

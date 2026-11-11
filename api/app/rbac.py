@@ -29,6 +29,7 @@ class Permission(StrEnum):
     FINDINGS_WRITE = "findings:write"
     FINDINGS_TRIAGE = "findings:triage"
     REPORTS_READ = "reports:read"
+    REPORTS_GENERATE = "reports:generate"  # create a report (stored and audited)
     AUDIT_READ = "audit:read"
     SYSTEM_MANAGE = "system:manage"  # licenses, offline bundles (Admin only)
     AI_PROPOSE = "ai:propose"  # request an AI proposal (read + model call)
@@ -52,6 +53,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FINDINGS_WRITE,
             Permission.FINDINGS_TRIAGE,
             Permission.REPORTS_READ,
+            Permission.REPORTS_GENERATE,
             Permission.AUDIT_READ,
             Permission.AI_PROPOSE,
             Permission.AI_APPROVE,
@@ -65,6 +67,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FINDINGS_READ,
             Permission.FINDINGS_WRITE,
             Permission.REPORTS_READ,
+            Permission.REPORTS_GENERATE,
             Permission.AI_PROPOSE,
         }
     ),

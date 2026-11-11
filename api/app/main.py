@@ -5,23 +5,31 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
+from app import api_tokens as token_auth
 from app.config import get_settings
 from app.routers import (
     ai,
+    api_tokens,
     audit,
     auth,
     documents,
     findings,
     health,
+    notifications,
     offline,
     oidc,
     organizations,
     projects,
     reports,
+    scan_config_history,
+    scan_presets,
     scans,
+    schedules,
     specs,
+    suppressions,
     system,
     targets,
+    trackers,
     users,
 )
 
@@ -54,7 +62,18 @@ def create_app() -> FastAPI:
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         # Cookie sessions + SameSite=Lax, plus a custom header that cross-site forms cannot set.
-        if request.method not in SAFE_METHODS and request.headers.get(CSRF_HEADER) != "1":
+        # The header guards the ambient cookie. A request that authenticates with an
+        # API token in the Authorization header and carries no session cookie has
+        # no ambient credential a foreign page could ride on, so it is exempt.
+        token_only = (
+            token_auth.bearer_token(request) is not None
+            and settings.session_cookie not in request.cookies
+        )
+        if (
+            request.method not in SAFE_METHODS
+            and request.headers.get(CSRF_HEADER) != "1"
+            and not token_only
+        ):
             return JSONResponse({"detail": "Missing CSRF header"}, status_code=403)
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -77,6 +96,8 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        # Paged lists carry their total here; a cross-origin UI must be able to read it.
+        expose_headers=["X-Total-Count"],
     )
 
     @app.on_event("startup")
@@ -85,12 +106,18 @@ def create_app() -> FastAPI:
 
         from app.db import get_sessionmaker
         from app.resolutions_seed import seed_resolutions
-        from app.scanning import killswitch, runner
+        from app.scanning import dispatch, killswitch, runner
 
+        embedded = not dispatch.is_external()
         try:
             with get_sessionmaker()() as db:
                 killswitch.sync_from_db(db)
-                interrupted = runner.recover_interrupted(db)
+                # Only the process that executes scans may close out interrupted
+                # ones, and only its own. With an external worker the scans are
+                # not this process's to touch (the worker does it at its start).
+                interrupted = (
+                    runner.recover_interrupted(db, owner=dispatch.EMBEDDED_OWNER) if embedded else 0
+                )
                 if interrupted:
                     logging.getLogger("riftscope").warning(
                         "marked %d scan(s) interrupted by the last shutdown as failed", interrupted
@@ -99,6 +126,39 @@ def create_app() -> FastAPI:
                 db.commit()
         except Exception as e:  # DB may not be ready in some contexts
             logging.getLogger("riftscope").warning("startup sync skipped: %s", e)
+        if embedded:
+            # The API executes scans itself: serve the queue and the schedules
+            # from a background loop (approvals also dispatch at once).
+            loop = dispatch.ExecutorLoop(get_sessionmaker(), dispatch.EMBEDDED_OWNER)
+            loop.start()
+            app.state.scan_executor = loop
+
+    @app.on_event("shutdown")
+    def _shutdown() -> None:
+        loop = getattr(app.state, "scan_executor", None)
+        if loop is not None:
+            loop.stop(wait=5)
+
+    @app.on_event("startup")
+    def _startup_background() -> None:
+        """Platform housekeeping: the configuration-history baseline, the
+        notification sender and the hourly sweep. Like the hook above, this runs
+        only when the server starts — never under the test client."""
+        import logging
+
+        from app import notify, sweeps
+        from app import scan_config_history as config_history
+        from app.db import get_sessionmaker
+
+        try:
+            with get_sessionmaker()() as db:
+                config_history.ensure_baseline(db)
+                db.commit()
+        except Exception as e:
+            logging.getLogger("riftscope").warning("configuration baseline skipped: %s", e)
+        if settings.background_jobs:
+            notify.start_worker(get_sessionmaker())
+            sweeps.start(get_sessionmaker())
 
     for r in (
         health.router,
@@ -109,11 +169,18 @@ def create_app() -> FastAPI:
         projects.router,
         targets.router,
         scans.router,
+        schedules.router,
+        scan_presets.router,
         specs.router,
         findings.router,
         reports.router,
         offline.router,
         system.router,
+        scan_config_history.router,
+        notifications.router,
+        api_tokens.router,
+        suppressions.router,
+        trackers.router,
         documents.router,
         audit.router,
         ai.router,

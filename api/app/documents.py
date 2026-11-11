@@ -1,6 +1,7 @@
 """Document intake: validate, hash and store uploaded evidence."""
 
 import hashlib
+from urllib.parse import quote
 
 from fastapi import HTTPException, UploadFile, status
 
@@ -14,6 +15,22 @@ ALLOWED_TYPES = {
     "image/jpeg": {".jpg", ".jpeg"},
     "text/plain": {".txt"},
 }
+
+
+def content_disposition(filename: str) -> str:
+    """An ``attachment`` Content-Disposition value for any filename.
+
+    HTTP headers are Latin-1, so a name outside it (CJK, Cyrillic, an emoji)
+    cannot be sent as-is. The header carries an ASCII fallback for old clients
+    and the real name as an RFC 5987 ``filename*`` that current browsers prefer.
+    Quotes, backslashes and control characters never reach the header, so a
+    crafted name cannot break out of the quoted string or add a header line.
+    """
+    fallback = "".join(
+        c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in filename
+    ).strip()
+    encoded = quote(filename, safe="", errors="replace")
+    return f"attachment; filename=\"{fallback or 'document'}\"; filename*=UTF-8''{encoded}"
 
 
 async def store_upload(upload: UploadFile, kind: DocumentKind, actor: User) -> Document:

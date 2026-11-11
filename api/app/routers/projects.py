@@ -6,13 +6,13 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from sqlalchemy import select
 
 from app import audit
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.enums import DocumentKind, ProjectStatus
 from app.models import Organization, Project, User
 from app.rbac import Permission
 from app.schemas import DocumentOut, ProjectCreateIn, ProjectOut, ProjectUpdateIn
-from app.scoping import get_project_or_404, visible_projects
+from app.scoping import can_see_organization, get_project_or_404, visible_projects
 from app.serializers import document_out, project_out
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -36,7 +36,10 @@ def get_project(project_id: uuid.UUID, user: Reader, db: DbSession) -> ProjectOu
 def create_project(
     body: ProjectCreateIn, actor: Manager, db: DbSession, request: Request
 ) -> ProjectOut:
-    if db.get(Organization, body.organization_id) is None:
+    # An organization-pinned user cannot open a project for another client.
+    if db.get(Organization, body.organization_id) is None or not can_see_organization(
+        actor, body.organization_id
+    ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
     if body.window_end <= body.window_start:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The window must end after it starts")
@@ -170,7 +173,9 @@ def activate_project(
     return project_out(eng)
 
 
-@router.post("/{project_id}/destructive-authorization", response_model=ProjectOut)
+@router.post(
+    "/{project_id}/destructive-authorization", response_model=ProjectOut, dependencies=[HumanOnly]
+)
 def authorize_destructive(
     project_id: uuid.UUID, actor: Manager, db: DbSession, request: Request
 ) -> ProjectOut:

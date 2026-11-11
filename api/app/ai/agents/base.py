@@ -13,8 +13,10 @@ import json
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import Any
 
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.prompts import Prompt, PromptBuilder
@@ -35,6 +37,22 @@ class AgentInput:
 
 class AgentError(Exception):
     """A proposal could not be gathered or applied (bad subject, bad state)."""
+
+
+def lock_row(db: Session, model: Any, ident: uuid.UUID) -> Any:
+    """Load a row ``FOR UPDATE``, re-reading it if the session already holds it.
+
+    Applying a proposal reads the subject and then writes it; holding the row
+    for the rest of the transaction means a person's edit cannot land between
+    the two. (``of=`` keeps the lock on this table: rows that are joined in
+    for display cannot be locked through an outer join.)
+    """
+    return db.scalar(
+        select(model)
+        .where(model.id == ident)
+        .with_for_update(of=model)
+        .execution_options(populate_existing=True)
+    )
 
 
 class Agent(ABC):
@@ -69,6 +87,31 @@ class Agent(ABC):
         Must mutate within the caller's transaction and may record domain audit
         entries; it must NOT commit. Raises AgentError on a bad state.
         """
+
+    def subject_state(self, db: Session, subject_id: uuid.UUID) -> dict | None:
+        """The facts about the subject that a proposal depends on, as plain JSON.
+
+        Recorded when a proposal is made and compared when it is approved: if
+        they differ, the proposal describes something that is no longer true and
+        approval is refused. None (the default) means nothing can go stale —
+        the agent is advisory, or its apply is gated again downstream.
+        """
+        return None
+
+    # ── asking a model ───────────────────────────────────────────────────────
+    def batches(self, inp: AgentInput) -> list[AgentInput]:
+        """Split one input into the model calls it takes. Default: one call."""
+        return [inp]
+
+    def output_budget(self, inp: AgentInput) -> int:
+        """Output tokens to allow for one call's answer."""
+        return self.max_output_tokens
+
+    def merge(self, parts: list[dict], inp: AgentInput, *, total: int, stopped: str = "") -> dict:
+        """Combine the validated answers of ``batches`` into one payload.
+        ``total`` is how many batches there were; ``stopped`` says why the rest
+        were not answered, when ``parts`` is fewer."""
+        return parts[0]
 
     # ── shared ───────────────────────────────────────────────────────────────
     def validate(self, raw: dict) -> dict:

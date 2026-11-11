@@ -1,0 +1,344 @@
+"""The one redactor: strip secrets and PII from captured text.
+
+Two callers share these rules, so a secret shape learned here is closed for both:
+
+- the scan engine, before evidence is stored (``app.scanning.normalize``);
+- the AI layer, before anything reaches a model (``app.ai.redaction``) — a
+  hosted model is an external service, and nothing sensitive should leave the
+  deterministic core whatever the provider.
+
+Redaction is deliberately aggressive — a false positive costs a reader a little
+context; a false negative leaks a credential.
+
+Each match is replaced with a typed placeholder like ``[REDACTED:bearer_token]``
+so the *shape* of the evidence survives, and the caller gets a by-kind count
+(never the raw values) for after-the-fact transparency.
+
+Secrets are matched in every form they are captured in: an HTTP header line
+(``Authorization: Bearer …``), a ``key=value`` pair, and JSON or other quoted
+forms (``{"password": "…"}``, ``"Authorization": "Basic …"``, ``'Cookie': '…'``),
+including JSON that has been escaped into a string (``\\"token\\":\\"…\\"``).
+
+The text comes from scanned targets, so every pattern is written to run in time
+linear in its input: unbounded runs are anchored with a lookbehind so the engine
+cannot retry the same run from each of its characters.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+
+@dataclass
+class RedactionResult:
+    text: str
+    hits: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def total(self) -> int:
+        return sum(self.hits.values())
+
+
+def _mask(kind: str) -> str:
+    return f"[REDACTED:{kind}]"
+
+
+_Repl = str | Callable[[re.Match[str]], str]
+
+
+@dataclass(frozen=True)
+class Rule:
+    name: str  # unique; what a caller names to skip a rule
+    kind: str  # the placeholder and the key hits are counted under
+    pattern: re.Pattern[str]
+    repl: _Repl
+
+
+# Rules that need to preserve part of the match (a header name, a URL scheme, a
+# key) use a replacement function; the rest are straight substitutions.
+
+
+def _repl_header(kind: str) -> Callable[[re.Match[str]], str]:
+    def _fn(m: re.Match[str]) -> str:
+        return f"{m.group('name')}: {_mask(kind)}"
+
+    return _fn
+
+
+# Set-Cookie attributes: not secret, and the point of a cookie-flags finding.
+_COOKIE_ATTRS = frozenset(
+    {"path", "domain", "expires", "max-age", "samesite", "secure", "httponly", "priority"}
+)
+_COOKIE_PAIR = re.compile(r"(?P<k>[^=;,\s]+)=(?P<v>[^;,\r\n]*)")
+
+
+def _repl_set_cookie(m: re.Match[str]) -> str:
+    """Mask each cookie's value; keep its name and attributes (Path, Secure, …)."""
+
+    def _pair(p: re.Match[str]) -> str:
+        if p.group("k").lower() in _COOKIE_ATTRS:
+            return p.group(0)
+        return f"{p.group('k')}={_mask('cookie')}"
+
+    return f"{m.group('name')}: {_COOKIE_PAIR.sub(_pair, m.group('rest'))}"
+
+
+def _repl_url_creds(m: re.Match[str]) -> str:
+    return f"{m.group('scheme')}://{m.group('user')}:{_mask('url_password')}@"
+
+
+def _repl_keyed(kind: str) -> Callable[[re.Match[str]], str]:
+    """Keep the key and separator; mask the value, keeping its quotes."""
+
+    def _fn(m: re.Match[str]) -> str:
+        val = m.group("val")
+        quote = ""
+        for q in ('\\"', "\\'", '"', "'"):
+            if val.startswith(q) and val.endswith(q) and len(val) >= 2 * len(q):
+                quote = q
+                break
+        return f"{m.group('key')}{m.group('sep')}{quote}{_mask(kind)}{quote}"
+
+    return _fn
+
+
+# A quoted value: an escaped-quote string (JSON inside a JSON string) or a
+# plainly quoted one.
+_QUOTED_VALUE = (
+    r'\\"(?:(?!\\").)*\\"'
+    r"|\\'(?:(?!\\').)*\\'"
+    r'|"(?:\\.|[^"\\\r\n])*"'
+    r"|'(?:\\.|[^'\\\r\n])*'"
+)
+# After a quoted key: a quoted string, a list, or a bare token (number, null, word).
+_VALUE = rf"(?P<val>{_QUOTED_VALUE}|\[[^\]\r\n]*\]|[^\s\"',;&{{}}\[\]\\]+)"
+
+_SECRET_WORDS = (
+    r"password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|"  # noqa: S105
+    r"client[_-]?secret|private[_-]?key|token|credentials?"
+)
+# "sess" and "sid" only where a name starts (connect.sid, sess_id) — not inside
+# "inside" or "assess". PHPSESSID and JSESSIONID are caught by the longer forms.
+_SESSION_WORDS = r"session[_-]?id|sessid|session|(?<![A-Za-z])sess|(?<![A-Za-z])sid"
+
+
+def _quoted_key(words: str) -> re.Pattern[str]:
+    """``"<key containing a word>": <value>`` — JSON, a Python/Ruby dict, YAML
+    with quoted keys. The key may itself be escaped (``\\"password\\":``)."""
+    return re.compile(
+        rf"""(?P<key>\\?["'][\w.\- ]{{0,60}}?(?:{words})[\w.\- ]{{0,60}}?\\?["'])"""
+        rf"(?P<sep>\s*(?::|=>|=)\s*)" + _VALUE,
+        re.IGNORECASE,
+    )
+
+
+_RULES: list[Rule] = [
+    # PEM private key blocks (multiline; a key is a few KB at most). The body
+    # may not run into another BEGIN line, so a page of unterminated headers
+    # costs one short scan each rather than a long one.
+    Rule(
+        "private_key",
+        "private_key",
+        re.compile(
+            r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY-----"
+            r"(?:(?!-----BEGIN )[\s\S]){0,16000}?"
+            r"-----END (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY-----"
+        ),
+        _mask("private_key"),
+    ),
+    # Authorization / Proxy-Authorization / Cookie header lines — keep the header
+    # name, drop the rest of the line.
+    Rule(
+        "auth_header",
+        "auth_header",
+        re.compile(r"(?P<name>(?:Proxy-)?Authorization):[ \t]*[^\r\n]+", re.IGNORECASE),
+        _repl_header("auth_header"),
+    ),
+    Rule(
+        "set_cookie",
+        "cookie",
+        re.compile(r"(?P<name>Set-Cookie):[ \t]*(?P<rest>[^\r\n]+)", re.IGNORECASE),
+        _repl_set_cookie,
+    ),
+    Rule(
+        "cookie",
+        "cookie",
+        re.compile(r"(?<![A-Za-z-])(?P<name>Cookie):[ \t]*[^\r\n]+", re.IGNORECASE),
+        _repl_header("cookie"),
+    ),
+    # Quoted keys: "Authorization": "Basic …", "Cookie": "…", "sessionId": "…",
+    # {"password": "…"}. The header-line rules above need the colon straight
+    # after the name, which a closing quote prevents.
+    Rule(
+        "quoted_auth",
+        "auth_header",
+        _quoted_key("authorization|x-api-key|x-auth"),
+        _repl_keyed("auth_header"),
+    ),
+    Rule("quoted_cookie", "cookie", _quoted_key("cookie"), _repl_keyed("cookie")),
+    Rule("quoted_secret", "secret", _quoted_key(_SECRET_WORDS), _repl_keyed("secret")),
+    Rule("quoted_session", "session", _quoted_key(_SESSION_WORDS), _repl_keyed("session")),
+    # Bearer / Basic credentials anywhere (outside a header line).
+    Rule(
+        "bearer_token",
+        "bearer_token",
+        re.compile(r"\bBearer\s+[A-Za-z0-9._~+/\-]{8,}=*"),
+        _mask("bearer_token"),
+    ),
+    Rule(
+        "basic_auth",
+        "basic_auth",
+        re.compile(r"\bBasic\s+[A-Za-z0-9+/]{8,}={0,2}"),
+        _mask("basic_auth"),
+    ),
+    # JWTs — whole (header.payload.signature) or cut short by a size limit.
+    Rule(
+        "jwt",
+        "jwt",
+        re.compile(r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{8,}(?:\.[A-Za-z0-9_\-]+){0,2}"),
+        _mask("jwt"),
+    ),
+    # Well-known provider token shapes.
+    Rule(
+        "aws_access_key",
+        "aws_access_key",
+        re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+        _mask("aws_access_key"),
+    ),
+    Rule(
+        "github_token",
+        "github_token",
+        re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"),
+        _mask("github_token"),
+    ),
+    Rule(
+        "slack_token",
+        "slack_token",
+        re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+        _mask("slack_token"),
+    ),
+    Rule(
+        "google_api_key",
+        "google_api_key",
+        re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"),
+        _mask("google_api_key"),
+    ),
+    Rule(
+        "stripe_key",
+        "stripe_key",
+        re.compile(r"\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}\b"),
+        _mask("stripe_key"),
+    ),
+    # Credentials embedded in a URL / connection string.
+    Rule(
+        "url_password",
+        "url_password",
+        re.compile(
+            r"(?<![a-zA-Z0-9+.\-])(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]{0,30})://"
+            r"(?P<user>[^:/@\s]{1,200}):[^@/\s]{1,500}@"
+        ),
+        _repl_url_creds,
+    ),
+    # key = value / key: "value" assignments with a bare key.
+    Rule(
+        "secret",
+        "secret",
+        re.compile(
+            rf"(?P<key>(?:{_SECRET_WORDS})[\w\-]{{0,40}}?)(?P<sep>\s*[:=]\s*)"
+            rf"(?P<val>{_QUOTED_VALUE}|[^\s'\"]{{4,}})",
+            re.IGNORECASE,
+        ),
+        _repl_keyed("secret"),
+    ),
+    # Session identifiers as key=value (a cookie pair, a query parameter):
+    # PHPSESSID=…, JSESSIONID=…, connect.sid=…, session=…
+    Rule(
+        "session",
+        "session",
+        re.compile(
+            rf"(?P<key>(?:{_SESSION_WORDS})[\w\-]{{0,20}}?)(?P<sep>=)"
+            rf"(?P<val>{_QUOTED_VALUE}|[^\s'\";&,]{{4,}})",
+            re.IGNORECASE,
+        ),
+        _repl_keyed("session"),
+    ),
+    # PII: email addresses.
+    Rule(
+        "email",
+        "email",
+        re.compile(
+            r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,255}\.[A-Za-z]{2,}\b"
+        ),
+        _mask("email"),
+    ),
+    # Payment cards. "pan" is the card-shaped 4-4-4-4 form; "card_number" is any
+    # 13–16 digit run, which also catches timestamps — callers pick one.
+    Rule(
+        "pan",
+        "card_number",
+        re.compile(r"\b(?:[0-9]{4}[ \-]?){3}[0-9]{4}\b"),
+        _mask("card_number"),
+    ),
+    Rule(
+        "card_number",
+        "card_number",
+        re.compile(r"\b(?:\d[ -]?){13,16}\b"),
+        _mask("card_number"),
+    ),
+    # Long high-entropy hex / base64 blobs that slipped past the specific rules.
+    Rule(
+        "high_entropy",
+        "high_entropy",
+        re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}"),
+        _mask("high_entropy"),
+    ),
+]
+
+_PII_RULES = frozenset({"email"})
+
+# What goes to a model: everything, with the broad card rule.
+MODEL_SKIP: frozenset[str] = frozenset({"pan"})
+# What is stored as evidence: keep hashes, ETags and timestamps readable — the
+# card-shaped rule only, and no blanket high-entropy rule.
+EVIDENCE_SKIP: frozenset[str] = frozenset({"card_number", "high_entropy"})
+
+
+def redact(
+    text: str | None, *, redact_pii: bool = True, skip: frozenset[str] = MODEL_SKIP
+) -> RedactionResult:
+    """Return the text with secrets (and, by default, PII) masked, plus by-kind counts."""
+    if not text:
+        return RedactionResult(text or "", {})
+
+    counts: Counter[str] = Counter()
+    out = text
+    for rule in _RULES:
+        if rule.name in skip or (rule.name in _PII_RULES and not redact_pii):
+            continue
+
+        def _counting_repl(m: re.Match[str], _rule: Rule = rule) -> str:
+            # Don't re-redact (and double-count) a placeholder an earlier rule inserted.
+            if "[REDACTED:" in m.group(0):
+                return m.group(0)
+            counts[_rule.kind] += 1
+            return _rule.repl(m) if callable(_rule.repl) else _rule.repl
+
+        out = rule.pattern.sub(_counting_repl, out)
+
+    return RedactionResult(out, dict(counts))
+
+
+def redact_mapping(
+    values: dict[str, str | None], *, redact_pii: bool = True
+) -> tuple[dict[str, str], dict[str, int]]:
+    """Redact each value in a mapping, merging the by-kind counts."""
+    cleaned: dict[str, str] = {}
+    total: Counter[str] = Counter()
+    for key, value in values.items():
+        r = redact(value, redact_pii=redact_pii)
+        cleaned[key] = r.text
+        total.update(r.hits)
+    return cleaned, dict(total)

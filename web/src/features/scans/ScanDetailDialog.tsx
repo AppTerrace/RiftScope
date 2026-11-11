@@ -8,7 +8,9 @@ import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/lab
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { FindingRow, Scan, ScanProgress, ScanRequest, TestClass } from "@/lib/types";
+import { isInFlight, scanStatusLabel } from "./queue";
 import { PlanAgainButton, ScanActions } from "./ScanActions";
+import { ScanChangeSummary } from "./ScanChangeSummary";
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "danger" }) {
   return (
@@ -21,7 +23,9 @@ function Stat({ label, value, tone }: { label: string; value: React.ReactNode; t
   );
 }
 
-const checkLabel = (tc: string) => TEST_CLASS[tc as TestClass]?.label ?? tc;
+// Phases of a run that are not checks, as the request log and coverage name them.
+const PHASE_LABEL: Record<string, string> = { crawl: "Crawl", "auth.login": "Login" };
+const checkLabel = (tc: string) => TEST_CLASS[tc as TestClass]?.label ?? PHASE_LABEL[tc] ?? tc;
 
 /** A clock that ticks every second, for elapsed times. */
 function useNow(): number {
@@ -42,12 +46,15 @@ const elapsed = (from: string, now: number) => {
  *  with its own counters (Nuclei can take minutes, so it shows how far along it is). */
 function Running({ progress, sent }: { progress: ScanProgress | null | undefined; sent: number }) {
   const now = useNow();
-  const engine = progress && progress.phase !== "checks" ? progress : null;
-  const title = engine
-    ? `Running ${checkLabel(engine.phase)}`
-    : progress?.check
-      ? `Running ${checkLabel(progress.check)}`
-      : "Scanning…";
+  const crawling = progress?.phase === "crawl";
+  const engine = progress && !crawling && progress.phase !== "checks" ? progress : null;
+  const title = crawling
+    ? `Crawling the site · ${progress?.pages ?? 0} page${progress?.pages === 1 ? "" : "s"} read`
+    : engine
+      ? `Running ${checkLabel(engine.phase)}`
+      : progress?.check
+        ? `Running ${checkLabel(progress.check)}`
+        : "Scanning…";
   return (
     <div className="rounded-[var(--radius-md)] border border-border px-4 py-5">
       <div className="flex items-center justify-center gap-2 text-sm text-fg">
@@ -96,7 +103,11 @@ function Coverage({
   selected: string | null;
   onSelect: (tc: string | null) => void;
 }) {
-  const rows = scan.plan.test_classes.map((tc) => ({ tc, c: scan.engines[tc] }));
+  // The crawl (when the plan had one) ran before the checks and has its own entry.
+  const rows = [...(scan.engines.crawl ? ["crawl"] : []), ...(scan.plan.test_classes ?? [])].map((tc) => ({
+    tc,
+    c: scan.engines[tc],
+  }));
   const filtered = rows.reduce((n, r) => n + (r.c?.below_floor ?? 0), 0);
   return (
     <div>
@@ -123,9 +134,24 @@ function Coverage({
               {checkLabel(tc)}
               {/* Engines report what happened here: unavailable, failed, stopped, or templates run. */}
               {c && (c.detail || !c.available) && (
-                <span className={cn("ml-1.5", c.available && !c.failed ? "text-fg-subtle" : "text-danger")}>
+                <span
+                  className={cn(
+                    "ml-1.5",
+                    c.available && !c.failed && c.complete !== false ? "text-fg-subtle" : "text-danger",
+                  )}
+                >
                   · {c.detail || "unavailable"}
                 </span>
+              )}
+              {tc === "crawl" && c?.pages && !c.detail && (
+                <span className="ml-1.5 text-fg-subtle">
+                  · {c.pages.length} page{c.pages.length === 1 ? "" : "s"} found for the per-page checks
+                  {c.truncated ? " (page cap reached)" : ""}
+                </span>
+              )}
+              {/* The header-reading checks share one fetch of the page. */}
+              {tc !== "crawl" && c && c.complete !== false && !c.detail && c.requests === 0 && (
+                <span className="ml-1.5 text-fg-subtle">· reused the page already fetched</span>
               )}
             </span>
             <span className="text-right font-mono tabular-nums text-fg-muted">{c?.requests ?? "—"}</span>
@@ -144,7 +170,18 @@ function Coverage({
   );
 }
 
+/** A TLS handshake the TLS check made: logged like a request, without an HTTP status. */
+const isTlsProbe = (r: ScanRequest) => r.method.startsWith("TLS");
+
+function statusText(r: ScanRequest): string | number {
+  if (!r.allowed) return "blocked";
+  if (isTlsProbe(r)) return r.status === null ? "refused" : "ok";
+  return r.status ?? "error";
+}
+
 function statusTone(r: ScanRequest): string {
+  // A server refusing a legacy protocol version is the good outcome, not an error.
+  if (isTlsProbe(r) && r.allowed) return r.status === null ? "text-fg-muted" : "text-fg";
   if (!r.allowed || r.status === null || r.status >= 500) return "text-danger";
   if (r.status >= 400) return "text-fg-subtle";
   if (r.status >= 300) return "text-fg-muted";
@@ -224,10 +261,14 @@ function RequestLog({
                     <span className="block font-sans text-fg-muted sm:hidden">{checkLabel(r.check)}</span>
                     <span className="text-fg-subtle">{r.method} </span>
                     {readable(u.pathname + u.search)}
-                    {r.reasons.length > 0 && <span className="block text-danger">{r.reasons.join("; ")}</span>}
+                    {r.reasons.length > 0 && (
+                      <span className={cn("block", isTlsProbe(r) && r.allowed ? "text-fg-subtle" : "text-danger")}>
+                        {r.reasons.join("; ")}
+                      </span>
+                    )}
                   </span>
                   <span className={cn("text-right font-mono tabular-nums", statusTone(r))}>
-                    {!r.allowed ? "blocked" : (r.status ?? "error")}
+                    {statusText(r)}
                   </span>
                   <span className="text-right font-mono tabular-nums text-fg-subtle">{r.elapsed_ms ?? "—"}</span>
                 </div>
@@ -301,8 +342,8 @@ export function ScanDetailDialog({
     queryFn: () => api.get<Scan>(`/scans/${initial!.id}`),
     enabled: open && !!initial,
     initialData: initial ?? undefined,
-    refetchInterval: (q) =>
-      ["approved", "running"].includes((q.state.data as Scan | undefined)?.status ?? "") ? 1200 : false,
+    // A queued scan is followed too, so the dialog turns live when it starts.
+    refetchInterval: (q) => (isInFlight(q.state.data as Scan | undefined) ? 1200 : false),
   });
   const scan = live.data ?? initial;
   // The filter belongs to one scan; switching scans drops it.
@@ -311,10 +352,11 @@ export function ScanDetailDialog({
   const setCheckFilter = (check: string | null) =>
     setFilterState(check && scan ? { scanId: scan.id, check } : null);
   const running = ["approved", "running"].includes(scan?.status ?? "");
+  const queued = scan?.status === "queued";
   const requests = useQuery({
     queryKey: ["scan-requests", scan?.id],
     queryFn: () => api.get<ScanRequest[]>(`/scans/${scan!.id}/requests?limit=2000`),
-    enabled: open && !!scan && !["awaiting_approval", "blocked", "rejected"].includes(scan.status),
+    enabled: open && !!scan && !["awaiting_approval", "blocked", "rejected", "queued"].includes(scan.status),
     refetchInterval: running ? 1000 : false,
   });
   // One last read once the run finishes, so the log matches the final counts.
@@ -326,10 +368,16 @@ export function ScanDetailDialog({
 
   const st = SCAN_STATUS[scan.status];
   const blocked = scan.status === "blocked";
-  const ran = scan.status === "completed";
+  // A run that was halted or stopped keeps what it found before that.
+  const ran =
+    scan.status === "completed" ||
+    (["killed", "cancelled"].includes(scan.status) && Object.keys(scan.engines).length > 0);
   const ended = ["failed", "killed", "cancelled"].includes(scan.status);
   const sent = ran || running || ended;
   const incomplete = ran ? Object.values(scan.engines).filter((c) => c.failed).length : 0;
+  const plan = scan.plan;
+  const planChecks = plan.test_classes ?? [];
+  const scopedEndpoints = plan.scoped_endpoints ?? [];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -338,17 +386,39 @@ export function ScanDetailDialog({
         title="Scan detail"
         description={
           <span className="flex items-center gap-2">
-            <StatusDot tone={st.tone} label={st.label} pulse={scan.status === "running"} />
+            <StatusDot tone={st.tone} label={scanStatusLabel(scan)} pulse={scan.status === "running"} />
             <span className="font-mono text-xs">
               · {SCAN_PROFILE[scan.profile].label} · {SCAN_INTENSITY[scan.intensity].label}
             </span>
+            {plan.schedule && (
+              <Badge tone="outline" mono title={`Created by the schedule “${plan.schedule.name}”`}>
+                scheduled
+              </Badge>
+            )}
           </span>
         }
       >
         <div className="space-y-4">
-          {(scan.status === "awaiting_approval" || running) && (
+          {(scan.status === "awaiting_approval" || running || queued) && (
             <div className="flex justify-end">
               <ScanActions scan={scan} />
+            </div>
+          )}
+
+          {/* What this run changed comes first: it is what a returning reader wants. */}
+          {scan.status === "completed" && scan.summary && <ScanChangeSummary summary={scan.summary} />}
+
+          {queued && (
+            <div role="status" className="rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
+              <div className="text-sm font-medium text-fg">
+                Waiting in the queue
+                {scan.queue_position ? ` — number ${scan.queue_position} in line` : ""}
+              </div>
+              <p className="mt-1 text-xs text-fg-muted">
+                It starts when a slot is free and no other scan is running on this target. The gate and
+                the kill switch are checked again at that moment. Stop takes it out of the queue; it
+                will not run.
+              </p>
             </div>
           )}
 
@@ -367,11 +437,17 @@ export function ScanDetailDialog({
                       : "This scan did not finish"}
                 </div>
                 {scan.error && <p className="mt-1 text-xs text-fg-muted [overflow-wrap:anywhere]">{scan.error}</p>}
+                {ran && scan.status === "killed" && (
+                  <p className="mt-1 text-xs text-fg-muted">
+                    What it found before that is kept below; checks that did not finish are marked in
+                    Coverage.
+                  </p>
+                )}
               </div>
               <PlanAgainButton scan={scan} />
             </div>
           )}
-          {incomplete > 0 && (
+          {incomplete > 0 && !scan.partial_reason && (
             <p role="status" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-xs text-fg">
               {incomplete} check{incomplete !== 1 ? "s" : ""} did not finish, so this result is incomplete. See
               Coverage below.
@@ -388,12 +464,29 @@ export function ScanDetailDialog({
               </ul>
             </div>
           ) : ran ? (
-            <div className="grid grid-cols-4 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border">
-              <Stat label="Findings" value={scan.findings_total} />
-              <Stat label="New" value={scan.findings_new} />
-              <Stat label="Requests" value={scan.requests_made} />
-              <Stat label="Blocked" value={scan.requests_blocked} tone={scan.requests_blocked > 0 ? "danger" : undefined} />
-            </div>
+            <>
+              {scan.partial_reason && !ended && (
+                <div className="rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-danger-weak p-3">
+                  <div className="text-sm font-medium text-fg">Partial results</div>
+                  <p className="mt-1 text-xs text-fg-muted">
+                    This run did not finish its plan: {scan.partial_reason}. What it found is kept
+                    below; checks that did not finish are marked in Coverage, and their earlier
+                    findings are not treated as fixed.
+                  </p>
+                </div>
+              )}
+              <div className="grid grid-cols-5 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border">
+                <Stat label="Findings" value={scan.findings_total} />
+                <Stat label="New" value={scan.findings_new} />
+                <Stat
+                  label="Reopened"
+                  value={scan.findings_reopened ?? 0}
+                  tone={(scan.findings_reopened ?? 0) > 0 ? "danger" : undefined}
+                />
+                <Stat label="Requests" value={scan.requests_made} />
+                <Stat label="Blocked" value={scan.requests_blocked} tone={scan.requests_blocked > 0 ? "danger" : undefined} />
+              </div>
+            </>
           ) : scan.status === "running" || scan.status === "approved" ? (
             <Running progress={scan.progress} sent={requests.data?.length ?? 0} />
           ) : null}
@@ -411,45 +504,62 @@ export function ScanDetailDialog({
             />
           )}
 
-          {/* The plan the human approved */}
-          <div>
-            <div className="label-mono mb-1.5">Plan</div>
-            <div className="rounded-[var(--radius-md)] border border-border">
-              <div className="flex items-center justify-between border-b border-border px-3 py-2 text-xs">
-                <span className="text-fg-muted">Severity floor</span>
-                <Badge tone="outline" mono>{scan.severity_floor}</Badge>
-              </div>
-              <div className="flex items-center justify-between border-b border-border px-3 py-2 text-xs">
-                <span className="text-fg-muted">Estimated requests</span>
-                <span className="font-mono text-fg tabular-nums">{scan.plan.estimated_requests}</span>
-              </div>
-              <div className="px-3 py-2">
-                <div className="flex flex-wrap gap-1">
-                  {scan.plan.test_classes.map((tc) => (
-                    <Badge key={tc} tone="outline" mono>
-                      {TEST_CLASS[tc as TestClass]?.label ?? tc}
-                    </Badge>
-                  ))}
+          {/* The plan the human approved (a gate-blocked scan never got one) */}
+          {planChecks.length > 0 && (
+            <div>
+              <div className="label-mono mb-1.5">Plan</div>
+              <div className="rounded-[var(--radius-md)] border border-border">
+                <div className="flex items-center justify-between border-b border-border px-3 py-2 text-xs">
+                  <span className="text-fg-muted">Severity floor</span>
+                  <Badge tone="outline" mono>{scan.severity_floor}</Badge>
                 </div>
-              </div>
-              {scan.plan.scoped_endpoints.length > 0 && (
-                <div className="border-t border-border px-3 py-2">
-                  <div className="label-mono mb-1.5">
-                    Focus scope · {scan.plan.scoped_endpoints.length} function
-                    {scan.plan.scoped_endpoints.length !== 1 ? "s" : ""}
-                  </div>
-                  <ul className="space-y-1">
-                    {scan.plan.scoped_endpoints.map((ep) => (
-                      <li key={ep.function_id} className="flex items-center gap-1.5 text-xs">
-                        <Badge tone="outline" mono>{ep.method}</Badge>
-                        <span className="font-mono text-fg">{ep.path}</span>
-                      </li>
+                <div className="flex items-center justify-between border-b border-border px-3 py-2 text-xs">
+                  <span className="text-fg-muted">Estimated requests</span>
+                  <span className="font-mono text-fg tabular-nums">
+                    {plan.estimated_requests ?? "—"}
+                    {plan.max_requests ? ` · budget ${plan.max_requests}` : ""}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between border-b border-border px-3 py-2 text-xs">
+                  <span className="text-fg-muted">Rate · timeout</span>
+                  <span className="font-mono text-fg tabular-nums">
+                    {plan.rate_per_second ?? "—"} req/s
+                    {plan.timeout_seconds ? ` · ${plan.timeout_seconds}s` : ""}
+                  </span>
+                </div>
+                <div className="px-3 py-2">
+                  <div className="flex flex-wrap gap-1">
+                    {planChecks.map((tc) => (
+                      <Badge key={tc} tone="outline" mono>
+                        {TEST_CLASS[tc as TestClass]?.label ?? tc}
+                      </Badge>
                     ))}
-                  </ul>
+                    {(plan.skipped_checks ?? []).map((tc) => (
+                      <Badge key={tc} tone="outline" mono className="line-through opacity-50" title="Switched off in Scan configuration">
+                        {TEST_CLASS[tc as TestClass]?.label ?? tc}
+                      </Badge>
+                    ))}
+                  </div>
                 </div>
-              )}
+                {scopedEndpoints.length > 0 && (
+                  <div className="border-t border-border px-3 py-2">
+                    <div className="label-mono mb-1.5">
+                      Focus scope · {scopedEndpoints.length} function
+                      {scopedEndpoints.length !== 1 ? "s" : ""}
+                    </div>
+                    <ul className="space-y-1">
+                      {scopedEndpoints.map((ep) => (
+                        <li key={ep.function_id} className="flex items-center gap-1.5 text-xs">
+                          <Badge tone="outline" mono>{ep.method}</Badge>
+                          <span className="font-mono text-fg">{ep.path}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {scan.approved_at && (
             <p className="text-xs text-fg-muted">

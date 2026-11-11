@@ -30,7 +30,7 @@ export function ResolutionLibraryPage() {
       <PageHeader
         eyebrow="Assess"
         title="Resolution library"
-        description="Remediation guidance keyed by CWE × stack: a short-term mitigation to buy time and a permanent fix with a code example. Shown inline on each finding."
+        description="Remediation guidance keyed by CWE × stack: a short-term mitigation to buy time and a permanent fix with a code example. A finding shows the guide for its CWE when nothing more specific applies; findings from the built-in checks get advice written for exactly what was found."
       />
       <PageBody className="space-y-4">
         <Segmented<StackFilter>

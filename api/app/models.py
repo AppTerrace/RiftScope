@@ -85,6 +85,7 @@ class User(TimestampMixin, Base):
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=True
     )
+    organization: Mapped[Organization | None] = relationship(lazy="select")
 
     # Null for SSO-only accounts.
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -245,6 +246,16 @@ class Target(TimestampMixin, Base):
     auth_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     auth_updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
+    # Per-target scan settings (excluded paths, a rate ceiling, extra request
+    # headers, "accept this target's certificate"): only the values that differ
+    # from the defaults. Validated by app/scanning/target_settings.py.
+    scan_settings: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    scan_settings_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     project: Mapped[Project] = relationship(lazy="joined")
     letter_document: Mapped[Document | None] = relationship(lazy="joined")
 
@@ -354,10 +365,32 @@ class Scan(TimestampMixin, Base):
     requests_blocked: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     findings_new: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     findings_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Findings a human had closed as fixed that this run observed again (regressions).
+    findings_reopened: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     blocked_reasons: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Why this run's results are incomplete (kill switch, request budget, a check
+    # that failed); empty for a run that did everything in its plan.
+    partial_reason: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Queue and worker (migration 0022). A stop asked for through the API; the
+    # process running the scan may be a different one, so it is persisted.
+    stop_requested: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # Which executor claimed the run ("api" when embedded, else the worker's id),
+    # so a restarting process only closes out the scans it owned.
+    claimed_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Set when a schedule created this run under its standing approval.
+    schedule_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scan_schedules.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # What changed against the target's previous completed scan (None until the
+    # run completes) — see app/scanning/changes.py.
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
     target: Mapped[Target] = relationship(lazy="joined")
 
@@ -523,6 +556,13 @@ class Finding(TimestampMixin, Base):
     risk_accepted_until: Mapped[date | None] = mapped_column(Date, nullable=True)
     risk_accepted_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
+    )
+    # The acceptance date the "expiring soon" notice was last sent for, so the
+    # hourly sweep announces each acceptance once (app/risk_acceptance.py).
+    risk_expiry_notified_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Set when a false-positive rule (app/suppressions.py) marked this finding.
+    suppressed_by_rule_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("suppression_rules.id", ondelete="SET NULL"), nullable=True, index=True
     )
 
     assignee: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[assignee_id])
@@ -730,9 +770,30 @@ class AiProposal(TimestampMixin, Base):
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     decision_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The facts about the subject this proposal was made from (its agent's
+    # ``subject_state``). Approval is refused when they no longer hold. NULL on
+    # proposals made before this was recorded, and for advisory agents.
+    subject_state: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
     creator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[created_by])
     reviewer: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[reviewed_by])
+
+
+class ScanSettingsRow(Base):
+    """Single-row store for the engine settings an admin changed (rates, timeout,
+    request budget, User-Agent, disabled checks, approval policy). Absent keys
+    fall back to the built-in defaults — see app/scanning/settings.py."""
+
+    __tablename__ = "scan_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    values: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
 
 class SystemState(Base):
@@ -745,3 +806,255 @@ class SystemState(Base):
     halted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     halted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     halt_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The latest calendar date this install has ever observed. License expiry is
+    # judged against max(today, this), so turning the clock back does not help.
+    clock_high_water: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+class ScanSchedule(TimestampMixin, Base):
+    """A recurring scan of one target. It never runs destructive checks, and it
+    only runs while a human's standing approval is recorded on it; changing what
+    or when it runs clears that approval. See app/scanning/schedules.py."""
+
+    __tablename__ = "scan_schedules"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    # What to run.
+    profile: Mapped[ScanProfile] = mapped_column(
+        pg_enum(ScanProfile, "scan_profile"), nullable=False, default=ScanProfile.FULL
+    )
+    intensity: Mapped[ScanIntensity] = mapped_column(
+        pg_enum(ScanIntensity, "scan_intensity"), nullable=False, default=ScanIntensity.ACTIVE
+    )
+    checks: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    rate_per_second: Mapped[float | None] = mapped_column(Float, nullable=True)
+    use_nuclei: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Options added later (e.g. crawl) live here, so they need no migration.
+    options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    # When to run: "interval" (every interval_hours), "daily" (time_of_day, UTC)
+    # or "weekly" (weekdays 0=Monday..6=Sunday at time_of_day, UTC).
+    cadence: Mapped[str] = mapped_column(String(16), nullable=False)
+    interval_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    time_of_day: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    weekdays: Mapped[list[int] | None] = mapped_column(JSONB, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # How the last firing went: "started", "skipped" or "disabled", and why.
+    last_result: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    last_detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    # Who last changed what or when it runs — the "requester" for four eyes.
+    changed_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    target: Mapped[Target] = relationship()
+
+
+class ScanPreset(TimestampMixin, Base):
+    """A named, reusable scan configuration picked in the Run-scan dialog."""
+
+    __tablename__ = "scan_presets"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    profile: Mapped[ScanProfile] = mapped_column(
+        pg_enum(ScanProfile, "scan_profile"), nullable=False, default=ScanProfile.FULL
+    )
+    intensity: Mapped[ScanIntensity] = mapped_column(
+        pg_enum(ScanIntensity, "scan_intensity"), nullable=False, default=ScanIntensity.ACTIVE
+    )
+    checks: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    rate_per_second: Mapped[float | None] = mapped_column(Float, nullable=True)
+    use_nuclei: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Options this version does not know yet (e.g. crawl) are kept as given.
+    options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+# ── Platform features (migration 0023): notifications, API tokens, scan ──────
+# configuration history, false-positive rules and issue-tracker sync.
+
+
+class NotificationChannel(TimestampMixin, Base):
+    """Where notifications go: a webhook URL or a list of email recipients, and
+    the events it wants. A webhook's signing secret is encrypted at rest
+    (app/crypto.py) and never returned by the API."""
+
+    __tablename__ = "notification_channels"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # webhook | email
+    url: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
+    recipients: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    secret_enc: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    has_secret: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    events: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class NotificationDelivery(Base):
+    """One notification for one channel: the payload, and how sending it went.
+    The background sender retries a failed attempt a bounded number of times."""
+
+    __tablename__ = "notification_deliveries"
+    __table_args__ = (Index("ix_notification_deliveries_due", "status", "next_attempt_at"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("notification_channels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    channel: Mapped[NotificationChannel] = relationship(lazy="joined")
+
+
+class ApiToken(Base):
+    """A personal API token for CI. Only its SHA-256 hash is stored; the token
+    itself is shown once, at creation. It authenticates as its user, with that
+    user's current role (GET only when read_only)."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    # The first characters of the token, to tell tokens apart in lists and logs.
+    prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    user: Mapped[User] = relationship(lazy="joined")
+
+
+class ScanConfigVersion(Base):
+    """The whole scan configuration as it stood after one change — exactly the
+    export document — with who changed it, when and how. See
+    app/scan_config_history.py."""
+
+    __tablename__ = "scan_config_versions"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    actor_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
+    action: Mapped[str] = mapped_column(String(100), nullable=False)
+    # What changed relative to the version before it, as short sentences.
+    summary: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    document: Mapped[dict[str, Any]] = deferred(mapped_column(JSONB, nullable=False))
+
+
+class SuppressionRule(TimestampMixin, Base):
+    """False-positive memory: findings in one organization that match on check,
+    CWE, parameter and title are marked false positive. See app/suppressions.py."""
+
+    __tablename__ = "suppression_rules"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    test_class: Mapped[str] = mapped_column(String(50), nullable=False, default="")
+    cwe: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    param: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Last day the rule applies; null = until it is disabled or deleted.
+    expires_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # The finding the rule was made from (no foreign key: informational only).
+    source_finding_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+    organization: Mapped[Organization] = relationship(lazy="joined")
+    creator: Mapped[User] = relationship(lazy="joined", foreign_keys=[created_by])
+
+
+class TrackerConnection(TimestampMixin, Base):
+    """A project's link to one issue tracker (Jira or GitHub Issues). Only
+    non-secret settings live in ``config``; the API token is encrypted in
+    ``secret_enc`` and never returned."""
+
+    __tablename__ = "tracker_connections"
+    __table_args__ = (UniqueConstraint("project_id", name="uq_tracker_connection_project"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)  # jira | github
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    secret_enc: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class FindingIssueLink(TimestampMixin, Base):
+    """The external issue filed for a finding, and its last known state."""
+
+    __tablename__ = "finding_issue_links"
+    __table_args__ = (UniqueConstraint("finding_id", name="uq_finding_issue_link_finding"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(16), nullable=False)
+    external_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    url: Mapped[str] = mapped_column(String(2048), nullable=False, default="")
+    # open | closed | unknown, plus the tracker's own wording ("In Review").
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    state_detail: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sync_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # When the "closed in RiftScope" comment was posted (best effort), and how
+    # many times posting it has failed.
+    closed_comment_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    closed_comment_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)

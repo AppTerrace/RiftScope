@@ -1,12 +1,13 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from app.deps import DbSession, require
-from app.models import User
+from app import audit
+from app.deps import DbSession, HumanOnly, client_ip, require
+from app.models import Organization, User
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
 from app.schemas import RoleOut, UserCreateIn, UserOut, UserUpdateIn
 from app.security import hash_password
@@ -16,6 +17,9 @@ router = APIRouter(tags=["users"])
 
 UserReader = Annotated[User, Depends(require(Permission.USERS_READ))]
 UserManager = Annotated[User, Depends(require(Permission.USERS_MANAGE))]
+
+_ORG_REQUIRED = "Choose the organization this client viewer belongs to"
+_ORG_NOT_ALLOWED = "Only a client viewer is assigned to an organization"
 
 
 @router.get("/roles", response_model=list[RoleOut])
@@ -29,20 +33,59 @@ def list_users(_: UserReader, db: DbSession) -> list[UserOut]:
     return [user_out(u) for u in users]
 
 
-@router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def create_user(body: UserCreateIn, _: UserManager, db: DbSession) -> UserOut:
+def _organization_for(
+    db: DbSession, role: Role, organization_id: uuid.UUID | None
+) -> uuid.UUID | None:
+    """The organization a user of ``role`` is pinned to.
+
+    A client viewer sees exactly one organization, so it must name one that
+    exists. Staff roles see every organization and are never pinned: a pin on
+    them would be invisible in the UI and only half-enforced.
+    """
+    if role != Role.CLIENT_VIEWER:
+        if organization_id is not None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _ORG_NOT_ALLOWED)
+        return None
+    if organization_id is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, _ORG_REQUIRED)
+    if db.get(Organization, organization_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
+    return organization_id
+
+
+@router.post(
+    "/users", response_model=UserOut, status_code=status.HTTP_201_CREATED, dependencies=[HumanOnly]
+)
+def create_user(body: UserCreateIn, actor: UserManager, db: DbSession, request: Request) -> UserOut:
     user = User(
         email=body.email,
         name=body.name,
         role=body.role,
+        organization_id=_organization_for(db, body.role, body.organization_id),
         password_hash=hash_password(body.password) if body.password else None,
     )
     db.add(user)
     try:
-        db.commit()
+        db.flush()
     except IntegrityError as e:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "A user with that email exists") from e
+    audit.record(
+        db,
+        actor=actor,
+        action="user.create",
+        entity_type="user",
+        entity_id=user.id,
+        ip=client_ip(request),
+        details={
+            "email": user.email,
+            "role": user.role.value,
+            "organization_id": str(user.organization_id) if user.organization_id else None,
+            # Whether a password was set, never the password itself.
+            "has_password": user.password_hash is not None,
+        },
+    )
+    db.commit()
     return user_out(user)
 
 
@@ -55,9 +98,9 @@ def _active_admin_count(db: DbSession) -> int:
     )
 
 
-@router.patch("/users/{user_id}", response_model=UserOut)
+@router.patch("/users/{user_id}", response_model=UserOut, dependencies=[HumanOnly])
 def update_user(
-    user_id: uuid.UUID, body: UserUpdateIn, actor: UserManager, db: DbSession
+    user_id: uuid.UUID, body: UserUpdateIn, actor: UserManager, db: DbSession, request: Request
 ) -> UserOut:
     user = db.get(User, user_id)
     if user is None:
@@ -73,13 +116,56 @@ def update_user(
     if user.id == actor.id and (body.is_active is False or body.role not in (None, Role.ADMIN)):
         raise HTTPException(status.HTTP_409_CONFLICT, "You cannot demote or disable yourself")
 
+    new_role = body.role if body.role is not None else user.role
+    org_given = "organization_id" in body.model_fields_set
+    if org_given:
+        new_org = _organization_for(db, new_role, body.organization_id)
+    elif new_role != user.role:
+        # Becoming a client viewer needs an organization in the same request;
+        # leaving that role drops the pin, since staff see every organization.
+        keep = user.organization_id if new_role == Role.CLIENT_VIEWER else None
+        new_org = _organization_for(db, new_role, keep)
+    else:
+        # Nothing about the pin was asked for; an account that predates the
+        # organization requirement can still be renamed or disabled.
+        new_org = user.organization_id
+
+    ip = client_ip(request)
+
+    def log(action: str, details: dict[str, object]) -> None:
+        audit.record(
+            db,
+            actor=actor,
+            action=action,
+            entity_type="user",
+            entity_id=user.id,
+            ip=ip,
+            details={"email": user.email, **details},
+        )
+
+    revoke = False
     if body.name is not None:
         user.name = body.name
-    if body.role is not None and body.role != user.role:
-        user.role = body.role
-        user.session_version += 1
+    if new_role != user.role:
+        log("user.role_change", {"from": user.role.value, "to": new_role.value})
+        user.role = new_role
+        revoke = True
+    if new_org != user.organization_id:
+        log(
+            "user.organization_change",
+            {
+                "from": str(user.organization_id) if user.organization_id else None,
+                "to": str(new_org) if new_org else None,
+            },
+        )
+        user.organization_id = new_org
+        revoke = True
     if body.is_active is not None and body.is_active != user.is_active:
+        log("user.activate" if body.is_active else "user.deactivate", {})
         user.is_active = body.is_active
+        revoke = True
+    if revoke:
+        # What the user may see or do changed: end their outstanding sessions.
         user.session_version += 1
     db.commit()
     return user_out(user)

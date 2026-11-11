@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { SEVERITY_ORDER } from "@/lib/labels";
 import { toast } from "@/lib/toast";
@@ -36,6 +37,7 @@ const EMPTY = {
 };
 
 export function ManualFindingDialog() {
+  const { can } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
@@ -63,6 +65,9 @@ export function ManualFindingDialog() {
 
   const set = (k: keyof typeof form, v: string) => setForm((f) => ({ ...f, [k]: v }));
   const valid = form.target_id && form.title.trim();
+
+  // Recording a finding is findings:write; readers and triagers would only get a 403.
+  if (!can("findings:write")) return null;
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setForm({ ...EMPTY }); }}>

@@ -1,0 +1,65 @@
+"""The scan worker: ``python -m app.worker``.
+
+Run next to an API started with ``RS_SCAN_WORKER=external``. The API then only
+queues approved scans; this process claims them from the database, runs them,
+and fires due schedules. It shares nothing with the API but the database:
+
+  - the queue is claimed with ``SELECT … FOR UPDATE SKIP LOCKED``;
+  - the kill switch and per-scan stop requests are read from the database
+    every ``RS_SCAN_POLL_SECONDS`` and applied to the running scans;
+  - at startup it fails only the scans *this* worker (``RS_SCAN_WORKER_ID``)
+    left running when it last stopped. Queued scans are kept and run.
+
+Stopping the worker ends the scans it is running; they are reported as
+interrupted when it starts again.
+"""
+
+from __future__ import annotations
+
+import logging
+import signal
+import threading
+
+from app.db import get_sessionmaker
+from app.scanning import dispatch, killswitch, runner
+
+log = logging.getLogger("riftscope.worker")
+
+
+def startup(owner: str) -> int:
+    """Sync the kill switch and close out the scans this worker had claimed
+    when it last stopped. Returns how many were marked interrupted."""
+    with get_sessionmaker()() as db:
+        killswitch.sync_from_db(db)
+        interrupted = runner.recover_interrupted(db, owner=owner)
+        db.commit()
+    return interrupted
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    owner = dispatch.owner_id(worker=True)
+    interrupted = startup(owner)
+    if interrupted:
+        log.warning("marked %d scan(s) interrupted by the last shutdown as failed", interrupted)
+    loop = dispatch.ExecutorLoop(get_sessionmaker(), owner)
+
+    def _stop(signum: int, _frame: object) -> None:
+        log.info("signal %d: stopping the scan worker", signum)
+        loop.stop()
+
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _stop)
+        signal.signal(signal.SIGINT, _stop)
+    log.info(
+        "scan worker '%s' started (poll %.1fs, schedules every %.0fs)",
+        owner,
+        loop.poll_seconds,
+        loop.tick_seconds,
+    )
+    loop.run_forever()
+    log.info("scan worker '%s' stopped", owner)
+
+
+if __name__ == "__main__":
+    main()

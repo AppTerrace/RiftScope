@@ -8,7 +8,9 @@ from datetime import date, datetime
 from docx import Document
 from docx.shared import Pt, RGBColor
 
+from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.i18n import sev_label, status_label, t
+from app.reporting.textsafe import scrub
 
 _SEV_HEX = {
     "critical": "C0392B",
@@ -134,12 +136,27 @@ def _finding_block(doc, f: dict, lang: str) -> None:
             cp = doc.add_paragraph(res["code_example"])
             cp.runs[0].font.name = "Consolas"
             cp.runs[0].font.size = Pt(8)
+        if res.get("engine_advice"):
+            doc.add_paragraph(f"{t(lang, 'res.engine_advice')}: {res['engine_advice']}")
+        if res.get("verify"):
+            doc.add_paragraph(t(lang, "res.verify")).runs[0].bold = True
+            for step in res["verify"]:
+                if step["run"]:
+                    vp = doc.add_paragraph(step["run"])
+                    vp.runs[0].font.name = "Consolas"
+                    vp.runs[0].font.size = Pt(8)
+                    doc.add_paragraph(f"{t(lang, 'res.expect')}: {step['expect']}")
+                else:
+                    doc.add_paragraph(step["expect"])
     doc.add_paragraph()
 
 
 def render_docx(
     dataset: dict, kind: str, lang: str, delta: dict | None = None, base_meta: dict | None = None
 ) -> bytes:
+    # python-docx raises on a control character anywhere in a run; one odd
+    # finding title must not fail the whole document.
+    dataset, delta = scrub(dataset), scrub(delta)
     doc = Document()
     doc.add_paragraph(t(lang, "common.tool_by") + " · " + t(lang, "common.confidential"))
     doc.add_heading(t(lang, f"title.{kind}"), level=0)
@@ -183,19 +200,28 @@ def render_docx(
         since = _fmt_dt(base_meta["generated_at"]) if base_meta else t(lang, "delta.baseline")
         doc.add_paragraph(f"{t(lang, 'delta.since')}: {since}")
         _stat_line(doc, dataset, lang)
-        groups = [
-            ("delta.new", d.get("new", [])),
-            ("delta.reopened", d.get("reopened", [])),
-            ("delta.resolved", d.get("newly_resolved", [])),
-            ("delta.accepted", d.get("newly_accepted", [])),
-            ("delta.still_open", d.get("still_open", [])),
-        ]
-        if not any(items for _, items in groups[:4]):
+        net = d.get("net_change", 0)
+        doc.add_paragraph(
+            t(
+                lang,
+                "delta.net",
+                n=f"{net:+d}",
+                base=d.get("open_base", 0),
+                now=d.get("open_now", 0),
+            )
+        )
+        groups = [(key, d.get(name, [])) for key, name in DELTA_GROUPS]
+        removed = d.get("removed", [])
+        # Everything but "still open" is a change.
+        if not removed and not any(items for key, items in groups if key != "delta.still_open"):
             doc.add_paragraph(t(lang, "delta.none"))
         for key, items in groups:
             if items:
                 doc.add_heading(f"{t(lang, key)} ({len(items)})", level=1)
                 _findings_table(doc, items, lang)
+            if key == "delta.closed_other" and removed:
+                titles = "; ".join(str(r.get("title") or r.get("id")) for r in removed)
+                doc.add_paragraph(t(lang, "delta.removed", n=len(removed), titles=titles))
     elif kind == "closure":
         eng = dataset["project"]
         doc.add_paragraph()

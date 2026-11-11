@@ -32,11 +32,44 @@ services:
       RS_OIDC_CLIENT_ID: ${RS_OIDC_CLIENT_ID:-}
       RS_OIDC_CLIENT_SECRET: ${RS_OIDC_CLIENT_SECRET:-}
       RS_OIDC_PROVIDER_NAME: ${RS_OIDC_PROVIDER_NAME:-SSO}
+      # Notifications: SMTP relay for email channels (blank host = email off),
+      # and the two switches that relax the webhook / Jira SSRF guard.
+      RS_SMTP_HOST: ${RS_SMTP_HOST:-}
+      RS_SMTP_PORT: ${RS_SMTP_PORT:-587}
+      RS_SMTP_USER: ${RS_SMTP_USER:-}
+      RS_SMTP_PASSWORD: ${RS_SMTP_PASSWORD:-}
+      RS_SMTP_FROM: ${RS_SMTP_FROM:-RiftScope <riftscope@localhost>}
+      RS_SMTP_STARTTLS: ${RS_SMTP_STARTTLS:-true}
+      RS_NOTIFY_ALLOW_HTTP: ${RS_NOTIFY_ALLOW_HTTP:-false}
+      RS_NOTIFY_ALLOW_PRIVATE: ${RS_NOTIFY_ALLOW_PRIVATE:-false}
     depends_on:
       db:
         condition: service_healthy
     expose:
       - "8000"
+
+  # OPTIONAL — a separate scan worker, so restarting the api does not end
+  # running scans. By default (nothing below enabled) the api process runs
+  # scans itself. To use it: uncomment this service, add
+  #   RS_SCAN_WORKER: external
+  # to the api service's environment above, and give both services the same
+  # content volume (RS_OFFLINE_DATA_DIR) if you use Nuclei templates or content
+  # bundles. See deploy/README.md, "Running scans in a separate worker".
+  #
+  # worker:
+  #   build: ./api
+  #   command: ["uv", "run", "python", "-m", "app.worker"]
+  #   environment:
+  #     RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:-riftscope}@db:5432/riftscope
+  #     RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
+  #     RS_ENV: ${RS_ENV:-development}
+  #     RS_SCAN_WORKER: external
+  #     # RS_SCAN_WORKER_ID: worker-1   # give each worker its own id if you run several
+  #   depends_on:
+  #     db:
+  #       condition: service_healthy
+  #     api:
+  #       condition: service_started   # the api applies the database migrations
 
   web:
     build: ./web

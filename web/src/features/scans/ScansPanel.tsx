@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Radar } from "lucide-react";
+import { GitCompareArrows, Radar } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Badge,
+  Button,
+  Checkbox,
   EmptyState,
   ErrorState,
   Pagination,
@@ -31,17 +33,22 @@ import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanProfile, ScanRow, ScanStatus } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
 import { useSort } from "@/lib/useSort";
+import { scanStatusLabel } from "./queue";
 import { ScanActions } from "./ScanActions";
+import { ScanCompareDialog } from "./ScanCompareDialog";
 import { ScanDetailDialog } from "./ScanDetailDialog";
 
 const PAGE_SIZE = 5;
-const LIVE = new Set(["approved", "running"]);
+// Approved and not finished — waiting in the queue counts: the row must turn live by itself.
+const LIVE = new Set(["approved", "queued", "running"]);
+// Runs that have a findings report to compare (a halted or stopped run keeps what it found).
+const COMPARABLE = new Set(["completed", "killed", "cancelled"]);
 
 type SortKey = "scan" | "status" | "findings" | "requests" | "when";
 
 const SORT: Record<SortKey, (s: ScanRow) => string | number | null> = {
   scan: (s) => `${SCAN_PROFILE[s.profile].label} ${SCAN_INTENSITY[s.intensity].label}`,
-  status: (s) => SCAN_STATUS[s.status].label,
+  status: (s) => `${SCAN_STATUS[s.status].label} ${String(s.queue_position ?? 0).padStart(6, "0")}`,
   findings: (s) => (s.status === "completed" ? s.findings_total : null),
   requests: (s) => s.requests_made,
   when: (s) => Date.parse(s.created_at),
@@ -52,15 +59,22 @@ export function ScansPanel({ targetId }: { targetId: string }) {
   const [selected, setSelected] = useState<Scan | null>(null);
   const [status, setStatus] = useState<ScanStatus | "all">("all");
   const [profile, setProfile] = useState<ScanProfile | "all">("all");
+  // Up to two scans ticked for comparison (ids, oldest tick first), and the open comparison.
+  const [picked, setPicked] = useState<string[]>([]);
+  const [comparing, setComparing] = useState<[ScanRow, ScanRow] | null>(null);
   const qc = useQueryClient();
   const query = useQuery({
-    queryKey: ["target", targetId, "scans"],
-    queryFn: () => api.get<ScanRow[]>(`/targets/${targetId}/scans`),
+    // The newest page with the server's total (a scheduled target outgrows one
+    // page); under the same key prefix the other "target scans" queries use.
+    queryKey: ["target", targetId, "scans", "page"],
+    queryFn: () => api.getPage<ScanRow>(`/targets/${targetId}/scans`),
     // Follow a run to its end; without this the row would say "Running" until a reload.
-    refetchInterval: (q) => ((q.state.data ?? []).some((s) => LIVE.has(s.status)) ? 1500 : false),
+    refetchInterval: (q) => ((q.state.data?.items ?? []).some((s) => LIVE.has(s.status)) ? 1500 : false),
   });
+  const all = useMemo(() => query.data?.items ?? [], [query.data]);
+  const total = query.data?.total ?? all.length;
   // When the last live run ends, what it found belongs on this page straight away.
-  const liveRuns = (query.data ?? []).filter((s) => LIVE.has(s.status)).length;
+  const liveRuns = all.filter((s) => LIVE.has(s.status)).length;
   const hadLive = useRef(false);
   useEffect(() => {
     if (hadLive.current && liveRuns === 0) {
@@ -72,7 +86,10 @@ export function ScansPanel({ targetId }: { targetId: string }) {
     hadLive.current = liveRuns > 0;
   }, [liveRuns, qc, targetId]);
 
-  const all = useMemo(() => query.data ?? [], [query.data]);
+  // Ticking a third scan replaces the one ticked first.
+  const togglePick = (id: string) =>
+    setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2)));
+  const pickedScans = picked.map((id) => all.find((s) => s.id === id)).filter((s): s is ScanRow => !!s);
   // Offer only the statuses and profiles these scans actually have.
   const statuses = useMemo(() => [...new Set(all.map((s) => s.status))], [all]);
   const profiles = useMemo(() => [...new Set(all.map((s) => s.profile))], [all]);
@@ -98,8 +115,13 @@ export function ScansPanel({ targetId }: { targetId: string }) {
         title="Scans"
         actions={
           all.length > 0 ? (
-            <Badge tone="outline" mono>
-              {all.length} {all.length === 1 ? "run" : "runs"}
+            <Badge
+              tone="outline"
+              mono
+              title={total > all.length ? `The newest ${all.length} are listed here` : undefined}
+            >
+              {total > all.length && `newest ${all.length} of `}
+              {total.toLocaleString()} {total === 1 ? "run" : "runs"}
             </Badge>
           ) : undefined
         }
@@ -137,6 +159,22 @@ export function ScansPanel({ targetId }: { targetId: string }) {
               </SelectContent>
             </Select>
           </div>
+          {/* Tick two runs in the list to see what each reported that the other did not. */}
+          <div className="ml-auto flex items-center gap-1.5">
+            {pickedScans.length > 0 && (
+              <Button size="sm" variant="ghost" onClick={() => setPicked([])}>
+                Clear
+              </Button>
+            )}
+            <Button
+              size="sm"
+              disabled={pickedScans.length !== 2}
+              title={pickedScans.length === 2 ? undefined : "Tick two scans in the list to compare them"}
+              onClick={() => setComparing([pickedScans[0]!, pickedScans[1]!])}
+            >
+              <GitCompareArrows /> Compare{pickedScans.length > 0 ? ` · ${pickedScans.length} of 2` : ""}
+            </Button>
+          </div>
         </PanelToolbar>
         {filtered.length === 0 ? (
           <EmptyState icon={Radar} title="No scans match" description="Try a different filter." />
@@ -159,15 +197,47 @@ export function ScansPanel({ targetId }: { targetId: string }) {
               return (
                 <Tr key={s.id} className="cursor-pointer" onClick={() => setSelected(s)}>
                   <Td>
-                    <div className="text-sm text-fg">{SCAN_PROFILE[s.profile].label}</div>
-                    <div className="text-xs text-fg-subtle">{SCAN_INTENSITY[s.intensity].label}</div>
-                    {/* The Status column folds in here when the table is narrow. */}
-                    <div className="mt-1 @sm:hidden">
-                      <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />
+                    <div className="flex items-start gap-2.5">
+                      {/* The tick box lives in this cell so the column layout stays as it was. */}
+                      <Checkbox
+                        className="mt-0.5"
+                        checked={picked.includes(s.id)}
+                        disabled={!COMPARABLE.has(s.status)}
+                        title={
+                          COMPARABLE.has(s.status)
+                            ? "Select to compare with another scan"
+                            : "Only a scan that ran has findings to compare"
+                        }
+                        aria-label={`Select the ${SCAN_PROFILE[s.profile].label} scan from ${relativeTime(s.created_at)} to compare`}
+                        onClick={(e) => e.stopPropagation()}
+                        onCheckedChange={() => togglePick(s.id)}
+                      />
+                      <div>
+                        {/* A real button, so the scan's details open from the keyboard too. */}
+                        <button
+                          type="button"
+                          className="block text-left text-sm text-fg hover:underline"
+                          aria-label={`Open scan details: ${SCAN_PROFILE[s.profile].label}, ${SCAN_INTENSITY[s.intensity].label}, ${scanStatusLabel(s)}, ${relativeTime(s.created_at)}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelected(s);
+                          }}
+                        >
+                          {SCAN_PROFILE[s.profile].label}
+                        </button>
+                        <div className="text-xs text-fg-subtle">
+                          {SCAN_INTENSITY[s.intensity].label}
+                          {s.schedule_id && " · scheduled"}
+                        </div>
+                        {/* The Status column folds in here when the table is narrow. */}
+                        <div className="mt-1 @sm:hidden">
+                          <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
+                        </div>
+                      </div>
                     </div>
                   </Td>
                   <Td>
-                    <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />
+                    <StatusDot tone={st.tone} label={scanStatusLabel(s)} pulse={s.status === "running"} />
                   </Td>
                   <Td className="font-mono text-xs tabular-nums text-fg">
                     {s.status === "completed" ? s.findings_total : "—"}
@@ -203,6 +273,7 @@ export function ScansPanel({ targetId }: { targetId: string }) {
         />
       )}
       <ScanDetailDialog scan={selected} open={!!selected} onOpenChange={(o) => !o && setSelected(null)} />
+      <ScanCompareDialog scans={comparing} open={!!comparing} onOpenChange={(o) => !o && setComparing(null)} />
     </Panel>
   );
 }

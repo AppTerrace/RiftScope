@@ -1,5 +1,6 @@
-"""Deterministic baseline checks. All are non-destructive (GET only) and flag,
-never exploit. Each yields RawFinding objects the normalizer turns into Findings.
+"""Deterministic baseline checks. All are non-destructive (GET, HEAD, OPTIONS,
+or a TLS handshake) and flag, never exploit. Each yields RawFinding objects the
+normalizer turns into Findings.
 
 A benign marker that is reflected or an error signature only *flags* an issue for
 a human to confirm; nothing here proves exploitation.
@@ -11,15 +12,18 @@ import re
 import secrets
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from dataclasses import field as dc_field
+from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, Severity, TestClass
+from app.scanning import markup
 from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveHit
 from app.scanning.header_rules import DEFAULT_HEADER_RULES, HeaderRule
 from app.scanning.normalize import RawFinding
+from app.scanning.tls_check import check_tls_certificate
 from app.scanning.transport import EgressDenied, RequestFailed, ScopedHttpClient, ScopedResponse
-from app.scanning.wordlists import DEFAULTS, Wordlists
+from app.scanning.wordlists import API_DOC_MARKERS, DEFAULTS, Wordlists
 
 
 @dataclass(frozen=True)
@@ -31,9 +35,30 @@ class CheckContext:
     wordlists: Wordlists = DEFAULTS
     header_rules: tuple[HeaderRule, ...] = DEFAULT_HEADER_RULES
     cve_matcher: Callable[[str], list[CveHit]] | None = None
+    # Whether the run carries a logged-in session. Some observations only mean
+    # something then (a signed-in page that caches may store account data).
+    authenticated: bool = False
+    # Plain GETs already made in this run, by URL. The header-reading checks
+    # (security headers, banner, cookies) all look at the same response, so the
+    # page is fetched once per run instead of once per check. Never shared
+    # between runs: build a fresh context for each scan or retest.
+    pages: dict[str, ScopedResponse | None] = dc_field(default_factory=dict, compare=False)
 
 
-DEFAULT_CONTEXT = CheckContext()
+# Checks whose probes are host-wide (fixed paths under the origin, or a property
+# of the site as a whole), so running them again for each Focus-scoped endpoint
+# would only repeat identical requests.
+HOST_LEVEL_CHECKS = frozenset(
+    {
+        TestClass.VERBOSE_ERRORS,
+        TestClass.DIRECTORY_LISTING,
+        TestClass.SENSITIVE_FILES,
+        TestClass.TRANSPORT_SECURITY,
+        TestClass.TLS_CERTIFICATE,
+        TestClass.WELL_KNOWN_FILES,
+        TestClass.API_EXPOSURE,
+    }
+)
 
 _VERSION_RE = re.compile(r"\d+\.\d+(\.\d+)?")
 _SEVERITY_ORDER = [Severity.INFO, Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL]
@@ -82,31 +107,6 @@ _KNOWN_VULNERABLE = [
         "PHP CGI before 5.3.12/5.4.2 allows argument injection leading to RCE (CVE-2012-1823).",
     ),
 ]
-_ERROR_SIGNATURES = [
-    "Traceback (most recent call last)",
-    "Exception in thread",
-    "java.lang.",
-    "org.springframework",
-    "System.Web",
-    "ASP.NET",
-    ".php on line",
-    "Warning: ",
-    "Fatal error:",
-    "Notice: Undefined",
-    "ORA-0",
-    "SQLSTATE[",
-    "SQL syntax",
-    "You have an error in your SQL",
-    "psycopg2.",
-    "MongoError",
-    "StackTrace",
-    "NullPointerException",
-    "undefined method",
-    "Uncaught Error",
-    "nginx/",
-    "Whitelabel Error Page",
-    "DEBUG = True",
-]
 _DIRLIST_SIGNATURES = ["<title>Index of /", "<h1>Index of /", "Directory listing for"]
 # A benign off-site marker; a Location pointing here proves an open redirect.
 _REDIRECT_MARKER = "riftscope-oob.example"
@@ -119,6 +119,13 @@ def _safe_get(
         return client.get(url, headers) if headers else client.get(url)
     except (RequestFailed, EgressDenied):
         return None
+
+
+def _page(client: ScopedHttpClient, url: str, ctx: CheckContext) -> ScopedResponse | None:
+    """The plain GET of ``url``, fetched at most once per run."""
+    if url not in ctx.pages:
+        ctx.pages[url] = _safe_get(client, url)
+    return ctx.pages[url]
 
 
 def _safe_request(client: ScopedHttpClient, method: str, url: str) -> ScopedResponse | None:
@@ -223,7 +230,7 @@ def weak_header_value(header: str, value: str) -> str | None:
 def check_security_headers(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    resp = _safe_get(client, base_url)
+    resp = _page(client, base_url, ctx)
     if resp is None:
         return
     headers = resp.headers
@@ -279,7 +286,7 @@ def check_security_headers(
 def check_banner_disclosure(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    resp = _safe_get(client, base_url)
+    resp = _page(client, base_url, ctx)
     if resp is None:
         return
     for header in ("server", "x-powered-by", "x-aspnet-version", "x-generator"):
@@ -347,7 +354,7 @@ def check_verbose_errors(
     resp = _safe_get(client, probe_url)
     if resp is None:
         return
-    for sig in _ERROR_SIGNATURES:
+    for sig in ctx.wordlists.error_signatures:
         if sig in resp.text:
             idx = resp.text.find(sig)
             snippet = resp.text[max(0, idx - 40) : idx + 160]
@@ -475,7 +482,7 @@ def _cookie_gaps(cookie: str, on_https: bool) -> tuple[str, list[str]] | None:
 def check_insecure_cookies(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    resp = _safe_get(client, base_url)
+    resp = _page(client, base_url, ctx)
     if resp is None:
         return
     raw = resp.headers.get("set-cookie", "")
@@ -841,6 +848,379 @@ def check_transport_security(
     )
 
 
+# ── Well-known files: security.txt and robots.txt ────────────────────────────
+
+# security.txt in its standard place, then the legacy one; and robots.txt.
+WELL_KNOWN_REQUESTS = 3
+_NO_IMPACT_CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"
+# Path words that say "not for the public". Matched against whole path segments
+# (and as the start of one), so "/latest/" is not "test" and "/blog/" is not "log".
+_ROBOTS_SENSITIVE = frozenset(
+    {
+        "admin", "administrator", "backup", "backups", "bak", "config", "conf", "private",
+        "secret", "secrets", "internal", "staging", "debug", "tmp", "temp", "old", "logs",
+        "log", "db", "database", "sql", "dump", "dumps", "passwords", "credentials", ".git",
+        ".svn", ".env", "phpmyadmin", "cgi-bin", "install", "setup", "console", "wp-admin",
+        "phpinfo", "server-status", "actuator", "export", "exports", "keys",
+    }
+)  # fmt: skip
+_ROBOTS_SENSITIVE_PREFIXES = ("admin", "backup", "secret", "private", "internal")
+_ROBOTS_RULE_RE = re.compile(r"^\s*(dis)?allow\s*:\s*(\S+)", re.IGNORECASE)
+_PATH_TOKEN_RE = re.compile(r"[/?&=*$]+")
+
+
+def _origin(base_url: str) -> str:
+    parts = urlsplit(base_url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _is_security_txt(resp: ScopedResponse) -> bool:
+    """A served security.txt (RFC 9116: a Contact field is mandatory), or a
+    redirect to one — sites commonly keep a single file on another host."""
+    if 300 <= resp.status < 400:
+        return "security.txt" in resp.headers.get("location", "").lower()
+    if resp.status != 200 or markup.looks_like_html(
+        resp.headers.get("content-type", ""), resp.text
+    ):
+        return False
+    return any(line.strip().lower().startswith("contact:") for line in resp.text.splitlines())
+
+
+def sensitive_robots_paths(body: str) -> list[str]:
+    """The Allow/Disallow rules of a robots.txt that point at sensitive-looking
+    places, as written (``Disallow: /admin/``), without repeats."""
+    hits: list[str] = []
+    for line in body.splitlines():
+        m = _ROBOTS_RULE_RE.match(line.split("#", 1)[0])
+        if m is None:
+            continue
+        path = m.group(2)
+        tokens = [t.lower() for t in _PATH_TOKEN_RE.split(path) if t]
+        if any(t in _ROBOTS_SENSITIVE or t.startswith(_ROBOTS_SENSITIVE_PREFIXES) for t in tokens):
+            rule = f"{'Disallow' if m.group(1) else 'Allow'}: {path[:200]}"
+            if rule not in hits:
+                hits.append(rule)
+    return hits
+
+
+def check_well_known_files(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """The two files a site publishes about itself: is there a security.txt
+    telling researchers where to report a problem, and does robots.txt hand out
+    a map of the places the owner would rather nobody looked?"""
+    origin = _origin(base_url)
+    published = False
+    answered = False
+    for path in ("/.well-known/security.txt", "/security.txt"):
+        resp = _safe_get(client, origin + path)
+        if resp is None:
+            continue
+        answered = True
+        if _is_security_txt(resp):
+            published = True
+            break
+    # No answer at all is not "missing": the target was not reachable.
+    if answered and not published:
+        yield RawFinding(
+            title="No security.txt published",
+            description=(
+                "The site has no /.well-known/security.txt (RFC 9116). Someone who finds a "
+                "vulnerability has no stated way to report it, so reports go to the wrong "
+                "inbox, get published, or are never sent."
+            ),
+            severity=Severity.INFO,
+            confidence=Confidence.HIGH,
+            cwe="CWE-0",  # an absent courtesy, not a weakness class
+            owasp_category="",
+            cvss_vector=_NO_IMPACT_CVSS,
+            endpoint="/.well-known/security.txt",
+            param="security.txt",
+            evidence="Neither /.well-known/security.txt nor /security.txt serves a file with a "
+            "Contact field.",
+        )
+
+    robots = _page(client, origin + "/robots.txt", ctx)
+    if robots is None or robots.status != 200:
+        return
+    body = robots.text or ""
+    if markup.looks_like_html(robots.headers.get("content-type", ""), body):
+        return  # an HTML page answering for /robots.txt is not a robots file
+    rules = sensitive_robots_paths(body)
+    if rules:
+        yield RawFinding(
+            title="robots.txt discloses sensitive-looking paths",
+            description=(
+                f"robots.txt names {len(rules)} path(s) that look like administrative, backup "
+                "or internal areas. The file is public and is the first thing an attacker "
+                "reads: hiding a path from search engines here advertises it to everyone "
+                "else. A human should check that each path is protected by authentication."
+            ),
+            severity=Severity.INFO,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-200",
+            owasp_category="A05:2021",
+            cvss_vector=_NO_IMPACT_CVSS,
+            endpoint="/robots.txt",
+            param="disallow",
+            evidence="\n".join(rules[:15])
+            + (f"\n… and {len(rules) - 15} more" if len(rules) > 15 else ""),
+        )
+
+
+# ── Page content: mixed content, subresource integrity, caching ──────────────
+
+# Loaded over HTTP these can rewrite the page (or receive what it submits).
+_ACTIVE_MIXED = frozenset({"script", "iframe", "frame", "object", "embed", "form"})
+
+
+def _without_query(url: str) -> str:
+    """A resource URL for evidence: query strings often carry API keys."""
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def _resource_url(page_url: str, doc: markup.Document, raw: str) -> str | None:
+    """The absolute http(s) URL a resource reference resolves to, or None for
+    data:, javascript:, mailto: and the like (or an unparsable reference)."""
+    try:
+        resolved = urljoin(urljoin(page_url, doc.base_href) if doc.base_href else page_url, raw)
+        scheme = urlsplit(resolved).scheme.lower()
+    except ValueError:
+        return None
+    return resolved if scheme in ("http", "https") else None
+
+
+def check_page_content(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """What the page itself gives away, read from the fetch the header checks
+    already made (this check sends nothing of its own):
+
+    - an HTTPS page that loads scripts, styles, frames or images over HTTP;
+    - scripts and styles from another origin with no ``integrity`` attribute,
+      so whoever controls that origin controls the page;
+    - on an authenticated scan, a page served without ``Cache-Control:
+      no-store`` or ``private``, which a shared cache or the browser may keep."""
+    resp = _page(client, base_url, ctx)
+    if resp is None or resp.status != 200:
+        return
+    endpoint = urlsplit(base_url).path or "/"
+    ctype = resp.headers.get("content-type", "")
+    body = resp.text or ""
+    is_html = markup.looks_like_html(ctype, body)
+
+    if is_html:
+        doc = markup.parse(body)
+        page = urlsplit(base_url)
+        csp = resp.headers.get("content-security-policy", "").lower()
+        upgraded = "upgrade-insecure-requests" in csp or "block-all-mixed-content" in csp
+        if page.scheme.lower() == "https" and not upgraded:
+            insecure: list[tuple[str, str]] = []
+            for res in doc.resources:
+                # Only a reference that says http:// outright: a relative or
+                # scheme-relative one inherits the page's HTTPS.
+                if not res.url.lower().startswith("http://"):
+                    continue
+                if res.tag == "link" and not res.is_stylesheet:
+                    continue  # rel=canonical, alternate, icon …: not loaded as code
+                item = (res.tag, _without_query(res.url))
+                if item not in insecure:
+                    insecure.append(item)
+            if insecure:
+                active = [i for i in insecure if i[0] in _ACTIVE_MIXED or i[0] == "link"]
+                yield RawFinding(
+                    title="Mixed content: HTTPS page loads resources over HTTP",
+                    description=(
+                        f"The page is served over HTTPS but references {len(insecure)} "
+                        "resource(s) over plain HTTP"
+                        + (
+                            f", {len(active)} of them active content (scripts, styles, frames "
+                            "or a form target). Anyone on the network path can replace that "
+                            "content and take over the page; browsers block most of it, which "
+                            "breaks the page instead."
+                            if active
+                            else ". They are passive (images or media): they can be swapped "
+                            "or observed on the network, and browsers mark the page not secure."
+                        )
+                    ),
+                    severity=Severity.MEDIUM if active else Severity.LOW,
+                    confidence=Confidence.HIGH,
+                    cwe="CWE-319",
+                    owasp_category="A02:2021",
+                    cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+                    endpoint=endpoint,
+                    param="mixed-content",
+                    evidence="\n".join(f"<{tag}> {url[:200]}" for tag, url in insecure[:10]),
+                )
+
+        def host_port(u) -> tuple[str, int]:
+            return (u.hostname or "").lower(), u.port or (80 if u.scheme == "http" else 443)
+
+        own = host_port(page)
+        unpinned: list[str] = []
+        for res in doc.resources:
+            if not (res.tag == "script" or res.is_stylesheet):
+                continue
+            target = _resource_url(base_url, doc, res.url)
+            if target is None:
+                continue
+            if host_port(urlsplit(target)) == own:
+                continue  # same host: not a third party's to change
+            if res.attrs.get("integrity", "").strip():
+                continue
+            shown = f"<{res.tag}> {_without_query(target)[:200]}"
+            if shown not in unpinned:
+                unpinned.append(shown)
+        if unpinned:
+            yield RawFinding(
+                title="Cross-origin scripts or styles loaded without Subresource Integrity",
+                description=(
+                    f"The page loads {len(unpinned)} script(s) or stylesheet(s) from another "
+                    "origin with no integrity attribute. If that origin (a CDN, an analytics "
+                    "vendor) is compromised or serves a changed file, the new code runs in "
+                    "this site's pages with full access to them."
+                ),
+                severity=Severity.LOW,
+                confidence=Confidence.HIGH,
+                cwe="CWE-353",
+                owasp_category="A08:2021",
+                cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+                endpoint=endpoint,
+                param="subresource-integrity",
+                evidence="\n".join(unpinned[:10])
+                + (f"\n… and {len(unpinned) - 10} more" if len(unpinned) > 10 else ""),
+            )
+
+    # Only an authenticated run can say the page was served to a signed-in user.
+    if ctx.authenticated and (is_html or "json" in ctype.lower() or "xml" in ctype.lower()):
+        cache_control = resp.headers.get("cache-control", "")
+        directives = {d.strip().split("=")[0].lower() for d in cache_control.split(",")}
+        if not directives & {"no-store", "private"}:
+            yield RawFinding(
+                title="Authenticated page served without Cache-Control: no-store",
+                description=(
+                    "This response was fetched with the scan's signed-in session and does not "
+                    "say no-store or private, so a shared proxy or CDN may keep it and serve "
+                    "it to someone else, and the browser keeps a copy after sign-out. A human "
+                    "must confirm the page shows account data — a public page behind the same "
+                    "session is fine to cache."
+                ),
+                severity=Severity.LOW,
+                confidence=Confidence.LOW,
+                cwe="CWE-525",
+                owasp_category="A04:2021",
+                cvss_vector="CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                endpoint=endpoint,
+                param="cache-control",
+                evidence=f"Cache-Control: {cache_control[:200] or '(not set)'}",
+            )
+
+
+# ── API exposure: documentation and GraphQL introspection ────────────────────
+
+# Common GraphQL endpoints. Asked with GET only: a POST is a state-changing
+# method and is refused on a non-destructive scan by design.
+GRAPHQL_PATHS: tuple[str, ...] = (
+    "/graphql",
+    "/api/graphql",
+    "/v1/graphql",
+    "/graphql/v1",
+    "/gql",
+    "/query",
+)
+# The smallest introspection query: asks only for the name of the query type.
+_INTROSPECTION_QUERY = "{__schema{queryType{name}}}"
+
+
+def check_api_exposure(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """Is the API's own description of itself public?
+
+    Fetches the usual Swagger / OpenAPI locations (an editable probe list) and
+    asks the common GraphQL endpoints one read-only introspection question."""
+    parts = urlsplit(base_url)
+    origin = _origin(base_url)
+    session = (
+        " The scan was authenticated: check whether it is also served without signing in."
+        if ctx.authenticated
+        else ""
+    )
+    # What the server says for a path that cannot exist, asked on first need.
+    catch_all: list[str | None] = []
+
+    def is_catch_all(body: str) -> bool:
+        if not catch_all:
+            probe = urlunsplit(
+                (parts.scheme, parts.netloc, f"/riftscope-absent-{secrets.token_hex(4)}", "", "")
+            )
+            miss = _safe_get(client, probe)
+            catch_all.append(miss.text or "" if miss is not None and miss.status == 200 else None)
+        return catch_all[0] is not None and _same_page(body, catch_all[0])
+
+    for path, signature in ctx.wordlists.api_docs:
+        resp = _safe_get(client, origin + path)
+        if resp is None or resp.status != 200:
+            continue
+        body = resp.text or ""
+        if signature is not None:
+            matched = signature if signature in body else None
+        else:
+            matched = next((m for m in API_DOC_MARKERS if m in body), None)
+        # A single-page app answers every path with its shell; if that shell
+        # happens to carry the marker, it is still not documentation at this path.
+        if matched is None or is_catch_all(body):
+            continue
+        yield RawFinding(
+            title=f"API documentation exposed: {path}",
+            description=(
+                f"{path} serves the API's description or its interactive console. It lists "
+                "every endpoint, parameter and data model, which is the map an attacker "
+                "would otherwise have to work out by guessing. That is intended for a public "
+                "API and an exposure for an internal one — a human must decide which this is."
+                + session
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-200",
+            owasp_category="A05:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+            endpoint=path,
+            param="api-docs",
+            evidence=f"GET {path} -> HTTP 200; matched {matched!r}; body starts: {body[:120]!r}",
+        )
+
+    query = urlencode({"query": _INTROSPECTION_QUERY})
+    for path in GRAPHQL_PATHS:
+        resp = _safe_get(client, f"{origin}{path}?{query}")
+        if resp is None or resp.status != 200:
+            continue
+        body = resp.text or ""
+        # The answer to the question asked — not a page that merely echoes it.
+        if '"__schema"' not in body or '"queryType"' not in body or "{__schema{" in body:
+            continue
+        yield RawFinding(
+            title="GraphQL introspection is enabled",
+            description=(
+                f"The GraphQL endpoint at {path} answers introspection queries, so anyone who "
+                "can reach it can download the whole schema: every type, field, query and "
+                "mutation, including ones no client uses. Useful in development; in "
+                "production it hands over the map of the API." + session
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cwe="CWE-200",
+            owasp_category="A05:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+            endpoint=path,
+            param="introspection",
+            evidence=f"GET {path}?query={_INTROSPECTION_QUERY} -> HTTP 200; "
+            f"body starts: {body[:160]!r}",
+        )
+        return  # one endpoint answering is the finding; the rest need not be asked
+
+
 CHECKS = {
     TestClass.SECURITY_HEADERS: check_security_headers,
     TestClass.BANNER_DISCLOSURE: check_banner_disclosure,
@@ -853,19 +1233,34 @@ CHECKS = {
     TestClass.CORS_MISCONFIG: check_cors_misconfig,
     TestClass.HTTP_METHODS: check_http_methods,
     TestClass.TRANSPORT_SECURITY: check_transport_security,
+    TestClass.TLS_CERTIFICATE: check_tls_certificate,
+    TestClass.WELL_KNOWN_FILES: check_well_known_files,
+    TestClass.PAGE_CONTENT: check_page_content,
+    TestClass.API_EXPOSURE: check_api_exposure,
 }
+
+
+def iter_check(
+    test_class: TestClass,
+    client: ScopedHttpClient,
+    base_url: str,
+    ctx: CheckContext | None = None,
+) -> Iterator[RawFinding]:
+    """Run one check, yielding each finding as it is produced — so a run that is
+    halted part-way through keeps what the check had already found."""
+    fn = CHECKS.get(test_class)
+    if fn is None:
+        return
+    # No context given: built-in defaults, with a page cache of its own.
+    for rf in fn(client, base_url, ctx if ctx is not None else CheckContext()):
+        rf.test_class = test_class.value  # stamp so a retest can re-run just this check
+        yield rf
 
 
 def run_check(
     test_class: TestClass,
     client: ScopedHttpClient,
     base_url: str,
-    ctx: CheckContext = DEFAULT_CONTEXT,
+    ctx: CheckContext | None = None,
 ) -> list[RawFinding]:
-    fn = CHECKS.get(test_class)
-    if fn is None:
-        return []
-    out = list(fn(client, base_url, ctx))
-    for rf in out:
-        rf.test_class = test_class.value  # stamp so a retest can re-run just this check
-    return out
+    return list(iter_check(test_class, client, base_url, ctx))

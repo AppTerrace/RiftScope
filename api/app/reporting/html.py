@@ -20,6 +20,7 @@ import math
 from datetime import date, datetime
 from html import escape as _e
 
+from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.i18n import sev_label, status_label, t
 
 SEV_ORDER = ["critical", "high", "medium", "low", "info"]
@@ -119,6 +120,7 @@ p { margin: 0 0 8px; }
 /* narrative + tiles */
 .summary { font-size: 11.5px; line-height: 1.6; margin: 0 0 14px; }
 .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 0 0 16px; }
+.tiles-6 { grid-template-columns: repeat(6, 1fr); }
 .tile { border: 1px solid #e3e6ea; border-radius: 6px; padding: 9px 11px; }
 .tile .n { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
 .tile .l { font-size: 8.5px; letter-spacing: 0.08em; text-transform: uppercase; color: #5b616b; margin-top: 3px; }
@@ -551,10 +553,30 @@ def _fix(f: dict, lang: str) -> str:
     summary = (
         f'<p class="muted" style="margin-bottom:6px">{_e(m["summary"])}</p>' if m["summary"] else ""
     )
+    # How the reader confirms the fix: a command and what it should show.
+    steps = "".join(
+        "<li>"
+        + (f"<code>{_e(v['run'])}</code><br>" if v["run"] else "")
+        + (_e(t(lang, "res.expect")) + ": " if v["run"] else "")
+        + f"{_e(v['expect'])}</li>"
+        for v in m.get("verify", [])
+    )
+    verify = (
+        f'<div style="margin:4px 0 6px"><div class="k">{_e(t(lang, "res.verify"))}</div>'
+        f'<ol style="margin:2px 0 0 16px;padding:0">{steps}</ol></div>'
+        if steps
+        else ""
+    )
+    engine = (
+        f'<div style="margin:4px 0 6px"><div class="k">{_e(t(lang, "res.engine_advice"))}</div>'
+        f"{_e(m['engine_advice'])}</div>"
+        if m.get("engine_advice")
+        else ""
+    )
     return (
         f'<div class="fix blk"><div class="head"><b>{_e(t(lang, "res.title"))}: {_e(m["title"])}</b>'
         f'<span class="src">{_e(t(lang, "src." + m["source"]))}</span></div>{summary}'
-        f'<div class="cols">{cols}</div>{code}{refs}</div>'
+        f'<div class="cols">{cols}</div>{code}{engine}{verify}{refs}</div>'
     )
 
 
@@ -709,17 +731,15 @@ def _technical(dataset: dict, lang: str) -> str:
 def _delta(dataset: dict, lang: str, delta: dict | None, base_meta: dict | None) -> str:
     d = delta or {}
     since = _fmt_dt(base_meta["generated_at"]) if base_meta else t(lang, "delta.baseline")
-    groups = [
-        ("delta.new", d.get("new", [])),
-        ("delta.reopened", d.get("reopened", [])),
-        ("delta.resolved", d.get("newly_resolved", [])),
-        ("delta.accepted", d.get("newly_accepted", [])),
-        ("delta.no_longer_observed", d.get("no_longer_observed", [])),
-        ("delta.still_open", d.get("still_open", [])),
-    ]
+    groups = [(key, d.get(name, [])) for key, name in DELTA_GROUPS]
+    removed = d.get("removed", [])
+    # The six tiles are the groups that add up to the net change; findings that
+    # no longer exist at all are counted with the other closures.
     tiles = "".join(
-        f'<div class="tile"><div class="n">{len(items)}</div><div class="l">{_e(t(lang, key))}</div></div>'
-        for key, items in groups[:5]
+        f'<div class="tile"><div class="n">'
+        f"{len(items) + (len(removed) if key == 'delta.closed_other' else 0)}"
+        f'</div><div class="l">{_e(t(lang, key))}</div></div>'
+        for key, items in groups[:6]
     )
     sections = ""
     for key, items in groups:
@@ -727,14 +747,20 @@ def _delta(dataset: dict, lang: str, delta: dict | None, base_meta: dict | None)
             sections += _sec(
                 "·", t(lang, key), _plural(lang, len(items), "n.finding")
             ) + _key_findings(items, lang)
+        if key == "delta.closed_other" and removed:
+            titles = "; ".join(str(r.get("title") or r.get("id")) for r in removed)
+            sections += f"<p>{_e(t(lang, 'delta.removed', n=len(removed), titles=titles))}</p>"
     if not sections:
         sections = f"<p>{_e(t(lang, 'delta.none'))}</p>"
     net = d.get("net_change", 0)
+    net_line = t(
+        lang, "delta.net", n=f"{net:+d}", base=d.get("open_base", 0), now=d.get("open_now", 0)
+    )
     return (
         _cover(dataset, lang, "delta")
         + _sec("01", t(lang, "sec.changes"), f"{t(lang, 'delta.since')}: {since}")
-        + f'<p class="summary">{_e(t(lang, "delta.net", n=f"{net:+d}"))}</p>'
-        + f'<div class="tiles">{tiles}</div>'
+        + f'<p class="summary">{_e(net_line)}</p>'
+        + f'<div class="tiles tiles-6">{tiles}</div>'
         + sections
         + _overview(dataset, lang, "02")
     )

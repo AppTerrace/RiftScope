@@ -419,7 +419,7 @@ function RoleMatrix({ roles, current }: { roles: RoleInfo[]; current: Role }) {
 /* ── Page ────────────────────────────────────────────────────────── */
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const LIVE_SCAN = new Set(["awaiting_approval", "approved", "running"]);
+const LIVE_SCAN = new Set(["awaiting_approval", "approved", "queued", "running"]);
 
 const count = (n: number | undefined) => (n === undefined ? <Skeleton className="h-7 w-10" /> : n);
 

@@ -2,170 +2,100 @@
 
 This runs regardless of provider (self-hosted, hosted, or the built-in proposer):
 nothing sensitive should ever leave the deterministic core, and a hosted model is
-an external service. Redaction is deliberately aggressive — a false positive costs
-a model a little context; a false negative leaks a credential.
+an external service.
 
-Each match is replaced with a typed placeholder like ``[REDACTED:bearer_token]`` so
-the model still sees the *shape* of the evidence, and the audit record keeps a
-by-kind count (never the raw values) for after-the-fact transparency.
+Two layers, both applied to everything an agent gathers:
+
+1. Pattern redaction (``redact``) — the rules in :mod:`app.redaction`, shared
+   with the scan engine's evidence redaction, so a secret shape is masked the
+   same way wherever it is captured. Each match becomes a typed placeholder
+   like ``[REDACTED:bearer_token]`` and the audit record keeps a by-kind count.
+2. Credential scrubbing (``scrub_input`` / ``scrub_text``) — the exact secrets
+   RiftScope itself holds for the project's targets (a header value, a cookie,
+   an API key, a login password), using the scan engine's ``Scrubber``. Patterns
+   recognise the *shape* of a secret; this recognises the secrets we know, in
+   whatever shape a tester pasted them. The service applies it to the gathered
+   data and again to the finished prompt.
 """
 
 from __future__ import annotations
 
-import re
-from collections import Counter
-from collections.abc import Callable
-from dataclasses import dataclass, field
+import uuid
+from typing import Any
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-@dataclass
-class RedactionResult:
-    text: str
-    hits: dict[str, int] = field(default_factory=dict)
+from app.models import Target
+from app.redaction import RedactionResult, redact, redact_mapping
+from app.scanning.auth import AuthSession, Scrubber
 
-    @property
-    def total(self) -> int:
-        return sum(self.hits.values())
-
-
-def _mask(kind: str) -> str:
-    return f"[REDACTED:{kind}]"
-
-
-# Rules that need to preserve part of the match (a header name, a URL scheme) use a
-# replacement function; the rest are straight substitutions. Order matters — the
-# most specific / highest-entropy patterns run first so a broad rule can't shadow a
-# precise one.
-
-
-def _repl_header(kind: str):
-    def _fn(m: re.Match[str]) -> str:
-        return f"{m.group('name')}: {_mask(kind)}"
-
-    return _fn
-
-
-def _repl_url_creds(m: re.Match[str]) -> str:
-    return f"{m.group('scheme')}://{m.group('user')}:{_mask('url_password')}@"
-
-
-def _repl_assignment(m: re.Match[str]) -> str:
-    return f"{m.group('key')}{m.group('sep')}{_mask('secret')}"
-
-
-_Repl = str | Callable[[re.Match[str]], str]
-
-_RULES: list[tuple[str, re.Pattern[str], _Repl]] = [
-    # PEM private key blocks (multiline).
-    (
-        "private_key",
-        re.compile(
-            r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----.*?"
-            r"-----END (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----",
-            re.DOTALL,
-        ),
-        _mask("private_key"),
-    ),
-    # Authorization / Proxy-Authorization / Cookie headers — keep the header name.
-    (
-        "auth_header",
-        re.compile(r"(?P<name>(?:Proxy-)?Authorization):\s*[^\r\n]+", re.IGNORECASE),
-        _repl_header("auth_header"),
-    ),
-    (
-        "cookie",
-        re.compile(r"(?P<name>(?:Set-)?Cookie):\s*[^\r\n]+", re.IGNORECASE),
-        _repl_header("cookie"),
-    ),
-    # Bearer tokens anywhere (outside a header line).
-    ("bearer_token", re.compile(r"\bBearer\s+[A-Za-z0-9._\-]{8,}"), _mask("bearer_token")),
-    # JWTs (header.payload.signature).
-    (
-        "jwt",
-        re.compile(r"\beyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+"),
-        _mask("jwt"),
-    ),
-    # Well-known provider token shapes.
-    ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), _mask("aws_access_key")),
-    ("github_token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"), _mask("github_token")),
-    ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), _mask("slack_token")),
-    ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"), _mask("google_api_key")),
-    (
-        "stripe_key",
-        re.compile(r"\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}\b"),
-        _mask("stripe_key"),
-    ),
-    # Credentials embedded in a URL / connection string.
-    (
-        "url_password",
-        re.compile(r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]*)://(?P<user>[^:/@\s]+):[^@/\s]+@"),
-        _repl_url_creds,
-    ),
-    # key = value / key: "value" style secret assignments.
-    (
-        "secret",
-        re.compile(
-            r"(?P<key>(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|"
-            r"client[_-]?secret|token|private[_-]?key)\s*)(?P<sep>[:=]\s*)"
-            r"['\"]?[^\s'\"]{4,}['\"]?",
-            re.IGNORECASE,
-        ),
-        _repl_assignment,
-    ),
-    # PII: email addresses.
-    (
-        "email",
-        re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"),
-        _mask("email"),
-    ),
-    # Payment-card-like digit runs (13–16 digits, optional separators).
-    (
-        "card_number",
-        re.compile(r"\b(?:\d[ -]?){13,16}\b"),
-        _mask("card_number"),
-    ),
-    # Long high-entropy hex / base64 blobs that slipped past the specific rules.
-    (
-        "high_entropy",
-        re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b"),
-        _mask("high_entropy"),
-    ),
+__all__ = [
+    "RedactionResult",
+    "credential_scrubber",
+    "redact",
+    "redact_mapping",
+    "scrub_input",
+    "scrub_text",
 ]
 
-_EMAIL_KINDS = {"email"}
+_CREDENTIAL_MARK = "[REDACTED:credential]"
+# The shortest fragment of a stored secret worth masking on its own.
+_MIN_FRAGMENT = 8
 
 
-def redact(text: str | None, *, redact_pii: bool = True) -> RedactionResult:
-    """Return the text with secrets (and, by default, PII) masked, plus by-kind counts."""
-    if not text:
-        return RedactionResult(text or "", {})
-
-    counts: Counter[str] = Counter()
-    out = text
-    for kind, pattern, repl in _RULES:
-        if kind in _EMAIL_KINDS and not redact_pii:
-            continue
-
-        def _counting_repl(m: re.Match[str], _kind: str = kind, _repl: _Repl = repl) -> str:
-            # Don't re-redact (and double-count) a placeholder an earlier rule inserted.
-            if "[REDACTED:" in m.group(0):
-                return m.group(0)
-            counts[_kind] += 1
-            return _repl(m) if callable(_repl) else _repl
-
-        out = pattern.sub(_counting_repl, out)
-
-    return RedactionResult(out, dict(counts))
+def _fragments(secret: str) -> list[str]:
+    """The parts of a stored secret that are secrets by themselves: the token
+    in ``Bearer <token>``, each value in ``a=<v1>; b=<v2>``. A tester pasting
+    evidence rarely pastes the stored string whole."""
+    parts: list[str] = []
+    for chunk in secret.replace(";", " ").split():
+        parts.append(chunk)
+        if "=" in chunk:
+            parts.append(chunk.split("=", 1)[1])
+    return [p for p in parts if len(p) >= _MIN_FRAGMENT and p != secret]
 
 
-def redact_mapping(
-    values: dict[str, str | None], *, redact_pii: bool = True
-) -> tuple[dict[str, str], dict[str, int]]:
-    """Redact each value in a mapping, merging the by-kind counts."""
-    cleaned: dict[str, str] = {}
-    total: Counter[str] = Counter()
-    for key, value in values.items():
-        r = redact(value, redact_pii=redact_pii)
-        cleaned[key] = r.text
-        total.update(r.hits)
-    return cleaned, dict(total)
+def credential_scrubber(db: Session, project_id: uuid.UUID | None) -> Scrubber:
+    """A scrubber for every credential stored on the project's targets."""
+    # Imported here: target_auth pulls in the API schemas.
+    from app.target_auth import spec_from_target
+
+    secrets: list[str] = []
+    if project_id is not None:
+        for target in db.scalars(select(Target).where(Target.project_id == project_id)):
+            try:
+                spec = spec_from_target(target)
+            except Exception:  # noqa: BLE001, S112 — unreadable credentials: nothing to scrub
+                continue
+            # The login username is configuration, not a secret: it is shown in
+            # the UI, and masking a name like "admin" everywhere would gut the
+            # text without protecting anything.
+            username = (target.auth_config or {}).get("username")
+            for value in AuthSession(spec).secret_values():
+                if value == username:
+                    continue
+                secrets.append(value)
+                secrets.extend(_fragments(value))
+    return Scrubber(tuple(secrets))
+
+
+def scrub_text(text: str, scrubber: Scrubber) -> tuple[str, int]:
+    """(scrubbed text, how many credentials were masked)."""
+    out = scrubber(text)
+    return out, max(0, out.count(_CREDENTIAL_MARK) - text.count(_CREDENTIAL_MARK))
+
+
+def scrub_input(inp: Any, scrubber: Scrubber) -> int:
+    """Mask stored target credentials out of an AgentInput's data blocks, in
+    place, and return how many were masked. (The structured context is left as
+    gathered — agents compute from it — and is scrubbed as part of the prompt,
+    which is the only form in which a model sees it.)"""
+    total = 0
+    blocks: list[tuple[str, str]] = []
+    for label, text in inp.data_blocks:
+        clean, hits = scrub_text(text, scrubber)
+        blocks.append((label, clean))
+        total += hits
+    inp.data_blocks = blocks
+    return total

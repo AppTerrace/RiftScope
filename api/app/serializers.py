@@ -14,6 +14,8 @@ def user_out(user: User) -> UserOut:
         sso_linked=user.oidc_subject is not None,
         last_login_at=user.last_login_at,
         created_at=user.created_at,
+        organization_id=user.organization_id,
+        organization_name=user.organization.name if user.organization else None,
     )
 
 
@@ -106,19 +108,31 @@ def _window_open(eng) -> bool:
     return eng.window_start <= now < eng.window_end
 
 
-def scan_out(scan):
+def scan_out(scan, positions=None):
+    """``positions`` is dispatch.queue_positions() when the caller already has
+    it (a list of scans); otherwise it is looked up for a waiting scan."""
+    from sqlalchemy.orm import object_session
+
+    from app.scanning import dispatch
     from app.scanning.runner import progress
     from app.schemas import ScanOut
 
     out = ScanOut.model_validate(scan)
     out.progress = progress(scan.id)
+    if scan.status in dispatch.WAITING:
+        if positions is None:
+            session = object_session(scan)
+            positions = dispatch.queue_positions(session) if session is not None else {}
+        out.queue_position = positions.get(scan.id)
     return out
 
 
-def scan_row_out(scan):
+def scan_row_out(scan, positions=None):
     from app.schemas import ScanRowOut
 
-    return ScanRowOut(**scan_out(scan).model_dump(), target_hostname=scan.target.hostname)
+    return ScanRowOut(
+        **scan_out(scan, positions).model_dump(), target_hostname=scan.target.hostname
+    )
 
 
 def finding_out(finding):
@@ -128,6 +142,9 @@ def finding_out(finding):
 
     order = {s: i for i, s in enumerate(FindingStatus)}
     out = FindingOut.model_validate(finding)
+    if finding.status != FindingStatus.FALSE_POSITIVE:
+        # The rule link only means something while the rule's verdict stands.
+        out.suppressed_by_rule_id = None
     out.allowed_transitions = sorted(
         triage.ALLOWED_TRANSITIONS.get(finding.status, set()), key=lambda s: order[s]
     )

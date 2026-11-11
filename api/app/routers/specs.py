@@ -12,9 +12,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import audit
-from app.deps import DbSession, client_ip, require
+from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import CatalogFunctionStatus
 from app.models import CatalogFunction, SpecDocument, Target, User
 from app.offline import service as offline_service
@@ -30,6 +31,8 @@ from app.schemas import (
 from app.scoping import get_target_or_404
 from app.serializers import catalog_function_out, spec_detail_out, spec_document_out
 from app.specs import SpecParseError, detect_and_parse
+from app.specs.parsers import clean_text
+from app.uploads import read_bounded
 
 router = APIRouter(tags=["specs"])
 
@@ -55,59 +58,70 @@ def _ingest(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded spec is empty")
     if len(data) > MAX_BYTES:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Spec exceeds 15 MB")
+    filename = clean_text(filename).strip()[:255] or "spec"
+    content_type = clean_text(content_type)[:100]
+    # Parsing and storing are one step as far as the caller is concerned: a spec
+    # the parsers accept but the database cannot hold is still a bad spec (422),
+    # never a server error.
     try:
         fmt, parsed = detect_and_parse(filename, content_type, data)
+        if not parsed:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "No API functions were found. Expecting endpoints like 'GET /path', "
+                "an OpenAPI document, or a Postman collection.",
+            )
+        spec = SpecDocument(
+            project_id=target.project_id,
+            target_id=target.id,
+            filename=filename,
+            content_type=content_type,
+            source_format=fmt,
+            size=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+            data=data,
+            uploaded_by=actor.id,
+        )
+        db.add(spec)
+        db.flush()
+
+        kept = 0
+        for p in parsed[:MAX_FUNCTIONS]:  # already unique by (method, path)
+            kept += 1
+            db.add(
+                CatalogFunction(
+                    spec_document_id=spec.id,
+                    project_id=target.project_id,
+                    target_id=target.id,
+                    name=p.name,
+                    method=p.method,
+                    path=p.path,
+                    params=p.params,
+                    role_required=p.role_required,
+                    data_sensitivity=p.data_sensitivity,
+                    business_rules=p.business_rules,
+                    source_section=p.source_section,
+                )
+            )
+        db.flush()
+    except HTTPException:
+        db.rollback()
+        raise
     except SpecParseError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
-    except Exception as e:  # noqa: BLE001 — untrusted parsers; never 500 on bad input
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, f"Could not parse this spec: {e}"
-        ) from e
-    if not parsed:
+    except SQLAlchemyError as e:
+        db.rollback()
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "No API functions were found. Expecting endpoints like 'GET /path', "
-            "an OpenAPI document, or a Postman collection.",
-        )
-
-    spec = SpecDocument(
-        project_id=target.project_id,
-        target_id=target.id,
-        filename=filename[:255],
-        content_type=content_type[:100],
-        source_format=fmt,
-        size=len(data),
-        sha256=hashlib.sha256(data).hexdigest(),
-        data=data,
-        uploaded_by=actor.id,
-    )
-    db.add(spec)
-    db.flush()
-
-    seen: set[tuple[str, str]] = set()
-    kept = 0
-    for p in parsed:
-        key = (p.method, p.path)
-        if key in seen or kept >= MAX_FUNCTIONS:
-            continue
-        seen.add(key)
-        kept += 1
-        db.add(
-            CatalogFunction(
-                spec_document_id=spec.id,
-                project_id=target.project_id,
-                target_id=target.id,
-                name=p.name,
-                method=p.method,
-                path=p.path,
-                params=p.params,
-                role_required=p.role_required,
-                data_sensitivity=p.data_sensitivity,
-                business_rules=p.business_rules,
-                source_section=p.source_section,
-            )
-        )
-    db.flush()
+            "This spec contains values that cannot be stored (for example a field "
+            "that is too long or holds control characters)",
+        ) from e
+    except Exception as e:  # noqa: BLE001 — untrusted parsers; never 500 on bad input
+        db.rollback()
+        reason = clean_text(str(e))[:300]
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, f"Could not parse this spec: {reason}"
+        ) from e
     audit.record(
         db,
         actor=actor,
@@ -137,7 +151,7 @@ async def upload_spec(
 ) -> SpecDocumentDetailOut:
     """Ingest a spec file (Markdown/DOCX/PDF/OpenAPI/Postman) into a Function Catalog."""
     target = get_target_or_404(db, actor, target_id)
-    data = await file.read()
+    data = await read_bounded(file, MAX_BYTES, "Spec exceeds 15 MB")
     content_type = (file.content_type or "").split(";")[0].strip().lower()
     spec = _ingest(db, actor, target, file.filename or "spec", content_type, data, request)
     return spec_detail_out(spec)
@@ -212,9 +226,10 @@ def update_function(
     if fn is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Function not found")
     get_target_or_404(db, actor, fn.target_id)  # scope check
-    fields = body.model_dump(exclude_unset=True)
+    # None of these columns is nullable, so an explicit null means "leave it".
+    fields = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
     for key, value in fields.items():
-        setattr(fn, key, value)
+        setattr(fn, key, clean_text(value) if isinstance(value, str) else value)
     if "status" in fields:
         fn.decided_by = actor.id
         fn.decided_at = datetime.now(UTC)
@@ -222,7 +237,10 @@ def update_function(
     return catalog_function_out(fn)
 
 
-@router.post("/specs/{spec_id}/approve", response_model=SpecDocumentDetailOut)
+# Approving a catalog sets what a Focus scan may touch: a person's decision.
+@router.post(
+    "/specs/{spec_id}/approve", response_model=SpecDocumentDetailOut, dependencies=[HumanOnly]
+)
 def approve_catalog(
     spec_id: uuid.UUID,
     body: CatalogApproveIn,
@@ -232,14 +250,16 @@ def approve_catalog(
 ) -> SpecDocumentDetailOut:
     """Approve the catalog: listed functions become APPROVED, the rest EXCLUDED.
 
-    An empty list approves every function in the spec.
+    Omitting the list approves every function in the spec; an empty list
+    approves none.
     """
     spec = _get_spec(db, actor, spec_id)
-    wanted = set(body.approved_function_ids)
+    approve_all = body.approved_function_ids is None
+    wanted = set(body.approved_function_ids or [])
     now = datetime.now(UTC)
     approved = 0
     for fn in spec.functions:
-        is_approved = not wanted or fn.id in wanted
+        is_approved = approve_all or fn.id in wanted
         fn.status = (
             CatalogFunctionStatus.APPROVED if is_approved else CatalogFunctionStatus.EXCLUDED
         )
@@ -257,7 +277,7 @@ def approve_catalog(
         project_id=spec.project_id,
         target_id=spec.target_id,
         ip=client_ip(request),
-        details={"approved": approved, "total": len(spec.functions), "note": body.note},
+        details={"approved": approved, "total": len(spec.functions), "note": clean_text(body.note)},
     )
     db.commit()
     return spec_detail_out(spec)

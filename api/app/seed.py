@@ -19,7 +19,9 @@ def seed_admin(db: Session) -> User | None:
     if db.scalar(select(User).where(User.role == Role.ADMIN).limit(1)) is not None:
         return None
     s = get_settings()
-    password = s.admin_password
+    # Blank counts as unset: compose passes RS_ADMIN_PASSWORD="" when .env leaves
+    # it empty, and an admin seeded with an empty password could never log in.
+    password = s.admin_password or None
     generated = password is None
     if generated:
         password = secrets.token_urlsafe(18)

@@ -116,8 +116,20 @@ The `/gallery` page renders every token and component.
   permission matrix lives in `api/app/rbac.py` and is enforced server-side; the
   frontend mirrors it (read-only) to hide what a user cannot do.
 - Sessions are signed, HTTP-only cookies with a per-user version so password
-  changes, role changes, and deactivation revoke outstanding sessions. A custom
-  header guards against CSRF.
+  changes, role or organization changes, deactivation and signing out revoke
+  outstanding sessions (signing out ends the user's sessions on every device).
+  A custom header guards against CSRF. Failed logins are counted atomically,
+  and a locked account answers exactly like a wrong password.
+- A **Client viewer** belongs to exactly one organization and sees only that
+  organization's projects, findings, reports and documents. Scoping fails
+  closed: a client viewer with no organization sees nothing, and SSO
+  auto-provisioning never creates one. Staff roles see every organization.
+- User creation, role and organization changes, activation, deactivation and
+  password changes are written to the audit log. The recorded client address
+  comes from the reverse proxy's `X-Real-IP`.
+- Generating a report needs `reports:generate` (Admin, Lead, Tester).
+- **API tokens** (`Authorization: Bearer rs_…`) act as their owner but can
+  never approve or grant — see below.
 
 ## Build phases
 
@@ -168,17 +180,51 @@ The `/gallery` page renders every token and component.
   coverage and the rest of the run is kept. **Stop** ends one running scan at
   its next request (the kill switch still halts all of them); scans left
   running by a restart are closed out on startup.
-- **Scan configuration** *(done)*: an admin-only page (**System → Scan
-  configuration**, `api/app/routers/system.py`) that controls what every scan
-  does without a code change — all applied to the next scan. It covers the
-  external engine's templates (upload a Nuclei library), the directory / file /
-  parameter **probe lists** (`scanning/wordlists.py`), and the **security-header
-  rules** (`scanning/header_rules.py`): the "missing security header" checks are
-  data, not code, so an operator can tune a rule's severity, CWE, OWASP category,
-  CVSS vector or description, turn one off, add a new header rule, or reset an
-  edited built-in — the editable analogue of a Nuclei template. Built-in
-  defaults are merged with the operator's `ScanWordlistEntry` /
-  `SecurityHeaderRule` rows at scan time.
+- **Scan configuration** *(done)*: a page (**System → Scan configuration**,
+  `api/app/routers/system.py`) that controls what every scan does without a
+  code change — anyone who runs scans can read it, only an Admin can change it,
+  and every change is audited and applies to the next planned scan. It covers:
+  - **Engine settings** (`scanning/settings.py`): requests per second for each
+    intensity, the request timeout, a **request budget** (a hard cap on what the
+    built-in checks send in one scan), the **User-Agent** (so a target's owner
+    can recognise or allow-list assessment traffic), Nuclei's rate, built-in
+    checks **switched off** for every scan, and the **approval policy** — anyone
+    may approve, or a second person must (for destructive plans, or always).
+    The values are frozen into each plan, so the reviewer approves exactly what
+    runs. A single scan can still pick its own checks and rate in the Run-scan
+    dialog (**Checks and rate**).
+  - the external engine's templates (upload a Nuclei library);
+  - the directory / file / parameter / error-signature **probe lists**
+    (`scanning/wordlists.py`): add entries one at a time or many at once, and
+    click a built-in entry to switch it off or back on. Values are validated
+    (origin-relative paths, plain parameter names);
+  - the **security-header rules** (`scanning/header_rules.py`): the "missing
+    security header" checks are data, not code, so an operator can tune a
+    rule's title, severity, CWE, OWASP category, CVSS vector or description,
+    turn one off, add a new header rule, or reset an edited built-in. Changing
+    a rule's CWE keeps the same finding (and its triage history).
+  - **Export / Import**: the whole configuration as one JSON document, to move
+    it between installs or keep it in version control. An import is validated
+    in full first; if anything in it is invalid, nothing changes.
+- **Engine behaviour worth knowing** (`scanning/runner.py`, `transport.py`,
+  `checks.py`):
+  - every request connects to the **exact address the egress policy vetted**
+    (no second DNS lookup, so a rebinding name cannot swap in an internal
+    address), and response bodies are read up to a fixed cap;
+  - the header-reading checks share one fetch of each page, and host-wide
+    probes (directories, sensitive files, error page, transport) run once per
+    scan, not once per Focus endpoint — the plan's request estimate is an
+    upper bound;
+  - a run cut short by the **kill switch**, a **Stop** of that one scan, the
+    request budget or a failing check **keeps what it found** and says why it
+    is partial; each check's coverage records whether it ran to the end;
+  - a re-scan never overwrites a **human-confirmed severity**, and a finding
+    closed as fixed that shows up again is **reopened** (a regression);
+  - a finding counts as "no longer observed" only when the latest scan could
+    have seen it — a Quick, Passive, Focus or partial run does not make the
+    findings it did not look for disappear from reports;
+  - a **retest** uses the same probe lists and header rules as a scan, and is
+    inconclusive (not "fixed") when the target did not answer;
 - **Authenticated scanning** *(done)*: a target's owner can give the scanner
   credentials so it reaches the target's authenticated surface, not just what a
   logged-out visitor sees. Four shapes (`api/app/scanning/auth.py`): a static
@@ -195,6 +241,121 @@ The `/gallery` page renders every token and component.
   button on the target page tries the credentials through the gate before a
   scan. Credential changes are recorded in the audit log (kind only, never the
   secret).
+
+- **Remediation guidance** *(done)*: every finding says how to fix it, in the app
+  (`GET /findings/{id}/remediation`) and in reports, from one engine
+  (`api/app/reporting/mitigation.py`). Advice is chosen by what the check found,
+  not by CWE alone, since findings that share a CWE need different fixes (a
+  missing CSP and clickjacking are both CWE-1021): a missing or ineffective
+  header gets the exact value to send; a known-vulnerable version gets "upgrade"
+  with its NVD entries; cookie flags, CORS, open redirects, reflected input,
+  exposed files, directory listing, verbose errors, HTTP methods, cleartext
+  transport and version banners each get a playbook that names the cookie,
+  parameter or path involved. Anything else falls back to the **resolution
+  library** (CWE × stack, which also covers the weaknesses testers record by
+  hand: SQL injection, IDOR, CSRF, SSRF, …), then to the scan engine's own
+  advice. Each result carries a code or configuration example for the target's
+  technology stack (set it on the finding's remediation card; it is stored on
+  the target) and the commands that **verify the fix**, with what to expect.
+  Playbook text is in English and Bahasa Indonesia
+  (`reporting/remediation_text.py`), like the reports.
+
+- **TLS certificate check** *(done)*: for an HTTPS target the engine reads the
+  certificate and reports, each as its own finding: expired, not yet valid or
+  expiring within 30 days; not issued for the host name; self-signed or not
+  chaining to a trusted authority; signed with MD5 or SHA-1; and whether TLS 1.0
+  or 1.1 is still accepted. Each handshake goes through the same egress policy,
+  rate limit, kill switch, request budget and request log as a request, and
+  connects only to the vetted address. Behind an outbound HTTP proxy a direct
+  handshake is impossible, and the check is reported as not finished rather
+  than clean.
+- **Per-target scan settings** *(done)*: each target has its own settings on
+  its page (`targets:manage`, audited): path prefixes the scanner never
+  requests, a request-rate ceiling that caps any plan, non-secret extra headers
+  sent on every request, and **Accept this target's certificate** for targets
+  with a self-signed or internal-CA certificate (the TLS check still reports
+  what is wrong with it). A scan, a retest and a test login honour them alike.
+  Excluded paths do not bind Nuclei, and a plan that includes it says so.
+- **More built-in checks** *(done)*: *security.txt & robots.txt*; *page
+  content* (mixed content, cross-origin scripts and styles without Subresource
+  Integrity, authenticated pages served without `Cache-Control: no-store`);
+  *API exposure* (Swagger/OpenAPI documentation at an editable list of paths,
+  and GraphQL introspection asked by GET). Each has remediation advice in
+  English and Bahasa Indonesia.
+- **Crawl** *(done)*: a scan can opt in to a bounded, same-origin crawl — GET
+  only, through the scan's client, following links, GET forms, robots.txt and
+  sitemap.xml, never excluded paths or logout links, stopping at a page cap and
+  depth cap set in Scan configuration (30 pages, 2 links deep by default). The
+  per-page checks run on every page found, and parameter names seen on a page
+  join that page's reflection and redirect probes. Focus scans do not crawl.
+- **Scope is host and port** *(done)*: the target's port plus 80 and 443. The
+  egress policy, the built-in client and the forward proxy all refuse another
+  port. Nuclei runs with `-pt http`, because its other protocol types open
+  their own sockets and bypass the scope proxy. Addresses are judged in their
+  IPv4 form when written as IPv4-mapped IPv6, and shared address space
+  (100.64.0.0/10) is not treated as public.
+- **Scan queue and concurrency** *(done)*: an approved scan starts through a
+  dispatcher (`scanning/dispatch.py`): at most *Max concurrent scans* (Scan
+  configuration, default 2) run at once and never two on one target. The rest
+  are `queued`, shown with their place in line, and start oldest first. The
+  gate, the kill switch and the destructive grant are checked again when a
+  queued scan starts. Engaging the kill switch also ends queued scans.
+- **Separate scan worker (optional)**: by default the API process runs scans.
+  With `RS_SCAN_WORKER=external` it only queues them, and `python -m
+  app.worker` claims them from the database, runs them and fires schedules, so
+  an API restart does not end a scan. See `deploy/README.md`.
+- **Scheduled scans** *(done)*: a target can carry schedules — a
+  non-destructive Quick or Full scan every N hours, daily, or weekly at a UTC
+  time. A schedule runs only under a standing approval recorded on it by a
+  signed-in person; changing what or when it runs clears that approval, and the
+  second-approver policy applies. Each run is an ordinary scan sent through the
+  queue and the gate; a skipped run records why. A schedule disables itself
+  when the project window closes.
+- **What changed, and comparing scans** *(done)*: every completed scan records
+  what it changed against the target's previous completed scan — new findings,
+  fixed findings seen again, and findings it looked for and no longer saw. On a
+  target's scan list, tick two scans to compare them.
+- **Scan presets** *(done)*: an admin can save named combinations of profile,
+  intensity, checks, rate, Nuclei and crawl; anyone who runs scans can pick one
+  in the Run-scan dialog. Presets travel with the configuration export/import.
+- **Scan configuration history** *(done)*: every change to the engine settings,
+  probe lists, header rules and presets leaves a version (who, when, what
+  changed); the latest 200 are kept, and an Admin can revert to any of them.
+- **Notifications** *(done)*: an Admin adds channels under **System →
+  Notifications**: a webhook (JSON `POST`, signed with `X-RiftScope-Signature`
+  when a secret is set) or an email list (SMTP from `RS_SMTP_*`). Events: a
+  scan finished, a plan awaits approval, a fixed finding came back, a risk
+  acceptance is about to expire or has expired. Messages carry ids, titles,
+  counts and links, never evidence or credentials. Webhook URLs are guarded
+  against SSRF (https only, public addresses only, pinned connection, no
+  redirects; `RS_NOTIFY_ALLOW_HTTP` / `RS_NOTIFY_ALLOW_PRIVATE` relax this for
+  a lab).
+- **Risk-acceptance expiry** *(done)*: an accepted risk is valid through its
+  date; an hourly sweep then returns the finding to `open`, with an audit
+  entry, and gives a week's notice beforehand.
+- **API tokens** *(done)*: any user can create personal tokens for CI from the
+  user menu (expiry up to a year, optional read-only). `Authorization: Bearer
+  rs_…` acts as the user with their current role. A token can plan scans and
+  read results but never approves or grants: approving a plan, a schedule, a
+  letter, a function catalog or an AI proposal, accepting risk, authorizing
+  destructive testing, resuming after the kill switch, managing users and
+  creating tokens all require a signed-in person.
+- **False-positive memory** *(done)*: when rejecting a finding as a false
+  positive, a triager can apply the decision to matching findings across the
+  organization's targets, with a reason. New matches are created as false
+  positive with an audit entry; a person reopening one overrules the rule.
+- **Issue-tracker sync** *(done, untested against the real services)*: a
+  project can be connected to Jira or GitHub Issues. A finding can be filed as
+  an issue (evidence only on request); an issue closed in the tracker moves a
+  finding in remediation to *fix claimed* — a retest is still what closes it.
+- **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
+  viewers are pinned to one organization and scoping fails closed; the
+  `/.well-known` ownership check obeys the egress address policy; four-eyes
+  letter approval covers the uploader; offline bundles are verified before
+  they are unpacked and only signed files are installed; licence expiry
+  survives a clock set back; uploaded specs are treated as hostile input; one
+  redactor serves stored evidence and model input; AI proposals obey the
+  finding lifecycle; tracker exports are safe to open in a spreadsheet.
 
 ## Repository layout
 

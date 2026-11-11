@@ -50,6 +50,12 @@ _ALL_TABLES = "verification_attempts, targets, projects, documents, audit_log, o
 @pytest.fixture(autouse=True)
 def _clean() -> Iterator[None]:
     yield
+    # A scan thread still finishing (its audit entry, the dispatch that follows)
+    # must not race the TRUNCATE below.
+    from app.scanning import dispatch
+
+    dispatch.wait_idle(15)
+    dispatch._ON_DONE.clear()
     with get_sessionmaker()() as db:
         # audit_log is append-only in production; disable its guard triggers only
         # to reset state between tests.
@@ -203,8 +209,11 @@ class FakeResolver:
 class FakeFetcher:
     def __init__(self, responses: dict[str, tuple[int, str]] | None = None) -> None:
         self.responses = responses or {}
+        # The address policy each fetch was asked to obey, in call order.
+        self.policies: list = []
 
-    def get_text(self, url: str) -> tuple[int, str]:
+    def get_text(self, url: str, policy=None) -> tuple[int, str]:
+        self.policies.append(policy)
         return self.responses.get(url, (404, "not found"))
 
 

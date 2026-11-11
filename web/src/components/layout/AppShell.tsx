@@ -1,6 +1,7 @@
 import {
   ChevronRight,
   ChevronsUpDown,
+  KeyRound,
   Keyboard,
   LogOut,
   Monitor,
@@ -40,6 +41,7 @@ import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { modKey, useHotkeys } from "@/lib/useHotkeys";
 import { useTheme } from "@/lib/useTheme";
 import { CommandPalette } from "./CommandPalette";
+import { RouteErrorBoundary } from "./RouteErrorBoundary";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { StatusBar } from "./StatusBar";
 
@@ -88,6 +90,8 @@ function useBreadcrumbs(pathname: string, current: NavItem | undefined): Crumb[]
     retry: false,
   });
 
+  // Account pages are reached from the user menu, not the sidebar.
+  if (pathname === "/account/tokens") return [{ label: "Account" }, { label: "API tokens" }];
   if (!current) return [{ label: "RiftScope" }, { label: "Not found" }];
   const crumbs: Crumb[] = [{ label: current.group }];
   if (projectId) {
@@ -286,6 +290,9 @@ export function AppShell() {
                   </DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
                 <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => navigate("/account/tokens")}>
+                  <KeyRound /> API tokens
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setHelpOpen(true)} shortcut={<Kbd>?</Kbd>}>
                   <Keyboard /> Keyboard shortcuts
                 </DropdownMenuItem>
@@ -367,7 +374,9 @@ export function AppShell() {
           <main ref={mainRef} id="main" className="relative min-h-0 flex-1 overflow-y-auto">
             {/* Keyed by path: each page enters fresh (and starts at the top, below). */}
             <div key={location.pathname} className="animate-[rs-page-in_var(--dur-page)_var(--ease-out)]">
-              <Outlet />
+              <RouteErrorBoundary>
+                <Outlet />
+              </RouteErrorBoundary>
             </div>
           </main>
         </div>

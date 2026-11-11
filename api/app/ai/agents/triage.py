@@ -15,7 +15,8 @@ from datetime import UTC, datetime
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.ai.agents.base import Agent, AgentError, AgentInput
+from app import audit, triage
+from app.ai.agents.base import Agent, AgentError, AgentInput, lock_row
 from app.ai.redaction import redact
 from app.ai.types import AgentKind
 from app.config import get_settings
@@ -129,15 +130,63 @@ class TriageAgent(Agent):
         title = f"{sev} · CVSS {payload['cvss4_score']:.1f} · {payload['priority'].upper()}"
         return title, payload.get("rationale", "")
 
+    def subject_state(self, db: Session, subject_id: uuid.UUID) -> dict | None:
+        finding = db.get(Finding, subject_id)
+        if finding is None:
+            return None
+        return {
+            "status": finding.status.value,
+            "severity": finding.severity.value,
+            "confidence": finding.confidence.value,
+            "severity_confirmed": finding.severity_confirmed,
+            "cvss_vector": finding.cvss_vector,
+            "cvss4_vector": finding.cvss4_vector,
+            "priority": finding.priority.value if finding.priority else None,
+        }
+
     def apply(self, db: Session, proposal, actor) -> str:
-        finding = db.get(Finding, proposal.subject_id)
+        # Locked for the rest of the transaction, so a person's edit and this
+        # approval cannot interleave.
+        finding: Finding | None = lock_row(db, Finding, proposal.subject_id)
         if finding is None:
             raise AgentError("finding no longer exists")
         p = proposal.proposed
         if p.get("false_positive"):
+            # The same lifecycle rules a person is held to (routers/findings.py):
+            # a closed or accepted finding is not made a false positive by a
+            # proposal that was written while it was still open.
+            before = finding.status
+            if not triage.can_transition(before, FindingStatus.FALSE_POSITIVE):
+                raise AgentError(
+                    f"a finding that is {before.value} cannot be marked a false positive; "
+                    "reject this proposal"
+                )
+            if before == FindingStatus.RISK_ACCEPTED:  # leaving it clears the acceptance
+                finding.risk_accepted_until = None
+                finding.risk_accepted_by = None
             finding.status = FindingStatus.FALSE_POSITIVE
             finding.triaged_by = actor.id
+            audit.record(
+                db,
+                actor=actor,
+                action="finding.update",
+                entity_type="finding",
+                entity_id=finding.id,
+                project_id=finding.project_id,
+                target_id=finding.target_id,
+                details={
+                    "from": before.value,
+                    "to": finding.status.value,
+                    "changed": ["status"],
+                    "ai_proposal": str(proposal.id),
+                },
+            )
             return "false_positive"
+        if finding.severity_confirmed:
+            raise AgentError(
+                "this finding's severity was confirmed by a person and a proposal does not "
+                "replace it; reject this proposal, or change the rating with Confirm severity"
+            )
         finding.cvss4_vector = p["cvss4_vector"]
         finding.cvss4_score = float(p["cvss4_score"])
         finding.severity = Severity(p["severity"])
@@ -147,4 +196,19 @@ class TriageAgent(Agent):
         finding.severity_confirmed_by = actor.id
         finding.triaged_by = actor.id
         finding.last_seen_at = finding.last_seen_at or datetime.now(UTC)
+        audit.record(
+            db,
+            actor=actor,
+            action="finding.severity_confirm",
+            entity_type="finding",
+            entity_id=finding.id,
+            project_id=finding.project_id,
+            target_id=finding.target_id,
+            details={
+                "vector": finding.cvss4_vector,
+                "score": finding.cvss4_score,
+                "severity": finding.severity.value,
+                "ai_proposal": str(proposal.id),
+            },
+        )
         return "rating_confirmed"

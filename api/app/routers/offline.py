@@ -3,6 +3,7 @@
 Everything here verifies against the vendor public key with no network access.
 """
 
+import os
 from datetime import date
 from typing import Annotated
 
@@ -11,15 +12,22 @@ from sqlalchemy import func, select
 
 from app import audit
 from app.config import get_settings
-from app.deps import CurrentUser, DbSession, client_ip, require
+from app.deps import DbSession, client_ip, require
 from app.models import OfflineBundle, Target, User
+from app.offline import license as lic_mod
 from app.offline import service, signing
 from app.rbac import Permission
 from app.schemas import LicenseStatusOut, OfflineBundleOut, OfflineStatusOut
+from app.uploads import read_bounded, spool_bounded
 
 router = APIRouter(prefix="/system", tags=["offline"])
 
 Admin = Annotated[User, Depends(require(Permission.SYSTEM_MANAGE))]
+
+MAX_LICENSE_BYTES = lic_mod.MAX_LICENSE_BYTES
+# The compressed upload. What it may expand to is bounded separately, by the
+# sizes its signed manifest declares (see offline/bundle.py).
+MAX_BUNDLE_BYTES = 2 * 1024 * 1024 * 1024
 
 
 def _license_status_out(db: DbSession) -> LicenseStatusOut:
@@ -49,8 +57,11 @@ def _license_status_out(db: DbSession) -> LicenseStatusOut:
     )
 
 
+# Licence holder, licence id, expiry, target cap, vendor key and installed
+# content are the operator's business: the status routes take the same
+# permission as the page that shows them, not merely a signed-in user.
 @router.get("/offline", response_model=OfflineStatusOut)
-def offline_status(user: CurrentUser, db: DbSession) -> OfflineStatusOut:
+def offline_status(user: Admin, db: DbSession) -> OfflineStatusOut:
     s = get_settings()
     ab = service.active_bundle(db)
     return OfflineStatusOut(
@@ -63,7 +74,7 @@ def offline_status(user: CurrentUser, db: DbSession) -> OfflineStatusOut:
 
 
 @router.get("/bundles", response_model=list[OfflineBundleOut])
-def list_bundles(user: CurrentUser, db: DbSession) -> list[OfflineBundleOut]:
+def list_bundles(user: Admin, db: DbSession) -> list[OfflineBundleOut]:
     rows = db.scalars(select(OfflineBundle).order_by(OfflineBundle.created_at.desc()))
     return [OfflineBundleOut.model_validate(r) for r in rows]
 
@@ -72,7 +83,7 @@ def list_bundles(user: CurrentUser, db: DbSession) -> list[OfflineBundleOut]:
 async def install_license(
     actor: Admin, db: DbSession, request: Request, file: UploadFile = File(...)
 ) -> LicenseStatusOut:
-    raw = await file.read()
+    raw = await read_bounded(file, MAX_LICENSE_BYTES, "License file exceeds 64 KB")
     try:
         result = service.install_license(db, raw, actor)
     except service.OfflineError as e:
@@ -99,11 +110,19 @@ async def install_license(
 async def import_bundle(
     actor: Admin, db: DbSession, request: Request, file: UploadFile = File(...)
 ) -> OfflineBundleOut:
-    raw = await file.read()
+    path = await spool_bounded(
+        file,
+        MAX_BUNDLE_BYTES,
+        f"Bundle exceeds {MAX_BUNDLE_BYTES // (1024 * 1024)} MB",
+        suffix=".riftbundle",
+    )
     try:
-        rec = service.import_bundle(db, raw, actor)
+        rec = service.import_bundle_file(db, path, actor)
     except service.OfflineError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    finally:
+        if os.path.exists(path):
+            os.unlink(path)
     audit.record(
         db,
         actor=actor,

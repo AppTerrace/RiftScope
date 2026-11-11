@@ -1,11 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Radar, RotateCcw, ShieldAlert, Trash2, Upload } from "lucide-react";
+import {
+  Download,
+  FileUp,
+  Gauge,
+  ListPlus,
+  Plus,
+  Radar,
+  RotateCcw,
+  ShieldAlert,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
   Badge,
   Button,
+  Checkbox,
   Dialog,
   DialogClose,
   DialogContent,
@@ -13,9 +25,11 @@ import {
   ErrorState,
   Field,
   Input,
+  inputClass,
   Panel,
   PanelBody,
   PanelHeader,
+  Segmented,
   Select,
   SelectContent,
   SelectItem,
@@ -26,10 +40,23 @@ import {
   TableSkeleton,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { ScanConfigHistoryPanel } from "@/features/system/ScanConfigHistoryPanel";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { toast } from "@/lib/toast";
-import type { HeaderRule, HeaderRules, WordlistCategory, Wordlists } from "@/lib/types_ext";
+import { ScanPresetsPanel } from "./ScanPresetsPanel";
+import type {
+  HeaderRule,
+  HeaderRules,
+  ScanConfigDocument,
+  ScanConfigImportResult,
+  ScanSettings,
+  ScanSettingsPayload,
+  SecondApprover,
+  WordlistBulkResult,
+  WordlistCategory,
+  Wordlists,
+} from "@/lib/types_ext";
 
 interface NucleiStatus {
   binary: boolean;
@@ -43,13 +70,16 @@ interface NucleiStatus {
 const PLACEHOLDER: Record<string, string> = {
   dir: "/private/",
   sensitive_file: "/config.bak",
+  api_doc: "/internal/openapi.json",
   redirect_param: "returnUrl",
   reflection_param: "comment",
+  error_signature: "Unhandled exception at",
 };
 
-/** Admin-only page to configure what every scan does: the external engine
- *  templates, the editable security-header rules, and the probe lists. Changes
- *  apply to the next scan. */
+/** Configure what every scan does: how the engine behaves on the wire, the
+ *  external engine's templates, the editable security-header rules, and the
+ *  probe lists. Anyone who runs scans can read it; only an admin can change it.
+ *  Changes apply to the next planned scan. */
 export function ScanConfigurationPage() {
   const { can } = useAuth();
   const canManage = can("system:manage");
@@ -63,9 +93,17 @@ export function ScanConfigurationPage() {
       <PageHeader
         eyebrow="System"
         title="Scan configuration"
-        description="What every scan does: the external engine templates, the security-header rules (editable like Nuclei templates — tune a severity, CWE or CVSS, disable a check, or add your own), and the directory/file/parameter probe lists. Changes apply to the next scan."
+        description="What every scan does: how fast and how much it sends, which checks run, who may approve a plan, the external engine templates, the security-header rules, and the probe lists. Changes apply to the next planned scan."
+        actions={canManage ? <ConfigTransfer /> : undefined}
       />
       <PageBody className="space-y-3">
+        {!canManage && (
+          <p className="rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs text-fg-muted">
+            You can see how scans are configured. Only an administrator can change it.
+          </p>
+        )}
+        <EngineSettingsPanel canManage={canManage} />
+        <ScanPresetsPanel canManage={canManage} />
         <NucleiTemplatesPanel canManage={canManage} />
         <SecurityHeaderRulesPanel canManage={canManage} />
         {query.isPending ? (
@@ -77,8 +115,370 @@ export function ScanConfigurationPage() {
             <CategoryPanel key={cat.category} cat={cat} canManage={canManage} />
           ))
         )}
+        <ScanConfigHistoryPanel canManage={canManage} />
       </PageBody>
     </div>
+  );
+}
+
+/** Download the whole scan configuration as JSON, or restore one. */
+function ConfigTransfer() {
+  const qc = useQueryClient();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [pending, setPending] = useState<ScanConfigDocument | null>(null);
+
+  const exportConfig = useMutation({
+    mutationFn: () => api.get<ScanConfigDocument>("/system/scan-config/export"),
+    onSuccess: (doc) => {
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(doc, null, 2) + "\n"], { type: "application/json" }),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "riftscope-scan-config.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+    onError: (e) => toast("Couldn't export", { tone: "error", description: (e as ApiError).message }),
+  });
+  const importConfig = useMutation({
+    mutationFn: (doc: ScanConfigDocument) =>
+      api.post<ScanConfigImportResult>("/system/scan-config/import", doc),
+    onSuccess: (r, doc) => {
+      setPending(null);
+      for (const key of ["scan-settings", "scan-wordlists", "scan-header-rules", "scan-presets"]) {
+        qc.invalidateQueries({ queryKey: [key] });
+      }
+      toast("Configuration imported", {
+        tone: "success",
+        // A file from before presets existed carries none: those are kept.
+        description:
+          `${r.wordlist_entries} probe-list entries, ${r.header_rules} header rules, ${r.settings_changed} settings changed` +
+          (Array.isArray(doc.presets) ? `, ${doc.presets.length} presets.` : "; presets kept as they were."),
+      });
+    },
+    onError: (e) => toast("Import refused — nothing was changed", { tone: "error", description: (e as ApiError).message }),
+  });
+
+  async function onFile(file: File) {
+    try {
+      const doc = JSON.parse(await file.text()) as ScanConfigDocument;
+      if (typeof doc !== "object" || doc === null || !("version" in doc)) throw new Error("no version");
+      setPending(doc);
+    } catch {
+      toast("Not a scan configuration file", {
+        tone: "error",
+        description: "Choose a JSON file exported from this page.",
+      });
+    }
+  }
+
+  return (
+    <>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void onFile(f);
+          e.target.value = "";
+        }}
+      />
+      <Button size="sm" loading={exportConfig.isPending} onClick={() => exportConfig.mutate()}>
+        <Download /> Export
+      </Button>
+      <Button size="sm" onClick={() => fileRef.current?.click()}>
+        <FileUp /> Import
+      </Button>
+      <Dialog open={pending !== null} onOpenChange={(o) => !o && setPending(null)}>
+        <DialogContent
+          title="Replace the scan configuration?"
+          description="Importing replaces the engine settings, every probe-list edit, every header-rule override and (when the file carries them) the scan presets with the file's contents. Built-in defaults are untouched. The file is checked first; if anything in it is invalid, nothing changes."
+          footer={
+            <>
+              <DialogClose asChild>
+                <Button size="sm">Cancel</Button>
+              </DialogClose>
+              <Button
+                size="sm"
+                variant="danger"
+                loading={importConfig.isPending}
+                onClick={() => pending && importConfig.mutate(pending)}
+              >
+                Replace configuration
+              </Button>
+            </>
+          }
+        >
+          {pending && (
+            <ul className="space-y-1 text-sm text-fg">
+              <li>
+                <span className="font-mono tabular-nums">{Object.keys(pending.settings ?? {}).length}</span>{" "}
+                engine settings changed from default
+              </li>
+              <li>
+                <span className="font-mono tabular-nums">{pending.wordlists?.length ?? 0}</span> probe-list entries
+              </li>
+              <li>
+                <span className="font-mono tabular-nums">{pending.header_rules?.length ?? 0}</span> header-rule
+                overrides
+              </li>
+              <li>
+                {Array.isArray(pending.presets) ? (
+                  <>
+                    <span className="font-mono tabular-nums">{pending.presets.length}</span> scan presets
+                  </>
+                ) : (
+                  "No presets in this file — the current presets are kept"
+                )}
+              </li>
+            </ul>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+const APPROVER_OPTIONS: { value: SecondApprover; label: string }[] = [
+  { value: "off", label: "Anyone" },
+  { value: "destructive", label: "Second person for destructive" },
+  { value: "always", label: "Always a second person" },
+];
+const APPROVER_HINT: Record<SecondApprover, string> = {
+  off: "Anyone who can run scans may approve a plan, including the person who made it.",
+  destructive: "A destructive plan must be approved by someone other than the person who requested it.",
+  always: "Every plan must be approved by someone other than the person who requested it.",
+};
+
+type NumericKey =
+  | "rate_passive"
+  | "rate_active"
+  | "rate_thorough"
+  | "request_timeout_seconds"
+  | "max_requests_per_scan"
+  | "nuclei_rate_limit"
+  | "max_concurrent_scans"
+  | "crawl_max_pages"
+  | "crawl_max_depth";
+
+const NUMERIC: { key: NumericKey; label: string; hint: string; min: number; max: number; step: number }[] = [
+  { key: "rate_passive", label: "Passive rate", hint: "Requests per second", min: 0.1, max: 50, step: 0.5 },
+  { key: "rate_active", label: "Active rate", hint: "Requests per second", min: 0.1, max: 50, step: 0.5 },
+  { key: "rate_thorough", label: "Thorough rate", hint: "Requests per second", min: 0.1, max: 50, step: 0.5 },
+  { key: "request_timeout_seconds", label: "Request timeout", hint: "Seconds before a request is abandoned", min: 1, max: 60, step: 1 },
+  { key: "max_requests_per_scan", label: "Request budget", hint: "Most requests the built-in checks send in one scan; 0 = no cap", min: 0, max: 1000000, step: 100 },
+  { key: "nuclei_rate_limit", label: "Nuclei rate", hint: "Requests per second for the Nuclei engine", min: 1, max: 500, step: 1 },
+  { key: "max_concurrent_scans", label: "Max concurrent scans", hint: "Scans running at once, one per target; the rest wait in the queue", min: 1, max: 20, step: 1 },
+  { key: "crawl_max_pages", label: "Crawl page cap", hint: "Most pages an opted-in crawl fetches; each gets the per-page checks", min: 1, max: 500, step: 5 },
+  { key: "crawl_max_depth", label: "Crawl depth", hint: "Links followed from the base URL; 0 = the base page only", min: 0, max: 10, step: 1 },
+];
+
+/** How every scan behaves on the wire, which checks are off, and who approves. */
+function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: ["scan-settings"],
+    queryFn: () => api.get<ScanSettingsPayload>("/system/scan-settings"),
+  });
+  // The form is the server's settings until the admin edits a field.
+  const [draft, setDraft] = useState<Record<string, string | string[]> | null>(null);
+  const saved = query.data?.settings;
+  const defaults = query.data?.defaults;
+
+  const value = (key: keyof ScanSettings): string =>
+    draft && key in draft ? String(draft[key]) : saved ? String(saved[key]) : "";
+  const disabledChecks: string[] =
+    draft && "disabled_checks" in draft ? (draft.disabled_checks as string[]) : (saved?.disabled_checks ?? []);
+  const approver = (value("second_approver") || "off") as SecondApprover;
+  const set = (key: keyof ScanSettings, v: string | string[]) => setDraft((d) => ({ ...(d ?? {}), [key]: v }));
+
+  const errors: Partial<Record<keyof ScanSettings, string>> = {};
+  for (const f of NUMERIC) {
+    const n = Number(value(f.key));
+    if (value(f.key).trim() === "" || Number.isNaN(n) || n < f.min || n > f.max) {
+      errors[f.key] = `Between ${f.min} and ${f.max.toLocaleString()}`;
+    }
+  }
+  if (!/^[\x20-\x7e]{1,200}$/.test(value("user_agent").trim())) {
+    errors.user_agent = "1–200 printable ASCII characters, no line breaks";
+  }
+  const invalid = Object.keys(errors).length > 0;
+
+  function body(): ScanSettings {
+    return {
+      rate_passive: Number(value("rate_passive")),
+      rate_active: Number(value("rate_active")),
+      rate_thorough: Number(value("rate_thorough")),
+      request_timeout_seconds: Number(value("request_timeout_seconds")),
+      max_requests_per_scan: Math.round(Number(value("max_requests_per_scan"))),
+      nuclei_rate_limit: Math.round(Number(value("nuclei_rate_limit"))),
+      max_concurrent_scans: Math.round(Number(value("max_concurrent_scans"))),
+      crawl_max_pages: Math.round(Number(value("crawl_max_pages"))),
+      crawl_max_depth: Math.round(Number(value("crawl_max_depth"))),
+      user_agent: value("user_agent").trim(),
+      disabled_checks: disabledChecks,
+      second_approver: approver,
+    };
+  }
+
+  const done = (p: ScanSettingsPayload, message: string) => {
+    qc.setQueryData(["scan-settings"], p);
+    setDraft(null);
+    toast(message, { tone: "success", description: "Applies to the next planned scan." });
+  };
+  const save = useMutation({
+    mutationFn: () => api.putJson<ScanSettingsPayload>("/system/scan-settings", body()),
+    onSuccess: (p) => done(p, "Engine settings saved"),
+    onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
+  });
+  const reset = useMutation({
+    mutationFn: () => api.del<ScanSettingsPayload>("/system/scan-settings"),
+    onSuccess: (p) => done(p, "Engine settings reset to defaults"),
+    onError: (e) => toast("Couldn't reset", { tone: "error", description: (e as ApiError).message }),
+  });
+
+  const dirty = draft !== null && saved !== undefined && JSON.stringify(body()) !== JSON.stringify(saved);
+  const customised = saved !== undefined && defaults !== undefined && JSON.stringify(saved) !== JSON.stringify(defaults);
+
+  return (
+    <Panel className="overflow-hidden">
+      <PanelHeader
+        eyebrow="Engine"
+        title="Engine settings"
+        actions={
+          <div className="flex items-center gap-2">
+            {customised ? <Badge tone="accent">customised</Badge> : <Badge tone="outline" mono>defaults</Badge>}
+            {canManage && customised && (
+              <Button size="sm" variant="ghost" loading={reset.isPending} onClick={() => reset.mutate()}>
+                <RotateCcw /> Reset
+              </Button>
+            )}
+          </div>
+        }
+      />
+      <PanelBody className="space-y-4">
+        <p className="flex items-start gap-1.5 text-sm text-fg-muted">
+          <Gauge className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" />
+          How every scan behaves on the wire. The values are frozen into each plan, so a reviewer
+          approves exactly what will run; a single scan can still set its own rate and checks.
+        </p>
+
+        {query.isPending ? (
+          <TableSkeleton rows={3} cols={3} />
+        ) : query.isError ? (
+          <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
+        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {NUMERIC.map((f) => (
+                <Field
+                  key={f.key}
+                  id={`es-${f.key}`}
+                  label={f.label}
+                  hint={`${f.hint} · default ${defaults?.[f.key].toLocaleString()}`}
+                  error={draft && f.key in draft ? errors[f.key] : undefined}
+                >
+                  <Input
+                    id={`es-${f.key}`}
+                    type="number"
+                    min={f.min}
+                    max={f.max}
+                    step={f.step}
+                    disabled={!canManage}
+                    aria-invalid={!!errors[f.key]}
+                    value={value(f.key)}
+                    onChange={(e) => set(f.key, e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                </Field>
+              ))}
+            </div>
+
+            <Field
+              id="es-user-agent"
+              label="User-Agent"
+              hint="Sent on every request, so the target's owner can recognise or allow-list assessment traffic."
+              error={draft && "user_agent" in draft ? errors.user_agent : undefined}
+            >
+              <Input
+                id="es-user-agent"
+                disabled={!canManage}
+                aria-invalid={!!errors.user_agent}
+                value={value("user_agent")}
+                onChange={(e) => set("user_agent", e.target.value)}
+                className="font-mono text-xs"
+              />
+            </Field>
+
+            <div>
+              <div className="label-mono mb-1.5">Built-in checks</div>
+              <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
+                {query.data.checks.map((c) => {
+                  const on = !disabledChecks.includes(c.id);
+                  return (
+                    <label key={c.id} className="flex cursor-pointer items-center gap-2 py-0.5 text-sm text-fg">
+                      <Checkbox
+                        checked={on}
+                        disabled={!canManage}
+                        onCheckedChange={() =>
+                          set(
+                            "disabled_checks",
+                            on ? [...disabledChecks, c.id] : disabledChecks.filter((x) => x !== c.id),
+                          )
+                        }
+                        aria-label={c.label}
+                      />
+                      <span className={cn(!on && "text-fg-subtle line-through")}>{c.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-xs text-fg-subtle">
+                An unticked check is left out of every scan, whatever intensity or selection is chosen.
+                Findings it reported earlier are kept and are not treated as fixed.
+              </p>
+            </div>
+
+            <div>
+              <div className="label-mono mb-1.5">Who may approve a plan</div>
+              {canManage ? (
+                <Segmented<SecondApprover>
+                  label="Approval policy"
+                  value={approver}
+                  onChange={(v) => set("second_approver", v)}
+                  options={APPROVER_OPTIONS}
+                />
+              ) : (
+                <Badge tone="outline">{APPROVER_OPTIONS.find((o) => o.value === approver)?.label}</Badge>
+              )}
+              <p className="mt-1.5 text-xs text-fg-subtle">{APPROVER_HINT[approver]}</p>
+            </div>
+
+            {canManage && (
+              <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+                {dirty && (
+                  <Button size="sm" onClick={() => setDraft(null)}>
+                    Discard changes
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={save.isPending}
+                  disabled={!dirty || invalid}
+                  onClick={() => save.mutate()}
+                >
+                  Save settings
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </PanelBody>
+    </Panel>
   );
 }
 
@@ -349,6 +749,11 @@ function ruleBody(rule: HeaderRule) {
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 
+/** The rule's own title, or "" when it is just the default wording. */
+function customTitle(rule: HeaderRule): string {
+  return rule.title === `Missing security header: ${rule.header}` ? "" : rule.title;
+}
+
 /** Add a new header rule, or edit an existing one. ``rule`` undefined = add. */
 function HeaderRuleDialog({
   rule,
@@ -362,6 +767,7 @@ function HeaderRuleDialog({
   const [open, setOpen] = useState(false);
   const editing = rule !== undefined;
   const [header, setHeader] = useState(rule?.header ?? "");
+  const [title, setTitle] = useState(rule ? customTitle(rule) : "");
   const [severity, setSeverity] = useState<HeaderRule["severity"]>(rule?.severity ?? "low");
   const [cwe, setCwe] = useState(rule?.cwe ?? "");
   const [owasp, setOwasp] = useState(rule?.owasp ?? "");
@@ -369,9 +775,37 @@ function HeaderRuleDialog({
   const [description, setDescription] = useState(rule?.description ?? "");
   const [requiresHttps, setRequiresHttps] = useState(rule?.requires_https ?? false);
 
+  // Start from the rule as it is now every time the dialog opens — after a
+  // save, a reset or a toggle, the values from the last visit are stale.
+  function onOpenChange(next: boolean) {
+    if (next) {
+      setHeader(rule?.header ?? "");
+      setTitle(rule ? customTitle(rule) : "");
+      setSeverity(rule?.severity ?? "low");
+      setCwe(rule?.cwe ?? "");
+      setOwasp(rule?.owasp ?? "");
+      setCvss(rule?.cvss ?? "");
+      setDescription(rule?.description ?? "");
+      setRequiresHttps(rule?.requires_https ?? false);
+    }
+    setOpen(next);
+  }
+
+  const headerName = header.trim().toLowerCase();
+  const headerError =
+    !editing && headerName && !/^[a-z0-9][a-z0-9-]{0,127}$/.test(headerName)
+      ? "Letters, digits and hyphens only"
+      : null;
+  const cweError = cwe.trim() && !/^CWE-\d+$/.test(cwe.trim()) ? "Looks like CWE-1021" : null;
+  const cvssError =
+    cvss.trim() && !/^CVSS:\d\.\d(\/[A-Za-z]{1,3}:[A-Za-z]{1,2})+$/.test(cvss.trim())
+      ? "Looks like CVSS:3.1/AV:N/AC:L/…"
+      : null;
+
   const save = useMutation({
     mutationFn: () =>
-      api.putJson(`/system/scan-header-rules/${header.trim().toLowerCase()}`, {
+      api.putJson(`/system/scan-header-rules/${headerName}`, {
+        title: title.trim(),
         severity,
         cwe: cwe.trim(),
         owasp: owasp.trim(),
@@ -389,7 +823,7 @@ function HeaderRuleDialog({
   });
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent
         title={editing ? `Edit ${rule.header}` : "Add header rule"}
@@ -407,7 +841,7 @@ function HeaderRuleDialog({
               size="sm"
               variant="primary"
               loading={save.isPending}
-              disabled={!header.trim()}
+              disabled={!headerName || !!headerError || !!cweError || !!cvssError}
               onClick={() => save.mutate()}
             >
               {editing ? "Save" : "Add rule"}
@@ -416,7 +850,7 @@ function HeaderRuleDialog({
         }
       >
         <div className="space-y-3">
-          <Field id="hr-header" label="Response header" hint="Lowercase, e.g. x-frame-options">
+          <Field id="hr-header" label="Response header" hint="Lowercase, e.g. x-frame-options" error={headerError}>
             <Input
               id="hr-header"
               value={header}
@@ -425,6 +859,13 @@ function HeaderRuleDialog({
               placeholder="x-frame-options"
               className="font-mono text-xs"
             />
+          </Field>
+          <Field
+            id="hr-title"
+            label="Finding title"
+            hint={`Optional — defaults to “Missing security header: ${headerName || "<header>"}”`}
+          >
+            <Input id="hr-title" value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} />
           </Field>
           <Field id="hr-severity" label="Severity">
             <Select value={severity} onValueChange={(v) => setSeverity(v as HeaderRule["severity"])}>
@@ -441,14 +882,14 @@ function HeaderRuleDialog({
             </Select>
           </Field>
           <div className="grid grid-cols-2 gap-2">
-            <Field id="hr-cwe" label="CWE" hint="e.g. CWE-1021">
+            <Field id="hr-cwe" label="CWE" hint="e.g. CWE-1021" error={cweError}>
               <Input id="hr-cwe" value={cwe} onChange={(e) => setCwe(e.target.value)} placeholder="CWE-1021" className="font-mono text-xs" />
             </Field>
             <Field id="hr-owasp" label="OWASP" hint="e.g. A05:2021">
               <Input id="hr-owasp" value={owasp} onChange={(e) => setOwasp(e.target.value)} placeholder="A05:2021" className="font-mono text-xs" />
             </Field>
           </div>
-          <Field id="hr-cvss" label="CVSS vector" hint="Optional; must start with CVSS:">
+          <Field id="hr-cvss" label="CVSS vector" hint="Optional; a CVSS 3.1 vector" error={cvssError}>
             <Input id="hr-cvss" value={cvss} onChange={(e) => setCvss(e.target.value)} placeholder="CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N" className="font-mono text-2xs" />
           </Field>
           <Field id="hr-desc" label="Description" hint="Why the missing header matters">
@@ -468,6 +909,9 @@ function HeaderRuleDialog({
   );
 }
 
+/** Probe lists whose entries may carry a body signature the response must contain. */
+const SIGNED_CATEGORIES = new Set(["sensitive_file", "api_doc"]);
+
 function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: boolean }) {
   const qc = useQueryClient();
   const [value, setValue] = useState("");
@@ -479,7 +923,7 @@ function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: b
       api.post("/system/scan-wordlists", {
         category: cat.category,
         value: value.trim(),
-        signature: cat.category === "sensitive_file" && signature.trim() ? signature.trim() : null,
+        signature: SIGNED_CATEGORIES.has(cat.category) && signature.trim() ? signature.trim() : null,
       }),
     onSuccess: () => {
       setValue("");
@@ -500,9 +944,19 @@ function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: b
     onSuccess: invalidate,
     onError: (e) => toast("Couldn't remove", { tone: "error", description: (e as ApiError).message }),
   });
+  // Turn a built-in entry off or back on (stored as a disabled row server-side).
+  const toggleDefault = useMutation({
+    mutationFn: (v: { value: string; enabled: boolean }) =>
+      api.putJson<Wordlists>("/system/scan-wordlists/default", { category: cat.category, ...v }),
+    onSuccess: (data) => qc.setQueryData(["scan-wordlists"], data),
+    onError: (e) => toast("Couldn't update", { tone: "error", description: (e as ApiError).message }),
+  });
 
-  const customValues = new Set(cat.entries.map((e) => e.value));
-  const defaultsShown = cat.defaults;
+  const defaults = new Set(cat.defaults);
+  // Rows that only switch a built-in off are shown on the built-in itself.
+  const custom = cat.entries.filter((e) => !defaults.has(e.value));
+  const active = new Set(cat.effective);
+  const offCount = cat.defaults.filter((d) => !active.has(d)).length;
 
   return (
     <Panel className="overflow-hidden">
@@ -510,12 +964,16 @@ function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: b
         eyebrow="Probe list"
         title={cat.label}
         actions={
-          <Badge tone="outline" mono>
-            {cat.effective.length} active
-          </Badge>
+          <div className="flex items-center gap-2">
+            <Badge tone="outline" mono>
+              {cat.effective.length} active
+            </Badge>
+            {canManage && <BulkAddDialog cat={cat} onDone={invalidate} />}
+          </div>
         }
       />
       <PanelBody className="space-y-3">
+        {cat.hint && <p className="text-sm text-fg-muted">{cat.hint}</p>}
         {canManage && (
           <form
             className="flex flex-wrap items-center gap-2"
@@ -524,19 +982,26 @@ function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: b
               if (value.trim()) add.mutate();
             }}
           >
-            <Input
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              placeholder={PLACEHOLDER[cat.category] ?? "value"}
-              className="w-56 font-mono text-xs"
-            />
-            {cat.category === "sensitive_file" && (
+            {/* Fixed-width wrappers: the input itself is full-width by design. */}
+            <div className="w-64 max-w-full">
               <Input
-                value={signature}
-                onChange={(e) => setSignature(e.target.value)}
-                placeholder="body signature (optional)"
-                className="w-56 text-xs"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                placeholder={PLACEHOLDER[cat.category] ?? "value"}
+                aria-label={`New entry for ${cat.label}`}
+                className="font-mono text-xs"
               />
+            </div>
+            {SIGNED_CATEGORIES.has(cat.category) && (
+              <div className="w-64 max-w-full">
+                <Input
+                  value={signature}
+                  onChange={(e) => setSignature(e.target.value)}
+                  placeholder="body signature (optional)"
+                  aria-label="Body signature"
+                  className="text-xs"
+                />
+              </div>
             )}
             <Button type="submit" size="sm" variant="primary" loading={add.isPending} disabled={!value.trim()}>
               <Plus /> Add
@@ -545,52 +1010,174 @@ function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: b
         )}
 
         {/* Operator-added entries (toggle / delete). */}
-        {cat.entries.length > 0 && (
-          <div className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
-            {cat.entries.map((e) => (
-              <div key={e.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
-                <span className="flex items-center gap-2 font-mono text-xs text-fg">
-                  {e.value}
-                  {e.signature && <Badge tone="outline" mono>sig: {e.signature}</Badge>}
-                  {!e.enabled && <Badge tone="outline">disabled</Badge>}
-                </span>
-                {canManage && (
-                  <span className="flex items-center gap-2">
-                    <Switch
-                      checked={e.enabled}
-                      onCheckedChange={(enabled) => toggle.mutate({ id: e.id, enabled })}
-                    />
-                    <Button size="sm" variant="ghost" onClick={() => remove.mutate(e.id)} aria-label="Remove">
-                      <Trash2 />
-                    </Button>
+        {custom.length > 0 && (
+          <div>
+            <div className="label-mono mb-1.5">Added ({custom.length})</div>
+            <div className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
+              {custom.map((e) => (
+                <div key={e.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                  <span className="flex min-w-0 items-center gap-2 font-mono text-xs text-fg">
+                    <span className={cn("truncate", !e.enabled && "line-through opacity-50")}>{e.value}</span>
+                    {e.signature && <Badge tone="outline" mono>sig: {e.signature}</Badge>}
+                    {!e.enabled && <Badge tone="outline">off</Badge>}
                   </span>
-                )}
-              </div>
-            ))}
+                  {canManage && (
+                    <span className="flex shrink-0 items-center gap-2">
+                      <Switch
+                        checked={e.enabled}
+                        onCheckedChange={(enabled) => toggle.mutate({ id: e.id, enabled })}
+                        aria-label={`${e.enabled ? "Disable" : "Enable"} ${e.value}`}
+                      />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => remove.mutate(e.id)}
+                        aria-label={`Remove ${e.value}`}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
-        {/* Built-in defaults, shown compactly; disable one by adding it above as disabled. */}
+        {/* Built-in defaults: click one to switch it off or back on. */}
         <div>
-          <div className="label-mono mb-1.5">Built-in ({defaultsShown.length})</div>
+          <div className="label-mono mb-1.5">
+            Built-in ({cat.defaults.length}
+            {offCount > 0 && ` · ${offCount} off`})
+          </div>
           <div className="flex flex-wrap gap-1">
-            {defaultsShown.map((d) => {
-              const overridden = customValues.has(d);
-              const active = cat.effective.includes(d);
-              return (
-                <Badge
+            {cat.defaults.map((d) => {
+              const on = active.has(d);
+              const chip = cn(
+                "inline-flex h-5 max-w-full items-center rounded-[var(--radius-sm)] border border-border-strong px-1.5 font-mono text-2xs",
+                on ? "text-fg" : "text-fg-subtle line-through opacity-60",
+              );
+              return canManage ? (
+                <button
                   key={d}
-                  tone="outline"
-                  mono
-                  className={!active ? "line-through opacity-50" : overridden ? "opacity-70" : ""}
+                  type="button"
+                  aria-pressed={on}
+                  title={on ? "Click to stop probing this" : "Off — click to probe it again"}
+                  disabled={toggleDefault.isPending}
+                  onClick={() => toggleDefault.mutate({ value: d, enabled: !on })}
+                  className={cn(chip, "hover:border-fg-muted hover:bg-surface-hover")}
                 >
-                  {d}
-                </Badge>
+                  <span className="truncate">{d}</span>
+                </button>
+              ) : (
+                <span key={d} className={chip}>
+                  <span className="truncate">{d}</span>
+                </span>
               );
             })}
           </div>
+          {canManage && (
+            <p className="mt-1.5 text-xs text-fg-subtle">Click a built-in entry to switch it off or back on.</p>
+          )}
         </div>
       </PanelBody>
     </Panel>
+  );
+}
+
+/** Paste many entries at once, one per line. Reports what was added, what was
+ *  already there, and which lines were rejected and why. */
+function BulkAddDialog({ cat, onDone }: { cat: WordlistCategory; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [result, setResult] = useState<WordlistBulkResult | null>(null);
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+
+  const add = useMutation({
+    mutationFn: () =>
+      api.post<WordlistBulkResult>("/system/scan-wordlists/bulk", { category: cat.category, values: lines }),
+    onSuccess: (r) => {
+      onDone();
+      if (r.invalid.length === 0) {
+        setOpen(false);
+        toast(`${r.added} added to ${cat.label}`, {
+          tone: "success",
+          description: r.skipped.length ? `${r.skipped.length} were already in the list.` : undefined,
+        });
+      } else {
+        // Keep the rejected lines in the box so they can be corrected.
+        setResult(r);
+        setText(r.invalid.map((i) => i.value).join("\n"));
+      }
+    },
+    onError: (e) => toast("Couldn't add", { tone: "error", description: (e as ApiError).message }),
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (o) {
+          setText("");
+          setResult(null);
+        }
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button size="sm">
+          <ListPlus /> Add several
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        title={`Add to ${cat.label}`}
+        description="One entry per line. Entries already in the list are skipped."
+        footer={
+          <>
+            <DialogClose asChild>
+              <Button size="sm">Cancel</Button>
+            </DialogClose>
+            <Button
+              size="sm"
+              variant="primary"
+              loading={add.isPending}
+              disabled={lines.length === 0 || lines.length > 2000}
+              onClick={() => add.mutate()}
+            >
+              Add {lines.length || ""} {lines.length === 1 ? "entry" : "entries"}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2">
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={8}
+            spellCheck={false}
+            aria-label={`Entries for ${cat.label}, one per line`}
+            placeholder={PLACEHOLDER[cat.category] ?? "value"}
+            className={cn(inputClass, "h-auto min-h-40 resize-y py-2 font-mono text-xs leading-5")}
+          />
+          {lines.length > 2000 && <p className="text-xs text-danger">At most 2,000 entries at a time.</p>}
+          {result && (
+            <div className="rounded-[var(--radius-md)] border border-border p-2.5 text-xs">
+              <p className="text-fg">
+                {result.added} added
+                {result.skipped.length > 0 && ` · ${result.skipped.length} already in the list`} ·{" "}
+                <span className="text-danger">{result.invalid.length} rejected</span> (left above to correct)
+              </p>
+              <ul className="mt-1.5 max-h-32 space-y-0.5 overflow-y-auto">
+                {result.invalid.map((i) => (
+                  <li key={i.value} className="text-fg-muted">
+                    <span className="font-mono text-fg">{i.value}</span> — {i.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
