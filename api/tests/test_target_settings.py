@@ -281,6 +281,9 @@ def test_plan_rate_is_capped_by_the_target_and_says_so(db, make_target) -> None:
     assert any(n.startswith("Rate capped at 1.5 requests/second") for n in capped.notes)
     assert capped.nuclei_rate_limit == 1
     assert any("Nuclei rate capped at 1" in n for n in capped.notes)
+    # The exclusion is enforced in the built-in client; the plan says where it is not.
+    assert any("Nuclei does NOT honour this target's excluded paths" in n for n in capped.notes)
+    assert not any("Nuclei does NOT" in n for n in free.notes)
     notes = " | ".join(capped.notes)
     assert "never requested — /admin/" in notes
     assert "X-Pentest" in notes and "acme" not in notes  # the name, not the value

@@ -325,6 +325,14 @@ def build_plan(
                 f"Nuclei rate capped at {nuclei_rate} requests/second by this target's "
                 "scan settings"
             )
+        if tsettings.excluded_paths:
+            # Said plainly, so nobody approves this plan believing otherwise: the
+            # scope proxy tunnels Nuclei's HTTPS and sees host and port, not paths.
+            notes.append(
+                "Nuclei does NOT honour this target's excluded paths (they bind the built-in "
+                "checks, the crawl, retests and test logins) — leave Nuclei out if those "
+                "paths must not be requested"
+            )
         est += _NUCLEI_NOMINAL_REQUESTS
     needs_second = cfg.needs_second_approver(destructive=destructive)
     if needs_second:
