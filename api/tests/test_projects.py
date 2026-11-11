@@ -111,3 +111,66 @@ def test_rejects_unsupported_upload_type(client, make_user, login, make_project)
     login(make_user(Role.LEAD))
     bad = ("roe.exe", io.BytesIO(b"MZ"), "application/octet-stream")
     assert client.put(f"/api/projects/{eng.id}/roe", files={"file": bad}).status_code == 415
+
+
+# ── Malformed bodies are a 422, not a 500 ────────────────────────────────────
+
+
+def test_patch_rejects_explicit_null_for_required_fields(
+    client, make_user, login, make_project
+) -> None:
+    """An explicit null used to be written to a NOT NULL column (or compared
+    with a datetime) and answer HTTP 500."""
+    eng = make_project(status=ProjectStatus.DRAFT)
+    login(make_user(Role.LEAD))
+    before = client.get(f"/api/projects/{eng.id}").json()
+    for field in (
+        "name",
+        "description",
+        "criticality",
+        "window_start",
+        "window_end",
+        "roe_signed_by",
+        "allow_private_ips",
+        "allow_metadata_ip",
+    ):
+        r = client.patch(f"/api/projects/{eng.id}", json={field: None})
+        assert r.status_code == 422, f"{field}: {r.status_code} {r.text}"
+        assert field in r.json()["detail"][0]["msg"]
+    assert client.get(f"/api/projects/{eng.id}").json() == before
+
+
+def test_patch_null_clears_the_one_nullable_field(client, make_user, login, make_project) -> None:
+    eng = make_project(status=ProjectStatus.DRAFT, with_roe=True)
+    login(make_user(Role.LEAD))
+    assert client.get(f"/api/projects/{eng.id}").json()["roe_signed_on"] is not None
+    r = client.patch(f"/api/projects/{eng.id}", json={"roe_signed_on": None, "name": "Renamed"})
+    assert r.status_code == 200
+    assert r.json()["roe_signed_on"] is None and r.json()["name"] == "Renamed"
+    # Leaving fields out still means "keep".
+    r = client.patch(f"/api/projects/{eng.id}", json={})
+    assert r.status_code == 200 and r.json()["name"] == "Renamed"
+
+
+def test_naive_datetimes_are_rejected(client, make_user, login, make_project, org) -> None:
+    """A timestamp with no UTC offset cannot be compared with the stored window
+    (TypeError, HTTP 500) and would be a guess at the client's time zone."""
+    login(make_user(Role.LEAD))
+    body = {
+        "organization_id": str(org.id),
+        "name": "Pentest",
+        "window_start": "2030-01-01T00:00:00",
+        "window_end": "2030-02-01T00:00:00Z",
+    }
+    assert client.post("/api/projects", json=body).status_code == 422
+    body["window_start"], body["window_end"] = "2030-01-01T00:00:00Z", "2030-02-01T00:00:00"
+    assert client.post("/api/projects", json=body).status_code == 422
+    body["window_end"] = "2030-02-01T00:00:00+07:00"
+    assert client.post("/api/projects", json=body).status_code == 201
+
+    eng = make_project(status=ProjectStatus.DRAFT)
+    for field in ("window_start", "window_end"):
+        r = client.patch(f"/api/projects/{eng.id}", json={field: "2030-01-01T00:00:00"})
+        assert r.status_code == 422, r.text
+    r = client.patch(f"/api/projects/{eng.id}", json={"window_end": "2031-01-01T00:00:00+00:00"})
+    assert r.status_code == 200
