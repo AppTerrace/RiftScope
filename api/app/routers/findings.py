@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 
-from app import audit, triage
+from app import audit, notify, triage
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import FindingStatus, Priority, ResolutionStack, Severity
@@ -474,6 +474,8 @@ def retest_finding_endpoint(
                 ip=ip,
                 details={"reproduced": reproduced, "status": done.status.value},
             )
+            if reproduced:
+                notify.finding_reopened(adb, done)  # notification: a regression
             adb.commit()
 
     retest_mod.launch_retest(finding.id, prior, get_sessionmaker(), on_done=_audit_done)

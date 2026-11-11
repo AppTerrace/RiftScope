@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 
-from app import audit
+from app import audit, notify
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus
@@ -136,6 +136,7 @@ def plan_scan(
             "rate_per_second": plan.rate_per_second,
         },
     )
+    notify.scan_awaiting_approval(db, scan)  # notification: a plan is waiting
     db.commit()
     return scan_out(scan)
 
@@ -274,6 +275,7 @@ def approve_scan(
                     "error": done.error,
                 },
             )
+            notify.scan_finished(adb, done)  # notification: finished (+ regressions)
             adb.commit()
 
     launch_background(scan.id, get_sessionmaker(), on_done=_audit_done)

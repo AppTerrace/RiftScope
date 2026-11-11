@@ -45,3 +45,50 @@ export interface ScanConfigRevertPreview {
   changes: string[];
   identical: boolean;
 }
+
+// ── Notifications ────────────────────────────────────────────────────────
+
+export type NotificationChannelKind = "webhook" | "email";
+export type NotificationDeliveryStatus = "pending" | "delivered" | "failed";
+
+export interface NotificationChannel {
+  id: string;
+  name: string;
+  kind: NotificationChannelKind;
+  url: string;
+  recipients: string[];
+  /** A signing secret is set. The secret itself is never returned. */
+  has_secret: boolean;
+  events: string[];
+  enabled: boolean;
+  /** False for an email channel while no SMTP relay is configured. */
+  configured: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationDelivery {
+  id: string;
+  channel_id: string;
+  channel_name: string;
+  channel_kind: NotificationChannelKind;
+  event: string;
+  status: NotificationDeliveryStatus;
+  attempts: number;
+  max_attempts: number;
+  response_status: number | null;
+  last_error: string;
+  created_at: string;
+  last_attempt_at: string | null;
+  next_attempt_at: string | null;
+  delivered_at: string | null;
+}
+
+export interface NotificationMeta {
+  events: { id: string; label: string }[];
+  smtp_configured: boolean;
+  smtp_from: string;
+  allow_http: boolean;
+  allow_private: boolean;
+  max_attempts: number;
+}

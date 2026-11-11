@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  Bell,
   BookOpen,
   Building2,
   Component,
@@ -63,6 +64,9 @@ export const NAV: NavItem[] = [
   { id: "offline", label: "Licensing & Offline", to: "/system/offline", icon: KeyRound, group: "System",
     key: "l", permission: "system:manage",
     description: "Signed licenses and offline content bundles" },
+  { id: "notifications", label: "Notifications", to: "/system/notifications", icon: Bell, group: "System",
+    key: "m", permission: "system:manage",
+    description: "Webhook and email channels, and the delivery log" },
   { id: "gallery", label: "Design system", to: "/gallery", icon: Component, group: "System",
     key: "d", description: "Tokens and base components" },
 ];

@@ -12,6 +12,7 @@ import { ResolutionLibraryPage } from "@/features/findings/ResolutionLibraryPage
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
 import { AiConsolePage } from "@/features/ai/AiConsolePage";
 import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
+import { NotificationsPage } from "@/features/system/NotificationsPage";
 import { OfflinePage } from "@/features/system/OfflinePage";
 import { ScanConfigurationPage } from "@/features/system/ScanConfigurationPage";
 import { TargetPage } from "@/features/targets/TargetPage";
@@ -128,6 +129,14 @@ export function App() {
           element={
             <ProtectedRoute permission="system:manage">
               <OfflinePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="system/notifications"
+          element={
+            <ProtectedRoute permission="system:manage">
+              <NotificationsPage />
             </ProtectedRoute>
           }
         />
