@@ -497,5 +497,8 @@ class ExecutorLoop:
         self._thread.start()
         return self._thread
 
-    def stop(self) -> None:
+    def stop(self, wait: float = 0.0) -> None:
+        """Ask the loop to end; with ``wait``, give its current pass that long."""
         self._stop.set()
+        if wait and self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(wait)

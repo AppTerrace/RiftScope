@@ -18,7 +18,9 @@ from app.routers import (
     organizations,
     projects,
     reports,
+    scan_presets,
     scans,
+    schedules,
     specs,
     system,
     targets,
@@ -118,7 +120,7 @@ def create_app() -> FastAPI:
     def _shutdown() -> None:
         loop = getattr(app.state, "scan_executor", None)
         if loop is not None:
-            loop.stop()
+            loop.stop(wait=5)
 
     for r in (
         health.router,
@@ -129,6 +131,8 @@ def create_app() -> FastAPI:
         projects.router,
         targets.router,
         scans.router,
+        schedules.router,
+        scan_presets.router,
         specs.router,
         findings.router,
         reports.router,

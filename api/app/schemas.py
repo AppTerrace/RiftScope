@@ -443,6 +443,16 @@ class ScanOut(BaseModel):
     created_at: datetime
     # While running: the check or engine at work, and an engine's own counters.
     progress: dict | None = None
+    # Queue, schedules and the change summary (migration 0025).
+    approved_by: _uuid.UUID | None = None
+    # A stop was asked for; a running scan ends at its next request.
+    stop_requested: bool = False
+    # 1-based place in line while the scan waits for a free slot.
+    queue_position: int | None = None
+    # The schedule that created this run under its standing approval, if any.
+    schedule_id: _uuid.UUID | None = None
+    # What changed against the target's previous completed scan (completed runs).
+    summary: dict | None = None
 
 
 class ScanRowOut(ScanOut):
@@ -583,12 +593,17 @@ class ScanConfigExport(BaseModel):
     settings: dict = Field(default_factory=dict)
     wordlists: list[dict] = Field(default_factory=list, max_length=20000)
     header_rules: list[dict] = Field(default_factory=list, max_length=2000)
+    # Scan presets. None = the document predates presets (or leaves them out):
+    # an import then keeps the presets that are there.
+    presets: list[dict] | None = Field(default=None, max_length=200)
 
 
 class ScanConfigImportOut(BaseModel):
     settings_changed: int
     wordlist_entries: int
     header_rules: int
+    # None when the imported document carried no presets (they were kept).
+    presets: int | None = None
 
 
 class HeaderRulesOut(BaseModel):

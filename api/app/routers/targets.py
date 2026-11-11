@@ -31,6 +31,7 @@ from app.models import (
     Finding,
     Project,
     Scan,
+    ScanSchedule,
     SpecDocument,
     Target,
     User,
@@ -554,12 +555,13 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
         .select_from(Scan)
         .where(
             Scan.target_id == target.id,
-            Scan.status.in_([ScanStatus.APPROVED, ScanStatus.RUNNING]),
+            Scan.status.in_([ScanStatus.APPROVED, ScanStatus.QUEUED, ScanStatus.RUNNING]),
         )
     )
     if in_flight:
         raise HTTPException(
-            status.HTTP_409_CONFLICT, "A scan is running on this target; wait for it or kill it"
+            status.HTTP_409_CONFLICT,
+            "A scan is running or queued on this target; wait for it or stop it",
         )
 
     def _count(model) -> int:
@@ -575,7 +577,8 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
         "verification_attempts": _count(VerificationAttempt),
     }
     # Children first: findings point at scans and catalog functions, which point at specs.
-    for model in (Finding, Scan, CatalogFunction, SpecDocument, VerificationAttempt):
+    # Schedules too: deleting them here keeps row locks ahead of the audit lock.
+    for model in (Finding, Scan, ScanSchedule, CatalogFunction, SpecDocument, VerificationAttempt):
         db.execute(delete(model).where(model.target_id == target.id))
     letter_id = target.letter_document_id
     audit.record(

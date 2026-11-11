@@ -136,17 +136,14 @@ def upgrade() -> None:
     )
     op.create_index("ix_scans_schedule_id", "scans", ["schedule_id"])
     # The dispatcher asks "what is waiting / running" on every pass; without
-    # this it would read the whole scan history each time.
-    op.create_index(
-        "ix_scans_in_flight",
-        "scans",
-        ["status", "approved_at"],
-        postgresql_where=sa.text("status IN ('approved', 'queued', 'running')"),
-    )
+    # this it would read the whole scan history each time. Not a partial index:
+    # its predicate would name scan_status values that earlier migrations add
+    # in the same transaction, which PostgreSQL refuses.
+    op.create_index("ix_scans_status_approved_at", "scans", ["status", "approved_at"])
 
 
 def downgrade() -> None:
-    op.drop_index("ix_scans_in_flight", table_name="scans")
+    op.drop_index("ix_scans_status_approved_at", table_name="scans")
     op.drop_index("ix_scans_schedule_id", table_name="scans")
     op.drop_constraint("fk_scans_schedule_id", "scans", type_="foreignkey")
     op.drop_column("scans", "summary")
