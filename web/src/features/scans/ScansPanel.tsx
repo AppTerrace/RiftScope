@@ -159,7 +159,18 @@ export function ScansPanel({ targetId }: { targetId: string }) {
               return (
                 <Tr key={s.id} className="cursor-pointer" onClick={() => setSelected(s)}>
                   <Td>
-                    <div className="text-sm text-fg">{SCAN_PROFILE[s.profile].label}</div>
+                    {/* A real button, so the scan's details open from the keyboard too. */}
+                    <button
+                      type="button"
+                      className="block text-left text-sm text-fg hover:underline"
+                      aria-label={`Open scan details: ${SCAN_PROFILE[s.profile].label}, ${SCAN_INTENSITY[s.intensity].label}, ${st.label}, ${relativeTime(s.created_at)}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelected(s);
+                      }}
+                    >
+                      {SCAN_PROFILE[s.profile].label}
+                    </button>
                     <div className="text-xs text-fg-subtle">{SCAN_INTENSITY[s.intensity].label}</div>
                     {/* The Status column folds in here when the table is narrow. */}
                     <div className="mt-1 @sm:hidden">
