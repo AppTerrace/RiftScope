@@ -2,26 +2,37 @@
 
 Grounding is the existing CWE × stack resolution guide (our own data). The proposal
 tailors a short-term mitigation, a permanent fix and a code example to the finding.
-On approval the finding's fix note is set and the guidance is upserted into the
-resolution library so it is reusable.
+On approval the fix is recorded on that finding only (added below any note already
+there). Filing the guidance in the shared resolution library, which every project
+reads, is a separate explicit action (``promote``) for whoever manages the system.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections import Counter
+from datetime import date
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.agents.base import Agent, AgentError, AgentInput
+from app.ai.agents.base import Agent, AgentError, AgentInput, lock_row
 from app.ai.redaction import redact
-from app.ai.types import AgentKind
+from app.ai.types import AgentKind, ProposalStatus
 from app.config import get_settings
 from app.enums import ResolutionStack
 from app.models import Finding, ResolutionGuide, Target
 from app.rbac import Permission
+
+# Finding.fix_note as the API accepts it (schemas.FindingTriageIn).
+MAX_FIX_NOTE = 4000
+# Advice sources that are about one finding, not its weakness class.
+SPECIFIC_ADVICE = ("header", "component", "playbook")
+
+
+class GuideExists(AgentError):
+    """Promotion would replace a library entry and ``replace`` was not given."""
 
 
 class RemediationOut(BaseModel):
@@ -133,48 +144,98 @@ class RemediationAgent(Agent):
         title = f"Remediation for {cwe}" if cwe else "Remediation"
         return title, payload.get("summary", "") or payload.get("permanent_fix", "")[:200]
 
+    def subject_state(self, db: Session, subject_id: uuid.UUID) -> dict | None:
+        finding = db.get(Finding, subject_id)
+        if finding is None:
+            return None
+        target = db.get(Target, finding.target_id)
+        return {
+            "cwe": finding.cwe,
+            "title": finding.title,
+            "stack": (target.tech_stack if target else ResolutionStack.GENERIC).value,
+        }
+
     def apply(self, db: Session, proposal, actor) -> str:
-        finding = db.get(Finding, proposal.subject_id)
+        """Record the approved fix on this one finding — and nowhere else.
+
+        Approving a proposal for one finding does not rewrite the shared
+        resolution library (that is ``promote``, a separate, deliberate action),
+        and it does not replace a fix note somebody already wrote: the proposal
+        is added underneath it, labelled.
+        """
+        finding: Finding | None = lock_row(db, Finding, proposal.subject_id)
         if finding is None:
             raise AgentError("finding no longer exists")
         p = proposal.proposed
-        # Record a concise fix note on the finding.
-        note = p.get("permanent_fix") or p.get("short_term") or p.get("summary") or ""
-        finding.fix_note = note[:4000]
+        note = (p.get("permanent_fix") or p.get("short_term") or p.get("summary") or "").strip()
+        existing = (finding.fix_note or "").strip()
+        if not note or note in existing:
+            return f"finding:{finding.id}"
+        if existing:
+            who = actor.name or actor.email
+            label = f"[AI-proposed remediation, approved by {who} on {date.today().isoformat()}]"
+            room = MAX_FIX_NOTE - len(existing) - len(label) - 3
+            if room < 40:
+                raise AgentError(
+                    "this finding's fix note is full; shorten it before adding the proposal"
+                )
+            finding.fix_note = f"{existing}\n\n{label}\n{note[:room]}"
+            ref = f"finding:{finding.id} (added below the existing fix note)"
+        else:
+            finding.fix_note = note[:MAX_FIX_NOTE]
+            ref = f"finding:{finding.id}"
+        db.flush()
+        return ref
 
+    def promote(self, db: Session, proposal, actor, *, replace: bool = False) -> ResolutionGuide:
+        """Write an approved proposal's guidance into the shared resolution
+        library, as the entry for the finding's CWE on its target's stack.
+
+        The library is read by every project, so this is never a side effect of
+        approving a proposal. It refuses guidance written for one finding (a
+        named header, cookie or parameter is not advice for its whole CWE) and,
+        unless ``replace`` is given, refuses to overwrite an existing entry.
+        Raises AgentError; the caller audits and commits.
+        """
+        if proposal.agent != AgentKind.REMEDIATION:
+            raise AgentError("only a remediation proposal can be promoted to the library")
+        if proposal.status != ProposalStatus.APPLIED:
+            raise AgentError("approve this proposal before promoting it to the library")
+        finding = db.get(Finding, proposal.subject_id)
+        if finding is None:
+            raise AgentError("finding no longer exists")
+        if not finding.cwe:
+            raise AgentError("the finding has no CWE to file the guidance under")
         target = db.get(Target, finding.target_id)
         stack = target.tech_stack if target else ResolutionStack.GENERIC
-        # Advice written for this one finding (a named header, cookie or
-        # parameter) is not guidance for its whole CWE: keep it on the finding
-        # and leave the shared library entry alone.
         from app.reporting.dataset import finding_advice
 
-        if finding_advice(db, finding, "en", stack)["source"] in (
-            "header",
-            "component",
-            "playbook",
-        ):
-            db.flush()
-            return f"finding:{finding.id}"
-
-        # Upsert the reusable library entry for this CWE × stack.
-        guide = db.scalar(
-            select(ResolutionGuide).where(
-                ResolutionGuide.cwe == finding.cwe, ResolutionGuide.stack == stack
+        if finding_advice(db, finding, "en", stack)["source"] in SPECIFIC_ADVICE:
+            raise AgentError(
+                "this remediation was written for one finding (a specific header, cookie, "
+                f"parameter or component); it is not general guidance for {finding.cwe}"
             )
+        guide = db.scalar(
+            select(ResolutionGuide)
+            .where(ResolutionGuide.cwe == finding.cwe, ResolutionGuide.stack == stack)
+            .with_for_update()
         )
+        if guide is not None and not replace:
+            raise GuideExists(
+                f"the library already has guidance for {finding.cwe} on {stack.value} "
+                f"(“{guide.title}”); promoting would replace it for every project"
+            )
+        p = proposal.proposed
         if guide is None:
             guide = ResolutionGuide(
-                cwe=finding.cwe,
-                stack=stack,
-                title=f"{finding.cwe} — {stack.value}",
+                cwe=finding.cwe, stack=stack, title=f"{finding.cwe} — {stack.value}"[:200]
             )
             db.add(guide)
-        guide.summary = p.get("summary", guide.summary if guide.summary else "")
+        guide.summary = p.get("summary", "")
         guide.short_term = p.get("short_term", "")
         guide.permanent_fix = p.get("permanent_fix", "")
         guide.code_example = p.get("code_example", "")
-        guide.code_language = p.get("code_language", "")
+        guide.code_language = p.get("code_language", "")[:32]
         guide.references = list(p.get("references", []))
         db.flush()
-        return f"resolution:{finding.cwe}/{stack.value}"
+        return guide

@@ -9,6 +9,7 @@ clock skew doesn't halt an air-gapped assessment) before mutating actions lock.
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -17,6 +18,8 @@ from enum import StrEnum
 from app.offline import signing
 
 GRACE_DAYS = 14
+# A license is a few hundred bytes; anything much larger is not one.
+MAX_LICENSE_BYTES = 64 * 1024
 
 
 @dataclass
@@ -77,38 +80,76 @@ def issue(lic: License, signer: signing.Signer) -> bytes:
     return json.dumps(wrapper, indent=2).encode("utf-8")
 
 
+def _invalid(message: str) -> LicenseStatus:
+    return LicenseStatus(LicenseState.INVALID, None, None, None, message)
+
+
+def _text(value: object, max_len: int) -> str:
+    if not isinstance(value, str) or not value or len(value) > max_len or "\x00" in value:
+        raise ValueError("bad text field")
+    return value
+
+
+def _whole(value: object, low: int, high: int) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+        raise ValueError("bad integer field")
+    return value
+
+
+def _parse_payload(payload_str: str) -> License:
+    """Build a License from a signed payload, or raise ValueError. Fields are
+    held to the types and sizes the license_records table stores."""
+    p = json.loads(payload_str)
+    if not isinstance(p, dict):
+        raise ValueError("payload is not an object")
+    modules = p.get("modules", [])
+    if not isinstance(modules, list):
+        raise ValueError("modules is not a list")
+    lic = License(
+        license_id=_text(p.get("license_id"), 100),
+        org=_text(p.get("org"), 200),
+        target_cap=_whole(p.get("target_cap"), 0, 2_000_000_000),
+        modules=[_text(m, 64) for m in modules],
+        issued_at=_text(p.get("issued_at"), 10),
+        expires_at=_text(p.get("expires_at"), 10),
+        grace_days=_whole(p.get("grace_days", GRACE_DAYS), 0, 3650),
+    )
+    date.fromisoformat(lic.issued_at)
+    date.fromisoformat(lic.expires_at)
+    return lic
+
+
 def verify(data: bytes, public_key_pem: bytes, today: date | None = None) -> LicenseStatus:
-    """Verify a license's signature and compute its state (valid/grace/expired)."""
+    """Verify a license's signature and compute its state (valid/grace/expired).
+
+    ``today`` is the date expiry is judged against. The running service passes
+    the later of the wall clock and the latest date it has ever observed (see
+    offline/service.py), so setting the clock back does not revive a license.
+    """
     today = today or date.today()
+    if len(data) > MAX_LICENSE_BYTES:
+        return _invalid("License file is too large")
     try:
-        wrapper = json.loads(data)
-        payload_str = wrapper["payload"]
-        signature = base64.b64decode(wrapper["signature"])
-    except (json.JSONDecodeError, ValueError, KeyError, TypeError):
-        return LicenseStatus(LicenseState.INVALID, None, None, None, "License file is malformed")
+        wrapper = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return _invalid("License file is malformed")
+    if not isinstance(wrapper, dict):
+        return _invalid("License file is malformed")
+    payload_str, signature_b64 = wrapper.get("payload"), wrapper.get("signature")
+    if not isinstance(payload_str, str) or not isinstance(signature_b64, str):
+        return _invalid("License file is malformed")
+    try:
+        signature = base64.b64decode(signature_b64, validate=True)
+    except (binascii.Error, ValueError):
+        return _invalid("License file is malformed")
 
     if not signing.verify(public_key_pem, payload_str.encode("utf-8"), signature):
-        return LicenseStatus(
-            LicenseState.INVALID,
-            None,
-            None,
-            None,
-            "License signature does not verify against the trusted vendor key",
-        )
+        return _invalid("License signature does not verify against the trusted vendor key")
     try:
-        p = json.loads(payload_str)
-        lic = License(
-            license_id=str(p["license_id"]),
-            org=str(p["org"]),
-            target_cap=int(p["target_cap"]),
-            modules=list(p.get("modules", [])),
-            issued_at=str(p["issued_at"]),
-            expires_at=str(p["expires_at"]),
-            grace_days=int(p.get("grace_days", GRACE_DAYS)),
-        )
-        expires = date.fromisoformat(lic.expires_at)
-    except (KeyError, ValueError, TypeError):
-        return LicenseStatus(LicenseState.INVALID, None, None, None, "License payload is invalid")
+        lic = _parse_payload(payload_str)
+    except (ValueError, TypeError):
+        return _invalid("License payload is invalid")
+    expires = date.fromisoformat(lic.expires_at)
 
     days_to_expiry = (expires - today).days
     grace_end = expires + timedelta(days=lic.grace_days)

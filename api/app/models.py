@@ -760,6 +760,10 @@ class AiProposal(TimestampMixin, Base):
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     decision_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The facts about the subject this proposal was made from (its agent's
+    # ``subject_state``). Approval is refused when they no longer hold. NULL on
+    # proposals made before this was recorded, and for advisory agents.
+    subject_state: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
     creator: Mapped["User"] = relationship(lazy="joined", foreign_keys=[created_by])
     reviewer: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[reviewed_by])
@@ -792,6 +796,9 @@ class SystemState(Base):
     halted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     halted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     halt_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The latest calendar date this install has ever observed. License expiry is
+    # judged against max(today, this), so turning the clock back does not help.
+    clock_high_water: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
 class ScanSchedule(TimestampMixin, Base):

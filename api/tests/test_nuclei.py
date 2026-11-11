@@ -311,3 +311,54 @@ def test_upload_endpoint_requires_admin_and_works(client, make_user, login) -> N
     removed = client.delete("/api/system/nuclei-templates").json()
     assert removed["templates"] is False
     assert client.get("/api/audit/verify").json()["ok"] is True
+
+
+def test_bundle_archive_is_extracted_fresh_not_trusted_from_disk(monkeypatch, tmp_path) -> None:
+    """A directory already sitting where the templates are extracted is replaced,
+    not used — even when it carries the old `.extracted` marker."""
+    src = tmp_path / "src" / "http"
+    src.mkdir(parents=True)
+    (src / "real.yaml").write_text("id: real\n")
+    archive = str(tmp_path / "templates.tar.gz")
+    with tarfile.open(archive, "w:gz") as tf:
+        tf.add(str(tmp_path / "src"), arcname=".")
+
+    planted = tmp_path / "nuclei-templates"
+    planted.mkdir()
+    (planted / ".extracted").write_text("ok")
+    (planted / "evil.yaml").write_text("id: planted\n")
+
+    monkeypatch.setattr(nuclei.offline_service, "active_content_path", lambda db, kind: archive)
+    resolved = nuclei.resolve_templates_dir(db=None)
+    assert resolved == str(planted)
+    assert os.path.exists(os.path.join(resolved, "http", "real.yaml"))
+    assert not os.path.exists(os.path.join(resolved, "evil.yaml"))
+    # This process remembers the extraction, so a second call does not redo it...
+    inode = os.stat(resolved).st_ino
+    assert nuclei.resolve_templates_dir(db=None) == resolved
+    assert os.stat(resolved).st_ino == inode
+    # ...and when the archive changes, the directory is rebuilt from the archive
+    # alone: a file anything else dropped in meanwhile does not carry over.
+    with open(os.path.join(resolved, "late.yaml"), "w") as fh:
+        fh.write("id: late\n")
+    (src / "second.yaml").write_text("id: second, a longer file so the archive size differs\n")
+    with tarfile.open(archive, "w:gz") as tf:
+        tf.add(str(tmp_path / "src"), arcname=".")
+    resolved = nuclei.resolve_templates_dir(db=None)
+    assert resolved and os.path.exists(os.path.join(resolved, "http", "second.yaml"))
+    assert not os.path.exists(os.path.join(resolved, "late.yaml"))
+    assert [n for n in os.listdir(tmp_path) if n.startswith(".nuclei-extract-")] == []
+
+
+def test_templates_upload_is_read_with_a_bound(client, make_user, login, monkeypatch) -> None:
+    from app.rbac import Role
+    from app.routers import system as system_router
+
+    monkeypatch.setattr(system_router, "_MAX_TEMPLATES_BYTES", 64)
+    login(make_user(Role.ADMIN))
+    r = client.post(
+        "/api/system/nuclei-templates",
+        files={"file": ("nuclei-templates.zip", _templates_zip(), "application/zip")},
+    )
+    assert r.status_code == 413
+    assert nuclei.resolve_templates_dir(db=None) is None

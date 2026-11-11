@@ -2,12 +2,14 @@
 
 A bundle carries the offline feeds — NVD CVE data, Nuclei templates, CWE/OWASP
 mappings — in a dated, versioned, Ed25519-signed tar.gz. Import verifies the
-signature over the manifest, every file's hash, the schema version, and that the
-bundle is not a downgrade, all with no network access.
+signature over the manifest before anything is extracted, then extracts only the
+files the manifest lists (checking each one's size and hash), and checks the
+schema version and that the bundle is not a downgrade, all with no network access.
 """
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -15,6 +17,7 @@ import re
 import shutil
 import tarfile
 import tempfile
+import zlib
 from dataclasses import dataclass
 from datetime import date
 
@@ -22,6 +25,24 @@ from app.offline import signing
 
 SCHEMA_VERSION = 1
 KINDS = ("nvd_cve", "nuclei_templates", "cwe_owasp")
+
+# The manifest written beside imported content (see offline/service.py).
+INSTALLED_MANIFEST = "_manifest.json"
+
+# Read before the signature is known to be good, so kept small.
+MAX_MANIFEST_BYTES = 1024 * 1024
+MAX_SIGNATURE_BYTES = 4096
+MAX_CONTENT_ENTRIES = 10_000
+_HEAD_CAPS = {"manifest.json": MAX_MANIFEST_BYTES, "manifest.sig": MAX_SIGNATURE_BYTES}
+# Allowance for tar framing: headers, block padding, the stream reader's
+# read-ahead and the end-of-archive blocks.
+_FRAMING_SLACK = 64 * 1024
+_PER_MEMBER_SLACK = 4096
+_COPY_CHUNK = 256 * 1024
+
+# A bundle version names a directory under the offline data dir.
+_BUNDLE_VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class BundleError(Exception):
@@ -86,15 +107,21 @@ def pack(
 ) -> dict:
     """Pack `{kind: source_file}` into a signed bundle at out_path. Returns the manifest."""
     created = created_at or date.today().isoformat()
+    if not _BUNDLE_VERSION_RE.match(bundle_version):
+        raise InvalidBundle(
+            "Bundle version must be 1-64 letters, digits, dots, dashes or underscores"
+        )
     with tempfile.TemporaryDirectory() as d:
         content_dir = os.path.join(d, "content")
         os.makedirs(content_dir)
-        contents = []
+        contents: list[dict[str, object]] = []
         counts: dict[str, int] = {}
         for kind, src in inputs.items():
             if kind not in KINDS:
                 raise InvalidBundle(f"Unknown content kind: {kind}")
             name = os.path.basename(src)
+            if any(c["path"] == name for c in contents) or not _safe_content_path(name):
+                raise InvalidBundle(f"Content file name is unusable or repeated: {name}")
             with open(src, "rb") as fh:
                 data = fh.read()
             with open(os.path.join(content_dir, name), "wb") as fh:
@@ -119,6 +146,8 @@ def pack(
         with open(os.path.join(d, "manifest.sig"), "wb") as fh:
             fh.write(signature)
 
+        # The manifest and its signature go first: verify() reads them, checks the
+        # signature, and only then looks at the rest of the archive.
         with tarfile.open(out_path, "w:gz") as tar:
             tar.add(os.path.join(d, "manifest.json"), arcname="manifest.json")
             tar.add(os.path.join(d, "manifest.sig"), arcname="manifest.sig")
@@ -146,57 +175,221 @@ class VerifiedBundle:
         self.close()
 
 
+class _BoundedReader:
+    """The decompressed archive stream, with a ceiling on how much may be read.
+
+    Nothing in a bundle is trusted until its manifest signature verifies, so the
+    reader starts with room for the manifest and signature only. Once the signed
+    manifest says how large the content is, the ceiling is raised to exactly that
+    (plus tar framing). A gzip bomb, an oversized header or a padded archive hits
+    the ceiling instead of filling memory or disk.
+    """
+
+    def __init__(self, raw: gzip.GzipFile, limit: int) -> None:
+        self._raw = raw
+        self._limit = limit
+        self._consumed = 0
+
+    def allow(self, more: int) -> None:
+        self._limit = self._consumed + more
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            size = _COPY_CHUNK
+        data = self._raw.read(size)
+        self._consumed += len(data)
+        if self._consumed > self._limit:
+            raise InvalidBundle("Bundle archive is larger than its manifest declares")
+        return data
+
+
+def _member_name(member: tarfile.TarInfo) -> str | None:
+    """A member's archive name as a normalised relative POSIX path, or None when
+    it is absolute or climbs out of the archive root."""
+    name = member.name
+    if not name or name.startswith("/") or "\\" in name or "\x00" in name:
+        return None
+    parts = [p for p in name.split("/") if p not in ("", ".")]
+    if not parts or ".." in parts:
+        return None
+    return "/".join(parts)
+
+
+def _read_small(tar: tarfile.TarFile, member: tarfile.TarInfo, cap: int, what: str) -> bytes:
+    if not member.isreg():
+        raise InvalidBundle(f"Bundle {what} is not a regular file")
+    if member.size > cap:
+        raise InvalidBundle(f"Bundle {what} is larger than {cap} bytes")
+    fh = tar.extractfile(member)
+    if fh is None:
+        raise InvalidBundle(f"Bundle {what} is not readable")
+    return fh.read(cap)
+
+
+def _safe_content_path(path: object) -> bool:
+    if not isinstance(path, str) or not path or len(path) > 512:
+        return False
+    if path.startswith("/") or "\\" in path or "\x00" in path:
+        return False
+    if any(p in ("", ".", "..") for p in path.split("/")):
+        return False
+    # _manifest.json is written beside the content on import; a bundle may not supply it.
+    return path != INSTALLED_MANIFEST
+
+
+def check_manifest(manifest: object) -> dict[str, dict]:
+    """Validate the shape of a (signature-verified) manifest and return its
+    content entries keyed by path. Raises InvalidBundle / SchemaIncompatible."""
+    if not isinstance(manifest, dict):
+        raise InvalidBundle("Bundle manifest is not a JSON object")
+    schema = manifest.get("schema_version")
+    if not isinstance(schema, int) or isinstance(schema, bool) or schema < 1:
+        raise InvalidBundle("Bundle manifest has no valid schema_version")
+    if schema > SCHEMA_VERSION:
+        raise SchemaIncompatible(
+            f"Bundle schema {schema} is newer than supported "
+            f"({SCHEMA_VERSION}); upgrade RiftScope first"
+        )
+    version = manifest.get("bundle_version")
+    if not isinstance(version, str) or not _BUNDLE_VERSION_RE.match(version):
+        raise InvalidBundle("Bundle manifest has no valid bundle_version")
+    created = manifest.get("created_at")
+    try:
+        date.fromisoformat(created if isinstance(created, str) else "")
+    except ValueError as e:
+        raise InvalidBundle("Bundle manifest has no valid created_at date") from e
+    key_id = manifest.get("key_id")
+    if not isinstance(key_id, str) or not key_id or len(key_id) > 32:
+        raise InvalidBundle("Bundle manifest has no valid key_id")
+    if not isinstance(manifest.get("counts", {}), dict):
+        raise InvalidBundle("Bundle manifest counts are not an object")
+    contents = manifest.get("contents")
+    if not isinstance(contents, list) or len(contents) > MAX_CONTENT_ENTRIES:
+        raise InvalidBundle("Bundle manifest has no valid contents list")
+    entries: dict[str, dict] = {}
+    for c in contents:
+        if not isinstance(c, dict):
+            raise InvalidBundle("Bundle manifest lists a malformed content entry")
+        path, size, digest = c.get("path"), c.get("size"), c.get("sha256")
+        if not isinstance(path, str) or not _safe_content_path(path) or path in entries:
+            raise InvalidBundle("Bundle manifest lists an unsafe or repeated content path")
+        if c.get("kind") not in KINDS:
+            raise InvalidBundle(f"Bundle manifest lists an unknown content kind for {path}")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            raise InvalidBundle(f"Bundle manifest has no valid size for {path}")
+        if not isinstance(digest, str) or not _SHA256_RE.match(digest):
+            raise InvalidBundle(f"Bundle manifest has no valid sha256 for {path}")
+        entries[path] = c
+    return entries
+
+
+def _extract_listed(tar: tarfile.TarFile, entries: dict[str, dict], content_dir: str) -> None:
+    """Write the manifest-listed members under content_dir, checking each one's
+    declared size and hash as it is read. Anything else in the archive — a file
+    the manifest does not list, a link, a device — rejects the whole bundle."""
+    allowed_dirs = {"content"}
+    for path in entries:
+        parents = path.split("/")[:-1]
+        for i in range(1, len(parents) + 1):
+            allowed_dirs.add("content/" + "/".join(parents[:i]))
+    seen: set[str] = set()
+    while (member := tar.next()) is not None:
+        name = _member_name(member)
+        if name is None:
+            raise ContentTampered("Bundle contains a member with an unsafe path")
+        if member.isdir():
+            if name in allowed_dirs:
+                continue
+            raise ContentTampered(f"Bundle contains a directory its manifest does not list: {name}")
+        if not member.isreg():
+            raise ContentTampered(f"Bundle contains a link or special file: {name}")
+        rel = name[len("content/") :] if name.startswith("content/") else ""
+        entry = entries.get(rel)
+        if entry is None:
+            raise ContentTampered(f"Bundle contains a file its manifest does not list: {name}")
+        if rel in seen:
+            raise ContentTampered(f"Bundle contains {rel} more than once")
+        seen.add(rel)
+        if member.size != entry["size"]:
+            raise ContentTampered(f"Content size mismatch for {rel}")
+        src = tar.extractfile(member)
+        if src is None:
+            raise ContentTampered(f"Bundle content file {rel} is not readable")
+        dest = os.path.join(content_dir, *rel.split("/"))
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        digest = hashlib.sha256()
+        remaining = member.size
+        with open(dest, "xb") as out:
+            while remaining > 0:
+                chunk = src.read(min(_COPY_CHUNK, remaining))
+                if not chunk:
+                    break
+                digest.update(chunk)
+                out.write(chunk)
+                remaining -= len(chunk)
+        if remaining or digest.hexdigest() != entry["sha256"]:
+            raise ContentTampered(f"Content hash mismatch for {rel}")
+    missing = sorted(set(entries) - seen)
+    if missing:
+        raise ContentTampered(f"Bundle is missing content file {missing[0]}")
+
+
 def verify(
     bundle_path: str, public_key_pem: bytes, installed_version: str | None = None
 ) -> VerifiedBundle:
     """Verify a bundle's signature, hashes, schema and version. Raises BundleError
-    on any failure; otherwise returns the extracted, verified content."""
+    on any failure; otherwise returns the extracted, verified content.
+
+    The order matters: only the manifest and its signature are read (each with a
+    small size cap) before the signature is checked, and nothing reaches disk
+    until then. After that, only the files the signed manifest lists are
+    extracted, each held to its declared size and hash, so the returned
+    content_dir contains exactly what the vendor signed.
+    """
     root = tempfile.mkdtemp(prefix="riftbundle-")
+    content_dir = os.path.join(root, "content")
     try:
-        with tarfile.open(bundle_path, "r:gz") as tar:
-            tar.extractall(root, filter="data")  # path-traversal safe
-    except (tarfile.TarError, OSError, EOFError) as e:
-        shutil.rmtree(root, ignore_errors=True)
-        raise InvalidBundle(f"Not a readable bundle archive: {e}") from e
+        os.makedirs(content_dir)
+        with gzip.open(bundle_path, "rb") as gz:
+            reader = _BoundedReader(gz, MAX_MANIFEST_BYTES + MAX_SIGNATURE_BYTES + _FRAMING_SLACK)
+            with tarfile.open(fileobj=reader, mode="r|") as tar:  # type: ignore[call-overload]
+                head: dict[str, bytes] = {}
+                for _ in range(2):
+                    member = tar.next()
+                    name = _member_name(member) if member is not None else None
+                    if member is None or name not in _HEAD_CAPS or name in head:
+                        raise InvalidBundle(
+                            "Bundle is missing its manifest or signature (they must be "
+                            "the first two entries of the archive)"
+                        )
+                    head[name] = _read_small(tar, member, _HEAD_CAPS[name], name)
 
-    mpath = os.path.join(root, "manifest.json")
-    spath = os.path.join(root, "manifest.sig")
-    if not (os.path.exists(mpath) and os.path.exists(spath)):
-        shutil.rmtree(root, ignore_errors=True)
-        raise InvalidBundle("Bundle is missing its manifest or signature")
+                if not signing.verify(public_key_pem, head["manifest.json"], head["manifest.sig"]):
+                    raise BadSignature("Bundle signature does not verify against the trusted key")
+                try:
+                    manifest = json.loads(head["manifest.json"])
+                except (json.JSONDecodeError, ValueError) as e:
+                    raise InvalidBundle("Bundle manifest is not valid JSON") from e
+                entries = check_manifest(manifest)
+                if installed_version and _ver_key(manifest["bundle_version"]) <= _ver_key(
+                    installed_version
+                ):
+                    raise DowngradeError(
+                        f"Bundle {manifest['bundle_version']} is not newer than the installed "
+                        f"{installed_version}; refusing to downgrade"
+                    )
 
-    with open(mpath, "rb") as fh:
-        manifest_bytes = fh.read()
-    with open(spath, "rb") as fh:
-        signature = fh.read()
-
-    try:
-        if not signing.verify(public_key_pem, manifest_bytes, signature):
-            raise BadSignature("Bundle signature does not verify against the trusted key")
-        try:
-            manifest = json.loads(manifest_bytes)
-        except (json.JSONDecodeError, ValueError) as e:
-            raise InvalidBundle("Bundle manifest is not valid JSON") from e
-        if int(manifest.get("schema_version", 0)) > SCHEMA_VERSION:
-            raise SchemaIncompatible(
-                f"Bundle schema {manifest.get('schema_version')} is newer than supported "
-                f"({SCHEMA_VERSION}); upgrade RiftScope first"
-            )
-        for c in manifest.get("contents", []):
-            cpath = os.path.join(root, "content", c["path"])
-            if not os.path.exists(cpath):
-                raise ContentTampered(f"Bundle is missing content file {c['path']}")
-            with open(cpath, "rb") as fh:
-                if _sha256(fh.read()) != c["sha256"]:
-                    raise ContentTampered(f"Content hash mismatch for {c['path']}")
-        new_ver = _ver_key(manifest["bundle_version"])
-        if installed_version and new_ver <= _ver_key(installed_version):
-            raise DowngradeError(
-                f"Bundle {manifest['bundle_version']} is not newer than the installed "
-                f"{installed_version}; refusing to downgrade"
-            )
+                declared = sum(int(c["size"]) for c in entries.values())
+                reader.allow(declared + (len(entries) + 16) * _PER_MEMBER_SLACK + _FRAMING_SLACK)
+                _extract_listed(tar, entries, content_dir)
     except BundleError:
         shutil.rmtree(root, ignore_errors=True)
         raise
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
+        shutil.rmtree(root, ignore_errors=True)
+        raise InvalidBundle(f"Not a readable bundle archive: {e}") from e
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
 
-    return VerifiedBundle(manifest=manifest, content_dir=os.path.join(root, "content"), _root=root)
+    return VerifiedBundle(manifest=manifest, content_dir=content_dir, _root=root)

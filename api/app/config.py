@@ -93,7 +93,10 @@ class Settings(BaseSettings):
     ai_model: str = "claude-opus-5-5"  # hosted model id, or the self-hosted served name
     ai_base_url: str | None = None  # self-hosted OpenAI-compatible base, e.g. http://llm:8000/v1
     ai_api_key: str | None = None  # hosted key, or self-hosted key if required
-    ai_timeout_s: int = 60
+    ai_timeout_s: int = 60  # one model call, its retries included
+    # A whole proposal. Most are one call; a large function catalog is several.
+    # Kept under the reverse proxy's 300 s read timeout.
+    ai_total_timeout_s: int = 240
     ai_max_evidence_chars: int = 6000  # evidence is truncated to this before redaction
     ai_redact_pii: bool = True  # redact emails/PII in addition to secrets
 

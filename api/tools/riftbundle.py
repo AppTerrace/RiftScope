@@ -48,7 +48,14 @@ def _pack(args: argparse.Namespace) -> int:
     if not inputs:
         print("Nothing to pack — provide at least one of --nvd/--nuclei/--cwe", file=sys.stderr)
         return 2
-    manifest = bundle.pack(inputs, args.version, signer, args.out, created_at=args.date)
+    try:
+        manifest = bundle.pack(inputs, args.version, signer, args.out, created_at=args.date)
+        # Check the result the way an install will: manifest and signature first,
+        # then exactly the listed files at their declared sizes.
+        bundle.verify(args.out, signer.public_key_pem()).close()
+    except bundle.BundleError as e:
+        print(f"Could not pack the bundle: {e}", file=sys.stderr)
+        return 1
     print(
         f"Packed {args.out}  version={manifest['bundle_version']} "
         f"key_id={manifest['key_id']} counts={manifest['counts']}"

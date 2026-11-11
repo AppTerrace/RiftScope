@@ -7,6 +7,7 @@ import {
   EyeOff,
   FileSearch,
   FileText,
+  LibraryBig,
   Radar,
   ShieldAlert,
   ShieldCheck,
@@ -314,6 +315,7 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
               </Button>
             </>
           )}
+          <PromoteToLibrary proposal={p} />
         </div>
       </div>
 
@@ -334,6 +336,96 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
         </div>
       )}
     </div>
+  );
+}
+
+/** Approving a remediation proposal records the fix on that one finding. Filing
+ *  the same guidance in the shared resolution library — which every project
+ *  reads — is this separate, deliberate step, for whoever manages the system. */
+function PromoteToLibrary({ proposal: p }: { proposal: AiProposal }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  // Set when the library already has an entry: the server's description of it.
+  const [existing, setExisting] = useState<string | null>(null);
+
+  const promote = useMutation({
+    mutationFn: (replace: boolean) => api.post<AiProposal>(`/ai/proposals/${p.id}/promote`, { replace }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["ai-proposals"] });
+      qc.invalidateQueries({ queryKey: ["resolutions"] });
+      setOpen(false);
+      setExisting(null);
+      toast("Added to the resolution library", {
+        tone: "success",
+        description: "Every project will now see this guidance for the weakness.",
+      });
+    },
+    onError: (e) => {
+      const err = e as ApiError;
+      const detail = err.detail as { code?: unknown } | null | undefined;
+      if (err.status === 409 && detail && typeof detail === "object" && detail.code === "guide_exists") {
+        setExisting(err.message);
+      }
+    },
+  });
+
+  if (p.agent !== "remediation" || p.status !== "applied") return null;
+  if (p.apply_ref.includes("resolution:")) return <Badge tone="outline" mono><LibraryBig /> in library</Badge>;
+  if (!can("system:manage")) return null;
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) { setExisting(null); promote.reset(); }
+      }}
+    >
+      <Button size="sm" onClick={() => setOpen(true)}>
+        <LibraryBig /> Promote to library
+      </Button>
+      <DialogContent
+        title="Promote to the resolution library"
+        description="Files this approved guidance as the library entry for the finding's weakness (CWE) on its target's technology stack. The library is shared: every project's findings and reports read it."
+        footer={
+          <>
+            <DialogClose asChild><Button size="sm">Cancel</Button></DialogClose>
+            {existing ? (
+              <Button size="sm" variant="danger" loading={promote.isPending} onClick={() => promote.mutate(true)}>
+                Replace existing entry
+              </Button>
+            ) : (
+              <Button size="sm" variant="primary" loading={promote.isPending} onClick={() => promote.mutate(false)}>
+                Promote
+              </Button>
+            )}
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <dl className="space-y-1.5">
+            {(["summary", "short_term", "permanent_fix"] as const).map((k) => (
+              <div key={k} className="min-w-0">
+                <dt className="label-mono">{k.replace(/_/g, " ")}</dt>
+                <dd className="text-sm text-fg">{renderValue(p.proposed[k])}</dd>
+              </div>
+            ))}
+          </dl>
+          {existing ? (
+            <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
+              {existing}. Replacing it is recorded in the audit log together with the text it replaces.
+            </p>
+          ) : (
+            promote.isError && (
+              <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
+                {(promote.error as ApiError).message}
+              </p>
+            )
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

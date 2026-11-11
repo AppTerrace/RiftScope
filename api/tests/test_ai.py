@@ -196,19 +196,32 @@ def test_triage_reject_leaves_finding_untouched(client, make_user, login, make_t
 # ── API: remediation ────────────────────────────────────────────────────────────
 
 
-def test_remediation_approve_sets_fix_and_library(client, make_user, login, make_target, db):
+def test_remediation_approve_sets_the_fix_note_only(client, make_user, login, make_target, db):
+    """Approving a remediation records the fix on that finding. It does not touch
+    the shared library entry for the CWE (see tests/test_ai_safety.py for promote)."""
     c = login(make_user(Role.LEAD))
     finding = _finding(db, make_target(ready=True), cwe="CWE-79")
+
+    def library() -> list[tuple]:
+        db.expire_all()
+        return [
+            (g.stack.value, g.title, g.summary, g.short_term, g.permanent_fix, g.code_example)
+            for g in db.query(ResolutionGuide)
+            .filter(ResolutionGuide.cwe == "CWE-79")
+            .order_by(ResolutionGuide.stack)
+        ]
+
+    before = library()
+    assert before
     p = c.post(
         "/api/ai/proposals", json={"agent": "remediation", "subject_id": str(finding.id)}
     ).json()
     assert "permanent_fix" in p["proposed"]
-    assert c.post(f"/api/ai/proposals/{p['id']}/approve").status_code == 200
+    a = c.post(f"/api/ai/proposals/{p['id']}/approve")
+    assert a.status_code == 200 and a.json()["apply_ref"] == f"finding:{finding.id}"
 
-    db.expire_all()
-    assert db.get(Finding, finding.id).fix_note != ""
-    guide = db.query(ResolutionGuide).filter(ResolutionGuide.cwe == "CWE-79").first()
-    assert guide is not None
+    assert library() == before
+    assert db.get(Finding, finding.id).fix_note == p["proposed"]["permanent_fix"]
 
 
 # ── API: reporter (advisory) ────────────────────────────────────────────────────

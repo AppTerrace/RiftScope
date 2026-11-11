@@ -272,6 +272,7 @@ HUMAN_ONLY = {
     ("POST", "/api/tokens"),
     ("POST", "/api/schedules/{schedule_id}/approve"),
     ("POST", "/api/specs/{spec_id}/approve"),
+    ("POST", "/api/ai/proposals/{proposal_id}/promote"),
 }
 
 
