@@ -115,12 +115,18 @@ def scan_out(scan, positions=None):
     it (a list of scans); otherwise it is looked up for a waiting scan."""
     from sqlalchemy.orm import object_session
 
+    from app.enums import ScanStatus
     from app.scanning import dispatch
-    from app.scanning.runner import progress
+    from app.scanning.runner import progress, stored_progress
     from app.schemas import ScanOut
 
     out = ScanOut.model_validate(scan)
     out.progress = progress(scan.id)
+    if out.progress is None and scan.status == ScanStatus.RUNNING:
+        # Run by a separate worker: its executor publishes the progress.
+        session = object_session(scan)
+        if session is not None:
+            out.progress = stored_progress(session, scan.id)
     if scan.status in dispatch.WAITING:
         if positions is None:
             session = object_session(scan)

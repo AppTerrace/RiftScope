@@ -23,6 +23,9 @@ against a real service or deployment.
   and ran out its hour. Lookups now run off the loop and a host's vetted
   addresses are reused for 30 s. A run stopped at its time limit that kept
   well below its rate says so, rather than advising a higher rate.
+- A scan run by a separate worker showed "Scanning…" with no check and no
+  Nuclei counters: live progress lived only in the worker's memory. The
+  worker now publishes it to the database on each poll and the API reads it.
 - A retest uses the operator's probe lists and header rules, probes the
   finding's own parameter, and is inconclusive when the target does not answer.
 - A re-scan keeps a human-confirmed severity and reopens a finding that was
@@ -114,8 +117,9 @@ false-positive memory; Jira and GitHub issue sync.
 **Known limits**
 - A separate worker has no heartbeat: one that dies and never returns under
   the same `RS_SCAN_WORKER_ID` leaves its scans "running" and holding slots.
-- Live "which check is running" is not shown for worker-run scans, and the
-  kill switch reaches them within one poll (2 s), not at the next request.
+- The kill switch reaches worker-run scans within one poll (2 s), not at the
+  next request; so does their live progress (the check at work, Nuclei's
+  counters), which the worker publishes to `scan_live_progress` each poll.
 - Schedules are in UTC only.
 - Per-target excluded paths do not bind Nuclei (its HTTPS is a tunnel the proxy
   cannot see into); the plan says so.

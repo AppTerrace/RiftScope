@@ -31,10 +31,10 @@ import math
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from app import suppressions, triage
@@ -48,7 +48,7 @@ from app.enums import (
     TargetAuthKind,
     TestClass,
 )
-from app.models import Finding, Project, Scan, ScanRequest, Target
+from app.models import Finding, Project, Scan, ScanLiveProgress, ScanRequest, Target
 from app.scanning import changes as scan_changes
 from app.scanning import (
     checks,
@@ -89,6 +89,48 @@ _PROGRESS: dict[uuid.UUID, dict] = {}
 
 def progress(scan_id: uuid.UUID) -> dict | None:
     return _PROGRESS.get(scan_id)
+
+
+# A stored progress row older than this is from an executor that stopped
+# writing (a worker that died): it no longer says what the scan is doing.
+STORED_PROGRESS_TTL = timedelta(seconds=30)
+
+
+def publish_progress(db: Session) -> None:
+    """Copy the live progress of the scans this process is running into
+    ``scan_live_progress``, where an API in another process can read it.
+    The caller commits."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    now = datetime.now(UTC)
+    for scan_id in list(_ACTIVE):
+        live = _PROGRESS.get(scan_id)
+        if live is None:
+            continue
+        # An engine updates its dict from its own thread; copy before writing.
+        row = {"scan_id": scan_id, "progress": dict(live), "updated_at": now}
+        db.execute(
+            insert(ScanLiveProgress)
+            .values(**row)
+            .on_conflict_do_update(
+                index_elements=[ScanLiveProgress.scan_id],
+                set_={"progress": row["progress"], "updated_at": now},
+            )
+        )
+
+
+def stored_progress(db: Session, scan_id: uuid.UUID) -> dict | None:
+    """The progress an executor in another process last published for a scan,
+    or None when it has published none lately."""
+    row = db.get(ScanLiveProgress, scan_id)
+    if row is None or row.updated_at < datetime.now(UTC) - STORED_PROGRESS_TTL:
+        return None
+    return dict(row.progress)
+
+
+def forget_progress(db: Session, scan_id: uuid.UUID) -> None:
+    """Drop a finished scan's stored progress. The caller commits."""
+    db.execute(delete(ScanLiveProgress).where(ScanLiveProgress.scan_id == scan_id))
 
 
 # Scans a user asked to stop, checked before every request like the kill switch
