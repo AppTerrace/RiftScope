@@ -5,8 +5,6 @@ import {
   Crosshair,
   FileText,
   Play,
-  ShieldCheck,
-  Smartphone,
   SquarePen,
   Swords,
   Upload,
@@ -42,7 +40,6 @@ import {
   Td,
   Th,
   Thead,
-  Tooltip,
   Tr,
 } from "@/components/ui";
 import { TrackerPanel } from "@/features/projects/TrackerPanel";
@@ -572,7 +569,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
         }
       />
       {targets.isPending ? (
-        <TableSkeleton rows={3} cols={6} />
+        <TableSkeleton rows={3} cols={5} />
       ) : targets.isError ? (
         <ErrorState message={(targets.error as Error).message} onRetry={() => void targets.refetch()} />
       ) : rows.length > 0 ? (
@@ -593,13 +590,12 @@ function TargetsPanel({ project: e }: { project: Project }) {
           )}
           <Table
             // Spelled out, not computed: Tailwind only generates classes it can read in the source.
-            // Narrower, in this order: Verification (the Gate says whether a
-            // target may be scanned), Last scan, Type (then said under the
-            // address instead), Open findings.
+            // Narrower, in this order: Last scan, Type (then said under the
+            // address instead), Verification.
             className={
               canSelect
-                ? "@max-3xl:[&_tr>*:nth-child(4)]:hidden @max-2xl:[&_tr>*:nth-child(6)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(5)]:hidden"
-                : "@max-3xl:[&_tr>*:nth-child(3)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden"
+                ? "@max-2xl:[&_tr>*:nth-child(6)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden"
+                : "@max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
             }
             framed={false}
           >
@@ -620,7 +616,6 @@ function TargetsPanel({ project: e }: { project: Project }) {
                 <Th>Verification</Th>
                 <Th>Open findings</Th>
                 <Th>Last scan</Th>
-                <Th className="text-right">Gate</Th>
               </Tr>
             </Thead>
             <Tbody>
@@ -678,27 +673,6 @@ function TargetsPanel({ project: e }: { project: Project }) {
                         </div>
                       ) : (
                         <span className="text-xs text-fg-subtle">Never</span>
-                      )}
-                    </Td>
-                    <Td className="text-right">
-                      {app ? (
-                        <Tooltip content={t.gate_reasons.join(" · ")}>
-                          <span>
-                            <Badge tone="outline">
-                              <Smartphone /> static analysis
-                            </Badge>
-                          </span>
-                        </Tooltip>
-                      ) : t.actionable ? (
-                        <Badge tone="accent">
-                          <ShieldCheck /> actionable
-                        </Badge>
-                      ) : (
-                        <Tooltip content={t.gate_reasons.join(" · ")}>
-                          <span>
-                            <Badge tone="outline">locked</Badge>
-                          </span>
-                        </Tooltip>
                       )}
                     </Td>
                   </Tr>

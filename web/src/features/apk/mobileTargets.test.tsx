@@ -158,7 +158,9 @@ describe("a mobile app among a project's targets", () => {
     expect(within(row).getByText("Shop")).toBeInTheDocument();
     expect(within(row).getByText("Not needed")).toBeInTheDocument();
     expect(within(row).getByText("Analysed")).toBeInTheDocument();
-    expect(within(row).getByText("static analysis")).toBeInTheDocument();
+    // The table has no Gate column: a target's own page says whether it may be scanned.
+    expect(screen.queryByRole("columnheader", { name: "Gate" })).not.toBeInTheDocument();
+    expect(within(row).queryByText("static analysis")).not.toBeInTheDocument();
     expect(within(row).queryByText("locked")).not.toBeInTheDocument();
     // It cannot be picked for an authorization letter…
     expect(within(row).getByRole("checkbox")).toBeDisabled();
