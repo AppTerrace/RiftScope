@@ -149,7 +149,18 @@ or via the API:
 ```bash
 curl -u "$ADMIN" -X POST http://localhost:8080/api/system/license \
   -F "file=@acme.riftlicense"
+# or the same license as a key
+curl -u "$ADMIN" -X POST http://localhost:8080/api/system/license \
+  -F "key=RSK1-07RFY-M6TSW-…"
 ```
+
+**Activation, offline.** A license issued with activation required works for 30
+days on an installation before it must be bound to it. On **System → Licensing &
+Offline → Activate**, copy or download the activation request (`RSR1-…`, also
+`GET /api/system/license/activation`) and send it to the vendor by any channel. The
+vendor activates it on the Update Server and sends back an activation key; paste
+it as above. Past the 30 days, an unactivated install runs as Community until the
+key is in; nothing is lost.
 
 Without a license in force (none installed, expired past its grace, or one that
 does not verify) RiftScope runs as the free **Community** edition: 2 tester
@@ -260,6 +271,10 @@ uv run python tools/riftlicense.py verify --pub vendor-public.pem acme.riftlicen
 
 Without `--edition` it issues a license in the format that predates editions
 (`--cap` and `--modules`).
+
+`--activation-required` makes it one to activate. `riftlicense key FILE` prints a
+license as a key, and `riftlicense activate --key … --license FILE --request
+RSR1-… -o bound.riftlicense` binds it to an installation by hand.
 
 ---
 

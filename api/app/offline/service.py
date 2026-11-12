@@ -13,6 +13,7 @@ import os
 import shutil
 import tempfile
 import uuid
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -25,7 +26,7 @@ from app.config import get_settings
 from app.models import LicenseRecord, OfflineBundle, SystemState, User
 from app.offline import bundle as bundle_mod
 from app.offline import license as lic_mod
-from app.offline import signing
+from app.offline import licensekey, signing
 
 
 class OfflineError(Exception):
@@ -216,6 +217,72 @@ def install_license(db: Session, raw: bytes, actor: User) -> lic_mod.LicenseStat
     db.add(rec)
     db.flush()
     return status
+
+
+def install_license_key(db: Session, text: str, actor: User) -> lic_mod.LicenseStatus:
+    """Install a license pasted as a key (``RSK1-…``): the same signed document
+    as a license file, checked the same way (docs/licensing.md §8)."""
+    try:
+        raw = licensekey.decode_license(text)
+    except licensekey.LicenseKeyError as e:
+        raise OfflineError(str(e)) from e
+    return install_license(db, raw, actor)
+
+
+# ── Activation ───────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Activation:
+    """Where the license stands on binding to this installation:
+    ``none`` (no license in force), ``not_required``, ``pending`` (works for
+    ``days_left`` more days), ``overdue`` (runs as Community until activated) or
+    ``activated`` (bound to this installation)."""
+
+    status: str
+    days_left: int | None = None
+
+
+def activation(db: Session, status: lic_mod.LicenseStatus | None) -> Activation:
+    if (
+        status is None
+        or status.license is None
+        or status.state not in (lic_mod.LicenseState.VALID, lic_mod.LicenseState.GRACE)
+    ):
+        return Activation("none")
+    lic = status.license
+    if lic.instance:  # it verified, so it is bound to this installation
+        return Activation("activated")
+    if lic.activation != lic_mod.ACTIVATION_REQUIRED:
+        return Activation("not_required")
+    # The window runs from the day this installation first installed the
+    # license (any document of it), judged by the clock high-water mark, so
+    # neither reinstalling it nor setting the clock back restarts it.
+    first = db.scalar(
+        select(func.min(LicenseRecord.created_at)).where(LicenseRecord.license_id == lic.license_id)
+    )
+    used = (observe_date(db) - first.date()).days if first is not None else 0
+    left = lic_mod.ACTIVATION_GRACE_DAYS - used
+    return Activation("pending", left) if left > 0 else Activation("overdue", 0)
+
+
+def activation_request(db: Session) -> str | None:
+    """The ``RSR1-…`` request to send the vendor when the installed license
+    needs binding to this installation; None when it does not."""
+    from app import APP_VERSION
+
+    status = license_status(db)
+    if activation(db, status).status not in ("pending", "overdue"):
+        return None
+    if status is None or status.license is None:  # pending implies both; for the type checker
+        return None
+    return licensekey.encode_request(
+        license_id=status.license.license_id,
+        instance=installation_id(db),
+        org=status.license.org,
+        engine=APP_VERSION,
+        requested_at=observe_date(db),
+    )
 
 
 # ── Content bundles ──────────────────────────────────────────────────────────

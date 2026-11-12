@@ -1104,6 +1104,9 @@ class LicenseStatusOut(BaseModel):
     add_ons: list[str] = Field(default_factory=list)
     limits: dict[str, int] = Field(default_factory=dict)  # 0 = unlimited
     instance: str | None = None  # the installation the license is bound to
+    # none | not_required | pending | overdue | activated (docs/licensing.md §8)
+    activation: str = "none"
+    activation_days_left: int | None = None
     target_cap: int | None = None
     targets_used: int = 0  # active targets: in projects that are not closed
     modules: list[str] = Field(default_factory=list)
@@ -1126,8 +1129,10 @@ class EntitlementsOut(BaseModel):
     edition: str
     edition_label: str
     term: str | None
-    state: str  # unlicensed | valid | grace | expired | invalid
+    state: str  # unlicensed | valid | grace | expired | invalid | unactivated
     licensed: bool
+    activation: str  # none | not_required | pending | overdue | activated
+    activation_days_left: int | None
     features: list[str]
     limits: dict[str, LimitUsageOut]
     # The first edition that includes each feature, for "needs Professional" labels.
@@ -1152,6 +1157,17 @@ class OfflineBundleOut(BaseModel):
     kinds: list[str]
     active: bool
     created_at: datetime
+
+
+class ActivationOut(BaseModel):
+    """Binding the installed license to this installation (docs/licensing.md §8)."""
+
+    status: str  # none | not_required | pending | overdue | activated
+    days_left: int | None = None
+    # The RSR1-… request to send the vendor, when the license needs activating here.
+    request: str | None = None
+    installation_id: str
+    license_id: str | None = None
 
 
 class OfflineStatusOut(BaseModel):

@@ -31,6 +31,10 @@ FORMAT_V2 = "riftlicense/2"
 # a license that does not end in practice.
 PERPETUAL_EXPIRES = "2999-12-31"
 INSTANCE_RE = re.compile(r"^rsi_[0-9a-f]{32}$")
+# "activation": "required" — the license works fully only once bound to an
+# installation; until then for this many days after it is first installed.
+ACTIVATION_REQUIRED = "required"
+ACTIVATION_GRACE_DAYS = 30
 _ADD_ON_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 MAX_ADD_ONS = 20
 MAX_LIMIT = 2_000_000_000
@@ -55,6 +59,7 @@ class License:
     limits: dict[str, int] = field(default_factory=dict)  # 0 = unlimited
     add_ons: list[str] = field(default_factory=list)
     instance: str | None = None  # the one installation this license works on
+    activation: str | None = None  # "required": bind it to an installation (§8)
     updates_until: str | None = None  # ISO date; end of the update subscription
 
     @property
@@ -78,6 +83,8 @@ class License:
             p["add_ons"] = sorted(self.add_ons)
         if self.instance:
             p["instance"] = self.instance
+        if self.activation:
+            p["activation"] = self.activation
         if self.updates_until is not None:
             p["updates"] = {"until": self.updates_until}
         if p.keys() - _V1_FIELDS:
@@ -205,6 +212,7 @@ def _parse_payload(payload_str: str) -> License:
         limits=_limits(p.get("limits")),
         add_ons=_add_ons(p.get("add_ons")),
         instance=_instance(p.get("instance")),
+        activation=None if p.get("activation") is None else _text(p["activation"], 32),
         updates_until=_updates_until(p.get("updates")),
     )
     date.fromisoformat(lic.issued_at)

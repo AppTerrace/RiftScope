@@ -167,6 +167,13 @@ assessment). Without a license in force — none installed, expired past its
 authorization gate, the kill switch and every other safety control, and signing
 in, are never gated; limits stop additions, never what exists.
 
+Licenses are issued by hand on the Update Server and checked offline. Each comes
+as a `.riftlicense` file or as a **license key** to paste (`RSK1-…`), the same
+signed document as text. A license can require **activation**: within 30 days the
+installation's request (`RSR1-…`, under **System → Licensing & Offline**) goes to
+the vendor, whose activation key binds the license to that installation; no
+network is needed on either side (`docs/licensing.md` §8).
+
 `api/app/entitlements.py` holds the matrix. A route that starts gated work
 declares the feature it needs, and `tests/test_entitlements.py` fails when a
 route that changes state has no license decision. Work that starts later (an

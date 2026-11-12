@@ -16,9 +16,10 @@ from app.deps import DbSession, client_ip, require
 from app.entitlements import Feature, Limit, require_feature
 from app.models import OfflineBundle, User
 from app.offline import license as lic_mod
-from app.offline import service, signing
+from app.offline import licensekey, service, signing
 from app.rbac import Permission
 from app.schemas import (
+    ActivationOut,
     EntitlementsOut,
     LicenseStatusOut,
     LimitUsageOut,
@@ -62,6 +63,8 @@ def _license_status_out(db: DbSession) -> LicenseStatusOut:
         add_ons=list(ent.add_ons) if ent.licensed else (list(lic.add_ons) if lic else []),
         limits=limits,
         instance=lic.instance if lic else None,
+        activation=ent.activation,
+        activation_days_left=ent.activation_days_left,
         target_cap=ent.limit(Limit.ACTIVE_TARGETS),
         targets_used=targets_used,
         modules=lic.modules if lic else [],
@@ -86,6 +89,8 @@ def get_entitlements(user: entitlements.StaffUser, db: DbSession) -> Entitlement
         term=ent.term.value if ent.term else None,
         state=ent.state,
         licensed=ent.licensed,
+        activation=ent.activation,
+        activation_days_left=ent.activation_days_left,
         features=sorted(f.value for f in ent.features),
         limits={
             limit.value: LimitUsageOut(used=used[limit], max=ent.limit(limit))
@@ -126,11 +131,25 @@ def list_bundles(user: Admin, db: DbSession) -> list[OfflineBundleOut]:
 
 @router.post("/license", response_model=LicenseStatusOut)
 async def install_license(
-    actor: Admin, db: DbSession, request: Request, file: UploadFile = File(...)
+    actor: Admin,
+    db: DbSession,
+    request: Request,
+    file: UploadFile | None = File(None),
+    key: str | None = Form(None, max_length=licensekey.MAX_TEXT),
 ) -> LicenseStatusOut:
-    raw = await read_bounded(file, MAX_LICENSE_BYTES, "License file exceeds 64 KB")
+    """Install a license: the ``.riftlicense`` file, or the same license pasted
+    as a key (``RSK1-…``) — a vendor's activation key is one too."""
+    pasted = key.strip() if key else ""
+    if (file is None) == (not pasted):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "Send the license as a file or as a key"
+        )
     try:
-        result = service.install_license(db, raw, actor)
+        if pasted:
+            result = service.install_license_key(db, pasted, actor)
+        elif file is not None:
+            raw = await read_bounded(file, MAX_LICENSE_BYTES, "License file exceeds 64 KB")
+            result = service.install_license(db, raw, actor)
     except service.OfflineError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     lic = result.license
@@ -147,10 +166,27 @@ async def install_license(
             "term": lic.term if lic else "",
             "expires_at": lic.expires_at if lic else "",
             "state": result.state.value,
+            "bound": bool(lic and lic.instance),
+            "via": "key" if pasted else "file",
         },
     )
     db.commit()
     return _license_status_out(db)
+
+
+@router.get("/license/activation", response_model=ActivationOut)
+def license_activation(user: Admin, db: DbSession) -> ActivationOut:
+    """Whether the installed license needs binding to this installation, and the
+    request to send the vendor for it (docs/licensing.md §8)."""
+    act = service.activation(db, service.license_status(db))
+    rec = service.active_license(db)
+    return ActivationOut(
+        status=act.status,
+        days_left=act.days_left,
+        request=service.activation_request(db) if act.status in ("pending", "overdue") else None,
+        installation_id=service.installation_id(db),
+        license_id=rec.license_id if rec else None,
+    )
 
 
 @router.post(

@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
 
+from app import APP_VERSION
 from app import api_tokens as token_auth
 from app.body_limit import BodyLimitMiddleware
 from app.config import get_settings
@@ -53,7 +54,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="RiftScope API",
-        version="0.1.0",
+        version=APP_VERSION,
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )

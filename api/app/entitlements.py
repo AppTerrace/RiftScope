@@ -23,7 +23,7 @@ as Community. Safety controls and signing in are never gated.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import StrEnum
 from typing import Annotated, Any
@@ -237,6 +237,10 @@ class Entitlements:
     days_to_expiry: int | None = None
     grace_days_left: int | None = None
     instance: str | None = None
+    # Binding to this installation (offline/service.py Activation): none,
+    # not_required, pending, overdue or activated.
+    activation: str = "none"
+    activation_days_left: int | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -333,19 +337,39 @@ def current(db: Session) -> Entitlements:
     """The entitlements in force now, from the installed license as verified
     against the vendor key, the clock high-water mark and this installation."""
     from app.offline import service as offline_service
-    from app.offline.license import LicenseState
+    from app.offline.license import ACTIVATION_GRACE_DAYS, LicenseState
 
     status_ = offline_service.license_status(db)
     if status_ is None:
         return community()
     lic = status_.license
     if status_.state in (LicenseState.VALID, LicenseState.GRACE) and lic is not None:
-        return from_license(
-            lic,
-            status_.state.value,
-            status_.message,
-            days_to_expiry=status_.days_to_expiry,
-            grace_days_left=status_.grace_days_left,
+        act = offline_service.activation(db, status_)
+        if act.status == "overdue":
+            # A license that must be bound and was not, within its window: the
+            # install runs as Community until the vendor's activation key is in.
+            return replace(
+                community(
+                    "unactivated",
+                    "This license must be activated on this installation, and its "
+                    f"{ACTIVATION_GRACE_DAYS} days without activation "
+                    "are over. Running as Community edition until it is activated.",
+                ),
+                license_id=lic.license_id,
+                org=lic.org,
+                activation="overdue",
+                activation_days_left=0,
+            )
+        return replace(
+            from_license(
+                lic,
+                status_.state.value,
+                status_.message,
+                days_to_expiry=status_.days_to_expiry,
+                grace_days_left=status_.grace_days_left,
+            ),
+            activation=act.status,
+            activation_days_left=act.days_left,
         )
     # The license's own message (it may explain the clock) and what happens now.
     ent = community(status_.state.value, f"{status_.message}. Running as Community edition.")
