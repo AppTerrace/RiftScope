@@ -1037,3 +1037,30 @@ def test_pinned_https_verifies_the_certificate_against_the_hostname(tls_server) 
     # — pinning has not turned verification into "whatever is at that IP".
     with pytest.raises(httpx.ConnectError):
         pinned_send("GET", f"https://other.test:{tls_server}/", 5.0, ips=["127.0.0.1"])
+
+
+def test_a_kept_tls_connection_is_not_shared_between_names(tls_server) -> None:
+    """A scan's kept connections (tests/test_kept_connections.py) are per
+    name: one verified for pinned.test is not there for another name at the
+    same address to ride on."""
+    import httpx
+
+    from app.scanning.transport import KeptConnections
+
+    kept = KeptConnections()
+    try:
+        for _ in range(2):
+            status, _h, text = pinned_send(
+                "GET",
+                f"https://pinned.test:{tls_server}/",
+                5.0,
+                ips=["127.0.0.1"],
+                connections=kept,
+            )
+            assert status == 200 and text.startswith(f"host=pinned.test:{tls_server}")
+        with pytest.raises(httpx.ConnectError):
+            pinned_send(
+                "GET", f"https://other.test:{tls_server}/", 5.0, ips=["127.0.0.1"], connections=kept
+            )
+    finally:
+        kept.close()

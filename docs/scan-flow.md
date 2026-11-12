@@ -115,17 +115,39 @@ address.
 flowchart LR
     a["Halted?<br/>kill switch, Stop,<br/>withdrawn, window,<br/>executor stopping"] --> b["Logout link<br/>or excluded path?"]
     b --> c["Method allowed?<br/>GET, HEAD, OPTIONS<br/>unless two-key"]
-    c --> d["Resolve the host"]
+    c --> d["Resolve the host<br/>(an answer is kept 30 s)"]
     d --> e["Egress policy<br/>host, port, window,<br/>resolved address"]
     e --> f["Request budget<br/>left?"]
     f --> g["Wait for the rate limit<br/>(gives way to a halt)"]
     g --> h["Halted while<br/>waiting?"]
-    h --> i["Send to the vetted address<br/>wall-clock deadline,<br/>body capped"]
+    h --> i["Send to the vetted address<br/>on the scan's open connection,<br/>wall-clock deadline, body capped"]
     i --> j["Record<br/>request log, progress"]
 ```
 
 A refusal at any box is logged as a refused request with its reason; a halt
 ends the scan at that point.
+
+Two things are kept from one request to the next, so that a request costs one
+round trip to the target rather than several:
+
+- **The connection.** A scan keeps a connection to the target open and sends
+  its requests down it one after another, as a browser does, instead of opening
+  one (and, over HTTPS, negotiating TLS) for every request. The chain above
+  still runs before each request. A kept connection is used only for the name
+  it was opened for and only while it leads to the address vetted for the
+  request at hand; a request with a body or a state-changing method (a login,
+  a destructive probe) opens its own; and all of them are closed when the run
+  ends. A kept connection the target has closed in the meantime is replaced,
+  and the one request that found it closed is sent once more.
+- **The host's addresses**, for 30 seconds (the scope proxy does the same for
+  the engines). The decision is made again for every request, against those
+  addresses, and the connection goes only to one of them. A request that got
+  no answer drops them, so the next one looks the host up again.
+
+What sets a scan's pace is then the request rate of its plan (Scan
+configuration → Engine settings, and the target's own ceiling): the built-in
+checks send no faster than that, and — the target answering in less than the
+interval — no slower.
 
 ## 4. Who talks to whom
 
