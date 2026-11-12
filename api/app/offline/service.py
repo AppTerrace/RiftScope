@@ -1,9 +1,8 @@
-"""Offline service: install/verify licenses and bundles against the vendor key,
-and enforce the license (expiry grace, target cap, module gating).
+"""Offline service: install and verify licenses and content bundles against the
+vendor key, and know this installation's id.
 
-Enforcement only applies when a license is installed. With no license the
-deployment runs open (development / trial), so nothing here changes behaviour
-until an org installs their signed license.
+What a license allows is decided in app/entitlements.py. Without a license in
+force the install runs as Community (docs/licensing.md).
 """
 
 from __future__ import annotations
@@ -13,7 +12,9 @@ import json
 import os
 import shutil
 import tempfile
+import uuid
 from datetime import date
+from typing import Any
 
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -21,7 +22,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import LicenseRecord, OfflineBundle, SystemState, Target, User
+from app.models import LicenseRecord, OfflineBundle, SystemState, User
 from app.offline import bundle as bundle_mod
 from app.offline import license as lic_mod
 from app.offline import signing
@@ -32,12 +33,17 @@ class OfflineError(Exception):
 
 
 class LicenseBlock(Exception):
-    """A license limit blocks this action (expired past grace, cap, or module)."""
+    """The license does not allow this action. ``code`` is ``feature``, ``limit``
+    or ``entitlement``; ``extra`` names what is missing (docs/licensing.md §5)."""
 
-    def __init__(self, message: str, code: str = "expired") -> None:
+    def __init__(self, message: str, code: str = "feature", **extra: Any) -> None:
         super().__init__(message)
         self.message = message
         self.code = code
+        self.extra = extra
+
+    def detail(self) -> dict[str, Any]:
+        return {"message": self.message, "code": self.code, **self.extra}
 
 
 def vendor_key() -> bytes:
@@ -111,14 +117,65 @@ def observe_date(db: Session, observed: date | None = None) -> date:
     return max(observed, stored or observed)
 
 
+# ── This installation ────────────────────────────────────────────────────────
+
+
+def _new_installation_id() -> str:
+    return "rsi_" + uuid.uuid4().hex
+
+
+def installation_id(db: Session) -> str:
+    """This installation's id, created once and kept in system_state. A license
+    can be bound to it (docs/licensing.md §5)."""
+    row = db.get(SystemState, 1)
+    if row is not None and row.instance_id:
+        return row.instance_id
+    new = _new_installation_id()
+    upsert = (
+        pg_insert(SystemState)
+        .values(id=1, scanning_halted=False, halt_reason="", instance_id=new)
+        .on_conflict_do_update(
+            index_elements=[SystemState.id],
+            set_={"instance_id": func.coalesce(SystemState.instance_id, new)},
+        )
+    )
+    try:
+        with Session(db.get_bind()) as side:
+            side.execute(text("SET LOCAL lock_timeout = '2s'"))
+            side.execute(upsert)
+            stored = side.scalar(select(SystemState.instance_id).where(SystemState.id == 1))
+            side.commit()
+    except OperationalError:
+        # The caller's own transaction holds the row (see observe_date).
+        row = db.get(SystemState, 1)
+        if row is None:
+            try:
+                with db.begin_nested():
+                    db.add(
+                        SystemState(id=1, scanning_halted=False, halt_reason="", instance_id=new)
+                    )
+            except IntegrityError:
+                pass
+            row = db.get(SystemState, 1)
+        if row is None:
+            return new
+        if not row.instance_id:
+            row.instance_id = new
+            db.flush()
+        return row.instance_id
+    if row is not None:
+        db.expire(row, ["instance_id"])
+    return stored or new
+
+
 def license_status(db: Session, today: date | None = None) -> lic_mod.LicenseStatus | None:
-    """Verify the installed license. None means unlicensed (permissive)."""
+    """Verify the installed license. None means no license is installed."""
     rec = active_license(db)
     if rec is None:
         return None
     observed = today or date.today()
     effective = observe_date(db, observed)
-    status = lic_mod.verify(_license_raw(db, rec), vendor_key(), effective)
+    status = lic_mod.verify(_license_raw(db, rec), vendor_key(), effective, installation_id(db))
     if effective > observed and status.license is not None:
         status.message += (
             f" (the system clock reads {observed.isoformat()}, earlier than "
@@ -131,7 +188,7 @@ def license_status(db: Session, today: date | None = None) -> lic_mod.LicenseSta
 def install_license(db: Session, raw: bytes, actor: User) -> lic_mod.LicenseStatus:
     """Verify and install a license. Raises OfflineError when it is invalid,
     already expired, or older than the one in force."""
-    status = lic_mod.verify(raw, vendor_key(), observe_date(db))
+    status = lic_mod.verify(raw, vendor_key(), observe_date(db), installation_id(db))
     if status.state == lic_mod.LicenseState.INVALID or status.license is None:
         raise OfflineError(status.message)
     lic = status.license
@@ -227,8 +284,33 @@ def _install_content(verified: bundle_mod.VerifiedBundle, dest: str) -> None:
         raise
 
 
+def assert_content_entitled(db: Session, created_at: str) -> None:
+    """A bundle installs only under a license that includes definition updates,
+    and only if it was made on or before that license's update end date (both
+    dates are vendor-signed, so no clock is involved). What is installed stays
+    in use: definitions freeze, they are not removed."""
+    from app import entitlements
+
+    ent = entitlements.current(db)
+    if not ent.has(entitlements.Feature.CONTENT_UPDATES):
+        raise LicenseBlock(
+            "Definition updates need a license (Standard edition or above); this install "
+            "keeps using the definitions it has",
+            "entitlement",
+        )
+    made = date.fromisoformat(created_at)
+    if ent.updates_until is not None and made > ent.updates_until:
+        raise LicenseBlock(
+            f"This bundle was made on {made.isoformat()}, after the license's update "
+            f"subscription ended ({ent.updates_until.isoformat()}); renew it to install newer "
+            "definitions",
+            "entitlement",
+        )
+
+
 def import_bundle_file(db: Session, path: str, actor: User) -> OfflineBundle:
-    """Verify a bundle file air-gapped and import its content. Raises OfflineError."""
+    """Verify a bundle file air-gapped and import its content. Raises OfflineError,
+    or LicenseBlock when the license does not entitle it."""
     current = active_bundle(db)
     installed = current.bundle_version if current else None
     try:
@@ -237,6 +319,7 @@ def import_bundle_file(db: Session, path: str, actor: User) -> OfflineBundle:
         raise OfflineError(str(e)) from e
     with verified:
         manifest = verified.manifest
+        assert_content_entitled(db, manifest["created_at"])
         _install_content(
             verified, os.path.join(get_settings().offline_data_dir, verified.bundle_version)
         )
@@ -267,31 +350,3 @@ def import_bundle(db: Session, data: bytes, actor: User) -> OfflineBundle:
     finally:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
-
-
-# ── Enforcement (no-op when unlicensed) ──────────────────────────────────────
-
-
-def assert_mutations(db: Session, today: date | None = None) -> None:
-    status = license_status(db, today)
-    if status is not None and not status.allows_mutations:
-        raise LicenseBlock(status.message, "expired")
-
-
-def assert_capacity(db: Session, adding: int = 1) -> None:
-    rec = active_license(db)
-    if rec is None or rec.target_cap <= 0:
-        return
-    current = db.scalar(select(func.count()).select_from(Target)) or 0
-    if current + adding > rec.target_cap:
-        raise LicenseBlock(
-            f"Target cap reached — this license covers {rec.target_cap} target(s)", "cap"
-        )
-
-
-def assert_module(db: Session, name: str) -> None:
-    rec = active_license(db)
-    if rec is None or not rec.modules:
-        return
-    if name not in rec.modules:
-        raise LicenseBlock(f"The ‘{name}’ module is not enabled by this license", "module")

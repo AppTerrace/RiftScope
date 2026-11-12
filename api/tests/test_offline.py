@@ -162,13 +162,36 @@ def test_license_states() -> None:
     )
 
 
-def test_license_helpers() -> None:
-    lic = lic_mod.License("id", "Acme", 2, ["scanning"], "2026-01-01", "2027-01-01")
-    assert lic_mod.cap_reached(2, lic) and not lic_mod.cap_reached(1, lic)
-    assert lic_mod.has_module(lic, "scanning") and not lic_mod.has_module(lic, "focus")
-    unlimited = lic_mod.License("id", "Acme", 0, [], "2026-01-01", "2027-01-01")
-    assert not lic_mod.cap_reached(999, unlimited)
-    assert lic_mod.has_module(unlimited, "anything")  # empty modules = all
+def test_license_v2_fields_round_trip_and_unknown_values_are_kept() -> None:
+    """A newer build's term, limit or add-on still installs here; the entitlement
+    layer ignores what it does not know."""
+    s = _dev_signer()
+    lic = lic_mod.License(
+        "RS-1",
+        "Acme",
+        50,
+        ["scanning"],
+        "2026-01-01",
+        "2027-01-01",
+        edition="professional",
+        term="lease",
+        limits={"seats": 3, "gpus": 1},
+        add_ons=["mobile", "quantum"],
+        instance="rsi_" + "a" * 32,
+        updates_until="2026-12-31",
+    )
+    parsed = lic_mod.verify(lic_mod.issue(lic, s), s.public_key_pem(), date(2026, 6, 1)).license
+    assert parsed is not None
+    assert (parsed.edition, parsed.term, parsed.limits) == (
+        "professional",
+        "lease",
+        {"gpus": 1, "seats": 3},
+    )
+    assert parsed.add_ons == ["mobile", "quantum"] and parsed.updates_until == "2026-12-31"
+    bad = lic_mod.License("RS-2", "Acme", 0, [], "2026-01-01", "2027-01-01", instance="rsi_x")
+    assert lic_mod.verify(lic_mod.issue(bad, s), s.public_key_pem()).state == (
+        lic_mod.LicenseState.INVALID
+    )
 
 
 # ── API: status, install, enforcement ────────────────────────────────────────
@@ -234,7 +257,9 @@ def test_target_cap_enforced(client, make_user, login, make_project) -> None:
     assert add("a").status_code == 201
     blocked = add("b")
     assert blocked.status_code == 403
-    assert blocked.json()["detail"]["code"] == "cap"
+    detail = blocked.json()["detail"]
+    assert detail["code"] == "limit" and detail["limit"] == "active_targets"
+    assert detail["max"] == 1 and detail["used"] == 1
 
 
 def test_module_gate_blocks_reporting(client, make_user, login, make_project) -> None:
@@ -242,7 +267,8 @@ def test_module_gate_blocks_reporting(client, make_user, login, make_project) ->
     eng = make_project()
     assert _install_license(client, modules=["scanning"]).status_code == 200  # no "reporting"
     r = client.post(f"/api/projects/{eng.id}/reports", json={"kind": "executive", "format": "json"})
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "module"
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "feature" and r.json()["detail"]["feature"] == "reports"
 
 
 def _days_pass(db, days: int) -> None:
@@ -254,16 +280,24 @@ def _days_pass(db, days: int) -> None:
     service.observe_date(db, date.today() + timedelta(days=days))
 
 
-def test_expired_license_blocks_mutations(client, make_user, login, make_project, db) -> None:
+def test_expired_license_falls_back_to_community(
+    client, make_user, login, make_project, db, community
+) -> None:
+    """Past its grace period a license is never worse than none: the install
+    runs as Community (docs/licensing.md §5), not read-only."""
     login(make_user(Role.ADMIN))
     eng = make_project()
     assert _install_license(client, expires=_future(10)).status_code == 200
     _days_pass(db, 40)  # 30 days past expiry: beyond the 14-day grace
+    status = client.get("/api/system/offline").json()["license"]
+    assert status["state"] == "expired" and status["edition"] == "community"
     r = client.post(
         f"/api/projects/{eng.id}/targets",
         json={"type": "web_app", "base_url": "https://z.example.test"},
     )
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "expired"
+    assert r.status_code == 201  # Community allows a few targets
+    r = client.post("/api/tokens", json={"name": "ci"})
+    assert r.status_code == 403 and r.json()["detail"]["feature"] == "api_tokens"
 
 
 def test_grace_period_still_allows(client, make_user, login, make_project, db) -> None:

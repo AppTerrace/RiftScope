@@ -13,6 +13,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app import entitlements
 from app.ai import service
 from app.ai.agents import REGISTRY, AgentError
 from app.ai.agents.remediation import GuideExists
@@ -70,8 +71,9 @@ def _out(p: AiProposal) -> AiProposalOut:
 
 
 @router.get("", response_model=AiStatusOut)
-def ai_status(user: Proposer) -> AiStatusOut:
-    return AiStatusOut(**service.status())
+def ai_status(user: Proposer, db: DbSession) -> AiStatusOut:
+    licensed = entitlements.current(db).has(entitlements.Feature.AI_MODELS)
+    return AiStatusOut(**service.status(models_licensed=licensed))
 
 
 @router.get("/agents", response_model=list[AiAgentOut])

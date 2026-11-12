@@ -14,7 +14,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 
-from app import audit, notify, triage
+from app import audit, entitlements, notify, triage
 from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
@@ -444,6 +444,7 @@ def retest_finding_endpoint(
     if not triage.is_active(finding.status):
         raise HTTPException(status.HTTP_409_CONFLICT, "Only an open finding can be retested")
     target = get_target_or_404(db, actor, finding.target_id)
+    entitlements.assert_feature(entitlements.current(db), *entitlements.target_features(target))
     try:
         assert_actionable(target)
     except TargetNotActionable as e:

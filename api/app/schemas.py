@@ -1075,14 +1075,47 @@ class LicenseStatusOut(BaseModel):
     state: str  # valid | grace | expired | invalid | unlicensed
     org: str | None = None
     license_id: str | None = None
+    # The edition in force: community without a license in force (docs/licensing.md).
+    edition: str = "community"
+    edition_label: str = "Community"
+    term: str | None = None  # subscription | perpetual | trial | engagement
+    add_ons: list[str] = Field(default_factory=list)
+    limits: dict[str, int] = Field(default_factory=dict)  # 0 = unlimited
+    instance: str | None = None  # the installation the license is bound to
     target_cap: int | None = None
-    targets_used: int = 0
+    targets_used: int = 0  # active targets: in projects that are not closed
     modules: list[str] = Field(default_factory=list)
     issued_at: date | None = None
     expires_at: date | None = None
+    updates_until: date | None = None
     days_to_expiry: int | None = None
     grace_days_left: int | None = None
     message: str = ""
+
+
+class LimitUsageOut(BaseModel):
+    used: int
+    max: int  # 0 = unlimited
+
+
+class EntitlementsOut(BaseModel):
+    """What the license in force allows (GET /system/entitlements)."""
+
+    edition: str
+    edition_label: str
+    term: str | None
+    state: str  # unlicensed | valid | grace | expired | invalid
+    licensed: bool
+    features: list[str]
+    limits: dict[str, LimitUsageOut]
+    # The first edition that includes each feature, for "needs Professional" labels.
+    needs: dict[str, str]
+    watermark: str | None
+    message: str
+    expires_at: date | None
+    updates_until: date | None
+    days_to_expiry: int | None
+    grace_days_left: int | None
 
 
 class OfflineBundleOut(BaseModel):
@@ -1103,6 +1136,7 @@ class OfflineStatusOut(BaseModel):
     air_gapped: bool
     vendor_key_id: str
     dev_vendor_key: bool
+    installation_id: str  # quote it to the vendor to bind an offline license
     license: LicenseStatusOut
     active_bundle: OfflineBundleOut | None = None
 
@@ -1121,6 +1155,7 @@ class AiStatusOut(BaseModel):
     air_gapped: bool
     redact_pii: bool
     base_url_set: bool
+    models_licensed: bool = True
     error: str | None = None
 
 

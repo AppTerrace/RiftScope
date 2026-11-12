@@ -69,6 +69,23 @@ def _clean() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _enterprise_when_unlicensed(request, monkeypatch) -> None:
+    """Most tests exercise features, not licensing, so an install without a
+    license runs as Enterprise here. A test that takes the ``community`` fixture
+    sees what a real install gets: Community (docs/licensing.md)."""
+    if "community" in request.fixturenames:
+        return
+    from app import entitlements
+
+    monkeypatch.setattr(entitlements, "_UNLICENSED", entitlements.Edition.ENTERPRISE)
+
+
+@pytest.fixture
+def community() -> None:
+    """Without a license in force the install runs as Community, as in production."""
+
+
+@pytest.fixture(autouse=True)
 def staging_dir(tmp_path_factory, monkeypatch):
     """Uploads sent in pieces are kept in a directory of the test's own."""
     from app import staging

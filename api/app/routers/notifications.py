@@ -20,6 +20,7 @@ from sqlalchemy import select
 from app import audit, crypto, notify, outbound
 from app.config import get_settings
 from app.deps import DbSession, client_ip, require
+from app.entitlements import Feature, require_feature
 from app.models import NotificationChannel, NotificationDelivery, User
 from app.rbac import Permission
 
@@ -248,7 +249,12 @@ def list_channels(_: Admin, db: DbSession) -> list[ChannelOut]:
     return [_channel_out(c) for c in rows]
 
 
-@router.post("/channels", response_model=ChannelOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/channels",
+    response_model=ChannelOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.NOTIFICATIONS)],
+)
 def create_channel(body: ChannelIn, actor: Admin, db: DbSession, request: Request) -> ChannelOut:
     url = body.url.strip() if body.kind == "webhook" else ""
     recipients = body.recipients if body.kind == "email" else []
@@ -272,7 +278,11 @@ def create_channel(body: ChannelIn, actor: Admin, db: DbSession, request: Reques
     return _channel_out(channel)
 
 
-@router.patch("/channels/{channel_id}", response_model=ChannelOut)
+@router.patch(
+    "/channels/{channel_id}",
+    response_model=ChannelOut,
+    dependencies=[require_feature(Feature.NOTIFICATIONS)],
+)
 def update_channel(
     channel_id: uuid.UUID, body: ChannelPatch, actor: Admin, db: DbSession, request: Request
 ) -> ChannelOut:
@@ -318,7 +328,11 @@ def delete_channel(channel_id: uuid.UUID, actor: Admin, db: DbSession, request: 
     db.commit()
 
 
-@router.post("/channels/{channel_id}/test", response_model=DeliveryOut)
+@router.post(
+    "/channels/{channel_id}/test",
+    response_model=DeliveryOut,
+    dependencies=[require_feature(Feature.NOTIFICATIONS)],
+)
 def test_channel(
     channel_id: uuid.UUID, actor: Admin, db: DbSession, request: Request
 ) -> DeliveryOut:

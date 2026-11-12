@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app import audit
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
+from app.entitlements import Feature, require_feature
 from app.enums import DocumentKind, ProjectStatus
 from app.models import Organization, Project, User
 from app.rbac import Permission
@@ -176,7 +177,9 @@ def activate_project(
 
 
 @router.post(
-    "/{project_id}/destructive-authorization", response_model=ProjectOut, dependencies=[HumanOnly]
+    "/{project_id}/destructive-authorization",
+    response_model=ProjectOut,
+    dependencies=[HumanOnly, require_feature(Feature.SCAN_DESTRUCTIVE)],
 )
 def authorize_destructive(
     project_id: uuid.UUID, actor: Manager, db: DbSession, request: Request

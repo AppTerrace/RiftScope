@@ -42,6 +42,12 @@ from app.scanning import settings as scan_settings
 from app.scanning.planner import build_plan
 
 CADENCES = ("interval", "daily", "weekly")
+
+
+def _uses_zap(sched) -> bool:
+    return bool((sched.options or {}).get("zap"))
+
+
 # Most schedules one tick fires; the rest wait for the next tick.
 MAX_PER_TICK = 200
 # The fields that say what a schedule runs and when. Changing any of them
@@ -246,12 +252,23 @@ def fire(
         assert_actionable(target, now)
     except TargetNotActionable as e:
         return skipped("The gate refused the target: " + "; ".join(e.reasons))
-    from app.offline import service as offline_service
+    from app import entitlements
 
-    try:
-        offline_service.assert_mutations(db)  # no-op when unlicensed
-    except offline_service.LicenseBlock as e:  # expired past its grace period
-        return skipped(e.message or "The license does not allow new scans")
+    ent = entitlements.current(db)
+    license_refusal = entitlements.plan_refusal(
+        ent,
+        [
+            entitlements.Feature.SCAN_SCHEDULES,
+            *entitlements.plan_features(
+                sched.profile,
+                [c for c, on in (("nuclei", sched.use_nuclei), ("zap", _uses_zap(sched))) if on],
+                False,
+                target,
+            ),
+        ],
+    )
+    if license_refusal:
+        return skipped("; ".join(license_refusal))
 
     plan = build_plan(
         sched.profile,

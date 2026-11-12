@@ -14,6 +14,7 @@ from app import audit, target_auth, verification
 from app.crypto import encrypt_json
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
+from app.entitlements import Feature, Limit, assert_limit, require_feature
 from app.enums import (
     OPEN_FINDING_STATUSES,
     DocumentKind,
@@ -40,7 +41,6 @@ from app.models import (
     User,
     VerificationAttempt,
 )
-from app.offline import service as offline_service
 from app.rbac import Permission, has_permission
 from app.scanning.policy import ip_category
 from app.schemas import (
@@ -148,9 +148,7 @@ def create_target(
     if eng.status == ProjectStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
     _refuse_mobile_type(body.type)
-    # License: respect expiry grace and the target cap (no-op when unlicensed).
-    offline_service.assert_mutations(db)
-    offline_service.assert_capacity(db)
+    assert_limit(db, Limit.ACTIVE_TARGETS)
     try:
         base_url, hostname = normalize_base_url(body.base_url)
     except InvalidTargetUrl as e:
@@ -276,8 +274,7 @@ def bulk_create_targets(
     if body.dry_run or not to_add:
         return TargetBulkOut(rows=rows, created=0)
 
-    offline_service.assert_mutations(db)
-    offline_service.assert_capacity(db, adding=len(to_add))
+    assert_limit(db, Limit.ACTIVE_TARGETS, adding=len(to_add))
     ip = client_ip(request)
     for row, base_url, hostname in to_add:
         target = Target(
@@ -358,7 +355,11 @@ def get_target_auth(target_id: uuid.UUID, user: TManager, db: DbSession) -> Targ
     return target_auth.auth_out(get_target_or_404(db, user, target_id))
 
 
-@router.put("/targets/{target_id}/auth", response_model=TargetAuthOut)
+@router.put(
+    "/targets/{target_id}/auth",
+    response_model=TargetAuthOut,
+    dependencies=[require_feature(Feature.SCAN_AUTHENTICATED)],
+)
 def set_target_auth(
     target_id: uuid.UUID, body: TargetAuthIn, actor: TManager, db: DbSession, request: Request
 ) -> TargetAuthOut:
@@ -418,7 +419,11 @@ def clear_target_auth(
     return target_auth.auth_out(target)
 
 
-@router.post("/targets/{target_id}/auth/test", response_model=TargetAuthTestOut)
+@router.post(
+    "/targets/{target_id}/auth/test",
+    response_model=TargetAuthTestOut,
+    dependencies=[require_feature(Feature.SCAN_AUTHENTICATED)],
+)
 def test_target_auth(
     target_id: uuid.UUID,
     actor: Runner,

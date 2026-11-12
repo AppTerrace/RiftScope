@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """riftlicense — vendor-side tool to issue and verify RiftScope licenses.
 
+Production licenses come from the Update Server; this tool is for development,
+tests and emergencies. docs/licensing.md describes the format.
+
+  riftlicense issue --key priv.pem --org "Acme Corp" --edition professional \\
+      --seats 10 --targets 250 --add-ons mobile --expires 2027-01-01 -o acme.riftlicense
   riftlicense issue --key priv.pem --org "Acme Corp" --cap 50 \\
-      --modules scanning,focus,reporting --expires 2027-01-01 -o acme.riftlicense
+      --modules scanning,focus,reporting --expires 2027-01-01 -o legacy.riftlicense
   riftlicense verify --pub pub.pem acme.riftlicense
 """
 
@@ -14,28 +19,73 @@ from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from app.entitlements import EDITION_FEATURES, EDITION_LIMITS, Edition, Limit  # noqa: E402
 from app.offline import license as lic_mod  # noqa: E402
 from app.offline import signing  # noqa: E402
+
+
+def _csv(value: str | None) -> list[str]:
+    return [v.strip() for v in value.split(",") if v.strip()] if value else []
+
+
+def _edition_fields(args: argparse.Namespace) -> dict:
+    """The edition, its limits and what older builds read (modules, target cap)."""
+    add_ons = _csv(args.add_ons)
+    features = set(EDITION_FEATURES[Edition(args.edition)]) | set(add_ons)
+    modules = ["reporting", "scanning"]
+    modules += [m for m in ("focus", "mobile") if m in features]
+    limits = {
+        key: value
+        for key, value in (
+            ("seats", args.seats),
+            ("active_targets", args.targets),
+            ("concurrent_scans", args.concurrent),
+            ("organizations", args.orgs),
+        )
+        if value is not None
+    }
+    expires = lic_mod.PERPETUAL_EXPIRES if args.term == "perpetual" else args.expires
+    if not expires:
+        raise SystemExit("--expires is required unless --term perpetual")
+    return {
+        "edition": args.edition,
+        "term": args.term,
+        "limits": limits,
+        "add_ons": add_ons,
+        "instance": args.instance,
+        "modules": sorted(modules),
+        "target_cap": limits.get(
+            "active_targets", EDITION_LIMITS[Edition(args.edition)][Limit.ACTIVE_TARGETS]
+        ),
+        "expires_at": expires,
+        "updates_until": args.updates_until or (None if args.term == "perpetual" else expires),
+    }
 
 
 def _issue(args: argparse.Namespace) -> int:
     with open(args.key, "rb") as fh:
         signer = signing.LocalSigner.from_pem(fh.read())
+    if args.edition:
+        fields = _edition_fields(args)
+    else:
+        if not args.expires:
+            raise SystemExit("--expires is required")
+        fields = {"target_cap": args.cap, "modules": _csv(args.modules), "expires_at": args.expires}
     lic = lic_mod.License(
         license_id=args.id or f"RS-{uuid.uuid4().hex[:12].upper()}",
         org=args.org,
-        target_cap=args.cap,
-        modules=[m.strip() for m in args.modules.split(",") if m.strip()] if args.modules else [],
         issued_at=(args.issued or date.today().isoformat()),
-        expires_at=args.expires,
         grace_days=args.grace,
+        **fields,
     )
     data = lic_mod.issue(lic, signer)
     with open(args.out, "wb") as fh:
         fh.write(data)
     print(
-        f"Issued {args.out}  id={lic.license_id} org={lic.org!r} cap={lic.target_cap} "
-        f"modules={lic.modules or 'all'} expires={lic.expires_at} key_id={signer.key_id()}"
+        f"Issued {args.out}  id={lic.license_id} org={lic.org!r} "
+        f"edition={lic.edition or 'none (v1)'} term={lic.term} limits={lic.limits or '-'} "
+        f"cap={lic.target_cap} modules={lic.modules or 'all'} expires={lic.expires_at} "
+        f"key_id={signer.key_id()}"
     )
     return 0
 
@@ -57,10 +107,23 @@ def main() -> int:
     i = sub.add_parser("issue", help="issue and sign a license")
     i.add_argument("--key", required=True, help="Ed25519 private key PEM")
     i.add_argument("--org", required=True)
-    i.add_argument("--cap", type=int, default=0, help="target cap (0 = unlimited)")
-    i.add_argument("--modules", help="comma-separated module keys; empty = all")
+    i.add_argument("--edition", choices=["standard", "professional", "enterprise"])
+    i.add_argument(
+        "--term",
+        default="subscription",
+        choices=["subscription", "perpetual", "trial", "engagement"],
+    )
+    i.add_argument("--seats", type=int, help="tester seats (0 = unlimited)")
+    i.add_argument("--targets", type=int, help="active targets (0 = unlimited)")
+    i.add_argument("--concurrent", type=int, help="concurrent scans (0 = unlimited)")
+    i.add_argument("--orgs", type=int, help="organizations (0 = unlimited)")
+    i.add_argument("--add-ons", help="comma-separated add-ons, e.g. mobile")
+    i.add_argument("--instance", help="bind to one installation (rsi_…)")
+    i.add_argument("--updates-until", help="ISO date the update subscription ends")
+    i.add_argument("--cap", type=int, default=0, help="v1: target cap (0 = unlimited)")
+    i.add_argument("--modules", help="v1: comma-separated module keys; empty = all")
     i.add_argument("--issued", help="ISO date; defaults to today")
-    i.add_argument("--expires", required=True, help="ISO expiry date")
+    i.add_argument("--expires", help="ISO expiry date (not for --term perpetual)")
     i.add_argument("--grace", type=int, default=lic_mod.GRACE_DAYS)
     i.add_argument("--id", help="license id; generated if omitted")
     i.add_argument("-o", "--out", required=True)

@@ -15,6 +15,7 @@ const SSO_ERRORS: Record<string, string> = {
   sso_not_provisioned: "Your SSO identity isn't provisioned in RiftScope. Ask an administrator to add you.",
   sso_email_unverified: "Your identity provider hasn't verified your email address.",
   sso_account_conflict: "This email is already linked to another SSO identity.",
+  sso_seat_limit: "Every tester seat of this RiftScope license is taken. Ask an administrator to free one or add seats.",
   account_disabled: "This account has been disabled.",
   sso_failed: "Single sign-on didn't complete. Try again.",
   sso_invalid_token: "Single sign-on returned an invalid token.",

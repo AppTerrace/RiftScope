@@ -134,24 +134,36 @@ unreachable from outside the compose project.
 
 ## 5. Install a license
 
-A license is a signed JSON file carrying org, **target cap**, enabled
-**modules**, and **expiry**, with a **14-day offline grace** window after
-expiry. Install it in the UI under **System → Licensing & Offline**, or via API:
+A license is a signed JSON file carrying the organization, the **edition**
+(Standard, Professional or Enterprise), the **term** (subscription, perpetual,
+trial or engagement), the **limits** (tester seats, active targets, concurrent
+scans, organizations), any **add-ons** (Mobile) and the **expiry**, with a
+14-day offline grace window. Install it under **System → Licensing & Offline**,
+or via the API:
 
 ```bash
 curl -u "$ADMIN" -X POST http://localhost:8080/api/system/license \
   -F "file=@acme.riftlicense"
 ```
 
-Enforcement (all no-ops while unlicensed, so first boot is never bricked):
+Without a license in force (none installed, expired past its grace, or one that
+does not verify) RiftScope runs as the free **Community** edition: 2 tester
+seats, 5 active targets, 1 concurrent scan, built-in checks and watermarked
+reports, with no definition updates. Safety controls and signing in are never
+gated, and nothing that exists is taken away when a license lapses: limits stop
+additions only.
 
-- **Expiry** — past expiry **and** past the grace window blocks all mutations
-  (code `expired`). Within grace, mutations still work and the UI warns.
-- **Target cap** — adding a target beyond the cap is refused (code `cap`).
-- **Modules** — a feature whose module is not licensed is refused (code
-  `module`). An empty module list means **all** modules.
+- A refused action answers `403` with `code` `feature` (it names the feature and
+  the edition that has it), `limit` (with `used` and `max`) or `entitlement`
+  (a content bundle the license does not cover).
+- **Bind a license to this installation** for air-gapped sites: the
+  installation ID (`rsi_…`) is on **System → Licensing & Offline**; the vendor
+  issues the license for it, and it is refused anywhere else.
+- `GET /api/system/entitlements` shows what is allowed and how much of each
+  limit is used.
 
-Module keys: `scanning`, `focus` (spec-driven function catalog), `reporting`.
+The full model, the feature matrix and the license format are in
+[`docs/licensing.md`](../docs/licensing.md).
 
 ---
 
@@ -168,7 +180,10 @@ curl -u "$ADMIN" -X POST http://localhost:8080/api/system/bundles \
 
 Import **verifies the signature** against the vendor public key, checks the
 schema version is supported, re-hashes every content file (tamper detection),
-and **refuses downgrades** below the installed version. The verified content is
+and **refuses downgrades** below the installed version. It also needs a license
+that includes definition updates (Standard or above), and a bundle made after
+the license's update end date (`updates.until`, else its expiry) is refused:
+definitions freeze, they are not removed. The verified content is
 written to the `offline-data` volume and recorded as the active bundle.
 
 ---
@@ -224,15 +239,20 @@ newer bundle, analyse an app again to check it against the new entries.
 
 ### Issue a license
 
+Production licenses come from the Update Server, which issues them from plans.
+For development and tests, `tools/riftlicense.py` signs one directly:
+
 ```bash
 uv run python tools/riftlicense.py issue \
   --key /path/to/vendor-private.pem \
-  --org "Acme Corp" --cap 50 \
-  --modules scanning,focus,reporting \
-  --expires 2027-01-01 -o acme.riftlicense
+  --org "Acme Corp" --edition professional --seats 10 --targets 250 \
+  --add-ons mobile --expires 2027-01-01 -o acme.riftlicense
 
 uv run python tools/riftlicense.py verify --pub vendor-public.pem acme.riftlicense
 ```
+
+Without `--edition` it issues a license in the format that predates editions
+(`--cap` and `--modules`).
 
 ---
 

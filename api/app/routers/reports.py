@@ -10,9 +10,9 @@ from sqlalchemy.orm import undefer
 
 from app import audit
 from app.deps import DbSession, client_ip, require
+from app.entitlements import Entitlements, Feature, require_feature
 from app.enums import ReportKind
 from app.models import Project, Report, Target, User
-from app.offline import service as offline_service
 from app.rbac import Permission
 from app.reporting import freshness
 from app.reporting.generate import ReportFormatError, generate
@@ -81,10 +81,9 @@ def create_report(
     actor: Generator,
     db: DbSession,
     request: Request,
+    ent: Annotated[Entitlements, require_feature(Feature.REPORTS)],
 ) -> ReportOut:
     eng = get_project_or_404(db, actor, project_id)
-    offline_service.assert_mutations(db)
-    offline_service.assert_module(db, "reporting")
 
     targets = _selected_targets(db, eng, body.target_ids)
 
@@ -110,7 +109,17 @@ def create_report(
             base = db.get(Report, base_id) if base_id else None
 
     try:
-        rendered = generate(db, eng, body.kind, body.format, body.lang, actor, base, targets)
+        rendered = generate(
+            db,
+            eng,
+            body.kind,
+            body.format,
+            body.lang,
+            actor,
+            base,
+            targets,
+            watermark=ent.watermark,
+        )
     except ReportFormatError as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
     except PdfUnavailable as e:
