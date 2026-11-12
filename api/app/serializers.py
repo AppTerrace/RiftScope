@@ -136,13 +136,21 @@ def scan_row_out(scan, positions=None):
     )
 
 
-def finding_out(finding):
+def finding_out(finding, viewer=None):
+    """``viewer`` is who the finding is shown to. A client viewer gets the
+    assignee's name only (the staff roster is withheld from them, see
+    ``GET /assignees``); leave it out for a caller already known to be staff."""
     from app import triage
     from app.enums import FindingStatus
-    from app.schemas import FindingOut, FindingTraceOut
+    from app.schemas import AssigneeOut, FindingOut, FindingTraceOut
+    from app.scoping import is_restricted
 
     order = {s: i for i, s in enumerate(FindingStatus)}
     out = FindingOut.model_validate(finding)
+    if viewer is not None and is_restricted(viewer) and out.assignee is not None:
+        out.assignee = AssigneeOut(
+            id=out.assignee.id, name=out.assignee.name or "Assigned", email=None, role=None
+        )
     if finding.status != FindingStatus.FALSE_POSITIVE:
         # The rule link only means something while the rule's verdict stands.
         out.suppressed_by_rule_id = None
@@ -282,7 +290,19 @@ def resolution_guide_out(guide):
     return ResolutionGuideOut.model_validate(guide)
 
 
-def report_out(report, up_to_date: bool = True):
+def _generated_by(gen, viewer) -> str:
+    """Who generated a report, as shown to ``viewer``: a client viewer is never
+    given a staff email address in place of a missing name."""
+    from app.scoping import is_restricted
+
+    if gen is None:
+        return ""
+    if viewer is not None and is_restricted(viewer):
+        return gen.name or ""
+    return gen.name or gen.email
+
+
+def report_out(report, up_to_date: bool = True, viewer=None):
     from app.schemas import ReportOut
 
     gen = report.generator
@@ -299,7 +319,7 @@ def report_out(report, up_to_date: bool = True):
         finding_count=report.finding_count,
         targets=list(report.scope_targets or []),
         base_report_id=report.base_report_id,
-        generated_by_name=(gen.name or gen.email) if gen else "",
+        generated_by_name=_generated_by(gen, viewer),
         created_at=report.created_at,
         up_to_date=up_to_date,
     )

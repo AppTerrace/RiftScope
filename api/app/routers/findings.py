@@ -176,7 +176,7 @@ def _get_finding(db: DbSession, user: User, finding_id: uuid.UUID) -> Finding:
 
 @router.get("/findings/{finding_id}", response_model=FindingOut)
 def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOut:
-    return finding_out(_get_finding(db, user, finding_id))
+    return finding_out(_get_finding(db, user, finding_id), viewer=user)
 
 
 @router.post(

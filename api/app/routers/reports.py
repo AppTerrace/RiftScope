@@ -67,7 +67,7 @@ def list_reports(project_id: uuid.UUID, user: Reader, db: DbSession) -> list[Rep
     stmt = select(Report).where(Report.project_id == project_id).order_by(Report.created_at.desc())
     reports = list(db.scalars(stmt))
     current = freshness.current_findings(db, project_id) if reports else {}
-    return [report_out(r, freshness.up_to_date(r, current)) for r in reports]
+    return [report_out(r, freshness.up_to_date(r, current), viewer=user) for r in reports]
 
 
 @router.post(
@@ -171,7 +171,7 @@ def _get_report(db: DbSession, user: User, report_id: uuid.UUID, with_data: bool
 def get_report(report_id: uuid.UUID, user: Reader, db: DbSession) -> ReportOut:
     report = _get_report(db, user, report_id)
     current = freshness.current_findings(db, report.project_id)
-    return report_out(report, freshness.up_to_date(report, current))
+    return report_out(report, freshness.up_to_date(report, current), viewer=user)
 
 
 @router.get("/reports/{report_id}/download")

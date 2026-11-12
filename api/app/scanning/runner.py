@@ -101,6 +101,30 @@ _STOP_REQUESTED: set[uuid.UUID] = set()
 _ACTIVE: set[uuid.UUID] = set()
 
 
+# Scans whose authorization ended while they were running, with the gate's
+# reasons: ownership revoked, the project closed or its window moved, or the
+# window simply running out. Checked before every request like a stop; the
+# executor's loop re-asks the gate for each running scan and records it here.
+_WITHDRAWN: dict[uuid.UUID, list[str]] = {}
+
+
+def withdraw(scan_id: uuid.UUID, reasons: list[str]) -> bool:
+    """End a running scan because the gate no longer opens for its target.
+    False when this process is not running it. The first reasons given stand."""
+    if scan_id not in _ACTIVE:
+        return False
+    _WITHDRAWN.setdefault(scan_id, list(reasons) or ["The target is no longer authorized"])
+    return True
+
+
+def withdrawn_reasons(scan_id: uuid.UUID) -> list[str]:
+    return list(_WITHDRAWN.get(scan_id, ()))
+
+
+def _withdrawn_text(reasons: list[str]) -> str:
+    return "authorization withdrawn: " + "; ".join(reasons)
+
+
 def request_stop(scan_id: uuid.UUID) -> bool:
     """Ask a running scan to stop at its next request. False when this process
     is not running it (nothing to signal)."""
@@ -147,6 +171,8 @@ class ScanOutcome:
     halted: bool = False
     # Ended by a stop of this one scan rather than the kill switch.
     stopped: bool = False
+    # Ended because the gate closed for the target mid-run: the gate's reasons.
+    withdrawn: list[str] = field(default_factory=list)
     # Why the results are incomplete ("" = the whole plan ran).
     partial_reason: str = ""
 
@@ -405,8 +431,16 @@ def run_scan(
     scan_id = scan.id
 
     def halted_now() -> bool:
-        """The global kill switch, or a stop requested for this scan alone."""
-        return killswitch.is_halted() or scan_id in _STOP_REQUESTED
+        """The global kill switch, a stop requested for this scan alone, or the
+        end of its authorization. The window is watched here as well as by the
+        egress policy: a run past its end is over, engines and all, rather than
+        a row of refused requests."""
+        if killswitch.is_halted() or scan_id in _STOP_REQUESTED or scan_id in _WITHDRAWN:
+            return True
+        if datetime.now(UTC) >= ctx.window_end:
+            _WITHDRAWN.setdefault(scan_id, ["After the authorization window has closed"])
+            return True
+        return False
 
     # Authenticated scan: build the session and log in before any probe, so the
     # whole run reaches the target's authenticated surface. A login failure
@@ -457,6 +491,7 @@ def run_scan(
     check_detail: dict[str, str] = {}
     engines_report: dict = {}
     stopped = False
+    withdrawn: list[str] = []
     # Baseline checks that ran to the end, and those that raised.
     finished: set[str] = set()
     check_failed: set[str] = set()
@@ -647,9 +682,15 @@ def run_scan(
                 partial.append(f"the request budget of {e.limit} was reached")
     except ScanHalted:
         halted = True
-        # The kill switch outranks a single stop: if both are set, it was killed.
-        stopped = scan_id in _STOP_REQUESTED and not killswitch.is_halted()
-        why = "stopped by a user" if stopped else "halted by the kill switch"
+        # The kill switch outranks the rest: if it is set, the scan was killed.
+        # Then a withdrawn authorization, then a stop of this one scan.
+        killed = killswitch.is_halted()
+        withdrawn = [] if killed else withdrawn_reasons(scan_id)
+        stopped = not killed and not withdrawn and scan_id in _STOP_REQUESTED
+        if withdrawn:
+            why = _withdrawn_text(withdrawn)
+        else:
+            why = "stopped by a user" if stopped else "halted by the kill switch"
         partial.insert(0, why)
         for tc in baseline_classes:
             check_requests.setdefault(tc.value, 0)
@@ -737,6 +778,7 @@ def run_scan(
         findings_reopened=reopened,
         halted=halted,
         stopped=halted and stopped,
+        withdrawn=withdrawn if halted else [],
         # De-duplicated, in the order they happened.
         partial_reason="; ".join(dict.fromkeys(partial)),
     )
@@ -877,6 +919,9 @@ def upsert_findings(
     return new, reopened, hit
 
 
+_WITHDRAWN_ERROR = "Stopped: the authorization to scan this target ended during the run"
+
+
 def execute(
     db: Session, scan: Scan, write_request: Callable[[ScanRequest], None] | None = None
 ) -> Scan:
@@ -895,7 +940,13 @@ def execute(
     except ScanHalted as e:  # halted before any probe could be collected (e.g. at login)
         scan.requests_made = e.requests_made
         scan.requests_blocked = e.requests_blocked
-        if scan.id in _STOP_REQUESTED and not killswitch.is_halted():
+        withdrawn = withdrawn_reasons(scan.id)
+        if withdrawn and not killswitch.is_halted():
+            scan.status = ScanStatus.CANCELLED
+            scan.error = _WITHDRAWN_ERROR
+            scan.blocked_reasons = withdrawn
+            scan.partial_reason = _withdrawn_text(withdrawn)
+        elif scan.id in _STOP_REQUESTED and not killswitch.is_halted():
             scan.status = ScanStatus.CANCELLED
             scan.error = "Stopped before it finished"
             scan.partial_reason = "stopped by a user"
@@ -925,6 +976,7 @@ def execute(
         _PROGRESS.pop(scan.id, None)
         _ACTIVE.discard(scan.id)
         _STOP_REQUESTED.discard(scan.id)
+        _WITHDRAWN.pop(scan.id, None)
     scan.requests_made = outcome.requests_made
     scan.requests_blocked = outcome.requests_blocked
     scan.findings_new = outcome.findings_new
@@ -933,7 +985,12 @@ def execute(
     scan.engines = outcome.engines
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
-    if outcome.stopped:
+    if outcome.withdrawn:
+        # The gate closed under it; what it found while authorized is kept.
+        scan.status = ScanStatus.CANCELLED
+        scan.error = _WITHDRAWN_ERROR + "; what it had found is kept"
+        scan.blocked_reasons = outcome.withdrawn
+    elif outcome.stopped:
         # One scan was stopped; what it found before that is kept.
         scan.status = ScanStatus.CANCELLED
         scan.error = "Stopped before it finished; what it had found is kept"

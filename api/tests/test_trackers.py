@@ -669,3 +669,35 @@ def test_client_parsing_of_odd_replies(tracker) -> None:
         JiraClient(
             base_url="https://j.test", project_key="SEC", token="t", sender=boom
         ).add_comment("SEC-1", "x")
+
+
+def test_a_saved_token_is_not_carried_to_another_jira_server(client, db, setup, tracker) -> None:
+    """The token is write-only. Changing where it is sent without entering it
+    again would hand it to whoever runs the new address."""
+    target, _ = setup
+    pid = target.project_id
+    _connect(client, pid, JIRA)
+    for moved in (
+        "https://attacker.example",
+        "https://acme.atlassian.net:8443",
+        "https://acme.atlassian.net.attacker.example",
+    ):
+        r = client.put(
+            f"/api/projects/{pid}/tracker", json={**JIRA, "token": None, "base_url": moved}
+        )
+        assert r.status_code == 422 and "token again" in r.json()["detail"], (moved, r.text)
+    db.expire_all()
+    conn = service.connection_for(db, pid)
+    assert conn.config["base_url"] == JIRA["base_url"]  # nothing changed
+    # The same server written differently, or another path on it, is not a move.
+    for same in ("https://ACME.atlassian.net/", "https://acme.atlassian.net:443/jira"):
+        r = client.put(
+            f"/api/projects/{pid}/tracker", json={**JIRA, "token": None, "base_url": same}
+        )
+        assert r.status_code == 200, (same, r.text)
+    # With the token entered again, the connection moves.
+    r = client.put(
+        f"/api/projects/{pid}/tracker",
+        json={**JIRA, "token": "another-token", "base_url": "https://jira.example.org"},
+    )
+    assert r.status_code == 200, r.text

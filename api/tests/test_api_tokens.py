@@ -273,6 +273,9 @@ HUMAN_ONLY = {
     ("POST", "/api/schedules/{schedule_id}/approve"),
     ("POST", "/api/specs/{spec_id}/approve"),
     ("POST", "/api/ai/proposals/{proposal_id}/promote"),
+    # Not an approval, but it answers with a session: a token must not be able
+    # to turn itself into a signed-in person by guessing the password.
+    ("POST", "/api/auth/password"),
 }
 
 

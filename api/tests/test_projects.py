@@ -174,3 +174,66 @@ def test_naive_datetimes_are_rejected(client, make_user, login, make_project, or
         assert r.status_code == 422, r.text
     r = client.patch(f"/api/projects/{eng.id}", json={"window_end": "2031-01-01T00:00:00+00:00"})
     assert r.status_code == 200
+
+
+def test_a_window_outside_the_calendar_is_refused(client, make_user, login, make_project, org):
+    """A timestamp at the edge of the calendar with an offset has no UTC form.
+    Stored, it made the project unreadable — and with it the whole list."""
+    login(make_user(Role.LEAD))
+    eng = make_project()
+    for field, value in (
+        ("window_end", "9999-12-31T23:59:59-01:00"),
+        ("window_start", "0001-01-01T00:00:00+14:00"),
+        ("window_end", "2999-01-01T00:00:00Z"),
+        ("window_start", "1970-01-01T00:00:00Z"),
+    ):
+        r = client.patch(f"/api/projects/{eng.id}", json={field: value})
+        assert r.status_code == 422, (field, value, r.text)
+    r = client.post(
+        "/api/projects",
+        json={
+            "organization_id": str(org.id),
+            "name": "Forever",
+            "window_start": "2026-01-01T00:00:00Z",
+            "window_end": "9999-12-31T23:59:59-01:00",
+        },
+    )
+    assert r.status_code == 422, r.text
+    assert client.get("/api/projects").status_code == 200
+    # A window given with an offset is kept as the same instant, in UTC.
+    r = client.patch(f"/api/projects/{eng.id}", json={"window_end": "2030-06-01T07:00:00+07:00"})
+    assert r.status_code == 200, r.text
+    assert r.json()["window_end"] in ("2030-06-01T00:00:00Z", "2030-06-01T00:00:00+00:00")
+
+
+def test_replacing_the_roe_of_an_active_project_withdraws_the_destructive_grant(
+    client, make_user, login, make_project, db
+) -> None:
+    """The grant was given against the document on file; another document has
+    not been read for it."""
+    login(make_user(Role.LEAD))
+    eng = make_project(status=ProjectStatus.ACTIVE)
+    assert client.post(f"/api/projects/{eng.id}/destructive-authorization").status_code == 200
+    old = eng.roe_document_id
+    r = client.put(f"/api/projects/{eng.id}/roe", files={"file": _pdf()})
+    assert r.status_code == 200, r.text
+    after = client.get(f"/api/projects/{eng.id}").json()
+    assert after["allow_destructive"] is False and after["destructive_authorized_by"] is None
+    assert after["status"] == "active"  # the project itself carries on
+    from app.models import AuditLog
+
+    entry = db.query(AuditLog).filter(AuditLog.action == "project.roe_upload").one()
+    assert entry.details["replaces"] == str(old)
+    assert entry.details["destructive_authorization"] == "revoked"
+
+
+def test_an_active_project_keeps_the_record_of_who_signed(
+    client, make_user, login, make_project
+) -> None:
+    login(make_user(Role.LEAD))
+    eng = make_project(status=ProjectStatus.ACTIVE)
+    for body in ({"roe_signed_by": ""}, {"roe_signed_by": "   "}, {"roe_signed_on": None}):
+        assert client.patch(f"/api/projects/{eng.id}", json=body).status_code == 409, body
+    # Correcting them is fine.
+    r = client.patch(f"/api/projects/{eng.id}", json={"roe_signed_by": "J. Client, CISO"})
+    assert r.status_code == 200 and r.json()["roe_signed_by"] == "J. Client, CISO"

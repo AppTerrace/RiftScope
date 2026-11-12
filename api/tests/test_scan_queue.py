@@ -3,6 +3,7 @@ when a queued scan actually starts, and stopping a scan that never ran."""
 
 import threading
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -296,3 +297,145 @@ def test_delete_target_refused_while_a_scan_is_queued(
     scan.status = ScanStatus.QUEUED
     db.commit()
     assert client.delete(f"/api/targets/{target.id}").status_code == 409
+
+
+# ── The gate while a scan runs ───────────────────────────────────────────────
+# The gate is asked when a scan starts; these are about what happens when the
+# authorization it gave is withdrawn after that.
+
+
+def _running_scan(client, db, make_project, vuln_server, hold):
+    entered, release = hold
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    scan = plan(client, target, intensity="thorough")
+    approve(client, scan)
+    assert entered.wait(5)
+    return target, scan, release
+
+
+def _ended_as_withdrawn(client, db, scan: dict, reason: str) -> dict:
+    ended = wait_for(client, scan["id"])
+    assert ended["status"] == "cancelled", ended
+    assert ended["partial_reason"].startswith("authorization withdrawn: ")
+    assert any(reason in r for r in ended["blocked_reasons"]), ended["blocked_reasons"]
+    assert "authorization" in ended["error"]
+    # It stopped at its next request: the held check never got an answer, and
+    # nothing after it ran.
+    coverage = ended["engines"]
+    assert coverage["security_headers"]["complete"] is False
+    assert all(not c["complete"] for name, c in coverage.items() if name != "crawl")
+    dispatch.wait_idle()
+    assert audit_actions(db, scan["id"])[-1] == "scan.executed"
+    return ended
+
+
+def test_revoking_verification_ends_the_scan_running_on_that_target(
+    client, make_user, login, make_project, db, vuln_server, hold
+) -> None:
+    login(make_user(Role.ADMIN))
+    target, scan, release = _running_scan(client, db, make_project, vuln_server, hold)
+    r = client.post(f"/api/targets/{target.id}/verification/revoke")
+    assert r.status_code == 200, r.text
+    release.set()
+    _ended_as_withdrawn(client, db, scan, "not verified")
+
+
+def test_closing_the_project_ends_its_running_scans(
+    client, make_user, login, make_project, db, vuln_server, hold
+) -> None:
+    login(make_user(Role.ADMIN))
+    target, scan, release = _running_scan(client, db, make_project, vuln_server, hold)
+    assert client.post(f"/api/projects/{target.project_id}/close").status_code == 200
+    release.set()
+    _ended_as_withdrawn(client, db, scan, "not active")
+
+
+def test_moving_the_window_to_exclude_now_ends_the_running_scan(
+    client, make_user, login, make_project, db, vuln_server, hold
+) -> None:
+    login(make_user(Role.ADMIN))
+    target, scan, release = _running_scan(client, db, make_project, vuln_server, hold)
+    ended_at = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    r = client.patch(f"/api/projects/{target.project_id}", json={"window_end": ended_at})
+    assert r.status_code == 200, r.text
+    release.set()
+    _ended_as_withdrawn(client, db, scan, "window has closed")
+
+
+def test_the_executor_learns_of_a_withdrawal_made_by_another_process(
+    client, make_user, login, make_project, db, vuln_server, hold
+) -> None:
+    """With a separate worker the API's request cannot reach the run: the
+    worker's own poll asks the gate again."""
+    login(make_user(Role.ADMIN))
+    target, scan, release = _running_scan(client, db, make_project, vuln_server, hold)
+    project = db.get(Project, target.project_id)
+    project.status = "closed"  # as the API process would have committed it
+    db.commit()
+    assert runner.withdrawn_reasons(uuid.UUID(scan["id"])) == []
+    dispatch.sync_signals(get_sessionmaker())
+    assert runner.withdrawn_reasons(uuid.UUID(scan["id"])) == ["Project is not active"]
+    release.set()
+    _ended_as_withdrawn(client, db, scan, "not active")
+
+
+def test_a_scan_ends_when_its_window_runs_out(
+    client, make_user, login, make_project, db, vuln_server, hold
+) -> None:
+    """Nobody changes anything: the clock passes the end of the window."""
+    login(make_user(Role.ADMIN))
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    project = db.get(Project, target.project_id)
+    project.window_end = datetime.now(UTC) + timedelta(seconds=2)
+    db.commit()
+    entered, release = hold
+    scan = plan(client, target, intensity="thorough")
+    approve(client, scan)
+    assert entered.wait(5)
+    time.sleep(2.2)
+    release.set()
+    _ended_as_withdrawn(client, db, scan, "window has closed")
+
+
+def test_the_kill_switch_outranks_a_withdrawn_authorization(
+    client, make_user, login, make_project, db, vuln_server, hold
+) -> None:
+    login(make_user(Role.ADMIN))
+    target, scan, release = _running_scan(client, db, make_project, vuln_server, hold)
+    assert client.post(f"/api/projects/{target.project_id}/close").status_code == 200
+    assert client.post("/api/system/kill-switch", json={"reason": "test"}).status_code == 200
+    release.set()
+    try:
+        assert wait_for(client, scan["id"])["status"] == "killed"
+        dispatch.wait_idle()
+        assert client.post("/api/system/resume").status_code == 200
+    finally:
+        killswitch._HALT.clear()
+
+
+def test_two_decisions_on_one_plan_are_taken_one_after_the_other(
+    client, make_user, login, make_project, db, vuln_server
+) -> None:
+    """A second approver's click that lands with a rejection must wait for it,
+    then find the plan decided — not write "approved" over it."""
+    login(make_user(Role.ADMIN))
+    scan = plan(client, _ready_scannable_target(db, make_project, vuln_server))
+    sid = uuid.UUID(scan["id"])
+    answers: list[int] = []
+    with get_sessionmaker()() as other:
+        # Another request, mid-decision: it holds the row and has not committed.
+        row = other.scalar(select(Scan).where(Scan.id == sid).with_for_update(of=Scan))
+        row.status = ScanStatus.REJECTED
+        other.flush()
+        t = threading.Thread(
+            target=lambda: answers.append(
+                client.post(f"/api/scans/{sid}/approve", json={}).status_code
+            )
+        )
+        t.start()
+        t.join(0.6)
+        assert t.is_alive(), "the approval did not wait for the decision in progress"
+        other.commit()
+    t.join(10)
+    assert answers == [409]
+    assert client.get(f"/api/scans/{sid}").json()["status"] == "rejected"

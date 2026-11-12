@@ -42,6 +42,7 @@ from app.models import (
 )
 from app.offline import service as offline_service
 from app.rbac import Permission, has_permission
+from app.scanning import dispatch
 from app.scanning.policy import ip_category
 from app.schemas import (
     MAX_BULK_TARGETS,
@@ -290,7 +291,13 @@ def bulk_create_targets(
             created_by=actor.id,
         )
         db.add(target)
-        db.flush()
+        try:
+            db.flush()
+        except IntegrityError as e:  # someone added this one in the meantime
+            db.rollback()
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "Targets changed while adding; check again and retry"
+            ) from e
         # One entry per target, so each target's activity starts complete.
         audit.record(
             db,
@@ -1002,6 +1009,8 @@ def revoke_verification(
         details={},
     )
     db.commit()
+    # Consent withdrawn: a scan running on this target stops at its next request.
+    dispatch.enforce_gate(db)
     return target_out(target)
 
 

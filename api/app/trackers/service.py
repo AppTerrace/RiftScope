@@ -22,6 +22,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -99,6 +100,25 @@ def clean_config(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
             "issue_type": issue_type,
         }
     raise ValueError("Provider must be jira or github")
+
+
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    port = parts.port or {"https": 443, "http": 80}.get(scheme)
+    return scheme, (parts.hostname or "").lower().rstrip("."), port
+
+
+def destination_changed(conn: TrackerConnection, config: dict[str, Any]) -> bool:
+    """Whether ``config`` would send the connection's stored token to a server
+    other than the one it was saved for. GitHub's is always api.github.com;
+    Jira's is whatever the base URL names, so its scheme, host and port count
+    (a path may move)."""
+    if conn.provider != "jira":
+        return False
+    return _origin(str((conn.config or {}).get("base_url") or "")) != _origin(
+        str(config.get("base_url") or "")
+    )
 
 
 def connection_for(db: Session, project_id: uuid.UUID) -> TrackerConnection | None:

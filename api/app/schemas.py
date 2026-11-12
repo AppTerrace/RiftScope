@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import (
@@ -27,6 +27,26 @@ def _normalise_email(v: str) -> str:
 
 
 Email = Annotated[str, Field(max_length=320), AfterValidator(_normalise_email)]
+
+
+def _storable_instant(v: datetime) -> datetime:
+    """An instant the database and every clock comparison can hold.
+
+    A timestamp at the edge of the calendar with an offset ("9999-12-31T23:59
+    -01:00") is valid where it is written and has no UTC form: stored, it made
+    the row unreadable. Authorizations are for this century, so the range is
+    kept well inside what anything can represent."""
+    try:
+        utc = v.astimezone(UTC)
+    except (OverflowError, ValueError) as e:
+        raise ValueError("The date is outside the supported range") from e
+    if not 2000 <= utc.year <= 2200:
+        raise ValueError("The date must be between the years 2000 and 2200")
+    return utc
+
+
+# A moment an authorization starts or ends: timezone-aware, normalised to UTC.
+Instant = Annotated[AwareDatetime, AfterValidator(_storable_instant)]
 
 
 class UserOut(BaseModel):
@@ -171,16 +191,16 @@ class ProjectCreateIn(BaseModel):
     criticality: Criticality = Criticality.MEDIUM
     # The authorization window is compared with the clock, so it must carry a
     # UTC offset; a naive timestamp is rejected rather than guessed at.
-    window_start: AwareDatetime
-    window_end: AwareDatetime
+    window_start: Instant
+    window_end: Instant
 
 
 class ProjectUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
     criticality: Criticality | None = None
-    window_start: AwareDatetime | None = None
-    window_end: AwareDatetime | None = None
+    window_start: Instant | None = None
+    window_end: Instant | None = None
     roe_signed_by: str | None = Field(default=None, max_length=200)
     roe_signed_on: date | None = None
     allow_private_ips: bool | None = None
@@ -674,8 +694,10 @@ class AssigneeOut(BaseModel):
 
     id: _uuid.UUID
     name: str
-    email: Email
-    role: Role
+    # Withheld (null) from a client viewer: the client is told who is working
+    # on a finding by name, not handed the assessment team's addresses and roles.
+    email: Email | None
+    role: Role | None
 
 
 class FindingOut(BaseModel):
