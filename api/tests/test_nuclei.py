@@ -479,3 +479,14 @@ def test_a_byte_that_is_not_utf8_does_not_lose_the_run(tmp_path, monkeypatch) ->
     )
     assert not result.timed_out, result.detail
     assert [f.title for f in result.findings] == ["Thing \ufffd"]
+
+
+def test_a_run_held_back_by_the_target_is_not_told_to_raise_its_rate() -> None:
+    # 15,612 requests in an hour is 4.3/s against 20 allowed: the rate was not the limit.
+    advice = engines._full_run_advice({"requests": 15612}, 3600, 20)
+    assert advice.startswith(" it averaged 4.3 of the 20 requests/second it may send")
+    assert "raise the Nuclei time limit in Scan configuration" in advice
+    assert "Nuclei rate" not in advice
+    # A run that kept to its rate may be helped by either.
+    assert "or the Nuclei rate" in engines._full_run_advice({"requests": 70000}, 3600, 20)
+    assert "or the Nuclei rate" in engines._full_run_advice({}, 3600, 20)

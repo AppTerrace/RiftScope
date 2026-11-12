@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -42,6 +43,13 @@ def _resolve(host: str) -> list[str]:
 MAX_REQUEST_BODY = 8 * 1024 * 1024
 # How long one vetted address is given to accept before the next is tried.
 CONNECT_TIMEOUT = 10.0
+# How long a host's addresses are reused before it is looked up again. An engine
+# opens a new connection for nearly every request, almost all to one host;
+# looking that host up each time made the lookup, not the engine's rate, the
+# limit on how fast a scan could go. Every connection is still decided on its
+# own (scope, port, window, the addresses' category) and still goes only to an
+# address that was vetted.
+RESOLVE_TTL = 30.0
 
 
 # Headers that say how one hop's connection is kept. They are not passed on,
@@ -69,9 +77,36 @@ class EgressProxy:
         self.allowed = 0
         self.denied = 0
         self.denials: list[str] = []
+        # host -> (when the answer goes stale, its addresses), and the lookups
+        # in flight, so a burst of connections to a new host waits on one.
+        self._resolved: dict[str, tuple[float, list[str]]] = {}
+        self._resolving: dict[str, asyncio.Future[list[str]]] = {}
 
-    def _check(self, host: str, port: int) -> tuple[EgressDecision, list[str]]:
-        ips = self.resolver(host)
+    async def _addresses(self, host: str) -> list[str]:
+        """``host``'s addresses, looked up off the event loop. The lookup is
+        blocking: run on the loop it stalled every connection the proxy was
+        relaying, one lookup at a time. An answer is reused for RESOLVE_TTL; a
+        failed lookup is not kept, so the next connection tries again."""
+        key = host.lower()
+        cached = self._resolved.get(key)
+        if cached is not None and cached[0] > time.monotonic():
+            return cached[1]
+        pending = self._resolving.get(key)
+        if pending is not None:
+            return await asyncio.shield(pending)
+        loop = asyncio.get_running_loop()
+        pending = loop.run_in_executor(None, self.resolver, host)
+        self._resolving[key] = pending
+        try:
+            ips = await asyncio.shield(pending)
+        finally:
+            self._resolving.pop(key, None)
+        if ips:
+            self._resolved[key] = (time.monotonic() + RESOLVE_TTL, ips)
+        return ips
+
+    async def _check(self, host: str, port: int) -> tuple[EgressDecision, list[str]]:
+        ips = await self._addresses(host)
         return evaluate(self.ctx, host, ips, self.now(), port), ips
 
     @property
@@ -125,7 +160,7 @@ class EgressProxy:
     async def _handle_connect(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, host: str, port: int
     ) -> None:
-        decision, ips = self._check(host, port)
+        decision, ips = await self._check(host, port)
         if not decision.allowed:
             self.denied += 1
             self.denials.append(f"CONNECT {host}:{port} — {'; '.join(decision.reasons)}")
@@ -158,7 +193,7 @@ class EgressProxy:
         host: str,
         port: int,
     ) -> None:
-        decision, ips = self._check(host, port)
+        decision, ips = await self._check(host, port)
         if not decision.allowed:
             self.denied += 1
             self.denials.append(f"{host}:{port} — {'; '.join(decision.reasons)}")
