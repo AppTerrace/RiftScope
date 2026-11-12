@@ -50,7 +50,7 @@ import { TargetAddress } from "@/features/targets/TargetAddress";
 import { TargetSubtitle, TargetTypeLabel } from "@/features/targets/TargetTypeLabel";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, dateTime, displayAddress } from "@/lib/format";
+import { absoluteTime, dateTime, displayAddress, utcTime, zonedTime } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS, SCAN_STATUS, VERIFICATION_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import { targetPath } from "@/lib/nav";
@@ -156,10 +156,14 @@ export function ProjectDetailPage() {
                 <SeverityBadge severity={CRITICALITY[e.criticality].severity} />
               </Row>
               <Row label="Window opens">
-                <span className="font-mono text-xs text-fg tabular-nums">{absoluteTime(e.window_start)}</span>
+                <span title={utcTime(e.window_start)} className="font-mono text-xs text-fg tabular-nums">
+                  {zonedTime(e.window_start)}
+                </span>
               </Row>
               <Row label="Window closes">
-                <span className="font-mono text-xs text-fg tabular-nums">{absoluteTime(e.window_end)}</span>
+                <span title={utcTime(e.window_end)} className="font-mono text-xs text-fg tabular-nums">
+                  {zonedTime(e.window_end)}
+                </span>
               </Row>
               <Row label="Window state">
                 {e.window_open ? (

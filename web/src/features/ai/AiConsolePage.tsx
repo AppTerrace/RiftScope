@@ -41,15 +41,22 @@ import {
   SeverityBadge,
   StatusDot,
   type Severity,
+  Table,
   TableSkeleton,
+  Tbody,
+  Td,
+  Th,
+  Thead,
   Tooltip,
+  Tr,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { dateTime } from "@/lib/format";
+import { CATALOG_STATUS, DATA_SENSITIVITY } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { AgentKind, AiAgent, AiProposal, AiStatus, ProposalStatus } from "@/lib/types_ext";
-import type { Project, FindingRow } from "@/lib/types";
+import type { DataSensitivity, Project, FindingRow, SpecDocumentDetail } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 
 const AGENT_ICON: Record<AgentKind, typeof Bot> = {
@@ -291,15 +298,139 @@ function ProposedCodeFindings({ proposed }: { proposed: Record<string, unknown> 
   );
 }
 
+interface ProposedDisposition {
+  function_id?: string;
+  disposition?: string;
+  data_sensitivity?: string;
+  reason?: string;
+}
+
+/** What a catalog triage proposes, function by function: approving sets each
+ *  one's decision and sensitivity, so every one is named — not counted —
+ *  before anyone approves. The proposal carries function ids only; the method
+ *  and path come from the catalog it is about. */
+function ProposedDispositions({ proposal: p }: { proposal: AiProposal }) {
+  const rows = (Array.isArray(p.proposed.dispositions) ? p.proposed.dispositions : []) as ProposedDisposition[];
+  const spec = useQuery({
+    queryKey: ["spec", p.subject_id],
+    queryFn: () => api.get<SpecDocumentDetail>(`/specs/${p.subject_id}`),
+    enabled: rows.length > 0,
+  });
+  if (rows.length === 0) return <p className="text-sm text-fg-muted">The triage proposes no decisions.</p>;
+  const functions = new Map(spec.data?.functions.map((fn) => [fn.id, fn]));
+  return (
+    <div className="space-y-1.5">
+      {spec.isError && (
+        <p role="alert" className="text-xs text-danger">
+          The catalog couldn't be loaded, so the functions are listed by id only: {(spec.error as ApiError).message}
+        </p>
+      )}
+      <div className="max-h-96 overflow-auto rounded-[var(--radius-md)] border border-border">
+        <Table framed={false} aria-label="Proposed decisions">
+          <Thead>
+            <Tr>
+              <Th>Function</Th>
+              <Th>Decision</Th>
+              <Th>Sensitivity</Th>
+              <Th>Reason</Th>
+            </Tr>
+          </Thead>
+          <Tbody>
+            {rows.map((d, i) => {
+              const fn = functions.get(d.function_id ?? "");
+              const sensitivity = DATA_SENSITIVITY[d.data_sensitivity as DataSensitivity];
+              return (
+                <Tr key={d.function_id ?? i}>
+                  <Td className="font-mono text-xs [overflow-wrap:anywhere]">
+                    {fn ? (
+                      <>
+                        <span className="text-fg-subtle">{fn.method} </span>
+                        <span className="text-fg">{fn.path}</span>
+                        {fn.name && <span className="block font-sans text-fg-muted">{fn.name}</span>}
+                        {/* A person's decision made since the proposal stands; approving skips these. */}
+                        {p.status === "pending" && fn.status !== "pending" && (
+                          <span className="block font-sans text-fg-subtle">
+                            Already {CATALOG_STATUS[fn.status].label.toLowerCase()}: left as it is
+                          </span>
+                        )}
+                      </>
+                    ) : spec.isPending ? (
+                      <span className="text-fg-subtle">…</span>
+                    ) : (
+                      <span className="text-fg-muted">{d.function_id}</span>
+                    )}
+                  </Td>
+                  <Td>
+                    <Badge tone={d.disposition === "approve" ? "accent" : "outline"}>
+                      {d.disposition === "approve" ? "Approve" : d.disposition === "exclude" ? "Exclude" : String(d.disposition)}
+                    </Badge>
+                  </Td>
+                  <Td className="text-xs text-fg-muted">{sensitivity?.label ?? String(d.data_sensitivity ?? "—")}</Td>
+                  <Td className="text-xs [overflow-wrap:anywhere] text-fg-muted">{d.reason || "—"}</Td>
+                </Tr>
+              );
+            })}
+          </Tbody>
+        </Table>
+      </div>
+    </div>
+  );
+}
+
+/** One proposed value, whole. It is a model's output, and approving applies
+ *  it: nothing is cut short or counted, and it is shown as text only — never
+ *  as markup, and a URL in it is not made a link. */
+function ProposedValue({ value }: { value: unknown }) {
+  if (value == null || value === "" || (Array.isArray(value) && value.length === 0)) return <>—</>;
+  if (Array.isArray(value)) {
+    return (
+      <ul className="space-y-0.5">
+        {value.map((item, i) => (
+          <li key={i} className="[overflow-wrap:anywhere]">
+            {typeof item === "string" ? item : JSON.stringify(item)}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  const text = typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+  if (!isLongValue(value)) return <span className="[overflow-wrap:anywhere]">{text}</span>;
+  return (
+    <div className="max-h-64 overflow-y-auto rounded-[var(--radius-sm)] bg-bg-subtle px-2 py-1 [overflow-wrap:anywhere] whitespace-pre-wrap">
+      {text}
+    </div>
+  );
+}
+
+/** A value that takes the full width: a list, an object, or more than a line of text. */
+function isLongValue(value: unknown): boolean {
+  if (value !== null && typeof value === "object") return true;
+  const text = String(value ?? "");
+  return text.length > 80 || text.includes("\n");
+}
+
+/** The field of a remediation proposal that approving writes to the finding's
+ *  fix note: the first of these that has text (api/app/ai/agents/remediation.py). */
+function appliedFixNoteKey(p: AiProposal): string | null {
+  if (p.agent !== "remediation") return null;
+  return (
+    ["permanent_fix", "short_term", "summary"].find((k) => {
+      const v = p.proposed[k];
+      return typeof v === "string" && v.trim() !== "";
+    }) ?? null
+  );
+}
+
 function redactionTotal(r: Record<string, number>): number {
   return Object.values(r).reduce((a, b) => a + b, 0);
 }
 
 function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApprove: boolean }) {
   const qc = useQueryClient();
-  // A code review is nothing but its findings: one that waits for a decision
-  // starts open, so they are read before they are approved.
-  const [open, setOpen] = useState(p.agent === "apk_review" && p.status === "pending");
+  // Approving applies what is proposed, so a proposal that waits for a
+  // decision starts open: what it would change is on screen beside Approve.
+  const [open, setOpen] = useState(p.status === "pending");
+  const fixNoteKey = appliedFixNoteKey(p);
   const Icon = AGENT_ICON[p.agent] ?? Bot;
   const meta = STATUS_META[p.status];
   const redacted = redactionTotal(p.redaction);
@@ -374,13 +505,29 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
         <div className="mt-3 ml-7 space-y-2 border-l border-border pl-3">
           {p.rationale && <p className="text-sm text-fg-muted italic">{p.rationale}</p>}
           {p.agent === "apk_review" && <ProposedCodeFindings proposed={p.proposed} />}
+          {p.agent === "spec" && <ProposedDispositions proposal={p} />}
           <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
             {Object.entries(p.proposed)
-              .filter(([k]) => k !== "rationale" && !(p.agent === "apk_review" && k === "findings"))
+              .filter(
+                ([k]) =>
+                  k !== "rationale" &&
+                  !(p.agent === "apk_review" && k === "findings") &&
+                  !(p.agent === "spec" && k === "dispositions"),
+              )
               .map(([k, v]) => (
-                <div key={k} className="min-w-0">
-                  <dt className="label-mono">{k.replace(/_/g, " ")}</dt>
-                  <dd className="truncate font-mono text-xs text-fg">{renderValue(v)}</dd>
+                <div key={k} className={`min-w-0 ${isLongValue(v) ? "sm:col-span-2" : ""}`}>
+                  <dt className="label-mono">
+                    {k.replace(/_/g, " ")}
+                    {k === fixNoteKey && (
+                      <span className="font-sans tracking-normal text-fg-muted normal-case">
+                        {" "}
+                        · approving writes this to the finding's fix note
+                      </span>
+                    )}
+                  </dt>
+                  <dd className="font-mono text-xs text-fg">
+                    <ProposedValue value={v} />
+                  </dd>
                 </div>
               ))}
           </dl>
@@ -460,7 +607,9 @@ function PromoteToLibrary({ proposal: p }: { proposal: AiProposal }) {
             {(["summary", "short_term", "permanent_fix"] as const).map((k) => (
               <div key={k} className="min-w-0">
                 <dt className="label-mono">{k.replace(/_/g, " ")}</dt>
-                <dd className="text-sm text-fg">{renderValue(p.proposed[k])}</dd>
+                <dd className="text-sm text-fg">
+                  <ProposedValue value={p.proposed[k]} />
+                </dd>
               </div>
             ))}
           </dl>
@@ -479,14 +628,6 @@ function PromoteToLibrary({ proposal: p }: { proposal: AiProposal }) {
       </DialogContent>
     </Dialog>
   );
-}
-
-function renderValue(v: unknown): string {
-  if (v == null) return "—";
-  if (Array.isArray(v)) return v.length ? `${v.length} item(s)` : "—";
-  if (typeof v === "object") return JSON.stringify(v);
-  const s = String(v);
-  return s.length > 160 ? s.slice(0, 160) + "…" : s || "—";
 }
 
 function computeOptions(

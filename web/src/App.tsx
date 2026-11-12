@@ -1,31 +1,44 @@
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 
 import { AppShell } from "@/components/layout/AppShell";
-import { ApiTokensPage } from "@/features/account/ApiTokensPage";
-import { AuditPage } from "@/features/audit/AuditPage";
 import { LoginPage } from "@/features/auth/LoginPage";
 import { useAuth } from "@/features/auth/useAuth";
+import { useSsoReturn } from "@/features/auth/useSsoReturn";
 import { ProjectDetailPage } from "@/features/projects/ProjectDetailPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { FindingsPage } from "@/features/findings/FindingsPage";
-import { SuppressionRulesPage } from "@/features/findings/SuppressionRulesPage";
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
-import { AiConsolePage } from "@/features/ai/AiConsolePage";
-import { OrganizationsPage } from "@/features/organizations/OrganizationsPage";
-import { NotificationsPage } from "@/features/system/NotificationsPage";
-import { OfflinePage } from "@/features/system/OfflinePage";
-import { ScanConfigurationPage } from "@/features/system/ScanConfigurationPage";
 import { TargetPage } from "@/features/targets/TargetPage";
 import { TargetsPage } from "@/features/targets/TargetsPage";
-import { UsersPage } from "@/features/users/UsersPage";
-import { GalleryPage } from "@/pages/GalleryPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
 import { OverviewPage } from "@/pages/OverviewPage";
+import { lazyPage } from "@/lib/lazyPage";
 import { returnPath } from "@/lib/nav";
 import { BootScreen, ProtectedRoute } from "@/routes/ProtectedRoute";
 
+// Pages no everyday workflow passes through (administration, settings, the
+// design system) are fetched when first opened, not with the first load. The
+// shell shows them under its Suspense (components/layout/AppShell.tsx).
+const ApiTokensPage = lazyPage(() => import("@/features/account/ApiTokensPage").then((m) => m.ApiTokensPage));
+const AuditPage = lazyPage(() => import("@/features/audit/AuditPage").then((m) => m.AuditPage));
+const SuppressionRulesPage = lazyPage(() =>
+  import("@/features/findings/SuppressionRulesPage").then((m) => m.SuppressionRulesPage),
+);
+const AiConsolePage = lazyPage(() => import("@/features/ai/AiConsolePage").then((m) => m.AiConsolePage));
+const OrganizationsPage = lazyPage(() =>
+  import("@/features/organizations/OrganizationsPage").then((m) => m.OrganizationsPage),
+);
+const NotificationsPage = lazyPage(() => import("@/features/system/NotificationsPage").then((m) => m.NotificationsPage));
+const OfflinePage = lazyPage(() => import("@/features/system/OfflinePage").then((m) => m.OfflinePage));
+const ScanConfigurationPage = lazyPage(() =>
+  import("@/features/system/ScanConfigurationPage").then((m) => m.ScanConfigurationPage),
+);
+const UsersPage = lazyPage(() => import("@/features/users/UsersPage").then((m) => m.UsersPage));
+const GalleryPage = lazyPage(() => import("@/pages/GalleryPage").then((m) => m.GalleryPage));
+
 export function App() {
   const { user, isLoading } = useAuth();
+  useSsoReturn(user?.id);
 
   return (
     <Routes>

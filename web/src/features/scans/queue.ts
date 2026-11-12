@@ -8,6 +8,25 @@ export const WAITING: ReadonlySet<ScanStatus> = new Set<ScanStatus>(["approved",
 
 export const isInFlight = (s: Pick<Scan, "status"> | null | undefined) => !!s && IN_FLIGHT.has(s.status);
 
+// A scan in flight changes by the second. One that only waits for an approver
+// can wait for hours, and changes when somebody decides.
+const POLL_IN_FLIGHT_MS = 2000;
+const POLL_AWAITING_MS = 15_000;
+
+/** How soon to read a list of scans again: quickly while one is in flight,
+ *  slowly while one only awaits approval, and `idle` when nothing is pending. */
+export function scanPollInterval(
+  scans: readonly Pick<Scan, "status">[] | undefined,
+  { inFlight = POLL_IN_FLIGHT_MS, idle = false }: { inFlight?: number; idle?: number | false } = {},
+): number | false {
+  if (scans?.some(isInFlight)) return inFlight;
+  if (scans?.some((s) => s.status === "awaiting_approval")) {
+    // Never slower than the list's own idle rate.
+    return idle === false ? POLL_AWAITING_MS : Math.min(idle, POLL_AWAITING_MS);
+  }
+  return idle;
+}
+
 /** Older scan first, so a comparison reads "then → now". */
 export function orderForCompare<T extends { created_at: string }>(pair: [T, T]): [T, T] {
   return Date.parse(pair[0].created_at) <= Date.parse(pair[1].created_at) ? pair : [pair[1], pair[0]];

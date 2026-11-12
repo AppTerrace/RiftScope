@@ -31,7 +31,7 @@ import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useNow } from "@/lib/useNow";
 import { useSort } from "@/lib/useSort";
 import { KillSwitch } from "./KillSwitch";
-import { scanStatusLabel } from "./queue";
+import { scanPollInterval, scanStatusLabel } from "./queue";
 import { loadScanPages, SCAN_PAGE_SIZE } from "./scanPages";
 import { ScanActions } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
@@ -64,9 +64,9 @@ export function ScansDashboardPage() {
     queryFn: () => loadScanPages(pages),
     // Keep the rows on screen while a further page loads.
     placeholderData: keepPreviousData,
-    // Poll so the dashboard shows live status while scans run.
-    refetchInterval: (q) =>
-      (q.state.data?.items ?? []).some((s) => ACTIVE.has(s.status)) ? 1500 : 8000,
+    // Poll so the dashboard shows live status while scans run. A plan that
+    // only awaits approval is not running: it is read at the idle rate.
+    refetchInterval: (q) => scanPollInterval(q.state.data?.items, { inFlight: 1500, idle: 8000 }),
   });
 
   const all = useMemo(() => query.data?.items ?? [], [query.data]);

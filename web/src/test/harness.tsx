@@ -3,7 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, type InitialEntry } from "react-router-dom";
 import { vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui";
@@ -54,10 +54,11 @@ export function uploadStub(method: string, path: string, body: unknown): unknown
   return undefined;
 }
 
-/** Renders `ui` signed in as someone holding exactly `permissions`. */
+/** Renders `ui` signed in as someone holding exactly `permissions`, at `url`
+ *  (a location object when the page reads router state). */
 export function renderApp(
   ui: ReactNode,
-  { permissions = [], url = "/" }: { permissions?: string[]; url?: string } = {},
+  { permissions = [], url = "/" }: { permissions?: string[]; url?: InitialEntry } = {},
 ) {
   const auth: AuthValue = {
     user: null,

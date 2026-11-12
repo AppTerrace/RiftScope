@@ -62,8 +62,10 @@ _RULES: tuple[tuple[re.Pattern[str], Callable[[], int]], ...] = (
     ),
     # An API specification, as a file or pasted (JSON escapes make text longer).
     (re.compile(rf"^/api/targets/{_ID}/specs(?:/text)?$"), lambda: 16 * MB + _ENVELOPE),
-    # The whole scan configuration as one document.
-    (re.compile(r"^/api/system/scan-config/import$"), lambda: 8 * MB),
+    # The whole scan configuration as one document, and the two pastes of many
+    # lines at once (targets, probe-list entries).
+    (re.compile(r"^/api/system/(?:scan-config/import|scan-wordlists/bulk)$"), lambda: 8 * MB),
+    (re.compile(rf"^/api/projects/{_ID}/targets/bulk$"), lambda: 8 * MB),
 )
 
 _BODYLESS = frozenset({"GET", "HEAD", "OPTIONS"})

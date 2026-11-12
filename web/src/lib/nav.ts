@@ -83,11 +83,50 @@ export function targetPath(projectId: string, targetId: string): string {
   return `/projects/${projectId}/targets/${targetId}`;
 }
 
+/** `path` if it is a page of this app, else null: it starts with one "/" (so
+ *  it has no scheme and no host of its own, as "//evil.example" or
+ *  "/\evil.example" would), carries no control character, and is not the
+ *  sign-in page itself. Anything that decides where to send someone after
+ *  signing in goes through this, so none of it can be made to leave the app. */
+export function inAppPath(path: unknown): string | null {
+  if (typeof path !== "string" || !path.startsWith("/")) return null;
+  // A browser reads a backslash in a URL as "/", and drops tabs and newlines.
+  // eslint-disable-next-line no-control-regex
+  if (/^\/[/\\]/.test(path) || /[\u0000-\u001f\u007f]/.test(path)) return null;
+  if (path.startsWith("/login")) return null;
+  return path;
+}
+
 /** Where to land after signing in: the page the guard bounced them from, if it
  *  is one of ours (never an absolute or protocol-relative URL). */
 export function returnPath(state: unknown): string {
-  const from = (state as { from?: unknown } | null)?.from;
-  return typeof from === "string" && from.startsWith("/") && !from.startsWith("//") && !from.startsWith("/login")
-    ? from
-    : "/";
+  return inAppPath((state as { from?: unknown } | null)?.from) ?? "/";
+}
+
+const SSO_RETURN_KEY = "rs-sso-return";
+
+/** Single sign-on leaves the app and comes back to "/" with the router's
+ *  state gone. Before leaving, the page that asked for the sign-in is kept
+ *  for this tab; {@link takeSsoReturn} picks it up on the way back. */
+export function stashSsoReturn(state: unknown): void {
+  const path = returnPath(state);
+  // "/" is where they land anyway; it must not replace a page kept earlier.
+  if (path === "/") return;
+  try {
+    sessionStorage.setItem(SSO_RETURN_KEY, path);
+  } catch {
+    /* storage may be unavailable (private mode, sandboxed frames) */
+  }
+}
+
+/** The page kept by {@link stashSsoReturn}, once: it is forgotten as it is
+ *  read. Checked again on the way out, since storage is not to be trusted. */
+export function takeSsoReturn(): string | null {
+  try {
+    const path = sessionStorage.getItem(SSO_RETURN_KEY);
+    sessionStorage.removeItem(SSO_RETURN_KEY);
+    return inAppPath(path);
+  } catch {
+    return null;
+  }
 }

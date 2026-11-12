@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { csvCell, toCsv } from "./csv";
-import { relativeTime, windowPhase } from "./format";
+import { relativeTime, utcTime, windowPhase, zonedTime, zoneName } from "./format";
 import { score } from "./fuzzy";
 import { summarizeAuditDetails } from "./labels";
-import { NAV, navFor, returnPath } from "./nav";
+import { inAppPath, NAV, navFor, returnPath, stashSsoReturn, takeSsoReturn } from "./nav";
 import { oneOf } from "./useQueryState";
 
 describe("score (command palette matching)", () => {
@@ -30,6 +30,25 @@ describe("relativeTime", () => {
   });
   it("formats past durations", () => {
     expect(relativeTime("2026-10-27T09:00:00Z", now)).toMatch(/3 hr/);
+  });
+});
+
+describe("a time an authorization depends on", () => {
+  const opens = "2026-11-12T13:05:00Z";
+  it("is shown with the zone it is in", () => {
+    expect(zonedTime(opens, "Europe/Berlin")).toMatch(/:05.*(CET|GMT\+1)/);
+    expect(zonedTime(opens, "America/New_York")).toMatch(/:05.*(EST|GMT-5)/);
+    expect(zonedTime(opens, "UTC")).toMatch(/:05.*UTC/);
+  });
+  it("has one UTC form, whatever the browser's zone", () => {
+    expect(utcTime(opens)).toBe("2026-11-12 13:05 UTC");
+    expect(utcTime("2026-11-12T14:05:00+01:00")).toBe("2026-11-12 13:05 UTC");
+  });
+  it("names the zone of the day in question, across a clock change", () => {
+    expect(zoneName(new Date("2026-01-15T12:00:00Z"), "Europe/Berlin")).toMatch(/^(CET|GMT\+1)$/);
+    expect(zoneName(new Date("2026-07-15T12:00:00Z"), "Europe/Berlin")).toMatch(/^(CEST|GMT\+2)$/);
+    // A half-typed date in the form still gets a zone: today's.
+    expect(zoneName("", "UTC")).toBe("UTC");
   });
 });
 
@@ -86,6 +105,59 @@ describe("summarizeAuditDetails", () => {
       "status=completed  findings_new=17",
     );
     expect(summarizeAuditDetails({ note: "" })).toBe("");
+  });
+});
+
+describe("inAppPath", () => {
+  it("accepts a page of this app, with its query and fragment", () => {
+    for (const path of ["/", "/findings", "/findings?sev=high&q=a%2Fb", "/projects/p1/targets/t1#scans"]) {
+      expect(inAppPath(path)).toBe(path);
+    }
+  });
+  it("refuses anything that could leave the app", () => {
+    for (const path of [
+      "//evil.example",
+      "///evil.example",
+      "/\\evil.example",
+      "\\\\evil.example",
+      "https://evil.example",
+      "javascript:alert(1)",
+      "data:text/html,x",
+      "evil.example/findings",
+      "/\t/evil.example",
+      "/\n/evil.example",
+      "",
+      null,
+      undefined,
+      42,
+      { from: "/" },
+    ]) {
+      expect(inAppPath(path)).toBeNull();
+    }
+  });
+  it("refuses the sign-in page, which would only send them round again", () => {
+    expect(inAppPath("/login")).toBeNull();
+    expect(inAppPath("/login?error=sso_failed")).toBeNull();
+  });
+});
+
+describe("the page kept across single sign-on", () => {
+  it("is given back once", () => {
+    stashSsoReturn({ from: "/findings?sev=high" });
+    expect(takeSsoReturn()).toBe("/findings?sev=high");
+    expect(takeSsoReturn()).toBeNull();
+  });
+  it("is not replaced by a sign-in that came from nowhere in particular", () => {
+    stashSsoReturn({ from: "/audit" });
+    stashSsoReturn(null);
+    expect(takeSsoReturn()).toBe("/audit");
+  });
+  it("is checked again when read: what is in storage is not trusted", () => {
+    sessionStorage.setItem("rs-sso-return", "//evil.example");
+    expect(takeSsoReturn()).toBeNull();
+    expect(sessionStorage.getItem("rs-sso-return")).toBeNull();
+    stashSsoReturn({ from: "https://evil.example" });
+    expect(sessionStorage.getItem("rs-sso-return")).toBeNull();
   });
 });
 

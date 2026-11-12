@@ -8,7 +8,7 @@ import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
 import type { Me, Scan, ScanRow } from "@/lib/types";
 import type { ScanPreset, ScanSummary } from "@/lib/types_scans";
 import { PresetPicker } from "./PresetPicker";
-import { approvedToast, orderForCompare, scanStatusLabel } from "./queue";
+import { approvedToast, orderForCompare, scanPollInterval, scanStatusLabel } from "./queue";
 import { recipeBody, recipeProblem, recipeSummary, draftFrom } from "./recipe";
 import { loadScanPages } from "./scanPages";
 import { ScanActions } from "./ScanActions";
@@ -53,6 +53,23 @@ function wrap(ui: ReactNode, can: (p: string) => boolean = () => true, userId = 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("queue helpers", () => {
+  it("reads a list of scans again quickly only while one is in flight", () => {
+    const list = (...statuses: Scan["status"][]) => statuses.map((status) => ({ status }));
+    for (const status of ["approved", "queued", "running"] as const) {
+      expect(scanPollInterval(list("completed", status))).toBe(2000);
+    }
+    // A plan waiting for an approver can wait for hours: a slow look is enough.
+    expect(scanPollInterval(list("completed", "awaiting_approval"))).toBe(15_000);
+    expect(scanPollInterval(list("awaiting_approval", "running"))).toBe(2000);
+    expect(scanPollInterval(list("completed", "failed", "blocked"))).toBe(false);
+    expect(scanPollInterval(undefined)).toBe(false);
+    // The dashboard, which looks every 8 s anyway.
+    const dashboard = { inFlight: 1500, idle: 8000 };
+    expect(scanPollInterval(list("running"), dashboard)).toBe(1500);
+    expect(scanPollInterval(list("awaiting_approval"), dashboard)).toBe(8000);
+    expect(scanPollInterval(list("completed"), dashboard)).toBe(8000);
+  });
+
   it("says where a queued scan stands in line", () => {
     expect(scanStatusLabel(SCAN)).toBe("Queued · #2 in line");
     expect(scanStatusLabel({ status: "queued", queue_position: null })).toBe("Queued");

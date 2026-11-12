@@ -35,7 +35,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, dateTime, windowPhase } from "@/lib/format";
+import { dateTime, windowPhase, zonedTime, zoneName } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Criticality, Project, Organization } from "@/lib/types";
@@ -172,7 +172,7 @@ export function ProjectsPage() {
                           "—"
                         ) : (
                           <span
-                            title={`${absoluteTime(e.window_start)} → ${absoluteTime(e.window_end)}`}
+                            title={`${zonedTime(e.window_start)} → ${zonedTime(e.window_end)}`}
                             className={
                               win.phase === "closed" || win.soon ? "text-danger" : win.phase === "open" ? "text-fg" : undefined
                             }
@@ -349,7 +349,9 @@ function CreateProjectDialog() {
             </Select>
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field id="eng-start" label="Window opens">
+            {/* A datetime-local input has no zone of its own: the browser's is
+                used, so each label names it (it can differ across a clock change). */}
+            <Field id="eng-start" label={`Window opens (${zoneName(form.window_start)})`}>
               <Input
                 id="eng-start"
                 type="datetime-local"
@@ -358,7 +360,7 @@ function CreateProjectDialog() {
                 onChange={(e) => setForm({ ...form, window_start: e.target.value })}
               />
             </Field>
-            <Field id="eng-end" label="Window closes" error={windowError}>
+            <Field id="eng-end" label={`Window closes (${zoneName(form.window_end)})`} error={windowError}>
               <Input
                 id="eng-end"
                 type="datetime-local"

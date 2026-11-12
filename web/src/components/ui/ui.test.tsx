@@ -3,7 +3,22 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { Badge, Button, Pagination, Segmented, SeverityBadge, StatusDot, Switch } from "./index";
+import {
+  Badge,
+  Button,
+  Field,
+  Input,
+  Pagination,
+  Segmented,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  SeverityBadge,
+  StatusDot,
+  Switch,
+} from "./index";
 
 describe("Button", () => {
   it("renders and handles clicks", async () => {
@@ -25,6 +40,68 @@ describe("Button", () => {
     expect(btn).toHaveAttribute("aria-busy", "true");
     await userEvent.click(btn);
     expect(onClick).not.toHaveBeenCalled();
+  });
+});
+
+describe("Field", () => {
+  it("ties the error to the control and announces it", () => {
+    render(
+      <Field id="f-url" label="Base URL" hint="Include the scheme." error="Must be https://">
+        <Input id="f-url" />
+      </Field>,
+    );
+    const input = screen.getByLabelText("Base URL");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription("Must be https://");
+    expect(screen.getByRole("alert")).toHaveTextContent("Must be https://");
+  });
+
+  it("ties the hint to the control when there is no error", () => {
+    render(
+      <Field id="f-name" label="Name" hint="Where it will be used.">
+        <Input id="f-name" aria-describedby="f-name-hint" />
+      </Field>,
+    );
+    const input = screen.getByLabelText("Name");
+    expect(input).toHaveAttribute("aria-describedby", "f-name-hint");
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("reaches a control inside its child, and keeps what the control already says", () => {
+    render(
+      <>
+        <p id="elsewhere">Shown to clients.</p>
+        <Field id="f-role" label="Role" error="Choose a role.">
+          <Select value="a">
+            {/* Names this field's hint by hand, as older forms do: the error is on screen instead. */}
+            <SelectTrigger id="f-role" aria-describedby="elsewhere f-role-hint">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="a">A</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+      </>,
+    );
+    const trigger = screen.getByRole("combobox");
+    expect(trigger).toHaveAttribute("aria-describedby", "elsewhere f-role-error");
+    expect(trigger).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("leaves a control that says it is valid alone, and children that are not controls", () => {
+    render(
+      <Field id="f-pass" label="Password" error="Caps Lock is on">
+        <div data-testid="row">
+          <Input id="f-pass" aria-invalid={false} />
+          <button type="button">Show</button>
+        </div>
+      </Field>,
+    );
+    expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "false");
+    expect(screen.getByLabelText("Password")).toHaveAccessibleDescription("Caps Lock is on");
+    expect(screen.getByTestId("row")).not.toHaveAttribute("aria-describedby");
   });
 });
 
