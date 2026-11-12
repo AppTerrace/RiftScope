@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import { Badge, Dialog, DialogContent, SeverityBadge, Spinner, StatusDot } from "@/components/ui";
+import { Badge, Dialog, DialogContent, Pagination, SeverityBadge, Spinner, StatusDot } from "@/components/ui";
 import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
 import { absoluteTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/labels";
@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { FindingRow, Scan, ScanProgress, ScanRequest, TestClass } from "@/lib/types";
 import { useNow } from "@/lib/useNow";
+import { usePagination } from "@/lib/usePagination";
 import { isInFlight, scanStatusLabel } from "./queue";
 import { PlanAgainButton, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
@@ -303,13 +304,17 @@ function RequestLog({
   );
 }
 
-/** The findings this run produced or re-observed. */
+const FINDINGS_PAGE_SIZE = 10;
+const NO_FINDINGS: FindingRow[] = [];
+
+/** The findings this run produced or re-observed, a page at a time. */
 function ScanFindings({ scan }: { scan: Scan }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ["scan-findings", scan.id, scan.findings_total],
     queryFn: () => api.get<FindingRow[]>(`/scans/${scan.id}/findings`),
   });
+  const paging = usePagination(query.data ?? NO_FINDINGS, FINDINGS_PAGE_SIZE);
   return (
     <div>
       <div className="label-mono mb-1.5">Findings</div>
@@ -322,27 +327,30 @@ function ScanFindings({ scan }: { scan: Scan }) {
       ) : query.data.length === 0 ? (
         <p className="text-xs text-fg-muted">This run reported no findings.</p>
       ) : (
-        <ul className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
-          {query.data.map((f) => (
-            <li key={f.id}>
-              <button
-                type="button"
-                className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-bg-subtle"
-                onClick={() => setOpenId(f.id)}
-              >
-                <SeverityBadge severity={f.severity} />
-                <span className="min-w-0">
-                  <span className="block text-sm text-fg">{f.title}</span>
-                  <span className="block truncate font-mono text-xs text-fg-subtle">
-                    {f.cwe}
-                    {f.cve && ` · ${f.cve}`}
-                    {f.endpoint && ` · ${f.endpoint}${f.param && f.param !== f.cve ? `?${f.param}` : ""}`}
+        <div className="overflow-hidden rounded-[var(--radius-md)] border border-border">
+          <ul className="divide-y divide-border">
+            {paging.pageItems.map((f) => (
+              <li key={f.id}>
+                <button
+                  type="button"
+                  className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-bg-subtle"
+                  onClick={() => setOpenId(f.id)}
+                >
+                  <SeverityBadge severity={f.severity} />
+                  <span className="min-w-0">
+                    <span className="block text-sm text-fg">{f.title}</span>
+                    <span className="block truncate font-mono text-xs text-fg-subtle">
+                      {f.cwe}
+                      {f.cve && ` · ${f.cve}`}
+                      {f.endpoint && ` · ${f.endpoint}${f.param && f.param !== f.cve ? `?${f.param}` : ""}`}
+                    </span>
                   </span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <Pagination {...paging} className="px-3" />
+        </div>
       )}
       <FindingDetailDialog findingId={openId} open={!!openId} onOpenChange={(o) => !o && setOpenId(null)} />
     </div>
@@ -524,7 +532,7 @@ export function ScanDetailDialog({
             <Running progress={scan.progress} sent={requests.data?.rows.length ?? 0} />
           ) : null}
 
-          {ran && <ScanFindings scan={scan} />}
+          {ran && <ScanFindings key={scan.id} scan={scan} />}
           {ran && Object.keys(scan.engines).length > 0 && (
             <Coverage scan={scan} selected={checkFilter} onSelect={setCheckFilter} />
           )}
