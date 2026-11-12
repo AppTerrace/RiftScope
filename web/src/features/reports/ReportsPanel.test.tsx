@@ -59,6 +59,8 @@ describe("ReportsPanel", () => {
     renderPanel(["reports:read", "reports:generate"]);
     expect(await screen.findByRole("link", { name: /Download riftscope-acme/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Generate report/ })).toBeInTheDocument();
+    // Nothing was generated before it, so there is no history to switch to.
+    expect(screen.queryByRole("radio", { name: /History/ })).not.toBeInTheDocument();
   });
 
   it("lets a read-only role download but not generate", async () => {
@@ -79,7 +81,7 @@ describe("ReportsPanel", () => {
     expect(calls).toEqual([]);
   });
 
-  it("shows the newest of each report, whether it is up to date, and the files before it", async () => {
+  it("shows the newest of each report, whether it is up to date, and every file before it run by run", async () => {
     const at = (h: number) => new Date(Date.parse("2026-11-12T12:00:00Z") - h * 3600_000).toISOString();
     const reports = [
       { ...REPORT, id: "t2", kind: "technical", filename: "tech-2.pdf", finding_count: 26, created_at: at(3) },
@@ -91,13 +93,15 @@ describe("ReportsPanel", () => {
     ] as Report[];
     const calls = renderPanel(["reports:read", "reports:generate"], reports);
 
-    const latest = within(await screen.findByRole("list", { name: "Latest reports" }));
-    expect(latest.getAllByRole("listitem")).toHaveLength(3);
+    const latest = within(await screen.findByRole("table", { name: "Latest reports" }));
+    expect(latest.getAllByRole("row")).toHaveLength(4); // the header, and three deliverables
     expect(screen.getByText("2 of 3")).toBeInTheDocument();
     expect(latest.getAllByText("Up to date")).toHaveLength(2);
-    const tracker = latest.getByText("Tracker export").closest("li")!;
+    const tracker = latest.getByText("Tracker export").closest("tr")!;
     expect(within(tracker).getByText("Outdated")).toBeInTheDocument();
-    expect(tracker).toHaveTextContent(/9 findings · com\.toyota\.stg/);
+    expect(within(tracker).getByText("9")).toBeInTheDocument();
+    // Its Scope cell says which target, and so does the line under its name where that column is left out.
+    expect(within(tracker).getAllByText("com.toyota.stg")).not.toHaveLength(0);
 
     // Regenerate asks for the same report again: kind, format, language, scope.
     await userEvent.click(within(tracker).getByRole("button", { name: "Regenerate" }));
@@ -111,12 +115,15 @@ describe("ReportsPanel", () => {
       target_ids: ["t-app"],
     });
 
+    await userEvent.click(screen.getByRole("radio", { name: /History/ }));
     const history = within(screen.getByRole("region", { name: "History" }));
-    expect(history.getByText("2 runs · 5 files")).toBeInTheDocument();
-    expect(history.getAllByRole("row")).toHaveLength(6); // the header, and five files
+    expect(history.getByText(/· Lead · 2 files$/)).toBeInTheDocument();
+    expect(history.getByText(/· Lead · 3 files$/)).toBeInTheDocument();
+    expect(history.getAllByRole("row")).toHaveLength(8); // the header, two runs, and five files
   });
 
-  it("pages the history five files at a time", async () => {
+  it("pages the history ten files at a time", async () => {
+    // A day apart: every file is a run of its own.
     const reports = Array.from({ length: 12 }, (_, i) => ({
       ...REPORT,
       id: `r${i}`,
@@ -124,11 +131,29 @@ describe("ReportsPanel", () => {
       created_at: new Date(Date.parse("2026-11-12T12:00:00Z") - i * 86400_000).toISOString(),
     })) as Report[];
     renderPanel(["reports:read"], reports);
-    const history = within(await screen.findByRole("region", { name: "History" }));
-    expect(history.getAllByRole("row")).toHaveLength(6);
-    expect(history.getByText("1–5 of 12")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("radio", { name: /History/ }));
+    const history = within(screen.getByRole("region", { name: "History" }));
+    expect(history.getByText("1–10 of 12")).toBeInTheDocument();
+    expect(history.getAllByText(/· 1 file$/)).toHaveLength(10);
     await userEvent.click(history.getByRole("button", { name: /next/i }));
-    expect(history.getByText("6–10 of 12")).toBeInTheDocument();
-    expect(history.getByRole("link", { name: "Download exec-5.pdf" })).toBeInTheDocument();
+    expect(history.getByText("11–12 of 12")).toBeInTheDocument();
+    expect(history.getByRole("link", { name: "Download exec-11.pdf" })).toBeInTheDocument();
+  });
+
+  it("says when a run carries on from the page before", async () => {
+    // A minute apart, by one person: one run of twelve files.
+    const reports = Array.from({ length: 12 }, (_, i) => ({
+      ...REPORT,
+      id: `r${i}`,
+      kind: i % 2 ? "technical" : "executive",
+      filename: `file-${i}.pdf`,
+      created_at: new Date(Date.parse("2026-11-12T12:00:00Z") - i * 60_000).toISOString(),
+    })) as Report[];
+    renderPanel(["reports:read"], reports);
+    await userEvent.click(await screen.findByRole("radio", { name: /History/ }));
+    const history = within(screen.getByRole("region", { name: "History" }));
+    expect(history.getByText(/· 12 files$/)).toBeInTheDocument();
+    await userEvent.click(history.getByRole("button", { name: /next/i }));
+    expect(history.getByText(/· 12 files · continued$/)).toBeInTheDocument();
   });
 });
