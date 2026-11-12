@@ -5,7 +5,6 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
-  Badge,
   Button,
   Dialog,
   DialogClose,
@@ -14,6 +13,7 @@ import {
   ErrorState,
   Field,
   Input,
+  inputClass,
   Panel,
   SearchInput,
   Segmented,
@@ -35,6 +35,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { dateTime, windowPhase, zonedTime, zoneName } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
@@ -46,9 +47,10 @@ const STATUS_FILTERS = ["all", "active", "draft", "closed"] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
 
 const CRITICALITY_RANK: Criticality[] = ["low", "medium", "high", "critical"];
-type SortKey = "project" | "status" | "criticality" | "window" | "created";
+type SortKey = "project" | "pic" | "status" | "criticality" | "window" | "created";
 const SORT: Record<SortKey, (e: Project) => string | number | null> = {
   project: (e) => e.name,
+  pic: (e) => e.pic || null,
   status: (e) => PROJECT_STATUS[e.status].label,
   criticality: (e) => CRITICALITY_RANK.indexOf(e.criticality),
   // Soonest-closing first when ascending.
@@ -74,7 +76,9 @@ export function ProjectsPage() {
     const q = search.trim().toLowerCase();
     const data = query.data ?? [];
     if (!q) return data;
-    return data.filter((e) => [e.name, e.organization_name, e.description].some((v) => v.toLowerCase().includes(q)));
+    return data.filter((e) =>
+      [e.name, e.organization_name, e.description, e.pic].some((v) => v.toLowerCase().includes(q)),
+    );
   }, [query.data, search]);
 
   const counts = useMemo(() => {
@@ -121,18 +125,24 @@ export function ProjectsPage() {
         </div>
         <Panel className="overflow-hidden">
           {query.isPending ? (
-            <TableSkeleton rows={4} cols={5} />
+            <TableSkeleton rows={4} cols={6} />
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
           ) : rows.length > 0 ? (
-            <Table className="@max-3xl:[&_tr>*:nth-child(6)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden" framed={false}>
+            <Table
+              // Spelled out, not computed: Tailwind only generates classes it can read in the source.
+              // Narrower, in this order: Created, Description, Criticality, Window, PIC.
+              className="@max-5xl:[&_tr>*:nth-child(7)]:hidden @max-4xl:[&_tr>*:nth-child(2)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(6)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+              framed={false}
+            >
               <Thead>
                 <Tr>
                   <SortTh sortKey="project" sort={sort} onSort={toggle}>Project</SortTh>
+                  <Th>Description</Th>
+                  <SortTh sortKey="pic" sort={sort} onSort={toggle}>PIC</SortTh>
                   <SortTh sortKey="status" sort={sort} onSort={toggle}>Status</SortTh>
                   <SortTh sortKey="criticality" sort={sort} onSort={toggle}>Criticality</SortTh>
                   <SortTh sortKey="window" sort={sort} onSort={toggle}>Window</SortTh>
-                  <Th>RoE</Th>
                   <SortTh sortKey="created" sort={sort} onSort={toggle} className="text-right">Created</SortTh>
                 </Tr>
               </Thead>
@@ -157,6 +167,24 @@ export function ProjectsPage() {
                         </Link>
                         <div className="text-xs text-fg-subtle">{e.organization_name}</div>
                       </Td>
+                      <Td className="max-w-[22rem] min-w-[12rem]">
+                        {e.description ? (
+                          <p className="line-clamp-2 text-xs text-fg-muted" title={e.description}>
+                            {e.description}
+                          </p>
+                        ) : (
+                          <span className="text-xs text-fg-subtle">—</span>
+                        )}
+                      </Td>
+                      <Td className="max-w-[14rem]">
+                        {e.pic ? (
+                          <span className="line-clamp-2 text-sm text-fg" title={e.pic}>
+                            {e.pic}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-fg-subtle">—</span>
+                        )}
+                      </Td>
                       <Td>
                         <StatusDot
                           tone={st.tone}
@@ -179,15 +207,6 @@ export function ProjectsPage() {
                           >
                             {win.label}
                           </span>
-                        )}
-                      </Td>
-                      <Td>
-                        {e.roe_document ? (
-                          <Badge tone="outline" mono>
-                            on file
-                          </Badge>
-                        ) : (
-                          <span className="text-xs text-fg-subtle">Not uploaded</span>
                         )}
                       </Td>
                       <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
@@ -235,6 +254,7 @@ function CreateProjectDialog() {
     organization_id: "",
     name: "",
     description: "",
+    pic: "",
     criticality: "medium" as Criticality,
     window_start: toLocalInput(now),
     window_end: toLocalInput(weekOut),
@@ -244,8 +264,9 @@ function CreateProjectDialog() {
     mutationFn: () =>
       api.post<Project>("/projects", {
         organization_id: form.organization_id,
-        name: form.name,
-        description: form.description,
+        name: form.name.trim(),
+        description: form.description.trim(),
+        pic: form.pic.trim(),
         criticality: form.criticality,
         window_start: new Date(form.window_start).toISOString(),
         window_end: new Date(form.window_end).toISOString(),
@@ -326,12 +347,34 @@ function CreateProjectDialog() {
             <Input
               id="eng-name"
               required
+              maxLength={200}
               placeholder="Q4 External Assessment"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
           </Field>
-          <Field id="eng-crit" label="Asset criticality" hint="Drives how intensely targets are tested later.">
+          <Field id="eng-desc" label="Description">
+            <textarea
+              id="eng-desc"
+              rows={3}
+              maxLength={5000}
+              className={cn(inputClass, "h-auto min-h-[4.5rem] resize-y py-1.5 leading-5")}
+              placeholder="What is being assessed, and why"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+            />
+          </Field>
+          <Field id="eng-pic" label="PIC" hint="The person in charge of the project.">
+            <Input
+              id="eng-pic"
+              maxLength={200}
+              aria-describedby="eng-pic-hint"
+              placeholder="Name, title"
+              value={form.pic}
+              onChange={(e) => setForm({ ...form, pic: e.target.value })}
+            />
+          </Field>
+          <Field id="eng-crit" label="Project criticality" hint="Drives how intensely targets are tested later.">
             <Select
               value={form.criticality}
               onValueChange={(v) => setForm({ ...form, criticality: v as Criticality })}

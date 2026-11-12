@@ -168,6 +168,7 @@ class ProjectOut(BaseModel):
     organization_name: str
     name: str
     description: str
+    pic: str
     status: ProjectStatus
     criticality: Criticality
     window_start: datetime
@@ -188,6 +189,7 @@ class ProjectCreateIn(BaseModel):
     organization_id: _uuid.UUID
     name: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
+    pic: str = Field(default="", max_length=200, description="Person in charge")
     criticality: Criticality = Criticality.MEDIUM
     # The authorization window is compared with the clock, so it must carry a
     # UTC offset; a naive timestamp is rejected rather than guessed at.
@@ -198,6 +200,7 @@ class ProjectCreateIn(BaseModel):
 class ProjectUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
+    pic: str | None = Field(default=None, max_length=200, description="Person in charge")
     criticality: Criticality | None = None
     window_start: Instant | None = None
     window_end: Instant | None = None

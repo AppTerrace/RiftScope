@@ -31,6 +31,46 @@ def test_lead_creates_project(client, make_user, login, org) -> None:
     assert body["window_open"] is False
 
 
+def test_project_has_a_description_and_a_person_in_charge(client, make_user, login, org) -> None:
+    login(make_user(Role.LEAD))
+    r = client.post(
+        "/api/projects",
+        json={
+            "organization_id": str(org.id),
+            "name": "Pentest",
+            "description": "External web and API assessment",
+            "pic": "Jane Client, IT Security",
+            "window_start": "2026-11-01T00:00:00Z",
+            "window_end": "2026-11-30T00:00:00Z",
+        },
+    )
+    assert r.status_code == 201
+    body = r.json()
+    assert body["description"] == "External web and API assessment"
+    assert body["pic"] == "Jane Client, IT Security"
+    listed = next(p for p in client.get("/api/projects").json() if p["id"] == body["id"])
+    assert listed["pic"] == "Jane Client, IT Security"
+
+    # Whoever is in charge can change while the project is open.
+    r = client.patch(f"/api/projects/{body['id']}", json={"pic": "John Lead"})
+    assert r.status_code == 200 and r.json()["pic"] == "John Lead"
+
+
+def test_person_in_charge_is_optional_and_bounded(client, make_user, login, org) -> None:
+    login(make_user(Role.LEAD))
+    project = {
+        "organization_id": str(org.id),
+        "name": "X",
+        "window_start": "2026-11-01T00:00:00Z",
+        "window_end": "2026-11-30T00:00:00Z",
+    }
+    r = client.post("/api/projects", json=project)
+    assert r.status_code == 201 and r.json()["pic"] == ""
+    assert client.post("/api/projects", json={**project, "pic": "x" * 201}).status_code == 422
+    # Leaving it out keeps it; an explicit null is a client error, as for the other fields.
+    assert client.patch(f"/api/projects/{r.json()['id']}", json={"pic": None}).status_code == 422
+
+
 def test_window_must_end_after_start(client, make_user, login, org) -> None:
     login(make_user(Role.LEAD))
     r = client.post(

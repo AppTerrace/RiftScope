@@ -69,6 +69,8 @@ export interface Project {
   organization_name: string;
   name: string;
   description: string;
+  /** The project's person in charge (PIC), as free text; "" when no one is named. */
+  pic: string;
   status: ProjectStatus;
   criticality: Criticality;
   window_start: string;

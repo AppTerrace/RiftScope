@@ -140,15 +140,16 @@ export function ProjectDetailPage() {
       </div>
 
       <PageBody className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_380px]">
-        {/* What's in scope. Each target's scans and findings live on its own page.
-            A client viewer has no targets:read, so their reports take this column instead. */}
+        {/* What's in scope, then the deliverables reporting on it. Each target's scans and
+            findings live on its own page. A client viewer has no targets:read, so their
+            reports lead this column. */}
         <div className="space-y-5">
-          {canTargets ? <TargetsPanel project={e} /> : canReports && <ReportsPanel projectId={e.id} />}
+          {canTargets && <TargetsPanel project={e} />}
+          {canReports && <ReportsPanel projectId={e.id} />}
         </div>
 
-        {/* Side column: deliverables first, then the project facts and RoE. */}
+        {/* Side column: the project facts and RoE. */}
         <div className="space-y-5">
-          {canTargets && canReports && <ReportsPanel projectId={e.id} />}
           <Panel>
             <PanelHeader eyebrow="Scope" title="Details" />
             <dl className="divide-y divide-border text-sm">
