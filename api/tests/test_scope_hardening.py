@@ -306,6 +306,49 @@ def test_the_proxy_tries_each_vetted_address_in_turn(echo_server) -> None:
             assert proxy.allowed == 1
 
 
+def test_a_slow_lookup_does_not_hold_up_the_proxy(echo_server) -> None:
+    """The lookup ran on the proxy's event loop: every connection waited for
+    every other one's, so a 200 ms resolver held an engine to 5 requests a
+    second whatever its rate. A host's answer is now looked up off the loop,
+    once, and reused for a while."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    port = echo_server
+    lookups: list[str] = []
+
+    def slow(host: str) -> list[str]:
+        lookups.append(host)
+        time.sleep(0.2)
+        return ["127.0.0.1"]
+
+    with ProxyThread(_live_ctx(port), resolver=slow) as proxy:
+
+        def one(_: int) -> int:
+            with httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c:
+                return c.get(f"http://localhost:{port}/").status_code
+
+        started = time.monotonic()
+        with ThreadPoolExecutor(20) as pool:
+            codes = list(pool.map(one, range(40)))
+        elapsed = time.monotonic() - started
+    assert codes == [200] * 40
+    # One lookup for the burst, not one per connection (40 x 0.2 s = 8 s).
+    assert lookups == ["localhost"]
+    assert elapsed < 3, elapsed
+
+
+def test_a_failed_lookup_is_tried_again() -> None:
+    answers = [[], ["93.184.216.34"]]
+    proxy = EgressProxy(ctx(), resolver=lambda host: answers.pop(0), now=lambda: NOW)
+
+    async def run() -> tuple[list[str], list[str]]:
+        first = (await proxy._check("api.example.test", 443))[1]
+        second = (await proxy._check("api.example.test", 443))[1]
+        return first, second
+
+    assert asyncio.run(run()) == ([], ["93.184.216.34"])
+
+
 def test_resolved_addresses_keep_the_resolvers_order(monkeypatch) -> None:
     from app.scanning import egress_proxy
 

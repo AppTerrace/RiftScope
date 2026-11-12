@@ -296,8 +296,8 @@ class NucleiEngine(Engine):
         elif stopped == "timeout":
             detail = (
                 f"stopped at its {format_duration(limit)} time limit{_progress(stats)} — "
-                f"what it found is kept;{_full_run_estimate(stats, limit)} raise the Nuclei "
-                "time limit or the Nuclei rate in Scan configuration for a full run"
+                f"what it found is kept;{_full_run_estimate(stats, limit)}"
+                f"{_full_run_advice(stats, limit, rate_limit or DEFAULT_NUCLEI_RATE_LIMIT)}"
             )
         elif proc.returncode:
             detail = f"nuclei exited with code {proc.returncode}: {_error_line(stderr)}"
@@ -327,6 +327,20 @@ def _full_run_estimate(stats: dict[str, int], limit: float) -> str:
     if sent <= 0 or total <= sent:
         return ""
     return f" at this pace a full run needs about {format_duration(limit * total / sent)};"
+
+
+def _full_run_advice(stats: dict[str, int], limit: float, rate: int) -> str:
+    """What to change for a full run. A run that kept well below its rate was
+    held back by something else — a slow target, timeouts, the network — and a
+    higher rate would not make it any faster; only a longer time limit would."""
+    sent = stats.get("requests", 0)
+    if sent > 0 and limit > 0 and sent / limit < rate / 2:
+        return (
+            f" it averaged {sent / limit:.1f} of the {rate} requests/second it may send, so "
+            "the target or the network set its pace, not its rate: raise the Nuclei time "
+            "limit in Scan configuration for a full run"
+        )
+    return " raise the Nuclei time limit or the Nuclei rate in Scan configuration for a full run"
 
 
 def _signal(proc: subprocess.Popen, sig: int, group: bool) -> None:

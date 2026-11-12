@@ -415,6 +415,12 @@ def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
         runner._STOP_REQUESTED.discard(scan_id)
         runner._WITHDRAWN.pop(scan_id, None)
         try:
+            with sm() as db:
+                runner.forget_progress(db, scan_id)
+                db.commit()
+        except Exception:
+            log.exception("could not clear the progress of scan %s", scan_id)
+        try:
             _finished(scan_id, sm, owner)
         finally:
             _THREADS.discard(threading.current_thread())
@@ -508,6 +514,14 @@ def sync_signals(sm: SessionFactory, *, follow_resume: bool = True) -> None:
         # the API (or by another process) reaches the run within one poll.
         enforce_gate(db)
         db.commit()
+        # The other way: what the running scans are doing, for an API that runs
+        # in another process. Never at the cost of the signals above.
+        try:
+            runner.publish_progress(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            log.exception("could not publish scan progress")
     for scan_id in stops:
         runner.request_stop(scan_id)
 

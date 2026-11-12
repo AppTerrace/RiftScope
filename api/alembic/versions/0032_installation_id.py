@@ -4,8 +4,8 @@ Adds ``system_state.instance_id``: this installation's id ("rsi_" + 32 hex
 digits). It is made the first time it is needed and never changes; a license can
 be bound to it (docs/licensing.md).
 
-Revision ID: 0031
-Revises: 0030
+Revision ID: 0032
+Revises: 0031
 Create Date: 2026-11-12 00:00:00.000000
 """
 
@@ -15,8 +15,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0031"
-down_revision: str | None = "0030"
+revision: str = "0032"
+down_revision: str | None = "0031"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
