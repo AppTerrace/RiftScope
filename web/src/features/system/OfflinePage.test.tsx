@@ -481,6 +481,45 @@ describe("OfflinePage activation", () => {
     await waitFor(() => expect(calls.filter((c) => c === "GET /system/entitlements")).toHaveLength(2));
   });
 
+  it("offers Activate online when the vendor's server is set up, and says why it was refused", async () => {
+    const activated: LicenseStatus = { ...UNBOUND, instance: INSTALLATION, activation: "activated", activation_days_left: null };
+    let license = UNBOUND;
+    let refuse = true;
+    stubApi((method, path) => {
+      if (path === "/system/offline") return { ...STATUS, license };
+      if (path === "/system/bundles") return [];
+      if (path === "/system/entitlements") return entitlements("professional", { activation: license.activation });
+      if (path === "/system/license/activation") return { ...activationOf(license), online: true };
+      if (method === "POST" && path === "/system/license/activate-online") {
+        if (refuse) return apiError(502, "Every installation this license allows is in use. Ask your vendor to release one, or to raise the limit.");
+        license = activated;
+        return license;
+      }
+      return undefined;
+    });
+    renderApp(<OfflinePage />, { permissions: ["system:manage"] });
+
+    const activate = await panel("Activate");
+    // It says what leaves the installation before anyone presses it.
+    expect(await activate.findByText(/Nothing about targets, scans or findings/)).toBeInTheDocument();
+    await userEvent.click(activate.getByRole("button", { name: "Activate online" }));
+    expect(await activate.findByRole("alert")).toHaveTextContent("Every installation this license allows is in use");
+    // The offline way is still there.
+    expect(activate.getByText(REQUEST)).toBeInTheDocument();
+
+    refuse = false;
+    await userEvent.click(activate.getByRole("button", { name: "Activate online" }));
+    expect(await screen.findByText("Activated for this installation")).toBeInTheDocument();
+  });
+
+  it("does not offer Activate online on an install without the vendor's server", async () => {
+    serve(UNBOUND, entitlements("professional", { activation: "pending", activation_days_left: 12 }));
+    renderApp(<OfflinePage />, { permissions: ["system:manage"] });
+    const activate = await panel("Activate");
+    await activate.findByText(REQUEST);
+    expect(activate.queryByRole("button", { name: "Activate online" })).not.toBeInTheDocument();
+  });
+
   it("says when the key pasted to activate was not an activation key", async () => {
     // The license key again, say: it installs, and activation is still to do.
     const { keys } = serve(UNBOUND, entitlements("professional", { activation: "pending", activation_days_left: 12 }));

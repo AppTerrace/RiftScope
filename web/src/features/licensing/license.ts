@@ -81,6 +81,20 @@ export function useInstallLicense({ activating = false }: { activating?: boolean
   });
 }
 
+/** Activates the installed license with the vendor's server: the one call
+ *  RiftScope makes to the vendor, and only when an admin asks. A refusal (the
+ *  server's reason, or that it could not be reached) is the caller's to show. */
+export function useActivateOnline() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<LicenseStatus>("/system/license/activate-online"),
+    onSuccess: (l) => {
+      for (const queryKey of LICENSE_QUERIES) void qc.invalidateQueries({ queryKey });
+      announce(l, true);
+    },
+  });
+}
+
 /** A license key or activation key being pasted, and installing it. */
 export function useLicenseKey({
   activating = false,

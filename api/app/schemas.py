@@ -1168,6 +1168,9 @@ class ActivationOut(BaseModel):
     request: str | None = None
     installation_id: str
     license_id: str | None = None
+    # Activate online is available: an Update Server is configured and this
+    # install is not air-gapped.
+    online: bool = False
 
 
 class VendorKeyOut(BaseModel):

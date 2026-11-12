@@ -282,17 +282,47 @@ the license admin turns it off for that license.
 
 After a renewal, the vendor downloads a fresh activation key for each activated
 installation from the license's page; the server makes it from the current document.
-Online installations, once RiftScope's update agent exists, are bound through
-registration (LIC-07).
 
-### 8.3 API
+**Online activation** does the same exchange in one click, for an installation that can
+reach the Update Server. It is off unless `RS_UPDATE_SERVER_URL` is set and the install is
+not air-gapped, and it happens only when an administrator presses **Activate online**:
+
+1. RiftScope registers: `POST /v1/registrations` with the installed license, the
+   installation id and the RiftScope version. The server takes a seat against
+   `max_instances` and answers with an instance token, which RiftScope keeps encrypted.
+2. RiftScope asks for its license: `GET /v1/license`. For a license that requires
+   activation, the server answers with the document bound to this installation.
+3. RiftScope installs what came back as it installs any license: verified against the
+   trusted vendor key, locally. The server is believed about nothing.
+
+Nothing about targets, scans, findings or users is sent. The same button fetches a renewed
+license later; the stored token proves it is the same installation.
+
+### 8.3 Which key a license is checked against
+
+A license or bundle verifies against a **trusted vendor key**
+(`api/app/offline/trust.py`):
+
+1. Keys built into the build, `api/vendor-keys/*.pem`. When there is one, these are the
+   only trust roots: no configuration adds to or replaces them. Release images are built
+   this way.
+2. Otherwise the keys in `RS_VENDOR_PUBLIC_KEY`: one PEM block, or two while a key is
+   rotated.
+3. The development key, whose private half is in the repository, only with
+   `RS_TRUST_DEV_VENDOR_KEY=true` in a development environment.
+
+With no trusted key nothing verifies, and the install runs as Community. A license is
+tried against each trusted key, the one its `key_id` names first.
+
+### 8.4 API
 
 **RiftScope**
 
 | Method and path | Who | What |
 |---|---|---|
 | `POST /api/system/license` | Admin | Install a license: `file` (multipart) or `key` (form field), exactly one. |
-| `GET /api/system/license/activation` | Admin | `{status, days_left, request, installation_id, license_id}`. `status` is `none` (no license), `not_required`, `pending`, `overdue` or `activated`. `request` is the `RSR1-…` text when the license needs activating here. |
+| `POST /api/system/license/activate-online` | Admin | Register with the Update Server and install the bound license. `409` when online activation is off, `502` with the reason when the server refuses or cannot be reached. |
+| `GET /api/system/license/activation` | Admin | `{status, days_left, request, installation_id, license_id, online}`; `online` says whether **Activate online** is available. `status` is `none` (no license), `not_required`, `pending`, `overdue` or `activated`. `request` is the `RSR1-…` text when the license needs activating here. |
 
 `LicenseStatusOut` gains `activation` and `activation_days_left`. When activation is
 overdue, the entitlements' `state` is `unactivated` and the edition is Community.

@@ -11,7 +11,7 @@ from app import APP_VERSION
 from app import api_tokens as token_auth
 from app.body_limit import BodyLimitMiddleware
 from app.config import get_settings
-from app.offline import trust
+from app.offline import online, trust
 from app.routers import (
     ai,
     api_tokens,
@@ -51,6 +51,8 @@ def create_app() -> FastAPI:
     if problem := settings.secret_key_problem:
         raise RuntimeError(f"{problem}. Generate one with: openssl rand -hex 32")
     if problem := trust.problem(settings):
+        raise RuntimeError(problem)
+    if problem := online.problem(settings):
         raise RuntimeError(problem)
 
     app = FastAPI(

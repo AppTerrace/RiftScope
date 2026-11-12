@@ -79,6 +79,11 @@ def active_license(db: Session) -> LicenseRecord | None:
     return db.scalar(select(LicenseRecord).order_by(LicenseRecord.created_at.desc()).limit(1))
 
 
+def license_raw(db: Session, rec: LicenseRecord) -> bytes:
+    """The installed license document, as it was installed."""
+    return _license_raw(db, rec)
+
+
 def _license_raw(db: Session, rec: LicenseRecord) -> bytes:
     raw = db.scalar(select(LicenseRecord.raw).where(LicenseRecord.id == rec.id))
     return raw.encode("utf-8") if isinstance(raw, str) else (raw or b"")

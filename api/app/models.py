@@ -839,6 +839,9 @@ class SystemState(Base):
     # This installation's id ("rsi_" + 32 hex digits), made once. A license can be
     # bound to it (docs/licensing.md).
     instance_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # The token the vendor's Update Server gave this installation when it
+    # activated online, encrypted (app/crypto.py). Registering again needs it.
+    update_token_enc: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
 
 
 class ScanSchedule(TimestampMixin, Base):

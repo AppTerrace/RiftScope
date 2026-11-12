@@ -16,7 +16,7 @@ from app.deps import DbSession, client_ip, require
 from app.entitlements import Feature, Limit, require_feature
 from app.models import OfflineBundle, User
 from app.offline import license as lic_mod
-from app.offline import licensekey, service, trust
+from app.offline import licensekey, online, service, trust
 from app.rbac import Permission
 from app.schemas import (
     ActivationOut,
@@ -189,7 +189,47 @@ def license_activation(user: Admin, db: DbSession) -> ActivationOut:
         request=service.activation_request(db) if act.status in ("pending", "overdue") else None,
         installation_id=service.installation_id(db),
         license_id=rec.license_id if rec else None,
+        online=online.base_url() is not None,
     )
+
+
+@router.post("/license/activate-online", response_model=LicenseStatusOut)
+def activate_license_online(actor: Admin, db: DbSession, request: Request) -> LicenseStatusOut:
+    """Register this installation with the vendor's Update Server and install
+    the license it answers with, bound to this installation. The only call
+    RiftScope makes to the vendor, and only when an administrator asks."""
+    if online.base_url() is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Online activation is not set up on this install. Use the activation request and key.",
+        )
+    try:
+        result = online.activate(db, actor)
+    except online.OnlineError as e:
+        db.rollback()
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+    except service.OfflineError as e:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            f"The license the vendor's server sent was not installed: {e}",
+        ) from e
+    lic = result.license
+    audit.record(
+        db,
+        actor=actor,
+        action="license.activate_online",
+        entity_type="license",
+        entity_id=lic.license_id if lic else "",
+        ip=client_ip(request),
+        details={
+            "edition": (lic.edition or "legacy") if lic else "",
+            "bound": bool(lic and lic.instance),
+            "state": result.state.value,
+        },
+    )
+    db.commit()
+    return _license_status_out(db)
 
 
 @router.post(

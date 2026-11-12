@@ -1,4 +1,4 @@
-import { AlertTriangle, Download, Hourglass } from "lucide-react";
+import { AlertTriangle, Download, Hourglass, Wifi } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Button, CopyField, Panel, PanelBody, PanelHeader, Skeleton } from "@/components/ui";
@@ -6,7 +6,13 @@ import { downloadText } from "@/lib/csv";
 import type { LicenseStatus } from "@/lib/types_ext";
 import { days } from "./editions";
 import { LicenseKeyField } from "./InstallLicense";
-import { ACTIVATION_REQUEST_FILE, activationRequestText, useActivation, useLicenseKey } from "./license";
+import {
+  ACTIVATION_REQUEST_FILE,
+  activationRequestText,
+  useActivateOnline,
+  useActivation,
+  useLicenseKey,
+} from "./license";
 
 /** Activate: binds a license that requires it to this installation, with no
  *  network on either side. The request goes to the vendor; the activation key
@@ -18,10 +24,11 @@ export function ActivationPanel({ license }: { license: LicenseStatus }) {
   const overdue = (a?.status ?? license.activation) === "overdue";
   const left = a?.days_left ?? license.activation_days_left;
   const form = useLicenseKey({ activating: true });
+  const online = useActivateOnline();
 
   return (
     <Panel>
-      <PanelHeader eyebrow="Offline activation" title="Activate" />
+      <PanelHeader eyebrow={a?.online ? "Activation" : "Offline activation"} title="Activate" />
       <PanelBody className="space-y-4">
         <p className="flex items-start gap-2 text-sm text-fg">
           {overdue ? (
@@ -37,6 +44,26 @@ export function ActivationPanel({ license }: { license: LicenseStatus }) {
                 : "This license needs activating on this installation."}
           </span>
         </p>
+
+        {a?.online && (
+          <div className="space-y-2 border-b border-border pb-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <Button variant="primary" onClick={() => online.mutate()} loading={online.isPending}>
+                <Wifi /> Activate online
+              </Button>
+              <span className="min-w-0 flex-1 text-xs text-fg-subtle">
+                Sends the license, this installation&rsquo;s ID and the RiftScope version to your vendor&rsquo;s server.
+                Nothing about targets, scans or findings.
+              </span>
+            </div>
+            {online.isError && (
+              <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
+                {online.error.message}
+              </p>
+            )}
+            <p className="text-xs text-fg-subtle">Or activate without a connection:</p>
+          </div>
+        )}
 
         <ol className="space-y-4">
           <Step n={1} text="Send this request to your vendor.">

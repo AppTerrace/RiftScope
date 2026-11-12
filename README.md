@@ -172,7 +172,9 @@ as a `.riftlicense` file or as a **license key** to paste (`RSK1-…`), the same
 signed document as text. A license can require **activation**: within 30 days the
 installation's request (`RSR1-…`, under **System → Licensing & Offline**) goes to
 the vendor, whose activation key binds the license to that installation; no
-network is needed on either side (`docs/licensing.md` §8).
+network is needed on either side. An install that can reach the vendor's Update
+Server (`RS_UPDATE_SERVER_URL`) can do the same with **Activate online**
+(`docs/licensing.md` §8).
 
 Which vendor key signs them is settled by the build, not the configuration: a
 key under `api/vendor-keys/` travels into the image and cannot be replaced by an

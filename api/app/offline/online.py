@@ -1,0 +1,175 @@
+"""Activating the installed license online, when an administrator asks for it.
+
+RiftScope does not phone home. This is the one call it makes to the vendor, and
+only when a signed-in administrator presses **Activate online**, on an install
+that is not air-gapped and has ``RS_UPDATE_SERVER_URL`` set. It does what the
+offline exchange of an activation request and key does (docs/licensing.md §8),
+in two requests to the Update Server:
+
+1. ``POST /v1/registrations`` with the installed license, this installation's
+   id and the RiftScope version. The server takes a seat against the license's
+   ``max_instances`` and answers with an instance token.
+2. ``GET /v1/license`` with that token. The server answers with the license
+   bound to this installation.
+
+What comes back is installed like any license: verified against the trusted
+vendor key, here, offline. The server is believed about nothing — a document it
+sends that does not verify, or is bound elsewhere, is refused. Nothing about
+targets, scans, findings or users is sent.
+
+The instance token is kept encrypted (app/crypto.py): registering again, for a
+renewed license, needs it.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+from sqlalchemy.orm import Session
+
+from app import APP_VERSION, crypto
+from app.config import Settings, get_settings
+from app.models import SystemState, User
+from app.offline import license as lic_mod
+from app.offline import service
+
+TIMEOUT_SECONDS = 20.0
+MAX_ANSWER_BYTES = lic_mod.MAX_LICENSE_BYTES
+
+
+class OnlineError(Exception):
+    """Online activation could not be done; the message says why, plainly."""
+
+
+def base_url(settings: Settings | None = None) -> str | None:
+    """The Update Server's address, or None when online activation is off: not
+    configured, or this install is air-gapped."""
+    s = settings or get_settings()
+    url = (s.update_server_url or "").strip().rstrip("/")
+    if not url or s.air_gapped:
+        return None
+    return url
+
+
+def problem(settings: Settings | None = None) -> str | None:
+    """Why the configured address cannot be used (None = it can)."""
+    s = settings or get_settings()
+    url = (s.update_server_url or "").strip()
+    if not url:
+        return None
+    if url.startswith("https://"):
+        return None
+    if url.startswith("http://") and s.is_development:
+        return None
+    return "RS_UPDATE_SERVER_URL must be an https:// address"
+
+
+def _client() -> httpx.Client:
+    # No redirects: the address an administrator configured is the one asked.
+    return httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=False)
+
+
+def _stored_token(db: Session) -> str | None:
+    row = db.get(SystemState, 1)
+    if row is None or not row.update_token_enc:
+        return None
+    try:
+        return crypto.decrypt_bytes(row.update_token_enc).decode("utf-8")
+    except (crypto.SecretDecryptError, UnicodeDecodeError):
+        return None  # the secret key changed: register as a new installation would
+
+
+def _store_token(db: Session, token: str) -> None:
+    row = db.get(SystemState, 1)
+    if row is None:
+        row = SystemState(id=1, scanning_halted=False, halt_reason="")
+        db.add(row)
+    row.update_token_enc = crypto.encrypt_bytes(token.encode("utf-8"))
+    db.flush()
+
+
+def _refusal(response: httpx.Response) -> str:
+    """What the server said, as a sentence for the administrator."""
+    code, detail = "", ""
+    try:
+        body: Any = response.json()
+        if isinstance(body, dict):
+            code = str(body.get("code") or "")
+            detail = str(body.get("detail") or "")
+    except ValueError:
+        pass
+    known = {
+        "registration_limit": "Every installation this license allows is in use. Ask your "
+        "vendor to release one, or to raise the limit.",
+        "registration_exists": "This installation is already registered with the vendor, and "
+        "its token is not held here any more. Ask your vendor to release it, then try again.",
+        "instance_revoked": "The vendor revoked this installation's registration.",
+        "instance_mismatch": "The license is bound to another installation.",
+        "revoked": "The vendor revoked this license.",
+        "license_unknown": "The vendor's server did not issue this license.",
+        "license_invalid": "The vendor's server does not accept this license.",
+    }
+    if code in known:
+        return known[code]
+    return (
+        f"The vendor's server refused ({response.status_code}): {detail[:200] or 'no reason given'}"
+    )
+
+
+def activate(db: Session, actor: User) -> lic_mod.LicenseStatus:
+    """Register this installation with the Update Server and install the bound
+    license it answers with. Raises OnlineError, or service.OfflineError when
+    what came back does not install."""
+    settings = get_settings()
+    url = base_url(settings)
+    if url is None:
+        raise OnlineError(
+            "Online activation is not set up here (RS_UPDATE_SERVER_URL), or this install is "
+            "air-gapped. Use the activation request and key."
+        )
+    if why := problem(settings):
+        raise OnlineError(why)
+    rec = service.active_license(db)
+    if rec is None:
+        raise OnlineError("Install the license first, then activate it")
+    raw = service.license_raw(db, rec)
+    installation = service.installation_id(db)
+    token = _stored_token(db)
+    try:
+        with _client() as http:
+            r = http.post(
+                f"{url}/v1/registrations",
+                json={
+                    "license": raw.decode("utf-8"),
+                    "instance_id": installation,
+                    "engine_version": APP_VERSION,
+                },
+                headers={"Authorization": f"Bearer {token}"} if token else {},
+            )
+            if r.status_code != 201:
+                raise OnlineError(_refusal(r))
+            try:
+                token = str(r.json()["instance_token"])
+            except (ValueError, KeyError, TypeError) as e:
+                raise OnlineError("The vendor's server answered in a form not understood") from e
+            _store_token(db, token)
+            db.commit()  # the seat is taken: keep its token whatever follows
+            r = http.get(f"{url}/v1/license", headers={"Authorization": f"Bearer {token}"})
+            if r.status_code != 200:
+                raise OnlineError(_refusal(r))
+            document = r.content
+    except httpx.HTTPError as e:
+        raise OnlineError(
+            f"The vendor's server could not be reached ({type(e).__name__}). Check the "
+            "address and the network, or use the activation request and key."
+        ) from e
+    if len(document) > MAX_ANSWER_BYTES:
+        raise OnlineError("The vendor's server answered with something that is not a license")
+    if document.strip() == raw.strip():
+        # The license needs no binding: registered, and nothing to install.
+        status = service.license_status(db)
+        if status is None:  # it was read a moment ago
+            raise OnlineError("The license is no longer installed")
+        return status
+    return service.install_license(db, document, actor)

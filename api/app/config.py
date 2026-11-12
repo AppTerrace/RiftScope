@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     # Trust DEV_VENDOR_PUBLIC_KEY too. Development only: its private half is in
     # the repository (deploy/dev-keys), so anyone can sign a license with it.
     trust_dev_vendor_key: bool = False
+    # The vendor's Update Server, for activating a license online when an
+    # administrator asks for it (app/offline/online.py). Unset: activation is
+    # by exchanging a request and a key. Ignored when air-gapped.
+    update_server_url: str | None = None
     # Where verified offline bundle content is written on import.
     offline_data_dir: str = "offline-data"
     # Marks an air-gapped deployment (purely informational for the UI).

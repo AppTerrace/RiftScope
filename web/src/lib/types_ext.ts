@@ -156,6 +156,9 @@ export interface ActivationStatus {
   request: string | null;
   installation_id: string;
   license_id: string | null;
+  /** Activate online is available: the vendor's server is configured and this
+   *  install is not air-gapped. Absent from older servers. */
+  online?: boolean;
 }
 
 /* ── Phase 8: AI layer (propose-only) ──────────────────────────────────── */

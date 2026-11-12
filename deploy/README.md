@@ -156,6 +156,14 @@ curl -u "$ADMIN" -X POST http://localhost:8080/api/system/license \
   -F "key=RSK1-07RFY-M6TSW-…"
 ```
 
+**Activation, online.** With `RS_UPDATE_SERVER_URL` set to the vendor's Update
+Server (https) and `RS_AIR_GAPPED` not set, the same page has **Activate
+online**: RiftScope registers this installation and installs the bound license
+the server answers with, verified locally like any license. It is the only call
+RiftScope makes to the vendor, it happens only when an administrator presses
+the button, and it sends the license, the installation ID and the RiftScope
+version.
+
 **Activation, offline.** A license issued with activation required works for 30
 days on an installation before it must be bound to it. On **System → Licensing &
 Offline → Activate**, copy or download the activation request (`RSR1-…`, also
@@ -508,9 +516,18 @@ Defense in depth on the host:
   **denies egress by default** and allows only the target hosts/IPs named in the
   active project's signed Rules of Engagement.
 - The `data` network is already `internal: true`; keep it that way.
+- **Hold the external engines to the scope proxy at the network layer.** Nuclei
+  and ZAP are other people's programs. RiftScope hands Nuclei only templates
+  that speak HTTP alone (a template with an `http:` and a `tcp:` block would
+  otherwise send the second straight out, past the proxy), but a firewall does
+  not depend on knowing every such behaviour. Where the engines run (the
+  `worker`, or the `api` without one), allow outbound connections only from the
+  service user to the authorized targets, for example with an `nftables` rule
+  on the host that drops forwarded traffic from that container to anything else.
 - Terminate TLS in front of `web` (reverse proxy or the host) and set
   `RS_COOKIE_SECURE=true`.
-- Content and entitlement never require egress — if the host sees RiftScope
-  attempting any connection other than to a declared target, treat it as a
-  signal worth investigating.
+- Content and entitlement never require egress, with one exception an
+  administrator starts by hand: **Activate online** calls `RS_UPDATE_SERVER_URL`
+  when it is set. Otherwise, if the host sees RiftScope attempting any connection
+  other than to a declared target, treat it as a signal worth investigating.
 ```

@@ -589,6 +589,7 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/targets/{target_id}/findings"),
         ("DELETE", "/notifications/channels/{channel_id}"),
         ("POST", "/system/license"),
+        ("POST", "/system/license/activate-online"),
         ("PATCH", "/organizations/{org_id}"),
         ("POST", "/projects"),
         ("PATCH", "/projects/{project_id}"),
