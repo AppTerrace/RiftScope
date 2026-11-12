@@ -34,7 +34,8 @@ database stay internal.
 2. Set one environment variable before the first deploy: **`RS_VENDOR_PUBLIC_KEY`**
    — your vendor Ed25519 **public** key (full PEM). Production refuses to start on
    the bundled development key. Keep the private half in a KMS/HSM (see
-   [§8](#8-keys-in-a-kmshsm)).
+   [§8](#8-keys-in-a-kmshsm)). Optionally set **`RS_UPDATE_SERVER_URL`** to the
+   vendor's Update Server (`https://…`) to enable **Activate online**.
 3. Deploy. Coolify generates the session secret, database credentials and the
    first admin password (`SERVICE_*` magic variables) and shows them in its UI.
    Sign in as `RS_ADMIN_EMAIL` with that generated password.
