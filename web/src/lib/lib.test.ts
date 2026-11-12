@@ -106,6 +106,16 @@ describe("summarizeAuditDetails", () => {
     );
     expect(summarizeAuditDetails({ note: "" })).toBe("");
   });
+  it("spells out the counts a deletion records, leaving out the zeros", () => {
+    expect(
+      summarizeAuditDetails({
+        name: "Q4",
+        removed: { targets: 2, scans: 0, findings: 14, documents: 1 },
+        organization: "Acme",
+      }),
+    ).toBe("name=Q4  removed=targets:2/findings:14/documents:1  organization=Acme");
+    expect(summarizeAuditDetails({ removed: { scans: 0 } })).toBe("");
+  });
 });
 
 describe("inAppPath", () => {

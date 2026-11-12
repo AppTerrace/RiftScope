@@ -1,5 +1,7 @@
 import io
 
+import pytest
+
 from app.enums import ProjectStatus
 from app.rbac import Role
 
@@ -277,3 +279,176 @@ def test_an_active_project_keeps_the_record_of_who_signed(
     # Correcting them is fine.
     r = client.patch(f"/api/projects/{eng.id}", json={"roe_signed_by": "J. Client, CISO"})
     assert r.status_code == 200 and r.json()["roe_signed_by"] == "J. Client, CISO"
+
+
+# ── Deleting a project ───────────────────────────────────────────────────────
+
+
+def test_admin_deletes_a_project_with_everything_under_it(
+    client, make_user, login, make_project, db, vuln_server
+) -> None:
+    from app.ai.types import AgentKind
+    from app.models import (
+        AiProposal,
+        AuditLog,
+        Document,
+        Finding,
+        Project,
+        Report,
+        Scan,
+        ScanRequest,
+        Target,
+        TrackerConnection,
+        VerificationAttempt,
+    )
+    from tests.test_reports import _gen, _ready_scannable_target, _scan
+
+    admin = make_user(Role.ADMIN)
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    project_id, target_id = target.project_id, target.id
+    roe_id = db.get(Project, project_id).roe_document_id
+    other = make_project(status=ProjectStatus.ACTIVE)
+    login(admin)
+    _scan(client, target_id)
+    assert _gen(client, project_id, "technical", "sarif").status_code == 201
+    # A second target with an ownership letter under review: a document of its own.
+    second = Target(
+        project_id=project_id,
+        type="web_app",
+        label="Second",
+        base_url="https://second.example.test",
+        hostname="second.example.test",
+        verification_token="y",
+        created_by=admin.id,
+    )
+    db.add(second)
+    db.add(TrackerConnection(project_id=project_id, provider="github", created_by=admin.id))
+    db.add(
+        AiProposal(
+            agent=AgentKind.REPORTER,
+            subject_type="project",
+            subject_id=project_id,
+            project_id=project_id,
+            created_by=admin.id,
+        )
+    )
+    db.commit()
+    second_id = second.id
+    r = client.put(f"/api/targets/{second_id}/verify/letter", files={"file": _pdf()})
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    letter_id = db.get(Target, second_id).letter_document_id
+    findings = db.query(Finding).filter(Finding.project_id == project_id).count()
+    assert findings > 0 and letter_id is not None
+
+    r = client.delete(f"/api/projects/{project_id}")
+    assert r.status_code == 204, r.text
+    assert client.get(f"/api/projects/{project_id}").status_code == 404
+    assert client.get(f"/api/targets/{target_id}").status_code == 404
+    db.expire_all()
+    for model in (Target, Scan, Finding, Report, AiProposal, TrackerConnection):
+        assert db.query(model).filter(model.project_id == project_id).count() == 0, model
+    gone = [target_id, second_id]
+    assert (
+        db.query(VerificationAttempt).filter(VerificationAttempt.target_id.in_(gone)).count() == 0
+    )
+    assert db.query(ScanRequest).count() == 0  # the scan's request log went with it
+    assert db.get(Document, roe_id) is None and db.get(Document, letter_id) is None
+    # Another project is untouched.
+    db.refresh(other)
+    assert other.roe_document_id is not None and db.get(Document, other.roe_document_id)
+
+    # The audit trail outlives the project: its history stays, and the deletion
+    # says what went with it.
+    entry = db.query(AuditLog).filter(AuditLog.action == "project.delete").one()
+    assert entry.project_id == project_id and entry.actor_id == admin.id
+    assert entry.details["name"] == "Q4 External Assessment"
+    assert entry.details["removed"] == {
+        "targets": 2,
+        "scans": 1,
+        "findings": findings,
+        "reports": 1,
+        "specs": 0,
+        "apk_analyses": 0,
+        "schedules": 0,
+        "ai_proposals": 1,
+        "documents": 2,
+    }
+    earlier = db.query(AuditLog).filter(
+        AuditLog.project_id == project_id, AuditLog.action != "project.delete"
+    )
+    assert earlier.count() > 0
+    assert client.get("/api/audit/verify").json()["ok"] is True
+
+
+def test_a_draft_or_closed_project_can_be_deleted(client, make_user, login, make_project) -> None:
+    login(make_user(Role.ADMIN))
+    for status in (ProjectStatus.DRAFT, ProjectStatus.CLOSED):
+        project = make_project(status=status, with_roe=status == ProjectStatus.CLOSED)
+        assert client.delete(f"/api/projects/{project.id}").status_code == 204
+        assert client.get(f"/api/projects/{project.id}").status_code == 404
+    assert client.delete(f"/api/projects/{project.id}").status_code == 404
+
+
+@pytest.mark.parametrize("role", [Role.LEAD, Role.TESTER, Role.DEVELOPER, Role.CLIENT_VIEWER])
+def test_only_an_admin_can_delete_a_project(client, make_user, login, make_project, role) -> None:
+    project = make_project()
+    login(make_user(role))
+    r = client.delete(f"/api/projects/{project.id}")
+    assert r.status_code == 403
+    assert "projects:delete" in r.json()["detail"]
+
+
+def test_an_api_token_cannot_delete_a_project(client, make_user, login, make_project) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    project = make_project()
+    login(make_user(Role.ADMIN))
+    token = client.post("/api/tokens", json={"name": "ci"}).json()["token"]
+    pipeline = TestClient(create_app())
+    pipeline.headers["Authorization"] = f"Bearer {token}"
+    r = pipeline.delete(f"/api/projects/{project.id}")
+    assert r.status_code == 403
+    assert "signed-in person" in r.json()["detail"]
+    assert client.get(f"/api/projects/{project.id}").status_code == 200
+
+
+def test_deletion_waits_for_scans_and_app_analyses_under_way(
+    client, make_user, login, make_target, db
+) -> None:
+    from app.enums import ScanStatus
+    from app.models import ApkAnalysis, Scan
+
+    target = make_target(ready=True)
+    project_id = target.project_id
+    admin = make_user(Role.ADMIN)
+    login(admin)
+    plan = client.post(f"/api/targets/{target.id}/scans", json={}).json()
+    scan = db.get(Scan, plan["id"])
+
+    for status in (ScanStatus.APPROVED, ScanStatus.QUEUED, ScanStatus.RUNNING):
+        scan.status = status
+        db.commit()
+        r = client.delete(f"/api/projects/{project_id}")
+        assert r.status_code == 409 and "scan is running or queued" in r.json()["detail"]
+    scan.status = ScanStatus.CANCELLED
+    analysis = ApkAnalysis(
+        project_id=project_id,
+        target_id=target.id,
+        filename="app.apk",
+        sha256="0" * 64,
+        package="com.example.app",
+        uploaded_by=admin.id,
+        job_status="running",
+    )
+    db.add(analysis)
+    db.commit()
+    r = client.delete(f"/api/projects/{project_id}")
+    assert r.status_code == 409 and "app analysis" in r.json()["detail"]
+    assert client.get(f"/api/projects/{project_id}").status_code == 200
+
+    analysis.job_status = "done"
+    db.commit()
+    assert client.delete(f"/api/projects/{project_id}").status_code == 204

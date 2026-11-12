@@ -133,3 +133,70 @@ describe("ProjectsPage · the authorization window", () => {
     expect(sent[0]!.window_end).toBe(new Date((closes as HTMLInputElement).value).toISOString());
   });
 });
+
+describe("ProjectsPage · paging", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  // Newest first, as the page sorts by default: P01 is the newest.
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      project({
+        id: `p${i + 1}`,
+        name: `P${String(i + 1).padStart(2, "0")}`,
+        status: i % 2 ? "draft" : "active",
+        created_at: new Date(Date.UTC(2026, 0, 31 - i)).toISOString(),
+      }),
+    );
+  const names = () => screen.getAllByRole("link").map((a) => a.textContent);
+
+  it("shows ten at a time, pages through the rest, and starts over when the filter changes", async () => {
+    stubApi((method, path) => (method === "GET" && path === "/projects" ? many(23) : undefined));
+    renderApp(<ProjectsPage />, { permissions: ["projects:read"] });
+    await screen.findByRole("link", { name: "P01" });
+
+    expect(names()).toHaveLength(10);
+    const pager = screen.getByRole("navigation", { name: "Pagination" });
+    expect(pager).toHaveTextContent("1–10 of 23");
+    expect(pager).toHaveTextContent("Page 1 of 3");
+
+    await userEvent.click(within(pager).getByRole("button", { name: "Next page" }));
+    expect(names()[0]).toBe("P11");
+    expect(pager).toHaveTextContent("11–20 of 23");
+
+    await userEvent.click(within(pager).getByRole("button", { name: "Last page" }));
+    expect(names()).toEqual(["P21", "P22", "P23"]);
+
+    // A narrower list starts again from its first page.
+    await userEvent.click(screen.getByRole("radio", { name: /Draft/ }));
+    expect(names()[0]).toBe("P02");
+    expect(screen.getByRole("navigation", { name: "Pagination" })).toHaveTextContent("1–10 of 11");
+  });
+
+  it("remembers the rows-per-page choice", async () => {
+    stubApi((method, path) => (method === "GET" && path === "/projects" ? many(23) : undefined));
+    const first = renderApp(<ProjectsPage />, { permissions: ["projects:read"] });
+    await screen.findByRole("link", { name: "P01" });
+
+    await choose(screen.getByRole("combobox", { name: "Rows per page" }), "25");
+    expect(names()).toHaveLength(23);
+    first.unmount();
+
+    renderApp(<ProjectsPage />, { permissions: ["projects:read"] });
+    await screen.findByRole("link", { name: "P01" });
+    expect(names()).toHaveLength(23);
+    expect(screen.getByRole("combobox", { name: "Rows per page" })).toHaveTextContent("25");
+  });
+
+  it("counts a short list and offers the size, with no pages to turn", async () => {
+    stubApi((method, path) => (method === "GET" && path === "/projects" ? many(5) : undefined));
+    renderApp(<ProjectsPage />, { permissions: ["projects:read"] });
+    await screen.findByRole("link", { name: "P05" });
+
+    const pager = screen.getByRole("navigation", { name: "Pagination" });
+    expect(pager).toHaveTextContent("1–5 of 5");
+    expect(within(pager).queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
+  });
+});

@@ -1,7 +1,8 @@
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Scan, ScanRequest } from "@/lib/types";
+import type { FindingRow, Scan, ScanRequest } from "@/lib/types";
 import { renderApp, stubApi } from "@/test/harness";
 import { ScanDetailDialog } from "./ScanDetailDialog";
 
@@ -91,4 +92,68 @@ describe("scan detail · the request log of a long scan", () => {
     await wait(1500);
     expect(reads().length).toBe(settled);
   }, 30_000);
+});
+
+const finding = (n: number): FindingRow =>
+  ({
+    id: `f${n}`,
+    project_id: "p1",
+    target_id: "t1",
+    title: `Finding ${n}`,
+    severity: "low",
+    cwe: "CWE-693",
+    cve: "",
+    endpoint: "/",
+    param: "",
+  }) as unknown as FindingRow;
+
+describe("scan detail · the findings of a run", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const DONE = {
+    ...SCAN,
+    status: "completed",
+    finished_at: "2026-10-27T12:05:00Z",
+    findings_total: 23,
+  } as unknown as Scan;
+
+  function open(findings: FindingRow[]) {
+    stubApi((_method, path) => {
+      if (path === "/scans/s1") return DONE;
+      if (path.startsWith("/scans/s1/requests")) return [];
+      if (path === "/scans/s1/findings") return findings;
+      return undefined;
+    });
+    renderApp(<ScanDetailDialog scan={DONE} open onOpenChange={() => {}} />, { permissions: ["targets:read"] });
+    return screen.findByRole("dialog");
+  }
+
+  it("shows ten at a time and pages through the rest", async () => {
+    const dialog = await open(Array.from({ length: 23 }, (_, i) => finding(i + 1)));
+    const user = userEvent.setup();
+
+    expect(await within(dialog).findByText("Finding 1")).toBeInTheDocument();
+    expect(within(dialog).getByText("Finding 10")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Finding 11")).not.toBeInTheDocument();
+    const pager = within(dialog).getByRole("navigation", { name: "Pagination" });
+    expect(pager).toHaveTextContent("1–10 of 23");
+    expect(pager).toHaveTextContent("Page 1 of 3");
+
+    await user.click(within(pager).getByRole("button", { name: "Next page" }));
+    expect(within(dialog).getByText("Finding 11")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Finding 10")).not.toBeInTheDocument();
+    expect(pager).toHaveTextContent("11–20 of 23");
+
+    await user.click(within(pager).getByRole("button", { name: "Last page" }));
+    expect(within(dialog).getByText("Finding 23")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Finding 20")).not.toBeInTheDocument();
+    expect(pager).toHaveTextContent("21–23 of 23");
+    expect(within(pager).getByRole("button", { name: "Next page" })).toBeDisabled();
+  });
+
+  it("offers no paging when the findings fit on one page", async () => {
+    const dialog = await open(Array.from({ length: 10 }, (_, i) => finding(i + 1)));
+    expect(await within(dialog).findByText("Finding 10")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("navigation", { name: "Pagination" })).not.toBeInTheDocument();
+  });
 });

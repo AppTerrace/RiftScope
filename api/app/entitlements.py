@@ -596,6 +596,7 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/projects/{project_id}/roe"),
         ("POST", "/projects/{project_id}/activate"),
         ("POST", "/projects/{project_id}/close"),
+        ("DELETE", "/projects/{project_id}"),
         ("DELETE", "/projects/{project_id}/destructive-authorization"),
         ("POST", "/system/scan-config/history/{version_id}/revert"),
         ("POST", "/system/scan-presets"),

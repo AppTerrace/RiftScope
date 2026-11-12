@@ -42,6 +42,7 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
+import { DeleteProjectButton } from "@/features/projects/DeleteProjectDialog";
 import { TrackerPanel } from "@/features/projects/TrackerPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
@@ -79,6 +80,8 @@ export function ProjectDetailPage() {
   const { id = "" } = useParams();
   const { can } = useAuth();
   const canManage = can("projects:manage");
+  const canDelete = can("projects:delete");
+  const navigate = useNavigate();
   const canTargets = can("targets:read");
   const canReports = can("reports:read");
 
@@ -132,10 +135,11 @@ export function ProjectDetailPage() {
             </div>
             <p className="mt-1 text-sm text-fg-muted">{e.organization_name}</p>
           </div>
-          {canManage && (
+          {(canManage || canDelete) && (
             <div className="flex items-center gap-2">
-              {e.status === "draft" && <ActivateButton project={e} />}
-              {e.status !== "closed" && <CloseButton project={e} />}
+              {canManage && e.status === "draft" && <ActivateButton project={e} />}
+              {canManage && e.status !== "closed" && <CloseButton project={e} />}
+              {canDelete && <DeleteProjectButton project={e} onDeleted={() => navigate("/projects")} />}
             </div>
           )}
         </div>

@@ -21,6 +21,9 @@ class Permission(StrEnum):
     ORGS_MANAGE = "orgs:manage"
     PROJECTS_READ = "projects:read"
     PROJECTS_MANAGE = "projects:manage"
+    # Delete a project and everything recorded under it. Not in any role's set
+    # but Admin's: a Lead can open and close projects, never erase one.
+    PROJECTS_DELETE = "projects:delete"
     TARGETS_READ = "targets:read"
     TARGETS_MANAGE = "targets:manage"
     TARGETS_VERIFY = "targets:verify"

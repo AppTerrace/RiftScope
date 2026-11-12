@@ -4,7 +4,8 @@ import { Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { toastStore } from "@/lib/toast";
-import type { Project } from "@/lib/types";
+import type { Project, Report } from "@/lib/types";
+import type { TargetSummary } from "@/lib/types_ext";
 import { apiError, renderApp, stubApi } from "@/test/harness";
 import { ProjectDetailPage } from "./ProjectDetailPage";
 
@@ -102,5 +103,128 @@ describe("ProjectDetailPage", () => {
       ),
     );
     expect(screen.getByRole("dialog", { name: "Close project?" })).toBeInTheDocument();
+  });
+});
+
+/** A target as the project's targets list returns it. */
+const summary = (id: string, hostname: string): TargetSummary => ({
+  id,
+  project_id: "p1",
+  type: "web_app",
+  label: "",
+  base_url: `https://${hostname}`,
+  hostname,
+  status: "ready",
+  verification_status: "verified",
+  verification_method: "dns_txt",
+  verified_at: "2026-01-02T00:00:00Z",
+  letter_document_id: null,
+  created_at: "2026-01-01T00:00:00Z",
+  auth_kind: "none",
+  tech_stack: "generic",
+  project_name: "Q4 Assessment",
+  project_status: "closed",
+  window_open: false,
+  actionable: false,
+  gate_reasons: ["The project is closed"],
+  open_findings: { critical: 0, high: 1, medium: 2, low: 0, info: 0 },
+  last_scan_at: null,
+  last_scan_status: null,
+});
+
+const REPORT: Report = {
+  id: "r1",
+  project_id: "p1",
+  kind: "technical",
+  format: "pdf",
+  lang: "en",
+  title: "Technical report",
+  filename: "technical.pdf",
+  content_type: "application/pdf",
+  size: 2048,
+  finding_count: 3,
+  targets: [],
+  base_report_id: null,
+  generated_by_name: "Admin",
+  created_at: "2026-01-03T00:00:00Z",
+  up_to_date: true,
+};
+
+describe("ProjectDetailPage · deleting the project", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const ADMIN = ["projects:read", "projects:manage", "projects:delete", "targets:read", "reports:read"];
+
+  /** The page under its route, with the list it goes back to after a delete. */
+  const renderWithList = (permissions: string[]) =>
+    renderApp(
+      <Routes>
+        <Route path="/projects" element={<p>The projects list</p>} />
+        <Route path="/projects/:id" element={<ProjectDetailPage />} />
+      </Routes>,
+      { permissions, url: "/projects/p1" },
+    );
+
+  const served = (onDelete: () => unknown = () => new Response(null, { status: 204 })) =>
+    serve(project({ status: "closed" }), (method, path) => {
+      if (method === "DELETE" && path === "/projects/p1") return onDelete();
+      if (path === "/projects/p1/targets") return [summary("t1", "shop.example"), summary("t2", "api.example")];
+      if (path === "/projects/p1/findings") return [{ id: "f1" }, { id: "f2" }, { id: "f3" }];
+      if (path === "/projects/p1/reports") return [REPORT];
+      return undefined;
+    });
+
+  it("is offered to an admin only", async () => {
+    served();
+    const lead = renderWithList(["projects:read", "projects:manage"]);
+    await screen.findByRole("heading", { name: "Q4 Assessment" });
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    lead.unmount();
+
+    renderWithList(ADMIN);
+    expect(await screen.findByRole("button", { name: "Delete" })).toBeInTheDocument();
+  });
+
+  it("says what goes with it, arms only once the name is typed, then goes back to the list", async () => {
+    const calls = served();
+    renderWithList(ADMIN);
+    await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete this project?" });
+    expect(await within(dialog).findByText(/2 targets, 3 findings and 1 report/)).toBeInTheDocument();
+
+    const confirm = within(dialog).getByRole("button", { name: "Delete project" });
+    expect(confirm).toBeDisabled();
+    const name = within(dialog).getByLabelText("Type Q4 Assessment to confirm");
+    await userEvent.type(name, "Q4");
+    expect(confirm).toBeDisabled();
+    await userEvent.type(name, " Assessment");
+    expect(confirm).toBeEnabled();
+
+    await userEvent.click(confirm);
+    expect(await screen.findByText("The projects list")).toBeInTheDocument();
+    expect(count(calls, "DELETE /projects/p1")).toBe(1);
+    expect(toastStore.getSnapshot()).toContainEqual(
+      expect.objectContaining({ title: "Project deleted", description: "Q4 Assessment" }),
+    );
+  });
+
+  it("stays put and says why when the server refuses", async () => {
+    served(() => apiError(409, "A scan is running or queued in this project; wait for it or stop it"));
+    renderWithList(ADMIN);
+    await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete this project?" });
+    // Enter submits, like the button.
+    await userEvent.type(within(dialog).getByLabelText("Type Q4 Assessment to confirm"), "Q4 Assessment{Enter}");
+
+    await vi.waitFor(() =>
+      expect(toastStore.getSnapshot()).toContainEqual(
+        expect.objectContaining({
+          title: "Couldn't delete the project",
+          description: "A scan is running or queued in this project; wait for it or stop it",
+        }),
+      ),
+    );
+    expect(screen.getByRole("dialog", { name: "Delete this project?" })).toBeInTheDocument();
+    expect(screen.queryByText("The projects list")).not.toBeInTheDocument();
   });
 });

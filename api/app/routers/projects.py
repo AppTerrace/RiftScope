@@ -3,14 +3,31 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 
 from app import audit
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.entitlements import Feature, require_feature
-from app.enums import DocumentKind, ProjectStatus
-from app.models import Organization, Project, User
+from app.enums import DocumentKind, ProjectStatus, ScanStatus
+from app.models import (
+    AiProposal,
+    ApkAnalysis,
+    CatalogFunction,
+    Document,
+    Finding,
+    FindingIssueLink,
+    Organization,
+    Project,
+    Report,
+    Scan,
+    ScanSchedule,
+    SpecDocument,
+    Target,
+    TrackerConnection,
+    User,
+    VerificationAttempt,
+)
 from app.rbac import Permission
 from app.scanning import dispatch
 from app.schemas import DocumentOut, ProjectCreateIn, ProjectOut, ProjectUpdateIn
@@ -21,6 +38,7 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 
 Reader = Annotated[User, Depends(require(Permission.PROJECTS_READ))]
 Manager = Annotated[User, Depends(require(Permission.PROJECTS_MANAGE))]
+Deleter = Annotated[User, Depends(require(Permission.PROJECTS_DELETE))]
 
 
 @router.get("", response_model=list[ProjectOut])
@@ -291,3 +309,105 @@ def close_project(
     # ones waiting are refused by the gate when their turn comes.
     dispatch.enforce_gate(db)
     return project_out(eng)
+
+
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[HumanOnly])
+def delete_project(project_id: uuid.UUID, actor: Deleter, db: DbSession, request: Request) -> None:
+    """Permanently delete a project with everything recorded under it: its
+    targets, scans, findings, reports, specs, app analyses, schedules, tracker
+    link, AI proposals and the documents uploaded for it (the RoE, ownership
+    letters). Admin only, and only by a signed-in person, not an API token.
+    The audit log keeps the record of the project and of this deletion.
+
+    Refused while a scan or an app analysis of the project is under way: the
+    engine would go on writing to what is being removed."""
+    eng = get_project_or_404(db, actor, project_id)
+    # Hold the project row first: a scan, target or finding being added to it
+    # waits for this to end and then finds the project gone, instead of
+    # slipping in between the checks below and the delete.
+    db.execute(select(Project.id).where(Project.id == eng.id).with_for_update())
+    # And its scans, so one being approved or started at this moment is seen
+    # by the check below rather than deleted from under the engine.
+    db.execute(select(Scan.id).where(Scan.project_id == eng.id).with_for_update())
+
+    def _count(model, *where) -> int:
+        return db.scalar(select(func.count()).select_from(model).where(*where)) or 0
+
+    in_flight = (ScanStatus.APPROVED, ScanStatus.QUEUED, ScanStatus.RUNNING)
+    if _count(Scan, Scan.project_id == eng.id, Scan.status.in_(in_flight)):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A scan is running or queued in this project; wait for it or stop it",
+        )
+    if _count(
+        ApkAnalysis,
+        ApkAnalysis.project_id == eng.id,
+        ApkAnalysis.job_status.in_(("queued", "running")),
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "An app analysis is still running in this project; wait for it to finish",
+        )
+
+    target_ids = select(Target.id).where(Target.project_id == eng.id).scalar_subquery()
+    documents = {eng.roe_document_id} | set(
+        db.scalars(
+            select(Target.letter_document_id).where(
+                Target.project_id == eng.id, Target.letter_document_id.is_not(None)
+            )
+        )
+    )
+    documents.discard(None)
+    removed = {
+        "targets": _count(Target, Target.project_id == eng.id),
+        "scans": _count(Scan, Scan.project_id == eng.id),
+        "findings": _count(Finding, Finding.project_id == eng.id),
+        "reports": _count(Report, Report.project_id == eng.id),
+        "specs": _count(SpecDocument, SpecDocument.project_id == eng.id),
+        "apk_analyses": _count(ApkAnalysis, ApkAnalysis.project_id == eng.id),
+        "schedules": _count(ScanSchedule, ScanSchedule.project_id == eng.id),
+        "ai_proposals": _count(AiProposal, AiProposal.project_id == eng.id),
+    }
+
+    # Children before parents: issue links and findings point at scans and
+    # catalog functions, which point at specs; everything points at targets.
+    # The rows the database would cascade to (schedules, the tracker link,
+    # issue links) are deleted here too, so every row lock is taken before the
+    # audit lock below, as in target deletion.
+    db.execute(delete(VerificationAttempt).where(VerificationAttempt.target_id.in_(target_ids)))
+    for model in (
+        FindingIssueLink,
+        Finding,
+        Scan,
+        ScanSchedule,
+        CatalogFunction,
+        SpecDocument,
+        ApkAnalysis,
+        Report,
+        AiProposal,
+        TrackerConnection,
+        Target,
+    ):
+        db.execute(delete(model).where(model.project_id == eng.id))
+
+    audit.record(
+        db,
+        actor=actor,
+        action="project.delete",
+        entity_type="project",
+        entity_id=eng.id,
+        project_id=eng.id,
+        ip=client_ip(request),
+        details={
+            "name": eng.name,
+            "organization": eng.organization.name,
+            "removed": {**removed, "documents": len(documents)},
+        },
+    )
+    db.delete(eng)
+    db.flush()
+    # The RoE and the letters were uploaded for this project alone (each upload
+    # is a document of its own), so nothing else refers to them now.
+    if documents:
+        db.execute(delete(Document).where(Document.id.in_(documents)))
+    db.commit()

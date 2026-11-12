@@ -14,6 +14,7 @@ import {
   Field,
   Input,
   inputClass,
+  Pagination,
   Panel,
   SearchInput,
   Segmented,
@@ -40,6 +41,7 @@ import { dateTime, windowPhase, zonedTime, zoneName } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Criticality, Project, Organization } from "@/lib/types";
+import { usePagination, useStoredPageSize } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useSort } from "@/lib/useSort";
 
@@ -57,6 +59,9 @@ const SORT: Record<SortKey, (e: Project) => string | number | null> = {
   window: (e) => (e.status === "active" ? Date.parse(e.window_end) : null),
   created: (e) => Date.parse(e.created_at),
 };
+
+const PAGE_SIZES = [10, 25, 50, 100] as const;
+const PAGE_SIZE_KEY = "rs.projects.pageSize";
 
 export function ProjectsPage() {
   const { can } = useAuth();
@@ -91,7 +96,14 @@ export function ProjectsPage() {
     () => searched.filter((e) => filter === "all" || e.status === filter),
     [searched, filter],
   );
-  const { sort, toggle, sorted: rows } = useSort(filtered, SORT, { key: "created", dir: "desc" });
+  const { sort, toggle, sorted } = useSort(filtered, SORT, { key: "created", dir: "desc" });
+  const [pageSize, setPageSize] = useStoredPageSize(PAGE_SIZE_KEY, PAGE_SIZES, PAGE_SIZES[0]);
+  const paging = usePagination(sorted, pageSize);
+  // A new size keeps the first row on screen in view rather than jumping back to the start.
+  const changePageSize = (size: number) => {
+    paging.setPage(Math.floor(((paging.page - 1) * pageSize) / size) + 1);
+    setPageSize(size);
+  };
 
   return (
     <div>
@@ -108,13 +120,19 @@ export function ProjectsPage() {
               label="Search projects"
               placeholder="Search project or organization"
               value={search}
-              onChange={setSearch}
+              onChange={(q) => {
+                setSearch(q);
+                paging.setPage(1);
+              }}
             />
           </div>
           <Segmented<StatusFilter>
             label="Filter by status"
             value={filter}
-            onChange={(status) => setParams({ status })}
+            onChange={(status) => {
+              setParams({ status });
+              paging.setPage(1);
+            }}
             options={[
               { value: "all", label: "All", count: counts.all ?? 0 },
               { value: "active", label: "Active", count: counts.active ?? 0 },
@@ -128,7 +146,8 @@ export function ProjectsPage() {
             <TableSkeleton rows={4} cols={6} />
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
-          ) : rows.length > 0 ? (
+          ) : sorted.length > 0 ? (
+            <>
             <Table
               // Spelled out, not computed: Tailwind only generates classes it can read in the source.
               // Narrower, in this order: Created, Description, Criticality, Window, PIC.
@@ -147,7 +166,7 @@ export function ProjectsPage() {
                 </Tr>
               </Thead>
               <Tbody>
-                {rows.map((e) => {
+                {paging.pageItems.map((e) => {
                   const st = PROJECT_STATUS[e.status];
                   const win = windowPhase(e.window_start, e.window_end);
                   return (
@@ -217,6 +236,8 @@ export function ProjectsPage() {
                 })}
               </Tbody>
             </Table>
+            <Pagination {...paging} pageSizeOptions={PAGE_SIZES} onPageSizeChange={changePageSize} />
+            </>
           ) : query.data && query.data.length > 0 ? (
             <EmptyState title="No projects match" description="Try a different search or status filter." />
           ) : (
