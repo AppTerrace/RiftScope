@@ -29,6 +29,8 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
+import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { absoluteTime, dateTime } from "@/lib/format";
@@ -57,6 +59,8 @@ function webhookHost(url: string): string {
 
 export function NotificationsPage() {
   const qc = useQueryClient();
+  // Without the edition, channels can still be read and deleted; nothing is sent.
+  const licensed = useEntitlements().has("notifications");
   const [editing, setEditing] = useState<NotificationChannel | "new" | null>(null);
   const [deleting, setDeleting] = useState<NotificationChannel | null>(null);
 
@@ -119,13 +123,17 @@ export function NotificationsPage() {
         title="Notifications"
         description="Tell people when a scan finishes or waits for approval, when a fixed finding comes back, and when a risk acceptance is about to run out. Messages carry ids, titles, counts and links — never evidence or credentials."
         actions={
-          <Button variant="primary" onClick={() => setEditing("new")}>
-            <Plus />
-            Add channel
-          </Button>
+          <>
+            <EditionBadge feature="notifications" />
+            <Button variant="primary" disabled={!licensed} onClick={() => setEditing("new")}>
+              <Plus />
+              Add channel
+            </Button>
+          </>
         }
       />
       <PageBody className="space-y-4">
+        <FeatureNote feature="notifications">Channels are kept; nothing is sent.</FeatureNote>
         {meta.data && !meta.data.smtp_configured && rows.some((c) => c.kind === "email") && (
           <p role="status" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
             Email is not configured on this server, so email channels cannot deliver. Set{" "}
@@ -146,7 +154,7 @@ export function NotificationsPage() {
               title="No notification channels"
               description="Add a webhook (your own endpoint, or a chat tool's incoming webhook) or an email list, and choose which events it receives."
               action={
-                <Button size="sm" onClick={() => setEditing("new")}>
+                <Button size="sm" disabled={!licensed} onClick={() => setEditing("new")}>
                   <Plus /> Add channel
                 </Button>
               }
@@ -211,7 +219,7 @@ export function NotificationsPage() {
                     <Td>
                       <Switch
                         checked={c.enabled}
-                        disabled={toggle.isPending && toggle.variables?.channel.id === c.id}
+                        disabled={!licensed || (toggle.isPending && toggle.variables?.channel.id === c.id)}
                         onCheckedChange={(enabled) => toggle.mutate({ channel: c, enabled })}
                         aria-label={`${c.name} enabled`}
                       />
@@ -221,13 +229,14 @@ export function NotificationsPage() {
                         <Button
                           size="sm"
                           loading={test.isPending && test.variables?.id === c.id}
+                          disabled={!licensed}
                           onClick={() => test.mutate(c)}
                           aria-label={`Send a test message to ${c.name}`}
                         >
                           <Send />
                           Test
                         </Button>
-                        <Button size="sm" onClick={() => setEditing(c)} aria-label={`Edit ${c.name}`}>
+                        <Button size="sm" disabled={!licensed} onClick={() => setEditing(c)} aria-label={`Edit ${c.name}`}>
                           <Pencil />
                           Edit
                         </Button>

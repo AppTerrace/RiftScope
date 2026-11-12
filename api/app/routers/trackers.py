@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 
 from app import audit, crypto
 from app.deps import CurrentUser, DbSession, client_ip, require
+from app.entitlements import Feature, require_feature
 from app.models import Finding, FindingIssueLink, TrackerConnection, User
 from app.rbac import Permission, has_permission
 from app.scoping import get_project_or_404, get_target_or_404
@@ -159,7 +160,11 @@ def get_tracker(project_id: uuid.UUID, user: CurrentUser, db: DbSession) -> Trac
     return _tracker_out(db, conn) if conn is not None else None
 
 
-@router.put("/projects/{project_id}/tracker", response_model=TrackerOut)
+@router.put(
+    "/projects/{project_id}/tracker",
+    response_model=TrackerOut,
+    dependencies=[require_feature(Feature.TRACKERS)],
+)
 def put_tracker(
     project_id: uuid.UUID, body: TrackerIn, actor: Manager, db: DbSession, request: Request
 ) -> TrackerOut:
@@ -232,7 +237,11 @@ def delete_tracker(project_id: uuid.UUID, actor: Manager, db: DbSession, request
     db.commit()
 
 
-@router.post("/projects/{project_id}/tracker/sync", response_model=TrackerSyncOut)
+@router.post(
+    "/projects/{project_id}/tracker/sync",
+    response_model=TrackerSyncOut,
+    dependencies=[require_feature(Feature.TRACKERS)],
+)
 def sync_project_issues(
     project_id: uuid.UUID, actor: Triager, db: DbSession, request: Request
 ) -> TrackerSyncOut:
@@ -265,6 +274,7 @@ def get_finding_issue(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Fin
     "/findings/{finding_id}/issue",
     response_model=FindingIssueOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.TRACKERS)],
 )
 def create_finding_issue(
     finding_id: uuid.UUID, body: IssueCreateIn, actor: Triager, db: DbSession, request: Request
@@ -284,7 +294,11 @@ def create_finding_issue(
     return FindingIssueOut(tracker=link.provider, link=_link_out(link))
 
 
-@router.post("/findings/{finding_id}/issue/sync", response_model=FindingIssueOut)
+@router.post(
+    "/findings/{finding_id}/issue/sync",
+    response_model=FindingIssueOut,
+    dependencies=[require_feature(Feature.TRACKERS)],
+)
 def sync_finding_issue(
     finding_id: uuid.UUID, actor: Triager, db: DbSession, request: Request
 ) -> FindingIssueOut:

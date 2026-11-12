@@ -7,9 +7,11 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
 
+from app import APP_VERSION
 from app import api_tokens as token_auth
 from app.body_limit import BodyLimitMiddleware
 from app.config import get_settings
+from app.offline import online, trust
 from app.routers import (
     ai,
     api_tokens,
@@ -48,12 +50,14 @@ def create_app() -> FastAPI:
     settings = get_settings()
     if problem := settings.secret_key_problem:
         raise RuntimeError(f"{problem}. Generate one with: openssl rand -hex 32")
-    if settings.is_production and settings.is_dev_vendor_key:
-        raise RuntimeError("RS_VENDOR_PUBLIC_KEY must be set to the real key in production")
+    if problem := trust.problem(settings):
+        raise RuntimeError(problem)
+    if problem := online.problem(settings):
+        raise RuntimeError(problem)
 
     app = FastAPI(
         title="RiftScope API",
-        version="0.1.0",
+        version=APP_VERSION,
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
@@ -62,7 +66,7 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(LicenseBlock)
     async def _license_block(request: Request, exc: LicenseBlock) -> Response:
-        return JSONResponse({"detail": {"message": exc.message, "code": exc.code}}, status_code=403)
+        return JSONResponse({"detail": exc.detail()}, status_code=403)
 
     @app.exception_handler(DataError)
     async def _unstorable_value(request: Request, exc: DataError) -> Response:

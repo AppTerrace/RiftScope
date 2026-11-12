@@ -53,7 +53,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session, sessionmaker
 
-from app import audit
+from app import audit, entitlements
 from app.config import get_settings
 from app.enums import ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
@@ -197,7 +197,10 @@ def _claim(db: Session, owner: str) -> list[uuid.UUID]:
         db.commit()
         return []
 
-    limit = scan_settings.load(db).max_concurrent_scans
+    # The license holds Scan configuration's concurrency to its own limit, and
+    # decides at the moment traffic would begin whether each scan may run.
+    ent = entitlements.current(db)
+    limit = entitlements.concurrency_cap(ent, scan_settings.load(db).max_concurrent_scans)
     running = db.execute(
         select(Scan.id, Scan.target_id).where(Scan.status == ScanStatus.RUNNING)
     ).all()
@@ -243,7 +246,7 @@ def _claim(db: Session, owner: str) -> list[uuid.UUID]:
                 event = mark_queued(db, scan, "another scan is running on this target")
             else:
                 event = None
-                refusal = _start_refusal(scan)
+                refusal = _start_refusal(scan, ent)
                 if refusal:
                     scan.status = ScanStatus.BLOCKED
                     scan.blocked_reasons = refusal
@@ -285,25 +288,20 @@ def _claim(db: Session, owner: str) -> list[uuid.UUID]:
     return started
 
 
-def _start_refusal(scan: Scan) -> list[str]:
-    """Why this approved scan may not start right now ([] = it may). The gate is
-    the authority at the moment traffic would begin, not at approval."""
+def _start_refusal(scan: Scan, ent: entitlements.Entitlements | None = None) -> list[str]:
+    """Why this approved scan may not start right now ([] = it may). The gate and
+    the license are the authority at the moment traffic would begin, not at approval."""
     try:
         assert_actionable(scan.target)
     except TargetNotActionable as e:
         return list(e.reasons)
     if scan.destructive and not scan.target.project.allow_destructive:
         return ["Destructive testing is no longer authorized for this project"]
-    # The license, at the moment traffic would begin: a scan that waited in
-    # the queue past its end does not start.
-    db = object_session(scan)
-    if db is not None:
-        from app.offline import service as offline_service
-
-        try:
-            offline_service.assert_scanning(db)
-        except offline_service.LicenseBlock as e:
-            return [e.message or "The license does not allow scans"]
+    if ent is None:
+        db = object_session(scan)
+        ent = entitlements.current(db) if db is not None else None
+    if ent is not None:
+        return entitlements.plan_refusal(ent, entitlements.scan_features(scan))
     return []
 
 

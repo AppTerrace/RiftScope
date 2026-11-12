@@ -4,6 +4,7 @@ Signs with the development vendor key (its public half is the config default), s
 these exercise the same verification path a real deployment uses.
 """
 
+import base64
 import io
 import json
 import os
@@ -167,13 +168,55 @@ def test_license_states() -> None:
     )
 
 
-def test_license_helpers() -> None:
-    lic = lic_mod.License("id", "Acme", 2, ["scanning"], "2026-01-01", "2027-01-01")
-    assert lic_mod.cap_reached(2, lic) and not lic_mod.cap_reached(1, lic)
-    assert lic_mod.has_module(lic, "scanning") and not lic_mod.has_module(lic, "focus")
-    unlimited = lic_mod.License("id", "Acme", 0, [], "2026-01-01", "2027-01-01")
-    assert not lic_mod.cap_reached(999, unlimited)
-    assert lic_mod.has_module(unlimited, "anything")  # empty modules = all
+def test_license_v2_fields_round_trip_and_unknown_values_are_kept() -> None:
+    """A newer build's term, limit or add-on still installs here; the entitlement
+    layer ignores what it does not know."""
+    s = _dev_signer()
+    lic = lic_mod.License(
+        "RS-1",
+        "Acme",
+        50,
+        ["scanning"],
+        "2026-01-01",
+        "2027-01-01",
+        edition="professional",
+        term="lease",
+        limits={"seats": 3, "gpus": 1},
+        add_ons=["mobile", "quantum"],
+        instance="rsi_" + "a" * 32,
+        updates_until="2026-12-31",
+    )
+    parsed = lic_mod.verify(lic_mod.issue(lic, s), s.public_key_pem(), date(2026, 6, 1)).license
+    assert parsed is not None
+    assert (parsed.edition, parsed.term, parsed.limits) == (
+        "professional",
+        "lease",
+        {"gpus": 1, "seats": 3},
+    )
+    assert parsed.add_ons == ["mobile", "quantum"] and parsed.updates_until == "2026-12-31"
+
+    def signed(payload: dict) -> bytes:
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        return json.dumps(
+            {
+                "payload": body,
+                "signature": base64.b64encode(s.sign(body.encode())).decode(),
+                "key_id": s.key_id(),
+            }
+        ).encode()
+
+    base = lic.payload()
+    # null reads as absent; a value with a trailing newline is not an id.
+    assert lic_mod.verify(signed({**base, "term": None}), s.public_key_pem()).license.term == (
+        "subscription"
+    )
+    for field, value in (("instance", "rsi_" + "a" * 32 + "\n"), ("add_ons", ["mobile\n"])):
+        status = lic_mod.verify(signed({**base, field: value}), s.public_key_pem())
+        assert status.state == lic_mod.LicenseState.INVALID, field
+    bad = lic_mod.License("RS-2", "Acme", 0, [], "2026-01-01", "2027-01-01", instance="rsi_x")
+    assert lic_mod.verify(lic_mod.issue(bad, s), s.public_key_pem()).state == (
+        lic_mod.LicenseState.INVALID
+    )
 
 
 # ── API: status, install, enforcement ────────────────────────────────────────
@@ -239,7 +282,9 @@ def test_target_cap_enforced(client, make_user, login, make_project) -> None:
     assert add("a").status_code == 201
     blocked = add("b")
     assert blocked.status_code == 403
-    assert blocked.json()["detail"]["code"] == "cap"
+    detail = blocked.json()["detail"]
+    assert detail["code"] == "limit" and detail["limit"] == "active_targets"
+    assert detail["max"] == 1 and detail["used"] == 1
 
 
 def test_module_gate_blocks_reporting(client, make_user, login, make_project) -> None:
@@ -247,7 +292,8 @@ def test_module_gate_blocks_reporting(client, make_user, login, make_project) ->
     eng = make_project()
     assert _install_license(client, modules=["scanning"]).status_code == 200  # no "reporting"
     r = client.post(f"/api/projects/{eng.id}/reports", json={"kind": "executive", "format": "json"})
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "module"
+    assert r.status_code == 403
+    assert r.json()["detail"]["code"] == "feature" and r.json()["detail"]["feature"] == "reports"
 
 
 def _days_pass(db, days: int) -> None:
@@ -259,16 +305,24 @@ def _days_pass(db, days: int) -> None:
     service.observe_date(db, date.today() + timedelta(days=days))
 
 
-def test_expired_license_blocks_mutations(client, make_user, login, make_project, db) -> None:
+def test_expired_license_falls_back_to_community(
+    client, make_user, login, make_project, db, community
+) -> None:
+    """Past its grace period a license is never worse than none: the install
+    runs as Community (docs/licensing.md §5), not read-only."""
     login(make_user(Role.ADMIN))
     eng = make_project()
     assert _install_license(client, expires=_future(10)).status_code == 200
     _days_pass(db, 40)  # 30 days past expiry: beyond the 14-day grace
+    status = client.get("/api/system/offline").json()["license"]
+    assert status["state"] == "expired" and status["edition"] == "community"
     r = client.post(
         f"/api/projects/{eng.id}/targets",
         json={"type": "web_app", "base_url": "https://z.example.test"},
     )
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "expired"
+    assert r.status_code == 201  # Community allows a few targets
+    r = client.post("/api/tokens", json={"name": "ci"})
+    assert r.status_code == 403 and r.json()["detail"]["feature"] == "api_tokens"
 
 
 def test_grace_period_still_allows(client, make_user, login, make_project, db) -> None:
@@ -743,21 +797,27 @@ def test_a_license_without_the_scanning_module_does_not_scan(
     login(make_user(Role.ADMIN))
     assert _install_license(client, modules=["reporting"]).status_code == 200
     r = client.post(f"/api/targets/{target.id}/scans", json={})
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "module"
-    assert "scanning" in r.json()["detail"]["message"]
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "feature"
+    assert r.json()["detail"]["feature"] == "scan"
+    assert "Scanning is not included in this license" in r.json()["detail"]["message"]
     # With it — or with no module list at all, which means every module — it does.
     assert _install_license(client, modules=["scanning"], issued="2026-02-01").status_code == 200
     assert client.post(f"/api/targets/{target.id}/scans", json={}).status_code == 201
 
 
 def test_a_plan_made_under_a_good_license_does_not_outlive_it(
-    client, make_user, login, make_target, db
+    client, make_user, login, make_target, db, community
 ) -> None:
-    from app.enums import ScanStatus
+    """Past its grace a license falls back to Community (docs/licensing.md §5): a
+    plan that needs more than Community, here an authenticated scan, is refused
+    when it is approved and when it would start."""
+    from app.enums import ScanStatus, TargetAuthKind
     from app.models import Scan
     from app.scanning import dispatch
 
     target = make_target(ready=True)
+    target.auth_kind = TargetAuthKind.HEADER
+    db.commit()
     login(make_user(Role.ADMIN))
     assert _install_license(client, expires=_future(10)).status_code == 200
     planned = client.post(f"/api/targets/{target.id}/scans", json={}).json()
@@ -768,20 +828,22 @@ def test_a_plan_made_under_a_good_license_does_not_outlive_it(
 
     _days_pass(db, 40)  # past expiry and past grace
     r = client.post(f"/api/scans/{planned['id']}/approve", json={})
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "expired"
+    assert r.status_code == 403 and r.json()["detail"]["feature"] == "scan.authenticated"
     assert client.get(f"/api/scans/{planned['id']}").json()["status"] == "awaiting_approval"
     # The one that was already approved does not start either.
     db.refresh(row)
-    assert "expired" in " ".join(dispatch._start_refusal(row)).lower()
+    assert "authenticated scanning" in " ".join(dispatch._start_refusal(row)).lower()
 
 
 def test_a_retest_sends_traffic_and_so_needs_the_license(
-    client, make_user, login, make_target, db
+    client, make_user, login, make_target, db, community
 ) -> None:
-    from app.enums import Confidence, ScanEngine, Severity
+    from app.enums import Confidence, ScanEngine, Severity, TargetAuthKind
     from app.models import Finding
 
     target = make_target(ready=True)
+    target.auth_kind = TargetAuthKind.HEADER  # its retest would log in
+    db.commit()
     finding = Finding(
         project_id=target.project_id,
         target_id=target.id,
@@ -800,5 +862,5 @@ def test_a_retest_sends_traffic_and_so_needs_the_license(
     assert _install_license(client, expires=_future(10)).status_code == 200
     _days_pass(db, 40)
     r = client.post(f"/api/findings/{finding.id}/retest", json={})
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "expired"
+    assert r.status_code == 403 and r.json()["detail"]["feature"] == "scan.authenticated"
     assert client.get(f"/api/findings/{finding.id}").json()["status"] == "open"

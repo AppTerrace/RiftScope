@@ -11,11 +11,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from app import audit
+from app import audit, entitlements
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import client_ip
 from app.models import User
+from app.offline.service import LicenseBlock
 from app.rbac import Role
 from app.sessions import issue_session
 
@@ -85,6 +86,15 @@ def resolve_sso_user(db: Session, issuer: str, claims: dict[str, Any], ip: str =
             # ID token says which. An administrator must create the account
             # (with its organization) first; SSO then links to it by email.
             raise SsoRejected("sso_not_provisioned")
+        # Creating users at their first sign-in is a licensed feature, and the
+        # new user takes a tester seat when the default role is a testing one.
+        # Signing in to an account that exists is never gated.
+        if not entitlements.current(db).has(entitlements.Feature.SSO_PROVISIONING):
+            raise SsoRejected("sso_not_provisioned")
+        try:
+            entitlements.assert_user_change(db, role=role, active=True)
+        except LicenseBlock as e:
+            raise SsoRejected("sso_seat_limit") from e
         user = User(
             email=email.lower(),
             name=claims.get("name") or "",

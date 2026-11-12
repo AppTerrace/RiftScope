@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from app import audit, uploads
 from app.config import get_settings
 from app.deps import DbSession, HumanOnly, client_ip, require
+from app.entitlements import Feature, require_feature
 from app.enums import BASELINE_TEST_CLASSES
 from app.models import ScanSettingsRow, ScanWordlistEntry, SecurityHeaderRule, User
 from app.rbac import Permission
@@ -157,7 +158,7 @@ def get_scan_engines(_: Operator, db: DbSession) -> dict:
     return {"nuclei": nuclei.availability(db), "zap": {"available": engines.zap_available()}}
 
 
-@router.post("/nuclei-templates")
+@router.post("/nuclei-templates", dependencies=[require_feature(Feature.SCAN_NUCLEI)])
 async def upload_nuclei_templates(
     actor: Manager,
     db: DbSession,

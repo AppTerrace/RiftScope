@@ -15,9 +15,32 @@ import pytest
 from app.config import get_settings
 from app.enums import ScanEngine, ScanIntensity, ScanProfile
 from app.enums import TestClass as _TC
-from app.scanning import engines, nuclei
+from app.scanning import engines, nuclei, nuclei_screen
 from app.scanning.engines import NucleiEngine
 from app.scanning.planner import build_plan
+
+HTTP_TEMPLATE = """\
+id: example-http
+info:
+  name: Example
+  severity: info
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+"""
+
+
+@pytest.fixture(autouse=True)
+def _a_template_library(monkeypatch, tmp_path) -> None:
+    """The runs below fake the nuclei process and name a library that is not
+    there ("/tpl"). The screen reads the library for real, so give that name
+    one HTTP template; any other directory is screened as it is."""
+    library = tmp_path / "tpl-library"
+    library.mkdir()
+    (library / "example.yaml").write_text(HTTP_TEMPLATE)
+    real = nuclei_screen.screen
+    monkeypatch.setattr(nuclei_screen, "screen", lambda d: real(str(library) if d == "/tpl" else d))
 
 
 def test_command_is_airgapped_and_proxied() -> None:
@@ -474,6 +497,7 @@ def test_a_byte_that_is_not_utf8_does_not_lose_the_run(tmp_path, monkeypatch) ->
     monkeypatch.setattr(engine, "command", lambda *a, **k: [str(fake)])
     templates = tmp_path / "templates"
     templates.mkdir()
+    (templates / "example.yaml").write_text(HTTP_TEMPLATE)
     result = engine.run(
         "http://t.test", "http://127.0.0.1:1", templates_dir=str(templates), timeout=20
     )
@@ -490,3 +514,112 @@ def test_a_run_held_back_by_the_target_is_not_told_to_raise_its_rate() -> None:
     # A run that kept to its rate may be helped by either.
     assert "or the Nuclei rate" in engines._full_run_advice({"requests": 70000}, 3600, 20)
     assert "or the Nuclei rate" in engines._full_run_advice({}, 3600, 20)
+
+
+# ── Only templates that speak HTTP alone are handed to Nuclei ────────────────
+
+TCP_BLOCK = """\
+tcp:
+  - host:
+      - "10.0.0.5:5432"
+    inputs:
+      - data: "probe"
+"""
+
+
+@pytest.mark.parametrize(
+    "text, why",
+    [
+        (HTTP_TEMPLATE, None),
+        (HTTP_TEMPLATE.replace("http:", "requests:"), None),  # the older name
+        (HTTP_TEMPLATE + "variables:\n  a: b\nflow: http(1)\n# digest: abc\n", None),
+        # Nuclei classes this as an http template and runs the tcp block too,
+        # from its own socket, past the scope proxy.
+        (HTTP_TEMPLATE + TCP_BLOCK, nuclei_screen.MIXED),
+        (HTTP_TEMPLATE + TCP_BLOCK.replace("tcp:", '"tcp":'), nuclei_screen.MIXED),
+        (HTTP_TEMPLATE + "javascript:\n  - code: x\n", nuclei_screen.MIXED),
+        (HTTP_TEMPLATE + "workflows:\n  - template: other.yaml\n", nuclei_screen.MIXED),
+        # Ways to bring a block in that a line scan cannot follow: left out.
+        (HTTP_TEMPLATE + "<<: *other\n", nuclei_screen.UNSURE),
+        (HTTP_TEMPLATE + "? tcp\n: []\n", nuclei_screen.UNSURE),
+        (HTTP_TEMPLATE + '"\\x74cp": []\n', nuclei_screen.UNSURE),
+        (HTTP_TEMPLATE + "---\n" + TCP_BLOCK, nuclei_screen.UNSURE),
+        (HTTP_TEMPLATE + "telnet:\n  - x\n", nuclei_screen.UNKNOWN),
+        ("id: dns-only\ninfo:\n  name: x\ndns:\n  - name: x\n", nuclei_screen.NOT_HTTP),
+        ("  id: indented\n  http:\n    - method: GET\n", nuclei_screen.NOT_HTTP),
+        ("{id: flow-style, http: [], tcp: []}\n", nuclei_screen.UNSURE),
+        ("name: not a template\n", nuclei_screen.NOT_HTTP),
+    ],
+)
+def test_which_templates_may_run(text: str, why: str | None) -> None:
+    assert nuclei_screen.refusal(text) == why
+
+
+def test_nuclei_is_given_only_the_screened_templates(monkeypatch, tmp_path) -> None:
+    library = tmp_path / "library"
+    (library / "http").mkdir(parents=True)
+    (library / "http" / "ok.yaml").write_text(HTTP_TEMPLATE)
+    (library / "http" / "mixed.yaml").write_text(HTTP_TEMPLATE + TCP_BLOCK)
+    (library / "dns.yaml").write_text("id: d\ninfo:\n  name: d\ndns:\n  - name: x\n")
+    (library / "payloads.txt").write_text("not a template")
+    (library / "link.yaml").symlink_to(library / "http" / "mixed.yaml")
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    seen: dict = {}
+
+    fake = _FakePopen(stderr=json.dumps({"requests": "3", "templates": "1"}) + "\n")
+
+    def popen(argv, **kwargs):
+        with open(argv[argv.index("-templates") + 1]) as fh:
+            seen["templates"] = fh.read().split()
+        return fake(argv, **kwargs)
+
+    monkeypatch.setattr(engines.subprocess, "Popen", popen)
+    result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir=str(library))
+    assert seen["templates"] == [str(library / "http" / "ok.yaml")]
+    # The run says what it held back; templates that never were HTTP are no news.
+    assert "2 HTTP template(s) were not run" in result.detail
+    assert "1 also use another protocol" in result.detail
+    assert "1 could not be read with certainty" in result.detail  # the link
+
+
+def test_a_library_with_no_http_only_template_runs_nothing(monkeypatch, tmp_path) -> None:
+    library = tmp_path / "only-mixed"
+    library.mkdir()
+    (library / "mixed.yaml").write_text(HTTP_TEMPLATE + TCP_BLOCK)
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+
+    def never(*a, **k):
+        raise AssertionError("nuclei must not be started")
+
+    monkeypatch.setattr(engines.subprocess, "Popen", never)
+    result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir=str(library))
+    assert result.findings == [] and "none was run" in result.detail
+
+
+def test_an_address_with_a_line_break_is_never_a_second_target(monkeypatch) -> None:
+    from app.scanning.runner import engine_urls
+
+    urls = engine_urls(
+        "http://t.test",
+        ["/orders", "/a\n10.20.0.0/30", "/b\rhttp://internal.test", "/c d", "/ok/{id}/x"],
+    )
+    assert urls == ["http://t.test/orders", "http://t.test/ok"]
+    # And the engine drops one that reaches it some other way.
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    seen: dict = {}
+
+    fake = _FakePopen()
+
+    def popen(argv, **kwargs):
+        with open(argv[argv.index("-l") + 1]) as fh:
+            seen["targets"] = fh.read()
+        return fake(argv, **kwargs)
+
+    monkeypatch.setattr(engines.subprocess, "Popen", popen)
+    NucleiEngine().run(
+        "http://t/",
+        "http://127.0.0.1:9",
+        templates_dir="/tpl",
+        urls=["http://t/a", "http://t/x\nhttp://169.254.169.254/"],
+    )
+    assert seen["targets"] == "http://t/\nhttp://t/a\n"

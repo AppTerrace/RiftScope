@@ -51,9 +51,9 @@ from app.apk import service as apk_service
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import DbSession, client_ip, require
+from app.entitlements import Feature, Limit, assert_limit, require_feature
 from app.enums import NETWORK_TARGET_TYPES, ProjectStatus, TargetType
 from app.models import ApkAnalysis, Finding, Project, Target, User
-from app.offline import service as offline_service
 from app.rbac import Permission, has_permission
 from app.routers.findings import _rows as finding_rows
 from app.scanning import cve_feed
@@ -258,6 +258,7 @@ def _store(
     "/projects/{project_id}/apk",
     response_model=ApkAnalysisDetailOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.MOBILE)],
 )
 async def add_mobile_app(
     project_id: uuid.UUID,
@@ -277,7 +278,6 @@ async def add_mobile_app(
     project = get_project_or_404(db, actor, project_id)
     if project.status == ProjectStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
-    offline_service.assert_mutations(db)
     inputs = _inputs(db, project_id)
     # The upload and the analysis take a while; do not hold a database
     # connection through them.
@@ -305,7 +305,7 @@ async def add_mobile_app(
                     f"{package} is not a target of this project yet, and adding a target needs "
                     f"{Permission.TARGETS_MANAGE.value}. Ask a lead to add the app first.",
                 )
-            offline_service.assert_capacity(db)  # the license's target cap counts apps too
+            assert_limit(db, Limit.ACTIVE_TARGETS)  # an app is an active target too
             target = Target(
                 project_id=project_id,
                 type=TargetType.MOBILE_APP,
@@ -350,6 +350,7 @@ def _refuse_closed(project: Project | None) -> None:
     "/targets/{target_id}/apk",
     response_model=ApkAnalysisDetailOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.MOBILE)],
 )
 async def upload_apk(
     target_id: uuid.UUID,
@@ -370,7 +371,6 @@ async def upload_apk(
             "under Add targets → Mobile app.",
         )
     _refuse_closed(target.project)
-    offline_service.assert_mutations(db)
     inputs = _inputs(db, target.project_id)
     db.commit()  # as above: no connection is held through the upload
     up = await _receive(file, upload, actor, inputs)
@@ -455,6 +455,7 @@ def list_apk_findings(
     "/apk/{analysis_id}/endpoints/import",
     response_model=SpecDocumentDetailOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.FOCUS)],
 )
 def import_apk_endpoints(
     analysis_id: uuid.UUID,
@@ -608,7 +609,6 @@ def put_apk_rule(
     the next APK analysed; a finding the rule already made keeps its history
     and takes the new classification when its app is analysed again."""
     _known_rule(rule_id)
-    offline_service.assert_mutations(db)
     try:
         override = apk_rules.ApkRuleOverride(cwe=body.cwe, owasp=body.owasp, enabled=body.enabled)
     except ValidationError as e:
@@ -621,5 +621,4 @@ def put_apk_rule(
 def reset_apk_rule(rule_id: str, actor: Manager, db: DbSession, request: Request) -> ApkRuleOut:
     """Return a rule to its built-in CWE and OWASP category, switched on."""
     _known_rule(rule_id)
-    offline_service.assert_mutations(db)
     return _save_rule(db, actor, request, rule_id, None, "scan_settings.apk_rule_reset")

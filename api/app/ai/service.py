@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit
+from app import audit, entitlements
 from app.ai.agents import Agent, AgentError, AgentInput, get_agent
 from app.ai.agents.remediation import RemediationAgent
 from app.ai.providers import (
@@ -47,8 +47,10 @@ _MODE_LABEL = {
 }
 
 
-def status(settings: Settings | None = None) -> dict:
-    """A UI-friendly snapshot of the AI configuration (never raises)."""
+def status(settings: Settings | None = None, models_licensed: bool = True) -> dict:
+    """A UI-friendly snapshot of the AI configuration (never raises).
+    ``models_licensed``: whether the license includes model-backed proposals;
+    without it a configured model is not used and the built-in proposer answers."""
     s = settings or get_settings()
     info: dict = {
         "enabled": s.ai_enabled,
@@ -56,10 +58,19 @@ def status(settings: Settings | None = None) -> dict:
         "air_gapped": s.air_gapped,
         "redact_pii": s.ai_redact_pii,
         "base_url_set": bool(s.ai_base_url),
+        "models_licensed": models_licensed,
         "error": None,
     }
     try:
         mode = current_mode(s)
+        if mode in MODEL_MODES and not models_licensed:
+            info["mode"] = AiMode.HEURISTIC.value
+            info["offline"] = True
+            info["model_label"] = (
+                f"{_MODE_LABEL[AiMode.HEURISTIC]} — a configured model needs the "
+                "Professional edition"
+            )
+            return info
         info["mode"] = mode.value
         info["offline"] = mode != AiMode.ANTHROPIC
         if mode == AiMode.SELF_HOSTED:
@@ -159,6 +170,10 @@ def propose(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID, actor: Us
     masked = scrub_input(inp, scrubber)
     subject_state = agent.subject_state(db, subject_id)
 
+    if mode in MODEL_MODES and not entitlements.current(db).has(entitlements.Feature.AI_MODELS):
+        # The license does not include model-backed proposals: the built-in
+        # proposer answers instead, and the proposal says so.
+        mode = AiMode.HEURISTIC
     if mode in MODEL_MODES:
         provider = model_provider(settings)
         merged, model_name, usage, masked_in_prompt = _ask_model(

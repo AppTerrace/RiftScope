@@ -98,9 +98,11 @@ You must set:
 - **`RS_SECRET_KEY`** — session signing secret. `openssl rand -hex 32`. The
   API and the worker refuse to start on the placeholder from the example
   file, and outside development on anything shorter than 32 characters.
-- **`RS_VENDOR_PUBLIC_KEY`** — the vendor Ed25519 **public** key (full PEM). The
-  running system verifies every bundle and license against this. Production
-  **refuses to start** on the bundled development key.
+- **`RS_VENDOR_PUBLIC_KEY`** — the vendor Ed25519 **public** key (full PEM; two
+  blocks while a key is rotated). The running system verifies every bundle and
+  license against it. It **refuses to start** on a placeholder or on the
+  development key. See **Which key is trusted** below: an image built with the
+  key inside ignores this variable.
 - **`POSTGRES_PASSWORD`**, **`RS_ADMIN_EMAIL`**, **`RS_ADMIN_PASSWORD`**.
 - **`RS_PUBLIC_URL`** / **`RS_COOKIE_SECURE`** — session cookies are marked
   Secure when the public URL is https; set `RS_COOKIE_SECURE` to `true` or
@@ -139,30 +141,84 @@ unreachable from outside the compose project.
 
 ## 5. Install a license
 
-A license is a signed JSON file carrying org, **target cap**, enabled
-**modules**, and **expiry**, with a **14-day offline grace** window after
-expiry. Install it in the UI under **System → Licensing & Offline**, or via API:
+A license is a signed JSON file carrying the organization, the **edition**
+(Standard, Professional or Enterprise), the **term** (subscription, perpetual,
+trial or engagement), the **limits** (tester seats, active targets, concurrent
+scans, organizations), any **add-ons** (Mobile) and the **expiry**, with a
+14-day offline grace window. Install it under **System → Licensing & Offline**,
+or via the API:
 
 ```bash
 curl -u "$ADMIN" -X POST http://localhost:8080/api/system/license \
   -F "file=@acme.riftlicense"
+# or the same license as a key
+curl -u "$ADMIN" -X POST http://localhost:8080/api/system/license \
+  -F "key=RSK1-07RFY-M6TSW-…"
 ```
 
-Enforcement (all no-ops while unlicensed, so first boot is never bricked):
+**Activation, online.** With `RS_UPDATE_SERVER_URL` set to the vendor's Update
+Server (https) and `RS_AIR_GAPPED` not set, the same page has **Activate
+online**: RiftScope registers this installation and installs the bound license
+the server answers with, verified locally like any license. It is the only call
+RiftScope makes to the vendor, it happens only when an administrator presses
+the button, and it sends the license, the installation ID and the RiftScope
+version.
 
-- **Expiry** — past expiry **and** past the grace window blocks all mutations
-  (code `expired`). Within grace, mutations still work and the UI warns.
-- **Target cap** — adding a target beyond the cap is refused (code `cap`).
-- **Modules** — a feature whose module is not licensed is refused (code
-  `module`). An empty module list means **all** modules.
+**Activation, offline.** A license issued with activation required works for 30
+days on an installation before it must be bound to it. On **System → Licensing &
+Offline → Activate**, copy or download the activation request (`RSR1-…`, also
+`GET /api/system/license/activation`) and send it to the vendor by any channel. The
+vendor activates it on the Update Server and sends back an activation key; paste
+it as above. Past the 30 days, an unactivated install runs as Community until the
+key is in; nothing is lost.
 
-Scans are held to the license wherever traffic would start, not only where a
-plan is made: planning, approving, a queued scan starting, a schedule firing
-and a retest all ask for an unexpired license that covers `scanning`. A
-license issued without `scanning` in a non-empty module list therefore does
-not scan — include it, as the example below does.
+Without a license in force (none installed, expired past its grace, or one that
+does not verify) RiftScope runs as the free **Community** edition: 2 tester
+seats, 5 active targets, 1 concurrent scan, built-in checks and watermarked
+reports, with no definition updates. Safety controls and signing in are never
+gated, and nothing that exists is taken away when a license lapses: limits stop
+additions only.
 
-Module keys: `scanning`, `focus` (spec-driven function catalog), `reporting`.
+- A refused action answers `403` with `code` `feature` (it names the feature and
+  the edition that has it), `limit` (with `used` and `max`) or `entitlement`
+  (a content bundle the license does not cover).
+- **Bind a license to this installation** for air-gapped sites: the
+  installation ID (`rsi_…`) is on **System → Licensing & Offline**; the vendor
+  issues the license for it, and it is refused anywhere else.
+- `GET /api/system/entitlements` shows what is allowed and how much of each
+  limit is used.
+
+The license is checked wherever work starts, not only where a plan is made:
+planning, approving, a queued scan starting, a schedule firing and a retest. The
+full model, the feature matrix and the license format are in
+[`docs/licensing.md`](../docs/licensing.md).
+
+---
+
+### Which key is trusted
+
+`api/app/offline/trust.py` decides, in this order:
+
+1. **Keys built into the build** — every `*.pem` under `api/vendor-keys/`. They
+   travel with the code into the image, and when there is one they are the
+   **only** trust roots: `RS_VENDOR_PUBLIC_KEY` cannot add to or replace them, in
+   any environment. Build release images this way, so an installation cannot be
+   pointed at a key of its own and sign itself a license:
+
+   ```bash
+   cp vendor-license-public.pem api/vendor-keys/vendor-2026.pem
+   docker compose -f deploy/docker-compose.offline.yml build
+   ```
+
+2. **`RS_VENDOR_PUBLIC_KEY`** — used only when nothing is built in (a build from
+   source).
+3. **The development key** (`deploy/dev-keys/`, private half in the repository) —
+   only with `RS_TRUST_DEV_VENDOR_KEY=true`, only when `RS_ENV` is a development
+   environment, never beside built-in keys.
+
+With no key at all, nothing verifies: no license installs, no bundle imports, and
+RiftScope runs as Community. **System → Licensing & Offline** shows the trusted
+keys and where each comes from.
 
 ---
 
@@ -179,7 +235,10 @@ curl -u "$ADMIN" -X POST http://localhost:8080/api/system/bundles \
 
 Import **verifies the signature** against the vendor public key, checks the
 schema version is supported, re-hashes every content file (tamper detection),
-and **refuses downgrades** below the installed version. The verified content is
+and **refuses downgrades** below the installed version. It also needs a license
+that includes definition updates (Standard or above), and a bundle made after
+the license's update end date (`updates.until`, else its expiry) is refused:
+definitions freeze, they are not removed. The verified content is
 written to the `offline-data` volume and recorded as the active bundle.
 
 ---
@@ -235,15 +294,24 @@ newer bundle, analyse an app again to check it against the new entries.
 
 ### Issue a license
 
+Production licenses come from the Update Server, which issues them from plans.
+For development and tests, `tools/riftlicense.py` signs one directly:
+
 ```bash
 uv run python tools/riftlicense.py issue \
   --key /path/to/vendor-private.pem \
-  --org "Acme Corp" --cap 50 \
-  --modules scanning,focus,reporting \
-  --expires 2027-01-01 -o acme.riftlicense
+  --org "Acme Corp" --edition professional --seats 10 --targets 250 \
+  --add-ons mobile --expires 2027-01-01 -o acme.riftlicense
 
 uv run python tools/riftlicense.py verify --pub vendor-public.pem acme.riftlicense
 ```
+
+Without `--edition` it issues a license in the format that predates editions
+(`--cap` and `--modules`).
+
+`--activation-required` makes it one to activate. `riftlicense key FILE` prints a
+license as a key, and `riftlicense activate --key … --license FILE --request
+RSR1-… -o bound.riftlicense` binds it to an installation by hand.
 
 ---
 
@@ -285,9 +353,10 @@ to pack bundles and issue licenses straight from the HSM. Export the matching
 
 Operational notes:
 
-- Rotation: issue the new public key as `RS_VENDOR_PUBLIC_KEY`, re-sign the
-  current bundle + licenses with the new key, import/install them, then retire
-  the old key. Each signed artifact records the signing `key_id` (SHA-256 of the
+- Rotation: trust the new key beside the old one (a second file in
+  `api/vendor-keys/`, or a second PEM block in `RS_VENDOR_PUBLIC_KEY`), issue
+  new bundles and licenses with the new key, and drop the old key once every
+  install has them. Each signed artifact records the signing `key_id` (SHA-256 of the
   public key) in its manifest for audit.
 - Access to the signing function should itself be logged in your KMS/HSM audit
   trail, independent of RiftScope's hash-chained audit log.
@@ -310,7 +379,7 @@ To keep scans running across api restarts, run them in a second process:
 1. Set **`RS_SCAN_WORKER=external`** on the api. It then only queues approved
    scans; it never executes one.
 2. Start a worker from the same image with the same database settings:
-   `python -m app.worker` (`uv run python -m app.worker` in the images here).
+   `python -m app.worker`.
    The root `compose.yaml` has it as the `worker` service, to copy.
 3. If you use Nuclei templates or content bundles, mount the **same content
    volume** (`RS_OFFLINE_DATA_DIR`) in both containers — the api stores what you
@@ -473,9 +542,18 @@ Defense in depth on the host:
   **denies egress by default** and allows only the target hosts/IPs named in the
   active project's signed Rules of Engagement.
 - The `data` network is already `internal: true`; keep it that way.
+- **Hold the external engines to the scope proxy at the network layer.** Nuclei
+  and ZAP are other people's programs. RiftScope hands Nuclei only templates
+  that speak HTTP alone (a template with an `http:` and a `tcp:` block would
+  otherwise send the second straight out, past the proxy), but a firewall does
+  not depend on knowing every such behaviour. Where the engines run (the
+  `worker`, or the `api` without one), allow outbound connections only from the
+  service user to the authorized targets, for example with an `nftables` rule
+  on the host that drops forwarded traffic from that container to anything else.
 - Terminate TLS in front of `web` (reverse proxy or the host) and set
   `RS_COOKIE_SECURE=true`.
-- Content and entitlement never require egress — if the host sees RiftScope
-  attempting any connection other than to a declared target, treat it as a
-  signal worth investigating.
+- Content and entitlement never require egress, with one exception an
+  administrator starts by hand: **Activate online** calls `RS_UPDATE_SERVER_URL`
+  when it is set. Otherwise, if the host sees RiftScope attempting any connection
+  other than to a declared target, treat it as a signal worth investigating.
 ```

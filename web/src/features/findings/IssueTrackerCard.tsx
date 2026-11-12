@@ -4,6 +4,8 @@ import { useState } from "react";
 
 import { Badge, Button, Checkbox, Label } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
@@ -25,6 +27,8 @@ export function IssueTrackerCard({ finding: f }: { finding: Finding }) {
     queryKey: ["finding-issue", f.id],
     queryFn: () => api.get<FindingIssue>(`/findings/${f.id}/issue`),
   });
+  // Filing and syncing need the edition; asked only when there is a tracker to use.
+  const licensed = useEntitlements({ enabled: canTriage && !!query.data?.tracker }).has("trackers");
 
   const done = (data: FindingIssue) => {
     qc.setQueryData(["finding-issue", f.id], data);
@@ -61,9 +65,12 @@ export function IssueTrackerCard({ finding: f }: { finding: Finding }) {
   return (
     <div className="rounded-[var(--radius-md)] border border-border p-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="label-mono flex items-center gap-1.5">
-          <Ticket className="size-3.5" aria-hidden />
-          Issue tracker
+        <div className="flex items-center gap-2">
+          <div className="label-mono flex items-center gap-1.5">
+            <Ticket className="size-3.5" aria-hidden />
+            Issue tracker
+          </div>
+          {canTriage && tracker && <EditionBadge feature="trackers" />}
         </div>
         {link ? (
           <Badge tone={link.state === "closed" ? "accent" : "outline"} mono>
@@ -88,7 +95,7 @@ export function IssueTrackerCard({ finding: f }: { finding: Finding }) {
               </a>
             </Button>
             {canTriage && tracker === link.provider && (
-              <Button size="sm" variant="ghost" loading={sync.isPending} onClick={() => sync.mutate()}>
+              <Button size="sm" variant="ghost" loading={sync.isPending} disabled={!licensed} onClick={() => sync.mutate()}>
                 <RefreshCw />
                 Sync
               </Button>
@@ -125,7 +132,7 @@ export function IssueTrackerCard({ finding: f }: { finding: Finding }) {
               </p>
             </div>
           </div>
-          <Button size="sm" loading={create.isPending} onClick={() => create.mutate()}>
+          <Button size="sm" loading={create.isPending} disabled={!licensed} onClick={() => create.mutate()}>
             <Ticket />
             Create {tracker ? TRACKER[tracker] : ""} issue
           </Button>

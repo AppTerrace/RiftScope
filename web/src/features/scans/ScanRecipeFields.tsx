@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { Checkbox, Field, Input, Label, Segmented, Switch } from "@/components/ui";
+import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
@@ -10,7 +11,9 @@ import type { RecipeDraft } from "./recipe";
 
 /** The "what to run" part of a preset or a schedule: profile, intensity, an
  *  optional check selection, an optional rate, and Nuclei. Destructive testing
- *  is deliberately not here — it is decided per scan, never saved. */
+ *  is deliberately not here — it is decided per scan, never saved. What the
+ *  edition lacks is marked, not refused: a recipe is saved as configuration,
+ *  and the license is checked when a scan runs. */
 export function ScanRecipeFields({
   idPrefix,
   value,
@@ -43,12 +46,15 @@ export function ScanRecipeFields({
     <div className="space-y-3">
       <div>
         <Label className="mb-1.5 block">Profile</Label>
-        <Segmented<ScanProfile>
-          label="Scan profile"
-          value={value.profile}
-          onChange={(profile) => set({ profile })}
-          options={profiles.map((p) => ({ value: p, label: SCAN_PROFILE[p].label }))}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented<ScanProfile>
+            label="Scan profile"
+            value={value.profile}
+            onChange={(profile) => set({ profile })}
+            options={profiles.map((p) => ({ value: p, label: SCAN_PROFILE[p].label }))}
+          />
+          {profiles.includes("focus") && <EditionBadge feature="focus" />}
+        </div>
         <p className="mt-1 text-xs text-fg-subtle">{SCAN_PROFILE[value.profile].hint}</p>
       </div>
       <div>
@@ -137,6 +143,7 @@ export function ScanRecipeFields({
         />
         <span>Include Nuclei templates</span>
         <span className="text-xs text-fg-subtle">when the engine is available</span>
+        <EditionBadge feature="scan.nuclei" />
       </div>
 
       <div className="flex items-center gap-2 text-sm text-fg">
@@ -151,6 +158,7 @@ export function ScanRecipeFields({
         />
         <span>Include ZAP passive scan</span>
         <span className="text-xs text-fg-subtle">when the engine is available</span>
+        <EditionBadge feature="scan.zap" />
       </div>
 
       <div className="flex items-center gap-2 text-sm text-fg">

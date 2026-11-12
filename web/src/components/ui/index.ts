@@ -1,8 +1,10 @@
 export * from "./Checkbox";
+export * from "./CopyField";
 export * from "./Avatar";
 export * from "./Badge";
 export * from "./Button";
 export * from "./Dialog";
+export * from "./EditionMarker";
 export * from "./DropdownMenu";
 export * from "./Input";
 export * from "./Kbd";
@@ -22,3 +24,4 @@ export * from "./Tabs";
 export * from "./Toast";
 export * from "./Tooltip";
 export * from "./UploadStatus";
+export * from "./UsageMeter";

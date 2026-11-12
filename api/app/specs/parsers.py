@@ -71,6 +71,9 @@ class ParsedFunction:
     source_section: str = ""
 
 
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
+
+
 def clean_text(value: str) -> str:
     """Drop characters the database cannot store (NUL, lone surrogates)."""
     return _UNSTORABLE_RE.sub("", value)
@@ -131,8 +134,8 @@ def fit(fn: ParsedFunction) -> ParsedFunction | None:
     path = clean_text(fn.path).strip()
     if not _METHOD_RE.match(method) or len(method) > MAX_METHOD:
         return None
-    if not path or len(path) > MAX_PATH:
-        return None
+    if not path or len(path) > MAX_PATH or _CONTROL_RE.search(path):
+        return None  # a line break or control character is never part of a path
     name = _shorten(clean_text(fn.name), MAX_NAME) or f"{method} {path}"[:MAX_NAME]
     return ParsedFunction(
         name=name,

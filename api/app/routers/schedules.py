@@ -14,6 +14,7 @@ from sqlalchemy import select
 from app import audit
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
+from app.entitlements import Feature, require_feature
 from app.enums import TargetType
 from app.gate import MOBILE_APP_REASON
 from app.models import ScanSchedule, User
@@ -142,6 +143,7 @@ def list_schedules(target_id: uuid.UUID, user: Reader, db: DbSession) -> list[Sc
     "/targets/{target_id}/schedules",
     response_model=ScanScheduleOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.SCAN_SCHEDULES)],
 )
 def create_schedule(
     target_id: uuid.UUID, body: ScanScheduleIn, actor: Runner, db: DbSession, request: Request
@@ -182,7 +184,11 @@ def get_schedule(schedule_id: uuid.UUID, user: Reader, db: DbSession) -> ScanSch
     return schedule_out(db, _get(db, user, schedule_id))
 
 
-@router.put("/schedules/{schedule_id}", response_model=ScanScheduleOut)
+@router.put(
+    "/schedules/{schedule_id}",
+    response_model=ScanScheduleOut,
+    dependencies=[require_feature(Feature.SCAN_SCHEDULES)],
+)
 def update_schedule(
     schedule_id: uuid.UUID, body: ScanScheduleIn, actor: Runner, db: DbSession, request: Request
 ) -> ScanScheduleOut:
@@ -222,7 +228,9 @@ def update_schedule(
 # A standing approval lets scans run unattended, so a person gives it — never
 # an API token.
 @router.post(
-    "/schedules/{schedule_id}/approve", response_model=ScanScheduleOut, dependencies=[HumanOnly]
+    "/schedules/{schedule_id}/approve",
+    response_model=ScanScheduleOut,
+    dependencies=[HumanOnly, require_feature(Feature.SCAN_SCHEDULES)],
 )
 def approve_schedule(
     schedule_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
@@ -280,7 +288,11 @@ def _set_enabled(
     return schedule_out(db, sched)
 
 
-@router.post("/schedules/{schedule_id}/enable", response_model=ScanScheduleOut)
+@router.post(
+    "/schedules/{schedule_id}/enable",
+    response_model=ScanScheduleOut,
+    dependencies=[require_feature(Feature.SCAN_SCHEDULES)],
+)
 def enable_schedule(
     schedule_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
 ) -> ScanScheduleOut:
@@ -304,7 +316,11 @@ def delete_schedule(schedule_id: uuid.UUID, actor: Runner, db: DbSession, reques
     db.commit()
 
 
-@router.post("/schedules/{schedule_id}/run", response_model=ScanScheduleOut)
+@router.post(
+    "/schedules/{schedule_id}/run",
+    response_model=ScanScheduleOut,
+    dependencies=[require_feature(Feature.SCAN_SCHEDULES)],
+)
 def run_schedule_now(
     schedule_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
 ) -> ScanScheduleOut:

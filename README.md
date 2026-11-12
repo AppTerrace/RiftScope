@@ -146,6 +146,48 @@ The `/gallery` page renders every token and component.
 - **API tokens** (`Authorization: Bearer rs_…`) act as their owner but can
   never approve or grant — see below.
 
+## Licensing
+
+RiftScope is sold by **edition** and **term**, metered by **tester seats** (users
+who can run scans: Admin, Lead, Tester) with a pool of **active targets**
+(targets in projects that are not closed) and a ceiling on **concurrent scans**.
+The full model, the feature matrix and the license format are in
+[`docs/licensing.md`](docs/licensing.md).
+
+| | Community | Standard | Professional | Enterprise |
+|---|---|---|---|---|
+| License | none | signed | signed | signed |
+| Seats / active targets / concurrent scans | 2 / 5 / 1 | 5 / 50 / 2 | 10 / 250 / 4 | as licensed |
+| Adds | built-in checks, triage, retests, watermarked reports | authenticated scanning, Nuclei, ZAP, schedules, API tokens, notifications, definition updates, unwatermarked reports | Focus scans, issue-tracker sync, model-backed AI, SSO provisioning, client viewers, unlimited organizations | the Mobile module (an add-on below), every limit by contract |
+
+Terms are `subscription`, `perpetual` (use never ends; updates run until the
+maintenance date), `trial` (watermarked) and `engagement` (30 or 90 days, for one
+assessment). Without a license in force — none installed, expired past its
+14-day grace, or one that does not verify — the install runs as Community. The
+authorization gate, the kill switch and every other safety control, and signing
+in, are never gated; limits stop additions, never what exists.
+
+Licenses are issued by hand on the Update Server and checked offline. Each comes
+as a `.riftlicense` file or as a **license key** to paste (`RSK1-…`), the same
+signed document as text. A license can require **activation**: within 30 days the
+installation's request (`RSR1-…`, under **System → Licensing & Offline**) goes to
+the vendor, whose activation key binds the license to that installation; no
+network is needed on either side. An install that can reach the vendor's Update
+Server (`RS_UPDATE_SERVER_URL`) can do the same with **Activate online**
+(`docs/licensing.md` §8).
+
+Which vendor key signs them is settled by the build, not the configuration: a
+key under `api/vendor-keys/` travels into the image and cannot be replaced by an
+environment variable. A build from source takes it from `RS_VENDOR_PUBLIC_KEY`,
+and with no key runs as Community. The development key in the repository is
+trusted only when `RS_TRUST_DEV_VENDOR_KEY=true` in a development environment
+(`deploy/README.md`, *Which key is trusted*).
+
+`api/app/entitlements.py` holds the matrix. A route that starts gated work
+declares the feature it needs, and `tests/test_entitlements.py` fails when a
+route that changes state has no license decision. Work that starts later (an
+approved scan, a schedule) is checked again when it starts.
+
 ## Build phases
 
 - **Phase 0 — Foundation** *(current)*: scaffold, Docker Compose, CI, token-based
@@ -593,7 +635,12 @@ The `/gallery` page renders every token and component.
 - **Scope is host and port** *(done)*: the target's port plus 80 and 443. The
   egress policy, the built-in client and the forward proxy all refuse another
   port. Nuclei runs with `-pt http`, because its other protocol types open
-  their own sockets and bypass the scope proxy. Addresses are judged in their
+  their own sockets and bypass the scope proxy, and it is given only the
+  templates that speak HTTP alone (`scanning/nuclei_screen.py`): a template
+  with an `http:` block and a `tcp:`, `javascript:` or other block counts as
+  HTTP to Nuclei, which would run both. A scan says how many it held back.
+  For defence in depth, run the worker where only the scope proxy can reach
+  the network (`deploy/README.md`). Addresses are judged in their
   IPv4 form when written as IPv4-mapped IPv6, and shared address space
   (100.64.0.0/10) is not treated as public.
 - **Scan queue and concurrency** *(done)*: an approved scan starts through a

@@ -91,9 +91,9 @@ class UploadKind:
     max_bytes: Callable[[], int]
     # What an oversized file is told, e.g. "APK exceeds 200 MB".
     noun: str
-    # The endpoint that takes it changes scan data, so a lapsed license refuses
-    # it — said when the upload begins rather than after the file was sent.
-    mutation: bool = False
+    # The license feature the endpoint that takes it needs (app/entitlements.py),
+    # checked when the upload begins rather than after the file was sent.
+    feature: str | None = None
 
     def too_large(self) -> str:
         return f"{self.noun} exceeds {self.max_bytes() // MB} MB"
@@ -104,7 +104,7 @@ APK = UploadKind(
     Permission.SCANS_RUN,
     lambda: get_settings().apk_max_mb * MB,
     "APK",
-    mutation=True,
+    feature="mobile",
 )
 # A generous cap: the full Nuclei template library is well under this.
 MAX_TEMPLATES_BYTES = 300 * MB
@@ -113,9 +113,19 @@ MAX_TEMPLATES_BYTES = 300 * MB
 MAX_BUNDLE_BYTES = 2048 * MB
 
 NUCLEI_TEMPLATES = UploadKind(
-    "nuclei_templates", Permission.SYSTEM_MANAGE, lambda: MAX_TEMPLATES_BYTES, "Archive"
+    "nuclei_templates",
+    Permission.SYSTEM_MANAGE,
+    lambda: MAX_TEMPLATES_BYTES,
+    "Archive",
+    feature="scan.nuclei",
 )
-BUNDLE = UploadKind("bundle", Permission.SYSTEM_MANAGE, lambda: MAX_BUNDLE_BYTES, "Bundle")
+BUNDLE = UploadKind(
+    "bundle",
+    Permission.SYSTEM_MANAGE,
+    lambda: MAX_BUNDLE_BYTES,
+    "Bundle",
+    feature="content.updates",
+)
 
 KINDS: dict[str, UploadKind] = {k.name: k for k in (APK, NUCLEI_TEMPLATES, BUNDLE)}
 

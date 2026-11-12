@@ -26,6 +26,8 @@ import {
   Tr,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { FeatureNote } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { dateTime } from "@/lib/format";
 import { CATALOG_STATUS, DATA_SENSITIVITY, SPEC_FORMAT } from "@/lib/labels";
@@ -78,6 +80,8 @@ export function SpecCatalogDialog({
 }) {
   const { can } = useAuth();
   const canRun = can("scans:run");
+  // Building and approving a catalog need the edition; reading one never does.
+  const licensed = useEntitlements().has("focus");
   const qc = useQueryClient();
 
   // specId / ingestOverride hold the user's explicit choices; the active values
@@ -125,6 +129,7 @@ export function SpecCatalogDialog({
         }
       >
         <div className="space-y-4">
+          <FeatureNote feature="focus">Catalogs already built stay readable.</FeatureNote>
           {/* Spec selector + new */}
           {specs.data && specs.data.length > 0 && (
             <div className="flex items-center gap-2">
@@ -141,7 +146,12 @@ export function SpecCatalogDialog({
                 </SelectContent>
               </Select>
               {canRun && (
-                <Button size="sm" variant={ingesting ? "primary" : "secondary"} onClick={() => setIngestOverride(true)}>
+                <Button
+                  size="sm"
+                  variant={ingesting ? "primary" : "secondary"}
+                  disabled={!licensed}
+                  onClick={() => setIngestOverride(true)}
+                >
                   <Plus /> New spec
                 </Button>
               )}
@@ -149,11 +159,17 @@ export function SpecCatalogDialog({
           )}
 
           {ingesting ? (
-            <IngestForm target={target} onIngested={onIngested} canCancel={!!specs.data?.length} onCancel={() => setIngestOverride(false)} />
+            <IngestForm
+              target={target}
+              onIngested={onIngested}
+              canCancel={!!specs.data?.length}
+              onCancel={() => setIngestOverride(false)}
+              licensed={licensed}
+            />
           ) : detail.isPending && activeSpecId ? (
             <LoadingState label="Loading catalog" />
           ) : detail.data ? (
-            <Catalog key={detail.data.id} spec={detail.data} canRun={canRun} onApproved={invalidate} />
+            <Catalog key={detail.data.id} spec={detail.data} canRun={canRun} licensed={licensed} onApproved={invalidate} />
           ) : !specs.isPending && (specs.data?.length ?? 0) === 0 ? (
             <EmptyState
               icon={ListChecks}
@@ -172,11 +188,13 @@ function IngestForm({
   onIngested,
   canCancel,
   onCancel,
+  licensed,
 }: {
   target: Target;
   onIngested: (s: SpecDocumentDetail) => void;
   canCancel: boolean;
   onCancel: () => void;
+  licensed: boolean;
 }) {
   const [tab, setTab] = useState<"paste" | "upload">("paste");
   const [filename, setFilename] = useState("spec.md");
@@ -230,7 +248,7 @@ function IngestForm({
               size="sm"
               variant="primary"
               loading={ingestText.isPending}
-              disabled={!content.trim() || !filename.trim()}
+              disabled={!licensed || !content.trim() || !filename.trim()}
               onClick={() => ingestText.mutate()}
             >
               <FileUp /> Build catalog
@@ -255,7 +273,13 @@ function IngestForm({
             <p className="text-sm text-fg-muted">Markdown, OpenAPI (JSON/YAML), Postman, DOCX or PDF.</p>
             <div className="flex items-center gap-2">
               {canCancel && <Button size="sm" onClick={onCancel}>Cancel</Button>}
-              <Button size="sm" variant="primary" loading={ingestFile.isPending} onClick={() => fileRef.current?.click()}>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={ingestFile.isPending}
+                disabled={!licensed}
+                onClick={() => fileRef.current?.click()}
+              >
                 <Upload /> Choose file
               </Button>
             </div>
@@ -269,10 +293,12 @@ function IngestForm({
 function Catalog({
   spec,
   canRun,
+  licensed,
   onApproved,
 }: {
   spec: SpecDocumentDetail;
   canRun: boolean;
+  licensed: boolean;
   onApproved: () => void;
 }) {
   const qc = useQueryClient();
@@ -361,6 +387,7 @@ function Catalog({
             size="sm"
             variant="primary"
             loading={approve.isPending}
+            disabled={!licensed}
             onClick={() => approve.mutate()}
           >
             <Check /> {checked.size === 0 ? `Exclude all ${all}` : `Approve ${checked.size} of ${all}`}

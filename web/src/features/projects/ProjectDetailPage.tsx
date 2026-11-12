@@ -49,6 +49,8 @@ import { PendingLetters, VerifyWithLetterDialog } from "@/features/targets/Share
 import { TargetAddress } from "@/features/targets/TargetAddress";
 import { TargetSubtitle, TargetTypeLabel } from "@/features/targets/TargetTypeLabel";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, dateTime, displayAddress, utcTime, zonedTime } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS, SCAN_STATUS, VERIFICATION_STATUS } from "@/lib/labels";
@@ -335,6 +337,8 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
   const canManage = can("projects:manage");
   const roeComplete = !!e.roe_document && !!e.roe_signed_by && !!e.roe_signed_on;
   const editable = canManage && e.status !== "closed" && roeComplete;
+  // Granting needs the edition; revoking never does.
+  const licensed = useEntitlements().has("scan.destructive");
 
   const toggle = useMutation({
     mutationFn: (on: boolean) =>
@@ -357,15 +361,18 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
         eyebrow="Authorization"
         title="Destructive testing"
         actions={
-          e.allow_destructive ? (
-            <Badge tone="danger" mono>
-              <Swords /> enabled
-            </Badge>
-          ) : (
-            <Badge tone="outline" mono>
-              off
-            </Badge>
-          )
+          <>
+            <EditionBadge feature="scan.destructive" />
+            {e.allow_destructive ? (
+              <Badge tone="danger" mono>
+                <Swords /> enabled
+              </Badge>
+            ) : (
+              <Badge tone="outline" mono>
+                off
+              </Badge>
+            )}
+          </>
         }
       />
       <PanelBody className="space-y-3">
@@ -380,7 +387,7 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
             <Switch
               checked={e.allow_destructive}
               onCheckedChange={(on) => toggle.mutate(on)}
-              disabled={toggle.isPending}
+              disabled={toggle.isPending || (!licensed && !e.allow_destructive)}
               aria-label="Allow destructive scans"
               className="data-[state=checked]:border-danger data-[state=checked]:bg-danger"
             />
