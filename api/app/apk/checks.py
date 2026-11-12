@@ -29,7 +29,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime
 
+from app import secret_patterns
 from app.apk import axml
 from app.apk import rules as apk_rules
 from app.apk.container import ApkArchive, Incomplete
@@ -78,6 +80,9 @@ class NetworkConfig:
     # Where cleartextTrafficPermitted is given as a reference to a resource
     # (@bool/…) rather than a value: what it says was not read.
     unread_flags: list[str] = field(default_factory=list)
+    # Pin sets whose expiration date has passed, as "domains (expired DATE)".
+    # Past that date the platform stops enforcing the pins, silently.
+    expired_pins: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -359,6 +364,8 @@ _MANIFEST_VERDICT_ATTRS = frozenset(
         # check did not judge.
         "name",
         "scheme",
+        # A web link whose verification could not be read is not unverified.
+        "autoVerify",
     }
 )
 
@@ -590,6 +597,166 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             references=[f"{_DOCS}/training/app-links", _cwe(939)],
         )
 
+    unverified: dict[str, list[str]] = {}
+    for c in m.components:
+        if c.exported and c.enabled:
+            for host in c.unverified_web_hosts:
+                unverified.setdefault(host, []).append(c.name)
+    if unverified:
+        yield _finding(
+            ctx,
+            MANIFEST,
+            "unverified_app_links",
+            title="Web links the app opens are not verified (no autoVerify)",
+            description=(
+                f"The app registers itself for web links to {len(unverified)} host(s) "
+                "without asking Android to verify that it owns them. Up to Android 11 any "
+                "other app can register the same links and be offered to the user in their "
+                "place — and receive what they carry: a sign-in code, a password-reset or "
+                "invitation token. From Android 12 unverified links open in the browser "
+                "instead, so the app's own links stop reaching it."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.MEDIUM,
+            cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+            evidence="\n".join(
+                f"{host} → {_listed(sorted(set(names)), 4)} (intent filter without "
+                'android:autoVerify="true")'
+                for host, names in sorted(unverified.items())[:20]
+            ),
+            remediation=(
+                'Add android:autoVerify="true" to each intent filter for your https:// links and '
+                "publish a Digital Asset Links file at "
+                "https://<host>/.well-known/assetlinks.json naming this app's package and "
+                "signing certificate. Check the result with: adb shell pm get-app-links <package>"
+            ),
+            references=[f"{_DOCS}/training/app-links/verify-android-applinks", _cwe(939)],
+        )
+
+    yield from _provider_paths(ctx)
+
+    if m.shared_user_id:
+        yield _finding(
+            ctx,
+            MANIFEST,
+            "shared_user_id",
+            title="App shares its user ID with other apps (android:sharedUserId)",
+            description=(
+                f'The manifest sets android:sharedUserId="{m.shared_user_id}". Every app signed '
+                "with the same key that names the same ID runs as one Linux user: they read "
+                "each other's private files and databases and hold each other's permissions. "
+                "The sandbox between them is gone, so a flaw in the weakest of those apps is a "
+                "flaw in all of them. The attribute is deprecated since Android 10."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cvss="CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:N",
+            evidence=f'<manifest android:sharedUserId="{m.shared_user_id}">',
+            remediation=(
+                "Stop sharing the user ID: share data between your apps through a content "
+                "provider or a bound service guarded by a signature-level permission instead. "
+                'An app already installed can migrate with android:sharedUserMaxSdkVersion="32", '
+                "which drops the shared ID for new installs."
+            ),
+            references=[f"{_DOCS}/guide/topics/manifest/manifest-element#uid", _cwe(668)],
+        )
+
+
+# The elements of a FileProvider paths file, with what each one's root is.
+_PROVIDER_ROOTS = {
+    "root-path": "the device's whole file system",
+    "files-path": "the app's private files directory",
+    "cache-path": "the app's private cache directory",
+    "external-path": "shared storage",
+    "external-files-path": "the app's directory on shared storage",
+    "external-cache-path": "the app's cache directory on shared storage",
+    "external-media-path": "the app's media directory on shared storage",
+}
+# Shared storage and the cache directories are not private to begin with.
+_PRIVATE_ROOTS = frozenset({"root-path", "files-path"})
+
+
+def _provider_paths(ctx: Context) -> Iterator[RawFinding]:
+    """FileProviders whose paths file hands out a whole directory tree.
+
+    A FileProvider turns a file into a content:// URI the app can grant to
+    another app. Its paths file says which directories it may serve; one that
+    names a root (``<root-path>``, or ``path="."`` under the private files
+    directory) lets any URI the app can be brought to grant — through an
+    Intent it forwards, a path it takes from outside — reach every file
+    there, databases and tokens included."""
+    broad: list[str] = []
+    worst = Severity.LOW
+    for c in ctx.manifest.components:
+        if c.kind != "provider" or not c.enabled or c.provider_paths == "":
+            continue
+        name = c.provider_paths
+        if name is None or not ctx.apk.has(name):
+            ctx.unfinished(
+                MANIFEST,
+                f"the paths file of the FileProvider {_short(c.name)} could not be found",
+            )
+            continue
+        try:
+            root = axml.parse(ctx.apk.read(name, MAX_NSC_BYTES))
+        except (Incomplete, axml.AxmlError) as e:
+            ctx.unfinished(MANIFEST, f"{name} could not be read ({e})")
+            continue
+        if root.truncated:
+            ctx.unfinished(MANIFEST, f"{name} stops before its end: what follows was not read")
+        for el in root.walk():
+            if el.tag not in _PROVIDER_ROOTS:
+                continue
+            path = _text(el, "path").strip()
+            whole = path.strip("/") in ("", ".")
+            if el.tag != "root-path" and not (whole and el.tag in _PRIVATE_ROOTS):
+                continue
+            if el.tag == "root-path" and whole:
+                worst = Severity.MEDIUM
+            line = (
+                f'{_short(c.name)}: <{el.tag} name="{_text(el, "name")[:60]}" '
+                f'path="{path[:120]}"/> — '
+                + (f"all of {_PROVIDER_ROOTS[el.tag]}" if whole else f"{path[:120]} under the root")
+            )
+            if line not in broad and len(broad) < 20:
+                broad.append(line)
+    if not broad:
+        return
+    yield _finding(
+        ctx,
+        MANIFEST,
+        "file_provider_paths",
+        title="FileProvider can share a whole directory tree",
+        description=(
+            "A FileProvider's paths file lets it serve "
+            + (
+                "any file on the device the app can read"
+                if worst == Severity.MEDIUM
+                else "every file under a root of the app's storage"
+            )
+            + ". The provider is not open to other apps by itself: a file leaves only when "
+            "the app grants a URI for it. But whatever makes the app grant one for a path "
+            "it did not choose — an Intent it passes on, a file name taken from a link or a "
+            "message — then reaches the app's private databases, preferences and tokens, "
+            "not only the files meant for sharing."
+        ),
+        severity=worst,
+        confidence=Confidence.MEDIUM,
+        cvss=(
+            "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:L/A:N"
+            if worst == Severity.MEDIUM
+            else "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N"
+        ),
+        evidence="\n".join(broad),
+        remediation=(
+            "List only the directories that hold files meant for sharing (for example "
+            '<files-path name="shared" path="shared/"/>), keep everything else outside them, '
+            "and never use <root-path>. Grant URIs for files the app itself chose, with "
+            "FLAG_GRANT_READ_URI_PERMISSION only, and revoke them when done."
+        ),
+        references=[f"{_DOCS}/reference/androidx/core/content/FileProvider", _RISKS, _cwe(552)],
+    )
+
 
 # ── apk_network ──────────────────────────────────────────────────────────────
 
@@ -617,11 +784,16 @@ def _user_anchors(el: axml.Element) -> bool:
     )
 
 
-def read_network_config(data: bytes, path: str) -> NetworkConfig:
+_PIN_DATE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+
+
+def read_network_config(data: bytes, path: str, today: date | None = None) -> NetworkConfig:
     """The parts of a network security configuration the checks need.
-    ``debug-overrides`` is ignored: it applies only to a debuggable build."""
+    ``debug-overrides`` is ignored: it applies only to a debuggable build.
+    ``today`` is the day pin expiry is judged against (now, unless given)."""
     root = axml.parse(data)
     cfg = NetworkConfig(path=path, truncated=root.truncated)
+    today = today or datetime.now(UTC).date()
 
     def cleartext(el: axml.Element, where: str) -> bool | None:
         attr = el.attrs.get("cleartextTrafficPermitted")
@@ -651,6 +823,18 @@ def read_network_config(data: bytes, path: str) -> NetworkConfig:
         if _user_anchors(el):
             cfg.user_ca = True
             cfg.user_ca_where.append("domain-config")
+        pins = el.first("pin-set")
+        if pins is not None and pins.all("pin"):
+            when = _PIN_DATE.match(_text(pins, "expiration").strip())
+            try:
+                expired = when is not None and date(*map(int, when.groups())) <= today
+            except ValueError:  # not a day of the calendar: the platform ignores it too
+                expired = False
+            if expired and when is not None and len(cfg.expired_pins) < 20:
+                real = [n for n in names if not n.startswith("(")]
+                cfg.expired_pins.append(
+                    f"{_listed(real, 4) or 'a domain-config'} (expired {when.group(0)})"
+                )
         for child in el.all("domain-config"):
             domains(child, allowed)
 
@@ -876,6 +1060,33 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
                 '<certificates src="system"/>.'
             ),
             references=[_NSC_DOC, _cwe(295)],
+        )
+
+    if cfg is not None and cfg.expired_pins:
+        yield _finding(
+            ctx,
+            NETWORK,
+            "pin_set_expired",
+            title="Certificate pinning has expired and is no longer enforced",
+            description=(
+                "The network security configuration pins the certificates of some domains, "
+                "with an expiration date that has passed. After that date Android stops "
+                "checking the pins — by design, so that an app nobody updates keeps working — "
+                "and the connections fall back to trusting any certificate authority the "
+                "device trusts. The protection the pins were added for is gone, without any "
+                "sign of it in the app."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+            evidence=f"{cfg.path}: <pin-set> for " + "; ".join(cfg.expired_pins[:10]),
+            remediation=(
+                "Ship a release whose <pin-set> has a later expiration and the current pins — "
+                "with a backup pin for the key you would rotate to — and set a reminder well "
+                "before the new date. If pinning is no longer wanted, remove the <pin-set> so "
+                "the configuration says what is enforced."
+            ),
+            references=[f"{_NSC_DOC}#CertificatePinning", _cwe(295)],
         )
 
     hosts = ctx.corpus.http_hosts
@@ -1107,121 +1318,7 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
 # ── apk_secrets ──────────────────────────────────────────────────────────────
 
 
-@dataclass(frozen=True)
-class _SecretRule:
-    label: str
-    severity: Severity
-    confidence: Confidence
-    cvss: str
-    risk: str
-    fix: str
-
-
-_C_HIGH = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
 _C_MED = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N"
-_C_LOW = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"
-
-_SECRET_RULES: dict[str, _SecretRule] = {
-    "private_key": _SecretRule(
-        "private key",
-        Severity.HIGH,
-        Confidence.MEDIUM,
-        _C_HIGH,
-        "Whatever that key signs or decrypts — API requests, tokens, stored data — can be "
-        "forged or read by anyone who unpacks the app.",
-        "Generate keys on the device in the Android Keystore, or keep the private half on your "
-        "server. Replace this key: it has been published.",
-    ),
-    "aws_access_key": _SecretRule(
-        "AWS access key ID",
-        Severity.HIGH,
-        Confidence.MEDIUM,
-        _C_HIGH,
-        "An access key ID is half of a long-lived AWS credential, and the secret half is "
-        "usually stored next to it. With both, anyone can act in the AWS account as that "
-        "identity.",
-        "Deactivate the key in IAM and look at what it was used for. Give the app short-lived, "
-        "narrowly scoped credentials at run time instead (Amazon Cognito identity pools, or "
-        "pre-signed URLs issued by your backend).",
-    ),
-    "google_api_key": _SecretRule(
-        "Google API key",
-        Severity.LOW,
-        Confidence.HIGH,
-        _C_LOW,
-        "A Google API key in an app is expected for some services (Maps, Firebase) and is not "
-        "secret, but an unrestricted one can be copied and used from anywhere, for any enabled "
-        "API, on your bill and quota.",
-        "In Google Cloud Console restrict the key to this app (package name and signing "
-        "certificate SHA-1) and to the APIs it needs. Keys for server-side APIs do not belong "
-        "in the app at all: call those from your backend.",
-    ),
-    "fcm_server_key": _SecretRule(
-        "Firebase Cloud Messaging server key",
-        Severity.HIGH,
-        Confidence.HIGH,
-        _C_HIGH,
-        "The server key lets its holder send push notifications to every user of the app, "
-        "with any content.",
-        "Delete the key in the Firebase console and send messages only from your server, using "
-        "the HTTP v1 API with a service account. An app needs no server key to receive messages.",
-    ),
-    "slack_token": _SecretRule(
-        "Slack token",
-        Severity.HIGH,
-        Confidence.HIGH,
-        _C_HIGH,
-        "The token acts in a Slack workspace with the permissions it was issued: reading "
-        "channels, posting, sometimes more.",
-        "Revoke the token in Slack and move whatever used it behind your backend.",
-    ),
-    "slack_webhook": _SecretRule(
-        "Slack incoming-webhook URL",
-        Severity.MEDIUM,
-        Confidence.HIGH,
-        _C_MED,
-        "Anyone with the URL can post messages into that Slack channel, as the integration.",
-        "Revoke the webhook in Slack and post through your backend instead.",
-    ),
-    "stripe_secret_key": _SecretRule(
-        "Stripe live secret key",
-        Severity.CRITICAL,
-        Confidence.HIGH,
-        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:N",
-        "A live secret (or restricted) key can read customers and payments and create charges "
-        "and refunds in the Stripe account.",
-        "Roll the key in the Stripe dashboard now. An app only ever needs the publishable key "
-        "(pk_live_…); everything else is called from your server.",
-    ),
-    "github_token": _SecretRule(
-        "GitHub token",
-        Severity.HIGH,
-        Confidence.HIGH,
-        _C_HIGH,
-        "The token reads — and depending on its scopes writes — the repositories its owner can "
-        "reach, which usually includes source code and more secrets.",
-        "Revoke the token on GitHub and check the audit log for use you do not recognise.",
-    ),
-    "sendgrid_key": _SecretRule(
-        "SendGrid API key",
-        Severity.HIGH,
-        Confidence.HIGH,
-        _C_HIGH,
-        "The key sends email as your domain, and depending on its scopes reads contact lists.",
-        "Delete the key in SendGrid and send mail from your backend.",
-    ),
-    "url_credentials": _SecretRule(
-        "credentials in a URL",
-        Severity.MEDIUM,
-        Confidence.LOW,
-        _C_MED,
-        "A user name and password are written into a URL in the app. If that URL is real, the "
-        "account is open to everyone who unpacks the app. (Library sample URLs match too: "
-        "check where each one is from.)",
-        "Remove the credentials, change the password, and have the app authenticate as its "
-        "user, or through your backend.",
-    ),
-}
 
 
 def check_secrets(ctx: Context) -> Iterator[RawFinding]:
@@ -1230,7 +1327,7 @@ def check_secrets(ctx: Context) -> Iterator[RawFinding]:
         ctx.unfinished(SECRETS, why)
 
     for kind, hits in sorted(corpus.secrets.items()):
-        rule = _SECRET_RULES.get(kind)
+        rule = secret_patterns.RULES.get(kind)
         if rule is None or not hits:
             continue
         total = corpus.secret_totals.get(kind, len(hits))

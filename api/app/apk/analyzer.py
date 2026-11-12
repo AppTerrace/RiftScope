@@ -71,8 +71,32 @@ def _not_an_apk(apk: ApkArchive) -> ApkError:
     return ApkError("This archive has no AndroidManifest.xml, so it is not an APK")
 
 
-def _read_manifest(apk: ApkArchive) -> tuple[manifest.Manifest, arsc.ResourceTable | None, str]:
-    """(manifest, resource table or None, why the table is missing)."""
+# The manifest's own string values, searched for credentials: up to this much.
+MAX_MANIFEST_TEXT = 1024 * 1024
+
+
+def _manifest_text(root: axml.Element) -> bytes:
+    """Every value written out in the manifest, one per line. An SDK's key is
+    often given right there (``<meta-data android:value="AIza…">``) rather
+    than as a resource; the file itself is UTF-16, which no byte pattern
+    reads."""
+    out: list[str] = []
+    size = 0
+    for el in root.walk():
+        for attr in el.attrs.values():
+            if attr.type == axml.TYPE_STRING and attr.text:
+                out.append(attr.text)
+                size += len(attr.text) + 1
+        if size > MAX_MANIFEST_TEXT:
+            break
+    return "\n".join(out).encode("utf-8", "replace")[:MAX_MANIFEST_TEXT]
+
+
+def _read_manifest(
+    apk: ApkArchive,
+) -> tuple[manifest.Manifest, arsc.ResourceTable | None, str, bytes]:
+    """(manifest, resource table or None, why the table is missing, the
+    manifest's own string values)."""
     if not apk.has("AndroidManifest.xml"):
         raise _not_an_apk(apk)
     try:
@@ -104,7 +128,7 @@ def _read_manifest(apk: ApkArchive) -> tuple[manifest.Manifest, arsc.ResourceTab
         raise ApkError(f"AndroidManifest.xml could not be parsed ({e})") from e
     if not model.package:
         raise ApkError("AndroidManifest.xml names no package")
-    return model, table, table_detail
+    return model, table, table_detail, _manifest_text(root)
 
 
 def _metadata(ctx: checks.Context, apk: ApkArchive) -> dict[str, Any]:
@@ -192,7 +216,7 @@ def analyze(
         )
     )
     with ApkArchive(path, limits) as apk:
-        model, table, table_detail = _read_manifest(apk)
+        model, table, table_detail, manifest_text = _read_manifest(apk)
         ctx = checks.Context(
             apk=apk,
             manifest=model,
@@ -202,6 +226,20 @@ def analyze(
             rules=effective_rules,
             cve_feed=cve_feed,
         )
+        # A name listed twice is how a file is made to show one thing to an
+        # analyser and another to the device: say so, rather than vouch for
+        # the copy that happened to be read.
+        for name, check in (
+            ("AndroidManifest.xml", checks.MANIFEST),
+            ("resources.arsc", checks.MANIFEST),
+            *((n, checks.CODE) for n in sorted(apk.duplicated) if content.is_dex_name(n)),
+        ):
+            if name in apk.duplicated:
+                ctx.unfinished(
+                    check,
+                    f"the archive lists {name} more than once: the last copy was read, and a "
+                    "device may load another",
+                )
         if table_detail and (model.unresolved or model.network_security_config is None):
             ctx.unfinished(checks.MANIFEST, table_detail)
         cut = table is not None and table.truncated
@@ -225,7 +263,7 @@ def analyze(
             ctx.unfinished(checks.SIGNING, f"the signature could not be read ({type(e).__name__})")
         checks.load_network_config(ctx)
         try:
-            ctx.corpus = content.scan(apk, table, ctx.target_hosts)
+            ctx.corpus = content.scan(apk, table, ctx.target_hosts, manifest_text)
         except Exception as e:  # noqa: BLE001
             log.exception("could not scan the contents of %s", model.package)
             for name in (checks.NETWORK, checks.SECRETS, checks.CODE, checks.COMPONENTS):

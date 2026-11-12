@@ -39,6 +39,7 @@ ATTR_IDS = {
     "exported": 0x01010010,
     "authorities": 0x01010018,
     "grantUriPermissions": 0x0101001B,
+    "resource": 0x01010025,
     "scheme": 0x01010027,
     "host": 0x01010028,
     "minSdkVersion": 0x0101020C,
@@ -48,6 +49,7 @@ ATTR_IDS = {
     "testOnly": 0x01010272,
     "allowBackup": 0x01010280,
     "usesCleartextTraffic": 0x010104EC,
+    "autoVerify": 0x010104EE,
     "networkSecurityConfig": 0x01010527,
     # Not read by id in the analyser, but real attributes carry one.
     "cleartextTrafficPermitted": 0x010104ED,

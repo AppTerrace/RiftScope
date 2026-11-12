@@ -59,6 +59,21 @@ DEFAULT_RULES: tuple[ApkRule, ...] = (
         "custom_schemes", MANIFEST, "Custom URL scheme another app can claim", "CWE-939", "M4:2024"
     ),
     ApkRule(
+        "unverified_app_links",
+        MANIFEST,
+        "Web links the app opens are not verified",
+        "CWE-939",
+        "M4:2024",
+    ),
+    ApkRule(
+        "file_provider_paths",
+        MANIFEST,
+        "FileProvider shares a whole directory tree",
+        "CWE-552",
+        "M8:2024",
+    ),
+    ApkRule("shared_user_id", MANIFEST, "App shares its user ID", "CWE-668", "M8:2024"),
+    ApkRule(
         "cleartext_allowed", NETWORK, "Cleartext (HTTP) traffic permitted", "CWE-319", "M5:2024"
     ),
     ApkRule(
@@ -71,6 +86,7 @@ DEFAULT_RULES: tuple[ApkRule, ...] = (
     ApkRule(
         "user_ca_trusted", NETWORK, "User-installed CA certificates trusted", "CWE-295", "M5:2024"
     ),
+    ApkRule("pin_set_expired", NETWORK, "Certificate pinning has expired", "CWE-295", "M5:2024"),
     ApkRule("cleartext_urls", NETWORK, "Cleartext http:// URLs in the app", "CWE-319", "M5:2024"),
     ApkRule(
         "firebase_database", NETWORK, "Firebase Realtime Database to check", "CWE-284", "M8:2024"
@@ -92,7 +108,20 @@ DEFAULT_RULES: tuple[ApkRule, ...] = (
     _secret("slack_webhook", "Slack incoming-webhook URL"),
     _secret("stripe_secret_key", "Stripe live secret key"),
     _secret("github_token", "GitHub token"),
+    _secret("gitlab_token", "GitLab access token"),
     _secret("sendgrid_key", "SendGrid API key"),
+    _secret("openai_api_key", "OpenAI API key"),
+    _secret("anthropic_api_key", "Anthropic API key"),
+    _secret("telegram_bot_token", "Telegram bot token"),
+    _secret("google_oauth_secret", "Google OAuth client secret"),
+    _secret("azure_storage_key", "Azure Storage account key"),
+    _secret("square_secret", "Square secret or access token"),
+    _secret("shopify_token", "Shopify access token"),
+    _secret("braintree_access_token", "Braintree production access token"),
+    _secret("digitalocean_token", "DigitalOcean token"),
+    _secret("npm_token", "npm access token"),
+    _secret("mapbox_secret_token", "Mapbox secret token"),
+    _secret("supabase_service_key", "Supabase service-role key"),
     _secret("url_credentials", "credentials in a URL"),
     ApkRule("bundled_keystore", SECRETS, "Keystore file bundled in the APK", "CWE-321", "M1:2024"),
     ApkRule(
