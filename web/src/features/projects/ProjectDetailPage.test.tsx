@@ -14,6 +14,7 @@ const project = (over: Partial<Project> = {}): Project => ({
   organization_name: "Acme",
   name: "Q4 Assessment",
   description: "",
+  pic: "",
   status: "active",
   criticality: "medium",
   window_start: "2026-01-01T00:00:00Z",

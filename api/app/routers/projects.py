@@ -47,6 +47,7 @@ def create_project(
         organization_id=body.organization_id,
         name=body.name,
         description=body.description,
+        pic=body.pic,
         criticality=body.criticality,
         window_start=body.window_start,
         window_end=body.window_end,
@@ -87,6 +88,7 @@ def update_project(
     for field in (
         "name",
         "description",
+        "pic",
         "criticality",
         "roe_signed_by",
         "roe_signed_on",
