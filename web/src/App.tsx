@@ -8,7 +8,6 @@ import { useAuth } from "@/features/auth/useAuth";
 import { ProjectDetailPage } from "@/features/projects/ProjectDetailPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { FindingsPage } from "@/features/findings/FindingsPage";
-import { ResolutionLibraryPage } from "@/features/findings/ResolutionLibraryPage";
 import { SuppressionRulesPage } from "@/features/findings/SuppressionRulesPage";
 import { ScansDashboardPage } from "@/features/scans/ScansDashboardPage";
 import { AiConsolePage } from "@/features/ai/AiConsolePage";
@@ -90,14 +89,6 @@ export function App() {
           element={
             <ProtectedRoute permission="targets:read">
               <ScansDashboardPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="resolutions"
-          element={
-            <ProtectedRoute permission="findings:read">
-              <ResolutionLibraryPage />
             </ProtectedRoute>
           }
         />

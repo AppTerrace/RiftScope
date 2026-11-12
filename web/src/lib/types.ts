@@ -516,19 +516,6 @@ export interface FindingRemediation {
   engine_advice: string;
 }
 
-export interface ResolutionGuide {
-  id: string;
-  cwe: string;
-  stack: ResolutionStack;
-  title: string;
-  summary: string;
-  short_term: string;
-  permanent_fix: string;
-  code_example: string;
-  code_language: string;
-  references: string[];
-}
-
 // ── Phase 6: reporting ─────────────────────────────────────────────────────
 
 export type ReportKind = "executive" | "technical" | "tracker" | "delta" | "closure";
