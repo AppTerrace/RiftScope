@@ -25,6 +25,7 @@ things are taken from them:
 from __future__ import annotations
 
 import bisect
+import collections
 import contextlib
 import logging
 import os
@@ -32,6 +33,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -195,9 +197,12 @@ def _jvm_home(home: str) -> tuple[dict[str, str], str]:
     return dirs, options
 
 
-def _run(argv: list[str], *, timeout: float, home: str, heap_mb: int) -> tuple[int, str, bool]:
+def _run(
+    argv: list[str], *, timeout: float, home: str, heap_mb: int, disk_mb: int = 4096
+) -> tuple[int, str, bool]:
     """Run one decompiler. Returns (exit code, the end of its output, whether
-    the time limit ended it)."""
+    the time limit ended it). It is also ended when what it has written under
+    ``home`` passes ``disk_mb``; its output then ends on a line saying so."""
     dirs, home_options = _jvm_home(home)
     env = {
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
@@ -226,16 +231,60 @@ def _run(argv: list[str], *, timeout: float, home: str, heap_mb: int) -> tuple[i
         )
     except OSError as e:
         raise DecompileError(f"{os.path.basename(argv[0])} could not be started: {e}") from e
+    # Its output is read as it comes and only the end is kept: a decompiler
+    # prints a line per class, and what it prints is derived from the APK.
+    tail: collections.deque[str] = collections.deque(maxlen=400)
+
+    def pump() -> None:
+        assert proc.stdout is not None  # noqa: S101 — a pipe was asked for
+        for line in proc.stdout:
+            tail.append(line[:2000])
+
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
     timed_out = False
-    try:
-        out, _ = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, 9)
-        out, _ = proc.communicate()
+    stopped = ""
+    deadline = time.monotonic() + timeout
+    next_measure = time.monotonic() + _MEASURE_EVERY
+    while proc.poll() is None:
+        now = time.monotonic()
+        if now >= deadline:
+            timed_out = True
+        elif now >= next_measure:
+            next_measure = now + _MEASURE_EVERY
+            # The APK is hostile input: an archive of a few megabytes can ask
+            # for hundreds of gigabytes when every entry is written out.
+            if _dir_bytes(home) > disk_mb * 1024 * 1024:
+                stopped = (
+                    f"stopped by RiftScope: it had written more than {disk_mb} MB "
+                    "(RS_APK_DECOMPILE_DISK_MB)"
+                )
+        if timed_out or stopped:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, 9)
+            break
+        time.sleep(0.2)
+    proc.wait()
+    reader.join(5)
+    out = "".join(tail)
+    if stopped:
+        out += f"\n{stopped}\n"
     # Enough of the end to hold a whole stack trace, exception line included.
-    return proc.returncode, (out or "")[-8000:], timed_out
+    return proc.returncode, out[-8000:], timed_out
+
+
+# How often the working directory is measured while a decompiler runs.
+_MEASURE_EVERY = 3.0
+
+
+def _dir_bytes(root: str) -> int:
+    """What is on disk under ``root`` (links are not followed)."""
+    total = 0
+    for base, _dirs, files in os.walk(root):
+        for name in files:
+            with contextlib.suppress(OSError):
+                total += os.lstat(os.path.join(base, name)).st_size
+    return total
 
 
 @contextlib.contextmanager
@@ -270,12 +319,15 @@ def decompile(apk_path: str, *, seconds: float | None = None) -> Iterator[Decomp
             timeout=max(10.0, budget * 0.8),
             home=root,
             heap_mb=settings.apk_decompile_memory_mb,
+            disk_mb=settings.apk_decompile_disk_mb,
         )
         result.seconds["jadx"] = round(time.monotonic() - started, 1)
         sources = os.path.join(src, "sources")
         if os.path.isdir(sources):
             result.sources = sources
-        if timed_out:
+        if "stopped by RiftScope" in tail:
+            result.notes.append(f"jadx was {_reason(tail)}; what it had written is used")
+        elif timed_out:
             result.notes.append(
                 f"jadx was stopped at its time limit ({budget * 0.8:.0f} s); "
                 "what it had written is used"
@@ -290,11 +342,14 @@ def decompile(apk_path: str, *, seconds: float | None = None) -> Iterator[Decomp
             res = os.path.join(root, "apktool")
             started = time.monotonic()
             code, tail, timed_out = _run(
-                # -s: no smali; the code is jadx's part.
-                [found["apktool"].path, "d", "-f", "-s", "-o", res, apk_path],
+                # -s: no smali; the code is jadx's part. --no-assets: only the
+                # manifest and res/xml are read from this tree, and assets are
+                # where an archive keeps what is large.
+                [found["apktool"].path, "d", "-f", "-s", "--no-assets", "-o", res, apk_path],
                 timeout=left,
                 home=root,
                 heap_mb=settings.apk_decompile_memory_mb,
+                disk_mb=settings.apk_decompile_disk_mb,
             )
             result.seconds["apktool"] = round(time.monotonic() - started, 1)
             if os.path.isfile(os.path.join(res, "AndroidManifest.xml")):

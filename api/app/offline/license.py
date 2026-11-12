@@ -152,7 +152,13 @@ def verify(data: bytes, public_key_pem: bytes, today: date | None = None) -> Lic
     expires = date.fromisoformat(lic.expires_at)
 
     days_to_expiry = (expires - today).days
-    grace_end = expires + timedelta(days=lic.grace_days)
+    # A licence that never expires in practice is written "9999-12-31": the day
+    # after it, with any grace at all, is past the end of the calendar. That
+    # was an unhandled error on installing it; the last day there is will do.
+    try:
+        grace_end = expires + timedelta(days=lic.grace_days)
+    except OverflowError:
+        grace_end = date.max
     if today <= expires:
         return LicenseStatus(
             LicenseState.VALID,

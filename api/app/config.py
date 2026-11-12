@@ -121,6 +121,9 @@ class Settings(BaseSettings):
     apk_decompile_seconds: int = Field(default=900, ge=30, le=7200)
     # Heap for the decompilers' JVMs, in megabytes.
     apk_decompile_memory_mb: int = Field(default=2048, ge=256, le=32_768)
+    # What one decompiler may write to its working directory, in megabytes. A
+    # large app decompiles to a few hundred; a crafted archive asks for far more.
+    apk_decompile_disk_mb: int = Field(default=4096, ge=64, le=1_048_576)
     # Decompiled code handed to the AI layer for review: how many files, and
     # how much of each. The review is a proposal; a person approves it.
     apk_review_max_files: int = Field(default=40, ge=1, le=400)

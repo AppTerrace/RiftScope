@@ -74,7 +74,10 @@ _LOCK = threading.Lock()
 
 
 def jobs_dir() -> str:
-    path = os.path.join(get_settings().offline_data_dir, "apk-jobs")
+    # Absolute: the decompilers run with another working directory, and were
+    # handed a path that did not exist from there when this was relative (the
+    # default outside the container images).
+    path = os.path.abspath(os.path.join(get_settings().offline_data_dir, "apk-jobs"))
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
 

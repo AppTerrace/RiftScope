@@ -43,7 +43,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, object_session, sessionmaker
 
 from app import audit
 from app.config import get_settings
@@ -283,6 +283,16 @@ def _start_refusal(scan: Scan) -> list[str]:
         return list(e.reasons)
     if scan.destructive and not scan.target.project.allow_destructive:
         return ["Destructive testing is no longer authorized for this project"]
+    # The license, at the moment traffic would begin: a scan that waited in
+    # the queue past its end does not start.
+    db = object_session(scan)
+    if db is not None:
+        from app.offline import service as offline_service
+
+        try:
+            offline_service.assert_scanning(db)
+        except offline_service.LicenseBlock as e:
+            return [e.message or "The license does not allow scans"]
     return []
 
 

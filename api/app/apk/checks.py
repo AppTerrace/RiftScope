@@ -75,6 +75,9 @@ class NetworkConfig:
     # Does a <base-config> name its own trust anchors? Without them the
     # platform's default applies, which below API 24 includes user CAs.
     base_anchors: bool = False
+    # Where cleartextTrafficPermitted is given as a reference to a resource
+    # (@bool/…) rather than a value: what it says was not read.
+    unread_flags: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -619,16 +622,24 @@ def read_network_config(data: bytes, path: str) -> NetworkConfig:
     ``debug-overrides`` is ignored: it applies only to a debuggable build."""
     root = axml.parse(data)
     cfg = NetworkConfig(path=path, truncated=root.truncated)
+
+    def cleartext(el: axml.Element, where: str) -> bool | None:
+        attr = el.attrs.get("cleartextTrafficPermitted")
+        if attr is not None and attr.is_reference and where not in cfg.unread_flags:
+            # Present, and not a value: neither "true" nor absent.
+            cfg.unread_flags.append(where)
+        return _flag(el, "cleartextTrafficPermitted")
+
     base = root.first("base-config")
     if base is not None:
-        cfg.cleartext_base = _flag(base, "cleartextTrafficPermitted")
+        cfg.cleartext_base = cleartext(base, "base-config")
         cfg.base_anchors = base.first("trust-anchors") is not None
         if _user_anchors(base):
             cfg.user_ca = True
             cfg.user_ca_where.append("base-config")
 
     def domains(el: axml.Element, inherited: bool | None) -> None:
-        own = _flag(el, "cleartextTrafficPermitted")
+        own = cleartext(el, "a domain-config")
         allowed = inherited if own is None else own
         names = [d.text.strip()[:253] for d in el.all("domain") if d.text.strip()] or [
             "(a domain-config)"
@@ -666,6 +677,15 @@ def load_network_config(ctx: Context) -> None:
             ctx.network_config = read_network_config(ctx.apk.read(name, MAX_NSC_BYTES), name)
             if ctx.network_config.truncated:
                 ctx.unfinished(NETWORK, f"{name} stops before its end: what follows was not read")
+            if ctx.network_config.unread_flags:
+                # Whether cleartext traffic is allowed is then unknown — which
+                # is not the same as "not allowed".
+                where = ", ".join(ctx.network_config.unread_flags)
+                ctx.unfinished(
+                    NETWORK,
+                    f"{name} sets cleartextTrafficPermitted from a resource ({where}): "
+                    "its value was not read",
+                )
             return
         except (Incomplete, axml.AxmlError) as e:
             ctx.unfinished(NETWORK, f"the network security configuration could not be read ({e})")

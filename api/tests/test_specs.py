@@ -4,6 +4,8 @@ guarantee — a Focus-scan finding traces back to its spec function and section.
 import json
 import time
 
+import pytest
+
 from app.enums import ProjectStatus
 from app.rbac import Role
 
@@ -542,3 +544,100 @@ def test_spec_upload_is_read_with_a_bound(client, make_user, login, make_target,
         files={"file": ("small.md", b"GET /a\n", "text/markdown")},
     )
     assert small.status_code == 201
+
+
+# ── What the November 2026 review found a spec could cost ────────────────────
+
+
+def test_yaml_merge_keys_are_bounded_while_the_document_loads() -> None:
+    """Seven hundred bytes of nested ``<<: [*a, *a]``. The node budget is
+    checked after loading; this did its copying during it — twenty-four levels
+    took twenty-three seconds and 800 MB, thirty would not have finished."""
+    import time
+
+    from app.specs.parsers import SpecParseError, detect_and_parse
+
+    bomb = "a0: &a0 {k0: v, k1: v, k2: v, k3: v}\n" + "".join(
+        f"a{i}: &a{i} {{<<: [*a{i - 1}, *a{i - 1}], x{i}: v}}\n" for i in range(1, 40)
+    )
+    doc = bomb + "openapi: 3.0.0\npaths: {/users: {get: {summary: list}}}\n"
+    assert len(doc) < 2000
+    started = time.monotonic()
+    with pytest.raises(SpecParseError, match="merge keys"):
+        detect_and_parse("api.yaml", "application/yaml", doc.encode())
+    assert time.monotonic() - started < 5
+
+    # An ordinary use of a merge key is read as before.
+    ordinary = (
+        "defaults: &d {summary: shared}\nopenapi: 3.0.0\n"
+        "paths:\n  /users:\n    get: {<<: *d}\n  /orders:\n    get: {<<: *d}\n"
+    )
+    _fmt, parsed = detect_and_parse("api.yaml", "application/yaml", ordinary.encode())
+    assert {(f.method, f.path) for f in parsed} == {("GET", "/users"), ("GET", "/orders")}
+
+
+def test_a_line_with_thousands_of_mentions_is_read_once_not_once_per_mention() -> None:
+    import time
+
+    from app.specs.parsers import MAX_PARSED_FUNCTIONS, parse_prose
+
+    line = " ".join(f"GET /api/items/{i} returns the item and its notes;" for i in range(20_000))
+    assert len(line) > 900_000
+    started = time.monotonic()
+    parsed = parse_prose(line)
+    assert time.monotonic() - started < 10
+    assert len(parsed) == MAX_PARSED_FUNCTIONS
+    assert all(len(f.business_rules) <= 2_000 for f in parsed)
+
+
+def test_a_word_document_that_inflates_past_the_limit_is_refused_before_it_is_parsed() -> None:
+    import io
+    import zipfile
+
+    from app.specs import parsers
+    from app.specs.parsers import SpecParseError, detect_and_parse
+
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", b"<w:p>" + b" " * (parsers.MAX_DOCX_INFLATED + 1))
+    data = body.getvalue()
+    assert len(data) < 200_000  # small on the wire
+    with pytest.raises(SpecParseError, match="inflates to"):
+        detect_and_parse(
+            "spec.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            data,
+        )
+    with pytest.raises(SpecParseError, match="not a Word document"):
+        detect_and_parse("spec.docx", "application/octet-stream", b"PK\x03\x04 not really")
+
+
+def test_deciding_on_a_function_needs_a_person_and_is_audited(
+    client, make_user, login, make_target, db
+) -> None:
+    """Approving the catalog needs a signed-in person. One function at a time,
+    through PATCH, a token could do the same — and nothing was written down."""
+    from app.models import AuditLog
+    from tests.test_api_tokens import _bearer, _create
+
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER))
+    spec = _ingest_text(client, target.id, "shop.md", MARKDOWN_SPEC)
+    fn = spec["functions"][0]
+    ci = _bearer(_create(client)["token"])
+
+    r = ci.patch(f"/api/functions/{fn['id']}", json={"status": "approved"})
+    assert r.status_code == 403 and "API tokens cannot approve or grant" in r.json()["detail"]
+    # Refining what a function is said to be is still the token's to do.
+    r = ci.patch(f"/api/functions/{fn['id']}", json={"role_required": "admin"})
+    assert r.status_code == 200 and r.json()["status"] == fn["status"] == "pending"
+
+    r = client.patch(f"/api/functions/{fn['id']}", json={"status": "approved"})
+    assert r.status_code == 200 and r.json()["status"] == "approved"
+    entry = db.query(AuditLog).filter(AuditLog.action == "function.decide").one()
+    assert entry.details["from"] == "pending" and entry.details["to"] == "approved"
+    assert entry.details["path"] == fn["path"] and entry.entity_id == fn["id"]
+    # Saying the same again decides nothing, and writes nothing.
+    client.patch(f"/api/functions/{fn['id']}", json={"status": "approved"})
+    assert db.query(AuditLog).filter(AuditLog.action == "function.decide").count() == 1

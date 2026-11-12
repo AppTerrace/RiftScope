@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi import status as http_status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -142,7 +143,8 @@ async def upload_nuclei_templates(
     # read, and the file is removed once it is extracted.
     async with archive.on_disk(suffix=suffix) as path:
         try:
-            meta = nuclei.store_uploaded_archive_file(path, filename)
+            # Extracting an archive of up to 300 MB: off the event loop.
+            meta = await run_in_threadpool(nuclei.store_uploaded_archive_file, path, filename)
         except ValueError as e:
             raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     audit.record(

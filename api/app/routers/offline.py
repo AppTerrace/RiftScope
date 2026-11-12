@@ -7,6 +7,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 
 from app import audit, uploads
@@ -115,7 +116,10 @@ async def import_bundle(
     bundle = uploads.incoming(file, upload, actor, uploads.BUNDLE)
     async with bundle.on_disk(suffix=".riftbundle") as path:
         try:
-            rec = service.import_bundle_file(db, path, actor)
+            # Verifying, unpacking and copying up to two gigabytes: off the
+            # event loop, which every other request — the kill switch among
+            # them — is served from.
+            rec = await run_in_threadpool(service.import_bundle_file, db, path, actor)
         except service.OfflineError as e:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
     audit.record(

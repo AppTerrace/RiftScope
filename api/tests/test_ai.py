@@ -378,3 +378,42 @@ def test_remediation_for_a_header_finding_stays_off_the_shared_library(
     assert "Content-Security-Policy" in db.get(Finding, finding.id).fix_note
     after = db.query(ResolutionGuide).filter(ResolutionGuide.cwe == "CWE-1021").one()
     assert after.title.startswith("Clickjacking") and "frame-ancestors" in after.permanent_fix
+
+
+def test_a_plan_drafted_by_the_planner_follows_scan_configuration(
+    client, make_user, login, make_target, db
+):
+    """The Run-scan dialog builds a plan from Scan configuration. The planner's
+    approved proposal built one from the built-in defaults: the operator's rate,
+    budget, User-Agent and switched-off checks did not apply to it."""
+    from app.models import AuditLog
+
+    c = login(make_user(Role.ADMIN))
+    target = make_target(ready=True)
+    defaults = c.get("/api/system/scan-settings").json()["defaults"]
+    tuned = {
+        **defaults,
+        "rate_passive": 0.5,
+        "rate_active": 0.5,
+        "rate_thorough": 0.5,
+        "max_requests_per_scan": 200,
+        "user_agent": "Acme-Agreed-Scanner/1.0",
+        "disabled_checks": ["banner_disclosure", "insecure_cookies"],
+    }
+    assert c.put("/api/system/scan-settings", json=tuned).status_code == 200
+
+    p = c.post("/api/ai/proposals", json={"agent": "planner", "subject_id": str(target.id)}).json()
+    a = c.post(f"/api/ai/proposals/{p['id']}/approve").json()
+    assert a["status"] == "applied", a
+    scan = db.query(Scan).filter(Scan.target_id == target.id).one()
+    assert scan.plan["rate_per_second"] == 0.5
+    assert scan.plan["max_requests"] == 200
+    assert scan.plan["user_agent"] == "Acme-Agreed-Scanner/1.0"
+    assert not {"banner_disclosure", "insecure_cookies"} & set(scan.test_classes)
+    assert scan.test_classes  # and it is not an empty plan
+
+    # It is a plan like any other: recorded as one, with where it came from.
+    entry = db.query(AuditLog).filter(AuditLog.action == "scan.plan").one()
+    assert entry.entity_id == str(scan.id)
+    assert entry.details["via"] == "ai_proposal" and entry.details["proposal_id"] == p["id"]
+    assert entry.details["rate_per_second"] == 0.5

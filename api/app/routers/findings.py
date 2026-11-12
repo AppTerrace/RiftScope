@@ -22,6 +22,7 @@ from app.enums import FindingStatus, Priority, ResolutionStack, ScanEngine, Seve
 from app.findings_scope import latest_run, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Finding, ResolutionGuide, Scan, Target, User
+from app.offline import service as offline_service
 from app.rbac import Permission, Role
 from app.scanning import cvss4, killswitch
 from app.scanning import retest as retest_mod
@@ -448,6 +449,8 @@ def retest_finding_endpoint(
     kill-switch-checked; runs in the background and resolves to Closed/Reopened."""
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
+    # A retest sends traffic, like a scan: under the license, like a scan.
+    offline_service.assert_scanning(db)
     finding = _get_finding(db, actor, finding_id, to_change=True)
     if finding.is_manual or not retest_mod.is_retestable(finding):
         raise HTTPException(

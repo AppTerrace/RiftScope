@@ -716,3 +716,89 @@ def test_oversized_bundle_upload_is_refused(client, make_user, login, monkeypatc
     # Sent in pieces, it is refused before the first piece.
     r = client.post("/api/uploads", json={"kind": "bundle", "size": 4096})
     assert r.status_code == 413
+
+
+# ── What the November 2026 review found the license not holding ──────────────
+
+
+def test_a_license_that_never_expires_in_practice_can_be_installed(
+    client, make_user, login
+) -> None:
+    """Written "9999-12-31": the day after it, with any grace, is past the end
+    of the calendar, and installing it was an unhandled error."""
+    s = _dev_signer()
+    status = lic_mod.verify(_license(s, expires="9999-12-31"), s.public_key_pem(), date.today())
+    assert status.state == lic_mod.LicenseState.VALID
+    login(make_user(Role.ADMIN))
+    r = _install_license(client, expires="9999-12-31")
+    assert r.status_code == 200, r.text
+    assert client.get("/api/system/offline").json()["license"]["state"] == "valid"
+
+
+def test_a_license_without_the_scanning_module_does_not_scan(
+    client, make_user, login, make_target
+) -> None:
+    """deploy/README.md lists three modules. One of them was never asked about."""
+    target = make_target(ready=True)
+    login(make_user(Role.ADMIN))
+    assert _install_license(client, modules=["reporting"]).status_code == 200
+    r = client.post(f"/api/targets/{target.id}/scans", json={})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "module"
+    assert "scanning" in r.json()["detail"]["message"]
+    # With it — or with no module list at all, which means every module — it does.
+    assert _install_license(client, modules=["scanning"], issued="2026-02-01").status_code == 200
+    assert client.post(f"/api/targets/{target.id}/scans", json={}).status_code == 201
+
+
+def test_a_plan_made_under_a_good_license_does_not_outlive_it(
+    client, make_user, login, make_target, db
+) -> None:
+    from app.enums import ScanStatus
+    from app.models import Scan
+    from app.scanning import dispatch
+
+    target = make_target(ready=True)
+    login(make_user(Role.ADMIN))
+    assert _install_license(client, expires=_future(10)).status_code == 200
+    planned = client.post(f"/api/targets/{target.id}/scans", json={}).json()
+    waiting = client.post(f"/api/targets/{target.id}/scans", json={}).json()
+    row = db.get(Scan, waiting["id"])
+    row.status = ScanStatus.QUEUED  # approved earlier, still in the queue
+    db.commit()
+
+    _days_pass(db, 40)  # past expiry and past grace
+    r = client.post(f"/api/scans/{planned['id']}/approve", json={})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "expired"
+    assert client.get(f"/api/scans/{planned['id']}").json()["status"] == "awaiting_approval"
+    # The one that was already approved does not start either.
+    db.refresh(row)
+    assert "expired" in " ".join(dispatch._start_refusal(row)).lower()
+
+
+def test_a_retest_sends_traffic_and_so_needs_the_license(
+    client, make_user, login, make_target, db
+) -> None:
+    from app.enums import Confidence, ScanEngine, Severity
+    from app.models import Finding
+
+    target = make_target(ready=True)
+    finding = Finding(
+        project_id=target.project_id,
+        target_id=target.id,
+        fingerprint="c" * 64,
+        title="Missing security header: x-frame-options",
+        severity=Severity.LOW,
+        confidence=Confidence.HIGH,
+        engine=ScanEngine.BASELINE,
+        test_class="security_headers",
+        endpoint="/",
+        param="x-frame-options",
+    )
+    db.add(finding)
+    db.commit()
+    login(make_user(Role.ADMIN))
+    assert _install_license(client, expires=_future(10)).status_code == 200
+    _days_pass(db, 40)
+    r = client.post(f"/api/findings/{finding.id}/retest", json={})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "expired"
+    assert client.get(f"/api/findings/{finding.id}").json()["status"] == "open"

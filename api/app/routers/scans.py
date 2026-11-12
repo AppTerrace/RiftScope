@@ -39,7 +39,8 @@ def plan_scan(
     """Step 1: build a plan. It AWAITS HUMAN APPROVAL before anything runs."""
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
-    offline_service.assert_mutations(db)  # license expiry grace (no-op when unlicensed)
+    # The license: not run out, and covering scans (a no-op when unlicensed).
+    offline_service.assert_scanning(db)
     if body.profile == ScanProfile.FOCUS:
         offline_service.assert_module(db, "focus")
     target = get_target_or_404(db, actor, target_id)
@@ -198,6 +199,8 @@ def approve_scan(
     """Step 2: a human approves. Execution then starts in the background."""
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
+    # A plan made while the license was good does not outlive it.
+    offline_service.assert_scanning(db)
     scan = _get_scan(db, actor, scan_id)
     _lock_for_decision(db, scan)
     if scan.status != ScanStatus.AWAITING_APPROVAL:

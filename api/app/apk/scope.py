@@ -17,6 +17,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.apk import rules as apk_rules
 from app.enums import LatestRun, ScanEngine
 from app.models import ApkAnalysis, Finding
 
@@ -24,8 +25,9 @@ from app.models import ApkAnalysis, Finding
 def looked(entry: dict | None, param: str = "") -> bool:
     """Did a check, by its coverage entry, look at everything it reports on?
     Not when it was incomplete, not when it was skipped for want of something
-    to check against (no CVE feed), and not when it only ever reads a choice of
-    the app (a code review): what such a check did not report is not gone.
+    to check against (no CVE feed), not when it only ever reads a choice of
+    the app (a code review), and not for a rule that was switched off: what
+    such a check did not report is not gone.
 
     ``param`` is the key of one finding the check made before. A check that
     reports one kind of finding only up to a cap ("the first 25 exported
@@ -34,6 +36,10 @@ def looked(entry: dict | None, param: str = "") -> bool:
     if not entry:
         return False
     if param and any(param.startswith(str(p)) for p in entry.get("capped") or []):
+        return False
+    # A rule that was switched off for this analysis reported nothing, whatever
+    # is in the app: its earlier findings are not gone, they were not asked about.
+    if param and apk_rules.rule_id(param) in (entry.get("disabled_rules") or []):
         return False
     return entry.get("complete") is True and not entry.get("skipped") and not entry.get("sampled")
 

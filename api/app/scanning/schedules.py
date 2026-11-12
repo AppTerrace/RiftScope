@@ -249,8 +249,8 @@ def fire(
     from app.offline import service as offline_service
 
     try:
-        offline_service.assert_mutations(db)  # no-op when unlicensed
-    except offline_service.LicenseBlock as e:  # expired past its grace period
+        offline_service.assert_scanning(db)  # no-op when unlicensed
+    except offline_service.LicenseBlock as e:  # run out, or not covering scans
         return skipped(e.message or "The license does not allow new scans")
 
     plan = build_plan(
