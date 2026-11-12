@@ -20,8 +20,14 @@ coverage entry): the pages it discovers get the per-page checks, like
 Focus-scoped endpoints without a function, and the parameter names it saw on a
 page join that page's reflection and redirect probes.
 
-A run that is cut short — the kill switch, the request budget, or one check
-raising — keeps everything found up to that point and says why it is partial.
+A run that is cut short — the kill switch, a stop, the request budget, one
+check or one engine raising, the executor shutting down or losing touch with
+the database — keeps everything found up to that point and says why it is
+partial.
+
+Every run also keeps its own account of itself: the stages it went through
+(app/scanning/stages.py), live on its progress while it runs and stored on the
+scan when it ends.
 """
 
 from __future__ import annotations
@@ -29,6 +35,8 @@ from __future__ import annotations
 import logging
 import math
 import re
+import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -63,6 +71,7 @@ from app.scanning import (
     wordlists,
 )
 from app.scanning import settings as scan_settings
+from app.scanning import stages as stage
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.crawl import Crawler
 from app.scanning.engines import ENGINES
@@ -70,6 +79,7 @@ from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext, normalize_host
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.ratelimit import RateLimiter
+from app.scanning.stages import RunStages
 from app.scanning.transport import (
     TLS_LEGACY_VERSIONS,
     RequestBudgetExhausted,
@@ -86,10 +96,42 @@ log = logging.getLogger("riftscope.scan")
 # like the kill switch's event — the scan's transaction holds its row until the
 # run ends, so progress can't be written there.
 _PROGRESS: dict[uuid.UUID, dict] = {}
+# The stages of each running scan (app/scanning/stages.py). They ride on its
+# live progress, and are stored on the scan when the run ends.
+_STAGES: dict[uuid.UUID, RunStages] = {}
 
 
 def progress(scan_id: uuid.UUID) -> dict | None:
     return _PROGRESS.get(scan_id)
+
+
+def _show(scan_id: uuid.UUID, live: dict) -> dict:
+    """Make ``live`` the scan's progress: what it is doing now, with the whole
+    run around it — every stage and how it stands, how many requests have gone
+    out, and when it last did anything."""
+    stages = _STAGES.get(scan_id)
+    if stages is not None:
+        live["stages"] = stages.as_list()
+        live["step"] = stages.step
+        live["steps"] = stages.total
+    before = _PROGRESS.get(scan_id) or {}
+    live.setdefault("sent", before.get("sent", 0))
+    if "budget" in before:
+        live.setdefault("budget", before["budget"])
+    live["active_at"] = datetime.now(UTC).isoformat()
+    _PROGRESS[scan_id] = live
+    return live
+
+
+def _touch(scan_id: uuid.UUID, **values: object) -> None:
+    """The scan just did something (sent a request, read a page, heard from
+    its engine): note it on the progress it is already showing. The keys set
+    here exist from :func:`_show`, so a reader copying the dict in another
+    thread never sees it change size."""
+    live = _PROGRESS.get(scan_id)
+    if live is not None:
+        live.update(values)
+        live["active_at"] = datetime.now(UTC).isoformat()
 
 
 # A stored progress row older than this is from an executor that stopped
@@ -169,6 +211,70 @@ def _withdrawn_text(reasons: list[str]) -> str:
     return "authorization withdrawn: " + "; ".join(reasons)
 
 
+# Scans this process ended for a reason of its own — it is shutting down, or it
+# can no longer hear the kill switch — with that reason. Checked before every
+# request like a stop.
+_INTERRUPTED: dict[uuid.UUID, str] = {}
+# Set once this process begins to shut down: nothing more is sent.
+_SHUTDOWN = threading.Event()
+
+SHUTDOWN_REASON = "the scan executor was shut down"
+
+
+def begin_shutdown() -> None:
+    """This process is stopping: every scan it runs ends at its next request,
+    keeping what it found, instead of dying with the process and being found
+    "running" at the next start."""
+    _SHUTDOWN.set()
+
+
+def shutting_down() -> bool:
+    return _SHUTDOWN.is_set()
+
+
+def cancel_shutdown() -> None:
+    """For tests, and for a process that goes on after all."""
+    _SHUTDOWN.clear()
+
+
+def interrupted_reason(scan_id: uuid.UUID) -> str:
+    return _INTERRUPTED.get(scan_id, "")
+
+
+# The dead-man's switch. The kill switch, a Stop and a withdrawn authorization
+# reach a running scan through the executor's poll of the database
+# (dispatch.sync_signals). While that poll works, nothing here matters. When it
+# has not succeeded for ``grace`` seconds — the database is unreachable, or the
+# loop is stuck — nobody can stop these scans any more, so they stop
+# themselves. Armed only by a running ExecutorLoop: code that calls the runner
+# directly (tests, a retest) is not watched.
+_SIGNAL_WATCH: dict[str, float] = {"grace": 0.0, "synced": 0.0}
+
+
+def arm_signal_watch(grace: float) -> None:
+    _SIGNAL_WATCH["synced"] = time.monotonic()
+    _SIGNAL_WATCH["grace"] = max(0.0, grace)
+
+
+def disarm_signal_watch() -> None:
+    _SIGNAL_WATCH["grace"] = 0.0
+
+
+def signals_synced() -> None:
+    """The executor has just read the kill switch and stop requests."""
+    _SIGNAL_WATCH["synced"] = time.monotonic()
+
+
+def signals_silent_for() -> float | None:
+    """Seconds since the signals were last read, once that is past the grace;
+    None while all is well (or nothing is watching)."""
+    grace = _SIGNAL_WATCH["grace"]
+    if grace <= 0:
+        return None
+    silent = time.monotonic() - _SIGNAL_WATCH["synced"]
+    return silent if silent > grace else None
+
+
 def request_stop(scan_id: uuid.UUID) -> bool:
     """Ask a running scan to stop at its next request. False when this process
     is not running it (nothing to signal)."""
@@ -217,8 +323,13 @@ class ScanOutcome:
     stopped: bool = False
     # Ended because the gate closed for the target mid-run: the gate's reasons.
     withdrawn: list[str] = field(default_factory=list)
+    # Ended by the executor itself (it was shutting down, or it lost touch
+    # with the database): why.
+    interrupted: str = ""
     # Why the results are incomplete ("" = the whole plan ran).
     partial_reason: str = ""
+    # The stages the run went through (app/scanning/stages.py).
+    timeline: list[dict] = field(default_factory=list)
 
 
 def build_context(
@@ -284,44 +395,72 @@ def _run_engines(
     zap_rate: int | None = None,
     excluded_paths: tuple[str, ...] = (),
     user_agent: str | None = None,
+    stages: RunStages | None = None,
 ) -> tuple[list, dict]:
     """``timeout`` and ``rate_limit`` are Nuclei's; ZAP has its own time limit,
-    and keeps to the plan's own request rate."""
+    and keeps to the plan's own request rate.
+
+    An engine that raises (its adapter, or the scope proxy it runs behind) is
+    reported as failed and the run goes on: what the built-in checks found is
+    not the price of an engine that could not start."""
+    from app.scanning.engines import EngineResult
+
     raw: list = []
     report: dict = {}
     for tc in engine_classes:
         engine = ENGINES[ScanEngine(tc.value)]
         live: dict = {"phase": tc.value, "started_at": datetime.now(UTC).isoformat()}
+        if stages is not None:
+            stages.begin(tc.value, stage.ENGINE)
         if scan_id is not None:
-            _PROGRESS[scan_id] = live
-        refused: list[str] = []
-        if engine.is_available():
-            with ProxyThread(ctx, halt_check=halt_check) as proxy:
-                result = engine.run(
-                    base_url,
-                    proxy.proxy_url,
-                    templates_dir=nuclei_templates_dir,
-                    timeout=zap_timeout if tc == TestClass.ZAP else timeout,
-                    halt_check=halt_check,
-                    on_progress=live.update,
-                    auth_headers=auth_headers,
-                    rate_limit=zap_rate if tc == TestClass.ZAP else rate_limit,
-                    urls=urls,
-                    excluded_paths=excluded_paths,
-                    user_agent=user_agent,
-                )
-                refused = list(proxy.denials)
-        else:
-            from app.scanning.engines import EngineResult
+            _show(scan_id, live)
 
+        def heard(stats: dict, live: dict = live) -> None:
+            # The engine's own counters, and proof that it is still at work.
+            live.update(stats)
+            live["active_at"] = datetime.now(UTC).isoformat()
+
+        refused: list[str] = []
+        crashed = False
+        try:
+            if engine.is_available():
+                with ProxyThread(ctx, halt_check=halt_check) as proxy:
+                    result = engine.run(
+                        base_url,
+                        proxy.proxy_url,
+                        templates_dir=nuclei_templates_dir,
+                        timeout=zap_timeout if tc == TestClass.ZAP else timeout,
+                        halt_check=halt_check,
+                        on_progress=heard,
+                        auth_headers=auth_headers,
+                        rate_limit=zap_rate if tc == TestClass.ZAP else rate_limit,
+                        urls=urls,
+                        excluded_paths=excluded_paths,
+                        user_agent=user_agent,
+                    )
+                    refused = list(proxy.denials)
+            else:
+                result = EngineResult(
+                    engine.engine, False, [], f"{tc.value} is not installed on this host"
+                )
+        except ScanHalted:
+            raise
+        except Exception as e:  # one broken engine must not sink the rest of the run
+            log.exception("engine %s failed in scan %s", tc.value, scan_id)
+            crashed = True
             result = EngineResult(
-                engine.engine, False, [], f"{tc.value} is not installed on this host"
+                engine.engine,
+                True,
+                [],
+                f"{tc.value} did not finish ({type(e).__name__}: {str(e)[:200]})",
             )
         report[tc.value] = {
             "available": result.available,
             "findings": len(result.findings),
             "detail": result.detail,
         }
+        if crashed:
+            report[tc.value]["failed"] = True
         if result.timed_out:
             # Cut short at the time limit with its findings kept: partial, not failed.
             report[tc.value]["partial"] = True
@@ -335,6 +474,14 @@ def _run_engines(
         for rf in result.findings:
             rf.test_class = tc.value
         raw.extend(result.findings)
+        if stages is not None:
+            entry = report[tc.value]
+            stages.end(
+                tc.value,
+                stage.engine_state(entry, _engine_ran_fully(entry)),
+                requests=result.requests or 0,
+                detail=result.detail,
+            )
     return raw, report
 
 
@@ -423,6 +570,7 @@ def _engine_ran_fully(entry: dict) -> bool:
     return (
         bool(entry.get("available"))
         and not entry.get("partial")
+        and not entry.get("failed")
         and not any(m in detail for m in _ENGINE_CUT_SHORT)
     )
 
@@ -488,10 +636,43 @@ def _plan_settings(plan: dict) -> tuple[float, float, int, str, int, int]:
     )
 
 
+def _planned_stages(
+    scan: Scan,
+    *,
+    login: bool,
+    baseline: list[TestClass],
+    engines: list[TestClass],
+    destructive: list[DestructiveClass],
+) -> list[tuple[str, str]]:
+    """What this run will go through, in order, before it has sent anything."""
+    planned: list[tuple[str, str]] = []
+    if login:
+        planned.append((stage.LOGIN_KEY, stage.AUTH))
+    if scan.plan.get("crawl"):
+        planned.append((stage.CRAWL_KEY, stage.CRAWL))
+    planned += [(tc.value, stage.CHECK) for tc in baseline]
+    planned += [(tc.value, stage.ENGINE) for tc in engines]
+    planned += [(dc.value, stage.DESTRUCTIVE) for dc in destructive]
+    planned.append((stage.STORE_KEY, stage.STORE))
+    return planned
+
+
 def run_scan(
-    db: Session, scan: Scan, write_request: Callable[[ScanRequest], None] | None = None
+    db: Session,
+    scan: Scan,
+    write_request: Callable[[ScanRequest], None] | None = None,
+    *,
+    detach: bool = False,
 ) -> ScanOutcome:
-    """Execute a scan that has already passed the gate and been approved."""
+    """Execute a scan that has already passed the gate and been approved.
+
+    ``detach`` ends ``db``'s transaction once everything the run needs has been
+    read from it, and before any traffic. The run that follows can take an
+    hour; without this it would sit idle in a transaction for all of it and
+    keep one pooled connection per running scan — with enough scans running
+    at once, the ones the API needs to answer anything. ``db`` is used again
+    only to store the findings. The dispatcher asks for it; a caller that owns
+    the transaction (a test, a script) does not."""
     target = db.get(Target, scan.target_id)
     project = db.get(Project, scan.project_id)
     if target is None or project is None:
@@ -513,39 +694,33 @@ def run_scan(
     scan_id = scan.id
 
     def halted_now() -> bool:
-        """The global kill switch, a stop requested for this scan alone, or the
-        end of its authorization. The window is watched here as well as by the
-        egress policy: a run past its end is over, engines and all, rather than
-        a row of refused requests."""
-        if killswitch.is_halted() or scan_id in _STOP_REQUESTED or scan_id in _WITHDRAWN:
+        """The global kill switch, a stop requested for this scan alone, the
+        end of its authorization, or the executor ending its own runs. The
+        window is watched here as well as by the egress policy: a run past its
+        end is over, engines and all, rather than a row of refused requests."""
+        if (
+            killswitch.is_halted()
+            or scan_id in _STOP_REQUESTED
+            or scan_id in _WITHDRAWN
+            or scan_id in _INTERRUPTED
+        ):
             return True
         if datetime.now(UTC) >= ctx.window_end:
             _WITHDRAWN.setdefault(scan_id, ["After the authorization window has closed"])
             return True
+        if _SHUTDOWN.is_set():
+            _INTERRUPTED.setdefault(scan_id, SHUTDOWN_REASON)
+            return True
+        silent = signals_silent_for()
+        if silent is not None:
+            # Nobody can stop this scan any more, so it stops itself.
+            _INTERRUPTED.setdefault(
+                scan_id,
+                f"the executor could not read the kill switch or stop requests for "
+                f"{int(silent)}s (is the database reachable?)",
+            )
+            return True
         return False
-
-    # Authenticated scan: build the session and log in before any probe, so the
-    # whole run reaches the target's authenticated surface. A login failure
-    # fails the scan loudly rather than silently scanning as an anonymous user.
-    auth_session = _build_auth_session(target)
-    client = ScopedHttpClient(
-        ctx,
-        rate_limiter=RateLimiter(rate),
-        halt_check=halted_now,
-        on_record=request_log,
-        auth=auth_session,
-        timeout=timeout,
-        user_agent=user_agent,
-        max_requests=max_requests,
-        **tsettings.client_options(),
-    )
-    if auth_session is not None:
-        request_log.check = "auth.login"
-        _PROGRESS[scan.id] = {"phase": "auth", "check": "login"}
-        try:
-            client.prepare()
-        except AuthError as e:
-            raise RuntimeError(f"authentication failed: {e}") from e
 
     requested = [TestClass(t) for t in scan.test_classes]
     baseline_classes: list[TestClass] = [t for t in requested if t in BASELINE_TEST_CLASSES]
@@ -555,8 +730,36 @@ def run_scan(
     # Focus profile: list of {function_id, path, method, name}; empty otherwise.
     scoped: list[dict] = scan.plan.get("scoped_endpoints", [])
 
+    # The run's own account of itself: every stage it will go through, shown
+    # live with its progress and stored on the scan when it ends.
+    stages = RunStages(
+        _planned_stages(
+            scan,
+            login=target.auth_kind != TargetAuthKind.NONE,
+            baseline=baseline_classes,
+            engines=engine_classes,
+            destructive=_destructive_classes(scan) if allow_destructive else [],
+        )
+    )
+    _STAGES[scan_id] = stages
+    _show(scan_id, {"phase": "starting", "sent": 0, "budget": max_requests})
+
+    # Authenticated scan: build the session and log in before any probe, so the
+    # whole run reaches the target's authenticated surface. A login failure
+    # fails the scan loudly rather than silently scanning as an anonymous user.
+    try:
+        auth_session = _build_auth_session(target)
+    except RuntimeError as e:
+        stages.begin(stage.LOGIN_KEY, stage.AUTH)
+        stages.end(stage.LOGIN_KEY, stage.FAILED, detail=str(e))
+        raise
+    if auth_session is None and stages.total and target.auth_kind != TargetAuthKind.NONE:
+        stages.skip(stage.LOGIN_KEY, "no credentials are active for this target")
+
     # Resolve the (possibly operator-tuned) probe wordlists, security-header
-    # rules and the imported CVE feed once for the whole run.
+    # rules, the imported CVE feed and the engine's templates once for the
+    # whole run — and before any traffic: this is the last the run reads from
+    # the database until it stores what it found.
     feed = cve_feed.load_active(db)
     check_ctx = checks.CheckContext(
         wordlists=wordlists.load(db),
@@ -565,6 +768,40 @@ def run_scan(
         authenticated=auth_session is not None,
         cve_feed=feed,
     )
+    nuclei_templates_dir: str | None = None
+    if any(t == TestClass.NUCLEI for t in engine_classes):
+        try:
+            nuclei_templates_dir = nuclei.resolve_templates_dir(db)
+        except Exception:  # the engine then reports that it has no templates
+            log.exception("could not resolve the Nuclei templates for scan %s", scan_id)
+    if detach:
+        db.commit()
+
+    def on_request(rec: RequestRecord) -> None:
+        request_log(rec)
+        _touch(scan_id, sent=request_log.seq)
+
+    client = ScopedHttpClient(
+        ctx,
+        rate_limiter=RateLimiter(rate),
+        halt_check=halted_now,
+        on_record=on_request,
+        auth=auth_session,
+        timeout=timeout,
+        user_agent=user_agent,
+        max_requests=max_requests,
+        **tsettings.client_options(),
+    )
+    if auth_session is not None:
+        request_log.check = stage.LOGIN_KEY
+        stages.begin(stage.LOGIN_KEY, stage.AUTH)
+        _show(scan_id, {"phase": "auth", "check": "login"})
+        try:
+            client.prepare()
+        except AuthError as e:
+            stages.end(stage.LOGIN_KEY, stage.FAILED, requests=client.request_count, detail=str(e))
+            raise RuntimeError(f"authentication failed: {e}") from e
+        stages.end(stage.LOGIN_KEY, stage.DONE, requests=client.request_count)
 
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
@@ -575,6 +812,7 @@ def run_scan(
     engines_report: dict = {}
     stopped = False
     withdrawn: list[str] = []
+    interrupted = ""
     # Baseline checks that ran to the end, and those that raised.
     finished: set[str] = set()
     check_failed: set[str] = set()
@@ -594,7 +832,7 @@ def run_scan(
         d = scan_settings.DEFAULTS
 
         def crawl_progress(pages: int) -> None:
-            _PROGRESS[scan_id] = {"phase": "crawl", "pages": pages}
+            _touch(scan_id, pages=pages)
 
         crawler = Crawler(
             target.base_url,
@@ -652,31 +890,41 @@ def run_scan(
     try:
         budget_spent = False
         if crawler is not None:
-            request_log.check = "crawl"
-            _PROGRESS[scan.id] = {"phase": "crawl", "pages": 0}
+            request_log.check = stage.CRAWL_KEY
+            stages.begin(stage.CRAWL_KEY, stage.CRAWL)
+            _show(scan_id, {"phase": "crawl", "pages": 0})
             before = client.request_count
+            crawl_state = stage.DONE
             try:
                 crawler.run()
             except RequestBudgetExhausted as e:
                 budget_spent = True
+                crawl_state = stage.STOPPED
                 crawl_detail = f"stopped — the request budget of {e.limit} was reached"
                 partial.append(f"the request budget of {e.limit} was reached")
             except ScanHalted:
+                crawl_state = stage.STOPPED
                 crawl_detail = "stopped before it finished"
                 raise
             except Exception as e:  # a crawl bug must not sink the checks
                 log.exception("crawl failed in scan %s", scan.id)
+                crawl_state = stage.FAILED
                 crawl_detail = f"Crawl did not finish ({type(e).__name__}: {str(e)[:200]})"
                 partial.append("the crawl failed")
             finally:
                 crawl_requests = client.request_count - before
+                stages.end(
+                    stage.CRAWL_KEY, crawl_state, requests=crawl_requests, detail=crawl_detail
+                )
         for tc in baseline_classes:
             if budget_spent:
                 check_requests[tc.value] = 0
                 check_detail[tc.value] = "not run — the request budget was reached"
+                stages.skip(tc.value, check_detail[tc.value])
                 continue
             request_log.check = tc.value
-            _PROGRESS[scan.id] = {"phase": "checks", "check": tc.value}
+            stages.begin(tc.value, stage.CHECK)
+            _show(scan_id, {"phase": "checks", "check": tc.value})
             before = client.request_count
             gaps_before = len(check_ctx.gaps)
             try:
@@ -704,6 +952,14 @@ def run_scan(
                 partial.append(f"the {tc.value} check failed")
             finally:
                 check_requests[tc.value] = client.request_count - before
+                stages.end(
+                    tc.value,
+                    stage.check_state(
+                        failed=tc.value in check_failed, detail=check_detail.get(tc.value, "")
+                    ),
+                    requests=check_requests[tc.value],
+                    detail=check_detail.get(tc.value, ""),
+                )
 
         if unseen:
             partial.append(
@@ -730,11 +986,6 @@ def run_scan(
                 message = f"The target did not answer any request ({why}). Nothing was tested."
             raise ScanAborted(message, client.request_count, len(refused))
 
-        nuclei_templates_dir = (
-            nuclei.resolve_templates_dir(db)
-            if any(t == TestClass.NUCLEI for t in engine_classes)
-            else None
-        )
         engine_raw, engines_report = _run_engines(
             engine_classes,
             target.base_url,
@@ -761,6 +1012,7 @@ def run_scan(
             # ZAP is told which paths to leave alone and how to name itself.
             excluded_paths=tsettings.excluded_paths,
             user_agent=user_agent,
+            stages=stages,
         )
         for rf in engine_raw:
             raw_pairs.append((rf, None))
@@ -774,26 +1026,58 @@ def run_scan(
                 partial.append(why)
 
         # Destructive classes run only when the two-key authorization held above.
-        if allow_destructive and not budget_spent:
-            try:
-                for dc in _destructive_classes(scan):
-                    request_log.check = dc.value
+        if allow_destructive:
+            for dc in _destructive_classes(scan):
+                if budget_spent:
+                    stages.skip(dc.value, "not run — the request budget was reached")
+                    continue
+                request_log.check = dc.value
+                stages.begin(dc.value, stage.DESTRUCTIVE)
+                _show(scan_id, {"phase": "destructive", "check": dc.value})
+                before = client.request_count
+                dc_state, dc_detail = stage.DONE, ""
+                try:
                     for rf in destructive.run_destructive_check(dc, client, target.base_url):
                         raw_pairs.append((rf, None))
-            except RequestBudgetExhausted as e:
-                partial.append(f"the request budget of {e.limit} was reached")
+                except RequestBudgetExhausted as e:
+                    budget_spent = True
+                    dc_state = stage.STOPPED
+                    dc_detail = f"stopped — the request budget of {e.limit} was reached"
+                    partial.append(f"the request budget of {e.limit} was reached")
+                except ScanHalted:
+                    dc_state, dc_detail = stage.STOPPED, "stopped before it finished"
+                    raise
+                except Exception as e:  # as for a built-in check: the rest is kept
+                    log.exception("destructive check %s failed in scan %s", dc.value, scan.id)
+                    dc_state = stage.FAILED
+                    dc_detail = f"Check did not finish ({type(e).__name__}: {str(e)[:200]})"
+                    partial.append(f"the {dc.value} check failed")
+                finally:
+                    stages.end(
+                        dc.value,
+                        dc_state,
+                        requests=client.request_count - before,
+                        detail=dc_detail,
+                    )
     except ScanHalted:
         halted = True
         # The kill switch outranks the rest: if it is set, the scan was killed.
-        # Then a withdrawn authorization, then a stop of this one scan.
+        # Then a withdrawn authorization, then a stop of this one scan, then the
+        # executor ending its own runs.
         killed = killswitch.is_halted()
         withdrawn = [] if killed else withdrawn_reasons(scan_id)
         stopped = not killed and not withdrawn and scan_id in _STOP_REQUESTED
+        if not killed and not withdrawn and not stopped:
+            interrupted = interrupted_reason(scan_id)
         if withdrawn:
             why = _withdrawn_text(withdrawn)
+        elif interrupted:
+            why = interrupted
         else:
             why = "stopped by a user" if stopped else "halted by the kill switch"
         partial.insert(0, why)
+        # The stage at work was cut short; what had not begun never will.
+        stages.close(stage.STOPPED, why)
         for tc in baseline_classes:
             check_requests.setdefault(tc.value, 0)
             if tc.value not in finished:
@@ -803,6 +1087,10 @@ def run_scan(
                 tc.value, {"available": True, "findings": 0, "detail": f"not run — {why}"}
             )
 
+    # What is left is the run's own work: fit what was found to the profile,
+    # fold duplicates, and store it.
+    stages.begin(stage.STORE_KEY, stage.STORE)
+    _show(scan_id, {"phase": "store", "found": len(raw_pairs)})
     floor = Severity(scan.severity_floor)
     normalized: list[NormalizedFinding] = []
     below_floor: dict[str, int] = {}
@@ -825,6 +1113,12 @@ def run_scan(
         by_fp.setdefault(n.fingerprint, n)
 
     new_count, reopened, finding_ids = _persist(db, scan, list(by_fp.values()))
+    stages.end(
+        stage.STORE_KEY,
+        stage.DONE,
+        detail=f"{len(by_fp)} finding(s) stored, {new_count} new"
+        + (f", {reopened} reopened" if reopened else ""),
+    )
 
     kept: dict[str, int] = {}
     for n in by_fp.values():
@@ -881,6 +1175,8 @@ def run_scan(
         halted=halted,
         stopped=halted and stopped,
         withdrawn=withdrawn if halted else [],
+        interrupted=interrupted if halted else "",
+        timeline=stages.as_list(),
         # De-duplicated, in the order they happened.
         partial_reason="; ".join(dict.fromkeys(partial)),
     )
@@ -1024,25 +1320,76 @@ def upsert_findings(
 _WITHDRAWN_ERROR = "Stopped: the authorization to scan this target ended during the run"
 
 
+def _interrupted_error(reason: str, *, kept: bool) -> str:
+    return (
+        f"Interrupted: {reason}"
+        + ("; what it had found is kept" if kept else "")
+        + ". Plan the scan again."
+    )
+
+
+def _close_out(scan: Scan, state: str = stage.FAILED, detail: str = "") -> None:
+    """Store the run's stages on the scan, however the run ended: the stage at
+    work ends as ``state`` and the ones that never began are marked skipped."""
+    stages = _STAGES.pop(scan.id, None)
+    if stages is None:
+        return
+    stages.close(state, detail)
+    scan.timeline = stages.as_list()
+
+
+def _log_end(scan: Scan) -> None:
+    took = (
+        (scan.finished_at - scan.started_at).total_seconds()
+        if scan.finished_at and scan.started_at
+        else 0.0
+    )
+    log.info(
+        "scan %s ended status=%s seconds=%.1f requests=%d blocked=%d findings=%d new=%d%s",
+        scan.id,
+        scan.status.value,
+        took,
+        scan.requests_made,
+        scan.requests_blocked,
+        scan.findings_total,
+        scan.findings_new,
+        f" partial={scan.partial_reason!r}" if scan.partial_reason else "",
+    )
+
+
 def execute(
-    db: Session, scan: Scan, write_request: Callable[[ScanRequest], None] | None = None
+    db: Session,
+    scan: Scan,
+    write_request: Callable[[ScanRequest], None] | None = None,
+    *,
+    detach: bool = False,
 ) -> Scan:
     """Run an approved scan: running -> completed (or killed/failed).
 
     Requests are logged through ``write_request``; by default they join ``db``'s
-    transaction, so they appear when the scan commits."""
+    transaction, so they appear when the scan commits. ``detach``: see
+    :func:`run_scan`."""
     scan.status = ScanStatus.RUNNING
     scan.started_at = scan.started_at or datetime.now(UTC)
     db.flush()
     # Finding statuses before the run, to tell afterwards what it reopened.
     before = scan_changes.snapshot(db, scan)
     _ACTIVE.add(scan.id)
+    log.info(
+        "scan %s started target=%s profile=%s intensity=%s checks=%d",
+        scan.id,
+        scan.target_id,
+        scan.profile.value,
+        scan.intensity.value,
+        len(scan.test_classes or []),
+    )
     try:
-        outcome = run_scan(db, scan, write_request)
+        outcome = run_scan(db, scan, write_request, detach=detach)
     except ScanHalted as e:  # halted before any probe could be collected (e.g. at login)
         scan.requests_made = e.requests_made
         scan.requests_blocked = e.requests_blocked
         withdrawn = withdrawn_reasons(scan.id)
+        interrupted = interrupted_reason(scan.id)
         if withdrawn and not killswitch.is_halted():
             scan.status = ScanStatus.CANCELLED
             scan.error = _WITHDRAWN_ERROR
@@ -1052,12 +1399,18 @@ def execute(
             scan.status = ScanStatus.CANCELLED
             scan.error = "Stopped before it finished"
             scan.partial_reason = "stopped by a user"
+        elif interrupted and not killswitch.is_halted():
+            scan.status = ScanStatus.FAILED
+            scan.error = _interrupted_error(interrupted, kept=False)
+            scan.partial_reason = interrupted
         else:
             scan.status = ScanStatus.KILLED
             scan.error = "Halted by the kill switch"
             scan.partial_reason = "halted by the kill switch"
         scan.finished_at = datetime.now(UTC)
+        _close_out(scan, stage.STOPPED, scan.partial_reason)
         db.flush()
+        _log_end(scan)
         return scan
     except ScanAborted as e:
         scan.status = ScanStatus.FAILED
@@ -1065,20 +1418,31 @@ def execute(
         scan.requests_made = e.requests_made
         scan.requests_blocked = e.requests_blocked
         scan.finished_at = datetime.now(UTC)
+        _close_out(scan, stage.FAILED, "nothing was tested")
         db.flush()
+        _log_end(scan)
         return scan
     except Exception as e:  # defensive: a scan must never crash the worker
         log.exception("scan %s failed", scan.id)
         scan.status = ScanStatus.FAILED
         scan.error = str(e)[:1000]
         scan.finished_at = datetime.now(UTC)
+        _close_out(scan, stage.FAILED, str(e)[:200])
         db.flush()
+        _log_end(scan)
         return scan
     finally:
         _PROGRESS.pop(scan.id, None)
+        _STAGES.pop(scan.id, None)
         _ACTIVE.discard(scan.id)
         _STOP_REQUESTED.discard(scan.id)
         _WITHDRAWN.pop(scan.id, None)
+        _INTERRUPTED.pop(scan.id, None)
+    # The row as it stands now. While the run was out, something else may have
+    # written to it — the reaper, taking this executor for lost. The run did
+    # end, and its own account is what stands: read the row again so that
+    # everything written below replaces what was put there, error included.
+    db.refresh(scan)
     scan.requests_made = outcome.requests_made
     scan.requests_blocked = outcome.requests_blocked
     scan.findings_new = outcome.findings_new
@@ -1087,6 +1451,7 @@ def execute(
     scan.engines = outcome.engines
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
+    scan.timeline = outcome.timeline
     if outcome.withdrawn:
         # The gate closed under it; what it found while authorized is kept.
         scan.status = ScanStatus.CANCELLED
@@ -1096,6 +1461,11 @@ def execute(
         # One scan was stopped; what it found before that is kept.
         scan.status = ScanStatus.CANCELLED
         scan.error = "Stopped before it finished; what it had found is kept"
+    elif outcome.interrupted:
+        # The executor ended its own run (it was shutting down, or it could no
+        # longer be told to stop). Not a result to rely on, but nothing is lost.
+        scan.status = ScanStatus.FAILED
+        scan.error = _interrupted_error(outcome.interrupted, kept=True)
     elif outcome.halted:
         # Traffic stopped; what was found before the halt is kept.
         scan.status = ScanStatus.KILLED
@@ -1103,6 +1473,7 @@ def execute(
     else:
         # The run is done; humans review each finding through its own status.
         scan.status = ScanStatus.COMPLETED
+        scan.error = ""
         try:
             # What changed against the target's previous completed scan. In a
             # savepoint: a summary must never cost the scan its results.
@@ -1112,6 +1483,7 @@ def execute(
             log.exception("could not summarise the changes of scan %s", scan.id)
     scan.finished_at = datetime.now(UTC)
     db.flush()
+    _log_end(scan)
     return scan
 
 

@@ -525,6 +525,11 @@ class ScanOut(BaseModel):
     schedule_id: _uuid.UUID | None = None
     # What changed against the target's previous completed scan (completed runs).
     summary: dict | None = None
+    # The stages the run went through: when each began, how long it took, what
+    # it sent and how it ended. While running, the live list is in ``progress``.
+    timeline: list[dict] = Field(default_factory=list)
+    # Which executor claimed the run ("api", or a worker's id).
+    claimed_by: str | None = None
 
 
 class ScanRowOut(ScanOut):
@@ -549,6 +554,70 @@ class SystemStateOut(BaseModel):
     scanning_halted: bool
     halted_at: datetime | None
     halt_reason: str
+
+
+class ScanExecutorOut(BaseModel):
+    owner: str
+    kind: str  # "embedded" (the API) | "worker"
+    hostname: str
+    pid: int
+    started_at: datetime
+    last_seen_at: datetime
+    silent_seconds: float
+    poll_seconds: float
+    running: int
+    state: str  # alive | late | lost | stopped
+
+
+class ScanMonitorRunningOut(BaseModel):
+    id: _uuid.UUID
+    project_id: _uuid.UUID
+    target_id: _uuid.UUID
+    target_hostname: str
+    profile: str
+    intensity: str
+    claimed_by: str | None
+    # How the executor that claimed it stands; None when it never reported.
+    executor_state: str | None
+    started_at: datetime | None
+    running_seconds: float | None
+    stop_requested: bool
+    # False when nothing has been published about this run lately.
+    reporting: bool
+    phase: str | None
+    stage: str | None
+    step: int | None
+    steps: int | None
+    sent: int | None
+    budget: int | None
+    # Seconds since the run last did anything it reports.
+    silent_seconds: float | None
+    stalled: bool
+
+
+class ScanMonitorAlertOut(BaseModel):
+    level: str  # danger | warning
+    code: str
+    message: str
+    executor: str | None = None
+    scan_id: str | None = None
+
+
+class ScanMonitorOut(BaseModel):
+    """Whether scanning is healthy right now, and what it is doing."""
+
+    generated_at: datetime
+    # False when something needs attention now (an alert of level "danger").
+    ok: bool
+    mode: str  # "embedded" | "external"
+    halted: bool
+    concurrency: dict[str, int]
+    executors: list[ScanExecutorOut]
+    queue: dict[str, float | int | None]
+    running: list[ScanMonitorRunningOut]
+    # Scans that ended in the last ``hours``, by how they ended.
+    recent: dict[str, int]
+    alerts: list[ScanMonitorAlertOut]
 
 
 class WordlistEntryIn(BaseModel):

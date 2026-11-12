@@ -503,7 +503,7 @@ def test_closing_a_finding_comments_on_the_issue_best_effort(client, db, setup, 
     assert "close comment" in link.sync_error
 
     tracker.fail_with = None
-    assert sweeps.run_once(get_sessionmaker(), sweeps.MINUTE_JOBS) == {"tracker_close_comments": 1}
+    assert sweeps.run_once(get_sessionmaker(), sweeps.MINUTE_JOBS)["tracker_close_comments"] == 1
     comment = tracker.sent("POST", "/comments")[-1]
     assert comment["url"] == "https://api.github.com/repos/acme/shop/issues/7/comments"
     assert comment["json"]["body"] == (
@@ -531,10 +531,10 @@ def test_closing_a_finding_comments_on_the_issue_best_effort(client, db, setup, 
     row = db.get(Finding, finding.id)
     row.status = FindingStatus.REOPENED
     db.commit()
-    assert sweeps.run_once(get_sessionmaker(), sweeps.MINUTE_JOBS) == {"tracker_close_comments": 0}
+    assert sweeps.run_once(get_sessionmaker(), sweeps.MINUTE_JOBS)["tracker_close_comments"] == 0
     row.status = FindingStatus.CLOSED
     db.commit()
-    assert sweeps.run_once(get_sessionmaker(), sweeps.MINUTE_JOBS) == {"tracker_close_comments": 1}
+    assert sweeps.run_once(get_sessionmaker(), sweeps.MINUTE_JOBS)["tracker_close_comments"] == 1
     assert len(tracker.sent("POST", "/comments")) == posted + 1
 
 

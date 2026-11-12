@@ -100,6 +100,21 @@ class Settings(BaseSettings):
     scan_poll_seconds: float = Field(default=2.0, ge=0.2, le=60.0)
     # How often the executor checks for due scan schedules.
     schedule_tick_seconds: float = Field(default=30.0, ge=1.0, le=3600.0)
+    # The kill switch, a Stop and a withdrawn authorization reach a running
+    # scan through the executor's poll of the database. When that poll has not
+    # succeeded for this long, the executor ends the scans it is running by
+    # itself (what they found is kept): a scan nobody can stop any more must
+    # not go on sending traffic. 0 switches this off.
+    scan_signal_grace_seconds: float = Field(default=60.0, ge=0.0, le=3600.0)
+    # An executor that has not reported for this long is taken for lost: the
+    # scans it had claimed are closed out as interrupted, and their slots and
+    # targets are free again.
+    scan_executor_timeout_seconds: float = Field(default=180.0, ge=30.0, le=86_400.0)
+    # On shutdown the executor asks its running scans to end and waits this
+    # long for them, so each keeps what it found and is closed out at once
+    # rather than left "running" until the next start. Give the container at
+    # least this much to stop (compose: stop_grace_period).
+    scan_shutdown_grace_seconds: float = Field(default=20.0, ge=0.0, le=600.0)
 
     # ── APK static analysis (app/apk/) ──────────────────────────────────────
     # The largest APK accepted for analysis. The reverse proxy caps a request

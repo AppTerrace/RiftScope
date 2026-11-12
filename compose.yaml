@@ -87,6 +87,9 @@ services:
   worker:
     build: ./api
     command: ["python", "-m", "app.worker"]
+    # A stop is a drain: running scans end at their next request and store
+    # what they found (RS_SCAN_SHUTDOWN_GRACE_SECONDS, 20 by default).
+    stop_grace_period: 30s
     # It starts beside the api, which applies the database migrations: if it
     # is first, it stops on the old schema and is started again.
     restart: unless-stopped

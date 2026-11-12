@@ -8,7 +8,11 @@ Once an hour (``JOBS``):
     (``app/trackers/service.py``).
 
 Once a minute (``MINUTE_JOBS``), because it is cheap and worth doing promptly:
-  - a finding closed in RiftScope gets its "closed" comment on the external issue.
+  - a finding closed in RiftScope gets its "closed" comment on the external issue;
+  - scans left "running" by an executor that is gone are closed out as
+    interrupted (``app/scanning/monitor.py``). Every executor does this for the
+    others; the API does it too, because the executor that is gone may be the
+    only one there was.
 
 A daemon thread does this, started only from the app's startup hook (the test
 client never runs startup, so no thread leaks into tests). Each job is an
@@ -50,6 +54,14 @@ def _tracker_close_comments(db: Session) -> int:
     return service.post_close_comments(db)
 
 
+def _scan_watch(db: Session) -> int:
+    from app.db import get_sessionmaker
+    from app.scanning import dispatch
+
+    # Its own sessions: it commits what it closes, then announces each scan.
+    return len(dispatch.reap(get_sessionmaker()))
+
+
 Job = Callable[[Session], Any]
 JOBS: dict[str, Job] = {
     "risk_acceptance": _risk_acceptance,
@@ -57,6 +69,7 @@ JOBS: dict[str, Job] = {
 }
 MINUTE_JOBS: dict[str, Job] = {
     "tracker_close_comments": _tracker_close_comments,
+    "scan_watch": _scan_watch,
 }
 
 

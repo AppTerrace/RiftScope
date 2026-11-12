@@ -47,7 +47,11 @@ def _database() -> Iterator[None]:
     yield
 
 
-_ALL_TABLES = "verification_attempts, targets, projects, documents, audit_log, organizations, users"
+_ALL_TABLES = (
+    "verification_attempts, targets, projects, documents, audit_log, organizations, users, "
+    # Hangs off nothing: an executor's heartbeat outlives the scans it ran.
+    "scan_executors"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -62,6 +66,14 @@ def _clean() -> Iterator[None]:
 
     pipeline.wait_idle(30)
     dispatch._ON_DONE.clear()
+    # What a test about shutdown, lost executors or the dead-man's switch set
+    # in this process must not reach the next test.
+    from app.scanning import monitor, runner
+
+    runner.cancel_shutdown()
+    runner.disarm_signal_watch()
+    monitor._SUSPECTS.clear()
+    dispatch._ENDED_HERE.clear()
     with get_sessionmaker()() as db:
         # audit_log is append-only in production; disable its guard triggers only
         # to reset state between tests.
