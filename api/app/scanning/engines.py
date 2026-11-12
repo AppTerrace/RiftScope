@@ -36,12 +36,16 @@ import yaml
 from app import workdirs
 from app.config import get_settings
 from app.enums import Confidence, ScanEngine, Severity
+from app.scanning import nuclei_screen, zap
 from app.scanning import settings as scan_settings
-from app.scanning import zap
 from app.scanning.normalize import RawFinding, canonical_cves
 from app.scanning.settings import format_duration
 
 DEFAULT_NUCLEI_RATE_LIMIT = 20
+
+# Characters that end a line, or that no URL holds: in a file of targets, one
+# address with any of them would read as more than one.
+_UNSAFE_IN_A_LIST = re.compile(r"[\x00-\x20\x7f\x85\u2028\u2029]")
 
 _NUCLEI_SEVERITY = {
     "info": Severity.INFO,
@@ -114,6 +118,8 @@ class NucleiEngine(Engine):
         rate_limit: int | None = None,
         targets_file: str | None = None,
     ) -> list[str]:
+        """``templates_dir``: a directory, or — as ``run`` passes it — a file
+        listing the screened templates, one path a line (nuclei_screen.py)."""
         # Authenticated scan: present the session on every template request so
         # Nuclei reaches the target's authenticated surface too.
         header_args: list[str] = []
@@ -138,7 +144,10 @@ class NucleiEngine(Engine):
             # other protocol types (dns, ssl, tcp, javascript, whois, websocket,
             # headless, code, file) make connections that never pass through it.
             # Flag checked against `nuclei -h` (v3.3.5): "-pt, -type value[]
-            # templates to run based on protocol type".
+            # templates to run based on protocol type". The flag alone is not
+            # enough — a template with an http block and a tcp block counts as
+            # http and runs both — so ``run`` hands over only templates that
+            # nuclei_screen.py found to have no other protocol block.
             "-pt",
             "http",
             "-etags",
@@ -258,8 +267,28 @@ class NucleiEngine(Engine):
                 "XDG_CONFIG_HOME": os.path.join(home, ".config"),
                 "XDG_CACHE_HOME": os.path.join(home, ".cache"),
             }
+            screened = nuclei_screen.screen(templates_dir)
+            if not screened.allowed:
+                return EngineResult(
+                    self.engine,
+                    True,
+                    [],
+                    "no template in the library is an HTTP-only template, so none was run"
+                    + (f"; {screened.note()}" if screened.note() else ""),
+                )
+            # Only the screened templates, by path: Nuclei reads a file given
+            # to -templates as a list of them.
+            templates_list = os.path.join(home, "templates.txt")
+            with open(templates_list, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(screened.allowed) + "\n")
             targets_file = None
-            extra = [u for u in dict.fromkeys(urls or []) if u != base_url]
+            # One address a line: an address that could start a line of its own
+            # would be a second target, and not one the plan named.
+            extra = [
+                u
+                for u in dict.fromkeys(urls or [])
+                if u != base_url and not _UNSAFE_IN_A_LIST.search(u)
+            ]
             if extra:
                 targets_file = os.path.join(home, "targets.txt")
                 with open(targets_file, "w", encoding="utf-8") as fh:
@@ -267,7 +296,7 @@ class NucleiEngine(Engine):
             try:
                 proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
                     self.command(
-                        base_url, proxy_url, templates_dir, auth_headers, rate_limit, targets_file
+                        base_url, proxy_url, templates_list, auth_headers, rate_limit, targets_file
                     ),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -307,6 +336,8 @@ class NucleiEngine(Engine):
             )
         else:
             detail = ""
+        if screened.note():
+            detail = f"{detail}; {screened.note()}" if detail else screened.note()
         return EngineResult(
             self.engine, True, findings, detail, stats.get("requests"), stopped == "timeout"
         )

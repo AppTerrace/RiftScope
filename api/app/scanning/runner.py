@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -444,6 +445,7 @@ def zap_rate_for(rate: float) -> int:
 
 # Each address multiplies what a template engine sends; this many at most.
 MAX_ENGINE_URLS = 50
+_NOT_IN_A_PATH = re.compile(r"[\x00-\x20\x7f\x85\u2028\u2029]")
 
 
 def engine_urls(base_url: str, scoped: list) -> list[str]:
@@ -458,6 +460,10 @@ def engine_urls(base_url: str, scoped: list) -> list[str]:
             path = path[:cut].rsplit("/", 1)[0]
         path = path.strip()
         if not path or path == "/":
+            continue
+        if _NOT_IN_A_PATH.search(path):
+            # A line break in a path would be a second address in an engine's
+            # list of targets; a path with one is not requested at all.
             continue
         url = base_url.rstrip("/") + "/" + path.lstrip("/")
         if url not in out:
