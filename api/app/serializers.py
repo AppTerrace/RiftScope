@@ -1,3 +1,4 @@
+from app.enums import LatestRun
 from app.models import User
 from app.rbac import permissions_for
 from app.schemas import MeOut, UserOut
@@ -246,7 +247,7 @@ def _apk_analysis_fields(analysis) -> dict:
     }
 
 
-def finding_row_out(finding, hostname: str, in_latest_scan: bool = True):
+def finding_row_out(finding, hostname: str, latest_run: LatestRun = LatestRun.REPORTED):
     from app.schemas import FindingRowOut
 
     return FindingRowOut(
@@ -270,7 +271,8 @@ def finding_row_out(finding, hostname: str, in_latest_scan: bool = True):
         is_manual=finding.is_manual,
         last_seen_at=finding.last_seen_at,
         target_hostname=hostname,
-        in_latest_scan=in_latest_scan,
+        in_latest_scan=latest_run != LatestRun.NO_LONGER_OBSERVED,
+        latest_run=latest_run,
     )
 
 

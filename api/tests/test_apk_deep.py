@@ -1208,3 +1208,123 @@ def test_the_comparison_with_the_previous_build_counts_past_what_it_lists(
     db.commit()
     counts = tester.get(f"/api/apk/{second['id']}").json()["summary"]["counts"]
     assert (counts["new"], counts["unchanged"]) == (61, 0)
+
+
+# ── The latest build ─────────────────────────────────────────────────────────
+
+
+def test_the_latest_build_shows_what_it_reported_not_an_earlier_builds_review(
+    make_user, login, make_app, db
+) -> None:
+    """The target's "Latest build" follows the newest build: what it reported,
+    as many findings as its own count. The review of an earlier build approved
+    after the newer build arrived is that earlier build's news: the newer one
+    was not reviewed — and a review only reads chosen code — so its findings
+    are *not checked* by it: not counted as its findings, and not taken as
+    fixed by a report either."""
+    from app.models import Project, User
+    from app.reporting.dataset import build_dataset
+    from tests.test_apk_api import build, upload
+
+    lead = login(make_user(Role.LEAD))
+    target = make_app()
+    first = upload(lead, target, build(version="1.0.0")).json()
+    db.get(ApkAnalysis, uuid.UUID(first["id"])).code_excerpts = _excerpts()  # decompiled
+    db.commit()
+    second = upload(lead, target, build(version="1.0.1", code=2)).json()
+    assert second["findings_total"] == 2
+
+    # The first build's review is approved only now.
+    r = lead.post("/api/ai/proposals", json={"agent": "apk_review", "subject_id": first["id"]})
+    assert r.status_code == 201, r.text
+    assert lead.post(f"/api/ai/proposals/{r.json()['id']}/approve").status_code == 200
+    assert lead.get(f"/api/apk/{first['id']}").json()["findings_total"] == 5
+
+    rows = lead.get(f"/api/targets/{target.id}/findings").json()
+    runs = {r["param"]: r["latest_run"] for r in rows}
+    reported = sorted(p for p, run in runs.items() if run == "reported")
+    assert reported == ["debuggable", "exported:service:com.example.app.Sync"]
+    assert len(reported) == lead.get(f"/api/apk/{second['id']}").json()["findings_total"]
+    reviewed = [r for r in rows if r["param"].startswith("ai-review:")]
+    assert len(reviewed) == 3
+    assert {r["latest_run"] for r in reviewed} == {"not_checked"}
+    assert all(r["in_latest_scan"] for r in reviewed)  # current: not taken as fixed
+
+    db.expire_all()
+    author = db.scalar(select(User).where(User.email == "lead@example.test"))
+    data = build_dataset(db, db.get(Project, target.project_id), "en", author)
+    assert len(data["findings"]) == 5 and data["not_observed"] == []
+
+    # Once the newest build's own review is approved, they are its findings too.
+    db.get(ApkAnalysis, uuid.UUID(second["id"])).code_excerpts = _excerpts()
+    db.commit()
+    r = lead.post("/api/ai/proposals", json={"agent": "apk_review", "subject_id": second["id"]})
+    assert lead.post(f"/api/ai/proposals/{r.json()['id']}/approve").status_code == 200
+    rows = lead.get(f"/api/targets/{target.id}/findings").json()
+    assert {r["latest_run"] for r in rows} == {"reported"}
+    assert len(rows) == lead.get(f"/api/apk/{second['id']}").json()["findings_total"] == 5
+
+
+def test_a_build_reports_what_it_names_and_news_of_an_earlier_build_is_not_its_own(
+    db, make_app, make_user
+) -> None:
+    """Which builds a finding is "reported" by is the build's own list. An
+    earlier build's stage that ran after the newer build arrived says nothing
+    about the newer one: where the newer build's check looked, the finding is
+    no longer observed; where it did not, it is not checked."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.apk.scope import ApkScope
+    from app.enums import LatestRun
+
+    target = make_app()
+    who = make_user(Role.TESTER, email="builds@example.test")
+    now = datetime.now(UTC)
+    finding = Finding(
+        project_id=target.project_id,
+        target_id=target.id,
+        fingerprint="e" * 64,
+        title="Firebase DB is open",
+        severity=Severity.HIGH,
+        confidence=Confidence.HIGH,
+        engine=ScanEngine.APK,
+        test_class=mobsf.TEST_CLASS,
+        param="mobsf:firebase",
+        last_seen_at=now,  # seen after the newer build arrived
+    )
+    db.add(finding)
+    db.flush()
+
+    def analysis(created_at, ids, checks):
+        return ApkAnalysis(
+            project_id=target.project_id,
+            target_id=target.id,
+            filename="a.apk",
+            size=1,
+            sha256="0" * 64,
+            package="com.example.app",
+            finding_ids=ids,
+            checks=checks,
+            uploaded_by=who.id,
+            created_at=created_at,
+        )
+
+    earlier = analysis(now - timedelta(hours=3), [str(finding.id)], {})
+    latest = analysis(now - timedelta(minutes=8), [], {})
+    db.add_all([earlier, latest])
+    db.commit()
+
+    def run() -> LatestRun:
+        db.expire_all()
+        return ApkScope(db, {target.id}).latest_run(db.get(Finding, finding.id))
+
+    assert run() == LatestRun.NOT_CHECKED  # the newer build's MobSF has not run
+    latest.checks = {mobsf.TEST_CLASS: {"findings": 0, "complete": True}}
+    db.commit()
+    assert run() == LatestRun.NO_LONGER_OBSERVED  # it ran, and did not find it
+    latest.checks = {mobsf.TEST_CLASS: {"findings": 0, "complete": False}}
+    db.commit()
+    assert run() == LatestRun.NOT_CHECKED  # it ran, but not in full
+    latest.finding_ids = [str(finding.id)]
+    db.commit()
+    assert run() == LatestRun.REPORTED

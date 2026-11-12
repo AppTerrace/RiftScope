@@ -172,11 +172,16 @@ def test_project_findings_flag_what_the_latest_scan_reported(
     assert first and all(r["in_latest_scan"] for r in first)
 
     # A Quick run keeps only High/Critical. It never looked at the lower
-    # findings, so they are still current — not "no longer observed".
-    _run_full_scan(client, target.id, profile="quick")
+    # findings, so they are still current — not "no longer observed". Nor
+    # are they what it reported: the panel's "Latest scan" is that run's.
+    quick = _run_full_scan(client, target.id, profile="quick")
     rows = client.get(url).json()
     assert len(rows) == len(first)
     assert all(r["in_latest_scan"] for r in rows)
+    reported = {f["id"] for f in client.get(f"/api/scans/{quick['id']}/findings").json()}
+    assert {r["id"] for r in rows if r["latest_run"] == "reported"} == reported
+    assert len(reported) == quick["findings_total"] < len(rows)
+    assert {r["latest_run"] for r in rows if r["id"] not in reported} == {"not_checked"}
 
     # A Passive run skips the active checks: their findings stay current too.
     _run_full_scan(client, target.id, profile="full", intensity="passive")
@@ -197,6 +202,8 @@ def test_project_findings_flag_what_the_latest_scan_reported(
     assert {r["id"] for r in rows if r["in_latest_scan"]} == reported
     gone = [r for r in rows if not r["in_latest_scan"]]
     assert [r["title"] for r in gone] == ["Missing security header: x-frame-options"]
+    assert [r["latest_run"] for r in gone] == ["no_longer_observed"]
+    assert {r["id"] for r in rows if r["latest_run"] == "reported"} == reported
 
 
 def test_quick_scan_reports_findings_dropped_by_floor(

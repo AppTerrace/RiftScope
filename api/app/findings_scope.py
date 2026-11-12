@@ -8,8 +8,10 @@ follow the latest scan instead of accumulating every run's findings.
 "Not reported" only means "gone" when the latest scan actually *looked*: a Quick
 scan drops everything below High, a Passive scan runs four of the nine checks,
 a Focus scan visits only its scoped endpoints, and a capped run stops early. A
-finding the latest scan could not have re-observed still counts as current —
-otherwise a narrower scan would silently empty the report of open findings.
+finding the latest scan could not have re-observed is *not checked*
+(:class:`LatestRun`): the Results panel's "Latest scan" leaves it out — that
+run did not report it — but it is not taken as fixed, and reports keep it
+among the current findings, or a narrower scan would silently empty them.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from app.apk.scope import ApkScope
-from app.enums import ScanEngine, ScanStatus, Severity, TestClass
+from app.enums import LatestRun, ScanEngine, ScanStatus, Severity, TestClass
 from app.models import Finding, Scan
 
 _SEVERITY_RANK = {
@@ -90,19 +92,29 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
     return _path(f.endpoint or "/") in visited
 
 
-def in_latest_scan(f: Finding, latest: dict[uuid.UUID, Scan], apk: ApkScope | None = None) -> bool:
-    """Still current as of its target's latest completed scan: reported by that
-    run, or not something that run could have re-observed. Manual findings, and
-    targets with no completed scan, always count.
+def latest_run(f: Finding, latest: dict[uuid.UUID, Scan], apk: ApkScope | None = None) -> LatestRun:
+    """How ``f`` stands with its target's latest completed scan: reported by
+    it, not checked by it (not something it could have re-observed), or no
+    longer observed. A manual finding, and one of a target with no completed
+    scan, has no run to go by and counts as reported; so does one seen since
+    the run finished (a retest, or a halted run's partial results), which is
+    newer news than the run.
 
     A finding from the APK analysis is not something a scan looks for; it
     follows the latest analysis of its app instead (``apk``, see
     app/apk/scope.py)."""
     if f.engine == ScanEngine.APK:
-        return apk.is_current(f) if apk is not None else True
+        return apk.latest_run(f) if apk is not None else LatestRun.REPORTED
     scan = latest.get(f.target_id)
     if f.is_manual or scan is None or f.last_scan_id == scan.id:
-        return True
+        return LatestRun.REPORTED
     if scan.finished_at is not None and f.last_seen_at > scan.finished_at:
-        return True  # seen since then (a retest, or a halted run's partial results)
-    return not could_reobserve(scan, f)
+        return LatestRun.REPORTED  # seen since then
+    return LatestRun.NO_LONGER_OBSERVED if could_reobserve(scan, f) else LatestRun.NOT_CHECKED
+
+
+def in_latest_scan(f: Finding, latest: dict[uuid.UUID, Scan], apk: ApkScope | None = None) -> bool:
+    """Still current as of its target's latest completed scan (or build): every
+    finding but one that run looked for and no longer observed. What reports
+    count as current; see :func:`latest_run`."""
+    return latest_run(f, latest, apk) != LatestRun.NO_LONGER_OBSERVED

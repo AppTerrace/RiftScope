@@ -173,6 +173,7 @@ describe("FindingsTable", () => {
     last_seen_at: "2026-10-27T12:00:00Z",
     target_hostname: "shop.example",
     in_latest_scan: true,
+    latest_run: "reported",
   } as FindingRow;
 
   it("keeps the finding open when triaging it empties a filtered list", async () => {

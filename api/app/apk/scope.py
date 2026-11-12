@@ -3,7 +3,8 @@
 A finding from the APK analysis is not something a network scan looks for, so
 "the target's latest scan did not report it" says nothing about it. It follows
 the latest analysis of its own app instead: reported by that analysis, or not
-something that analysis could have reported.
+something that analysis could have reported (*not checked*), or looked for
+and no longer observed (:class:`app.enums.LatestRun`).
 
 Kept apart from service.py so that app/findings_scope.py can use it without
 importing the scan runner.
@@ -16,7 +17,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.enums import ScanEngine
+from app.enums import LatestRun, ScanEngine
 from app.models import ApkAnalysis, Finding
 
 
@@ -45,8 +46,9 @@ class ApkScope:
     def __init__(self, db: Session, target_ids: set[uuid.UUID]) -> None:
         # finding id -> the (target, package) it was last reported for
         self._app_of: dict[str, tuple[uuid.UUID, str]] = {}
-        # (target, package) -> its newest analysis
+        # (target, package) -> its newest analysis, and the findings it names
         self._latest: dict[tuple[uuid.UUID, str], ApkAnalysis] = {}
+        self._reported: dict[tuple[uuid.UUID, str], set[str]] = {}
         if not target_ids:
             return
         rows = db.scalars(
@@ -56,21 +58,26 @@ class ApkScope:
         )
         for a in rows:
             key = (a.target_id, a.package)
-            self._latest.setdefault(key, a)
+            if key not in self._latest:
+                self._latest[key] = a
+                self._reported[key] = {str(i) for i in a.finding_ids or []}
             for fid in a.finding_ids or []:
                 self._app_of.setdefault(str(fid), key)
 
-    def is_current(self, f: Finding) -> bool:
-        """Still reported by the latest analysis of its app — or that analysis
-        could not have reported it (its check did not look at everything)."""
+    def latest_run(self, f: Finding) -> LatestRun:
+        """How ``f`` stands with the latest analysis of its app. *Reported*
+        means named by that analysis — the build's own list, as its findings
+        count shows it. What was seen since (an earlier build's stage that ran
+        late, the review of an earlier build approved late) is news about that
+        earlier build, not this one."""
         if f.engine != ScanEngine.APK:
-            return True
+            return LatestRun.REPORTED
         key = self._app_of.get(str(f.id))
         latest = self._latest.get(key) if key is not None else None
-        if latest is None:
-            return True  # no analysis on record names it: nothing says it is gone
-        if str(f.id) in {str(i) for i in (latest.finding_ids or [])}:
-            return True
-        if latest.created_at is not None and f.last_seen_at > latest.created_at:
-            return True
-        return not looked(latest.checks.get(f.test_class), f.param)
+        if key is None or latest is None:
+            return LatestRun.REPORTED  # no analysis on record names it: nothing says otherwise
+        if str(f.id) in self._reported[key]:
+            return LatestRun.REPORTED
+        if looked((latest.checks or {}).get(f.test_class), f.param):
+            return LatestRun.NO_LONGER_OBSERVED
+        return LatestRun.NOT_CHECKED

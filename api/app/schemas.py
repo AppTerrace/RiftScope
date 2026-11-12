@@ -404,6 +404,7 @@ from app.enums import (  # noqa: E402
     Confidence,
     DataSensitivity,
     FindingStatus,
+    LatestRun,
     Priority,
     ScanEngine,
     ScanIntensity,
@@ -748,9 +749,15 @@ class FindingRowOut(BaseModel):
     is_manual: bool
     last_seen_at: datetime
     target_hostname: str
-    # Reported by its target's latest completed scan (manual findings always are).
-    # False once a newer run of that target no longer observes it.
+    # Still current as of its target's latest completed scan (or, for an app,
+    # its latest build): false once a newer run looked for it and no longer
+    # observes it. What reports count as current.
     in_latest_scan: bool = True
+    # How it stands with that run (app/findings_scope.py): ``reported`` by it
+    # (manual findings always are), ``not_checked`` (the run could not have
+    # reported it — not reported, and not taken as fixed), or
+    # ``no_longer_observed``. The Results panel's "Latest" shows what was reported.
+    latest_run: LatestRun = LatestRun.REPORTED
 
 
 class FindingTriageIn(BaseModel):
