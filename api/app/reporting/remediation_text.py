@@ -151,6 +151,16 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Ganti wildcard dengan origin spesifik yang memanggil API ini. Pertahankan * "
         "hanya pada respons yang memang publik, dan jangan pernah bersama kredensial.",
     },
+    "mit.cors.short.lookalike": {
+        "en": "The allowed origins are matched by how they begin or end, so an origin that "
+        "only resembles yours is let in. Until the comparison is fixed, remove "
+        "Access-Control-Allow-Credentials, and drop http:// origins from the list of an "
+        "HTTPS site.",
+        "id": "Origin yang diizinkan dicocokkan berdasarkan awalan atau akhirannya, sehingga "
+        "origin yang hanya mirip dengan milik Anda ikut lolos. Sampai perbandingan itu "
+        "diperbaiki, hapus Access-Control-Allow-Credentials, dan buang origin http:// dari "
+        "daftar situs HTTPS.",
+    },
     "mit.cors.permanent": {
         "en": "Keep an explicit allowlist of origins in configuration and compare the request "
         "Origin to it by exact match (no substring or regex on the hostname). Return that one "
@@ -226,9 +236,45 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Lakukan HTML-encode pada '{param}' saat output.",
     },
     "mit.xss.expect": {
-        "en": "No output: the marker comes back encoded (&lt;x&gt;) or not at all.",
-        "id": "Tidak ada keluaran: penanda kembali dalam bentuk ter-encode (&lt;x&gt;) atau "
-        "tidak muncul sama sekali.",
+        "en": "Wherever the marker appears, the characters after it are encoded for that "
+        "place (&#39; &quot; &lt; in HTML, \\' \\\" \\u003c in script) — or it does not "
+        "appear at all.",
+        "id": "Di mana pun penanda muncul, karakter setelahnya ter-encode sesuai tempatnya "
+        "(&#39; &quot; &lt; pada HTML, \\' \\\" \\u003c pada skrip) — atau penanda tidak "
+        "muncul sama sekali.",
+    },
+    # ── Database error on a quote (possible SQL injection) ───────────────────
+    "mit.sqli.title": {
+        "en": "Pass '{param}' to the database as a parameter, never as query text",
+        "id": "Kirim '{param}' ke basis data sebagai parameter, jangan sebagai teks query",
+    },
+    "mit.sqli.short": {
+        "en": "Have the WAF reject quotes and SQL comment marks in '{param}', and switch off "
+        "detailed database errors in responses. This hides the symptom and slows an "
+        "attacker; the query is still built from input.",
+        "id": "Minta WAF menolak tanda kutip dan penanda komentar SQL pada '{param}', dan "
+        "matikan pesan galat basis data yang rinci pada respons. Ini menyembunyikan gejala "
+        "dan memperlambat penyerang; query tetap disusun dari input.",
+    },
+    "mit.sqli.permanent": {
+        "en": "Find the query this parameter reaches and rewrite it with bound parameters "
+        "(prepared statements, or the ORM's query API) so the value can never become part of "
+        "the SQL. Do the same for every query built by concatenation, validate the parameter's "
+        "type, and connect to the database with an account that can do no more than the "
+        "application needs.",
+        "id": "Temukan query yang dicapai parameter ini dan tulis ulang dengan parameter "
+        "terikat (prepared statement, atau API query milik ORM) sehingga nilainya tidak "
+        "pernah menjadi bagian dari SQL. Lakukan hal yang sama untuk setiap query yang "
+        "disusun dengan penggabungan string, validasi tipe parameter, dan sambungkan ke "
+        "basis data dengan akun yang haknya tidak melebihi kebutuhan aplikasi.",
+    },
+    "mit.sqli.action": {
+        "en": "Use a parameterised query for '{param}'.",
+        "id": "Gunakan query berparameter untuk '{param}'.",
+    },
+    "mit.sqli.expect": {
+        "en": "0: no database error in the response to a quote.",
+        "id": "0: tidak ada galat basis data pada respons terhadap tanda kutip.",
     },
     # ── Parameter triggers a server error ────────────────────────────────────
     "mit.input.title": {
@@ -771,6 +817,145 @@ STRINGS: dict[str, dict[str, str]] = {
         "response.",
         "id": "Galat yang menyatakan introspeksi tidak diizinkan, tanpa data __schema dalam "
         "respons.",
+    },
+    # ── JavaScript library with known vulnerabilities ────────────────────────
+    "mit.jslib.expect": {
+        "en": "The page loads a release of {component} that fixes {cves} (or no longer loads it).",
+        "id": "Halaman memuat rilis {component} yang memperbaiki {cves} (atau tidak lagi "
+        "memuatnya).",
+    },
+    # ── Credential in client-side code ───────────────────────────────────────
+    "mit.clientsecret.title": {
+        "en": "Revoke the {label} and keep it out of what the browser receives",
+        "id": "Cabut {label} dan jauhkan dari apa yang diterima peramban",
+    },
+    "mit.clientsecret.short": {
+        "en": "Treat it as published: revoke or rotate the {label} now, and look through its "
+        "usage logs for calls you did not make. Taking it out of the next deployment does "
+        "not un-publish it — caches and archives keep the old file.",
+        "id": "Anggap sudah terpublikasi: cabut atau rotasi {label} sekarang, dan periksa log "
+        "pemakaiannya untuk panggilan yang bukan dari Anda. Menghapusnya pada deployment "
+        "berikutnya tidak membatalkan publikasinya — cache dan arsip menyimpan berkas lama.",
+    },
+    "mit.clientsecret.permanent": {
+        "en": "Make the calls that need the credential from the server, and give the browser "
+        "only what a visitor may hold: a session, or a short-lived token scoped to that "
+        "user. A key that is public by design (maps, analytics) must be restricted to this "
+        "site's origin and to its one API. Add a secret scan to the build so a credential in "
+        "the bundle fails the release.",
+        "id": "Lakukan panggilan yang memerlukan kredensial itu dari server, dan berikan "
+        "kepada peramban hanya yang boleh dipegang pengunjung: sesi, atau token berumur "
+        "pendek yang dibatasi untuk pengguna tersebut. Kunci yang memang publik (peta, "
+        "analitik) harus dibatasi ke origin situs ini dan ke satu API-nya. Tambahkan "
+        "pemindaian rahasia pada proses build agar kredensial di dalam bundle menggagalkan "
+        "rilis.",
+    },
+    "mit.clientsecret.action": {
+        "en": "Revoke the {label} and move its use to the server.",
+        "id": "Cabut {label} dan pindahkan pemakaiannya ke server.",
+    },
+    "mit.clientsecret.expect": {
+        "en": "0: the value is no longer in {path}.",
+        "id": "0: nilainya tidak lagi ada di {path}.",
+    },
+    # ── Source map ───────────────────────────────────────────────────────────
+    "mit.sourcemap.title": {
+        "en": "Stop serving the source map at {path}",
+        "id": "Hentikan penyajian source map di {path}",
+    },
+    "mit.sourcemap.short": {
+        "en": "Deny *.map at the web server or CDN today. Read the map once yourself first: "
+        "if the original source holds credentials or internal addresses, treat them as "
+        "disclosed.",
+        "id": "Tolak *.map di server web atau CDN hari ini. Baca dulu map itu sekali: jika "
+        "kode sumber aslinya memuat kredensial atau alamat internal, anggap sudah terungkap.",
+    },
+    "mit.sourcemap.permanent": {
+        "en": 'Build production bundles without public source maps ("hidden" source maps '
+        "in webpack and Vite keep them for your error tracker without referencing them), "
+        "upload the maps to the error-reporting service instead of the web root, and remove "
+        "the sourceMappingURL comment from deployed files.",
+        "id": 'Bangun bundle produksi tanpa source map publik (source map "hidden" pada '
+        "webpack dan Vite tetap tersedia untuk pelacak galat tanpa dirujuk), unggah map ke "
+        "layanan pelaporan galat alih-alih ke web root, dan hapus komentar sourceMappingURL "
+        "dari berkas yang di-deploy.",
+    },
+    "mit.sourcemap.action": {
+        "en": "Do not deploy source maps to the public site ({path}).",
+        "id": "Jangan deploy source map ke situs publik ({path}).",
+    },
+    "mit.sourcemap.expect": {
+        "en": "404 or 403.",
+        "id": "404 atau 403.",
+    },
+    # ── Forwarded host header trusted ────────────────────────────────────────
+    "mit.fwdhost.title": {
+        "en": "Build links from a configured host name, not from X-Forwarded-Host",
+        "id": "Susun tautan dari nama host yang dikonfigurasi, bukan dari X-Forwarded-Host",
+    },
+    "mit.fwdhost.short": {
+        "en": "At the outermost proxy, overwrite X-Forwarded-Host (and Forwarded, X-Host, "
+        "X-Forwarded-Server) with the real host on every request, so a value sent by a "
+        "client never reaches the application. If a cache sits in front, purge it.",
+        "id": "Di proxy terluar, timpa X-Forwarded-Host (serta Forwarded, X-Host, "
+        "X-Forwarded-Server) dengan host yang sebenarnya pada setiap permintaan, sehingga "
+        "nilai kiriman klien tidak pernah sampai ke aplikasi. Jika ada cache di depannya, "
+        "kosongkan cache itu.",
+    },
+    "mit.fwdhost.permanent": {
+        "en": "Configure the application's public URL explicitly and use it for every "
+        "absolute link, redirect and e-mail (password reset above all). Where the framework "
+        "must read forwarded headers, trust them only from your own proxy's addresses and "
+        "check the host against an allowlist (ALLOWED_HOSTS, trusted proxies, "
+        "ForwardedHeaders KnownProxies).",
+        "id": "Konfigurasikan URL publik aplikasi secara eksplisit dan gunakan untuk setiap "
+        "tautan absolut, redirect, dan surel (terutama reset kata sandi). Jika framework "
+        "harus membaca header forwarded, percayai hanya dari alamat proxy Anda sendiri dan "
+        "periksa host terhadap allowlist (ALLOWED_HOSTS, trusted proxies, ForwardedHeaders "
+        "KnownProxies).",
+    },
+    "mit.fwdhost.action": {
+        "en": "Ignore client-supplied forwarded-host headers; use a configured public URL.",
+        "id": "Abaikan header forwarded-host kiriman klien; gunakan URL publik yang dikonfigurasi.",
+    },
+    "mit.fwdhost.expect": {
+        "en": "0: the host sent in the header appears nowhere in the response.",
+        "id": "0: host yang dikirim pada header tidak muncul di mana pun dalam respons.",
+    },
+    # ── Form without an anti-CSRF token ──────────────────────────────────────
+    "mit.csrf.title": {
+        "en": "Require an anti-CSRF token on every state-changing form",
+        "id": "Wajibkan token anti-CSRF pada setiap formulir yang mengubah data",
+    },
+    "mit.csrf.short": {
+        "en": "Set SameSite=Lax (or Strict) on the session cookie: browsers then leave it "
+        "out of form posts made from other sites. Confirm first whether the request is "
+        "really accepted from elsewhere — the token may travel in a header.",
+        "id": "Setel SameSite=Lax (atau Strict) pada cookie sesi: peramban lalu tidak "
+        "menyertakannya pada kiriman formulir dari situs lain. Pastikan dulu apakah "
+        "permintaan itu memang diterima dari tempat lain — tokennya mungkin dikirim lewat "
+        "header.",
+    },
+    "mit.csrf.permanent": {
+        "en": "Switch on the framework's CSRF protection for every request that changes "
+        "state: a per-session token in a hidden field (or a request header for script-made "
+        "requests) that the server checks before acting. Keep state changes off GET, and "
+        "ask for the password again before the most sensitive ones.",
+        "id": "Aktifkan perlindungan CSRF bawaan framework untuk setiap permintaan yang "
+        "mengubah data: token per sesi pada field tersembunyi (atau header permintaan untuk "
+        "permintaan dari skrip) yang diperiksa server sebelum bertindak. Jangan lakukan "
+        "perubahan data lewat GET, dan minta kata sandi lagi sebelum tindakan paling "
+        "sensitif.",
+    },
+    "mit.csrf.action": {
+        "en": "Add and verify an anti-CSRF token on state-changing forms.",
+        "id": "Tambahkan dan verifikasi token anti-CSRF pada formulir yang mengubah data.",
+    },
+    "mit.csrf.expect": {
+        "en": 'Every form with method="post" carries a hidden token field, and the server '
+        "refuses the post without it.",
+        "id": 'Setiap formulir dengan method="post" memuat field token tersembunyi, dan '
+        "server menolak kiriman tanpa token itu.",
     },
     "mit.legacytls.expect": {
         "en": "curl fails with a protocol or handshake error (exit code 35). A curl built "

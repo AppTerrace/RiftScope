@@ -515,6 +515,7 @@ def run_scan(
         header_rules=header_rules.load(db),
         cve_matcher=feed.match if feed is not None else None,
         authenticated=auth_session is not None,
+        cve_feed=feed,
     )
 
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.

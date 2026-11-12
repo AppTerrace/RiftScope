@@ -115,6 +115,9 @@ class TestClass(StrEnum):
     WELL_KNOWN_FILES = "well_known_files"  # security.txt, robots.txt
     PAGE_CONTENT = "page_content"  # mixed content, subresource integrity, caching
     API_EXPOSURE = "api_exposure"  # API documentation, GraphQL introspection
+    # The scripts a page loads: outdated libraries, credentials, source maps.
+    CLIENT_SCRIPTS = "client_scripts"
+    HOST_HEADER = "host_header"  # links built from a forwarded-host header
     NUCLEI = "nuclei"
     ZAP = "zap"
 
@@ -135,6 +138,8 @@ BASELINE_TEST_CLASSES = (
     TestClass.WELL_KNOWN_FILES,
     TestClass.PAGE_CONTENT,
     TestClass.API_EXPOSURE,
+    TestClass.CLIENT_SCRIPTS,
+    TestClass.HOST_HEADER,
 )
 
 

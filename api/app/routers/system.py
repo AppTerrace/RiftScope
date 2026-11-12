@@ -549,6 +549,8 @@ _CHECK_LABELS = {
     "well_known_files": "security.txt & robots.txt",
     "page_content": "Page content (mixed content, SRI, caching)",
     "api_exposure": "API documentation & GraphQL introspection",
+    "client_scripts": "JavaScript files (outdated libraries, credentials, source maps)",
+    "host_header": "Forwarded host header",
 }
 
 

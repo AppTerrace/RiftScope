@@ -137,8 +137,18 @@ class ApkArchive:
                 f"{self.limits.max_entries} are accepted"
             )
         # A name listed twice: the last entry wins, as in zipfile.getinfo().
-        self._infos: dict[str, zipfile.ZipInfo] = {i.filename: i for i in infos if not i.is_dir()}
-        self.duplicate_names = len([i for i in infos if not i.is_dir()]) - len(self._infos)
+        self._infos: dict[str, zipfile.ZipInfo] = {}
+        # Names the archive lists more than once. Which of them a reader takes
+        # is the reader's choice — the last here, not always so on a device —
+        # so what was analysed under such a name may not be what runs.
+        self.duplicated: set[str] = set()
+        for i in infos:
+            if i.is_dir():
+                continue
+            if i.filename in self._infos:
+                self.duplicated.add(i.filename)
+            self._infos[i.filename] = i
+        self.duplicate_names = len(self.duplicated)
         # Where the central directory starts: the APK Signing Block sits just
         # before it (app/apk/signing.py).
         self.central_directory_offset: int = int(getattr(self._zip, "start_dir", 0) or 0)

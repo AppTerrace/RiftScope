@@ -27,6 +27,9 @@ _LAUNCHER_CATEGORIES = {
     "android.intent.category.LEANBACK_LAUNCHER",
 }
 _WEB_SCHEMES = {"http", "https"}
+# The <meta-data> names under which a FileProvider is given its paths file
+# (the support library's, which AndroidX kept).
+_PROVIDER_PATHS_META = "android.support.FILE_PROVIDER_PATHS"
 # Schemes the platform or every app handles; a filter for one says nothing
 # about this app's own deep links.
 _COMMON_SCHEMES = {"file", "content", "package", "tel", "mailto", "sms", "smsto", "geo", "market"}
@@ -49,6 +52,13 @@ class Component:
     schemes: list[str] = field(default_factory=list)
     authorities: str = ""
     grant_uri_permissions: bool = False
+    # Hosts of the https:// (or http://) links this component opens whose
+    # intent filter does not ask the platform to verify them (autoVerify).
+    unverified_web_hosts: list[str] = field(default_factory=list)
+    # A FileProvider's paths file, as the manifest names it: its path in the
+    # archive, "" when there is none, None when it is named by a resource that
+    # could not be resolved.
+    provider_paths: str | None = ""
 
 
 @dataclass
@@ -241,9 +251,12 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
     seen_actions: set[str] = set()
     schemes: list[str] = []
     launcher = False
+    unverified: list[str] = []
     for f in filters:
         own_actions: set[str] = set()
         own_categories: set[str] = set()
+        own_schemes: set[str] = set()
+        own_hosts: list[str] = []
         for child in f.children:
             if child.tag == "action":
                 name = r.text(child, "name")
@@ -255,12 +268,40 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
                 own_categories.add(r.text(child, "name"))
             elif child.tag == "data":
                 scheme = r.text(child, "scheme").lower()
-                if scheme and scheme not in schemes:
-                    schemes.append(scheme)
+                if scheme:
+                    own_schemes.add(scheme)
+                    if scheme not in schemes:
+                        schemes.append(scheme)
+                host = r.text(child, "host").lower()
+                if host and host not in own_hosts:
+                    own_hosts.append(host[:253])
         # The launcher entry is one filter with both: MAIN in one filter and
         # LAUNCHER in another is not it.
         if "android.intent.action.MAIN" in own_actions and own_categories & _LAUNCHER_CATEGORIES:
             launcher = True
+        # A web link the app opens: VIEW + BROWSABLE on http(s) with a host.
+        # The <data> elements of one filter combine, so the hosts belong to
+        # every scheme named in it.
+        if (
+            "android.intent.action.VIEW" in own_actions
+            and "android.intent.category.BROWSABLE" in own_categories
+            and own_schemes & _WEB_SCHEMES
+            and own_hosts
+        ):
+            verified = r.flag(f, "autoVerify")
+            # Given as a resource that could not be read: unknown, which is
+            # not "no" (the check is left incomplete for it).
+            unknown = verified is None and "autoVerify" in f.attrs
+            if verified is not True and not unknown:
+                unverified.extend(h for h in own_hosts if h not in unverified)
+
+    provider_paths: str | None = ""
+    if kind == "provider":
+        for meta in el.all("meta-data"):
+            if r.text(meta, "name") == _PROVIDER_PATHS_META:
+                # Named by a resource; None when that could not be resolved.
+                provider_paths = r.text(meta, "resource") or None
+                break
 
     explicit = r.flag(el, "exported")
     if explicit is not None:
@@ -292,6 +333,8 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
         grant_uri_permissions=bool(r.flag(el, "grantUriPermissions"))
         if kind == "provider"
         else False,
+        unverified_web_hosts=unverified[:20],
+        provider_paths=provider_paths,
     )
 
 
