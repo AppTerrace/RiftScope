@@ -341,7 +341,7 @@ To keep scans running across api restarts, run them in a second process:
 1. Set **`RS_SCAN_WORKER=external`** on the api. It then only queues approved
    scans; it never executes one.
 2. Start a worker from the same image with the same database settings:
-   `python -m app.worker` (`uv run python -m app.worker` in the images here).
+   `python -m app.worker`.
    The root `compose.yaml` has it as the `worker` service, to copy.
 3. If you use Nuclei templates or content bundles, mount the **same content
    volume** (`RS_OFFLINE_DATA_DIR`) in both containers — the api stores what you
