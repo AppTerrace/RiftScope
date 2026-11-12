@@ -6,6 +6,9 @@ os.environ.setdefault(
     "postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope_test",
 )
 os.environ.setdefault("RS_SECRET_KEY", "test-secret-key-not-for-production-use-0123456789")
+# Tests sign licenses and bundles with the development vendor key, which is
+# trusted only when asked for (app/offline/trust.py).
+os.environ.setdefault("RS_TRUST_DEV_VENDOR_KEY", "true")
 
 import pytest
 from alembic.config import Config
@@ -44,7 +47,11 @@ def _database() -> Iterator[None]:
     yield
 
 
-_ALL_TABLES = "verification_attempts, targets, projects, documents, audit_log, organizations, users"
+_ALL_TABLES = (
+    "verification_attempts, targets, projects, documents, audit_log, organizations, users, "
+    # Hangs off nothing: an executor's heartbeat outlives the scans it ran.
+    "scan_executors"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -59,6 +66,14 @@ def _clean() -> Iterator[None]:
 
     pipeline.wait_idle(30)
     dispatch._ON_DONE.clear()
+    # What a test about shutdown, lost executors or the dead-man's switch set
+    # in this process must not reach the next test.
+    from app.scanning import monitor, runner
+
+    runner.cancel_shutdown()
+    runner.disarm_signal_watch()
+    monitor._SUSPECTS.clear()
+    dispatch._ENDED_HERE.clear()
     with get_sessionmaker()() as db:
         # audit_log is append-only in production; disable its guard triggers only
         # to reset state between tests.
@@ -66,6 +81,23 @@ def _clean() -> Iterator[None]:
         db.execute(text(f"TRUNCATE {_ALL_TABLES} RESTART IDENTITY CASCADE"))
         db.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))
         db.commit()
+
+
+@pytest.fixture(autouse=True)
+def _enterprise_when_unlicensed(request, monkeypatch) -> None:
+    """Most tests exercise features, not licensing, so an install without a
+    license runs as Enterprise here. A test that takes the ``community`` fixture
+    sees what a real install gets: Community (docs/licensing.md)."""
+    if "community" in request.fixturenames:
+        return
+    from app import entitlements
+
+    monkeypatch.setattr(entitlements, "_UNLICENSED", entitlements.Edition.ENTERPRISE)
+
+
+@pytest.fixture
+def community() -> None:
+    """Without a license in force the install runs as Community, as in production."""
 
 
 @pytest.fixture(autouse=True)

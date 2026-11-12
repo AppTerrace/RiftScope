@@ -14,10 +14,10 @@ it, must come from the same user.
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 
-from app import staging, uploads
+from app import entitlements, staging, uploads
 from app.deps import CurrentUser, DbSession
+from app.entitlements import Feature
 from app.models import User
-from app.offline import service as offline_service
 from app.rbac import has_permission
 from app.schemas import UploadIn, UploadOut
 from app.specs.parsers import clean_text
@@ -67,8 +67,8 @@ def begin_upload(body: UploadIn, actor: CurrentUser, db: DbSession) -> UploadOut
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, f"Missing permission: {kind.permission.value}"
         )
-    if kind.mutation:
-        offline_service.assert_mutations(db)
+    if kind.feature:
+        entitlements.assert_feature(entitlements.current(db), Feature(kind.feature))
     if body.size > kind.max_bytes():
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, kind.too_large())
     filename = clean_text(body.filename).strip()[:255]

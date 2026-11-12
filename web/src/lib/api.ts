@@ -20,6 +20,42 @@ export function errorReasons(e: unknown): string[] {
   return e instanceof Error ? [e.message] : [];
 }
 
+/** A 403 the license gave (docs/licensing.md §5): a feature the edition does
+ *  not include, a limit that is used up, or content past the update date. */
+export interface LicenseRefusal {
+  code: "feature" | "limit" | "entitlement";
+  message: string;
+  feature?: string;
+  edition?: string;
+  limit?: string;
+  max?: number;
+  used?: number;
+}
+
+export function licenseRefusal(e: unknown): LicenseRefusal | null {
+  if (!(e instanceof ApiError) || e.status !== 403 || !e.detail || typeof e.detail !== "object") return null;
+  const d = e.detail as Partial<LicenseRefusal>;
+  return d.code === "feature" || d.code === "limit" || d.code === "entitlement"
+    ? { ...d, code: d.code, message: e.message }
+    : null;
+}
+
+/** What a failed request says: FastAPI's `detail` is a string, a list of
+ *  validation errors, or an object with a `message` (the license's refusals,
+ *  the gate's reasons). */
+function errorMessage(detail: unknown, fallback: string): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const msg: unknown = (detail[0] as { msg?: unknown } | undefined)?.msg;
+    return typeof msg === "string" ? msg : fallback;
+  }
+  if (detail && typeof detail === "object") {
+    const msg = (detail as { message?: unknown }).message;
+    if (typeof msg === "string" && msg) return msg;
+  }
+  return fallback;
+}
+
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -49,16 +85,9 @@ async function sendBody<T>(
   if (res.status === 204) return { data: undefined as T, headers: res.headers };
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (!res.ok) {
-    const detail = data?.detail;
-    const message =
-      typeof detail === "string"
-        ? detail
-        : Array.isArray(detail)
-          ? (detail[0]?.msg ?? "Request failed")
-          : detail && typeof detail === "object" && typeof detail.message === "string"
-            ? detail.message
-            : `Request failed (${res.status})`;
-    throw new ApiError(res.status, message, detail);
+    const detail: unknown = data?.detail;
+    const fallback = Array.isArray(detail) ? "Request failed" : `Request failed (${res.status})`;
+    throw new ApiError(res.status, errorMessage(detail, fallback), detail);
   }
   return { data: data as T, headers: res.headers };
 }
@@ -97,14 +126,9 @@ async function upload<T>(
   });
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (!res.ok) {
-    const detail = data?.detail;
-    const message =
-      typeof detail === "string"
-        ? detail
-        : Array.isArray(detail)
-          ? (detail[0]?.msg ?? "Upload failed")
-          : `Upload failed (${res.status})`;
-    throw new ApiError(res.status, message, detail);
+    const detail: unknown = data?.detail;
+    const fallback = Array.isArray(detail) ? "Upload failed" : `Upload failed (${res.status})`;
+    throw new ApiError(res.status, errorMessage(detail, fallback), detail);
   }
   return data as T;
 }

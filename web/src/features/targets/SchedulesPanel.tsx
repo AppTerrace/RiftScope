@@ -22,6 +22,8 @@ import {
   TableSkeleton,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { isInFlight } from "@/features/scans/queue";
 import { draftFrom, EMPTY_RECIPE, recipeBody, recipeProblem, recipeSummary, type RecipeDraft } from "@/features/scans/recipe";
 import { ScanRecipeFields } from "@/features/scans/ScanRecipeFields";
@@ -49,6 +51,8 @@ import {
 export function SchedulesPanel({ targetId }: { targetId: string }) {
   const { can, user } = useAuth();
   const canRun = can("scans:run");
+  // Without the edition a schedule can still be paused or deleted, not started.
+  const licensed = useEntitlements().has("scan.schedules");
   const qc = useQueryClient();
   const key = ["target", targetId, "schedules"];
   const query = useQuery({
@@ -109,18 +113,24 @@ export function SchedulesPanel({ targetId }: { targetId: string }) {
         title="Schedules"
         actions={
           canRun ? (
-            <ScheduleDialog
-              targetId={targetId}
-              onSaved={refresh}
-              trigger={
-                <Button size="sm">
-                  <Plus /> New schedule
-                </Button>
-              }
-            />
+            <>
+              <EditionBadge feature="scan.schedules" />
+              <ScheduleDialog
+                targetId={targetId}
+                onSaved={refresh}
+                trigger={
+                  <Button size="sm" disabled={!licensed}>
+                    <Plus /> New schedule
+                  </Button>
+                }
+              />
+            </>
           ) : undefined
         }
       />
+      <FeatureNote feature="scan.schedules" className="border-b border-border px-3.5 py-2">
+        {schedules.length > 0 ? "Schedules are kept; their runs are skipped." : null}
+      </FeatureNote>
       {query.isPending ? (
         <TableSkeleton rows={2} cols={3} />
       ) : query.isError ? (
@@ -162,7 +172,7 @@ export function SchedulesPanel({ targetId }: { targetId: string }) {
                           size="sm"
                           variant="primary"
                           loading={busy(s, "approve")}
-                          disabled={!approval.canApprove}
+                          disabled={!approval.canApprove || !licensed}
                           title={approval.reason || "Record a standing approval for every run of this schedule"}
                           onClick={() => act.mutate({ s, verb: "approve" })}
                         >
@@ -173,7 +183,7 @@ export function SchedulesPanel({ targetId }: { targetId: string }) {
                         <Button
                           size="sm"
                           loading={busy(s, "run")}
-                          disabled={isInFlight(s.last_scan)}
+                          disabled={isInFlight(s.last_scan) || !licensed}
                           title={
                             isInFlight(s.last_scan)
                               ? "The previous run of this schedule is still active"
@@ -189,14 +199,16 @@ export function SchedulesPanel({ targetId }: { targetId: string }) {
                         schedule={s}
                         onSaved={refresh}
                         trigger={
-                          <Button size="sm" aria-label={`Edit ${s.name}`}>
+                          <Button size="sm" aria-label={`Edit ${s.name}`} disabled={!licensed}>
                             <Pencil /> Edit
                           </Button>
                         }
                       />
+                      {/* Pausing is always allowed; enabling starts runs again. */}
                       <Button
                         size="sm"
                         loading={busy(s, s.enabled ? "disable" : "enable")}
+                        disabled={!s.enabled && !licensed}
                         onClick={() => act.mutate({ s, verb: s.enabled ? "disable" : "enable" })}
                       >
                         {s.enabled ? "Pause" : "Enable"}

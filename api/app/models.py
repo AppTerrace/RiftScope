@@ -393,8 +393,41 @@ class Scan(TimestampMixin, Base):
     # What changed against the target's previous completed scan (None until the
     # run completes) — see app/scanning/changes.py.
     summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    # The stages the run went through, in order, each with when it began, how
+    # long it took, what it sent and how it ended — see app/scanning/stages.py.
+    timeline: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
 
     target: Mapped[Target] = relationship(lazy="joined")
+
+
+class ScanExecutor(Base):
+    """A process that executes scans, as it last reported itself.
+
+    Whichever process runs scans (the API when embedded, each ``app.worker``
+    otherwise) writes its row on every poll. That is what lets anything else
+    tell a scan that is running from one whose executor has gone: a row that
+    is "running" and claimed by an executor nobody has heard from is closed
+    out instead of waiting for ever. See app/scanning/monitor.py."""
+
+    __tablename__ = "scan_executors"
+
+    # The name scans are claimed under (``Scan.claimed_by``).
+    owner: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # "embedded" | "worker"
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    pid: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Written with the database's clock, and compared against it.
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    poll_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=2.0)
+    # Scans it was running when it last reported.
+    running: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # It said it was shutting down: silence after that is a stop, not a loss.
+    stopped: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
 
 class ScanLiveProgress(Base):
@@ -836,6 +869,12 @@ class SystemState(Base):
     # The latest calendar date this install has ever observed. License expiry is
     # judged against max(today, this), so turning the clock back does not help.
     clock_high_water: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # This installation's id ("rsi_" + 32 hex digits), made once. A license can be
+    # bound to it (docs/licensing.md).
+    instance_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # The token the vendor's Update Server gave this installation when it
+    # activated online, encrypted (app/crypto.py). Registering again needs it.
+    update_token_enc: Mapped[bytes | None] = deferred(mapped_column(LargeBinary, nullable=True))
 
 
 class ScanSchedule(TimestampMixin, Base):

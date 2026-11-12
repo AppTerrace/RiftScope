@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, FilePlus2 } from "lucide-react";
+import { ChevronDown, FilePlus2, Stamp } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -20,6 +20,8 @@ import {
   SelectValue,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { dateTime, displayAddress } from "@/lib/format";
 import { REPORT_FORMAT, REPORT_FORMATS, REPORT_KIND, REPORT_LANG } from "@/lib/labels";
@@ -52,6 +54,9 @@ export function GenerateReportDialog({
     enabled: open && can("targets:read"),
   });
   const targets = targetsQ.data ?? [];
+  // Community and trial licenses mark PDF and Word reports; data exports never.
+  const ent = useEntitlements({ enabled: open });
+  const watermark = format === "pdf" || format === "docx" ? (ent.data?.watermark ?? null) : null;
   // Targets can be deleted under a selection; only the ones still there count.
   const chosen = picked === null ? targets : targets.filter((t) => picked.has(t.id));
   const allTargets = picked === null || chosen.length === targets.length;
@@ -248,6 +253,13 @@ export function GenerateReportDialog({
                 </SelectContent>
               </Select>
             </Field>
+          )}
+          {watermark && (
+            <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-fg-muted">
+              <Stamp className="size-3 shrink-0 text-fg-subtle" aria-hidden />
+              Every page will carry the watermark “{watermark}”.
+              {ent.data?.term !== "trial" && <EditionBadge feature="reports.unwatermarked" />}
+            </p>
           )}
           {kind === "closure" && (
             <p className="text-xs text-fg-subtle">

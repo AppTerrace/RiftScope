@@ -144,3 +144,25 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+  airgapped-image:
+    name: Air-gapped API image starts without a network
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image the offline and Coolify deployments use
+        run: docker build -f deploy/Dockerfile.api -t riftscope-api:offline .
+      - name: It starts with no network, as the service user
+        run: |
+          # The image once started through `uv run`, which downloads the dev
+          # dependencies at start: fine on a connected host, a restart loop on
+          # an air-gapped one. With no network at all, the tools the start
+          # command uses must run, the application must load, and none of it
+          # as root.
+          docker run --rm --network none \
+            -e RS_SECRET_KEY="$(openssl rand -hex 32)" \
+            riftscope-api:offline sh -c '
+              test "$(id -u)" = 10001 &&
+              alembic --help > /dev/null &&
+              uvicorn --version &&
+              python -c "from app.main import create_app; create_app()"'

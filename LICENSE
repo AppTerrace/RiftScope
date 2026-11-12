@@ -1,0 +1,20 @@
+RiftScope
+Copyright (c) 2026 AppTerrace. All rights reserved.
+
+This software and its documentation are proprietary. They are licensed, not
+sold. You may install and use them only under a license agreement with
+AppTerrace, and within the edition, term and limits that the agreement and any
+license file issued under it state. No other right is granted: in particular
+you may not copy, modify, distribute, sublicense, or make the software
+available to others, or remove or work around its license controls, except as
+that agreement or applicable law expressly allows.
+
+RiftScope is a tool for security testing that its user is authorized to
+perform. Using it against systems without the authorization of their owner is
+not permitted by this license and may be a crime.
+
+Software and data written by others are included under their own licenses,
+which this notice does not change. They are listed in THIRD-PARTY-NOTICES.md.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXCEPT AS A
+SIGNED AGREEMENT WITH APPTERRACE EXPRESSLY PROVIDES.

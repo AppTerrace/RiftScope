@@ -1,9 +1,14 @@
 """Signed license files.
 
-A license is a small payload — org, target cap, enabled modules, issue/expiry
-dates — signed with the vendor's Ed25519 key. It is verified fully offline. An
-expired license keeps working for a 14-day grace period (so a key rotation or a
-clock skew doesn't halt an air-gapped assessment) before mutating actions lock.
+A license is a small payload — org, edition, limits, issue/expiry dates —
+signed with the vendor's Ed25519 key and verified fully offline. An expired
+license keeps working for a grace period (14 days by default) so a key rotation
+or a clock skew does not halt an air-gapped assessment. What a license allows is
+decided in app/entitlements.py; docs/licensing.md is the contract with the
+Update Server that issues licenses.
+
+Readers are tolerant: a payload field this build does not know is ignored, so a
+license issued for a newer build still installs here.
 """
 
 from __future__ import annotations
@@ -11,7 +16,8 @@ from __future__ import annotations
 import base64
 import binascii
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from enum import StrEnum
 
@@ -20,6 +26,21 @@ from app.offline import signing
 GRACE_DAYS = 14
 # A license is a few hundred bytes; anything much larger is not one.
 MAX_LICENSE_BYTES = 64 * 1024
+FORMAT_V2 = "riftlicense/2"
+# A perpetual license carries this expiry, so builds that predate terms read it as
+# a license that does not end in practice.
+PERPETUAL_EXPIRES = "2999-12-31"
+INSTANCE_RE = re.compile(r"^rsi_[0-9a-f]{32}$")
+# "activation": "required" — the license works fully only once bound to an
+# installation; until then for this many days after it is first installed.
+ACTIVATION_REQUIRED = "required"
+ACTIVATION_GRACE_DAYS = 30
+_ADD_ON_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
+MAX_ADD_ONS = 20
+MAX_LIMIT = 2_000_000_000
+_V1_FIELDS = frozenset(
+    {"license_id", "org", "target_cap", "modules", "issued_at", "expires_at", "grace_days"}
+)
 
 
 @dataclass
@@ -31,9 +52,22 @@ class License:
     issued_at: str  # ISO date
     expires_at: str  # ISO date
     grace_days: int = GRACE_DAYS
+    # Editions (docs/licensing.md). None: a license issued before editions,
+    # which keeps the meaning its modules and target cap always had.
+    edition: str | None = None
+    term: str = "subscription"
+    limits: dict[str, int] = field(default_factory=dict)  # 0 = unlimited
+    add_ons: list[str] = field(default_factory=list)
+    instance: str | None = None  # the one installation this license works on
+    activation: str | None = None  # "required": bind it to an installation (§8)
+    updates_until: str | None = None  # ISO date; end of the update subscription
+
+    @property
+    def perpetual(self) -> bool:
+        return self.term == "perpetual"
 
     def payload(self) -> dict:
-        return {
+        p: dict = {
             "license_id": self.license_id,
             "org": self.org,
             "target_cap": self.target_cap,
@@ -42,6 +76,20 @@ class License:
             "expires_at": self.expires_at,
             "grace_days": self.grace_days,
         }
+        if self.edition is not None:
+            p["edition"] = self.edition
+            p["term"] = self.term
+            p["limits"] = dict(sorted(self.limits.items()))
+            p["add_ons"] = sorted(self.add_ons)
+        if self.instance:
+            p["instance"] = self.instance
+        if self.activation:
+            p["activation"] = self.activation
+        if self.updates_until is not None:
+            p["updates"] = {"until": self.updates_until}
+        if p.keys() - _V1_FIELDS:
+            p["format"] = FORMAT_V2
+        return p
 
 
 class LicenseState(StrEnum):
@@ -58,6 +106,9 @@ class LicenseStatus:
     days_to_expiry: int | None
     grace_days_left: int | None
     message: str
+    # The signature did not verify against the key it was checked with (another
+    # trusted key may still verify it).
+    bad_signature: bool = False
 
     @property
     def allows_mutations(self) -> bool:
@@ -96,35 +147,104 @@ def _whole(value: object, low: int, high: int) -> int:
     return value
 
 
+def _limits(raw: object) -> dict[str, int]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or len(raw) > 32:
+        raise ValueError("limits is not an object")
+    return {_text(k, 64): _whole(v, 0, MAX_LIMIT) for k, v in raw.items()}
+
+
+def _add_ons(raw: object) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_ADD_ONS:
+        raise ValueError("add_ons is not a list")
+    out = []
+    for a in raw:
+        if not isinstance(a, str) or not _ADD_ON_RE.fullmatch(a):
+            raise ValueError("bad add-on")
+        out.append(a)
+    return out
+
+
+def _instance(raw: object) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not INSTANCE_RE.fullmatch(raw):
+        raise ValueError("bad instance id")
+    return raw
+
+
+def _updates_until(raw: object) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("updates is not an object")
+    until = raw.get("until")
+    if until is None:
+        return None
+    until = _text(until, 10)
+    date.fromisoformat(until)
+    return until
+
+
 def _parse_payload(payload_str: str) -> License:
     """Build a License from a signed payload, or raise ValueError. Fields are
-    held to the types and sizes the license_records table stores."""
+    held to the types and sizes the license_records table stores; values this
+    build does not know (a new term, limit or add-on) are kept for the
+    entitlement layer to ignore."""
     p = json.loads(payload_str)
     if not isinstance(p, dict):
         raise ValueError("payload is not an object")
     modules = p.get("modules", [])
     if not isinstance(modules, list):
         raise ValueError("modules is not a list")
+    edition = p.get("edition")
+    term = p.get("term")  # null reads as absent, as in the Update Server's reader
     lic = License(
         license_id=_text(p.get("license_id"), 100),
         org=_text(p.get("org"), 200),
-        target_cap=_whole(p.get("target_cap"), 0, 2_000_000_000),
+        target_cap=_whole(p.get("target_cap"), 0, MAX_LIMIT),
         modules=[_text(m, 64) for m in modules],
         issued_at=_text(p.get("issued_at"), 10),
         expires_at=_text(p.get("expires_at"), 10),
         grace_days=_whole(p.get("grace_days", GRACE_DAYS), 0, 3650),
+        edition=None if edition is None else _text(edition, 32),
+        term="subscription" if term is None else _text(term, 32),
+        limits=_limits(p.get("limits")),
+        add_ons=_add_ons(p.get("add_ons")),
+        instance=_instance(p.get("instance")),
+        activation=None if p.get("activation") is None else _text(p["activation"], 32),
+        updates_until=_updates_until(p.get("updates")),
     )
     date.fromisoformat(lic.issued_at)
     date.fromisoformat(lic.expires_at)
     return lic
 
 
-def verify(data: bytes, public_key_pem: bytes, today: date | None = None) -> LicenseStatus:
+def _grace_end(expires: date, grace_days: int) -> date:
+    """The last day of grace. A perpetual license expires on a date so far out
+    that adding the grace period can pass the largest date there is."""
+    try:
+        return expires + timedelta(days=grace_days)
+    except OverflowError:
+        return date.max
+
+
+def verify(
+    data: bytes,
+    public_key_pem: bytes,
+    today: date | None = None,
+    installation_id: str | None = None,
+) -> LicenseStatus:
     """Verify a license's signature and compute its state (valid/grace/expired).
 
     ``today`` is the date expiry is judged against. The running service passes
     the later of the wall clock and the latest date it has ever observed (see
     offline/service.py), so setting the clock back does not revive a license.
+    ``installation_id`` is this install's id: a license bound to another
+    installation is invalid here.
     """
     today = today or date.today()
     if len(data) > MAX_LICENSE_BYTES:
@@ -144,21 +264,30 @@ def verify(data: bytes, public_key_pem: bytes, today: date | None = None) -> Lic
         return _invalid("License file is malformed")
 
     if not signing.verify(public_key_pem, payload_str.encode("utf-8"), signature):
-        return _invalid("License signature does not verify against the trusted vendor key")
+        status = _invalid("License signature does not verify against the trusted vendor key")
+        status.bad_signature = True
+        return status
     try:
         lic = _parse_payload(payload_str)
     except (ValueError, TypeError):
         return _invalid("License payload is invalid")
+    if lic.instance and installation_id and lic.instance != installation_id:
+        return LicenseStatus(
+            LicenseState.INVALID,
+            lic,
+            None,
+            None,
+            f"This license is bound to installation {lic.instance}; this installation is "
+            f"{installation_id}",
+        )
     expires = date.fromisoformat(lic.expires_at)
 
     days_to_expiry = (expires - today).days
-    # A licence that never expires in practice is written "9999-12-31": the day
-    # after it, with any grace at all, is past the end of the calendar. That
-    # was an unhandled error on installing it; the last day there is will do.
-    try:
-        grace_end = expires + timedelta(days=lic.grace_days)
-    except OverflowError:
-        grace_end = date.max
+    grace_end = _grace_end(expires, lic.grace_days)
+    if lic.perpetual and today <= expires:
+        return LicenseStatus(
+            LicenseState.VALID, lic, None, lic.grace_days, f"Perpetual license for {lic.org}"
+        )
     if today <= expires:
         return LicenseStatus(
             LicenseState.VALID,
@@ -181,17 +310,5 @@ def verify(data: bytes, public_key_pem: bytes, today: date | None = None) -> Lic
         lic,
         days_to_expiry,
         0,
-        "License expired and past its grace period; renew to resume testing",
+        "License expired and past its grace period; renew it to restore its edition",
     )
-
-
-def cap_reached(current_targets: int, lic: License | None) -> bool:
-    if lic is None or lic.target_cap <= 0:
-        return False
-    return current_targets >= lic.target_cap
-
-
-def has_module(lic: License | None, name: str) -> bool:
-    if lic is None or not lic.modules:
-        return True  # unlicensed-by-module means all modules (open-core / dev)
-    return name in lic.modules

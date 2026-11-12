@@ -35,8 +35,11 @@ import {
   Th,
   Thead,
   Tr,
+  UsageMeter,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { editionLabel } from "@/features/licensing/editions";
+import { ENTITLEMENTS_KEY, useEntitlements, type EntitlementsView } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
@@ -55,6 +58,26 @@ const roleLabel = (r: Role) => ROLES.find((x) => x.value === r)?.label ?? r;
  *  account is not usable until it has one. Staff roles see every organization. */
 const needsOrganization = (r: Role) => r === "ClientViewer";
 
+/** The roles that run scans take a tester seat; the others are free. */
+const takesSeat = (r: Role) => r === "Admin" || r === "Lead" || r === "Tester";
+
+/** The role options, with Client viewer off when the edition lacks the client
+ *  portal. An account that already is one keeps working. */
+function RoleItems({ ent }: { ent: EntitlementsView }) {
+  const portal = ent.needs("client_portal");
+  return ROLES.map((r) =>
+    r.value === "ClientViewer" && portal ? (
+      <SelectItem key={r.value} value={r.value} disabled hint={`Needs ${editionLabel(portal)}`}>
+        {r.label}
+      </SelectItem>
+    ) : (
+      <SelectItem key={r.value} value={r.value} hint={r.hint}>
+        {r.label}
+      </SelectItem>
+    ),
+  );
+}
+
 type UserChange = Partial<Pick<User, "role" | "is_active" | "organization_id">>;
 
 type RoleFilter = Role | "all";
@@ -65,6 +88,8 @@ export function UsersPage() {
   const qc = useQueryClient();
   const canManage = can("users:manage");
   const query = useQuery({ queryKey: ["users"], queryFn: () => api.get<User[]>("/users") });
+  const ent = useEntitlements();
+  const seats = ent.data?.limits.seats;
 
   const [search, setSearch] = useState("");
   const [role, setRole] = useState<RoleFilter>("all");
@@ -77,6 +102,7 @@ export function UsersPage() {
     mutationFn: (v: { user: User; body: UserChange }) => api.patch<User>(`/users/${v.user.id}`, v.body),
     onSuccess: (updated, v) => {
       qc.invalidateQueries({ queryKey: ["users"] });
+      qc.invalidateQueries({ queryKey: ENTITLEMENTS_KEY }); // seats in use
       if (v.body.role) {
         toast(`${updated.email} is now ${roleLabel(updated.role)}`, {
           tone: "success",
@@ -129,7 +155,14 @@ export function UsersPage() {
         eyebrow="Govern"
         title="Users"
         description="Who can sign in and what they can do. Role changes take effect immediately — affected sessions are signed out."
-        actions={canManage && <CreateUserDialog />}
+        actions={
+          canManage && (
+            <>
+              {seats && <UsageMeter inline label="Tester seats" used={seats.used} max={seats.max} />}
+              <CreateUserDialog ent={ent} />
+            </>
+          )
+        }
       />
       <PageBody className="space-y-3">
         {/* Toolbar */}
@@ -223,11 +256,7 @@ export function UsersPage() {
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent className="w-72">
-                              {ROLES.map((r) => (
-                                <SelectItem key={r.value} value={r.value} hint={r.hint}>
-                                  {r.label}
-                                </SelectItem>
-                              ))}
+                              <RoleItems ent={ent} />
                             </SelectContent>
                           </Select>
                         ) : (
@@ -482,7 +511,7 @@ function AssignOrganizationForm({
 
 const EMPTY = { email: "", name: "", role: "Tester" as Role, password: "", organization_id: "" };
 
-function CreateUserDialog() {
+function CreateUserDialog({ ent }: { ent: EntitlementsView }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(EMPTY);
@@ -498,6 +527,8 @@ function CreateUserDialog() {
     touched && form.password && form.password.length < 12 ? "Use at least 12 characters, or leave blank." : null;
   const wantsOrg = needsOrganization(form.role);
   const orgError = touched && wantsOrg && !form.organization_id ? "Choose the organization they belong to." : null;
+  const seats = ent.limit("seats");
+  const noSeat = takesSeat(form.role) && ent.full("seats");
 
   const create = useMutation({
     mutationFn: () =>
@@ -511,6 +542,7 @@ function CreateUserDialog() {
       }),
     onSuccess: (u) => {
       qc.invalidateQueries({ queryKey: ["users"] });
+      qc.invalidateQueries({ queryKey: ENTITLEMENTS_KEY }); // seats in use
       // Radix does not call onOpenChange for a programmatic close, so the reset
       // there never runs here: without this the next "Add user" would open with
       // this user's email and password still in the form.
@@ -592,14 +624,16 @@ function CreateUserDialog() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {ROLES.map((r) => (
-                  <SelectItem key={r.value} value={r.value} hint={r.hint}>
-                    {r.label}
-                  </SelectItem>
-                ))}
+                <RoleItems ent={ent} />
               </SelectContent>
             </Select>
           </Field>
+          {noSeat && seats && (
+            <p role="status" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-xs text-fg">
+              All {seats.max} tester seats are in use. Admins, leads and testers take one; developers and client
+              viewers do not.
+            </p>
+          )}
           {wantsOrg && (
             <OrganizationField
               id="new-org"

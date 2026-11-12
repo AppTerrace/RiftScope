@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, Plus } from "lucide-react";
+import { Building2, Lock, Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
@@ -20,8 +20,11 @@ import {
   Th,
   Thead,
   Tr,
+  UsageMeter,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { licenseName } from "@/features/licensing/editions";
+import { ENTITLEMENTS_KEY, useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
@@ -34,6 +37,10 @@ export function OrganizationsPage() {
     queryKey: ["organizations"],
     queryFn: () => api.get<Organization[]>("/organizations"),
   });
+  const ent = useEntitlements();
+  // Only a limit that is set is shown; at it, a new organization is refused.
+  const limit = ent.limit("organizations");
+  const full = ent.full("organizations");
 
   return (
     <div>
@@ -41,9 +48,23 @@ export function OrganizationsPage() {
         eyebrow="Govern"
         title="Organizations"
         description="The client organizations you run projects for. Client viewers only ever see their own."
-        actions={canManage && <CreateOrgDialog />}
+        actions={
+          canManage && (
+            <>
+              {limit && <UsageMeter inline label="Organizations" used={limit.used} max={limit.max} />}
+              <CreateOrgDialog disabled={full} />
+            </>
+          )
+        }
       />
-      <PageBody>
+      <PageBody className="space-y-3">
+        {canManage && full && limit && ent.data && (
+          <p className="flex items-start gap-1.5 text-xs text-fg-muted">
+            <Lock className="mt-0.5 size-3 shrink-0 text-fg-subtle" aria-hidden />
+            {licenseName(ent.data)} allows {limit.max} organization{limit.max === 1 ? "" : "s"}, and{" "}
+            {limit.used} {limit.used === 1 ? "is" : "are"} in use.
+          </p>
+        )}
         <Panel className="overflow-hidden">
           {query.isPending ? (
             <TableSkeleton rows={3} cols={3} />
@@ -84,7 +105,7 @@ export function OrganizationsPage() {
   );
 }
 
-function CreateOrgDialog() {
+function CreateOrgDialog({ disabled }: { disabled?: boolean }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: "", notes: "" });
@@ -92,6 +113,7 @@ function CreateOrgDialog() {
     mutationFn: () => api.post<Organization>("/organizations", form),
     onSuccess: (o) => {
       qc.invalidateQueries({ queryKey: ["organizations"] });
+      qc.invalidateQueries({ queryKey: ENTITLEMENTS_KEY }); // organizations in use
       setOpen(false);
       setForm({ name: "", notes: "" });
       toast(`${o.name} added`, { tone: "success" });
@@ -111,7 +133,7 @@ function CreateOrgDialog() {
         if (!o) create.reset();
       }}
     >
-      <Button variant="primary" onClick={() => setOpen(true)}>
+      <Button variant="primary" disabled={disabled} onClick={() => setOpen(true)}>
         <Plus />
         Add organization
       </Button>

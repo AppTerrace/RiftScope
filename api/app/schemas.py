@@ -525,6 +525,11 @@ class ScanOut(BaseModel):
     schedule_id: _uuid.UUID | None = None
     # What changed against the target's previous completed scan (completed runs).
     summary: dict | None = None
+    # The stages the run went through: when each began, how long it took, what
+    # it sent and how it ended. While running, the live list is in ``progress``.
+    timeline: list[dict] = Field(default_factory=list)
+    # Which executor claimed the run ("api", or a worker's id).
+    claimed_by: str | None = None
 
 
 class ScanRowOut(ScanOut):
@@ -549,6 +554,70 @@ class SystemStateOut(BaseModel):
     scanning_halted: bool
     halted_at: datetime | None
     halt_reason: str
+
+
+class ScanExecutorOut(BaseModel):
+    owner: str
+    kind: str  # "embedded" (the API) | "worker"
+    hostname: str
+    pid: int
+    started_at: datetime
+    last_seen_at: datetime
+    silent_seconds: float
+    poll_seconds: float
+    running: int
+    state: str  # alive | late | lost | stopped
+
+
+class ScanMonitorRunningOut(BaseModel):
+    id: _uuid.UUID
+    project_id: _uuid.UUID
+    target_id: _uuid.UUID
+    target_hostname: str
+    profile: str
+    intensity: str
+    claimed_by: str | None
+    # How the executor that claimed it stands; None when it never reported.
+    executor_state: str | None
+    started_at: datetime | None
+    running_seconds: float | None
+    stop_requested: bool
+    # False when nothing has been published about this run lately.
+    reporting: bool
+    phase: str | None
+    stage: str | None
+    step: int | None
+    steps: int | None
+    sent: int | None
+    budget: int | None
+    # Seconds since the run last did anything it reports.
+    silent_seconds: float | None
+    stalled: bool
+
+
+class ScanMonitorAlertOut(BaseModel):
+    level: str  # danger | warning
+    code: str
+    message: str
+    executor: str | None = None
+    scan_id: str | None = None
+
+
+class ScanMonitorOut(BaseModel):
+    """Whether scanning is healthy right now, and what it is doing."""
+
+    generated_at: datetime
+    # False when something needs attention now (an alert of level "danger").
+    ok: bool
+    mode: str  # "embedded" | "external"
+    halted: bool
+    concurrency: dict[str, int]
+    executors: list[ScanExecutorOut]
+    queue: dict[str, float | int | None]
+    running: list[ScanMonitorRunningOut]
+    # Scans that ended in the last ``hours``, by how they ended.
+    recent: dict[str, int]
+    alerts: list[ScanMonitorAlertOut]
 
 
 class WordlistEntryIn(BaseModel):
@@ -1097,14 +1166,52 @@ class LicenseStatusOut(BaseModel):
     state: str  # valid | grace | expired | invalid | unlicensed
     org: str | None = None
     license_id: str | None = None
+    # The edition in force: community without a license in force (docs/licensing.md).
+    edition: str = "community"
+    edition_label: str = "Community"
+    term: str | None = None  # subscription | perpetual | trial | engagement
+    add_ons: list[str] = Field(default_factory=list)
+    limits: dict[str, int] = Field(default_factory=dict)  # 0 = unlimited
+    instance: str | None = None  # the installation the license is bound to
+    # none | not_required | pending | overdue | activated (docs/licensing.md §8)
+    activation: str = "none"
+    activation_days_left: int | None = None
     target_cap: int | None = None
-    targets_used: int = 0
+    targets_used: int = 0  # active targets: in projects that are not closed
     modules: list[str] = Field(default_factory=list)
     issued_at: date | None = None
     expires_at: date | None = None
+    updates_until: date | None = None
     days_to_expiry: int | None = None
     grace_days_left: int | None = None
     message: str = ""
+
+
+class LimitUsageOut(BaseModel):
+    used: int
+    max: int  # 0 = unlimited
+
+
+class EntitlementsOut(BaseModel):
+    """What the license in force allows (GET /system/entitlements)."""
+
+    edition: str
+    edition_label: str
+    term: str | None
+    state: str  # unlicensed | valid | grace | expired | invalid | unactivated
+    licensed: bool
+    activation: str  # none | not_required | pending | overdue | activated
+    activation_days_left: int | None
+    features: list[str]
+    limits: dict[str, LimitUsageOut]
+    # The first edition that includes each feature, for "needs Professional" labels.
+    needs: dict[str, str]
+    watermark: str | None
+    message: str
+    expires_at: date | None
+    updates_until: date | None
+    days_to_expiry: int | None
+    grace_days_left: int | None
 
 
 class OfflineBundleOut(BaseModel):
@@ -1121,10 +1228,31 @@ class OfflineBundleOut(BaseModel):
     created_at: datetime
 
 
+class ActivationOut(BaseModel):
+    """Binding the installed license to this installation (docs/licensing.md §8)."""
+
+    status: str  # none | not_required | pending | overdue | activated
+    days_left: int | None = None
+    # The RSR1-… request to send the vendor, when the license needs activating here.
+    request: str | None = None
+    installation_id: str
+    license_id: str | None = None
+    # Activate online is available: an Update Server is configured and this
+    # install is not air-gapped.
+    online: bool = False
+
+
+class VendorKeyOut(BaseModel):
+    key_id: str
+    source: str  # built_in | configured | development (app/offline/trust.py)
+
+
 class OfflineStatusOut(BaseModel):
     air_gapped: bool
-    vendor_key_id: str
+    vendor_key_id: str  # the first trusted key; "" when none is trusted
+    vendor_keys: list[VendorKeyOut] = Field(default_factory=list)
     dev_vendor_key: bool
+    installation_id: str  # quote it to the vendor to bind an offline license
     license: LicenseStatusOut
     active_bundle: OfflineBundleOut | None = None
 
@@ -1143,6 +1271,7 @@ class AiStatusOut(BaseModel):
     air_gapped: bool
     redact_pii: bool
     base_url_set: bool
+    models_licensed: bool = True
     error: str | None = None
 
 

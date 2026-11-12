@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, notify
+from app import audit, entitlements, notify
 from app.ai.agents.base import Agent, AgentError, AgentInput
 from app.ai.types import AgentKind
 from app.enums import (
@@ -26,7 +26,6 @@ from app.enums import (
 )
 from app.gate import MOBILE_APP_REASON, TargetNotActionable, assert_actionable
 from app.models import CatalogFunction, Finding, Scan, Target
-from app.offline import service as offline_service
 from app.rbac import Permission
 from app.scanning import killswitch, wordlists
 from app.scanning import settings as scan_settings
@@ -132,16 +131,16 @@ class PlannerAgent(Agent):
     def apply(self, db: Session, proposal, actor) -> str:
         if killswitch.is_halted():
             raise AgentError("scanning is halted by the kill switch")
-        offline_service.assert_scanning(db)
         p = proposal.proposed
         profile = ScanProfile(p["profile"])
         intensity = ScanIntensity(p["intensity"])
-        if profile == ScanProfile.FOCUS:
-            offline_service.assert_module(db, "focus")
 
         target = db.get(Target, proposal.subject_id)
         if target is None:
             raise AgentError("target no longer exists")
+        entitlements.assert_feature(
+            entitlements.current(db), *entitlements.plan_features(profile, [], False, target)
+        )
         try:
             assert_actionable(target)
         except TargetNotActionable as e:

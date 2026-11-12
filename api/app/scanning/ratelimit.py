@@ -4,6 +4,9 @@ import threading
 import time
 from collections.abc import Callable
 
+# The longest a wait goes on without asking whether to give it up.
+_WAIT_SLICE = 0.25
+
 
 class RateLimiter:
     """Minimum-interval limiter keyed by host. Blocks to maintain spacing."""
@@ -21,8 +24,14 @@ class RateLimiter:
         self._last: dict[str, float] = {}
         self._lock = threading.Lock()
 
-    def acquire(self, key: str) -> float:
-        """Wait until another request to `key` is allowed. Returns seconds waited."""
+    def acquire(self, key: str, *, interrupt: Callable[[], bool] | None = None) -> float:
+        """Wait until another request to `key` is allowed. Returns the seconds
+        it had to wait.
+
+        ``interrupt`` is asked while waiting, and ends the wait early when it
+        says so: at one request every ten seconds, a stop or the kill switch
+        would otherwise sit out the rest of the interval. The caller decides
+        what an interrupted wait means (the scan's client sends nothing)."""
         with self._lock:
             now = self._clock()
             last = self._last.get(key)
@@ -33,5 +42,12 @@ class RateLimiter:
                     wait = self.min_interval - elapsed
             self._last[key] = now + wait
         if wait > 0:
-            self._sleep(wait)
+            if interrupt is None:
+                self._sleep(wait)
+            else:
+                left = wait
+                while left > 0 and not interrupt():
+                    step = min(left, _WAIT_SLICE)
+                    self._sleep(step)
+                    left -= step
         return wait

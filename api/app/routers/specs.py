@@ -17,10 +17,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import api_tokens, audit
 from app.deps import DbSession, HumanOnly, client_ip, require
+from app.entitlements import Feature, require_feature
 from app.enums import CatalogFunctionStatus, TargetType
 from app.gate import MOBILE_APP_REASON
 from app.models import CatalogFunction, SpecDocument, Target, User
-from app.offline import service as offline_service
 from app.rbac import Permission
 from app.schemas import (
     CatalogApproveIn,
@@ -54,8 +54,6 @@ def _ingest(
     data: bytes,
     request: Request,
 ) -> SpecDocument:
-    offline_service.assert_mutations(db)
-    offline_service.assert_module(db, "focus")
     if target.type == TargetType.MOBILE_APP:
         # A function catalog scopes a Focus scan; a mobile app is never scanned.
         raise HTTPException(status.HTTP_409_CONFLICT, MOBILE_APP_REASON)
@@ -146,6 +144,7 @@ def _ingest(
     "/targets/{target_id}/specs",
     response_model=SpecDocumentDetailOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.FOCUS)],
 )
 async def upload_spec(
     target_id: uuid.UUID,
@@ -171,6 +170,7 @@ async def upload_spec(
     "/targets/{target_id}/specs/text",
     response_model=SpecDocumentDetailOut,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.FOCUS)],
 )
 def ingest_spec_text(
     target_id: uuid.UUID, body: SpecTextIn, actor: Runner, db: DbSession, request: Request
@@ -223,7 +223,11 @@ def get_spec(spec_id: uuid.UUID, user: Reader, db: DbSession) -> SpecDocumentDet
     return spec_detail_out(_get_spec(db, user, spec_id))
 
 
-@router.patch("/functions/{function_id}", response_model=CatalogFunctionOut)
+@router.patch(
+    "/functions/{function_id}",
+    response_model=CatalogFunctionOut,
+    dependencies=[require_feature(Feature.FOCUS)],
+)
 def update_function(
     function_id: uuid.UUID,
     body: CatalogFunctionUpdateIn,
@@ -277,7 +281,9 @@ def update_function(
 
 # Approving a catalog sets what a Focus scan may touch: a person's decision.
 @router.post(
-    "/specs/{spec_id}/approve", response_model=SpecDocumentDetailOut, dependencies=[HumanOnly]
+    "/specs/{spec_id}/approve",
+    response_model=SpecDocumentDetailOut,
+    dependencies=[HumanOnly, require_feature(Feature.FOCUS)],
 )
 def approve_catalog(
     spec_id: uuid.UUID,

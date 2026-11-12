@@ -138,9 +138,12 @@ def scan_out(scan, positions=None):
 def scan_row_out(scan, positions=None):
     from app.schemas import ScanRowOut
 
-    return ScanRowOut(
-        **scan_out(scan, positions).model_dump(), target_hostname=scan.target.hostname
-    )
+    row = scan_out(scan, positions).model_dump()
+    # A list polls every second or two while a scan runs: the stored stages of
+    # every finished run on the page are for the scan's own detail to fetch.
+    # (A running scan's live stages ride on its progress, and stay.)
+    row["timeline"] = []
+    return ScanRowOut(**row, target_hostname=scan.target.hostname)
 
 
 def finding_out(finding, viewer=None):

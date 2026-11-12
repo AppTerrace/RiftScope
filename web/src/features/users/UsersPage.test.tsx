@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { User } from "@/lib/types";
+import { entitlements } from "@/test/entitlements";
 import { renderApp, stubApi } from "@/test/harness";
 import { UsersPage } from "./UsersPage";
 
@@ -33,5 +34,34 @@ describe("UsersPage · Add user", () => {
     expect(screen.getByLabelText("Password")).toHaveValue("");
     // The reveal toggle is back to hidden as well.
     expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
+  });
+});
+
+describe("UsersPage · edition", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows the tester seats in use, warns when none is left, and offers Client viewer only with client accounts", async () => {
+    const community = entitlements("community");
+    stubApi((method, path) => {
+      if (path === "/users" && method === "GET") return [];
+      if (path === "/system/entitlements") {
+        return { ...community, limits: { ...community.limits, seats: { used: 2, max: 2 } } };
+      }
+      return undefined;
+    });
+    renderApp(<UsersPage />, { permissions: ["users:read", "users:manage"] });
+
+    expect((await screen.findByText("Tester seats")).parentElement).toHaveTextContent("Tester seats2 / 2");
+    await userEvent.click(screen.getByRole("button", { name: "Add user" }));
+    // A tester takes a seat, and none is left.
+    expect(await screen.findByText(/All 2 tester seats are in use/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Role" }));
+    const viewer = await screen.findByRole("option", { name: /Client viewer/ });
+    expect(viewer).toHaveAttribute("aria-disabled", "true");
+    expect(viewer).toHaveTextContent("Needs Professional");
+    // A developer takes no seat: the warning goes.
+    await userEvent.click(screen.getByRole("option", { name: /Developer/ }));
+    expect(screen.queryByText(/All 2 tester seats are in use/)).not.toBeInTheDocument();
   });
 });

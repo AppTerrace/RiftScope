@@ -20,19 +20,105 @@ export interface TargetSummary extends TargetRow {
 
 export type LicenseState = "valid" | "grace" | "expired" | "invalid" | "unlicensed";
 
+/** The state the entitlements report: the license's, or "unactivated" when a
+ *  license that must be activated was not within its 30 days, so the install
+ *  runs as Community until it is (docs/licensing.md §8). */
+export type EntitlementState = LicenseState | "unactivated";
+
+/** Binding the license to this installation (docs/licensing.md §8): "none"
+ *  without a license in force; "pending" works for some days more; "overdue"
+ *  runs as Community until activated; "activated" is bound to this one. */
+export type ActivationState = "none" | "not_required" | "pending" | "overdue" | "activated";
+
+/** The edition in force. "legacy" is a license issued before editions: its
+ *  modules and target cap decide (docs/licensing.md §6). */
+export type Edition = "community" | "standard" | "professional" | "enterprise" | "legacy";
+
+export type LicenseTerm = "subscription" | "perpetual" | "trial" | "engagement";
+
+/** A gated capability (api/app/entitlements.py). */
+export type Feature =
+  | "scan"
+  | "reports"
+  | "reports.unwatermarked"
+  | "scan.authenticated"
+  | "scan.nuclei"
+  | "scan.zap"
+  | "scan.destructive"
+  | "scan.schedules"
+  | "api_tokens"
+  | "notifications"
+  | "content.updates"
+  | "focus"
+  | "trackers"
+  | "ai.models"
+  | "sso.provisioning"
+  | "client_portal"
+  | "mobile";
+
+export type LimitKey = "seats" | "active_targets" | "concurrent_scans" | "organizations";
+
 export interface LicenseStatus {
   installed: boolean;
   state: LicenseState;
   org: string | null;
   license_id: string | null;
+  /** The edition in force: community without a license in force. */
+  edition: Edition;
+  edition_label: string;
+  term: LicenseTerm | null;
+  add_ons: string[];
+  /** Each limit's maximum; 0 = unlimited. */
+  limits: Partial<Record<LimitKey, number>>;
+  /** The installation the license is bound to, if it is bound. */
+  instance: string | null;
+  /** When "overdue", the edition is community and `state` is still the license's own. */
+  activation: ActivationState;
+  /** Days left to activate, while "pending". */
+  activation_days_left: number | null;
+  /** The active-target limit; 0 = unlimited. */
   target_cap: number | null;
+  /** Active targets: those in projects that are not closed. */
   targets_used: number;
   modules: string[];
   issued_at: string | null;
+  /** null for a perpetual license. */
   expires_at: string | null;
+  /** Content updates are accepted up to this date. */
+  updates_until: string | null;
   days_to_expiry: number | null;
   grace_days_left: number | null;
   message: string;
+}
+
+/** A limit and how much of it is in use. */
+export interface LimitUsage {
+  used: number;
+  /** 0 = unlimited. */
+  max: number;
+}
+
+/** What the license in force allows (GET /system/entitlements). */
+export interface Entitlements {
+  edition: Edition;
+  edition_label: string;
+  term: LicenseTerm | null;
+  state: EntitlementState;
+  licensed: boolean;
+  activation: ActivationState;
+  /** Days left to activate, while "pending". */
+  activation_days_left: number | null;
+  features: string[];
+  limits: Partial<Record<LimitKey, LimitUsage>>;
+  /** The first edition that includes each feature. */
+  needs: Partial<Record<string, Edition>>;
+  /** What PDF and Word reports are marked with; null when they are not. */
+  watermark: string | null;
+  message: string;
+  expires_at: string | null;
+  updates_until: string | null;
+  days_to_expiry: number | null;
+  grace_days_left: number | null;
 }
 
 export interface OfflineBundle {
@@ -49,10 +135,30 @@ export interface OfflineBundle {
 
 export interface OfflineStatus {
   air_gapped: boolean;
+  /** The first trusted key; "" when none is trusted. */
   vendor_key_id: string;
+  /** Every trusted vendor key and where it comes from. Absent from older servers. */
+  vendor_keys?: { key_id: string; source: "built_in" | "configured" | "development" }[];
   dev_vendor_key: boolean;
+  /** This installation's id (rsi_…): the vendor binds an offline license to it. */
+  installation_id: string;
   license: LicenseStatus;
   active_bundle: OfflineBundle | null;
+}
+
+/** GET /system/license/activation (Admin): whether the installed license must
+ *  be bound to this installation, and the request to send the vendor for it. */
+export interface ActivationStatus {
+  status: ActivationState;
+  /** Days left to activate, while "pending". */
+  days_left: number | null;
+  /** The RSR1-… request, while "pending" or "overdue". */
+  request: string | null;
+  installation_id: string;
+  license_id: string | null;
+  /** Activate online is available: the vendor's server is configured and this
+   *  install is not air-gapped. Absent from older servers. */
+  online?: boolean;
 }
 
 /* ── Phase 8: AI layer (propose-only) ──────────────────────────────────── */
@@ -69,6 +175,9 @@ export interface AiStatus {
   air_gapped: boolean;
   redact_pii: boolean;
   base_url_set: boolean;
+  /** Whether the license includes model-backed proposals. Without them a
+   *  configured model is not used: the built-in proposer answers instead. */
+  models_licensed: boolean;
   error: string | null;
 }
 

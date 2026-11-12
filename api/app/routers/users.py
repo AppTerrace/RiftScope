@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from app import audit
+from app import audit, entitlements
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.models import Organization, User
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
@@ -57,6 +57,7 @@ def _organization_for(
     "/users", response_model=UserOut, status_code=status.HTTP_201_CREATED, dependencies=[HumanOnly]
 )
 def create_user(body: UserCreateIn, actor: UserManager, db: DbSession, request: Request) -> UserOut:
+    entitlements.assert_user_change(db, role=body.role, active=True)
     user = User(
         email=body.email,
         name=body.name,
@@ -117,6 +118,13 @@ def update_user(
         raise HTTPException(status.HTTP_409_CONFLICT, "You cannot demote or disable yourself")
 
     new_role = body.role if body.role is not None else user.role
+    entitlements.assert_user_change(
+        db,
+        role=new_role,
+        active=body.is_active if body.is_active is not None else user.is_active,
+        was_role=user.role,
+        was_active=user.is_active,
+    )
     org_given = "organization_id" in body.model_fields_set
     if org_given:
         new_org = _organization_for(db, new_role, body.organization_id)

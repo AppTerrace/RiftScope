@@ -157,7 +157,8 @@ def test_the_api_shows_what_a_worker_run_scan_is_doing(
     worker.poll_once()
     assert entered.wait(5)
     sid = db.get(Scan, scan["id"]).id
-    assert runner.progress(sid) == {"phase": "checks", "check": "security_headers"}
+    live = runner.progress(sid)
+    assert (live["phase"], live["check"]) == ("checks", "security_headers")
 
     # The API is another process: it cannot see the worker's memory.
     monkeypatch.setattr(runner, "progress", lambda scan_id: None)
@@ -165,7 +166,19 @@ def test_the_api_shows_what_a_worker_run_scan_is_doing(
 
     dispatch.sync_signals(SM)  # the worker's next poll publishes it
     shown = client.get(f"/api/scans/{scan['id']}").json()["progress"]
-    assert shown == {"phase": "checks", "check": "security_headers"}
+    assert (shown["phase"], shown["check"]) == ("checks", "security_headers")
+    # The whole run rides along: every stage, and the one at work.
+    assert [s["key"] for s in shown["stages"] if s["state"] == "running"] == ["security_headers"]
+    assert shown["stages"][-1] == {
+        "key": "store",
+        "kind": "store",
+        "state": "pending",
+        "started_at": None,
+        "seconds": None,
+        "requests": 0,
+        "detail": "",
+    }
+    assert shown["step"] == 1 and shown["steps"] == len(shown["stages"])
 
     # A row from a worker that stopped writing says nothing about the scan now.
     with SM() as other:

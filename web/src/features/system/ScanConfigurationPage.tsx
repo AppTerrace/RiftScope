@@ -47,6 +47,8 @@ import {
 import { ApkEnginesPanel } from "@/features/apk/ApkEnginesPanel";
 import { ApkRulesPanel } from "@/features/apk/ApkRulesPanel";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { ScanConfigHistoryPanel } from "@/features/system/ScanConfigHistoryPanel";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -555,6 +557,8 @@ const SOURCE_LABEL: Record<string, string> = {
  *  alternative to a signed bundle or a mounted directory. */
 function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
+  // Uploading templates needs the edition; removing them never does.
+  const licensed = useEntitlements().has("scan.nuclei");
   const fileRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const status = useQuery({
@@ -588,13 +592,16 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
         eyebrow="Engine"
         title="Nuclei templates"
         actions={
-          n?.available ? (
-            <Badge tone="accent" mono>engine ready</Badge>
-          ) : n?.templates ? (
-            <Badge tone="outline" mono>templates only</Badge>
-          ) : (
-            <Badge tone="outline" mono>not configured</Badge>
-          )
+          <>
+            <EditionBadge feature="scan.nuclei" />
+            {n?.available ? (
+              <Badge tone="accent" mono>engine ready</Badge>
+            ) : n?.templates ? (
+              <Badge tone="outline" mono>templates only</Badge>
+            ) : (
+              <Badge tone="outline" mono>not configured</Badge>
+            )}
+          </>
         }
       />
       <PanelBody className="space-y-3">
@@ -646,7 +653,13 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
                 e.target.value = "";
               }}
             />
-            <Button size="sm" variant="primary" loading={upload.isPending} onClick={() => fileRef.current?.click()}>
+            <Button
+              size="sm"
+              variant="primary"
+              loading={upload.isPending}
+              disabled={!licensed}
+              onClick={() => fileRef.current?.click()}
+            >
               <Upload /> {n?.templates ? "Replace templates" : "Upload templates"}
             </Button>
             <a

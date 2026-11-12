@@ -98,11 +98,27 @@ RUN set -eux; \
 
 COPY api/ ./
 
-ENV RS_ENV=production \
+# The service runs unprivileged: it parses uploaded APKs with jadx and apktool,
+# drives Nuclei and ZAP, and renders reports in Chromium. /data/offline is where
+# the content volume is mounted; a new volume takes this directory's owner, and
+# the entrypoint hands over one an earlier (root) image made.
+RUN useradd --system --uid 10001 --user-group riftscope \
+ && mkdir -p /data/offline \
+ && chown -R riftscope:riftscope /app /data/offline
+COPY deploy/api-entrypoint.sh /usr/local/bin/riftscope-entrypoint
+
+# The virtualenv built above, used directly. `uv run` would first sync the
+# project, dev group included, and so try to download packages when the
+# container starts: on an air-gapped host that fails, and the API never comes up.
+ENV PATH="/app/.venv/bin:$PATH" \
+    UV_OFFLINE=1 \
+    RS_ENV=production \
     RS_AIR_GAPPED=true \
     PYTHONUNBUFFERED=1
 
 EXPOSE 8000
 
-# Apply migrations, seed the admin + resolution library, then serve.
-CMD ["sh", "-c", "uv run alembic upgrade head && uv run python -m app.seed && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+ENTRYPOINT ["riftscope-entrypoint"]
+# Apply migrations, seed the admin + resolution library, then serve. `exec`
+# makes uvicorn the process that receives the stop signal.
+CMD ["sh", "-c", "alembic upgrade head && python -m app.seed && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]

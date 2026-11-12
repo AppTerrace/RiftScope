@@ -5,17 +5,18 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 
-from app import audit, notify
+from app import audit, entitlements, notify
+from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
+from app.entitlements import Feature
 from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
-from app.offline import service as offline_service
 from app.rbac import Permission
 from app.scan_schemas import ScanCompareOut
 from app.scanning import changes as scan_changes
-from app.scanning import dispatch, engines, killswitch, nuclei, runner, wordlists
+from app.scanning import dispatch, engines, killswitch, monitor, nuclei, runner, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
@@ -39,11 +40,21 @@ def plan_scan(
     """Step 1: build a plan. It AWAITS HUMAN APPROVAL before anything runs."""
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
-    # The license: not run out, and covering scans (a no-op when unlicensed).
-    offline_service.assert_scanning(db)
+    # The license: what this request asks for, before anything is recorded.
+    ent = entitlements.current(db)
+    entitlements.assert_feature(ent, Feature.SCAN)
     if body.profile == ScanProfile.FOCUS:
-        offline_service.assert_module(db, "focus")
+        entitlements.assert_feature(ent, Feature.FOCUS)
     target = get_target_or_404(db, actor, target_id)
+    entitlements.assert_feature(
+        ent,
+        *entitlements.plan_features(
+            body.profile,
+            [c for c, asked in (("nuclei", body.use_nuclei), ("zap", body.use_zap)) if asked],
+            body.destructive,
+            target,
+        ),
+    )
 
     # The hard gate: refuse to even plan a scan on an unauthorized target.
     try:
@@ -199,8 +210,6 @@ def approve_scan(
     """Step 2: a human approves. Execution then starts in the background."""
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
-    # A plan made while the license was good does not outlive it.
-    offline_service.assert_scanning(db)
     scan = _get_scan(db, actor, scan_id)
     _lock_for_decision(db, scan)
     if scan.status != ScanStatus.AWAITING_APPROVAL:
@@ -228,6 +237,8 @@ def approve_scan(
             status.HTTP_409_CONFLICT,
             {"message": "Target is no longer actionable", "reasons": e.reasons},
         ) from e
+    # Re-check the license at approval: it may have expired or changed since planning.
+    entitlements.assert_feature(entitlements.current(db), *entitlements.scan_features(scan))
     # Re-check the destructive grant at approval: it may have been revoked since
     # planning. A revoked grant turns an approved destructive scan into a no-op at
     # run time anyway (the two-key check in the runner), but refuse it up front.
@@ -362,6 +373,16 @@ def stop_scan(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
             scan.status = ScanStatus.CANCELLED
             scan.error = "Stopped; the run was no longer active"
             scan.finished_at = datetime.now(UTC)
+        elif not signalled and monitor.is_gone(
+            db, scan.claimed_by, get_settings().scan_executor_timeout_seconds
+        ):
+            # Claimed by an executor that has stopped or gone silent: nobody is
+            # left to see the flag, so "left to that worker" would mean for
+            # ever. Close the row out here.
+            scan.status = ScanStatus.CANCELLED
+            scan.error = "Stopped; the executor that was running it is no longer there"
+            scan.finished_at = datetime.now(UTC)
+            runner.forget_progress(db, scan.id)
     audit.record(
         db,
         actor=actor,

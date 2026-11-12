@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import audit
 from app.deps import CurrentUser, DbSession, client_ip, require
+from app.entitlements import Limit, assert_limit
 from app.models import Organization, User
 from app.rbac import Permission
 from app.schemas import OrganizationCreateIn, OrganizationOut, OrganizationUpdateIn
@@ -45,6 +46,7 @@ def list_orgs(user: CurrentUser, db: DbSession) -> list[OrganizationOut]:
 def create_org(
     body: OrganizationCreateIn, actor: OrgManager, db: DbSession, request: Request
 ) -> OrganizationOut:
+    assert_limit(db, Limit.ORGANIZATIONS)
     org = Organization(name=body.name.strip(), notes=body.notes)
     db.add(org)
     try:
