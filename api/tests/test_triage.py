@@ -447,3 +447,31 @@ def test_a_closed_port_is_the_answer_a_transport_retest_is_looking_for(
     finding.test_class = TC.TLS_CERTIFICATE.value
     with pytest.raises(retest.RetestInconclusive, match="no certificate was read"):
         retest.retest_finding(db, finding)
+
+
+def test_a_manual_finding_with_a_vector_is_rated_by_the_vector(
+    client, make_user, login, make_target
+) -> None:
+    """ "low" typed beside a 10.0 vector was stored as a confirmed low."""
+    target = make_target(ready=True)
+    login(make_user(Role.LEAD))
+    critical = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H"
+    r = client.post(
+        f"/api/targets/{target.id}/findings",
+        json={
+            "title": "SQL injection",
+            "severity": "low",
+            "cwe": "CWE-89",
+            "cvss4_vector": critical,
+        },
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["severity"] == "critical" and body["severity_confirmed"] is True
+    assert body["cvss4_score"] == 10.0 and body["priority"] in ("p1", "p0")
+    # Without a vector the tester's own rating stands, as before.
+    r = client.post(
+        f"/api/targets/{target.id}/findings",
+        json={"title": "Verbose banner", "severity": "low", "cwe": "CWE-200"},
+    )
+    assert r.json()["severity"] == "low" and r.json()["severity_confirmed"] is False

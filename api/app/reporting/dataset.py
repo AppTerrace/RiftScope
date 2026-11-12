@@ -229,6 +229,9 @@ def _stats(findings: list[dict]) -> dict:
     highest = next((s.value for s in _SEVERITIES if open_by_sev[s.value] > 0), None)
     return {
         "total": len(findings),
+        # Findings that are findings: everything but the false positives. Each
+        # is resolved, risk-accepted or open.
+        "confirmed": actionable,
         "open": open_count,
         "resolved": resolved,
         "risk_accepted": risk_accepted,
@@ -329,7 +332,8 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
             )
             continue
         mine = [s for s in scans if s.target_id == t.id]
-        newest = next((s for s in mine if s.id == latest.get(t.id)), None)
+        # ``latest`` maps a target to its latest completed scan (the row itself).
+        newest = latest.get(t.id)
         reqs = n_checks = 0
         if newest:
             # Engine coverage counts each check's requests (Nuclei's included); runs

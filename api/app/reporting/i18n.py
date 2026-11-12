@@ -179,12 +179,28 @@ _STRINGS: dict[str, dict[str, str]] = {
         "yang terotorisasi atas {org}, yang dilaksanakan dalam proyek “{eng}” selama {window}.",
     },
     "closure.body2": {
-        "en": "A total of {total} finding(s) were identified. {resolved} have been remediated and "
-        "verified, and {accepted} were formally risk-accepted by the client. No further testing is "
-        "authorized under this project.",
-        "id": "Sebanyak {total} temuan telah diidentifikasi. {resolved} telah diperbaiki dan "
-        "diverifikasi, dan {accepted} diterima sebagai risiko secara formal oleh klien. Tidak ada "
-        "pengujian lebih lanjut yang diotorisasi dalam proyek ini.",
+        "en": "A total of {total} finding(s) were confirmed. {resolved} have been remediated and "
+        "verified, and {accepted} were formally risk-accepted by the client.",
+        "id": "Sebanyak {total} temuan telah dikonfirmasi. {resolved} telah diperbaiki dan "
+        "diverifikasi, dan {accepted} diterima sebagai risiko secara formal oleh klien.",
+    },
+    "closure.open_some": {
+        "en": "{open} remain open at the date of this letter and are listed in the technical report.",
+        "id": "{open} masih terbuka pada tanggal surat ini dan tercantum dalam laporan teknis.",
+    },
+    "closure.open_none": {
+        "en": "None remain open.",
+        "id": "Tidak ada yang masih terbuka.",
+    },
+    "closure.not_observed": {
+        "en": "{n} finding(s) reported earlier were not seen by the most recent scan; they have "
+        "not been verified as fixed and are not counted above.",
+        "id": "{n} temuan yang dilaporkan sebelumnya tidak terlihat pada pemindaian terakhir; "
+        "temuan tersebut belum diverifikasi telah diperbaiki dan tidak dihitung di atas.",
+    },
+    "closure.no_more": {
+        "en": "No further testing is authorized under this project.",
+        "id": "Tidak ada pengujian lebih lanjut yang diotorisasi dalam proyek ini.",
     },
     "closure.body3": {
         "en": "All testing was conducted against ownership-verified targets within the authorized "
@@ -368,6 +384,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "engine.baseline": {"en": "RiftScope checks", "id": "Pemeriksaan RiftScope"},
     "engine.nuclei": {"en": "Nuclei", "id": "Nuclei"},
     "engine.zap": {"en": "OWASP ZAP", "id": "OWASP ZAP"},
+    "engine.apk": {"en": "APK analysis", "id": "Analisis APK"},
     "profile.quick": {"en": "Quick", "id": "Cepat"},
     "profile.full": {"en": "Full", "id": "Lengkap"},
     "profile.focus": {"en": "Focus", "id": "Fokus"},
@@ -559,3 +576,33 @@ def sev_label(lang: str, severity: str) -> str:
 
 def status_label(lang: str, status: str) -> str:
     return t(lang, f"st.{status}")
+
+
+def confirmed_count(stats: dict) -> int:
+    """How many findings are findings: all but the false positives."""
+    return int(stats.get("confirmed", stats["total"] - stats.get("false_positive", 0)))
+
+
+def closure_summary(lang: str, stats: dict) -> str:
+    """The closure letter's account of the findings, in which every confirmed
+    finding is in exactly one figure: remediated, risk-accepted, or still open.
+    False positives are not findings and are not counted; what the latest scan
+    did not see is said separately, because it was neither fixed nor verified."""
+    confirmed = confirmed_count(stats)
+    still_open = stats.get("open", 0)
+    parts = [
+        t(
+            lang,
+            "closure.body2",
+            total=confirmed,
+            resolved=stats["resolved"],
+            accepted=stats["risk_accepted"],
+        ),
+        t(lang, "closure.open_some", open=still_open)
+        if still_open
+        else t(lang, "closure.open_none"),
+    ]
+    if stats.get("not_observed"):
+        parts.append(t(lang, "closure.not_observed", n=stats["not_observed"]))
+    parts.append(t(lang, "closure.no_more"))
+    return " ".join(parts)
