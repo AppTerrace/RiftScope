@@ -70,11 +70,26 @@ export const TARGET_AUTH_KIND: Record<
 /** One-line summary of an audit entry's details, e.g. `profile=full  intensity=active`. */
 export function summarizeAuditDetails(d: Record<string, unknown>): string {
   return Object.entries(d)
+    .map(([k, v]) => [k, detailValue(v)] as const)
     // An empty note or error says nothing; `error=` on a clean scan reads like a failure.
-    .filter(([, v]) => v !== "" && v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0))
+    .filter(([, v]) => v !== "")
     .slice(0, 3)
-    .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join("/") : String(v)}`)
+    .map(([k, v]) => `${k}=${v}`)
     .join("  ");
+}
+
+/** One detail as text: a list joined with "/", and a set of counts (what a
+ *  deletion removed) as its non-zero entries, `findings:14/reports:1`. */
+function detailValue(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (Array.isArray(v)) return v.join("/");
+  if (typeof v === "object") {
+    return Object.entries(v)
+      .filter(([, n]) => n !== 0 && n !== "" && n !== null && n !== undefined)
+      .map(([k, n]) => `${k}:${String(n)}`)
+      .join("/");
+  }
+  return String(v);
 }
 
 /** Entity types as shown; pre-rename "engagement" entries read as projects. */
