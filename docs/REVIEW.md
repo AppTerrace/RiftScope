@@ -166,13 +166,15 @@ web app showed (or did not) while and after a build is analysed.
   build, differently) gets the same finding again under the new path.
 - An app's URL with a port is marked as the project's target of that host
   name, whatever port the target is on.
-- Not searched for: encrypted private keys, PGP private key blocks, newer
-  Slack token forms, and keys in the manifest's own `<meta-data>` values.
+- ~~Not searched for: encrypted private keys, PGP private key blocks, newer
+  Slack token forms, and keys in the manifest's own `<meta-data>` values.~~
+  Searched for since part 6.
 - The masking of stored code excerpts is the shared redactor's, which reads
   `"password=" + x` as a credential and cuts into the line.
-- An archive with two `AndroidManifest.xml` entries is analysed (the last
-  one) without a note; a manifest whose file type word is not 0x0003 is
-  refused, where the platform reads it.
+- ~~An archive with two `AndroidManifest.xml` entries is analysed (the last
+  one) without a note~~ (since part 6 the checks that read a name listed
+  twice are incomplete, and say why); a manifest whose file type word is not
+  0x0003 is refused, where the platform reads it.
 - Two retries of one upload piece arriving at once could both be appended;
   a lost answer to the request that uses an upload looks like a failure
   although the build was analysed.
@@ -277,3 +279,90 @@ that fails without it. The commits on this branch say the rest.
 - Not run here: Docker (neither image was built), a real identity provider,
   real Jira/GitHub, real MobSF, jadx or apktool (`--no-assets` is from
   apktool's documentation), ZAP and Nuclei binaries.
+
+## 6. What the two scan engines see: a third pass
+
+Parts 1 to 5 were about what a scan may cost and what it may claim. This pass
+is about what it *finds*: each built-in check of the web engine and of the APK
+analysis was read for the cases it lets through, and widened where the answer
+could be had without sending anything destructive. Nothing here changes the
+invariants — every web probe is still a GET with a benign value, the APK
+analysis still reads a file and sends nothing — and every finding still says
+that a person confirms it.
+
+**Web engine** (`api/app/scanning/`)
+- *Input reflection* asked whether its whole marker came back unescaped. A
+  page that encodes `<` and `>` and writes the value into `value="…"` or into
+  a script string passed. The check now reads where each echo lands and which
+  of `' " < >` survived there (`reflection.py`); the probe carries a closing
+  half, so the page's own quote after a stripped value is not taken for ours.
+- The same request now also shows a database driver's syntax error (MySQL,
+  PostgreSQL, SQL Server, Oracle, SQLite) that the page does not show without
+  the quote: *possible SQL injection*, High, with the line as evidence.
+- The parameter probes stopped at their first hit, so the second reflecting
+  parameter — or a database error on `id` behind an echo of `q` — was never
+  reported until the first was fixed. They go on now, up to six findings a page.
+- *Open redirect* read the `Location` header only. A meta refresh or a script
+  that sets the location is a redirect too; and a parameter that steers a
+  same-site redirect is asked again with `//host` and `/\host`.
+- *CORS* asked with a foreign origin and with `null`. An allow-list compared by
+  prefix or suffix, or one that trusts the site's own origin over `http://`,
+  passed both. Three more origins are asked about, once per run.
+- *New: JavaScript files.* Libraries with known vulnerabilities (by URL, and by
+  banner for the target's own files), credentials in the page source and in the
+  target's scripts, and source maps that are served. The transport can now read
+  more than 64 kB of a body when a check asks (2 MB at most): a bundle's key is
+  rarely in its first page.
+- *New: forwarded host.* One request, to an address a cache will not serve to
+  anyone else.
+- *Page content* reports POST forms without a token field; a
+  Content-Security-Policy given in a `<meta>` element is a policy, and its
+  value is judged; a `__Host-` cookie with a `Domain` or another `Path` is
+  reported.
+- The plan's estimate counts all of it, and a test holds it to being an upper
+  bound on a target built to draw the most requests out of every check.
+
+**APK analysis** (`api/app/apk/`)
+- Credentials: thirteen more kinds, the three forms the earlier pass listed as
+  not searched for, and the manifest's own values. One catalogue
+  (`app/secret_patterns.py`) now serves both engines. A Supabase key is
+  reported only when its claims say `service_role`: the `anon` key of the same
+  shape is public by design.
+- A trust manager or hostname verifier written in Kotlin with non-null
+  parameters starts with the compiler's null-checks; the "is this method
+  empty?" test saw a method of eleven instructions and passed it.
+- `https://` links claimed without `autoVerify`; a FileProvider whose paths
+  file names a root; `android:sharedUserId`; a `<pin-set>` past its expiration.
+- An archive that lists the manifest, the resource table or a DEX file twice
+  is no longer analysed as if it listed it once.
+
+Each change has tests that fail without it (`tests/test_web_depth.py`,
+`tests/test_apk_depth.py`), among them a scan and its retests through the API
+against a local server, vulnerable and then fixed.
+
+**Still open**
+- A finding filed under a script or a source map (not under a page) is never
+  listed as "no longer observed" by a later scan: which page loaded it is not
+  recorded, so a scan cannot say it looked. Retest answers for it.
+- Scripts are read up to 1 MB and twelve to a run; what a larger bundle holds
+  past that, or a thirteenth file, is not seen. Scripts added by other scripts
+  at run time are not seen at all (nothing is executed).
+- The built-in library list is short and dated; newer CVEs need the imported
+  feed, whose product names must then match the library's (`jquery`,
+  `bootstrap`, `lodash`, …).
+- The CORS look-alike origins are asked at the first page of a run only; an
+  API path with its own, different policy is not asked.
+- The redirect forms `//host` and `/\host` are tried only on a parameter that
+  visibly steers a redirect, and on two of them per page.
+- A form whose token travels in a request header set by script is reported as
+  having none (Low, low confidence, and the text says so).
+- Not run against the real thing: a real jQuery/Bootstrap deployment behind a
+  CDN, a real cache in front of a forwarded-host probe, and an APK built by
+  the Kotlin compiler — the null-check pattern (`const-string`, then
+  `invoke-static Intrinsics.checkNotNullParameter`) is written out by hand in
+  the test, not taken from a compiled app. A build shrunk by R8 renames the
+  `Intrinsics` class or drops the checks; renamed, the empty method is still
+  not recognised.
+- The framework ids used for `android:autoVerify` and `android:resource` when
+  a build strips attribute names are from the platform's public resource
+  list; no stripped real-world manifest was at hand to confirm them.
