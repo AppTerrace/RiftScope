@@ -612,7 +612,21 @@ def test_a_page_that_failed_once_is_asked_for_again() -> None:
     assert checks._page(Client(), "https://t.test/", ctx) is None
     assert checks._page(Client(), "https://t.test/", ctx).status == 200
     assert checks._page(Client(), "https://t.test/", ctx).status == 200
-    assert len(calls) == 2  # answered once, then remembered
+    assert len(calls) == 2 and ctx.gaps == []  # answered once, then remembered
+
+    # A page that stays down is asked for twice, not once per check — and every
+    # check that needed it after that is told it could not look.
+    class Down:
+        def get(self, url, headers=None):
+            calls.append(url)
+            raise RequestFailed(url, "timed out")
+
+    calls.clear()
+    ctx = checks.CheckContext()
+    for _ in range(5):
+        assert checks._page(Down(), "https://t.test/app", ctx) is None
+    assert len(calls) == checks.MAX_PAGE_ATTEMPTS
+    assert ctx.gaps == ["/app did not answer earlier in this run"] * 3
 
 
 def test_a_target_that_stops_answering_mid_scan_leaves_the_scan_partial(

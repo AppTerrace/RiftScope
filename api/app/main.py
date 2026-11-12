@@ -165,9 +165,15 @@ def create_app() -> FastAPI:
 
     @app.on_event("shutdown")
     def _shutdown() -> None:
+        from app import notify, sweeps
+
         loop = getattr(app.state, "scan_executor", None)
         if loop is not None:
             loop.stop(wait=5)
+        # The housekeeping threads end with the service: nothing goes on
+        # reading and writing the database after it has stopped serving.
+        sweeps.stop()
+        notify.stop_worker()
 
     @app.on_event("startup")
     def _startup_background() -> None:

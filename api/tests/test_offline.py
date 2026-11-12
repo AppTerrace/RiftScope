@@ -36,7 +36,12 @@ def _make_bundle(tmp: str, version: str, signer=None) -> str:
     nvd = _write(
         os.path.join(tmp, "nvd.json"),
         json.dumps(
-            {"vulnerabilities": [{"id": "CVE-2021-41773"}, {"id": "CVE-2014-0160"}]}
+            {
+                "vulnerabilities": [
+                    {"product": "apache httpd", "cve": "CVE-2021-41773", "affected": ["2.4.49"]},
+                    {"product": "openssl", "cve": "CVE-2014-0160", "affected": ["1.0.1f"]},
+                ]
+            }
         ).encode(),
     )
     cwe = _write(

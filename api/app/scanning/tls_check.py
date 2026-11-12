@@ -79,6 +79,16 @@ def _san(cert: x509.Certificate) -> tuple[list[str], list[str]]:
     )
 
 
+def _same_address(entry: str, wanted: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """A subjectAltName iPAddress entry against the address asked for. An entry
+    that is not one address (a network, as name constraints write them) names
+    no host and matches nothing — it must not end the check."""
+    try:
+        return ipaddress.ip_address(entry) == wanted
+    except ValueError:
+        return False
+
+
 def certificate_matches(host: str, dns_names: list[str], ip_addresses: list[str]) -> bool:
     """Whether a certificate with these subjectAltName entries is valid for
     ``host``, by the rules browsers apply (RFC 6125): an exact name, or a
@@ -90,7 +100,7 @@ def certificate_matches(host: str, dns_names: list[str], ip_addresses: list[str]
     except ValueError:
         pass
     else:
-        return any(ipaddress.ip_address(ip) == wanted for ip in ip_addresses)
+        return any(_same_address(ip, wanted) for ip in ip_addresses)
     for pattern in dns_names:
         p = pattern.lower().rstrip(".")
         if p == name:

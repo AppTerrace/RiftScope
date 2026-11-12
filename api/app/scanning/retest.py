@@ -11,15 +11,16 @@ from __future__ import annotations
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime
+from urllib.parse import urlsplit, urlunsplit
 
 from app.enums import BASELINE_TEST_CLASSES, FindingStatus, TestClass
 from app.models import Finding, Project, Target
 from app.scanning import checks, cve_feed, header_rules, killswitch, target_settings, wordlists
 from app.scanning import settings as scan_settings
-from app.scanning.normalize import normalize
+from app.scanning.normalize import NormalizedFinding, normalize
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.runner import _build_auth_session, build_context
-from app.scanning.transport import ScanHalted, ScopedHttpClient
+from app.scanning.transport import TLS_LEGACY_VERSIONS, ScanHalted, ScopedHttpClient
 
 _BASELINE_VALUES = {t.value for t in BASELINE_TEST_CLASSES}
 
@@ -96,27 +97,60 @@ def retest_finding(db, finding: Finding) -> bool:
             )
 
     # Re-run the check at the base URL and, for a concrete path, at that path too
-    # (host-wide checks probe fixed paths, so once is the whole check).
+    # (host-wide checks probe fixed paths, so once is the whole check). A
+    # finding's endpoint is the path of the URL it was seen at — the target's
+    # own base path included — so it goes on the origin, not after the base URL:
+    # "/app/settings" on https://host/app is not "/app/app/settings".
     urls = [target.base_url]
     ep = finding.endpoint
     if tc not in checks.HOST_LEVEL_CHECKS and ep.startswith("/") and ep != "/":
-        urls.append(target.base_url.rstrip("/") + "/" + ep.lstrip("/"))
+        base = urlsplit(target.base_url)
+        at_path = urlunsplit((base.scheme, base.netloc, ep, "", ""))
+        if at_path.rstrip("/") != target.base_url.rstrip("/"):
+            urls.append(at_path)
 
-    fingerprints: set[str] = set()
+    seen: list[NormalizedFinding] = []
     for url in urls:
         for raw in checks.iter_check(tc, client, url, check_ctx):
-            fingerprints.add(normalize(raw, str(target.id)).fingerprint)
-    if finding.fingerprint in fingerprints:
+            seen.append(normalize(raw, str(target.id)))
+    if any(_is_the_finding(tc, n, finding) for n in seen):
         return True
     # Refused by policy or an excluded path, or no answer from the target: either
-    # way the check could not look. (A TLS probe the server refused IS an answer.)
-    unanswered = [r for r in client.records if not r.got_answer]
+    # way the check could not look. (A TLS probe the server refused IS an answer;
+    # so is silence where the check asks whether anything listens at all, and a
+    # legacy TLS version this host cannot offer was never going to be one.)
+    silence_ok = tc in checks.SILENCE_IS_AN_ANSWER
+    unanswered = [
+        r
+        for r in client.records
+        if not r.got_answer and not (r.allowed and (silence_ok or r.method in TLS_LEGACY_VERSIONS))
+    ]
     if unanswered or not client.records:
         why = "; ".join(unanswered[0].reasons)[:200] if unanswered else "no request was sent"
         raise RetestInconclusive(
             f"{len(unanswered)} of {len(client.records)} retest request(s) got no response ({why})"
         )
+    if check_ctx.gaps:
+        # Answered, but with nothing the check could read (a handshake refused
+        # before any certificate was shown).
+        raise RetestInconclusive(check_ctx.gaps[0][:300])
     return False
+
+
+def _is_the_finding(tc: TestClass, seen: NormalizedFinding, finding: Finding) -> bool:
+    """Whether what the check reported now is the finding being retested."""
+    if seen.fingerprint == finding.fingerprint:
+        return True
+    # A header rule's CWE is operator-editable and part of the fingerprint.
+    # Edited since the finding was filed, the same missing header comes back
+    # under another fingerprint — and would be closed as fixed while it is still
+    # missing. One header on one page is the same finding (as a scan treats it,
+    # see runner._find_existing).
+    return (
+        tc == TestClass.SECURITY_HEADERS
+        and seen.endpoint == finding.endpoint
+        and seen.param == finding.param
+    )
 
 
 def launch_retest(finding_id, prior_status: FindingStatus, sessionmaker, on_done=None):

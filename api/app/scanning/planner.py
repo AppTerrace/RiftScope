@@ -27,7 +27,12 @@ from app.models import Target
 from app.scanning import crawl as crawling
 from app.scanning import settings as scan_settings
 from app.scanning import target_settings
-from app.scanning.checks import GRAPHQL_PATHS, WELL_KNOWN_REQUESTS
+from app.scanning.checks import (
+    GRAPHQL_PATHS,
+    MAX_PAGE_ATTEMPTS,
+    MAX_REDIRECT_HOPS,
+    WELL_KNOWN_REQUESTS,
+)
 from app.scanning.settings import ScanSettings, format_duration
 from app.scanning.tls_check import MAX_PROBES as TLS_MAX_PROBES
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
@@ -113,13 +118,17 @@ def estimate_requests(
     present = set(checks)
     per_url = 0
     if present & _PAGE_CHECKS:
-        per_url += 1  # one shared GET
+        per_url += MAX_PAGE_ATTEMPTS  # one shared GET, asked again once if unanswered
+    if TestClass.SECURITY_HEADERS in present:
+        per_url += MAX_REDIRECT_HOPS  # a page that redirects is followed, on its site
     if TestClass.CORS_MISCONFIG in present:
         per_url += 2  # a foreign Origin, then a null one
     if TestClass.HTTP_METHODS in present:
         per_url += 1  # one OPTIONS
     if TestClass.INPUT_REFLECTION in present:
         per_url += len(wordlists.reflection_params)
+        if not present & _PAGE_CHECKS:
+            per_url += MAX_PAGE_ATTEMPTS  # the page without the probe, to compare a 5xx
     if TestClass.OPEN_REDIRECT in present:
         per_url += len(wordlists.redirect_params)
     host = 0
