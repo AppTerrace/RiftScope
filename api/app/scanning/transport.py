@@ -6,6 +6,12 @@ refused), rate-limited per host, and then sent. Only non-destructive methods
 are permitted. The forward proxy enforces the same policy for external engines;
 this client is what the built-in baseline checks use.
 
+A scan does not start each request from nothing: a host's addresses are kept
+for RESOLVE_TTL, and the connection to the target is kept open between
+requests (:class:`KeptConnections`). Neither changes what is decided — every
+request passes the policy, with the addresses it will connect to, before it is
+sent — only what it costs: one round trip to the target, not several.
+
 When the scan is authenticated (:mod:`app.scanning.auth`) the client carries the
 session: it logs in before the first probe, attaches the credentials/cookies to
 every request, re-logs-in if the session is dropped mid-scan, and refuses to
@@ -32,6 +38,7 @@ import ipaddress
 import posixpath
 import socket
 import ssl
+import threading
 import time
 import urllib.request
 import warnings
@@ -39,6 +46,7 @@ import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from app.scanning.auth import AuthError, AuthSession
@@ -63,6 +71,18 @@ MIN_TOTAL_TIMEOUT = 5.0
 # How often a scan logs in again because the session looked lost, in all. More
 # than this is not a dropped session but a target that answers that way.
 MAX_RELOGINS = 5
+# How long a host's addresses are reused before it is looked up again (the
+# scope proxy keeps the same time, app/scanning/egress_proxy.py). A scan sends
+# nearly all its requests to one host; looking it up before each one put a
+# resolver's round trip on every request. Each request is still decided on its
+# own (scope, port, window, the addresses' category) and still connects only
+# to an address that was vetted.
+RESOLVE_TTL = 30.0
+# How long a connection a scan keeps open may sit unused before it is closed
+# rather than used again. Long enough for the slowest request rate a plan can
+# carry (one request in ten seconds); short enough to hold nothing open on a
+# target the scan has finished with.
+KEEPALIVE_SECONDS = 30.0
 
 
 class EgressDenied(Exception):
@@ -242,6 +262,10 @@ class _Deadline:
     def remaining(self) -> float:
         return self.at - time.monotonic()
 
+    def over(self) -> bool:
+        """No time is left, or the scan was halted: nothing more is sent."""
+        return self.remaining() <= 0 or (self.should_abort is not None and self.should_abort())
+
     def check(self) -> float:
         """Seconds left; raises when there are none, or the scan was halted."""
         import httpcore
@@ -254,9 +278,57 @@ class _Deadline:
         return left
 
 
-def _deadline_transport(verify: bool, deadline: _Deadline):
+_T = TypeVar("_T")
+
+
+class _DeadlineSlot:
+    """The deadline of whichever request is using a kept connection at the
+    moment. A connection that outlives one request is held to the limit of
+    the request it is serving now, not of the one that opened it."""
+
+    def __init__(self) -> None:
+        self.current: _Deadline | None = None
+
+    def check(self) -> float:
+        if self.current is None:
+            # Between requests only the pool's own housekeeping touches a
+            # connection (closing one that went stale).
+            return MIN_TOTAL_TIMEOUT
+        return self.current.check()
+
+
+def _ack_at_once(stream) -> None:
+    """Ask the kernel to acknowledge what arrives on ``stream`` without its
+    usual short wait (Linux; a no-op elsewhere).
+
+    A server that writes a response's head and its body separately waits for
+    the first to be acknowledged before it sends the second. On a new
+    connection the acknowledgement goes out at once; on one that has carried
+    a request before, the kernel holds it back for 40 ms, hoping for
+    something to send it with — on every request. The setting lasts only
+    until the kernel next changes its mind, so it is asked for at each read."""
+    quickack = getattr(socket, "TCP_QUICKACK", None)
+    if quickack is None:
+        return
+    with contextlib.suppress(Exception):
+        sock = stream.get_extra_info("socket")
+        if sock is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, quickack, 1)
+
+
+def _deadline_transport(
+    verify: bool,
+    deadline: _Deadline | _DeadlineSlot,
+    *,
+    keepalive: float | None = None,
+    on_connect: Callable[[], None] | None = None,
+):
     """An httpx transport whose every socket read and write is held to
-    ``deadline`` — the whole request, headers and body, not each wait."""
+    ``deadline`` — the whole request, headers and body, not each wait.
+
+    With ``keepalive`` a connection is kept that long after a response for
+    the next request to the same address; without, each request opens its
+    own. ``on_connect`` is called whenever a new connection is opened."""
     import httpcore
     import httpx
 
@@ -269,6 +341,8 @@ def _deadline_transport(verify: bool, deadline: _Deadline):
             return left if timeout is None else min(timeout, left)
 
         def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            if keepalive:
+                _ack_at_once(self._inner)
             return self._inner.read(max_bytes, self._limit(timeout))
 
         def write(self, buffer: bytes, timeout: float | None = None) -> None:
@@ -291,6 +365,8 @@ def _deadline_transport(verify: bool, deadline: _Deadline):
             self, host, port, timeout=None, local_address=None, socket_options=None
         ) -> httpcore.NetworkStream:
             left = deadline.check()
+            if on_connect is not None:
+                on_connect()
             return Stream(
                 self._real.connect_tcp(
                     host,
@@ -304,19 +380,138 @@ def _deadline_transport(verify: bool, deadline: _Deadline):
         def sleep(self, seconds: float) -> None:
             self._real.sleep(seconds)
 
-    transport = httpx.HTTPTransport(verify=verify)
+    # The same trust store as any httpx client here (SSL_CERT_FILE included).
+    # Built once and handed to both: reading the CA bundle is the expensive
+    # part of setting a client up.
+    ssl_context = httpx.create_ssl_context(verify=verify)
+    transport = httpx.HTTPTransport(verify=ssl_context)
     # httpx builds its connection pool itself and offers no way to hand it a
     # network backend; the pool is replaced with one that has ours. (Pinned by
     # tests/test_egress.py: a response dripped past the limit must be cut off.)
     transport._pool = httpcore.ConnectionPool(
-        # The same trust store as any httpx client here (SSL_CERT_FILE included).
-        ssl_context=httpx.create_ssl_context(verify=verify),
+        ssl_context=ssl_context,
         network_backend=Backend(),
         max_connections=4,
+        max_keepalive_connections=2 if keepalive else 0,
+        keepalive_expiry=keepalive,
         http1=True,
         http2=False,
     )
     return transport
+
+
+@dataclass
+class _HostConnections:
+    """One hostname's kept connections: the client that holds them, the slot
+    for the deadline of the request using one, and how many it has opened."""
+
+    slot: _DeadlineSlot
+    client: Any = None
+    opened: int = 0
+
+
+class KeptConnections:
+    """The connections one scan keeps open between its requests.
+
+    Opened fresh for each request, a connection costs a TCP handshake and,
+    over HTTPS, a TLS handshake and a trust store read — several round trips
+    to the target before the one that carries the request. A scan sends
+    hundreds of requests to one host; kept open, a connection carries them
+    one after another, as a browser's would.
+
+    What a connection may be used for does not widen:
+
+      - there is one set of connections per hostname (and per "verify the
+        certificate or not"), so a connection whose certificate was verified
+        for one name never carries a request for another name that happens
+        to share its address;
+      - a request is sent down a kept connection only when that connection
+        leads to an address vetted *for this request* — the request is still
+        addressed to the vetted addresses, in their order, and a host whose
+        addresses changed gets a new connection to the new one;
+      - only requests that change nothing (SAFE_METHODS, no body) go this
+        way. A login or a destructive probe opens its own connection, as
+        before: one that is not sent twice (below).
+
+    A kept connection can have been closed by the target in the moment
+    before it is used. The request that finds it closed, before any part of
+    an answer came back, is sent once more on a new connection — once, and
+    only when no connection was opened for the failed attempt."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._hosts: dict[tuple[str, bool], _HostConnections] = {}
+        self.reused = 0  # requests answered over a connection that was already open
+
+    def _for(self, key: tuple[str, bool], timeout: float) -> _HostConnections:
+        kept = self._hosts.get(key)
+        if kept is None:
+            import httpx
+
+            kept = _HostConnections(slot=_DeadlineSlot())
+
+            def opened(kept: _HostConnections = kept) -> None:
+                kept.opened += 1
+
+            kept.client = httpx.Client(
+                timeout=timeout,
+                follow_redirects=False,
+                transport=_deadline_transport(
+                    key[1], kept.slot, keepalive=KEEPALIVE_SECONDS, on_connect=opened
+                ),
+                # Only used where no outbound proxy applies: keep it that way.
+                trust_env=False,
+            )
+            self._hosts[key] = kept
+        return kept
+
+    def _drop(self, key: tuple[str, bool]) -> None:
+        kept = self._hosts.pop(key, None)
+        if kept is not None and kept.client is not None:
+            with contextlib.suppress(Exception):
+                kept.client.close()
+
+    def exchange(
+        self,
+        host: str,
+        verify: bool,
+        timeout: float,
+        deadline: _Deadline,
+        run: Callable[[Any, list[bool]], _T],
+    ) -> _T:
+        """``run(client, answered)`` over this host's kept connections;
+        ``run`` adds to ``answered`` once a response has begun to arrive."""
+        import httpx
+
+        key = (host.rstrip(".").lower(), verify)
+        with self._lock:
+            for attempt in (1, 2):
+                kept = self._for(key, timeout)
+                opened_before = kept.opened
+                answered: list[bool] = []
+                kept.slot.current = deadline
+                try:
+                    result = run(kept.client, answered)
+                except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError):
+                    # Whatever else is open to this host is no better known
+                    # to be alive: the next request starts from a new one.
+                    self._drop(key)
+                    found_closed = kept.opened == opened_before and not answered
+                    if attempt == 2 or not found_closed or deadline.over():
+                        raise
+                    continue  # the target had closed it: once more, on a new one
+                finally:
+                    kept.slot.current = None
+                if kept.opened == opened_before:
+                    self.reused += 1
+                return result
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def close(self) -> None:
+        """Close every kept connection. The object can be used again after."""
+        with self._lock:
+            for key in list(self._hosts):
+                self._drop(key)
 
 
 def _body_decoder(encoding: str):
@@ -370,6 +565,7 @@ def pinned_send(
     verify: bool = True,
     should_abort: Callable[[], bool] | None = None,
     max_body: int = MAX_BODY_BYTES,
+    connections: KeptConnections | None = None,
 ) -> tuple[int, dict[str, str], str]:
     """Send one request, connecting only to addresses the egress policy vetted.
 
@@ -386,7 +582,13 @@ def pinned_send(
 
     ``verify=False`` skips certificate verification. Only a target whose owner
     accepted its certificate (target scan settings) is sent that way; scope,
-    port, window and address checks have already run and the pin still holds."""
+    port, window and address checks have already run and the pin still holds.
+
+    ``connections`` are a scan's kept connections (:class:`KeptConnections`):
+    a request that changes nothing is then sent down one that is already open
+    to the vetted address, when there is one. Without them — and for every
+    request with a body or a state-changing method — the request opens its
+    own connection and closes it."""
     import httpx
 
     # Only encodings the capped reader can undo piece by piece.
@@ -394,7 +596,8 @@ def pinned_send(
     if headers:
         final_headers.update(headers)
     host = urlsplit(url).hostname or ""
-    pin = bool(ips) and not _is_ip_literal(host) and not _outbound_proxy_applies(url)
+    proxied = _outbound_proxy_applies(url)
+    pin = bool(ips) and not _is_ip_literal(host) and not proxied
     attempts: list[tuple[str, dict[str, str], dict]] = []
     if pin:
         for ip in ips or []:
@@ -409,9 +612,34 @@ def pinned_send(
     else:
         attempts.append((url, final_headers, {}))
 
-    last: Exception | None = None
     deadline = _Deadline(total_timeout(timeout), should_abort)
-    if _outbound_proxy_applies(url):
+
+    def exchange(client, answered: list[bool] | None = None) -> tuple[int, dict[str, str], str]:
+        last: Exception | None = None
+        for send_url, hdrs, ext in attempts:
+            try:
+                with client.stream(
+                    method, send_url, headers=hdrs, content=body, extensions=ext, timeout=timeout
+                ) as resp:
+                    if answered is not None:
+                        answered.append(True)
+                    resp_headers = dict(resp.headers)
+                    # dict() folds repeated headers into one comma-joined value,
+                    # which is ambiguous for Set-Cookie (an Expires date has a
+                    # comma too). Keep the cookies apart.
+                    cookies = resp.headers.get_list("set-cookie")
+                    if len(cookies) > 1:
+                        resp_headers["set-cookie"] = "\n".join(cookies)
+                    cap = min(max(max_body, MAX_BODY_BYTES), MAX_LARGE_BODY_BYTES)
+                    return resp.status_code, resp_headers, _read_capped(resp, deadline, cap)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                last = e  # this address is unreachable; try the next vetted one
+        assert last is not None  # noqa: S101 — attempts is never empty
+        raise last
+
+    if connections is not None and not proxied and body is None and method.upper() in SAFE_METHODS:
+        return connections.exchange(host, verify, timeout, deadline, exchange)
+    if proxied:
         # Through the environment's proxy the sockets are the library's own:
         # the limit is then applied between pieces of the body only.
         client = httpx.Client(timeout=timeout, follow_redirects=False, verify=verify)
@@ -424,24 +652,7 @@ def pinned_send(
             trust_env=False,
         )
     with client:
-        for send_url, hdrs, ext in attempts:
-            try:
-                with client.stream(
-                    method, send_url, headers=hdrs, content=body, extensions=ext
-                ) as resp:
-                    resp_headers = dict(resp.headers)
-                    # dict() folds repeated headers into one comma-joined value,
-                    # which is ambiguous for Set-Cookie (an Expires date has a
-                    # comma too). Keep the cookies apart.
-                    cookies = resp.headers.get_list("set-cookie")
-                    if len(cookies) > 1:
-                        resp_headers["set-cookie"] = "\n".join(cookies)
-                    cap = min(max(max_body, MAX_BODY_BYTES), MAX_LARGE_BODY_BYTES)
-                    return resp.status_code, resp_headers, _read_capped(resp, deadline, cap)
-            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-                last = e  # this address is unreachable; try the next vetted one
-    assert last is not None  # noqa: S101 — attempts is never empty
-    raise last
+        return exchange(client)
 
 
 def _tls_context(verify: bool, version: str | None) -> ssl.SSLContext:
@@ -593,6 +804,7 @@ class ScopedHttpClient:
         extra_headers: dict[str, str] | None = None,
         verify_tls: bool = True,
         tls_sender: TlsSender | None = None,
+        keep_connections: bool = False,
     ) -> None:
         self.ctx = ctx
         self.rate_limiter = rate_limiter
@@ -625,6 +837,48 @@ class ScopedHttpClient:
         # that way with a session too (a directory behind its own password).
         self.relogins = 0
         self._logged_out_anyway: set[str] = set()
+        # What the client keeps between requests so that each one does not
+        # start from nothing: the addresses a host resolved to (host -> (stale
+        # at, addresses)) and, for a caller that asked for it and closes the
+        # client when it is done (a scan), the connections open to the target.
+        self._resolved: dict[str, tuple[float, list[str]]] = {}
+        self._connections = KeptConnections() if keep_connections else None
+
+    def close(self) -> None:
+        """Close the connections kept open to the target. Call it when the
+        run is over; the client still works afterwards (it opens new ones)."""
+        if self._connections is not None:
+            self._connections.close()
+
+    def __enter__(self) -> ScopedHttpClient:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    @property
+    def connections_reused(self) -> int:
+        """How many requests went down a connection that was already open."""
+        return self._connections.reused if self._connections is not None else 0
+
+    def _addresses(self, host: str) -> list[str]:
+        """``host``'s addresses, looked up at most once in RESOLVE_TTL. An
+        answer with no addresses is not kept, and neither is one the target
+        then failed to answer on (see :meth:`_forget_addresses`): the next
+        request asks again."""
+        key = host.lower()
+        cached = self._resolved.get(key)
+        if cached is not None and cached[0] > time.monotonic():
+            return list(cached[1])
+        ips = self.resolver(host)
+        if ips:
+            self._resolved[key] = (time.monotonic() + RESOLVE_TTL, list(ips))
+        return ips
+
+    def _forget_addresses(self, url: str) -> None:
+        """A request to ``url`` got no answer: its host may have moved, so
+        the next request looks it up again rather than trusting what is kept."""
+        self._resolved.pop((urlsplit(url).hostname or "").lower(), None)
 
     def _record(self, rec: RequestRecord) -> None:
         self.records.append(rec)
@@ -780,7 +1034,7 @@ class ScopedHttpClient:
                 url, [f"target scan settings: paths under {excluded} are excluded from scans"]
             )
         host = urlsplit(url).hostname or ""
-        ips = self.resolver(host)
+        ips = self._addresses(host)
         decision = evaluate(self.ctx, host, ips, self.now(), url_port(url))
         if not decision.allowed:
             self._record(RequestRecord(logged_url, method, False, None, decision.reasons))
@@ -820,8 +1074,10 @@ class ScopedHttpClient:
                     verify=self.verify_tls,
                     should_abort=self.halt_check,
                     max_body=max_body,
+                    connections=self._connections,
                 )
         except Exception as e:  # network error, timeout, TLS failure
+            self._forget_addresses(url)
             elapsed = int((time.monotonic() - t0) * 1000)
             self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
             raise RequestFailed(url, str(e)) from e
@@ -874,6 +1130,7 @@ class ScopedHttpClient:
                 raise RuntimeError("no TLS sender is configured for this client")
             result = send(host, port, ips, self.timeout, verify, version)
         except Exception as e:  # no TCP connection, timeout, or no direct route
+            self._forget_addresses(probe_url)
             elapsed = int((time.monotonic() - t0) * 1000)
             self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
             if isinstance(e, TlsProbeUnsupported):

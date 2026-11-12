@@ -32,6 +32,7 @@ scan when it ends.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import re
@@ -665,6 +666,21 @@ def run_scan(
     detach: bool = False,
 ) -> ScanOutcome:
     """Execute a scan that has already passed the gate and been approved.
+    See :func:`_run_scan`; this sees to it that what the run held open (its
+    connections to the target) is closed however it ends."""
+    with contextlib.ExitStack() as cleanup:
+        return _run_scan(db, scan, write_request, detach=detach, cleanup=cleanup)
+
+
+def _run_scan(
+    db: Session,
+    scan: Scan,
+    write_request: Callable[[ScanRequest], None] | None,
+    *,
+    detach: bool,
+    cleanup: contextlib.ExitStack,
+) -> ScanOutcome:
+    """Execute a scan that has already passed the gate and been approved.
 
     ``detach`` ends ``db``'s transaction once everything the run needs has been
     read from it, and before any traffic. The run that follows can take an
@@ -790,8 +806,12 @@ def run_scan(
         timeout=timeout,
         user_agent=user_agent,
         max_requests=max_requests,
+        # One connection carries the run's requests one after another, rather
+        # than each opening (and, over HTTPS, negotiating) its own.
+        keep_connections=True,
         **tsettings.client_options(),
     )
+    cleanup.callback(client.close)
     if auth_session is not None:
         request_log.check = stage.LOGIN_KEY
         stages.begin(stage.LOGIN_KEY, stage.AUTH)
@@ -986,6 +1006,10 @@ def run_scan(
                 message = f"The target did not answer any request ({why}). Nothing was tested."
             raise ScanAborted(message, client.request_count, len(refused))
 
+        # The engines send through the scope proxy, not this client, and can
+        # take an hour: nothing of the client's is left open on the target
+        # meanwhile. (What follows them opens a connection again.)
+        client.close()
         engine_raw, engines_report = _run_engines(
             engine_classes,
             target.base_url,
