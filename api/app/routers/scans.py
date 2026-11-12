@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import func, select
 
 from app import audit, notify
+from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus
@@ -15,7 +16,7 @@ from app.offline import service as offline_service
 from app.rbac import Permission
 from app.scan_schemas import ScanCompareOut
 from app.scanning import changes as scan_changes
-from app.scanning import dispatch, engines, killswitch, nuclei, runner, wordlists
+from app.scanning import dispatch, engines, killswitch, monitor, nuclei, runner, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
@@ -362,6 +363,16 @@ def stop_scan(scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
             scan.status = ScanStatus.CANCELLED
             scan.error = "Stopped; the run was no longer active"
             scan.finished_at = datetime.now(UTC)
+        elif not signalled and monitor.is_gone(
+            db, scan.claimed_by, get_settings().scan_executor_timeout_seconds
+        ):
+            # Claimed by an executor that has stopped or gone silent: nobody is
+            # left to see the flag, so "left to that worker" would mean for
+            # ever. Close the row out here.
+            scan.status = ScanStatus.CANCELLED
+            scan.error = "Stopped; the executor that was running it is no longer there"
+            scan.finished_at = datetime.now(UTC)
+            runner.forget_progress(db, scan.id)
     audit.record(
         db,
         actor=actor,

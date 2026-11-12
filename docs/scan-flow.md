@@ -1,0 +1,228 @@
+# How a web scan flows
+
+What happens between *Run scan* and a list of findings, who decides at each
+step, where a run can be cut short, and how to watch it. The diagrams follow
+the code; each section names the file it is drawn from.
+
+- [1. Lifecycle: the states of a scan](#1-lifecycle-the-states-of-a-scan)
+- [2. The run: what the engine does, in order](#2-the-run-what-the-engine-does-in-order)
+- [3. One request: the checks before anything leaves](#3-one-request-the-checks-before-anything-leaves)
+- [4. Who talks to whom](#4-who-talks-to-whom)
+- [5. Watching it](#5-watching-it)
+- [6. What ends a run early, and what it keeps](#6-what-ends-a-run-early-and-what-it-keeps)
+
+## 1. Lifecycle: the states of a scan
+
+`api/app/routers/scans.py`, `api/app/scanning/dispatch.py`
+
+A scan is a plan first. Nothing is sent until a human approves it, and the
+gate (ownership verified, RoE on file, inside the window) is asked four times:
+when the plan is made, when it is approved, when it starts, and every few
+seconds while it runs.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> awaiting_approval: plan (gate open)
+    [*] --> blocked: plan (gate closed)
+
+    awaiting_approval --> approved: a human approves
+    awaiting_approval --> rejected: a human rejects
+    awaiting_approval --> blocked: gate closed at approval
+
+    approved --> running: slot free, target free
+    approved --> queued: no slot, target busy, or a worker runs scans
+    queued --> running: claimed by an executor
+    queued --> blocked: gate or license closed at start
+    queued --> killed: kill switch
+    queued --> cancelled: Stop
+
+    running --> completed: plan ran (may be partial)
+    running --> killed: kill switch
+    running --> cancelled: Stop, or authorization withdrawn
+    running --> failed: no answer, an error, or interrupted
+
+    completed --> [*]
+    rejected --> [*]
+    blocked --> [*]
+    killed --> [*]
+    cancelled --> [*]
+    failed --> [*]
+```
+
+| Step | Who | What is checked |
+|---|---|---|
+| Plan | a user with `scans:run` | kill switch, license, the gate, destructive grant; the plan is a pure function of profile, intensity and Scan configuration |
+| Approve | a human (never an API token) | kill switch, license, the gate again, destructive grant again, four-eyes policy |
+| Start | the dispatcher | concurrency limit, one scan per target, kill switch, the gate again, license again |
+| Run | the executor | the gate every poll; every request passes the chain in section 3 |
+
+## 2. The run: what the engine does, in order
+
+`api/app/scanning/runner.py` (`run_scan`, `execute`), `api/app/scanning/stages.py`
+
+The run is a fixed sequence of **stages**, known before the first request. Each
+stage records when it began, how long it took, what it sent and how it ended;
+the list is live in the scan's progress and stored on the scan when it ends
+(`timeline`).
+
+```mermaid
+flowchart TD
+    claim["Claimed by an executor<br/>status = running"] --> load["Read everything the run needs<br/>target, project, plan settings, probe lists,<br/>header rules, CVE feed, engine templates"]
+    load --> detach["Release the database connection<br/>(held again only to store findings)"]
+    detach --> login{"Target has<br/>credentials?"}
+    login -- yes --> auth["Stage: login"]
+    login -- no --> crawlq
+    auth -- "login fails" --> failed["failed<br/>nothing was tested"]
+    auth --> crawlq{"Plan includes<br/>a crawl?"}
+    crawlq -- yes --> crawl["Stage: crawl<br/>same origin, GET only, page cap"]
+    crawlq -- no --> checks
+    crawl --> checks["Stages: built-in checks, one by one<br/>base URL, Focus endpoints, crawled pages"]
+    checks --> answered{"Did the target<br/>answer anything?"}
+    answered -- no --> failed
+    answered -- yes --> engines["Stages: Nuclei, ZAP<br/>through the scope proxy"]
+    engines --> destructive["Stages: destructive classes<br/>only with both keys"]
+    destructive --> store["Stage: store<br/>severity floor, de-duplicate by fingerprint,<br/>insert new, refresh seen, reopen fixed"]
+    store --> report["Coverage per check, timeline,<br/>change summary"]
+    report --> done["completed<br/>(partial_reason says what is missing)"]
+    done --> after["Audit entry, notifications,<br/>next queued scan starts"]
+
+    halt(["kill switch · Stop · window closed ·<br/>authorization withdrawn · executor stopping ·<br/>executor cannot hear the kill switch"]) -. "ends the stage at work" .-> store
+```
+
+Three rules hold the sequence together:
+
+- **One broken part does not sink the rest.** A check, the crawl, an engine or
+  a destructive class that raises is marked failed in coverage and in the
+  timeline, and the run goes on.
+- **A run that is cut short keeps what it found.** Every early ending still
+  passes through *store* (see section 6).
+- **Silence is not a clean result.** If nothing answered, the scan fails
+  rather than reporting "no findings"; a check whose requests were refused or
+  went unanswered is marked incomplete, so its earlier findings are not read
+  as fixed.
+
+## 3. One request: the checks before anything leaves
+
+`api/app/scanning/transport.py` (`ScopedHttpClient._vet`), `api/app/scanning/policy.py`
+
+The built-in checks, the crawl, the login and the TLS handshakes all send
+through one client. External engines send through the scope proxy
+(`egress_proxy.py`), which applies the same policy to host, port, window and
+address.
+
+```mermaid
+flowchart LR
+    a["Halted?<br/>kill switch, Stop,<br/>withdrawn, window,<br/>executor stopping"] --> b["Logout link<br/>or excluded path?"]
+    b --> c["Method allowed?<br/>GET, HEAD, OPTIONS<br/>unless two-key"]
+    c --> d["Resolve the host"]
+    d --> e["Egress policy<br/>host, port, window,<br/>resolved address"]
+    e --> f["Request budget<br/>left?"]
+    f --> g["Wait for the rate limit<br/>(gives way to a halt)"]
+    g --> h["Halted while<br/>waiting?"]
+    h --> i["Send to the vetted address<br/>wall-clock deadline,<br/>body capped"]
+    i --> j["Record<br/>request log, progress"]
+```
+
+A refusal at any box is logged as a refused request with its reason; a halt
+ends the scan at that point.
+
+## 4. Who talks to whom
+
+`compose.yaml`, `api/app/worker.py`, `api/app/scanning/dispatch.py`
+
+With `RS_SCAN_WORKER=external` (the compose default) the API only queues and
+the worker executes; with `embedded` the API does both in one process. They
+share nothing but the database.
+
+```mermaid
+flowchart LR
+    user(["Tester"]) -- "plan, approve, Stop,<br/>kill switch" --> api["API"]
+    api -- "scans (queued), stop_requested,<br/>kill switch row" --> db[("PostgreSQL")]
+    worker["Scan executor<br/>(worker, or the API when embedded)"] -- "claims with FOR UPDATE SKIP LOCKED" --> db
+    worker -- "every poll: heartbeat,<br/>live progress" --> db
+    db -- "every poll: kill switch,<br/>stop requests, the gate" --> worker
+    worker -- "request log (each request),<br/>findings, timeline (at the end)" --> db
+    worker -- "scoped requests" --> target(["Authorized target"])
+    worker -- "engines via scope proxy" --> target
+    api -- "reads all of it" --> db
+    api -- "scan detail, monitor" --> user
+    monitor(["Monitoring system"]) -- "GET /api/system/scan-monitor?strict=true" --> api
+```
+
+## 5. Watching it
+
+| What you want to know | Where to look |
+|---|---|
+| Is scanning healthy right now? | **Scans** page, the strip above the list; `GET /api/system/scan-monitor` |
+| What is this scan doing? | Scan detail: the stage at work, every stage and how it stands, requests so far |
+| What did it send? | Scan detail, *Requests* (each request, live, with status and time); click a stage to filter |
+| Where did the time go? Where did it break off? | Scan detail, *Run* (the stored timeline) |
+| What did each check cover? | Scan detail, *Coverage* |
+| Who did what, when? | Audit log: `scan.plan`, `scan.approve`, `scan.queued`, `scan.reject`, `scan.start`, `scan.executed`, `scan.stop`, `scan.blocked`, `scan.killed`, `scan.interrupted` |
+| Process logs | `riftscope.scan` logs each start and end at INFO: status, seconds, requests, findings, why partial |
+
+### The monitor endpoint
+
+`GET /api/system/scan-monitor` (permission `scans:run`; an API token works)
+answers with:
+
+- `executors`: each process that executes scans, when it last reported, and
+  its state: `alive`, `late`, `lost` or `stopped`;
+- `concurrency`, `queue`: how many run, how many wait, how long the oldest has
+  waited, how many plans await approval;
+- `running`: each running scan with its stage, step, requests sent, the
+  executor that holds it, and how long it has been silent;
+- `recent`: how the last 24 hours' scans ended;
+- `alerts`: what needs attention, in words.
+
+`ok` is false while an alert of level `danger` stands. With `?strict=true` the
+status is then **503**, so a plain HTTP check can page on it:
+
+```bash
+curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
+  "https://riftscope.example/api/system/scan-monitor?strict=true"
+```
+
+| Alert | Level | Meaning |
+|---|---|---|
+| `no_executor` | danger when scans wait or run, else warning | No executor is reporting. Approved scans will not start. |
+| `executor_lost` | danger | An executor stopped responding with scans in its hands. They are being closed out as interrupted. |
+| `executor_late` | warning | An executor missed a few polls. |
+| `scan_stalled` | warning | A running scan has reported nothing for 3 minutes. |
+| `queue_waiting` | warning | The oldest approved scan has waited 15 minutes for a slot. |
+| `kill_switch` | warning | Scanning is halted. |
+
+### What keeps a "running" scan honest
+
+- **Heartbeat.** Every executor writes a row to `scan_executors` on each poll.
+- **Reaper.** An executor silent for `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS`
+  (default 180) is taken for lost, on the second look. Its running scans become
+  `failed` with *Interrupted: the scan executor … stopped responding*, an audit
+  entry and a notification; the slot and the target are free again. Every
+  executor does this for the others, and so does the API's housekeeping thread.
+- **Stop.** Stopping a scan whose executor is gone closes it at once.
+- **Dead-man's switch.** The kill switch and Stop reach a worker through its
+  poll of the database. If that poll has not succeeded for
+  `RS_SCAN_SIGNAL_GRACE_SECONDS` (default 60), the worker ends its own scans.
+- **Drain.** On SIGTERM the executor starts nothing more, asks its scans to
+  end at their next request and waits `RS_SCAN_SHUTDOWN_GRACE_SECONDS`
+  (default 20) for them to store what they found.
+
+## 6. What ends a run early, and what it keeps
+
+| Cause | Final status | Findings so far |
+|---|---|---|
+| Kill switch | `killed` | kept |
+| Stop (one scan) | `cancelled` | kept |
+| Authorization withdrawn, or the window closed | `cancelled` | kept |
+| Request budget reached | `completed`, partial | kept |
+| A check, the crawl or an engine failed | `completed`, partial | kept |
+| An engine reached its time limit | `completed`, partial | kept |
+| Executor shut down (SIGTERM) | `failed`, *Interrupted* | kept |
+| Executor could not read the kill switch | `failed`, *Interrupted* | kept |
+| Target answered nothing, or login failed | `failed` | none to keep |
+| Executor died (killed, crashed, host lost) | `failed`, *Interrupted* | lost; the request log and the stages up to the last report remain |
+
+A partial or interrupted scan never makes earlier findings count as "no longer
+observed": coverage marks which checks did not run to their end.

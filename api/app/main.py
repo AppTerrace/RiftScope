@@ -121,6 +121,22 @@ def create_app() -> FastAPI:
     app.add_middleware(BodyLimitMiddleware)
 
     @app.on_event("startup")
+    def _startup_logging() -> None:
+        """The scan lifecycle is logged at INFO (a scan started, how it ended,
+        an executor lost). Under a server that configures only its own loggers
+        those lines went nowhere; give ours a handler unless the deployment
+        has set logging up itself."""
+        ours = logging.getLogger("riftscope")
+        if not ours.handlers and not logging.getLogger().handlers:
+            handler = logging.StreamHandler()
+            handler.setFormatter(
+                logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+            )
+            ours.addHandler(handler)
+            ours.setLevel(logging.INFO)
+            ours.propagate = False
+
+    @app.on_event("startup")
     def _startup_sync() -> None:
         from app.db import get_sessionmaker
         from app.resolutions_seed import seed_resolutions
@@ -169,7 +185,9 @@ def create_app() -> FastAPI:
 
         loop = getattr(app.state, "scan_executor", None)
         if loop is not None:
-            loop.stop(wait=5)
+            # A drain, not a drop: the scans this process runs end at their
+            # next request, keep what they found and close their rows.
+            loop.shutdown()
         # The housekeeping threads end with the service: nothing goes on
         # reading and writing the database after it has stopped serving.
         sweeps.stop()

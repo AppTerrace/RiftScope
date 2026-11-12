@@ -1,0 +1,274 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { Scan } from "@/lib/types";
+import type { ScanMonitor, ScanStage } from "@/lib/types_scans";
+import { renderApp, stubApi } from "@/test/harness";
+import { scanStatusLabel } from "./queue";
+import { ScanDetailDialog } from "./ScanDetailDialog";
+import { ScanMonitorPanel } from "./ScanMonitorPanel";
+import { ScanStages } from "./ScanStages";
+import { formatStageTime, progressBrief, progressTitle, stageSeconds, summarizeStages } from "./stages";
+
+const stage = (key: string, state: ScanStage["state"], over: Partial<ScanStage> = {}): ScanStage => ({
+  key,
+  kind: key === "store" ? "store" : key === "nuclei" ? "engine" : "check",
+  state,
+  started_at: state === "pending" || state === "skipped" ? null : "2026-11-12T10:00:00Z",
+  seconds: state === "pending" || state === "running" || state === "skipped" ? null : 1.25,
+  requests: 0,
+  detail: "",
+  ...over,
+});
+
+const RUN: ScanStage[] = [
+  stage("security_headers", "done", { seconds: 0.42, requests: 1 }),
+  stage("cors_misconfig", "partial", { seconds: 14.2, requests: 6, detail: "Incomplete — 2 of 6 request(s) got no answer" }),
+  stage("nuclei", "failed", { seconds: 3, detail: "nuclei did not finish (OSError: no space left on device)" }),
+  stage("store", "done", { seconds: 0.1, detail: "4 finding(s) stored, 4 new" }),
+];
+
+describe("the stages of a run", () => {
+  it("times a stage that is still running from when it began", () => {
+    const running = stage("security_headers", "running");
+    expect(stageSeconds(running, Date.parse("2026-11-12T10:00:07Z"))).toBe(7);
+    expect(stageSeconds(stage("store", "pending"), Date.now())).toBeNull();
+    expect(stageSeconds(RUN[1]!, Date.now())).toBe(14.2);
+    expect([0.42, 9.94, 14.2, 59.4, 134, null].map(formatStageTime)).toEqual([
+      "0.4 s",
+      "9.9 s",
+      "14 s",
+      "59 s",
+      "2 min 14 s",
+      "—",
+    ]);
+  });
+
+  it("sums a run up: how many ended, how many not cleanly, the slowest", () => {
+    const sum = summarizeStages([...RUN, stage("zap", "skipped")]);
+    expect(sum).toMatchObject({ total: 5, ended: 5, problems: 2, skipped: 1 });
+    expect(sum.slowest?.key).toBe("cors_misconfig");
+    expect(sum.seconds).toBeCloseTo(17.72);
+  });
+
+  it("says what a running scan is doing, and where it is for a list row", () => {
+    expect(progressTitle(null)).toBe("Scanning…");
+    expect(progressTitle({ phase: "auth", check: "login" })).toBe("Logging in");
+    expect(progressTitle({ phase: "crawl", pages: 1 })).toBe("Crawling the site · 1 page read");
+    expect(progressTitle({ phase: "checks", check: "security_headers" })).toBe("Running Security headers");
+    expect(progressTitle({ phase: "store" })).toBe("Storing what was found");
+    const live = { phase: "checks", step: 2, steps: 4, stages: [RUN[0]!, stage("cors_misconfig", "running")] };
+    expect(progressBrief(live)).toBe("2/4 · CORS policy");
+    expect(progressBrief({ phase: "checks" })).toBeNull();
+    expect(scanStatusLabel({ status: "running", queue_position: null, progress: live })).toBe(
+      "Running · 2/4 · CORS policy",
+    );
+    expect(scanStatusLabel({ status: "running", queue_position: null, progress: null })).toBe("Running");
+    expect(scanStatusLabel({ status: "queued", queue_position: 3 })).toBe("Queued · #3 in line");
+  });
+
+  it("opens by itself when a finished run did not end cleanly, and leads from a stage to its requests", async () => {
+    const onSelect = vi.fn();
+    renderApp(<ScanStages stages={RUN} selected={null} onSelect={onSelect} />);
+    expect(screen.getByText(/4 stages · 18 s/)).toHaveTextContent("2 did not finish cleanly");
+    const outline = screen.getByRole("list", { name: "Stages of this run" });
+    expect(within(outline).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Security headers: Done",
+      "CORS policy: Incomplete",
+      "Nuclei: Failed",
+      "Store findings: Done",
+    ]);
+    // The state is said in words beside the stage, with why.
+    expect(screen.getByText("· Incomplete")).toBeInTheDocument();
+    expect(screen.getByText("nuclei did not finish (OSError: no space left on device)")).toBeInTheDocument();
+    // A built-in stage filters the request log; an engine's requests are not in it.
+    await userEvent.click(screen.getByRole("button", { name: /CORS policy/ }));
+    expect(onSelect).toHaveBeenCalledWith("cors_misconfig");
+    expect(screen.queryByRole("button", { name: /Nuclei/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps a clean finished run to its outline until asked", async () => {
+    const clean = [RUN[0]!, RUN[3]!];
+    renderApp(<ScanStages stages={clean} />);
+    expect(screen.getByText("Longest: Security headers, 0.4 s")).toBeInTheDocument();
+    expect(screen.queryByText("Stage")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show stages" }));
+    expect(screen.getByText("4 finding(s) stored, 4 new")).toBeInTheDocument();
+  });
+});
+
+const SCAN = {
+  id: "s1",
+  project_id: "p1",
+  target_id: "t1",
+  status: "running",
+  profile: "full",
+  intensity: "active",
+  severity_floor: "info",
+  test_classes: ["security_headers", "cors_misconfig"],
+  destructive: false,
+  plan: {},
+  engines: {},
+  requests_made: 0,
+  requests_blocked: 0,
+  findings_new: 0,
+  findings_total: 0,
+  findings_reopened: 0,
+  blocked_reasons: [],
+  error: "",
+  partial_reason: "",
+  approved_at: "2026-11-12T10:00:00Z",
+  decision_note: "",
+  started_at: "2026-11-12T10:00:00Z",
+  finished_at: null,
+  created_at: "2026-11-12T10:00:00Z",
+} as unknown as Scan;
+
+describe("scan detail · the run as it happens", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows every stage while the scan runs, and what an interrupted run kept", async () => {
+    let scan: Scan = {
+      ...SCAN,
+      progress: {
+        phase: "checks",
+        check: "cors_misconfig",
+        step: 2,
+        steps: 3,
+        sent: 5,
+        budget: 2000,
+        stages: [
+          stage("security_headers", "done", { requests: 1 }),
+          stage("cors_misconfig", "running"),
+          stage("store", "pending"),
+        ],
+      },
+    };
+    stubApi((_method, path) => {
+      if (path === "/scans/s1") return scan;
+      if (path.startsWith("/scans/s1/requests")) return [];
+      if (path === "/scans/s1/findings") return [];
+      return undefined;
+    });
+    renderApp(<ScanDetailDialog scan={scan} open onOpenChange={() => {}} />, { permissions: ["targets:read"] });
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Running CORS policy")).toBeInTheDocument();
+    expect(within(dialog).getByText("5 requests so far of at most 2,000")).toBeInTheDocument();
+    expect(within(dialog).getByText(/Run · stage 2 of 3/)).toBeInTheDocument();
+    expect(within(dialog).getByText("· Running")).toBeInTheDocument();
+    // The stage at work shows what it has sent so far: 5 in all, 1 by the stage before it.
+    expect(within(dialog).getByRole("button", { name: /CORS policy/ })).toHaveTextContent(/4$/);
+
+    // The executor was shut down mid-run: failed, but what it found is kept and shown.
+    scan = {
+      ...SCAN,
+      status: "failed",
+      finished_at: "2026-11-12T10:00:09Z",
+      error: "Interrupted: the scan executor was shut down; what it had found is kept. Plan the scan again.",
+      partial_reason: "the scan executor was shut down",
+      findings_total: 2,
+      requests_made: 5,
+      engines: {
+        security_headers: { available: true, findings: 2, detail: "", requests: 1, complete: true },
+        cors_misconfig: { available: true, findings: 0, detail: "stopped before it finished", requests: 4, complete: false },
+      },
+      plan: { test_classes: ["security_headers", "cors_misconfig"] },
+      timeline: [
+        stage("security_headers", "done", { requests: 1 }),
+        stage("cors_misconfig", "stopped", { requests: 4, detail: "stopped before it finished" }),
+        stage("store", "done", { detail: "2 finding(s) stored, 2 new" }),
+      ],
+    } as unknown as Scan;
+    expect(await within(dialog).findByText("This scan did not finish", undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(within(dialog).getByText(/the scan executor was shut down; what it had found is kept/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Run · 3 stages/)).toHaveTextContent("1 did not finish cleanly");
+    expect(within(dialog).getByText("· Stopped")).toBeInTheDocument();
+    expect(within(dialog).getByText("Coverage")).toBeInTheDocument();
+  }, 15_000);
+});
+
+const MONITOR: ScanMonitor = {
+  generated_at: "2026-11-12T10:00:00Z",
+  ok: true,
+  mode: "external",
+  halted: false,
+  concurrency: { limit: 2, running: 1 },
+  executors: [
+    {
+      owner: "worker-1",
+      kind: "worker",
+      hostname: "scan-1",
+      pid: 7,
+      started_at: "2026-11-12T08:00:00Z",
+      last_seen_at: "2026-11-12T10:00:00Z",
+      silent_seconds: 1.2,
+      poll_seconds: 2,
+      running: 1,
+      state: "alive",
+    },
+  ],
+  queue: { waiting: 3, oldest_wait_seconds: 252, awaiting_approval: 1 },
+  running: [],
+  recent: { hours: 24, partial: 1, completed: 12, failed: 1 },
+  alerts: [],
+};
+
+describe("the scan monitor", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("says who runs the scans, what runs and waits, and how the day went", async () => {
+    stubApi((_method, path) => (path === "/system/scan-monitor" ? MONITOR : undefined));
+    renderApp(<ScanMonitorPanel />, { permissions: ["scans:run"] });
+    const panel = await screen.findByRole("region", { name: "Scan monitor" });
+    expect(within(panel).getByText("worker-1")).toHaveAttribute("title", "scan-1 · pid 7");
+    expect(within(panel).getByText("reporting")).toBeInTheDocument();
+    expect(within(panel).getByText("just now")).toBeInTheDocument();
+    expect(within(panel).getByText("of 2")).toBeInTheDocument();
+    expect(within(panel).getByText(/waiting · oldest 4 min 12 s · 1 to approve/)).toBeInTheDocument();
+    expect(within(panel).getByText("12 completed · 1 partial · 1 failed")).toBeInTheDocument();
+    expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("spells out what needs attention and leads to the scan it is about", async () => {
+    const onOpenScan = vi.fn();
+    stubApi((_method, path) =>
+      path === "/system/scan-monitor"
+        ? {
+            ...MONITOR,
+            ok: false,
+            executors: [{ ...MONITOR.executors[0]!, state: "lost", silent_seconds: 420 }],
+            alerts: [
+              {
+                level: "danger",
+                code: "executor_lost",
+                executor: "worker-1",
+                message: "Executor 'worker-1' stopped responding 7 min ago; its 1 running scan(s) are being closed out as interrupted",
+              },
+              {
+                level: "warning",
+                code: "scan_stalled",
+                scan_id: "s9",
+                message: "The scan of shop.example has done nothing for 5 min (in cors_misconfig)",
+              },
+            ],
+          }
+        : undefined,
+    );
+    renderApp(<ScanMonitorPanel onOpenScan={onOpenScan} />, { permissions: ["scans:run"] });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Needs attention: Executor 'worker-1' stopped responding 7 min ago");
+    expect(screen.getByText("not responding")).toBeInTheDocument();
+    expect(screen.getByText("7 min 00 s ago")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open the scan" }));
+    expect(onOpenScan).toHaveBeenCalledWith("s9");
+  });
+
+  it("is not asked for by someone who does not run scans", async () => {
+    const calls = stubApi(() => MONITOR);
+    const { container } = renderApp(<ScanMonitorPanel />, { permissions: ["targets:read"] });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(container).toBeEmptyDOMElement();
+    expect(calls).toEqual([]);
+  });
+});

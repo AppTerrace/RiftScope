@@ -12,6 +12,8 @@ import { useNow } from "@/lib/useNow";
 import { isInFlight, scanStatusLabel } from "./queue";
 import { PlanAgainButton, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
+import { ScanStages } from "./ScanStages";
+import { engineAtWork, progressTitle, stageLabel } from "./stages";
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "danger" }) {
   return (
@@ -24,28 +26,21 @@ function Stat({ label, value, tone }: { label: string; value: React.ReactNode; t
   );
 }
 
-// Phases of a run that are not checks, as the request log and coverage name them.
-const PHASE_LABEL: Record<string, string> = { crawl: "Crawl", "auth.login": "Login" };
-const checkLabel = (tc: string) => TEST_CLASS[tc as TestClass]?.label ?? PHASE_LABEL[tc] ?? tc;
+const checkLabel = stageLabel;
 
 const elapsed = (from: string, now: number) => {
   const s = Math.max(0, Math.floor((now - new Date(from).getTime()) / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-/** What the run is doing right now: the built-in check at work, or an engine
- *  with its own counters (Nuclei can take minutes, so it shows how far along it is). */
+/** What the run is doing right now: the stage at work, or an engine with its
+ *  own counters (Nuclei can take minutes, so it shows how far along it is). */
 function Running({ progress, sent }: { progress: ScanProgress | null | undefined; sent: number }) {
   const now = useNow();
-  const crawling = progress?.phase === "crawl";
-  const engine = progress && !crawling && progress.phase !== "checks" ? progress : null;
-  const title = crawling
-    ? `Crawling the site · ${progress?.pages ?? 0} page${progress?.pages === 1 ? "" : "s"} read`
-    : engine
-      ? `Running ${checkLabel(engine.phase)}`
-      : progress?.check
-        ? `Running ${checkLabel(progress.check)}`
-        : "Scanning…";
+  const engine = engineAtWork(progress);
+  const title = progressTitle(progress);
+  // The built-in checks count against the plan's request budget, when it has one.
+  const budget = progress?.budget ? ` of at most ${progress.budget.toLocaleString()}` : "";
   return (
     <div className="rounded-[var(--radius-md)] border border-border px-4 py-5">
       <div className="flex items-center justify-center gap-2 text-sm text-fg">
@@ -77,7 +72,9 @@ function Running({ progress, sent }: { progress: ScanProgress | null | undefined
           </p>
         </div>
       ) : (
-        <p className="mt-1 text-center text-xs text-fg-muted tabular-nums">{sent} requests so far</p>
+        <p className="mt-1 text-center text-xs text-fg-muted tabular-nums">
+          {sent} request{sent === 1 ? "" : "s"} so far{budget}
+        </p>
       )}
     </div>
   );
@@ -401,10 +398,12 @@ export function ScanDetailDialog({
 
   const st = SCAN_STATUS[scan.status];
   const blocked = scan.status === "blocked";
-  // A run that was halted or stopped keeps what it found before that.
+  // A run that was halted, stopped or interrupted keeps what it found before that.
   const ran =
     scan.status === "completed" ||
-    (["killed", "cancelled"].includes(scan.status) && Object.keys(scan.engines).length > 0);
+    (["killed", "cancelled", "failed"].includes(scan.status) && Object.keys(scan.engines).length > 0);
+  // The run as a sequence of stages: live from its progress, stored once it ends.
+  const stages = (running ? scan.progress?.stages : scan.timeline) ?? [];
   const ended = ["failed", "killed", "cancelled"].includes(scan.status);
   const sent = ran || running || ended;
   const incomplete = ran ? Object.values(scan.engines).filter((c) => c.failed).length : 0;
@@ -470,7 +469,7 @@ export function ScanDetailDialog({
                       : "This scan did not finish"}
                 </div>
                 {scan.error && <p className="mt-1 text-xs text-fg-muted [overflow-wrap:anywhere]">{scan.error}</p>}
-                {ran && scan.status === "killed" && (
+                {ran && scan.status !== "cancelled" && (
                   <p className="mt-1 text-xs text-fg-muted">
                     What it found before that is kept below; checks that did not finish are marked in
                     Coverage.
@@ -521,8 +520,23 @@ export function ScanDetailDialog({
               </div>
             </>
           ) : scan.status === "running" || scan.status === "approved" ? (
-            <Running progress={scan.progress} sent={requests.data?.rows.length ?? 0} />
+            <Running
+              progress={scan.progress}
+              sent={Math.max(scan.progress?.sent ?? 0, requests.data?.rows.length ?? 0)}
+            />
           ) : null}
+
+          {/* The run itself: every stage, how it stands, how long it took. */}
+          {stages.length > 0 && (
+            <ScanStages
+              key={scan.id}
+              stages={stages}
+              live={running}
+              sent={running ? Math.max(scan.progress?.sent ?? 0, requests.data?.rows.length ?? 0) : undefined}
+              selected={checkFilter}
+              onSelect={setCheckFilter}
+            />
+          )}
 
           {ran && <ScanFindings scan={scan} />}
           {ran && Object.keys(scan.engines).length > 0 && (

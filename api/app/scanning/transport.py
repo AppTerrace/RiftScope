@@ -787,8 +787,12 @@ class ScopedHttpClient:
             raise EgressDenied(url, decision.reasons)
         if self.max_requests and self.sent >= self.max_requests:
             raise RequestBudgetExhausted(self.max_requests)
+        # The wait for this request's turn gives way to a halt, and a request
+        # whose turn came after one is not sent: at a slow rate the wait is
+        # long, and "halted" must mean nothing more leaves — a handshake too.
+        self.rate_limiter.acquire(host, interrupt=self.halt_check)
+        self._halt_guard()
         self.sent += 1
-        self.rate_limiter.acquire(host)
         return ips, logged_url
 
     def _egress_send(
