@@ -17,6 +17,12 @@ against a real service or deployment.
   space (100.64.0.0/10) and Alibaba's metadata address are not public.
 - Nuclei results are fingerprinted by template, so results without a CWE no
   longer collapse into one finding.
+- The scope proxy looked each host up on its event loop, so every connection
+  waited for every other one's lookup: Nuclei (a new connection per request)
+  was held to about one request per lookup time — 4 a second, not its 20 —
+  and ran out its hour. Lookups now run off the loop and a host's vetted
+  addresses are reused for 30 s. A run stopped at its time limit that kept
+  well below its rate says so, rather than advising a higher rate.
 - A retest uses the operator's probe lists and header rules, probes the
   finding's own parameter, and is inconclusive when the target does not answer.
 - A re-scan keeps a human-confirmed severity and reopens a finding that was
