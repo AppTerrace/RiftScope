@@ -334,22 +334,48 @@ The two processes share only the database:
 | `RS_SCAN_WORKER_ID` | `worker` | The name a worker claims scans under. Give each worker its own if you run more than one, so a restarting worker only closes out its own scans. |
 | `RS_SCAN_POLL_SECONDS` | `2` | How often the executor looks for queued scans, stop requests and the kill switch. This is the worst-case delay before a Stop or the kill switch reaches a scan run by the worker. |
 | `RS_SCHEDULE_TICK_SECONDS` | `30` | How often due schedules are checked. |
+| `RS_SCAN_SIGNAL_GRACE_SECONDS` | `60` | When the executor has not managed to read the kill switch and stop requests for this long (the database is unreachable, its loop is stuck), it ends the scans it is running itself; what they found is kept. `0` switches this off. |
+| `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` | `180` | An executor that has not reported for this long is taken for lost: the scans it had claimed are closed out as *failed — interrupted* and their slots and targets are free again. |
+| `RS_SCAN_SHUTDOWN_GRACE_SECONDS` | `20` | On `SIGTERM` the executor asks its running scans to end and waits this long for them to store what they found. Give the container at least this much to stop (`stop_grace_period`). |
 
 Things to know:
 
 - With `RS_SCAN_WORKER=external` and **no worker running**, approved scans stay
   *queued* and nothing runs. The Scans dashboard shows them with their place in
-  line; a queued scan can be stopped.
+  line and says, above the list, that no scan worker is reporting; a queued
+  scan can be stopped.
 - The kill switch reaches a worker's scans within one poll interval (about two
   seconds by default) rather than at the very next request, because it travels
   through the database. Keep `RS_SCAN_POLL_SECONDS` low.
-- Stopping the worker (`SIGTERM`) ends the scans it is running; they are marked
-  *failed — interrupted* when a worker with the same `RS_SCAN_WORKER_ID` starts
-  again. A worker that never comes back under that id leaves its scans shown as
-  running; start one with that id once to close them out.
-- The live "which check is running" line and Nuclei's progress counters in the
-  scan detail are kept in the executing process's memory, so they are not shown
-  for scans run by a worker. The request log still follows along live.
+- Stopping the worker (`SIGTERM`) is a drain: it starts nothing more, its
+  running scans end at their next request, store what they found and are
+  marked *failed — interrupted* at once. The root `compose.yaml` gives the
+  worker 30 seconds to stop for this.
+- A worker that is killed outright, or whose host is lost, leaves its scans
+  shown as running only until `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` has passed:
+  then another worker, or the api's housekeeping thread, closes them out as
+  *failed — interrupted* (what they had found is lost; the request log and the
+  stages up to the last report remain). Stop on such a scan closes it at once.
+- If the worker loses the database it can no longer hear the kill switch.
+  After `RS_SCAN_SIGNAL_GRACE_SECONDS` it stops its scans by itself.
+
+### Watching it
+
+Each executor reports itself to the database on every poll. The **Scans** page
+shows, above the list, who executes scans and when each last reported, how many
+run and wait, how the last day's runs ended, and anything that needs attention.
+The same is served as JSON for a monitoring system:
+
+```bash
+curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
+  "https://riftscope.example/api/system/scan-monitor?strict=true"
+```
+
+With `?strict=true` the status is 503 while something needs attention now (no
+executor to run what is waiting, or one that stopped responding with scans in
+its hands), so a plain HTTP check can alert on it. The token belongs to a user
+who may run scans. The fields, the alerts and the whole flow of a scan are in
+[`docs/scan-flow.md`](../docs/scan-flow.md).
 - Run the database migrations before starting a worker built from a newer
   image (the api container does this at start).
 

@@ -335,18 +335,34 @@ export interface Scan {
   schedule_id?: string | null;
   /** What changed against the target's previous completed scan (completed runs). */
   summary?: import("./types_scans").ScanSummary | null;
+  /** The stages the run went through, once it has ended (absent on older runs). */
+  timeline?: import("./types_scans").ScanStage[];
+  /** Which executor claimed the run: "api", or a worker's id. */
+  claimed_by?: string | null;
 }
 
 export interface ScanProgress {
-  phase: string; // "checks", "crawl", or an engine ("nuclei", "zap")
+  /** "starting", "auth", "crawl", "checks", "destructive", "store", or an engine ("nuclei", "zap"). */
+  phase: string;
   /** Crawl phase: pages fetched so far. */
   pages?: number;
   check?: string;
   started_at?: string;
+  /** An engine's own counters. */
   requests?: number;
   total?: number;
   percent?: number;
   templates?: number;
+  /** Every stage of the run and how it stands; the one at work is "running". */
+  stages?: import("./types_scans").ScanStage[];
+  /** 1-based number of the stage at work, of `steps`. */
+  step?: number;
+  steps?: number;
+  /** Requests the built-in checks have sent so far, and the plan's budget (0 = none). */
+  sent?: number;
+  budget?: number;
+  /** When the run last did anything it reports. */
+  active_at?: string;
 }
 
 export interface ScopedEndpoint {

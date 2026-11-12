@@ -100,3 +100,79 @@ export interface ScanPreset extends ScanRecipe {
   created_at: string;
   updated_at: string;
 }
+
+/* ── Watching a run: its stages, the executors, the monitor ─────────────── */
+
+export type ScanStageState = "pending" | "running" | "done" | "partial" | "failed" | "stopped" | "skipped";
+
+/** One stage of a run. `key` is the name the request log files its requests under. */
+export interface ScanStage {
+  key: string;
+  kind: "auth" | "crawl" | "check" | "engine" | "destructive" | "store";
+  state: ScanStageState;
+  started_at: string | null;
+  /** How long it took; null while it runs, and for a stage that never began. */
+  seconds: number | null;
+  requests: number;
+  detail: string;
+}
+
+export type ScanExecutorState = "alive" | "late" | "lost" | "stopped";
+
+/** A process that executes scans, as it last reported itself. */
+export interface ScanExecutor {
+  owner: string;
+  kind: "embedded" | "worker";
+  hostname: string;
+  pid: number;
+  started_at: string;
+  last_seen_at: string;
+  silent_seconds: number;
+  poll_seconds: number;
+  running: number;
+  state: ScanExecutorState;
+}
+
+export interface ScanMonitorRunning {
+  id: string;
+  project_id: string;
+  target_id: string;
+  target_hostname: string;
+  claimed_by: string | null;
+  executor_state: ScanExecutorState | null;
+  started_at: string | null;
+  running_seconds: number | null;
+  stop_requested: boolean;
+  reporting: boolean;
+  phase: string | null;
+  stage: string | null;
+  step: number | null;
+  steps: number | null;
+  sent: number | null;
+  budget: number | null;
+  silent_seconds: number | null;
+  stalled: boolean;
+}
+
+export interface ScanMonitorAlert {
+  level: "danger" | "warning";
+  code: string;
+  message: string;
+  executor?: string | null;
+  scan_id?: string | null;
+}
+
+/** GET /system/scan-monitor: whether scanning is healthy right now. */
+export interface ScanMonitor {
+  generated_at: string;
+  ok: boolean;
+  mode: "embedded" | "external";
+  halted: boolean;
+  concurrency: { limit: number; running: number };
+  executors: ScanExecutor[];
+  queue: { waiting: number; oldest_wait_seconds: number | null; awaiting_approval: number };
+  running: ScanMonitorRunning[];
+  /** Scans that ended in the last `hours`, by how they ended; `partial` counts completed runs that were partial. */
+  recent: { hours: number; partial: number } & Partial<Record<import("./types").ScanStatus, number>>;
+  alerts: ScanMonitorAlert[];
+}

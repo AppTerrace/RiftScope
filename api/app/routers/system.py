@@ -2,7 +2,17 @@ import re
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi import status as http_status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
@@ -10,12 +20,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app import audit, uploads
+from app.config import get_settings
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import BASELINE_TEST_CLASSES
 from app.models import ScanSettingsRow, ScanWordlistEntry, SecurityHeaderRule, User
 from app.rbac import Permission
 from app.routers import scan_presets
-from app.scanning import header_rules, killswitch, wordlists
+from app.scanning import dispatch, header_rules, killswitch, monitor, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.header_rules import HeaderRule
 from app.scanning.settings import ScanSettings
@@ -27,6 +38,7 @@ from app.schemas import (
     KillSwitchIn,
     ScanConfigExport,
     ScanConfigImportOut,
+    ScanMonitorOut,
     ScanSettingsOut,
     SystemStateOut,
     WordlistBulkIn,
@@ -51,6 +63,32 @@ Manager = Annotated[User, Depends(require(Permission.SYSTEM_MANAGE))]
 @router.get("/scan-state", response_model=SystemStateOut)
 def scan_state(_: Reader, db: DbSession) -> SystemStateOut:
     return system_state_out(killswitch.get_state(db))
+
+
+@router.get("/scan-monitor", response_model=ScanMonitorOut)
+def scan_monitor(
+    _: Operator,
+    db: DbSession,
+    response: Response,
+    strict: Annotated[bool, Query()] = False,
+) -> ScanMonitorOut:
+    """Whether scanning is healthy right now: the executors and how recently
+    each reported, the queue, every running scan with the stage it is in and
+    when it last did anything, and the alerts that follow.
+
+    For a person (the Scans page shows it) and for a monitoring system: with
+    an API token and ``?strict=true`` the answer is 503 while an alert of
+    level ``danger`` stands — no executor to run what is waiting, or one that
+    stopped responding with scans in its hands — so a plain HTTP check can
+    page on it. The body is the same either way."""
+    snap = monitor.snapshot(
+        db,
+        external=dispatch.is_external(),
+        timeout=get_settings().scan_executor_timeout_seconds,
+    )
+    if strict and not snap["ok"]:
+        response.status_code = http_status.HTTP_503_SERVICE_UNAVAILABLE
+    return ScanMonitorOut.model_validate(snap)
 
 
 @router.post("/kill-switch", response_model=SystemStateOut, status_code=http_status.HTTP_200_OK)

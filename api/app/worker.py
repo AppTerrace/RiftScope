@@ -11,8 +11,16 @@ decompiling, AI review — app/apk/pipeline.py). It shares nothing with the API 
   - at startup it fails only the scans *this* worker (``RS_SCAN_WORKER_ID``)
     left running when it last stopped. Queued scans are kept and run.
 
-Stopping the worker ends the scans it is running; they are reported as
-interrupted when it starts again.
+Stopping the worker (SIGTERM, SIGINT) is a drain: it starts nothing more, asks
+the scans it is running to end at their next request, and waits up to
+``RS_SCAN_SHUTDOWN_GRACE_SECONDS`` for each to store what it found and close
+its row. A scan that does not make it — or a worker that is killed outright —
+leaves a row that says "running"; it is closed out as interrupted when a
+worker with the same id starts, or by any other executor (or the API) once
+this one has been silent for ``RS_SCAN_EXECUTOR_TIMEOUT_SECONDS``.
+
+While it runs it reports itself on every poll (``scan_executors``), which is
+what ``GET /api/system/scan-monitor`` shows.
 """
 
 from __future__ import annotations
@@ -73,7 +81,10 @@ def main() -> None:
         loop.tick_seconds,
     )
     loop.run_forever()
-    log.info("scan worker '%s' stopped", owner)
+    # In order: the running scans end at their next request and keep what
+    # they found, then the worker says it is leaving.
+    drained = loop.shutdown()
+    log.info("scan worker '%s' stopped%s", owner, "" if drained else " with scans still running")
 
 
 if __name__ == "__main__":

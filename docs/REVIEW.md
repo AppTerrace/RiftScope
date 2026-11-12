@@ -432,3 +432,50 @@ Also found by the first complete run of the test suite on the merged code: two
 tests whose expectations the new checks had moved (a count of checks in the
 presets; a helper that waited twenty seconds for a scan that now sends every
 probe). Neither was an engine defect; both are corrected.
+
+## Review of the web scan's core flow — November 2026
+
+The path from an approved plan to stored findings, read end to end
+(`routers/scans.py`, `scanning/dispatch.py`, `runner.py`, `transport.py`,
+`worker.py`), with one question: when something around the scan goes wrong,
+does the scan still end, say why, and keep what it found — and can anyone
+tell from outside? The flow itself is drawn in [`scan-flow.md`](scan-flow.md).
+
+**Fixed**
+- A scan whose executor died stayed "running" for ever: it held a slot and its
+  target, and Stop left it to a worker that was no longer there. Executors now
+  report a heartbeat; the scans of one that is gone are closed out as
+  interrupted by any other executor or by the API, and Stop closes such a scan
+  at once.
+- A worker that lost the database could not hear the kill switch and went on
+  sending. After a grace period without a successful read of the signals it
+  now ends its own scans.
+- Stopping the worker or the API dropped its scans: the rows said "running"
+  until the next start and everything found was gone. Shutdown is now a drain.
+- An engine adapter that raised (Nuclei, ZAP, the scope proxy failing to
+  start) failed the whole scan and discarded what the built-in checks had
+  found; so did a destructive class that raised. Each is now marked failed in
+  coverage and the run goes on, like a built-in check.
+- Each running scan sat idle in a database transaction for its whole run and
+  kept a pooled connection: Scan configuration allows 20 concurrent scans, the
+  pool holds 15. The run now releases the connection before it sends anything.
+- The wait for the rate limit (up to ten seconds at the slowest rate) ignored
+  a halt, and a TLS handshake whose turn came after one was still made.
+- A run whose thread ended without managing to record it (the database away
+  at that moment) waited for the next restart to be closed out.
+- The login phase of an authenticated scan was shown as an engine named "auth".
+
+**Added**
+- The stages of a run, live and stored (`Scan.timeline`), in the scan detail.
+- `GET /api/system/scan-monitor` and the strip on the Scans page.
+- The scan's start and end in the process log, with a handler for it under a
+  server that configures only its own loggers.
+
+**Open**
+- An executor that dies loses the findings of the scans it was running: they
+  are stored at the end of a run. Storing per stage would keep them, at the
+  cost of findings that appear before their scan has a result.
+- Two API processes in embedded mode still share the executor name "api" and
+  would close out each other's scans at start. One process, or a worker.
+- ZAP reports no progress while it works, so the monitor cannot tell a ZAP run
+  that is stuck from one that is busy; its time limit is what ends it.

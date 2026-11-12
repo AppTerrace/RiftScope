@@ -30,7 +30,10 @@ import { usePagination } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useNow } from "@/lib/useNow";
 import { useSort } from "@/lib/useSort";
+import { api } from "@/lib/api";
+import { toast } from "@/lib/toast";
 import { KillSwitch } from "./KillSwitch";
+import { ScanMonitorPanel } from "./ScanMonitorPanel";
 import { scanPollInterval, scanStatusLabel } from "./queue";
 import { loadScanPages, SCAN_PAGE_SIZE } from "./scanPages";
 import { ScanActions } from "./ScanActions";
@@ -98,6 +101,15 @@ export function ScansDashboardPage() {
       ),
     [searched, filter],
   );
+  // An alert names a scan by id: open it from the rows on screen, or fetch it.
+  const openScan = (scanId: string) => {
+    const row = all.find((s) => s.id === scanId);
+    if (row) return setSelected(row);
+    api
+      .get<Scan>(`/scans/${scanId}`)
+      .then(setSelected)
+      .catch((e: Error) => toast("Couldn't open the scan", { tone: "error", description: e.message }));
+  };
   const { sort, toggle, sorted } = useSort(rows, SORT, { key: "when", dir: "desc" });
   // A running scan's duration counts up; nothing ticks when none is running.
   const now = useNow(rows.some((s) => s.status === "running"));
@@ -112,6 +124,8 @@ export function ScansDashboardPage() {
         actions={<KillSwitch />}
       />
       <PageBody className="space-y-3">
+        {/* Is scanning healthy right now: who runs the scans, what runs and waits. */}
+        <ScanMonitorPanel onOpenScan={openScan} />
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-full sm:w-64">
             <SearchInput

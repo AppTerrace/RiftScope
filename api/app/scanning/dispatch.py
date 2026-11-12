@@ -28,6 +28,14 @@ stop requests (``scans.stop_requested``) and the kill switch
 and mirrors them into the in-process flags the scan transport checks before
 each request.
 
+The executor also keeps itself checkable (app/scanning/monitor.py). On every
+poll it writes a heartbeat; on a slower beat (:meth:`ExecutorLoop.watch`) it
+closes out scans whose executor is gone — another worker's, or one of its own
+whose thread ended without managing to say so. A poll that keeps failing
+trips the runner's dead-man's switch: scans nobody can stop any more end
+themselves. And a shutdown is a drain (:func:`drain`): running scans are asked
+to end, keep what they found and are closed out before the process goes.
+
 Lock order, to stay deadlock-free: row locks first, the audit log's advisory
 lock last. Every function here writes its audit entries at the end.
 """
@@ -50,7 +58,7 @@ from app.config import get_settings
 from app.enums import ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, User
-from app.scanning import killswitch, runner
+from app.scanning import killswitch, monitor, runner
 from app.scanning import settings as scan_settings
 
 log = logging.getLogger("riftscope.dispatch")
@@ -327,6 +335,8 @@ def enforce_gate(db: Session) -> list[uuid.UUID]:
 
 def dispatch(sm: SessionFactory, owner: str) -> list[uuid.UUID]:
     """Start every waiting scan that can start now, each in its own thread."""
+    if runner.shutting_down():
+        return []  # this process is leaving: what waits is for the next one
     with sm() as db:
         started = _claim(db, owner)
     for scan_id in started:
@@ -340,6 +350,10 @@ def dispatch(sm: SessionFactory, owner: str) -> list[uuid.UUID]:
 
 # Scan threads of this process that have not returned yet.
 _THREADS: set[threading.Thread] = set()
+# Scans whose thread in this process has ended. Each should have left its row
+# closed; one that could not (the database was away at that very moment) is
+# closed out by the next watch pass, rather than at the next restart.
+_ENDED_HERE: set[uuid.UUID] = set()
 
 
 def wait_idle(timeout: float = 10.0) -> bool:
@@ -405,7 +419,9 @@ def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
                 runner._STOP_REQUESTED.add(scan_id)
             write, close = runner.live_request_writer(sm)
             try:
-                runner.execute(db, scan, write)
+                # Detached: the run holds no transaction, and no pooled
+                # connection, while it is out on the network.
+                runner.execute(db, scan, write, detach=True)
             finally:
                 close()
             db.commit()
@@ -416,6 +432,9 @@ def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
         runner._ACTIVE.discard(scan_id)
         runner._STOP_REQUESTED.discard(scan_id)
         runner._WITHDRAWN.pop(scan_id, None)
+        runner._INTERRUPTED.pop(scan_id, None)
+        runner._PROGRESS.pop(scan_id, None)
+        runner._STAGES.pop(scan_id, None)
         try:
             with sm() as db:
                 runner.forget_progress(db, scan_id)
@@ -425,6 +444,7 @@ def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
         try:
             _finished(scan_id, sm, owner)
         finally:
+            _ENDED_HERE.add(scan_id)
             _THREADS.discard(threading.current_thread())
 
 
@@ -439,6 +459,100 @@ def _fail(scan_id: uuid.UUID, sm: SessionFactory, message: str) -> None:
                 db.commit()
     except Exception:
         log.exception("could not mark scan %s failed", scan_id)
+
+
+def _run_finish_hooks(sm: SessionFactory, scan_id: uuid.UUID) -> None:
+    if not FINISH_HOOKS:
+        return
+    try:
+        with sm() as db:
+            scan = db.get(Scan, scan_id)
+            for hook in list(FINISH_HOOKS):
+                if scan is None:
+                    break
+                try:
+                    hook(db, scan)
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    log.exception("finish hook failed for scan %s", scan_id)
+    except Exception:
+        log.exception("finish hooks could not run for scan %s", scan_id)
+
+
+def close_ended(sm: SessionFactory, owner: str) -> list[uuid.UUID]:
+    """Close out the scans this process ran whose thread has ended and whose
+    row still says "running": the run could not write its end (the database
+    was away just then, and the fallback with it). Without this the row waits
+    for the next restart, with its slot and its target."""
+    ids = list(_ENDED_HERE)
+    if not ids:
+        return []
+    closed: list[uuid.UUID] = []
+    with sm() as db:
+        status = dict(db.execute(select(Scan.id, Scan.status).where(Scan.id.in_(ids))).all())
+        stuck = [i for i in ids if status.get(i) == ScanStatus.RUNNING]
+        locked = (
+            list(
+                db.scalars(
+                    select(Scan.id)
+                    .where(Scan.id.in_(stuck), Scan.status == ScanStatus.RUNNING)
+                    .with_for_update(skip_locked=True)
+                )
+            )
+            if stuck
+            else []
+        )
+        events = []
+        now = datetime.now(UTC)
+        for scan in (
+            db.scalars(
+                select(Scan).where(Scan.id.in_(locked)).execution_options(populate_existing=True)
+            )
+            if locked
+            else ()
+        ):
+            scan.status = ScanStatus.FAILED
+            scan.error = (
+                "Interrupted: the run ended on an internal error and could not be "
+                "closed out at the time. Plan the scan again."
+            )
+            scan.partial_reason = "the run could not record how it ended"
+            scan.finished_at = now
+            closed.append(scan.id)
+            events.append(
+                _scan_event(scan, "scan.interrupted", {"reason": "not_closed", "runner": owner})
+            )
+        db.flush()
+        _record(db, events)
+        db.commit()
+    # Settled either way — except a row somebody else held: that one is looked
+    # at again next time.
+    _ENDED_HERE.difference_update(i for i in ids if i not in stuck or i in closed)
+    for scan_id in closed:
+        log.warning("scan %s closed out: its run had ended without recording it", scan_id)
+        _run_finish_hooks(sm, scan_id)
+    return closed
+
+
+def reap(sm: SessionFactory) -> list[uuid.UUID]:
+    """Close out the running scans of executors that are gone (see
+    app/scanning/monitor.py), and announce each like any run that ended."""
+    with sm() as db:
+        ended = monitor.reap_lost(db, timeout=get_settings().scan_executor_timeout_seconds)
+        db.commit()
+    for scan_id in ended:
+        _run_finish_hooks(sm, scan_id)
+    return ended
+
+
+def drain(timeout: float) -> bool:
+    """Shutdown, in order: start nothing more, ask every running scan to end
+    at its next request, and wait up to ``timeout`` for them to store what
+    they found and close their rows. Returns whether all of them did. What
+    does not make it is found "running" by the reaper or at the next start."""
+    runner.begin_shutdown()
+    return wait_idle(timeout)
 
 
 def record_executed(db: Session, scan: Scan, owner: str) -> None:
@@ -475,21 +589,7 @@ def _finished(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
                     db.commit()
     except Exception:
         log.exception("could not record the end of scan %s", scan_id)
-    if FINISH_HOOKS:
-        try:
-            with sm() as db:
-                scan = db.get(Scan, scan_id)
-                for hook in list(FINISH_HOOKS):
-                    if scan is None:
-                        break
-                    try:
-                        hook(db, scan)
-                        db.commit()
-                    except Exception:
-                        db.rollback()
-                        log.exception("finish hook failed for scan %s", scan_id)
-        except Exception:
-            log.exception("finish hooks could not run for scan %s", scan_id)
+    _run_finish_hooks(sm, scan_id)
     try:
         dispatch(sm, owner)
     except Exception:
@@ -548,16 +648,60 @@ class ExecutorLoop:
         self.owner = owner
         self.poll_seconds = poll_seconds if poll_seconds is not None else cfg.scan_poll_seconds
         self.tick_seconds = tick_seconds if tick_seconds is not None else cfg.schedule_tick_seconds
+        self.started_at = datetime.now(UTC)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+
+    @property
+    def kind(self) -> str:
+        return monitor.EMBEDDED if self.owner == EMBEDDED_OWNER else monitor.WORKER
 
     def poll_once(self) -> list[uuid.UUID]:
         # The embedded API engages and resumes the switch in its own requests;
         # only a separate worker has to learn of a resume from the database.
         sync_signals(self.sm, follow_resume=self.owner != EMBEDDED_OWNER)
+        # The signals were read: the scans this process runs can still be
+        # stopped. (When this line is not reached for long enough, they end
+        # themselves — runner.signals_silent_for.)
+        runner.signals_synced()
+        self.beat()
         started = dispatch(self.sm, self.owner)
         self.poll_apk_jobs()
         return started
+
+    def beat(self, *, stopped: bool = False) -> bool:
+        """Report this executor as present (or, with ``stopped``, as leaving).
+        Never at the cost of the pass it is part of."""
+        try:
+            with self.sm() as db:
+                monitor.beat(
+                    db,
+                    self.owner,
+                    kind=self.kind,
+                    started_at=self.started_at,
+                    poll_seconds=self.poll_seconds,
+                    running=len(runner._ACTIVE),
+                    stopped=stopped,
+                )
+                db.commit()
+            return True
+        except Exception:
+            log.exception("could not write the heartbeat of executor %s", self.owner)
+            return False
+
+    def watch(self) -> list[uuid.UUID]:
+        """Close out scans that are "running" with nobody running them: this
+        process's own that ended without recording it, and those of executors
+        that are gone. A slot freed this way is filled at once."""
+        closed: list[uuid.UUID] = []
+        for step in (lambda: close_ended(self.sm, self.owner), lambda: reap(self.sm)):
+            try:
+                closed += step()
+            except Exception:
+                log.exception("scan watch pass failed")
+        if closed:
+            dispatch(self.sm, self.owner)
+        return closed
 
     def poll_apk_jobs(self) -> list[uuid.UUID]:
         """Start the deep analysis of an uploaded APK that is waiting for this
@@ -579,20 +723,34 @@ class ExecutorLoop:
             dispatch(self.sm, self.owner)
         return results
 
+    def signal_grace(self) -> float:
+        """How long the signals may go unread before running scans end
+        themselves: the configured grace, and never so short that a couple of
+        slow polls would trip it. 0 = off."""
+        grace = get_settings().scan_signal_grace_seconds
+        return max(grace, 5 * self.poll_seconds) if grace > 0 else 0.0
+
     def run_forever(self) -> None:
         next_tick = 0.0
-        while not self._stop.is_set():
-            try:
-                self.poll_once()
-            except Exception:
-                log.exception("scan dispatch pass failed")
-            if time.monotonic() >= next_tick:
-                next_tick = time.monotonic() + self.tick_seconds
+        runner.arm_signal_watch(self.signal_grace())
+        try:
+            while not self._stop.is_set():
                 try:
-                    self.tick_schedules()
+                    self.poll_once()
                 except Exception:
-                    log.exception("schedule tick failed")
-            self._stop.wait(self.poll_seconds)
+                    log.exception("scan dispatch pass failed")
+                if time.monotonic() >= next_tick:
+                    next_tick = time.monotonic() + self.tick_seconds
+                    try:
+                        self.tick_schedules()
+                    except Exception:
+                        log.exception("schedule tick failed")
+                    self.watch()
+                self._stop.wait(self.poll_seconds)
+        finally:
+            # Nobody polls any more: what happens to the running scans is the
+            # shutdown's business (drain), not the watch's.
+            runner.disarm_signal_watch()
 
     def start(self) -> threading.Thread:
         self._thread = threading.Thread(target=self.run_forever, daemon=True, name="scan-executor")
@@ -604,3 +762,17 @@ class ExecutorLoop:
         self._stop.set()
         if wait and self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(wait)
+
+    def shutdown(self, grace: float | None = None) -> bool:
+        """End in order: stop the loop, let the running scans finish their
+        current request and store what they found (:func:`drain`), and say
+        goodbye, so what is left behind is closed out at once rather than
+        after the executor timeout. Returns whether every scan ended in time."""
+        self.stop(wait=5)
+        if grace is None:
+            grace = get_settings().scan_shutdown_grace_seconds
+        idle = drain(grace)
+        if not idle:
+            log.warning("executor %s is stopping with scans still running", self.owner)
+        self.beat(stopped=True)
+        return idle

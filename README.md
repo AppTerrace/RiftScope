@@ -606,6 +606,13 @@ The `/gallery` page renders every token and component.
   With `RS_SCAN_WORKER=external` it only queues them, and `python -m
   app.worker` claims them from the database, runs them and fires schedules, so
   an API restart does not end a scan. See `deploy/README.md`.
+- **A scan can be watched** *(done)*: every run records its stages (login,
+  crawl, each check, each engine, storing) with their time, requests and
+  outcome — live in the scan detail, stored afterwards. Executors report a
+  heartbeat; a scan whose executor is gone is closed out instead of staying
+  "running", and `GET /api/system/scan-monitor` says whether scanning is
+  healthy (the Scans page shows it). The whole flow, drawn:
+  [`docs/scan-flow.md`](docs/scan-flow.md).
 - **Scheduled scans** *(done)*: a target can carry schedules — a
   non-destructive Quick or Full scan every N hours, daily, or weekly at a UTC
   time. A schedule runs only under a standing approval recorded on it by a

@@ -1,5 +1,6 @@
 import { SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanStatus } from "@/lib/types";
+import { progressBrief } from "./stages";
 
 /** Approved and not finished: waiting for a slot, or running. */
 export const IN_FLIGHT: ReadonlySet<ScanStatus> = new Set<ScanStatus>(["approved", "queued", "running"]);
@@ -43,8 +44,11 @@ export function approvedToast(s: Pick<Scan, "status" | "queue_position">): { tit
   };
 }
 
-/** The status as the lists show it: a queued scan says where it stands in line. */
-export function scanStatusLabel(scan: Pick<Scan, "status" | "queue_position">): string {
+/** The status as the lists show it: a queued scan says where it stands in
+ *  line, a running one which stage it is in. */
+export function scanStatusLabel(scan: Pick<Scan, "status" | "queue_position" | "progress">): string {
   const label = SCAN_STATUS[scan.status].label;
-  return scan.status === "queued" && scan.queue_position ? `${label} · #${scan.queue_position} in line` : label;
+  if (scan.status === "queued" && scan.queue_position) return `${label} · #${scan.queue_position} in line`;
+  const at = scan.status === "running" ? progressBrief(scan.progress) : null;
+  return at ? `${label} · ${at}` : label;
 }
