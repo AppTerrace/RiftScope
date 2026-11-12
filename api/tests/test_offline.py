@@ -4,6 +4,7 @@ Signs with the development vendor key (its public half is the config default), s
 these exercise the same verification path a real deployment uses.
 """
 
+import base64
 import io
 import json
 import os
@@ -188,6 +189,25 @@ def test_license_v2_fields_round_trip_and_unknown_values_are_kept() -> None:
         {"gpus": 1, "seats": 3},
     )
     assert parsed.add_ons == ["mobile", "quantum"] and parsed.updates_until == "2026-12-31"
+
+    def signed(payload: dict) -> bytes:
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        return json.dumps(
+            {
+                "payload": body,
+                "signature": base64.b64encode(s.sign(body.encode())).decode(),
+                "key_id": s.key_id(),
+            }
+        ).encode()
+
+    base = lic.payload()
+    # null reads as absent; a value with a trailing newline is not an id.
+    assert lic_mod.verify(signed({**base, "term": None}), s.public_key_pem()).license.term == (
+        "subscription"
+    )
+    for field, value in (("instance", "rsi_" + "a" * 32 + "\n"), ("add_ons", ["mobile\n"])):
+        status = lic_mod.verify(signed({**base, field: value}), s.public_key_pem())
+        assert status.state == lic_mod.LicenseState.INVALID, field
     bad = lic_mod.License("RS-2", "Acme", 0, [], "2026-01-01", "2027-01-01", instance="rsi_x")
     assert lic_mod.verify(lic_mod.issue(bad, s), s.public_key_pem()).state == (
         lic_mod.LicenseState.INVALID

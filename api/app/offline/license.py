@@ -152,7 +152,7 @@ def _add_ons(raw: object) -> list[str]:
         raise ValueError("add_ons is not a list")
     out = []
     for a in raw:
-        if not isinstance(a, str) or not _ADD_ON_RE.match(a):
+        if not isinstance(a, str) or not _ADD_ON_RE.fullmatch(a):
             raise ValueError("bad add-on")
         out.append(a)
     return out
@@ -161,7 +161,7 @@ def _add_ons(raw: object) -> list[str]:
 def _instance(raw: object) -> str | None:
     if raw is None:
         return None
-    if not isinstance(raw, str) or not INSTANCE_RE.match(raw):
+    if not isinstance(raw, str) or not INSTANCE_RE.fullmatch(raw):
         raise ValueError("bad instance id")
     return raw
 
@@ -191,6 +191,7 @@ def _parse_payload(payload_str: str) -> License:
     if not isinstance(modules, list):
         raise ValueError("modules is not a list")
     edition = p.get("edition")
+    term = p.get("term")  # null reads as absent, as in the Update Server's reader
     lic = License(
         license_id=_text(p.get("license_id"), 100),
         org=_text(p.get("org"), 200),
@@ -200,7 +201,7 @@ def _parse_payload(payload_str: str) -> License:
         expires_at=_text(p.get("expires_at"), 10),
         grace_days=_whole(p.get("grace_days", GRACE_DAYS), 0, 3650),
         edition=None if edition is None else _text(edition, 32),
-        term=_text(p.get("term", "subscription"), 32),
+        term="subscription" if term is None else _text(term, 32),
         limits=_limits(p.get("limits")),
         add_ons=_add_ons(p.get("add_ons")),
         instance=_instance(p.get("instance")),
