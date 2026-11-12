@@ -45,13 +45,21 @@ class Limits:
 
 _EOCD = b"PK\x05\x06"
 _CD_ENTRY = b"PK\x01\x02"
+_ZIP64_EOCD = b"PK\x06\x06"
+_ZIP64_LOCATOR = b"PK\x06\x07"
+_ZIP64_EOCD_SIZE = 56
+_ZIP64_LOCATOR_SIZE = 20
 
 
 def _count_entries(path: str, stop_after: int) -> int:
     """How many entries the archive's central directory lists, counted by
     walking it — up to one past ``stop_after``. 0 when the directory cannot be
-    found this way (no end record, or a ZIP64 one): zipfile then says what the
-    file is."""
+    found this way (no end record): zipfile then says what the file is.
+
+    A ZIP64 end record is followed where zipfile follows it. It is what an
+    archive with more than 65,535 entries has, so not counting those was not
+    counting the only archives the limit is for: a 46 MB file listing a
+    million entries cost 430 MB before anything refused it."""
     try:
         with open(path, "rb") as fh:
             fh.seek(0, 2)
@@ -64,13 +72,29 @@ def _count_entries(path: str, stop_after: int) -> int:
                 return 0
             cd_size, cd_offset = struct.unpack_from("<II", tail, at + 12)
             eocd = size - tail_len + at
-            if cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF or cd_size > eocd:
+            cd_end = eocd
+            # zipfile looks for the ZIP64 locator right before the end record,
+            # and the ZIP64 end record right before that, whatever the 32-bit
+            # fields say. So does this.
+            if eocd >= _ZIP64_LOCATOR_SIZE + _ZIP64_EOCD_SIZE:
+                fh.seek(eocd - _ZIP64_LOCATOR_SIZE - _ZIP64_EOCD_SIZE)
+                record = fh.read(_ZIP64_EOCD_SIZE + _ZIP64_LOCATOR_SIZE)
+                if (
+                    len(record) == _ZIP64_EOCD_SIZE + _ZIP64_LOCATOR_SIZE
+                    and record[:4] == _ZIP64_EOCD
+                    and record[_ZIP64_EOCD_SIZE : _ZIP64_EOCD_SIZE + 4] == _ZIP64_LOCATOR
+                ):
+                    (cd_size,) = struct.unpack_from("<Q", record, 40)
+                    cd_end = eocd - _ZIP64_LOCATOR_SIZE - _ZIP64_EOCD_SIZE
+                elif cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+                    return 0  # says ZIP64, has no ZIP64 record: zipfile's to refuse
+            if cd_size > cd_end:
                 return 0
             # Where it is, not where it says it is: data may stand in front of
             # the archive, and zipfile allows for that the same way.
-            pos = eocd - cd_size
+            pos = cd_end - cd_size
             count = 0
-            while pos + 46 <= eocd:
+            while pos + 46 <= cd_end:
                 fh.seek(pos)
                 header = fh.read(46)
                 if len(header) < 46 or header[:4] != _CD_ENTRY:
@@ -113,8 +137,18 @@ class ApkArchive:
                 f"{self.limits.max_entries} are accepted"
             )
         # A name listed twice: the last entry wins, as in zipfile.getinfo().
-        self._infos: dict[str, zipfile.ZipInfo] = {i.filename: i for i in infos if not i.is_dir()}
-        self.duplicate_names = len([i for i in infos if not i.is_dir()]) - len(self._infos)
+        self._infos: dict[str, zipfile.ZipInfo] = {}
+        # Names the archive lists more than once. Which of them a reader takes
+        # is the reader's choice — the last here, not always so on a device —
+        # so what was analysed under such a name may not be what runs.
+        self.duplicated: set[str] = set()
+        for i in infos:
+            if i.is_dir():
+                continue
+            if i.filename in self._infos:
+                self.duplicated.add(i.filename)
+            self._infos[i.filename] = i
+        self.duplicate_names = len(self.duplicated)
         # Where the central directory starts: the APK Signing Block sits just
         # before it (app/apk/signing.py).
         self.central_directory_offset: int = int(getattr(self._zip, "start_dir", 0) or 0)

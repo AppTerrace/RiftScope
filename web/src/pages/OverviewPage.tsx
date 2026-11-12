@@ -20,6 +20,7 @@ import {
   Tr,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { scanPollInterval } from "@/features/scans/queue";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { absoluteTime, dateTime, windowPhase } from "@/lib/format";
@@ -419,7 +420,6 @@ function RoleMatrix({ roles, current }: { roles: RoleInfo[]; current: Role }) {
 /* ── Page ────────────────────────────────────────────────────────── */
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const LIVE_SCAN = new Set(["awaiting_approval", "approved", "queued", "running"]);
 
 const count = (n: number | undefined) => (n === undefined ? <Skeleton className="h-7 w-10" /> : n);
 
@@ -446,7 +446,7 @@ export function OverviewPage() {
     queryFn: () => api.get<ScanRow[]>("/scans"),
     enabled: canTargets,
     // Follow a scan that is under way, so its status here isn't a stale snapshot.
-    refetchInterval: (q) => ((q.state.data ?? []).some((s) => LIVE_SCAN.has(s.status)) ? 2000 : false),
+    refetchInterval: (q) => scanPollInterval(q.state.data),
   });
   const scanState = useQuery({
     queryKey: ["scan-state"],

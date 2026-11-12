@@ -60,6 +60,7 @@ ATTR_NAMES = {
     0x01010018: "authorities",
     0x0101001B: "grantUriPermissions",
     0x01010024: "value",
+    0x01010025: "resource",
     0x01010027: "scheme",
     0x01010028: "host",
     0x0101020C: "minSdkVersion",
@@ -70,6 +71,7 @@ ATTR_NAMES = {
     0x01010280: "allowBackup",
     0x010104EB: "fullBackupContent",
     0x010104EC: "usesCleartextTraffic",
+    0x010104EE: "autoVerify",
     0x01010527: "networkSecurityConfig",
     0x0101063E: "dataExtractionRules",
 }

@@ -173,6 +173,15 @@ def _get_scan(db: DbSession, user: User, scan_id: uuid.UUID) -> Scan:
     return scan
 
 
+def _lock_for_decision(db: DbSession, scan: Scan) -> None:
+    """Two decisions on one plan that arrive together are taken one after the
+    other: the second waits here, then finds the plan already decided. Without
+    the lock both read "awaiting approval", and the later write could put
+    "approved" (or "rejected") over a scan the dispatcher had already started."""
+    db.execute(select(Scan.id).where(Scan.id == scan.id).with_for_update())
+    db.refresh(scan)
+
+
 @router.get("/scans/{scan_id}/requests", response_model=list[ScanRequestOut])
 def list_scan_requests(
     scan_id: uuid.UUID,
@@ -201,6 +210,7 @@ def approve_scan(
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     scan = _get_scan(db, actor, scan_id)
+    _lock_for_decision(db, scan)
     if scan.status != ScanStatus.AWAITING_APPROVAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not awaiting approval")
     # Re-check the gate at approval time — the window may have closed since planning.
@@ -308,6 +318,7 @@ def reject_scan(
     scan_id: uuid.UUID, body: ScanDecisionIn, actor: Runner, db: DbSession, request: Request
 ) -> ScanOut:
     scan = _get_scan(db, actor, scan_id)
+    _lock_for_decision(db, scan)
     if scan.status != ScanStatus.AWAITING_APPROVAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not awaiting approval")
     scan.status = ScanStatus.REJECTED

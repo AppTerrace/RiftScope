@@ -31,7 +31,7 @@ from app.reporting import theme
 from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.html_css import stylesheet
-from app.reporting.i18n import sev_label, status_label, t
+from app.reporting.i18n import closure_summary, confirmed_count, sev_label, status_label, t
 from app.reporting.theme import SEV_COLOR, SEV_ORDER, SEVERITY, STATUS, STATUS_ORDER
 
 # Rating scale, left to right: least to most severe, and the ramp step each uses.
@@ -59,7 +59,9 @@ def _fmt_dt(iso: str | None) -> str:
 
 
 def _window(eng: dict) -> str:
-    return f"{_fmt_dt(eng['window_start'])} – {_fmt_dt(eng['window_end'])}"
+    # The window is two instants, kept in UTC, shown as days: say which days.
+    # (Midnight in Jakarta is the evening before in UTC.)
+    return f"{_fmt_dt(eng['window_start'])} – {_fmt_dt(eng['window_end'])} (UTC)"
 
 
 def _rating_label(lang: str, rating: str) -> str:
@@ -965,11 +967,24 @@ def _finding_detail(f: dict, lang: str) -> str:
 # ── documents ────────────────────────────────────────────────────────────────
 
 
+# What a report document may load: its own inline styles, and the fonts and
+# images embedded in it as data. No script, no frame, nothing from the network
+# or the disk. Every value that comes from a target is escaped where it is
+# written; this is the second line, for the day one is missed — the document is
+# rendered by a browser on the server (reporting/pdf.py), where an injected
+# frame or request would read local files or reach internal addresses.
+DOCUMENT_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; "
+    "base-uri 'none'; form-action 'none'"
+)
+
+
 def _doc(lang: str, kind: str, inner: str) -> str:
     title = t(lang, f"title.{kind}")
     css = stylesheet(t(lang, "common.footer"), title)
     return (
         f"<!doctype html><html lang='{_e(lang)}'><head><meta charset='utf-8'>"
+        f'<meta http-equiv="Content-Security-Policy" content="{DOCUMENT_CSP}">'
         f"<title>{_e(title)}</title><style>{css}</style></head><body>{inner}</body></html>"
     )
 
@@ -1271,13 +1286,7 @@ def _closure(dataset: dict, lang: str) -> str:
     today = _fmt_dt(date.today().isoformat())
     paragraphs = [
         t(lang, "closure.body1", org=eng["organization"], eng=eng["name"], window=_window(eng)),
-        t(
-            lang,
-            "closure.body2",
-            total=stats["total"],
-            resolved=stats["resolved"],
-            accepted=stats["risk_accepted"],
-        ),
+        closure_summary(lang, stats),
         t(lang, "closure.body3"),
     ]
     rail = [
@@ -1293,9 +1302,15 @@ def _closure(dataset: dict, lang: str) -> str:
     )
     resolved, accepted = stats["resolved"], stats["risk_accepted"]
     resolved_c, accepted_c = STATUS["resolved"][0], STATUS["risk_accepted"][0]
+    # The bar is the confirmed findings, each in one part: what is still open
+    # is on it too, so it is as long as the figure beside it.
     bar = "".join(
         f'<i style="flex:{n} 0 0;background:{colour}"></i>'
-        for n, colour in ((resolved, resolved_c), (accepted, accepted_c))
+        for n, colour in (
+            (resolved, resolved_c),
+            (accepted, accepted_c),
+            (stats.get("open", 0), STATUS["open"][0]),
+        )
         if n
     )
     return f"""<header class="band lh">
@@ -1311,7 +1326,7 @@ def _closure(dataset: dict, lang: str) -> str:
       <h1 class="subj">{_e(t(lang, "closure.subject", eng=eng["name"]))}</h1>
       {"".join(f"<p>{_e(p)}</p>" for p in paragraphs)}
       <div class="sumstrip">
-        <div><b>{stats["total"]}</b><span>{_e(t(lang, "closure.found"))}</span></div>
+        <div><b>{confirmed_count(stats)}</b><span>{_e(t(lang, "closure.found"))}</span></div>
         <div><b>{resolved}</b><span>{_sw(resolved_c)}{_e(t(lang, "closure.remediated"))}</span></div>
         <div><b>{accepted}</b><span>{_sw(accepted_c)}{_e(t(lang, "closure.accepted"))}</span></div>
       </div>

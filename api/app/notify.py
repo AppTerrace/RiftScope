@@ -544,23 +544,28 @@ def deliver_now(db: Session, channel: NotificationChannel, actor_name: str) -> N
 # ── Background sender ────────────────────────────────────────────────────────
 
 _wake = threading.Event()
+_halt = threading.Event()
 _started = False
+_thread: threading.Thread | None = None
 _lock = threading.Lock()
 POLL_SECONDS = 15.0
 
 
 def start_worker(sessionmaker: Callable[[], Session]) -> bool:
     """Start the sender thread (once per process). Called from app startup only."""
-    global _started
+    global _started, _thread
     with _lock:
         if _started:
             return False
         _started = True
+        _halt.clear()
 
     def _loop() -> None:
-        while True:
+        while not _halt.is_set():
             _wake.wait(POLL_SECONDS)
             _wake.clear()
+            if _halt.is_set():
+                return
             try:
                 with sessionmaker() as db:
                     while deliver_due(db):
@@ -568,5 +573,20 @@ def start_worker(sessionmaker: Callable[[], Session]) -> bool:
             except Exception:  # the sender must outlive a bad cycle
                 log.exception("notification sender cycle failed")
 
-    threading.Thread(target=_loop, name="riftscope-notify", daemon=True).start()
+    _thread = threading.Thread(target=_loop, name="riftscope-notify", daemon=True)
+    _thread.start()
     return True
+
+
+def stop_worker(wait: float = 5.0) -> None:
+    """End the sender thread at shutdown, giving a delivery in progress
+    ``wait`` seconds. What is still queued stays in the database and is sent
+    when the service is back."""
+    global _started, _thread
+    with _lock:
+        thread, _thread = _thread, None
+        _started = False
+        _halt.set()
+        _wake.set()
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(wait)

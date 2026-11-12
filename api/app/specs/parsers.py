@@ -38,6 +38,16 @@ MAX_PARAM_NAME = 200
 # cheap (aliases are shared); walking is not. Documents are rejected when the
 # tree they expand to is larger than this.
 MAX_YAML_NODES = 1_000_000
+# What merge keys ("<<") may copy into mappings across one YAML document. Each
+# merge copies the merged mapping's pairs; nested, the copies double.
+MAX_YAML_MERGED_PAIRS = 100_000
+# What a Word document's parts may inflate to. A .docx is a ZIP: 118 kB of it
+# held 21 MB of XML and two minutes of parsing.
+MAX_DOCX_INFLATED = 48 * 1024 * 1024
+# How much of a line is carried as the context of the functions found on it.
+MAX_LINE_CONTEXT = 2_000
+# Functions read from one document; the catalog keeps fewer (routers/specs.py).
+MAX_PARSED_FUNCTIONS = 5_000
 
 _METHOD_RE = re.compile(r"^[A-Z][A-Z0-9_-]*$")
 # NUL cannot be stored in a PostgreSQL text or JSONB value; lone surrogates
@@ -451,6 +461,8 @@ def parse_prose(text: str, default_section: str = "Specification") -> list[Parse
     section = default_section
 
     for raw_line in text.splitlines():
+        if len(out) >= MAX_PARSED_FUNCTIONS:
+            break  # far past what a catalog holds: the rest is not read
         line = raw_line.rstrip()
         if not line.strip():
             continue
@@ -482,8 +494,11 @@ def parse_prose(text: str, default_section: str = "Specification") -> list[Parse
         # Prose: one or more "METHOD /path" mentions on the line.
         matches = _METHOD_PATH_RE.findall(line)
         if matches:
-            remainder = _METHOD_PATH_RE.sub("", line).strip(" -–:\t")
-            for method, path in matches:
+            # The rest of the line is each function's context — up to a length:
+            # carried whole, a line with thousands of mentions is read once per
+            # mention (half a megabyte of them took eighteen seconds).
+            remainder = _METHOD_PATH_RE.sub("", line).strip(" -–:\t")[:MAX_LINE_CONTEXT]
+            for method, path in matches[: MAX_PARSED_FUNCTIONS - len(out)]:
                 _add(
                     out,
                     seen,
@@ -531,9 +546,22 @@ def _add(
 
 def _docx_to_text(data: bytes) -> str:
     import io
+    import zipfile
 
     from docx import Document as DocxDocument
 
+    # Before anything parses it: what would it be, inflated? (zipfile reads no
+    # more of an entry than it declares, so the declared sizes are the bound.)
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            inflated = sum(info.file_size for info in archive.infolist())
+    except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError) as e:
+        raise SpecParseError("The file is not a Word document that can be read") from e
+    if inflated > MAX_DOCX_INFLATED:
+        raise SpecParseError(
+            f"The Word document inflates to {inflated // (1024 * 1024)} MB; at most "
+            f"{MAX_DOCX_INFLATED // (1024 * 1024)} MB is read"
+        )
     doc = DocxDocument(io.BytesIO(data))
     lines: list[str] = []
     for para in doc.paragraphs:
@@ -586,6 +614,28 @@ def check_node_budget(doc: object, budget: int = MAX_YAML_NODES) -> None:
             )
 
 
+class _BoundedLoader(yaml.SafeLoader):
+    """safe_load, with a limit on what merge keys copy.
+
+    ``check_node_budget`` bounds a document after it is loaded — but a merge
+    key ("<<: [*a, *a]") does its copying while it loads: each merge writes the
+    merged pairs into the mapping, nested merges double them, and thirty levels
+    in seven hundred bytes exhaust memory before the load returns."""
+
+    def __init__(self, stream) -> None:
+        super().__init__(stream)
+        self._merged = 0
+
+    def flatten_mapping(self, node) -> None:
+        super().flatten_mapping(node)
+        self._merged += len(node.value)
+        if self._merged > MAX_YAML_MERGED_PAIRS:
+            raise SpecParseError(
+                "The YAML document copies more than "
+                f"{MAX_YAML_MERGED_PAIRS:,} values through its merge keys; it was not read"
+            )
+
+
 def _load_structured(text: str) -> dict | None:
     """Parse as JSON, then YAML. Returns a dict or None if neither applies."""
     try:
@@ -594,7 +644,7 @@ def _load_structured(text: str) -> dict | None:
     except (json.JSONDecodeError, ValueError):
         pass
     try:
-        obj = yaml.safe_load(text)
+        obj = yaml.load(text, Loader=_BoundedLoader)  # noqa: S506 — a SafeLoader subclass
     except yaml.YAMLError:
         return None
     # JSON cannot share nodes; YAML can, and safe_load shares them cheaply.

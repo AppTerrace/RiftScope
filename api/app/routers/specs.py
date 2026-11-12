@@ -11,10 +11,11 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import audit
+from app import api_tokens, audit
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
 from app.enums import CatalogFunctionStatus, TargetType
@@ -156,7 +157,12 @@ async def upload_spec(
     target = get_target_or_404(db, actor, target_id)
     data = await read_bounded(file, MAX_BYTES, "Spec exceeds 15 MB")
     content_type = (file.content_type or "").split(";")[0].strip().lower()
-    spec = _ingest(db, actor, target, file.filename or "spec", content_type, data, request)
+    # Parsing is work, and what is parsed is whatever was uploaded: off the
+    # event loop, where a slow document would hold up every other request —
+    # the kill switch among them.
+    spec = await run_in_threadpool(
+        _ingest, db, actor, target, file.filename or "spec", content_type, data, request
+    )
     return spec_detail_out(spec)
 
 
@@ -236,11 +242,39 @@ def update_function(
     get_target_or_404(db, actor, fn.target_id)  # scope check
     # None of these columns is nullable, so an explicit null means "leave it".
     fields = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
+    deciding = "status" in fields and fields["status"] != fn.status
+    if deciding and api_tokens.request_token(request) is not None:
+        # Approving or excluding a function sets what a Focus scan may touch —
+        # as approving the catalog does, one function at a time. That is a
+        # person's decision; a token may refine the rest.
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "This action needs a signed-in person: API tokens cannot approve or grant",
+        )
+    before = fn.status
     for key, value in fields.items():
         setattr(fn, key, clean_text(value) if isinstance(value, str) else value)
     if "status" in fields:
         fn.decided_by = actor.id
         fn.decided_at = datetime.now(UTC)
+    if deciding:
+        audit.record(
+            db,
+            actor=actor,
+            action="function.decide",
+            entity_type="function",
+            entity_id=fn.id,
+            project_id=fn.project_id,
+            target_id=fn.target_id,
+            ip=client_ip(request),
+            details={
+                "method": fn.method,
+                "path": fn.path,
+                "from": str(getattr(before, "value", before)),
+                "to": str(getattr(fn.status, "value", fn.status)),
+                "spec_id": str(fn.spec_document_id),
+            },
+        )
     db.commit()
     return catalog_function_out(fn)
 

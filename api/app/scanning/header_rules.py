@@ -62,7 +62,8 @@ DEFAULT_HEADER_RULES: tuple[HeaderRule, ...] = (
         Severity.LOW,
         "CWE-1021",
         "A05:2021",
-        "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N",
+        # Rated Low: framing needs a victim led through a crafted page (AC:H).
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N",
         "No X-Frame-Options or frame-ancestors, so the page can be framed (clickjacking).",
     ),
     HeaderRule(

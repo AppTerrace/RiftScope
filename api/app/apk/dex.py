@@ -25,6 +25,8 @@ MAX_CODE_UNITS = 4_096
 MAX_STRING_BYTES = 64 * 1024
 # Decoded strings kept for a second look. Past this they are decoded each time.
 MAX_CACHED_TEXT = 64 * 1024 * 1024
+# What may be decoded again, uncached, once the cache is full.
+MAX_UNCACHED_TEXT = 64 * 1024 * 1024
 # Interface names read for all classes together.
 MAX_INTERFACE_ROWS = 1_000_000
 
@@ -108,6 +110,7 @@ class DexFile:
         # a table can point every index at the same long string.
         self._strings: dict[int, str] = {}
         self._decoded = 0
+        self._uncached = 0
         # A class defines each of its fields and methods once, so all classes
         # together cannot define more than the file has. A file that says
         # otherwise (sixty thousand classes sharing one long member list) is
@@ -138,10 +141,21 @@ class DexFile:
         hit = self._strings.get(off)
         if hit is not None:
             return hit
+        if self._decoded > MAX_CACHED_TEXT:
+            # The cache is full, so each further string is decoded every time it
+            # is asked for. A real file never gets here; one made of tens of
+            # thousands of 64 kB names does, and re-reading those for every
+            # class and interface took minutes. Past a second budget the rest
+            # read as empty, and the file is reported as not fully read.
+            if self._uncached > MAX_UNCACHED_TEXT:
+                self._problem("it holds more text than can be read")
+                return ""
+            value = self._string_at(off)
+            self._uncached += len(value)
+            return value
         value = self._string_at(off)
-        if self._decoded <= MAX_CACHED_TEXT:
-            self._decoded += len(value)
-            self._strings[off] = value
+        self._decoded += len(value)
+        self._strings[off] = value
         return value
 
     def _string_at(self, off: int) -> str:

@@ -43,6 +43,7 @@ _HOST_LEVEL = frozenset(
         TestClass.TLS_CERTIFICATE.value,
         TestClass.WELL_KNOWN_FILES.value,
         TestClass.API_EXPOSURE.value,
+        TestClass.HOST_HEADER.value,
     }
 )
 _ENGINES = frozenset({TestClass.NUCLEI.value, TestClass.ZAP.value})

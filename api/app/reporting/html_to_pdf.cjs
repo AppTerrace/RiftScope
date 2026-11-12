@@ -53,7 +53,18 @@ async function viaPlaywright(htmlPath, pdfPath, executablePath, env) {
     env,
   });
   try {
-    const page = await browser.newPage();
+    // The document holds what targets sent (titles, evidence, URLs). All of it
+    // is escaped when the HTML is built and the document carries its own
+    // Content-Security-Policy; here the browser is told the same thing a third
+    // time: run no script, and fetch nothing. Fonts and images are embedded as
+    // data: URLs, so a report needs neither.
+    const context = await browser.newContext({ javaScriptEnabled: false, offline: true });
+    const page = await context.newPage();
+    await page.route("**/*", (route) => {
+      const url = route.request().url();
+      if (url.startsWith("data:") || url === "about:blank") return route.continue();
+      return route.abort();
+    });
     await page.setContent(html, { waitUntil: "networkidle" });
     await page.pdf({ path: pdfPath, format: "A4", printBackground: true });
   } finally {
@@ -71,6 +82,11 @@ function viaCli(htmlPath, pdfPath, executablePath, env, home) {
       ...CONTAINER_ARGS,
       "--no-first-run",
       "--no-pdf-header-footer",
+      // As in the Playwright path: no script, and no name resolves, so nothing
+      // in the document can make this browser reach a network address.
+      "--blink-settings=scriptEnabled=false",
+      "--host-resolver-rules=MAP * ~NOTFOUND",
+      "--disable-background-networking",
       `--user-data-dir=${path.join(home, "profile")}`,
       `--print-to-pdf=${pdfPath}`,
       pathToFileURL(htmlPath).href,

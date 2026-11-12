@@ -52,7 +52,7 @@ services:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:${POSTGRES_PASSWORD:-riftscope}@db:5432/riftscope
       RS_PUBLIC_URL: ${RS_PUBLIC_URL:-http://localhost:8080}
       RS_CORS_ORIGINS: '["${RS_PUBLIC_URL:-http://localhost:8080}"]'
-      RS_COOKIE_SECURE: ${RS_COOKIE_SECURE:-false}
+      RS_COOKIE_SECURE: ${RS_COOKIE_SECURE:-}
       # Verified bundle content is written here; kept on a named volume.
       RS_OFFLINE_DATA_DIR: /data/offline
     volumes:

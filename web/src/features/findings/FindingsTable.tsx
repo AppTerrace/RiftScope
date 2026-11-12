@@ -15,6 +15,7 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
+import { useAuth } from "@/features/auth/useAuth";
 import { targetPath } from "@/lib/nav";
 import { dateTime } from "@/lib/format";
 import { CONFIDENCE, FINDING_STATUS, PRIORITY } from "@/lib/labels";
@@ -56,6 +57,9 @@ export function FindingsTable({
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const open = onOpen ?? setOpenId;
+  // A client viewer reads findings but not targets: for them the hostname is
+  // text, not a link to a page that would send them back to the overview.
+  const linkTarget = useAuth().can("targets:read");
   const head = (key: FindingSortKey, label: string, className?: string) =>
     sort && onSort ? (
       <SortTh sortKey={key} sort={sort} onSort={onSort} className={className}>
@@ -174,13 +178,17 @@ export function FindingsTable({
               </Td>
               {showHost && (
                 <Td>
-                  <Link
-                    to={targetPath(f.project_id, f.target_id)}
-                    className="font-mono text-xs text-fg-muted hover:text-fg hover:underline"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {f.target_hostname}
-                  </Link>
+                  {linkTarget ? (
+                    <Link
+                      to={targetPath(f.project_id, f.target_id)}
+                      className="font-mono text-xs text-fg-muted hover:text-fg hover:underline"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {f.target_hostname}
+                    </Link>
+                  ) : (
+                    <span className="font-mono text-xs text-fg-muted">{f.target_hostname}</span>
+                  )}
                 </Td>
               )}
               <Td className="font-mono text-xs tabular-nums text-fg">

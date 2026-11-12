@@ -8,7 +8,7 @@ import { Button, Field, Input, Skeleton } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import type { AuthConfig, Me } from "@/lib/types";
 import { useDocumentTitle } from "@/lib/useDocumentTitle";
-import { returnPath } from "@/lib/nav";
+import { returnPath, stashSsoReturn } from "@/lib/nav";
 import { useAuth } from "./useAuth";
 
 const SSO_ERRORS: Record<string, string> = {
@@ -100,7 +100,8 @@ export function LoginPage() {
               <>
                 {config.data?.oidc_enabled && (
                   <Button asChild size="md" className="mt-6 h-9 w-full">
-                    <a href="/api/auth/oidc/login">
+                    {/* The identity provider returns to "/": keep the page that asked for the sign-in. */}
+                    <a href="/api/auth/oidc/login" onClick={() => stashSsoReturn(location.state)}>
                       <KeyRound />
                       Continue with {config.data.oidc_provider_name}
                     </a>
@@ -147,7 +148,8 @@ export function LoginPage() {
                         onKeyDown={trackCaps}
                         onKeyUp={trackCaps}
                         onChange={(e) => setPassword(e.target.value)}
-                        aria-describedby={capsLock ? "password-error" : undefined}
+                        // Caps Lock is a warning about the keyboard, not a wrong value.
+                        aria-invalid={false}
                         trailing={
                           <button
                             type="button"

@@ -98,6 +98,9 @@ _HOST = re.compile(r"^[a-z0-9](?:[a-z0-9.\-]{0,251}[a-z0-9])?$")
 _PATH_OK = re.compile(r"^/[A-Za-z0-9_\-./%{}~+=:@,$!*'()]*$")
 _PARAM = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-.\[\]]{0,63}$")
 # What a string in code ends a URL with, without being part of it.
+# Longer than any real endpoint; what a report or a string table hands over
+# beyond this is not read as one.
+MAX_URL_CHARS = 4096
 _TRAILING = " \t\r\n\"'`<>;,.\\"
 # A closing bracket ends it too — unless the path opened one.
 _CLOSERS = {")": "(", "]": "[", "}": "{"}
@@ -112,12 +115,20 @@ def _strip(raw: str) -> str:
     """Without what followed it in the code — but a ``{name}`` placeholder at
     the end keeps its brace, and ``/items(1)`` its bracket."""
     raw = raw.strip()
-    while raw:
-        last = raw[-1]
-        if last in _TRAILING or (last in _CLOSERS and raw.count(last) > raw.count(_CLOSERS[last])):
-            raw = raw[:-1]
+    # Counted once and kept up to date as characters come off the end: counting
+    # again for each one made a long run of closing brackets quadratic (a
+    # 200 kB URL from a report took eleven seconds).
+    counts = {ch: raw.count(ch) for pair in _CLOSERS.items() for ch in pair}
+    end = len(raw)
+    while end:
+        last = raw[end - 1]
+        if last in _TRAILING or (last in _CLOSERS and counts[last] > counts[_CLOSERS[last]]):
+            if last in counts:
+                counts[last] -= 1
+            end -= 1
         else:
             break
+    raw = raw[:end]
     return raw + "}" * max(0, raw.count("{") - raw.count("}"))
 
 
@@ -209,6 +220,8 @@ class EndpointSet:
 
     def add_url(self, url: str, source: str = "", method: str = "") -> bool:
         """Note one absolute http(s) URL. Returns whether it was kept."""
+        if len(url) > MAX_URL_CHARS:
+            return False  # not an address anyone calls: a blob that starts like one
         url = _strip(url)
         try:
             parts = urlsplit(url)

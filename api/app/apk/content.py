@@ -21,6 +21,7 @@ import struct
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from app import secret_patterns
 from app.apk.arsc import ResourceTable
 from app.apk.components import Libraries
 from app.apk.container import MB, ApkArchive, Incomplete
@@ -108,104 +109,6 @@ MAX_HITS_PER_KIND = 40
 MAX_HOSTS = 400
 MAX_CLASSES_LISTED = 40
 
-
-_UPPER_DIGIT = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-_ALNUM = _UPPER_DIGIT + b"abcdefghijklmnopqrstuvwxyz"
-
-
-@dataclass(frozen=True)
-class SecretPattern:
-    kind: str
-    anchors: tuple[bytes, ...]  # literal(s) one of which must be present
-    regex: re.Pattern[bytes]
-    # Bytes that may not stand right before a match: it would then be the
-    # middle of a longer word. Checked in code, not as a lookbehind, because
-    # in a string table the byte before a string is its length — and a
-    # SendGrid key is 69 characters long, which reads as the letter "E".
-    not_after: bytes = b""
-
-
-SECRET_PATTERNS: tuple[SecretPattern, ...] = (
-    SecretPattern(
-        "private_key",
-        (b"PRIVATE KEY-----",),
-        # A key body must follow: the bare header is how parsing code names it.
-        re.compile(
-            rb"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----"
-            rb"(?:\\r|\\n|[\r\n \t]){0,8}[A-Za-z0-9+/]{40,}"
-        ),
-    ),
-    SecretPattern(
-        "aws_access_key",
-        (b"AKIA", b"ASIA"),
-        re.compile(rb"(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])"),
-        _UPPER_DIGIT,
-    ),
-    SecretPattern(
-        "google_api_key", (b"AIza",), re.compile(rb"AIza[0-9A-Za-z_\-]{35}(?![0-9A-Za-z_\-])")
-    ),
-    SecretPattern(
-        "fcm_server_key",
-        (b":APA91b",),
-        re.compile(rb"AAAA[A-Za-z0-9_\-]{7}:APA91b[A-Za-z0-9_\-]{100,200}"),
-    ),
-    SecretPattern(
-        "slack_token", (b"xox",), re.compile(rb"xox[baprs]-[0-9]{8,}-[0-9A-Za-z\-]{10,80}")
-    ),
-    SecretPattern(
-        "slack_webhook",
-        (b"hooks.slack.com/services/",),
-        re.compile(
-            rb"https://hooks\.slack\.com/services/T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{20,}"
-        ),
-    ),
-    SecretPattern(
-        "stripe_secret_key",
-        (b"k_live_",),
-        re.compile(rb"[sr]k_live_[0-9A-Za-z]{20,}"),
-        _ALNUM,
-    ),
-    SecretPattern(
-        "github_token",
-        (b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_", b"github_pat_"),
-        re.compile(rb"(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,90})"),
-        _ALNUM,
-    ),
-    SecretPattern(
-        "sendgrid_key",
-        (b"SG.",),
-        re.compile(rb"SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}"),
-        _ALNUM,
-    ),
-    SecretPattern(
-        "url_credentials",
-        (b"://",),
-        re.compile(
-            rb"https?://[A-Za-z0-9._%+\-]{1,64}:[^@\s/\"'<>\x00-\x1f]{1,64}@"
-            # A name with a TLD, an IPv4 address, or a bare name on an
-            # internal network.
-            rb"(?:[A-Za-z0-9.\-]{1,200}\.[A-Za-z]{2,24}|\d{1,3}(?:\.\d{1,3}){3}"
-            rb"|[A-Za-z0-9][A-Za-z0-9\-]{1,62})(?![A-Za-z0-9\-])"
-        ),
-    ),
-)
-# Documentation samples that ship inside SDKs.
-_PLACEHOLDERS = (b"EXAMPLE", b"example")
-# For a credential in a URL the sample is the user and password, or the host:
-# a real password for db.myexampleshop.com is not a sample.
-_PLACEHOLDER_USERINFO = frozenset(
-    {
-        b"user:pass",
-        b"user:password",
-        b"username:password",
-        b"user:passwd",
-        b"username:pass",
-        b"login:password",
-        b"name:password",
-        b"foo:bar",
-    }
-)
-_PLACEHOLDER_HOSTS = (b"example.com", b"example.org", b"example.net", b"example", b"localhost")
 
 # The host of a URL, after any user:password@ in front of it.
 _URL = re.compile(
@@ -337,6 +240,10 @@ _PROSE_FILE = re.compile(
 )
 
 _TLS_METHODS = frozenset({"checkServerTrusted", "verify", "onReceivedSslError", "proceed"})
+# What the Kotlin compiler puts at the top of a method for each parameter
+# declared non-null: a check that it is not null, and nothing else.
+_KOTLIN_INTRINSICS = "Lkotlin/jvm/internal/Intrinsics;"
+_NULL_CHECKS = frozenset({"checkNotNullParameter", "checkParameterIsNotNull"})
 _API_METHODS = frozenset(
     {
         "addJavascriptInterface",
@@ -397,85 +304,22 @@ class Corpus:
     libraries: Libraries = field(default_factory=Libraries)
 
 
-def _mask(value: bytes) -> str:
-    text = value.decode("utf-8", "replace")
-    if text.startswith("-----BEGIN"):
-        # The header line only; none of the key.
-        return "-----" + text.split("-----", 2)[1] + "----- …"
-    if "://" in text and "@" in text:
-        # scheme://user:••••@host — and a long user name is a token (an API
-        # key sent as the user, with "x" for a password), so it is cut too.
-        head, _, host = text.rpartition("@")
-        scheme, _, creds = head.partition("://")
-        user = creds.split(":", 1)[0]
-        if len(user) > 16:
-            user = f"{user[:4]}…({len(user)} characters)"
-        return f"{scheme}://{user}:••••@{host}"
-    keep = 6 if len(text) > 16 else 3
-    return f"{text[:keep]}…{text[-2:]} ({len(text)} characters)"
-
-
-def _is_sample(kind: str, value: bytes) -> bool:
-    """A documentation sample, not a credential of this app's."""
-    if kind != "url_credentials":
-        return any(p in value for p in _PLACEHOLDERS)
-    head, _, host = value.rpartition(b"@")
-    userinfo = head.partition(b"://")[2].lower()
-    host = host.lower()
-    user, _, password = userinfo.partition(b":")
-    if len(password) < 3 and len(user) < 16:
-        # "a:b@c" is a format, not a login. A long user with a one-letter
-        # password is an API key sent as the user name, and is one.
-        return True
-    return userinfo in _PLACEHOLDER_USERINFO or any(
-        host == h or host.endswith(b"." + h) for h in _PLACEHOLDER_HOSTS
-    )
-
-
-def _word_before(data: bytes, start: int, end: int, not_after: bytes) -> bool:
-    """Is the match at ``start`` the tail of a longer word? The byte before it
-    is one of ``not_after`` — unless that byte is the length a string table
-    writes in front of each string (DEX, and resources.arsc in either
-    encoding): then the string of that length ends, with its terminator,
-    at or after the match."""
-    if start == 0 or data[start - 1] not in not_after:
-        return False
-    lengths = [data[start - 1]]
-    if start >= 2 and data[start - 2] & 0x80:
-        # resources.arsc writes a UTF-8 length of 128 or more in two bytes.
-        lengths.append(((data[start - 2] & 0x7F) << 8) | data[start - 1])
-    for length in lengths:
-        stop = start + length
-        if end <= stop < len(data) and data[stop] == 0 and data.find(b"\x00", start, stop) == -1:
-            return False  # a length prefix: the match starts a string
-    return True
-
-
 def _add_unique(items: list[str], value: str, limit: int = MAX_CLASSES_LISTED) -> None:
     if value and value not in items and len(items) < limit:
         items.append(value)
 
 
 def _scan_secrets(corpus: Corpus, source: str, data: bytes) -> None:
-    for pattern in SECRET_PATTERNS:
-        if not any(a in data for a in pattern.anchors):
-            continue
-        hits = corpus.secrets.setdefault(pattern.kind, [])
-        # Per file: the same header line in three files is three key files.
-        seen = {(h.masked, h.source) for h in hits}
-        for m in pattern.regex.finditer(data):
-            value = m.group(0)
-            if pattern.not_after and _word_before(data, m.start(), m.end(), pattern.not_after):
-                continue
-            if _is_sample(pattern.kind, value):
-                continue
-            corpus.secret_totals[pattern.kind] = corpus.secret_totals.get(pattern.kind, 0) + 1
-            masked = _mask(value)
-            if (masked, source) not in seen and len(hits) < MAX_HITS_PER_KIND:
-                seen.add((masked, source))
-                hits.append(SecretHit(source, masked))
-        if not hits:
-            del corpus.secrets[pattern.kind]
+    # Per file: the same header line in three files is three key files.
+    seen: dict[str, set[str]] = {}
+    for kind, value in secret_patterns.find(data):
+        corpus.secret_totals[kind] = corpus.secret_totals.get(kind, 0) + 1
+        hits = corpus.secrets.setdefault(kind, [])
+        masked = secret_patterns.mask(value)
+        mine = seen.setdefault(kind, set())
+        if masked not in mine and len(hits) < MAX_HITS_PER_KIND:
+            mine.add(masked)
+            hits.append(SecretHit(source, masked))
 
 
 def _is_endpoint(host: str, target_hosts: tuple[str, ...] = ()) -> bool:
@@ -489,15 +333,6 @@ def _is_endpoint(host: str, target_hosts: tuple[str, ...] = ()) -> bool:
     if not (tld in _GENERIC_TLDS or tld in _PRIVATE_TLDS or (len(tld) == 2 and tld.isalpha())):
         return False
     return not any(host == n or host.endswith("." + n) for n in _NOT_ENDPOINTS)
-
-
-def _carries_secret(url: bytes) -> bool:
-    """Is part of this URL itself a credential — a Slack webhook, say, whose
-    path is the secret? Such a URL is listed by its host only."""
-    return any(
-        p.kind != "url_credentials" and any(a in url for a in p.anchors) and p.regex.search(url)
-        for p in SECRET_PATTERNS
-    )
 
 
 def _scan_urls(corpus: Corpus, source: str, data: bytes) -> None:
@@ -514,7 +349,8 @@ def _scan_urls(corpus: Corpus, source: str, data: bytes) -> None:
             tail = _URL_TAIL.match(data, m.end())
             base = m.group(1) + b"://" + m.group(2) + (m.group(3) or b"")
             whole = base + (tail.group(0) if tail else b"")
-            url = (base if _carries_secret(whole) else whole).decode("ascii", "replace")
+            shown = base if secret_patterns.carries_secret(whole) else whole
+            url = shown.decode("ascii", "replace")
             corpus.urls.setdefault(url, source)
         if m.group(1) == b"http":
             if host not in corpus.http_hosts and len(corpus.http_hosts) < MAX_HOSTS:
@@ -538,6 +374,32 @@ def _returns_true(units: tuple[int, ...]) -> bool:
     )
 
 
+def _without_null_checks(units: tuple[int, ...], null_checks: set[int]) -> tuple[int, ...]:
+    """``units`` without the parameter null-checks Kotlin opens a method with:
+    ``const-string vA, "name"`` then ``invoke-static {p, vA}, Intrinsics.check…``,
+    once per parameter. A trust manager written in Kotlin is
+
+        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+
+    which compiles to two such checks and a return: as empty as the Java one,
+    and not one instruction long."""
+    if not null_checks:
+        return units
+    i = 0
+    while i < len(units):
+        op = units[i] & 0xFF
+        if (
+            op == 0x1A  # const-string vAA, string@BBBB
+            and i + 4 < len(units)
+            and units[i + 2] & 0xFF == 0x71  # invoke-static {…}, method@BBBB
+            and units[i + 3] in null_checks
+        ):
+            i += 5
+        else:
+            break
+    return units[i:]
+
+
 def _scan_dex(
     corpus: Corpus, name: str, data: bytes, check_deadline: Callable[[], None] = lambda: None
 ) -> list[str]:
@@ -545,7 +407,13 @@ def _scan_dex(
     (empty when it was). ``check_deadline`` raises when the analysis has run
     out of time; it is asked between classes."""
     dex = DexFile(data)
-    named = dex.methods_named(_TLS_METHODS | _API_METHODS)
+    named = dex.methods_named(_TLS_METHODS | _API_METHODS | _NULL_CHECKS)
+    null_checks = {
+        index
+        for check in _NULL_CHECKS
+        for index, owner in named.get(check, ())
+        if owner == _KOTLIN_INTRINSICS
+    }
 
     # Which of this file's own classes define the callbacks worth opening.
     defining: dict[str, set[int]] = {}
@@ -559,7 +427,11 @@ def _scan_dex(
     }
     own: dict[str, ClassDef] = {}
     if defining:
-        for cls in dex.classes():
+        for n, cls in enumerate(dex.classes()):
+            # Every class of the file is walked here, and a crafted one can make
+            # each cost a great deal: the time limit is asked as it goes.
+            if n % 256 == 0:
+                check_deadline()
             if cls.name in defining:
                 own[cls.name] = cls
 
@@ -573,7 +445,7 @@ def _scan_dex(
         for method in dex.methods(cls):
             if method.index not in defining[cls.name]:
                 continue
-            units = dex.code(method)
+            units = _without_null_checks(dex.code(method), null_checks)
             if not units:
                 continue
             if method.name == "checkServerTrusted" and len(units) == 1 and units[0] & 0xFF == 0x0E:
@@ -638,6 +510,11 @@ def _scan_dex(
     return list(dex.problems)
 
 
+def is_dex_name(name: str) -> bool:
+    """classes.dex, classes2.dex, …: the code the platform loads."""
+    return bool(_DEX_NAME.match(name))
+
+
 def _is_weak_cipher(transformation: str) -> bool:
     algorithm, _, rest = transformation.partition("/")
     if algorithm in ("DES", "RC2", "RC4", "ARCFOUR", "DESede"):
@@ -688,11 +565,19 @@ def _select(apk: ApkArchive, corpus: Corpus) -> tuple[list[str], list[str]]:
 
 
 def scan(
-    apk: ApkArchive, table: ResourceTable | None, target_hosts: tuple[str, ...] = ()
+    apk: ApkArchive,
+    table: ResourceTable | None,
+    target_hosts: tuple[str, ...] = (),
+    manifest_text: bytes = b"",
 ) -> Corpus:
+    """``manifest_text`` is the manifest's own string values (the file itself
+    is UTF-16 and binary): searched for credentials like any other file."""
     corpus = Corpus(target_hosts=target_hosts)
     dex_files, other = _select(apk, corpus)
     corpus.libraries.read_markers(apk)
+
+    if manifest_text:
+        _scan_secrets(corpus, "AndroidManifest.xml", manifest_text)
 
     if table is not None and table.strings is not None:
         strings = table.strings.raw_text()

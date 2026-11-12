@@ -38,6 +38,10 @@ cp .env.example .env
 docker compose up --build
 ```
 
+The API (and the worker) refuse to start while `RS_SECRET_KEY` is still the
+placeholder from `.env.example`: it signs every session and derives the key
+that encrypts stored target credentials.
+
 - Web UI: http://localhost:8080
 - API docs: http://localhost:8080/api/docs
 
@@ -121,10 +125,15 @@ The `/gallery` page renders every token and component.
 - **RBAC** with five roles — Admin, Lead, Tester, Developer, ClientViewer. The
   permission matrix lives in `api/app/rbac.py` and is enforced server-side; the
   frontend mirrors it (read-only) to hide what a user cannot do.
+- A person changes their own password from the account menu; an API token
+  cannot (the route answers with a session), and wrong guesses of the current
+  password count towards the same lock as wrong sign-ins. Sign-ins, sign-outs
+  and lockouts are in the audit log.
 - Sessions are signed, HTTP-only cookies with a per-user version so password
   changes, role or organization changes, deactivation and signing out revoke
   outstanding sessions (signing out ends the user's sessions on every device).
-  A custom header guards against CSRF. Failed logins are counted atomically,
+  They are marked `Secure` when `RS_PUBLIC_URL` is https (`RS_COOKIE_SECURE`
+  overrules that either way). A custom header guards against CSRF. Failed logins are counted atomically,
   and a locked account answers exactly like a wrong password.
 - A **Client viewer** belongs to exactly one organization and sees only that
   organization's projects, findings, reports and documents. Scoping fails
@@ -387,6 +396,49 @@ approved scan, a schedule) is checked again when it starts.
   *API exposure* (Swagger/OpenAPI documentation at an editable list of paths,
   and GraphQL introspection asked by GET). Each has remediation advice in
   English and Bahasa Indonesia.
+- **Deeper built-in checks** *(done; `docs/REVIEW.md`, part 6)*: what the
+  built-in web checks see was widened without sending anything destructive —
+  every probe is still a GET with a benign value:
+  - **Input reflection** reads *where* its marker came back (page text, a
+    quoted attribute, a `<script>` string, a comment) and which of `' " < >`
+    survived there, so a page that encodes `<` and still lets a quote out of
+    an attribute or a script string is reported, and one that encodes
+    correctly for its context is not (`scanning/reflection.py`). The same
+    request also shows whether the quote reached a database: a *syntax*
+    error from the database that the page does not show without the probe is
+    reported as **possible SQL injection** (High). Every parameter is probed,
+    not only up to the first hit, and a page's own query parameters are kept.
+  - **Open redirect** also recognises a redirect the page performs itself
+    (meta refresh, a script that sets the location), and asks a parameter
+    that steers a same-site redirect again with `//host` and `/\host` — the
+    forms a "must start with /" check lets through.
+  - **CORS** asks, once per run, whether the allow-list can be talked round:
+    the site's own name with something attached after it, its domain with
+    something attached before it (a name anyone can register — never one
+    under the site's own domain), and an HTTPS site's own origin over
+    `http://`.
+  - **JavaScript files** (`client_scripts`, Passive and up): the scripts a
+    page loads. Libraries with known vulnerabilities by the version in the
+    URL (a CDN's file is recognised by its address and never requested) or in
+    the banner of a file the target serves — a short built-in list
+    (`scanning/jslibs.py`: jQuery, jQuery UI, Bootstrap, AngularJS, Lodash,
+    Moment, Handlebars, Underscore, Knockout) plus the imported CVE feed;
+    credentials in the page source or the target's own scripts (the APK
+    analysis's catalogue, masked); and source maps the target hands out. At
+    most 12 script files (up to 1 MB each) and 3 source maps are fetched per
+    run, whatever the number of pages.
+  - **Forwarded host** (`host_header`, Active and up): one GET with
+    `X-Forwarded-Host` and its relatives naming a host of ours, to an address
+    of its own so a cache cannot serve the answer to a visitor; reported when
+    that host comes back in the redirect or in the page's links (cache
+    poisoning, password-reset poisoning).
+  - **Page content** reports POST forms with no anti-CSRF token field (Low,
+    for a person to confirm); **security headers** accept a policy given in
+    `<meta http-equiv="Content-Security-Policy">` and judge its value;
+    **cookie flags** report a `__Host-` cookie that breaks the prefix's rules.
+
+  Each new finding has fix advice in English and Bahasa Indonesia and can be
+  retested; the plan's request estimate still bounds what a run sends.
 - **Large uploads** *(done)*: the web app sends an APK, a Nuclei templates
   archive and a content bundle **in pieces** of a few megabytes
   (`api/app/routers/uploads.py`: `POST /uploads` names the kind of file and
@@ -419,22 +471,41 @@ approved scan, a schedule) is checked again when it starts.
     component, the first 25 of each kind; the launcher and components behind
     a signature or platform permission are left alone); old
     `targetSdkVersion` / `minSdkVersion`;
-    sensitive permissions; custom URL schemes.
+    sensitive permissions; custom URL schemes; `https://` links the app
+    claims without `autoVerify`; a FileProvider whose paths file hands out a
+    whole directory tree (`<root-path>`, or `path="."` under the private
+    files directory); a shared user ID.
   - **Network** — cleartext traffic allowed (manifest, API-level default or
     the network security configuration, which is read and takes precedence);
-    user-installed CAs trusted; `http://` URLs in the app, rated higher when
-    they are one of the project's own targets; Firebase Realtime Databases to
-    check.
+    user-installed CAs trusted; a `<pin-set>` whose expiration has passed
+    (the platform then stops enforcing the pins, silently); `http://` URLs in
+    the app, rated higher when they are one of the project's own targets;
+    Firebase Realtime Databases to check.
   - **Signing** — v1-only signatures (Janus, CVE-2017-13156), a debug
     certificate or the AOSP test key, a SHA-1/MD5-signed certificate, a short
     key, an unsigned file.
-  - **Secrets** — private keys, AWS, Google, FCM, Slack, Stripe, GitHub and
-    SendGrid credentials and credentials in URLs, searched in the code,
-    resource strings, assets and native libraries, plus bundled keystore
-    files. Evidence names the file and shows a masked value, never the secret.
+  - **Secrets** — private keys (PEM, encrypted PEM and PGP blocks), AWS,
+    Google (API keys and OAuth client secrets), FCM, Slack (bot, user,
+    rotating and app-level tokens, webhooks), Stripe, Braintree, Square,
+    Shopify, GitHub, GitLab, npm, SendGrid, OpenAI, Anthropic, Telegram,
+    Azure Storage, DigitalOcean, Mapbox secret tokens and Supabase
+    service-role keys (told apart from the public `anon` key by the token's
+    own claims), and credentials in URLs. Searched in the code, the resource
+    strings, the manifest's own values (`<meta-data android:value>`), assets
+    and native libraries, plus bundled keystore files. Evidence names the
+    file and shows a masked value, never the secret. The patterns and their
+    ratings are one catalogue (`api/app/secret_patterns.py`) shared with the
+    web engine's JavaScript check.
   - **Code** — a trust manager whose `checkServerTrusted` is empty, a hostname
-    verifier that always returns true (lambdas included), a WebView that
-    proceeds past TLS errors, JavaScript bridges, file-URL access, weak ciphers.
+    verifier that always returns true (lambdas included, and both as the
+    Kotlin compiler writes them: parameter null-checks and nothing else), a
+    WebView that proceeds past TLS errors, JavaScript bridges, file-URL
+    access, weak ciphers.
+
+  An archive that lists `AndroidManifest.xml`, `resources.arsc` or a
+  `classes*.dex` more than once — which copy a device loads is not which copy
+  an analyser reads — leaves the checks that read it *incomplete*, with the
+  reason.
 
   Findings are the app target's findings (`engine: apk`) with the check's own
   fix advice, and are triaged, reported and tracked like any other; in reports
@@ -613,6 +684,18 @@ approved scan, a schedule) is checked again when it starts.
   survives a clock set back; uploaded specs are treated as hostile input; one
   redactor serves stored evidence and model input; AI proposals obey the
   finding lifecycle; tracker exports are safe to open in a spreadsheet.
+
+- **Hardening from the second review of the core functions**
+  (`docs/REVIEW.md`, part 5): the gate is asked again while a scan runs, so
+  withdrawing an authorization (or its window running out) ends the scan; a
+  request body is capped before it is read, and a request to a target has a
+  wall-clock limit; credentials go to the target's own origin only; a check
+  that could not see what it asked for is incomplete, never clean; versions
+  are matched by range and catch-all pages are not exposed files; reports
+  show real coverage and a closure letter that adds up; the PDF renderer runs
+  no script and fetches nothing; the licence is asked wherever traffic would
+  start; and the web server sends a Content-Security-Policy and revalidates
+  the HTML shell.
 
 ## Repository layout
 

@@ -35,7 +35,7 @@ from docx.text.run import Run
 
 from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
-from app.reporting.i18n import sev_label, status_label, t
+from app.reporting.i18n import closure_summary, confirmed_count, sev_label, status_label, t
 from app.reporting.textsafe import scrub
 from app.reporting.theme import (
     CARD,
@@ -447,7 +447,9 @@ def _fmt_dt(iso: str | None) -> str:
 
 
 def _window(eng: dict) -> str:
-    return f"{_fmt_dt(eng['window_start'])} – {_fmt_dt(eng['window_end'])}"
+    # The window is two instants, kept in UTC, shown as days: say which days.
+    # (Midnight in Jakarta is the evening before in UTC.)
+    return f"{_fmt_dt(eng['window_start'])} – {_fmt_dt(eng['window_end'])} (UTC)"
 
 
 def _signed(n: int) -> str:
@@ -1238,7 +1240,7 @@ def _closure_strip(ctx: _Ctx, stats: dict) -> None:
     table = _table(doc, [W // 3, W // 3, W - 2 * (W // 3)])
     _frame(table, LINE, inside=LINE)
     figures = (
-        (stats["total"], "stat.total", None),
+        (confirmed_count(stats), "closure.found", None),
         (stats["resolved"], "stat.resolved", STATUS["resolved"][0]),
         (stats["risk_accepted"], "stat.accepted", STATUS["risk_accepted"][0]),
     )
@@ -1349,22 +1351,12 @@ def render_docx(
         _run(_body(doc, after=14), eng["name"], colour=TEXT_2)
         p = _body(doc, after=10, line=1.05)
         _run(p, t(lang, "closure.subject", eng=eng["name"]), size=15, bold=True)
-        for key in ("closure.body1", "closure.body2", "closure.body3"):
-            _body(
-                doc,
-                t(
-                    lang,
-                    key,
-                    org=eng["organization"],
-                    eng=eng["name"],
-                    window=_window(eng),
-                    total=stats["total"],
-                    resolved=stats["resolved"],
-                    accepted=stats["risk_accepted"],
-                ),
-                after=8,
-                line=1.3,
-            )
+        for paragraph in (
+            t(lang, "closure.body1", org=eng["organization"], eng=eng["name"], window=_window(eng)),
+            closure_summary(lang, stats),
+            t(lang, "closure.body3"),
+        ):
+            _body(doc, paragraph, after=8, line=1.3)
         _gap(doc, 8)
         _closure_strip(ctx, stats)
         _body(doc, t(lang, "closure.regards"), before=22, after=10)

@@ -3,6 +3,8 @@
 import time
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
+
 from app.enums import (
     Confidence,
     DataSensitivity,
@@ -293,6 +295,9 @@ def test_retest_fix_verified_closes(
 
     f = db.get(Finding, fid)
     f.fingerprint = "0" * 64
+    # (A header finding is also recognised by its header, so that an edited
+    # rule does not make it look fixed: name one the check no longer reports.)
+    f.param = "x-header-since-added"
     db.commit()
 
     assert client.post(f"/api/findings/{fid}/retest", json={}).status_code == 200
@@ -324,3 +329,149 @@ def test_retest_blocked_by_kill_switch(
         assert client.post(f"/api/findings/{fid}/retest", json={}).status_code == 409
     finally:
         client.post("/api/system/resume")
+
+
+def test_a_retest_does_not_close_a_header_finding_because_its_rule_was_edited(
+    client, make_user, login, make_project, db, vuln_server
+) -> None:
+    """An admin tunes the rule's CWE after the finding was filed. The header is
+    as missing as before; the retest used to see "another" finding and close
+    this one as verified fixed."""
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    login(make_user(Role.ADMIN))
+    _run_full_scan(client, target.id)
+    rows = client.get(f"/api/targets/{target.id}/findings").json()
+    finding = next(r for r in rows if r["title"] == "Missing security header: x-frame-options")
+    rules = client.get("/api/system/scan-header-rules").json()["rules"]
+    rule = next(r for r in rules if r["header"] == "x-frame-options")
+    body = {k: rule[k] for k in ("title", "severity", "owasp", "cvss", "description")}
+    r = client.put("/api/system/scan-header-rules/x-frame-options", json={**body, "cwe": "CWE-693"})
+    assert r.status_code == 200, r.text
+
+    assert client.post(f"/api/findings/{finding['id']}/retest", json={}).status_code == 200
+    done = _poll_status(client, finding["id"], ("reopened", "closed"))
+    assert done["status"] == "reopened" and done["retest_reproduced"] is True
+
+
+def test_a_retest_asks_for_the_findings_own_path_on_a_target_with_a_base_path(
+    db, make_target, monkeypatch
+) -> None:
+    """A finding's endpoint is the path it was seen at, the target's base path
+    included. Appended to the base URL it became /app/app/settings — a path
+    that does not exist, so the finding "was gone" and was closed."""
+    from app.enums import Confidence, ScanEngine
+    from app.enums import TestClass as TC
+    from app.models import Finding
+    from app.scanning import retest
+
+    target = make_target(ready=True)
+    target.base_url = "https://app.example.test/app"
+    target.hostname = "app.example.test"
+    finding = Finding(
+        project_id=target.project_id,
+        target_id=target.id,
+        fingerprint="a" * 64,
+        title="Unescaped reflection of parameter 'q'",
+        severity=Severity.MEDIUM,
+        confidence=Confidence.LOW,
+        engine=ScanEngine.BASELINE,
+        test_class=TC.INPUT_REFLECTION.value,
+        endpoint="/app/settings",
+        param="q",
+    )
+    db.add(finding)
+    db.commit()
+
+    asked: list[str] = []
+    monkeypatch.setattr(
+        retest.checks, "iter_check", lambda tc, client, url, ctx: asked.append(url) or iter(())
+    )
+    with pytest.raises(retest.RetestInconclusive):  # nothing was sent by the stand-in
+        retest.retest_finding(db, finding)
+    assert asked == ["https://app.example.test/app", "https://app.example.test/app/settings"]
+
+    # The base path itself is asked for once, not twice.
+    asked.clear()
+    finding.endpoint = "/app"
+    with pytest.raises(retest.RetestInconclusive):
+        retest.retest_finding(db, finding)
+    assert asked == ["https://app.example.test/app"]
+
+
+def test_a_closed_port_is_the_answer_a_transport_retest_is_looking_for(
+    db, make_target, monkeypatch
+) -> None:
+    """Fixed by no longer listening on port 80: the retest's request there gets
+    no answer, which used to make it inconclusive for ever."""
+    from app.enums import Confidence, ScanEngine
+    from app.enums import TestClass as TC
+    from app.models import Finding
+    from app.scanning import retest
+    from app.scanning.transport import RequestRecord
+
+    target = make_target(ready=True)
+    finding = Finding(
+        project_id=target.project_id,
+        target_id=target.id,
+        fingerprint="b" * 64,
+        title="HTTP is served without redirecting to HTTPS",
+        severity=Severity.MEDIUM,
+        confidence=Confidence.HIGH,
+        engine=ScanEngine.BASELINE,
+        test_class=TC.TRANSPORT_SECURITY.value,
+        endpoint="/",
+        param="http",
+    )
+    db.add(finding)
+    db.commit()
+
+    def no_answer(tc, client, url, ctx):
+        client.records.append(RequestRecord("http://x/", "GET", True, None, ["refused"]))
+        return iter(())
+
+    monkeypatch.setattr(retest.checks, "iter_check", no_answer)
+    assert retest.retest_finding(db, finding) is False  # looked, and it is gone
+
+    # For any other check, no answer is no verdict.
+    finding.test_class = TC.SECURITY_HEADERS.value
+    with pytest.raises(retest.RetestInconclusive, match="got no response"):
+        retest.retest_finding(db, finding)
+
+    # And a check that was answered but could read nothing says so.
+    def unreadable(tc, client, url, ctx):
+        client.records.append(RequestRecord("https://x/", "TLS", True, None, [], answered=True))
+        ctx.gaps.append("the TLS handshake with x:443 failed (alert); no certificate was read")
+        return iter(())
+
+    monkeypatch.setattr(retest.checks, "iter_check", unreadable)
+    finding.test_class = TC.TLS_CERTIFICATE.value
+    with pytest.raises(retest.RetestInconclusive, match="no certificate was read"):
+        retest.retest_finding(db, finding)
+
+
+def test_a_manual_finding_with_a_vector_is_rated_by_the_vector(
+    client, make_user, login, make_target
+) -> None:
+    """ "low" typed beside a 10.0 vector was stored as a confirmed low."""
+    target = make_target(ready=True)
+    login(make_user(Role.LEAD))
+    critical = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H"
+    r = client.post(
+        f"/api/targets/{target.id}/findings",
+        json={
+            "title": "SQL injection",
+            "severity": "low",
+            "cwe": "CWE-89",
+            "cvss4_vector": critical,
+        },
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["severity"] == "critical" and body["severity_confirmed"] is True
+    assert body["cvss4_score"] == 10.0 and body["priority"] in ("p1", "p0")
+    # Without a vector the tester's own rating stands, as before.
+    r = client.post(
+        f"/api/targets/{target.id}/findings",
+        json={"title": "Verbose banner", "severity": "low", "cwe": "CWE-200"},
+    )
+    assert r.json()["severity"] == "low" and r.json()["severity_confirmed"] is False

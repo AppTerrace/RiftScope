@@ -62,6 +62,30 @@ export function absoluteTime(iso: string | null): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 }
 
+/** A moment an authorization depends on (a window opening or closing), with
+ *  the zone it is shown in: "Nov 12, 2026, 2:05:00 PM GMT+1". Schedules are
+ *  set in UTC, so a window's time is never shown without its zone.
+ *  `timeZone` is the browser's unless given. */
+export function zonedTime(iso: string, timeZone?: string): string {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long", timeZone });
+}
+
+/** The same moment in UTC, "2026-11-12 13:05 UTC": what the server compares against. */
+export function utcTime(iso: string): string {
+  return `${new Date(iso).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+/** The short name of the zone a local date and time is read in on that day
+ *  ("CET" in winter, "CEST" in summer; "GMT+1" where the language has no name
+ *  for it). A date that cannot be read gives today's. */
+export function zoneName(local: string | Date = new Date(), timeZone?: string): string {
+  const at = new Date(local);
+  const parts = new Intl.DateTimeFormat(undefined, { timeZoneName: "short", timeZone }).formatToParts(
+    Number.isNaN(at.getTime()) ? new Date() : at,
+  );
+  return parts.find((p) => p.type === "timeZoneName")?.value ?? "local time";
+}
+
 /** How long something took: "42 s", "2 min 14 s", "1 hr 05 min". */
 export function formatDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

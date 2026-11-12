@@ -393,6 +393,9 @@ def usage_all(db: Session) -> dict[Limit, int]:
 
 
 def _feature_message(ent: Entitlements, feature: Feature) -> str:
+    if ent.edition is Edition.LEGACY:
+        # A license from before editions names modules, not an edition.
+        return f"{FEATURE_LABELS[feature]} is not included in this license"
     edition = needed_edition(feature)
     if feature in ADD_ONS:
         where = "Enterprise, or the Mobile add-on for Standard and Professional"

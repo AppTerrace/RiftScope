@@ -67,7 +67,7 @@ def list_reports(project_id: uuid.UUID, user: Reader, db: DbSession) -> list[Rep
     stmt = select(Report).where(Report.project_id == project_id).order_by(Report.created_at.desc())
     reports = list(db.scalars(stmt))
     current = freshness.current_findings(db, project_id) if reports else {}
-    return [report_out(r, freshness.up_to_date(r, current)) for r in reports]
+    return [report_out(r, freshness.up_to_date(r, current), viewer=user) for r in reports]
 
 
 @router.post(
@@ -100,13 +100,30 @@ def create_report(
                 )
         else:
             # Diff against the most recent prior report that covers these targets.
-            prior = db.execute(
-                select(Report.id, Report.scope_targets)
-                .where(Report.project_id == eng.id)
-                .order_by(Report.created_at.desc())
-            ).all()
-            base_id = next((rid for rid, scope in prior if _covers(scope, targets)), None)
-            base = db.get(Report, base_id) if base_id else None
+            # One exception: a delta that still says what the findings say now
+            # is this very delta, generated a minute ago in the other language
+            # or as a Word file. It recorded today's state, so diffed against
+            # it this rendition would read "no changes" where that one listed
+            # them — it is given the same base instead.
+            covering = [
+                r
+                for r in db.scalars(
+                    select(Report)
+                    .where(Report.project_id == eng.id)
+                    .order_by(Report.created_at.desc())
+                )
+                if _covers(r.scope_targets, targets)
+            ]
+            current = freshness.current_findings(db, eng.id) if covering else {}
+            for prior in covering:
+                if prior.kind == ReportKind.DELTA and freshness.up_to_date(prior, current):
+                    earlier = db.get(Report, prior.base_report_id) if prior.base_report_id else None
+                    if earlier is not None and _covers(earlier.scope_targets, targets):
+                        base = earlier
+                        break
+                    continue  # a delta with no base of its own: look further back
+                base = prior
+                break
 
     try:
         rendered = generate(
@@ -180,7 +197,7 @@ def _get_report(db: DbSession, user: User, report_id: uuid.UUID, with_data: bool
 def get_report(report_id: uuid.UUID, user: Reader, db: DbSession) -> ReportOut:
     report = _get_report(db, user, report_id)
     current = freshness.current_findings(db, report.project_id)
-    return report_out(report, freshness.up_to_date(report, current))
+    return report_out(report, freshness.up_to_date(report, current), viewer=user)
 
 
 @router.get("/reports/{report_id}/download")

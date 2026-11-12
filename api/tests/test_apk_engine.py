@@ -989,7 +989,15 @@ def test_a_rule_switched_off_reports_nothing(run):
         "complete": True,
         "detail": "",
         "notes": [],
+        # Said, so that what the rule reported for an earlier build is not
+        # taken as gone: it was not asked about (app/apk/scope.py).
+        "disabled_rules": ["exported"],
     }
+    from app.apk.scope import looked
+
+    manifest = report.checks[apk_checks.MANIFEST]
+    assert looked(manifest, "debuggable") is True
+    assert looked(manifest, "exported:service:com.example.app.Sync") is False
 
 
 def test_overrides_are_validated_and_kept_only_where_they_differ():
@@ -1728,3 +1736,144 @@ def test_a_value_given_again_for_newer_android_is_the_one_in_force():
     assert _sdk_only(config()) == 0  # the default
     assert _sdk_only(config(sdk=23)) == 23  # values-v23
     assert _sdk_only(config(sdk=23, density=480)) == 0  # values-xxhdpi-v23: not for every device
+
+
+# ── What the November 2026 review found: time, memory, and "not looked" ──────
+
+
+def _dex_time_bomb(n_classes: int = 65_536) -> bytes:
+    """A DEX whose 65,536 type names each point into 64 kB of invalid UTF-8,
+    and whose classes share one list of 256 interfaces: every class costs a
+    great deal to read once the string cache is full."""
+    import struct
+
+    n_types = 65_536
+    n_strings = n_types + 1
+    string_ids = 0x70
+    type_ids = string_ids + n_strings * 4
+    method_ids = type_ids + n_types * 4
+    class_defs = method_ids + 8
+    type_list = class_defs + n_classes * 32
+    tlist = struct.pack("<I", 256) + b"".join(struct.pack("<H", 60_000 + i) for i in range(256))
+    verify_at = type_list + len(tlist)
+    verify = b"\x06verify\x00"
+    blob_at = verify_at + len(verify)
+    blob = b"\x80" * (n_types + 5 + 65_536 + 16)
+    total = blob_at + len(blob)
+    header = bytearray(0x70)
+    header[:8] = b"dex\n035\x00"
+    struct.pack_into("<I", header, 0x20, total)
+    struct.pack_into(
+        "<12I", header, 0x38, n_strings, string_ids, n_types, type_ids, 0, 0, 0, 0, 1, method_ids,
+        n_classes, class_defs,
+    )  # fmt: skip
+    sids = b"".join(struct.pack("<I", blob_at + i) for i in range(n_types))
+    sids += struct.pack("<I", verify_at)
+    tids = b"".join(struct.pack("<I", i) for i in range(n_types))
+    mids = struct.pack("<HHI", 0, 0, n_types)
+    cdefs = b"".join(
+        struct.pack(
+            "<8I",
+            i % n_types,
+            0,
+            (i * 7 + 3000) % n_types,
+            type_list if i >= 600 else 0,
+            0,
+            0,
+            0,
+            0,
+        )
+        for i in range(n_classes)
+    )
+    data = bytes(header) + sids + tids + mids + cdefs + tlist + verify + blob
+    assert len(data) == total
+    return data
+
+
+def test_a_dex_made_to_cost_minutes_is_read_in_seconds_and_said_to_be_unread() -> None:
+    """Under three megabytes (half a megabyte in the archive) held one analysis
+    slot for 464 seconds against a limit of 120."""
+    import time
+
+    from app.apk import content
+
+    data = _dex_time_bomb()
+    asked = 0
+
+    def deadline() -> None:
+        nonlocal asked
+        asked += 1
+
+    started = time.monotonic()
+    problems = content._scan_dex(content.Corpus(), "classes.dex", data, deadline)
+    assert time.monotonic() - started < 30
+    assert "it holds more text than can be read" in problems
+    assert asked > 100  # the time limit is asked throughout the class walk
+
+
+def test_the_entries_of_a_zip64_archive_are_counted_before_they_are_read(tmp_path) -> None:
+    """A ZIP64 end record is what an archive with a million entries has; not
+    following it left the limit to zipfile, after it had built them all."""
+    import struct
+
+    from app.apk.container import ApkArchive, ApkError, _count_entries
+
+    n = 150_000
+    entry = struct.pack(
+        "<4sHHHHHHIIIHHHHHII", b"PK\x01\x02", 20, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    )
+    path = tmp_path / "many.apk"
+    with open(path, "wb") as fh:
+        fh.write(entry * n)
+        fh.write(struct.pack("<4sQHHIIQQQQ", b"PK\x06\x06", 44, 45, 45, 0, 0, n, n, 46 * n, 0))
+        fh.write(struct.pack("<4sIQI", b"PK\x06\x07", 0, 46 * n, 1))
+        fh.write(
+            struct.pack(
+                "<4sHHHHIIH", b"PK\x05\x06", 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0
+            )
+        )
+    assert _count_entries(str(path), 100_000) == 100_001
+    with pytest.raises(ApkError, match="lists more than 100000 entries"):
+        ApkArchive(str(path))
+    # An ordinary archive is counted as before.
+    small = tmp_path / "app.apk"
+    small.write_bytes(clean_app())
+    assert 0 < _count_entries(str(small), 100_000) < 50
+
+
+def test_a_cleartext_flag_given_as_a_resource_is_not_read_as_absent(run):
+    """``cleartextTrafficPermitted="@bool/allow"``: the value is somewhere else.
+    It was taken as not set and the check called itself complete."""
+    res = b.Resources()
+    flag = res.add("bool", "allow_cleartext", True)
+    ref = res.add("xml", "network_security_config", "res/xml/nsc.xml")
+    xml = _nsc(b.el("base-config", cleartextTrafficPermitted=flag))
+    report = run(
+        clean_app(
+            application={"networkSecurityConfig": ref},
+            resources=res,
+            files={"res/xml/nsc.xml": xml},
+        )
+    )
+    network = report.checks[apk_checks.NETWORK]
+    assert network["complete"] is False
+    assert "sets cleartextTrafficPermitted from a resource (base-config)" in network["detail"]
+    # A literal value is read as before, and the check is complete.
+    literal = run(_with_nsc(_nsc(b.el("base-config", cleartextTrafficPermitted=True))))
+    assert literal.checks[apk_checks.NETWORK]["complete"] is True
+
+
+def test_a_very_long_url_costs_nothing_to_look_at() -> None:
+    import time
+
+    from app.apk.endpoints import MAX_URL_CHARS, EndpointSet, _strip
+
+    started = time.monotonic()
+    assert _strip("https://api.example.test/x" + ")" * 400_000) == "https://api.example.test/x"
+    assert _strip("https://api.example.test/items(1)") == "https://api.example.test/items(1)"
+    assert _strip("https://api.example.test/u/{id") == "https://api.example.test/u/{id}"
+    assert _strip('https://api.example.test/a",') == "https://api.example.test/a"
+    found = EndpointSet(("api.example.test",))
+    assert found.add_url("https://api.example.test/" + "a" * MAX_URL_CHARS) is False
+    assert found.add_url("https://api.example.test/v1/login") is True
+    assert time.monotonic() - started < 2

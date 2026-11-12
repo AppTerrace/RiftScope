@@ -33,6 +33,8 @@ class Form:
     action: str
     method: str  # upper-case; GET when the form names none
     fields: list[str] = field(default_factory=list)
+    # Whether it asks for a password (an <input type="password">).
+    password: bool = False
 
 
 @dataclass
@@ -41,6 +43,9 @@ class Document:
     forms: list[Form] = field(default_factory=list)
     resources: list[Resource] = field(default_factory=list)
     base_href: str = ""
+    # <meta http-equiv="…" content="…">, by the lower-cased http-equiv name:
+    # what the page says in place of a response header.
+    http_equiv: dict[str, str] = field(default_factory=dict)
 
 
 # tag -> the attribute that names what it loads
@@ -82,8 +87,14 @@ class _Reader(HTMLParser):
             self.doc.forms.append(self._form)
             if a.get("action"):
                 self.doc.resources.append(Resource("form", a["action"], a))
-        elif tag in _FIELD_TAGS and self._form is not None and a.get("name"):
-            self._form.fields.append(a["name"])
+        elif tag == "meta":
+            if a.get("http-equiv") and a.get("content"):
+                self.doc.http_equiv.setdefault(a["http-equiv"].lower(), a["content"])
+        elif tag in _FIELD_TAGS and self._form is not None:
+            if a.get("name"):
+                self._form.fields.append(a["name"])
+            if tag == "input" and a.get("type", "").lower() == "password":
+                self._form.password = True
         if tag in _RESOURCE_ATTR and a.get(_RESOURCE_ATTR[tag]):
             self.doc.resources.append(Resource(tag, a[_RESOURCE_ATTR[tag]], a))
 

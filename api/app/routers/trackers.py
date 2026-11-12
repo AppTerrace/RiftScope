@@ -177,10 +177,17 @@ def put_tracker(
     token = (body.token or "").strip()
     conn = service.connection_for(db, project_id)
     created = conn is None
-    # A token for one tracker is not a token for another.
+    # A token for one tracker is not a token for another — nor for another
+    # server. The stored token is write-only; kept across a change of address,
+    # it would be sent to wherever the new address points.
     if (conn is None or conn.provider != body.provider) and not token:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "An API token is required to connect"
+        )
+    if conn is not None and not token and service.destination_changed(conn, config):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Enter the API token again: the saved one was given for another server",
         )
     if conn is None:
         conn = TrackerConnection(project_id=project_id, created_by=actor.id)

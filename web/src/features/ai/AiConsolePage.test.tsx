@@ -137,3 +137,111 @@ describe("AiConsolePage · an APK code review", () => {
     expect(screen.queryByRole("option", { name: "com.example.shop" })).not.toBeInTheDocument();
   });
 });
+
+describe("AiConsolePage · what approving applies", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const serve = (proposals: AiProposal[], extra: (path: string) => unknown = () => undefined) =>
+    stubApi((_method, path) => {
+      if (path === "/ai") return STATUS;
+      if (path === "/ai/agents") return [];
+      if (path.startsWith("/ai/proposals")) return proposals;
+      return extra(path);
+    });
+
+  const triage: AiProposal = {
+    ...proposal("s", "pending", "Catalog triage — 2 approve, 1 exclude"),
+    agent: "spec",
+    subject_type: "spec_document",
+    subject_id: "spec1",
+    proposed: {
+      dispositions: [
+        { function_id: "fn1", disposition: "approve", data_sensitivity: "confidential", reason: "Returns user records" },
+        { function_id: "fn2", disposition: "approve", data_sensitivity: "restricted", reason: "Deletes an account" },
+        { function_id: "fn3", disposition: "exclude", data_sensitivity: "public", reason: "Health probe" },
+      ],
+      notes: ["Two functions share a path prefix."],
+    },
+  };
+  const fn = (id: string, method: string, path: string, name: string, status = "pending") => ({
+    id,
+    spec_document_id: "spec1",
+    target_id: "t1",
+    name,
+    method,
+    path,
+    params: [],
+    role_required: "",
+    data_sensitivity: "internal",
+    business_rules: "",
+    source_section: "",
+    status,
+    created_at: "2026-10-27T12:00:00Z",
+  });
+
+  it("lists every function a pending catalog proposal would decide, without a click", async () => {
+    const calls = serve([triage], (path) =>
+      path === "/specs/spec1"
+        ? {
+            id: "spec1",
+            functions: [
+              fn("fn1", "GET", "/api/users", "List users"),
+              fn("fn2", "DELETE", "/api/users/{id}", "Delete user", "excluded"),
+              fn("fn3", "GET", "/healthz", "Health"),
+            ],
+          }
+        : undefined,
+    );
+    renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
+
+    const table = await screen.findByRole("table", { name: "Proposed decisions" });
+    await within(table).findByText("/api/users");
+    expect(calls).toContain("GET /specs/spec1");
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent(/GET \/api\/users.*List users.*Approve.*Confidential.*Returns user records/);
+    expect(rows[1]).toHaveTextContent(/DELETE \/api\/users\/\{id\}.*Approve.*Restricted.*Deletes an account/);
+    // Somebody decided this one since: approving leaves it alone, and says so.
+    expect(rows[1]).toHaveTextContent("Already excluded: left as it is");
+    expect(rows[2]).toHaveTextContent(/GET \/healthz.*Exclude.*Public.*Health probe/);
+    expect(screen.getByText("Two functions share a path prefix.")).toBeInTheDocument();
+    expect(screen.queryByText(/item\(s\)/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  });
+
+  it("still lists the functions, by id, when the catalog cannot be read", async () => {
+    serve([triage]);
+    renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
+    const table = await screen.findByRole("table", { name: "Proposed decisions" });
+    expect(await within(table).findByText("fn2")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("listed by id only");
+  });
+
+  it("shows the text a remediation proposal writes to the finding in full, and each reference as text", async () => {
+    const fix = `Validate the invoice owner on the server. ${"Check the session's tenant against the invoice's. ".repeat(40)}End of fix.`;
+    const references = [
+      "https://owasp.org/Top10/A01_2021-Broken_Access_Control/",
+      "javascript:alert(document.domain)",
+    ];
+    serve([
+      {
+        ...proposal("m", "pending", "Remediation — CWE-639"),
+        agent: "remediation",
+        proposed: { summary: "Enforce ownership.", short_term: "", permanent_fix: fix, references },
+      },
+    ]);
+    renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
+
+    expect(fix.length).toBeGreaterThan(1600);
+    const shown = await screen.findByText(fix);
+    expect(shown).toHaveTextContent("End of fix.");
+    // It is this field, not the summary, that approval writes.
+    expect(screen.getByText(/approving writes this to the finding's fix note/).parentElement).toHaveTextContent(
+      /^permanent fix/,
+    );
+    for (const url of references) expect(screen.getByText(url)).toBeInTheDocument();
+    // Model output: never a link, whatever it claims to point at.
+    expect(screen.queryAllByRole("link").filter((a) => references.includes(a.getAttribute("href") ?? ""))).toEqual([]);
+    expect(screen.queryByText(/item\(s\)/)).not.toBeInTheDocument();
+  });
+});

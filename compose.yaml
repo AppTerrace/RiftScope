@@ -32,6 +32,13 @@ services:
       RS_OIDC_CLIENT_ID: ${RS_OIDC_CLIENT_ID:-}
       RS_OIDC_CLIENT_SECRET: ${RS_OIDC_CLIENT_SECRET:-}
       RS_OIDC_PROVIDER_NAME: ${RS_OIDC_PROVIDER_NAME:-SSO}
+      # Unknown SSO users are refused unless this is on; the role they then get.
+      RS_OIDC_AUTO_PROVISION: ${RS_OIDC_AUTO_PROVISION:-false}
+      RS_OIDC_DEFAULT_ROLE: ${RS_OIDC_DEFAULT_ROLE:-Developer}
+      # Turn off once SSO is live, so the only way in is the identity provider.
+      RS_PASSWORD_LOGIN_ENABLED: ${RS_PASSWORD_LOGIN_ENABLED:-true}
+      # Blank = follow RS_PUBLIC_URL: session cookies are Secure behind https.
+      RS_COOKIE_SECURE: ${RS_COOKIE_SECURE:-}
       # Notifications: SMTP relay for email channels (blank host = email off),
       # and the two switches that relax the webhook / Jira SSRF guard.
       RS_SMTP_HOST: ${RS_SMTP_HOST:-}

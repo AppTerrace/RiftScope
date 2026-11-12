@@ -467,7 +467,8 @@ def test_rejected_user_changes_write_no_audit_entry(client, make_user, login, db
     assert (
         client.post("/api/users", json={"email": admin.email, "role": "Tester"}).status_code == 409
     )
-    assert db.query(AuditLog).count() == 0
+    # Only the admin's sign-in is in the log.
+    assert [e.action for e in db.query(AuditLog)] == ["auth.login"]
 
 
 def test_password_change_is_audited_without_the_password(client, make_user, login, db) -> None:
@@ -514,3 +515,64 @@ def test_audit_ip_comes_from_the_proxy_not_the_client(
     assert r.status_code == 201
     (entry,) = _audit(db, "organization.create")
     assert entry.ip == expected
+
+
+def test_a_client_viewer_is_told_who_is_assigned_by_name_only(
+    client, make_user, login, make_target, db, org
+) -> None:
+    """The staff roster is withheld from client viewers (GET /assignees); a
+    finding must not hand it over one assignee at a time."""
+    from app.enums import Confidence, ScanEngine, Severity
+    from app.models import Finding, Report
+
+    target = make_target(ready=True)
+    tester = make_user(Role.TESTER, email="tester-staff@example.test")
+    nameless = make_user(Role.LEAD, email="nameless-lead@example.test")
+    nameless.name = ""
+    finding = Finding(
+        project_id=target.project_id,
+        target_id=target.id,
+        fingerprint="f" * 64,
+        title="Something",
+        severity=Severity.LOW,
+        confidence=Confidence.HIGH,
+        engine=ScanEngine.BASELINE,
+        assignee_id=tester.id,
+    )
+    report = Report(
+        project_id=target.project_id,
+        kind="technical",
+        format="json",
+        lang="en",
+        title="Technical report",
+        filename="r.json",
+        content_type="application/json",
+        size=2,
+        data=b"{}",
+        finding_count=1,
+        generated_by=nameless.id,
+    )
+    db.add_all([finding, report])
+    db.commit()
+
+    login(make_user(Role.LEAD, email="lead-reads@example.test"))
+    staff_view = client.get(f"/api/findings/{finding.id}").json()["assignee"]
+    assert staff_view["email"] == tester.email and staff_view["role"] == "Tester"
+    listed = client.get(f"/api/projects/{target.project_id}/reports").json()
+    assert listed[0]["generated_by_name"] == nameless.email
+
+    viewer = make_user(Role.CLIENT_VIEWER, email="viewer-c@example.test", organization_id=org.id)
+    login(viewer)
+    r = client.get(f"/api/findings/{finding.id}")
+    assert r.status_code == 200, r.text
+    assert r.json()["assignee"] == {
+        "id": str(tester.id),
+        "name": tester.name,
+        "email": None,
+        "role": None,
+    }
+    assert tester.email not in r.text
+    listed = client.get(f"/api/projects/{target.project_id}/reports")
+    assert listed.status_code == 200 and nameless.email not in listed.text
+    one = client.get(f"/api/reports/{report.id}")
+    assert one.status_code == 200 and nameless.email not in one.text

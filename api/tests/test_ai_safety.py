@@ -1081,3 +1081,56 @@ def test_promotion_refuses_what_is_not_general_guidance(client, make_user, login
     r = client.post(f"/api/ai/proposals/{rating['id']}/promote", json={"replace": True})
     assert r.status_code == 409 and "only a remediation proposal" in r.json()["detail"]
     assert client.post(f"/api/ai/proposals/{uuid.uuid4()}/promote", json={}).status_code == 404
+
+
+# ── Credential shapes the November 2026 review found left in the clear ───────
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        ("user=admin&pass=S3cretPass!", "S3cretPass!"),
+        ('{"pass":"S3cretPass!","name":"x"}', "S3cretPass!"),
+        ("curl -u admin:S3cretPass! https://h.test/x", "S3cretPass!"),
+        ("curl --user 'admin:S3cret Pass' https://h.test/x", "S3cret Pass"),
+        ("GET /maps?key=abcd1234efgh5678&q=1", "abcd1234efgh5678"),
+        ("GET /x?auth=tok_live_998877&y=2", "tok_live_998877"),
+        ("GET /x?a=1&sig=ZmFrZXNpZ25hdHVyZQ&b=2", "ZmFrZXNpZ25hdHVyZQ"),
+        ("Ocp-Apim-Subscription-Key: 0123456789abcdef0123456789abcdef", "0123456789abcdef"),
+        ("X-Vault-Token: hvs.CAESIJlU9EXAMPLE", "hvs.CAESIJlU9EXAMPLE"),
+        ("key sk-proj-AbCdEfGhIjKlMnOpQrStUvWx1234567890 leaked", "AbCdEfGhIjKlMnOp"),
+        ("glpat-AbCdEfGhIjKlMnOpQrSt", "AbCdEfGhIjKlMnOpQrSt"),
+        ("remember_me=abcdef1234567890; Path=/", "abcdef1234567890"),
+        # A placeholder elsewhere in the match does not switch the rule off.
+        ("Cookie: auth=SESSIONVALUE123; note=[REDACTED:x]", "SESSIONVALUE123"),
+        ('"password": "hunter2-and [REDACTED:x]"', "hunter2-and"),
+    ],
+)
+def test_more_credential_shapes_are_masked(text: str, secret: str) -> None:
+    for skip in (shared_redaction.MODEL_SKIP, shared_redaction.EVIDENCE_SKIP):
+        out = shared_redaction.redact(text, skip=skip)
+        assert secret not in out.text, out.text
+        assert "[REDACTED:" in out.text and out.total >= 1
+
+
+def test_the_new_rules_leave_ordinary_evidence_alone() -> None:
+    plain = [
+        '{"passenger_count": 3, "author": "Jane", "keyboard": "us", "signal": "ok"}',
+        "The monkey has a bypass; compass points north. key findings: none",
+        "Content-Type: text/html\nCache-Control: no-store\nX-Request-Id: 12345",
+        '{"key": "color", "value": "red"}',
+        "Allow: GET, PUT; Keep-Alive: timeout=5",
+        "GET /.env -> HTTP 200 (text/plain); 21 characters, SHA-256 0123456789abcdef…",
+    ]
+    for text in plain:
+        out = shared_redaction.redact(text, skip=shared_redaction.EVIDENCE_SKIP)
+        assert out.text == text and out.total == 0, out.text
+
+
+def test_what_is_already_masked_is_neither_masked_again_nor_counted_again() -> None:
+    once = shared_redaction.redact(
+        "Cookie: sid=abcdef123456\napikey=ZZZZ1111YYYY2222\npass=hunter22"
+    )
+    twice = shared_redaction.redact(once.text)
+    assert twice.text == once.text and twice.total == 0
+    assert "]]" not in once.text

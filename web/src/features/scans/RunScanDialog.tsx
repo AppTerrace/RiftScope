@@ -13,7 +13,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   Badge,
@@ -62,6 +62,7 @@ const PASSIVE: TestClass[] = [
   "tls_certificate",
   "well_known_files",
   "page_content",
+  "client_scripts",
 ];
 const ACTIVE: TestClass[] = [
   ...PASSIVE,
@@ -70,6 +71,7 @@ const ACTIVE: TestClass[] = [
   "open_redirect",
   "http_methods",
   "api_exposure",
+  "host_header",
 ];
 const PRESET: Record<ScanIntensity, TestClass[]> = {
   passive: PASSIVE,
@@ -185,7 +187,8 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
       invalidate();
     },
     onError: (e) => {
-      if (!(e instanceof ApiError && e.status === 409 && errorReasons(e).length)) {
+      // A 409 is a refusal with reasons: the form shows it (PlanRefusal).
+      if (!(e instanceof ApiError && e.status === 409)) {
         toast("Couldn't plan scan", { tone: "error", description: (e as ApiError).message });
       }
     },
@@ -276,6 +279,10 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
 
   const blocked = plan.error instanceof ApiError && plan.error.status === 409;
   const blockReasons = blocked ? errorReasons(plan.error) : [];
+  // The gate answers with its reasons as a list. Any other 409 (the kill
+  // switch, a destructive scan the project has not granted) is one sentence.
+  const gateRefused =
+    blocked && Array.isArray(((plan.error as ApiError).detail as { reasons?: unknown } | null)?.reasons);
   const canApprove = can("scans:run");
 
   return (
@@ -606,17 +613,10 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
             />
 
             {blocked && (
-              <div className="rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-danger-weak p-3">
-                <div className="text-sm font-medium text-fg">The gate refused this scan</div>
-                <ul className="mt-1.5 space-y-1">
-                  {blockReasons.map((r) => (
-                    <li key={r} className="flex items-start gap-1.5 text-xs text-fg-muted">
-                      <X className="mt-0.5 size-3 shrink-0 text-danger" />
-                      {r}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <PlanRefusal
+                title={gateRefused ? "The gate refused this scan" : "This scan was not planned"}
+                reasons={blockReasons}
+              />
             )}
 
             <p className="border-t border-border pt-3 font-mono text-2xs text-fg-subtle uppercase">
@@ -628,6 +628,30 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Why "Build plan" was refused. It sits at the end of a form that scrolls and
+ *  no toast says it, so it brings itself into view and is announced. */
+function PlanRefusal({ title, reasons }: { title: string; reasons: string[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.scrollIntoView({ block: "nearest" }), []);
+  return (
+    <div
+      ref={ref}
+      role="alert"
+      className="rounded-[var(--radius-md)] border border-[color-mix(in_srgb,var(--danger)_40%,var(--border))] bg-danger-weak p-3"
+    >
+      <div className="text-sm font-medium text-fg">{title}</div>
+      <ul className="mt-1.5 space-y-1">
+        {reasons.map((r) => (
+          <li key={r} className="flex items-start gap-1.5 text-xs text-fg-muted">
+            <X className="mt-0.5 size-3 shrink-0 text-danger" />
+            {r}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

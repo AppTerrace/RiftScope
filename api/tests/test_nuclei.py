@@ -447,3 +447,35 @@ def test_templates_upload_is_read_with_a_bound(client, make_user, login, monkeyp
     )
     assert r.status_code == 413
     assert nuclei.resolve_templates_dir(db=None) is None
+
+
+def test_a_byte_that_is_not_utf8_does_not_lose_the_run(tmp_path, monkeypatch) -> None:
+    """Nuclei prints what the target sent. One undecodable byte used to end
+    the reader thread: the process then blocked on a full pipe until its time
+    limit and nothing it had printed was parsed."""
+    import stat
+
+    from app.scanning.engines import NucleiEngine
+
+    fake = tmp_path / "nuclei"
+    line = (
+        '{"template-id":"t1","info":{"name":"Thing \\ufffd","severity":"low"},'
+        '"matched-at":"http://t.test/x","host":"t.test"}'
+    )
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        f"sys.stdout.buffer.write(b'\\xff\\xfe not text\\n' + {line!r}.encode() + b'\\n')\n"
+        "sys.stderr.buffer.write(b'[INF] banner \\xe9\\n')\n"
+    )
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    engine = NucleiEngine()
+    monkeypatch.setattr(engine, "is_available", lambda: True)
+    monkeypatch.setattr(engine, "command", lambda *a, **k: [str(fake)])
+    templates = tmp_path / "templates"
+    templates.mkdir()
+    result = engine.run(
+        "http://t.test", "http://127.0.0.1:1", templates_dir=str(templates), timeout=20
+    )
+    assert not result.timed_out, result.detail
+    assert [f.title for f in result.findings] == ["Thing \ufffd"]

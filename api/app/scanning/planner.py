@@ -27,7 +27,16 @@ from app.models import Target
 from app.scanning import crawl as crawling
 from app.scanning import settings as scan_settings
 from app.scanning import target_settings
-from app.scanning.checks import GRAPHQL_PATHS, WELL_KNOWN_REQUESTS
+from app.scanning.checks import (
+    CORS_LOOKALIKE_REQUESTS,
+    GRAPHQL_PATHS,
+    MAX_PAGE_ATTEMPTS,
+    MAX_REDIRECT_BYPASS_PARAMS,
+    MAX_REDIRECT_HOPS,
+    MAX_SCRIPT_FETCHES,
+    MAX_SOURCE_MAP_PROBES,
+    WELL_KNOWN_REQUESTS,
+)
 from app.scanning.settings import ScanSettings, format_duration
 from app.scanning.tls_check import MAX_PROBES as TLS_MAX_PROBES
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
@@ -55,6 +64,9 @@ _PASSIVE_CHECKS = [
     TestClass.WELL_KNOWN_FILES,
     # Reads the page already fetched: sends nothing of its own.
     TestClass.PAGE_CONTENT,
+    # The script files the page itself loads, from the target only: what a
+    # browser fetches on its first visit, nothing crafted.
+    TestClass.CLIENT_SCRIPTS,
 ]
 # Active = passive plus benign probes that send crafted parameters/paths.
 _ACTIVE_CHECKS = [
@@ -64,6 +76,8 @@ _ACTIVE_CHECKS = [
     TestClass.OPEN_REDIRECT,
     TestClass.HTTP_METHODS,
     TestClass.API_EXPOSURE,
+    # One GET with forwarded-host headers naming a host of ours.
+    TestClass.HOST_HEADER,
 ]
 # Thorough = active plus wider enumeration (directories, sensitive files).
 _THOROUGH_CHECKS = [
@@ -93,6 +107,7 @@ _PAGE_CHECKS = frozenset(
         TestClass.BANNER_DISCLOSURE,
         TestClass.INSECURE_COOKIES,
         TestClass.PAGE_CONTENT,
+        TestClass.CLIENT_SCRIPTS,
     }
 )
 
@@ -113,7 +128,9 @@ def estimate_requests(
     present = set(checks)
     per_url = 0
     if present & _PAGE_CHECKS:
-        per_url += 1  # one shared GET
+        per_url += MAX_PAGE_ATTEMPTS  # one shared GET, asked again once if unanswered
+    if TestClass.SECURITY_HEADERS in present:
+        per_url += MAX_REDIRECT_HOPS  # a page that redirects is followed, on its site
     if TestClass.CORS_MISCONFIG in present:
         per_url += 2  # a foreign Origin, then a null one
     if TestClass.HTTP_METHODS in present:
@@ -122,7 +139,23 @@ def estimate_requests(
         per_url += len(wordlists.reflection_params)
     if TestClass.OPEN_REDIRECT in present:
         per_url += len(wordlists.redirect_params)
+        # A parameter that steers a redirect is asked again, in two more forms.
+        per_url += 2 * MAX_REDIRECT_BYPASS_PARAMS
+    if present & {TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT} and not (
+        present & _PAGE_CHECKS
+    ):
+        # The page without the probe, to see what the parameter changed (an
+        # error, a database message, a redirect). Shared between the two.
+        per_url += MAX_PAGE_ATTEMPTS
     host = 0
+    if TestClass.CORS_MISCONFIG in present:
+        host += CORS_LOOKALIKE_REQUESTS  # look-alike origins: once per run
+    if TestClass.CLIENT_SCRIPTS in present:
+        # The target's own script files and their source maps: a number per
+        # run, however many pages name them.
+        host += MAX_SCRIPT_FETCHES + MAX_SOURCE_MAP_PROBES
+    if TestClass.HOST_HEADER in present:
+        host += 1
     if TestClass.VERBOSE_ERRORS in present:
         host += 1
     if TestClass.TRANSPORT_SECURITY in present:

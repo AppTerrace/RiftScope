@@ -1,11 +1,14 @@
+import logging
 from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import api_tokens as token_auth
+from app.body_limit import BodyLimitMiddleware
 from app.config import get_settings
 from app.routers import (
     ai,
@@ -35,14 +38,16 @@ from app.routers import (
     users,
 )
 
+log = logging.getLogger("riftscope")
+
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 CSRF_HEADER = "x-riftscope-csrf"
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    if settings.is_production and settings.secret_key.startswith("dev-"):
-        raise RuntimeError("RS_SECRET_KEY must be set in production")
+    if problem := settings.secret_key_problem:
+        raise RuntimeError(f"{problem}. Generate one with: openssl rand -hex 32")
     if settings.is_production and settings.is_dev_vendor_key:
         raise RuntimeError("RS_VENDOR_PUBLIC_KEY must be set to the real key in production")
 
@@ -58,6 +63,17 @@ def create_app() -> FastAPI:
     @app.exception_handler(LicenseBlock)
     async def _license_block(request: Request, exc: LicenseBlock) -> Response:
         return JSONResponse({"detail": exc.detail()}, status_code=403)
+
+    @app.exception_handler(DataError)
+    async def _unstorable_value(request: Request, exc: DataError) -> Response:
+        # A value the request's schema let through and the database cannot hold
+        # (a NUL character in a string, a number out of the column's range). It
+        # is the caller's input that is wrong, not the server.
+        log.warning("%s %s: unstorable value (%s)", request.method, request.url.path, exc.orig)
+        return JSONResponse(
+            {"detail": "The request holds a value that cannot be stored (a NUL character?)"},
+            status_code=422,
+        )
 
     @app.middleware("http")
     async def csrf_and_headers(
@@ -90,7 +106,7 @@ def create_app() -> FastAPI:
         session_cookie="rs_oidc",
         max_age=600,
         same_site="lax",
-        https_only=settings.cookie_secure,
+        https_only=settings.secure_cookies,
     )
     app.add_middleware(
         CORSMiddleware,
@@ -101,16 +117,22 @@ def create_app() -> FastAPI:
         # Paged lists carry their total here; a cross-origin UI must be able to read it.
         expose_headers=["X-Total-Count"],
     )
+    # Outermost: what a request may carry is settled before anything reads it.
+    app.add_middleware(BodyLimitMiddleware)
 
     @app.on_event("startup")
     def _startup_sync() -> None:
-        import logging
-
         from app.db import get_sessionmaker
         from app.resolutions_seed import seed_resolutions
         from app.scanning import dispatch, killswitch, runner
 
         embedded = not dispatch.is_external()
+        if embedded:
+            # Working directories of engine runs a killed process never removed
+            # (a ZAP plan holds an authenticated scan's session).
+            from app import workdirs
+
+            workdirs.sweep_stale()
         try:
             with get_sessionmaker()() as db:
                 killswitch.sync_from_db(db)
@@ -143,17 +165,21 @@ def create_app() -> FastAPI:
 
     @app.on_event("shutdown")
     def _shutdown() -> None:
+        from app import notify, sweeps
+
         loop = getattr(app.state, "scan_executor", None)
         if loop is not None:
             loop.stop(wait=5)
+        # The housekeeping threads end with the service: nothing goes on
+        # reading and writing the database after it has stopped serving.
+        sweeps.stop()
+        notify.stop_worker()
 
     @app.on_event("startup")
     def _startup_background() -> None:
         """Platform housekeeping: the configuration-history baseline, the
         notification sender and the hourly sweep. Like the hook above, this runs
         only when the server starts — never under the test client."""
-        import logging
-
         from app import notify, sweeps
         from app import scan_config_history as config_history
         from app.db import get_sessionmaker

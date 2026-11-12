@@ -95,12 +95,17 @@ cp deploy/offline.env.example deploy/offline.env
 
 You must set:
 
-- **`RS_SECRET_KEY`** — session signing secret. `openssl rand -hex 32`.
+- **`RS_SECRET_KEY`** — session signing secret. `openssl rand -hex 32`. The
+  API and the worker refuse to start on the placeholder from the example
+  file, and outside development on anything shorter than 32 characters.
 - **`RS_VENDOR_PUBLIC_KEY`** — the vendor Ed25519 **public** key (full PEM). The
   running system verifies every bundle and license against this. Production
   **refuses to start** on the bundled development key.
 - **`POSTGRES_PASSWORD`**, **`RS_ADMIN_EMAIL`**, **`RS_ADMIN_PASSWORD`**.
-- **`RS_PUBLIC_URL`** / **`RS_COOKIE_SECURE`** — set `true` behind TLS.
+- **`RS_PUBLIC_URL`** / **`RS_COOKIE_SECURE`** — session cookies are marked
+  Secure when the public URL is https; set `RS_COOKIE_SECURE` to `true` or
+  `false` only to overrule that. A placeholder or short `RS_ADMIN_PASSWORD` is
+  not used: a password is generated and printed once instead.
 
 `deploy/offline.env` holds secrets and is gitignored. Keep it `chmod 600`.
 
@@ -162,7 +167,9 @@ additions only.
 - `GET /api/system/entitlements` shows what is allowed and how much of each
   limit is used.
 
-The full model, the feature matrix and the license format are in
+The license is checked wherever work starts, not only where a plan is made:
+planning, approving, a queued scan starting, a schedule firing and a retest. The
+full model, the feature matrix and the license format are in
 [`docs/licensing.md`](../docs/licensing.md).
 
 ---

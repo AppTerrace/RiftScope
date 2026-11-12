@@ -308,3 +308,200 @@ def test_probe_headers_never_replace_the_session_credentials() -> None:
     client.auth = AuthSession(spec)
     client.get(f"https://{HOST}/", {"Authorization": "Bearer forged", "Origin": "https://x.test"})
     assert seen["Authorization"] == "Bearer real" and seen["Origin"] == "https://x.test"
+
+
+# ── What the November 2026 review found the checks getting wrong ─────────────
+
+
+def _by_path(pages: dict[str, tuple[int, dict[str, str], str]], default=(404, {}, "not found")):
+    def handler(method, url, headers):
+        return pages.get(urlsplit(url).path, default)
+
+    return handler
+
+
+def test_an_api_that_echoes_the_path_in_its_not_found_is_not_eleven_exposed_files() -> None:
+    """Every path answers 200 with JSON naming the path: no two bodies are the
+    same letter for letter, and each used to be reported as an exposed secret."""
+
+    def handler(method, url, headers):
+        path = urlsplit(url).path
+        body = f'{{"error": "not found", "path": "{path}", "status": 404}}'
+        return 200, {"Content-Type": "application/json"}, body
+
+    found, _ = _run(TestClass.SENSITIVE_FILES, handler)
+    assert found == []
+
+
+def test_a_catch_all_page_that_happens_to_hold_a_signature_is_not_that_file() -> None:
+    shell = (
+        "<!doctype html><html><head><title>Acme</title></head><body>"
+        "<h1>Our services: hosting, support</h1><div id=app></div></body></html>"
+    )
+    found, _ = _run(TestClass.SENSITIVE_FILES, lambda m, u, h: (200, {}, shell))
+    assert found == []  # was: /docker-compose.yml exposed ("services:")
+
+
+def test_an_exposed_file_is_reported_without_its_contents() -> None:
+    """The first lines of a credentials file are the credentials. The evidence
+    said them, and the redactor did not recognise them inside a quoted string."""
+    aws = (
+        "[default]\naws_access_key_id = AKIAIOSFODNN7EXAMPLE\n"
+        "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n"
+    )
+    htpasswd = "admin:$apr1$Yk3x9R0p$Zs1vVxSecretHashGoesHere0\n"
+    pages = {
+        "/.aws/credentials": (200, {"Content-Type": "text/plain"}, aws),
+        "/.htpasswd": (200, {"Content-Type": "text/plain"}, htpasswd),
+    }
+    found, _ = _run(TestClass.SENSITIVE_FILES, _by_path(pages))
+    assert sorted(f.endpoint for f in found) == ["/.aws/credentials", "/.htpasswd"]
+    for f in found:
+        assert f.severity == Severity.HIGH
+        for secret in ("wJalrXUtnFEMI", "AKIAIOSFODNN7", "$apr1$", "SecretHash"):
+            assert secret not in f.evidence, f.evidence
+        assert "HTTP 200" in f.evidence and "SHA-256" in f.evidence
+    by_path = {f.endpoint: f for f in found}
+    assert "contains 'aws_access_key_id'" in by_path["/.aws/credentials"].evidence
+    assert f"{len(htpasswd)} characters" in by_path["/.htpasswd"].evidence
+
+
+def test_a_redirect_is_not_judged_for_document_headers_but_the_page_it_leads_to_is() -> None:
+    """The root answers 302 to /login. Eight "missing header" findings about the
+    redirect were noise; the login page is what a visitor gets."""
+    good = {
+        "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "same-origin",
+        "Strict-Transport-Security": "max-age=31536000",
+        "Permissions-Policy": "geolocation=()",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
+    }
+    pages = {
+        "/": (302, {"Location": "/login"}, ""),
+        "/login": (200, {"Content-Type": "text/html", **good}, "<html>sign in</html>"),
+    }
+    found, client = _run(TestClass.SECURITY_HEADERS, _by_path(pages))
+    assert found == [] and client.request_count == 2
+
+    # The landing page lacks them: reported, at the path that was scanned, and
+    # the evidence says where they were looked for.
+    pages["/login"] = (200, {"Content-Type": "text/html"}, "<html>sign in</html>")
+    found, _ = _run(TestClass.SECURITY_HEADERS, _by_path(pages))
+    assert {f.param for f in found} >= {"content-security-policy", "x-content-type-options"}
+    assert all(f.endpoint == "/" for f in found)
+    assert all("/login" in f.evidence for f in found)
+
+    # HSTS on the redirect itself counts: it is about the connection.
+    pages["/"] = (302, {"Location": "/login", "Strict-Transport-Security": "max-age=31536000"}, "")
+    found, _ = _run(TestClass.SECURITY_HEADERS, _by_path(pages))
+    assert "strict-transport-security" not in {f.param for f in found}
+
+    # A redirect off this site is followed nowhere and judged for HSTS only.
+    off = {"/": (301, {"Location": "https://www.other.example/"}, "")}
+    found, client = _run(TestClass.SECURITY_HEADERS, _by_path(off))
+    assert [f.param for f in found] == ["strict-transport-security"]
+    assert client.request_count == 1
+
+
+def test_a_header_sent_twice_is_read_as_a_browser_reads_it() -> None:
+    assert weak_header_value("x-content-type-options", "nosniff, nosniff") is None
+    assert weak_header_value("x-content-type-options", "nosniff") is None
+    assert weak_header_value("x-content-type-options", "sniff, nosniff") is not None
+    assert weak_header_value("x-frame-options", "SAMEORIGIN, SAMEORIGIN") is None
+    assert weak_header_value("x-frame-options", "DENY, SAMEORIGIN") is None
+    assert weak_header_value("x-frame-options", "ALLOW-FROM https://a.example") is not None
+    assert weak_header_value("x-frame-options", "ALLOWALL, DENY") is not None
+
+
+def test_only_strict_dynamic_makes_host_sources_harmless() -> None:
+    csp = "content-security-policy"
+    # A nonce turns off 'unsafe-inline' — not a wildcard beside it.
+    assert "*" in (weak_header_value(csp, "script-src 'nonce-abc' *") or "")
+    assert "https:" in (weak_header_value(csp, "script-src 'nonce-abc' https:") or "")
+    assert weak_header_value(csp, "script-src 'nonce-abc' 'strict-dynamic' https: *") is None
+    assert weak_header_value(csp, "script-src 'nonce-abc' 'unsafe-inline'") is None
+    assert weak_header_value(csp, "script-src 'self'") is None
+    assert weak_header_value(csp, "script-src 'self' 'unsafe-inline'") is not None
+    # Two policies: a resource must pass both, so the strict one decides.
+    assert weak_header_value(csp, "script-src * 'unsafe-inline', script-src 'self'") is None
+    assert weak_header_value(csp, "script-src *, default-src *") is not None
+
+
+def test_a_page_that_is_down_is_not_a_parameter_that_breaks_it() -> None:
+    down = lambda m, u, h: (503, {"Content-Type": "text/html"}, "<html>maintenance</html>")  # noqa: E731
+    found, _ = _run(TestClass.INPUT_REFLECTION, down)
+    assert found == []
+
+    def breaks_on_quote(method, url, headers):
+        if "%22" in url or '"' in url:
+            return 500, {"Content-Type": "text/html"}, "<html>error</html>"
+        return 200, {"Content-Type": "text/html"}, "<html>ok</html>"
+
+    found, _ = _run(TestClass.INPUT_REFLECTION, breaks_on_quote)
+    assert found and found[0].title.endswith("triggers a server error")
+
+
+def test_a_cookie_removed_with_a_past_expiry_is_not_a_cookie_being_set() -> None:
+    cookies = (
+        "sid=1; Secure; HttpOnly; SameSite=Lax\n"
+        "old=gone; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"
+    )
+    found, _ = _run(TestClass.INSECURE_COOKIES, _page({"Set-Cookie": cookies}))
+    assert found == []
+    # A real expiry in the future is still a cookie being set.
+    live = "pref=1; Expires=Wed, 21 Oct 2099 07:28:00 GMT"
+    found, _ = _run(TestClass.INSECURE_COOKIES, _page({"Set-Cookie": live}))
+    assert len(found) == 1
+
+
+def test_severity_and_cvss_say_the_same_thing() -> None:
+    """A report that says "High" beside a 6.5, or "Low" beside a 5.3, has to be
+    explained to its reader. Every finding the checks make against a target
+    with something wrong everywhere must agree with its own vector."""
+    from cvss import CVSS3
+
+    def band(score: float) -> str:
+        for name, top in (("info", 0.0), ("low", 3.9), ("medium", 6.9), ("high", 8.9)):
+            if score <= top:
+                return name
+        return "critical"
+
+    def everything_wrong(method, url, headers):
+        path = urlsplit(url).path
+        origin = headers.get("Origin", "")
+        base = {
+            "Content-Type": "text/html",
+            "Server": "Apache/2.4.49 (Unix) OpenSSL/1.0.1e PHP/5.4.1",
+            "Set-Cookie": "sid=abc123456",
+            "Allow": "GET, PUT, DELETE, TRACE",
+        }
+        if origin:
+            base["Access-Control-Allow-Origin"] = origin
+            base["Access-Control-Allow-Credentials"] = "true"
+        if path in ("/swagger.json", "/openapi.json"):
+            return 200, {"Content-Type": "application/json"}, '{"openapi":"3.0.0","paths":{}}'
+        if path == "/.env":
+            return 200, {"Content-Type": "text/plain"}, "DB_PASSWORD=hunter2\n"
+        if path == "/graphql":
+            return 200, {"Content-Type": "application/json"}, '{"data":{"__schema":{"types":[]}}}'
+        if path not in ("/", ""):
+            return 404, {"Content-Type": "text/html"}, "<html>Traceback (most recent call last)"
+        body = '<html><script src="https://cdn.other.example/a.js"></script></html>'
+        return 200, base, body
+
+    wrong: list[str] = []
+    seen = 0
+    for tc in TestClass:
+        if tc.value in ("nuclei", "zap", "tls_certificate"):
+            continue
+        for f in _run(tc, everything_wrong)[0]:
+            seen += 1
+            if not f.cvss_vector:
+                continue
+            score = float(CVSS3(f.cvss_vector).scores()[0])
+            if band(score) != f.severity.value:
+                wrong.append(f"{f.title}: {f.severity.value} with {score} ({f.cvss_vector})")
+    assert seen >= 15, seen
+    assert wrong == []

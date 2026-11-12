@@ -268,6 +268,8 @@ export type TestClass =
   | "well_known_files"
   | "page_content"
   | "api_exposure"
+  | "client_scripts"
+  | "host_header"
   | "nuclei"
   | "zap";
 
@@ -437,7 +439,7 @@ export interface Finding {
   cvss4_proposed_vector: string;
   severity_confirmed: boolean;
   priority: Priority | null;
-  assignee: Assignee | null;
+  assignee: FindingAssignee | null;
   fix_note: string;
   test_class: string;
   is_manual: boolean;
@@ -456,6 +458,13 @@ export interface Assignee {
   email: string;
   role: Role;
 }
+
+/** Who a finding is assigned to, as the API shows it to the signed-in user: a
+ *  client viewer is given the name only (address and role are null). */
+export type FindingAssignee = Pick<Assignee, "id" | "name"> & {
+  email: string | null;
+  role: Role | null;
+};
 
 export interface FindingRow {
   id: string;
