@@ -195,4 +195,6 @@ export interface ApkRule {
   default_cwe: string;
   default_owasp: string;
   origin: "builtin" | "overridden" | "disabled";
+  /** The apk-rules release that classifies this rule; null = built in. */
+  source?: { package: string; version: string; released_at: string } | null;
 }

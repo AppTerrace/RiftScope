@@ -317,10 +317,15 @@ def test_scan_engines_endpoint(client, make_user, login) -> None:
 @pytest.fixture(autouse=True)
 def _isolated_offline(monkeypatch, tmp_path):
     """Keep each test's uploaded/extracted templates in a fresh dir, and default the
-    bundle lookup to absent (tests that need it override this)."""
+    bundle lookup to absent (tests that need it override this), with no
+    definition package installed: these tests resolve templates with no database."""
+    from app.offline import packages
+
     monkeypatch.setattr(get_settings(), "offline_data_dir", str(tmp_path))
     monkeypatch.setattr(get_settings(), "nuclei_templates_dir", "")
     monkeypatch.setattr(nuclei.offline_service, "active_content_path", lambda db, kind: None)
+    monkeypatch.setattr(nuclei.offline_service, "active_bundle", lambda db: None)
+    monkeypatch.setattr(packages, "active_one", lambda db, package: None)
 
 
 def _templates_zip(entries=("http/cves/demo.yaml",)) -> bytes:

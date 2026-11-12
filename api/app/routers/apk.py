@@ -65,6 +65,7 @@ from app.schemas import (
     ApkEndpointsImportIn,
     ApkRuleIn,
     ApkRuleOut,
+    DefinitionSourceOut,
     FindingRowOut,
     SpecDocumentDetailOut,
 )
@@ -106,6 +107,7 @@ class _Inputs:
 
     hosts: tuple[str, ...]  # the project's network targets: the app's own backends
     overrides: dict  # what the operator changed about the APK rules
+    vendor: dict | None  # how the installed apk-rules package classifies them
     feed: cve_feed.CveFeed | None  # the imported CVE feed, if any
 
 
@@ -113,6 +115,7 @@ def _inputs(db: DbSession, project_id: uuid.UUID) -> _Inputs:
     return _Inputs(
         hosts=_backend_hosts(db, project_id),
         overrides=dict(scan_settings.load(db).apk_rules),
+        vendor=apk_rules.vendor_rules(db)[0],
         feed=cve_feed.load_active(db),
     )
 
@@ -130,6 +133,7 @@ def _digest_and_analyse(
         target_hosts=inputs.hosts,
         limits=limits,
         rule_overrides=inputs.overrides,
+        vendor_rules=inputs.vendor,
         cve_feed=inputs.feed,
     )
     return sha.hexdigest(), report
@@ -524,8 +528,7 @@ Operator = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 Manager = Annotated[User, Depends(require(Permission.SYSTEM_MANAGE))]
 
 
-def _rule_out(rule: apk_rules.ApkRule) -> ApkRuleOut:
-    base = apk_rules.DEFAULT_BY_ID[rule.id]
+def _rule_out(rule: apk_rules.ApkRule, base: apk_rules.ApkRule, source) -> ApkRuleOut:
     edited = (rule.cwe, rule.owasp) != (base.cwe, base.owasp)
     return ApkRuleOut(
         id=rule.id,
@@ -537,12 +540,23 @@ def _rule_out(rule: apk_rules.ApkRule) -> ApkRuleOut:
         default_cwe=base.cwe,
         default_owasp=base.owasp,
         origin="disabled" if not rule.enabled else "overridden" if edited else "builtin",
+        source=DefinitionSourceOut(
+            package=source.package, version=source.version, released_at=source.released_at
+        )
+        if source is not None
+        else None,
     )
 
 
 def _rules_out(db: DbSession) -> list[ApkRuleOut]:
-    effective = apk_rules.effective(scan_settings.load(db).apk_rules)
-    return [_rule_out(effective[r.id]) for r in apk_rules.DEFAULT_RULES]
+    vendor, source = apk_rules.vendor_rules(db)
+    base = apk_rules.base_rules(vendor)
+    effective = apk_rules.effective(scan_settings.load(db).apk_rules, vendor)
+    return [
+        # The source is named on the rules the package classifies.
+        _rule_out(effective[r.id], base[r.id], source if vendor and r.id in vendor else None)
+        for r in apk_rules.DEFAULT_RULES
+    ]
 
 
 def _known_rule(rule_id: str) -> apk_rules.ApkRule:
@@ -562,12 +576,15 @@ def _save_rule(
 ) -> ApkRuleOut:
     """Store (or, with None, remove) the override for one rule, audited."""
     settings = scan_settings.load(db)
-    before = apk_rules.effective(settings.apk_rules)[rule_id]
+    vendor, source = apk_rules.vendor_rules(db)
+    base = apk_rules.base_rules(vendor)
+    before = apk_rules.effective(settings.apk_rules, vendor)[rule_id]
     overrides = {k: v for k, v in settings.apk_rules.items() if k != rule_id}
     if override is not None:
-        overrides[rule_id] = override
-    new = settings.model_copy(update={"apk_rules": apk_rules.canonical(overrides)})
-    after = apk_rules.effective(new.apk_rules)[rule_id]
+        # Kept only where it differs from what the vendor's package says now.
+        overrides.update(apk_rules.canonical({rule_id: override}, base))
+    new = settings.model_copy(update={"apk_rules": overrides})
+    after = apk_rules.effective(new.apk_rules, vendor)[rule_id]
     changed = {
         name: {"from": getattr(before, name), "to": getattr(after, name)}
         for name in ("cwe", "owasp", "enabled")
@@ -585,7 +602,7 @@ def _save_rule(
             details={"rule": rule_id, "changed": changed},
         )
         db.commit()
-    return _rule_out(after)
+    return _rule_out(after, base[rule_id], source if vendor and rule_id in vendor else None)
 
 
 @router.get("/system/apk-engines")

@@ -133,6 +133,58 @@ export interface OfflineBundle {
   created_at: string;
 }
 
+/** One release of a definition package this install has taken (a v2 bundle). */
+export interface DefinitionPackage {
+  id: string;
+  /** cve-db | web-rules | probe-lists | apk-rules | nuclei-templates */
+  package: string;
+  title: string;
+  version: string;
+  sequence: number;
+  released_at: string;
+  key_id: string;
+  sha256: string;
+  counts: Record<string, number>;
+  notes: string;
+  /** The release of its package in use. */
+  active: boolean;
+  /** Withdrawn by the vendor. */
+  revoked: boolean;
+  revoked_reason: string;
+  /** Its files are still here: an earlier release kept to fall back to. */
+  on_disk: boolean;
+  created_at: string;
+}
+
+export interface PackageResult {
+  package: string;
+  title: string;
+  version: string;
+  sequence: number;
+  outcome: "installed" | "unchanged" | "refused";
+  /** Why it was refused: unsupported, signature, hash, revoked, engine, entitlement, downgrade, schema, validation. */
+  code: string;
+  message: string;
+  /** Kinds of definition it carries that this RiftScope does not read yet. */
+  unused: string[];
+}
+
+/** The answer to importing a v2 bundle: each package on its own. */
+export interface DefinitionsImport {
+  format: "v2";
+  license_id: string;
+  created_at: string;
+  packages: PackageResult[];
+  withdrawn: { package: string; version: string; reason: string; now: string | null }[];
+}
+
+/** The release of a definition package a part of the scan configuration comes from. */
+export interface DefinitionSource {
+  package: string;
+  version: string;
+  released_at: string;
+}
+
 export interface OfflineStatus {
   air_gapped: boolean;
   /** The first trusted key; "" when none is trusted. */
@@ -226,17 +278,31 @@ export interface WordlistCategory {
   label: string;
   /** What the list drives, in one line. */
   hint: string;
+  /** The base entries: the vendor's (see `vendor`) or the built-in ones. */
   defaults: string[];
   effective: string[];
   entries: WordlistEntry[];
+  /** The base entries of this category come from the installed package. */
+  vendor?: boolean;
 }
 
 export interface Wordlists {
   categories: WordlistCategory[];
+  /** The probe-lists release in use; null = every list is built in. */
+  source?: DefinitionSource | null;
 }
 
 // ── Editable security-header rules (Scan configuration) ─────────────────────
-export type HeaderRuleOrigin = "builtin" | "overridden" | "disabled" | "custom";
+/** builtin = a base rule, unchanged; retired = an override of a rule the vendor removed. */
+export type HeaderRuleOrigin = "builtin" | "overridden" | "disabled" | "custom" | "retired";
+
+/** A field the operator changed that the vendor has changed since. */
+export interface HeaderRuleDrift {
+  field: string;
+  was: string | boolean | null;
+  now: string | boolean | null;
+  mine: string | boolean | null;
+}
 
 export interface HeaderRuleValues {
   header: string;
@@ -252,12 +318,15 @@ export interface HeaderRuleValues {
 export interface HeaderRule extends HeaderRuleValues {
   enabled: boolean;
   origin: HeaderRuleOrigin;
-  /** The built-in default values for this header (for reset/compare), if any. */
+  /** The base values for this header (the vendor's, or built in), for reset/compare, if any. */
   default: HeaderRuleValues | null;
+  drift?: HeaderRuleDrift[];
 }
 
 export interface HeaderRules {
   rules: HeaderRule[];
+  /** The web-rules release the base rules come from; null = built in. */
+  source?: DefinitionSource | null;
 }
 
 // ── Engine settings (Scan configuration) ────────────────────────────────────
@@ -306,6 +375,8 @@ export interface ScanConfigDocument {
   header_rules: Record<string, unknown>[];
   /** Absent in documents exported before presets existed: importing one keeps the presets. */
   presets?: Record<string, unknown>[] | null;
+  /** The rule packages the document was made over, package → version; absent = what is built in. */
+  based_on?: Record<string, string> | null;
 }
 
 export interface ScanConfigImportResult {

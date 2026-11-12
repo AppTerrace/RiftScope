@@ -56,7 +56,10 @@ import { toast } from "@/lib/toast";
 import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { oneOf, useQueryState } from "@/lib/useQueryState";
 import { ScanPresetsPanel } from "./ScanPresetsPanel";
+import { SourceBadge } from "./SourceBadge";
 import type {
+  DefinitionPackage,
+  DefinitionSource,
   HeaderRule,
   HeaderRules,
   ScanConfigDocument,
@@ -76,6 +79,10 @@ interface NucleiStatus {
   source: string | null;
   count: number;
   uploaded: { filename: string; uploaded_at: string; count: number } | null;
+  /** The vendor's set (a definition package or a v1 bundle), when one is installed. */
+  vendor?: { kind: "package" | "bundle"; version: string; released_at: string; count: number } | null;
+  /** An upload or a mounted directory is used instead of the vendor's set. */
+  vendor_hidden?: boolean;
 }
 
 const PLACEHOLDER: Record<string, string> = {
@@ -171,10 +178,12 @@ function ProbeLists({ canManage }: { canManage: boolean }) {
   if (query.isError) {
     return <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />;
   }
+  const source = query.data.source ?? null;
   return (
     <div className="space-y-3">
       {query.data.categories.map((cat) => (
-        <CategoryPanel key={cat.category} cat={cat} canManage={canManage} />
+        // A package may carry some lists and not others: the rest stay built in.
+        <CategoryPanel key={cat.category} cat={cat} canManage={canManage} source={cat.vendor ? source : null} />
       ))}
     </div>
   );
@@ -185,6 +194,12 @@ function ConfigTransfer() {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<ScanConfigDocument | null>(null);
+  // The rule packages in use here, to say when a file was made over others.
+  const definitions = useQuery({
+    queryKey: ["definitions"],
+    queryFn: () => api.get<DefinitionPackage[]>("/system/definitions"),
+    enabled: pending !== null,
+  });
 
   const exportConfig = useMutation({
     mutationFn: () => api.get<ScanConfigDocument>("/system/scan-config/export"),
@@ -254,7 +269,7 @@ function ConfigTransfer() {
       <Dialog open={pending !== null} onOpenChange={(o) => !o && setPending(null)}>
         <DialogContent
           title="Replace the scan configuration?"
-          description="Importing replaces the engine settings, every probe-list edit, every header-rule override and (when the file carries them) the scan presets with the file's contents. Built-in defaults are untouched. The file is checked first; if anything in it is invalid, nothing changes."
+          description="Importing replaces the engine settings, every APK-rule change, every probe-list edit, every header-rule override and (when the file carries them) the scan presets with the file's contents. Built-in and vendor rules are untouched. The file is checked first; if anything in it is invalid, nothing changes."
           footer={
             <>
               <DialogClose asChild>
@@ -274,8 +289,16 @@ function ConfigTransfer() {
           {pending && (
             <ul className="space-y-1 text-sm text-fg">
               <li>
-                <span className="font-mono tabular-nums">{Object.keys(pending.settings ?? {}).length}</span>{" "}
+                <span className="font-mono tabular-nums">
+                  {Object.keys(pending.settings ?? {}).filter((k) => k !== "apk_rules").length}
+                </span>{" "}
                 engine settings changed from default
+              </li>
+              <li>
+                <span className="font-mono tabular-nums">
+                  {Object.keys((pending.settings as { apk_rules?: object } | undefined)?.apk_rules ?? {}).length}
+                </span>{" "}
+                APK-rule changes
               </li>
               <li>
                 <span className="font-mono tabular-nums">{pending.wordlists?.length ?? 0}</span> probe-list entries
@@ -295,10 +318,44 @@ function ConfigTransfer() {
               </li>
             </ul>
           )}
+          {pending && basedOnDiffers(pending.based_on, definitions.data) && (
+            <p className="mt-3 border-l-2 border-border-strong bg-bg-subtle px-3 py-2 text-xs text-fg">
+              This file was made over {describeBasedOn(pending.based_on)}; this install uses{" "}
+              {describeBasedOn(inUse(definitions.data))}. It holds only your own edits, so on other vendor
+              rules the same edits can give different results. Check the Header rules tab afterwards for
+              rules marked “vendor changed”.
+            </p>
+          )}
         </DialogContent>
       </Dialog>
     </>
   );
+}
+
+const RULE_PACKAGES = ["web-rules", "probe-lists", "apk-rules"];
+
+/** The rule packages in use, package → version. */
+function inUse(rows: DefinitionPackage[] | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of rows ?? []) if (r.active && RULE_PACKAGES.includes(r.package)) out[r.package] = r.version;
+  return out;
+}
+
+function describeBasedOn(basedOn: Record<string, string> | null | undefined): string {
+  const parts = Object.entries(basedOn ?? {}).map(([name, version]) => `${name} ${version}`);
+  return parts.length > 0 ? parts.join(", ") : "the built-in rules";
+}
+
+/** Whether a file was made over other rule packages than the ones in use.
+ *  Undecided (false) until the installed packages are known. */
+function basedOnDiffers(
+  basedOn: Record<string, string> | null | undefined,
+  rows: DefinitionPackage[] | undefined,
+): boolean {
+  if (rows === undefined) return false;
+  const here = inUse(rows);
+  const there = basedOn ?? {};
+  return RULE_PACKAGES.some((name) => (here[name] ?? "") !== (there[name] ?? ""));
 }
 
 const APPROVER_OPTIONS: { value: SecondApprover; label: string }[] = [
@@ -550,11 +607,14 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
 const SOURCE_LABEL: Record<string, string> = {
   uploaded: "Uploaded",
   mounted: "Mounted directory",
-  bundle: "Content bundle",
+  bundle: "Vendor bundle",
+  package: "Vendor package",
 };
 
-/** Upload the Nuclei template library so the CVE engine can run — the easy
- *  alternative to a signed bundle or a mounted directory. */
+/** Where the Nuclei templates come from. The vendor's set arrives in a signed
+ *  bundle (System → Licensing & Offline); an upload here, or a mounted
+ *  directory, is used instead of it — and then hides its updates, which the
+ *  panel says. */
 function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
   const qc = useQueryClient();
   // Uploading templates needs the edition; removing them never does.
@@ -607,8 +667,10 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
       <PanelBody className="space-y-3">
         <p className="flex items-center gap-1.5 text-sm text-fg-muted">
           <Radar className="size-3.5 shrink-0 text-fg-subtle" />
-          Upload the Nuclei template library (a .zip or .tar.gz) to run thousands of non-destructive
-          CVE and misconfiguration checks. All traffic stays scope-enforced.
+          Nuclei templates run thousands of non-destructive CVE and misconfiguration checks; all traffic
+          stays scope-enforced. The vendor's vetted set arrives with a signed bundle, imported under
+          System → Licensing &amp; Offline. A set of your own (a .zip or .tar.gz) can be uploaded here
+          and is then used instead.
         </p>
 
         {n && (
@@ -621,6 +683,9 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
                   {n.uploaded && n.source === "uploaded" && (
                     <span className="text-fg-subtle"> · {n.uploaded.filename}</span>
                   )}
+                  {n.vendor && !n.vendor_hidden && (
+                    <span className="font-mono text-fg-subtle"> · {n.vendor.version}</span>
+                  )}
                 </span>
                 {canManage && n.source === "uploaded" && (
                   <Button size="sm" variant="ghost" loading={remove.isPending} onClick={() => remove.mutate()}>
@@ -630,6 +695,15 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
               </div>
             ) : (
               <span className="text-fg-subtle">No templates yet.</span>
+            )}
+            {n.vendor && n.vendor_hidden && (
+              <p role="status" className="mt-1.5 border-l-2 border-border-strong bg-bg-subtle px-2 py-1.5 text-fg">
+                The vendor's templates (<span className="font-mono">{n.vendor.version}</span>,{" "}
+                <span className="font-mono tabular-nums">{n.vendor.count.toLocaleString()}</span> templates) are
+                installed but not used: {n.source === "mounted" ? "the mounted directory" : "your upload"} takes
+                their place, so vendor template updates change nothing.
+                {n.source === "uploaded" && " Remove the upload to use them."}
+              </p>
             )}
             {!n.binary && (
               <p className="mt-1.5 text-fg-subtle">
@@ -660,15 +734,17 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
               disabled={!licensed}
               onClick={() => fileRef.current?.click()}
             >
-              <Upload /> {n?.templates ? "Replace templates" : "Upload templates"}
+              <Upload />{" "}
+              {n?.source === "uploaded" ? "Replace upload" : n?.vendor ? "Upload your own instead" : "Upload templates"}
             </Button>
             <a
               href="https://github.com/projectdiscovery/nuclei-templates/archive/refs/heads/main.zip"
               className="text-xs text-fg-muted underline hover:text-fg"
               target="_blank"
               rel="noreferrer"
+              title="The whole upstream library, not the vendor's vetted set. RiftScope still runs only its HTTP templates, and none tagged intrusive, dos or fuzz."
             >
-              Get the template library
+              Upstream library (unvetted)
             </a>
           </div>
         )}
@@ -690,7 +766,25 @@ const ORIGIN_BADGE: Record<string, { label: string; tone: "accent" | "outline" }
   overridden: { label: "edited", tone: "accent" },
   disabled: { label: "disabled", tone: "outline" },
   custom: { label: "custom", tone: "accent" },
+  // An override of a rule the vendor has removed: kept, but no scan uses it.
+  retired: { label: "removed by vendor", tone: "outline" },
 };
+
+const FIELD_LABEL: Record<string, string> = {
+  title: "title",
+  severity: "severity",
+  cwe: "CWE",
+  owasp: "OWASP category",
+  cvss: "CVSS vector",
+  description: "description",
+  requires_https: "HTTPS only",
+};
+
+function shown(value: string | boolean | null): string {
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  const text = value ?? "";
+  return text.length > 60 ? `${text.slice(0, 57)}…` : text || "(empty)";
+}
 
 /** The security-header checks, editable like Nuclei templates: tune a rule's
  *  severity / CWE / OWASP / CVSS / description, turn one off, reset an edited
@@ -724,6 +818,21 @@ function SecurityHeaderRulesPanel({ canManage }: { canManage: boolean }) {
     onError: (e) => toast("Couldn't reset", { tone: "error", description: (e as ApiError).message }),
   });
 
+  // The vendor changed a field this install had changed: keep ours (saving the
+  // rule as it stands settles it), or take theirs for those fields.
+  const settle = useMutation({
+    mutationFn: ({ rule, takeVendor }: { rule: HeaderRule; takeVendor: boolean }) => {
+      const body: Record<string, unknown> = { ...ruleBody(rule), enabled: rule.enabled };
+      if (takeVendor) for (const d of rule.drift ?? []) body[d.field] = d.now;
+      return api.putJson(`/system/scan-header-rules/${rule.header}`, body);
+    },
+    onSuccess: (_r, v) => {
+      invalidate();
+      toast(v.takeVendor ? "Vendor's values taken" : "Your values kept", { tone: "success" });
+    },
+    onError: (e) => toast("Couldn't update", { tone: "error", description: (e as ApiError).message }),
+  });
+
   const active = query.data?.rules.filter((r) => r.enabled).length ?? 0;
 
   return (
@@ -733,6 +842,7 @@ function SecurityHeaderRulesPanel({ canManage }: { canManage: boolean }) {
         title="Security header rules"
         actions={
           <div className="flex items-center gap-2">
+            {query.data && <SourceBadge source={query.data.source} />}
             <Badge tone="outline" mono>
               {active} active
             </Badge>
@@ -744,8 +854,9 @@ function SecurityHeaderRulesPanel({ canManage }: { canManage: boolean }) {
         <p className="flex items-start gap-1.5 text-sm text-fg-muted">
           <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-fg-subtle" />
           Each rule reports a missing response header with the severity, CWE, OWASP category and CVSS
-          you set here — the data behind the “Missing security header” findings. Edit a built-in, turn
-          one off, or add your own; changes apply to the next scan.
+          you set here — the data behind the “Missing security header” findings. Edit a rule, turn one
+          off, or add your own; changes apply to the next scan. A field you changed stays yours when the
+          vendor's rules are updated; the others follow the update.
         </p>
 
         {query.isPending ? (
@@ -772,8 +883,55 @@ function SecurityHeaderRulesPanel({ canManage }: { canManage: boolean }) {
                       {badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
                     </div>
                     <p className="mt-0.5 truncate text-xs text-fg-subtle">{rule.description || rule.title}</p>
+                    {rule.origin === "retired" && (
+                      <p className="mt-1 text-xs text-fg-muted">
+                        The vendor removed this rule, so your change to it is kept but no scan uses it.
+                        Delete it, or add the header again as a rule of your own.
+                      </p>
+                    )}
+                    {(rule.drift?.length ?? 0) > 0 && (
+                      <div role="status" className="mt-1.5 border-l-2 border-border-strong bg-bg-subtle px-2 py-1.5 text-xs text-fg">
+                        <div className="font-medium">Vendor changed since your override</div>
+                        <ul className="mt-0.5 space-y-0.5">
+                          {rule.drift!.map((d) => (
+                            <li key={d.field}>
+                              {FIELD_LABEL[d.field] ?? d.field}: vendor {shown(d.was)} → {shown(d.now)}; yours is{" "}
+                              {shown(d.mine)} and stays in force
+                            </li>
+                          ))}
+                        </ul>
+                        {canManage && (
+                          <div className="mt-1.5 flex gap-1.5">
+                            <Button
+                              size="sm"
+                              loading={settle.isPending && settle.variables?.rule.header === rule.header}
+                              onClick={() => settle.mutate({ rule, takeVendor: false })}
+                            >
+                              Keep mine
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={settle.isPending}
+                              onClick={() => settle.mutate({ rule, takeVendor: true })}
+                            >
+                              Take vendor's
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  {canManage && (
+                  {canManage && rule.origin === "retired" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Delete ${rule.header}`}
+                      onClick={() => reset.mutate(rule.header)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  )}
+                  {canManage && rule.origin !== "retired" && (
                     <span className="flex items-center gap-1.5">
                       <Switch
                         checked={rule.enabled}
@@ -999,7 +1157,16 @@ function HeaderRuleDialog({
 /** Probe lists whose entries may carry a body signature the response must contain. */
 const SIGNED_CATEGORIES = new Set(["sensitive_file", "api_doc"]);
 
-function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: boolean }) {
+function CategoryPanel({
+  cat,
+  canManage,
+  source,
+}: {
+  cat: WordlistCategory;
+  canManage: boolean;
+  /** The release this list's base entries come from; null = built in. */
+  source: DefinitionSource | null;
+}) {
   const qc = useQueryClient();
   const [value, setValue] = useState("");
   const [signature, setSignature] = useState("");
@@ -1052,6 +1219,7 @@ function CategoryPanel({ cat, canManage }: { cat: WordlistCategory; canManage: b
         title={cat.label}
         actions={
           <div className="flex items-center gap-2">
+            <SourceBadge source={source} />
             <Badge tone="outline" mono>
               {cat.effective.length} active
             </Badge>

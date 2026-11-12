@@ -22,6 +22,7 @@ import {
   Thead,
   Tr,
 } from "@/components/ui";
+import { SourceBadge } from "@/features/system/SourceBadge";
 import { api, ApiError } from "@/lib/api";
 import { APK_CHECK, APK_CHECK_ORDER } from "@/lib/labels";
 import { toast } from "@/lib/toast";
@@ -90,10 +91,14 @@ export function ApkRulesPanel({ canManage }: { canManage: boolean }) {
               eyebrow="APK rules"
               title={APK_CHECK[check]?.label ?? check}
               actions={
-                <Badge tone="outline" mono>
-                  {mine.length} {mine.length === 1 ? "rule" : "rules"}
-                  {changed > 0 && ` · ${changed} changed`}
-                </Badge>
+                <div className="flex items-center gap-2">
+                  {/* The package classifies rules; one it does not name stays built in. */}
+                  <SourceBadge source={mine.find((r) => r.source)?.source} />
+                  <Badge tone="outline" mono>
+                    {mine.length} {mine.length === 1 ? "rule" : "rules"}
+                    {changed > 0 && ` · ${changed} changed`}
+                  </Badge>
+                </div>
               }
             />
             <Table className="@max-lg:[&_tr>*:nth-child(3)]:hidden" framed={false}>

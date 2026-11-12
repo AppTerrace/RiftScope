@@ -1,0 +1,183 @@
+"""Build definition packages and v2 bundles the way the Update Server does
+(its ``riftdefs`` library), signed with the development vendor key."""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import os
+import tarfile
+
+from app.offline import signing
+
+_DEV_PRIV = os.path.join(
+    os.path.dirname(__file__), "..", "..", "deploy", "dev-keys", "vendor-dev-private.pem"
+)
+
+
+def dev_signer() -> signing.LocalSigner:
+    with open(_DEV_PRIV, "rb") as fh:
+        return signing.LocalSigner.from_pem(fh.read())
+
+
+def canonical(obj: object) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def targz(entries: list[tuple[str, bytes]]) -> bytes:
+    buf = io.BytesIO()
+    with (
+        gzip.GzipFile(fileobj=buf, mode="wb", mtime=0, filename="") as gz,
+        tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar,
+    ):
+        for name, body in entries:
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            tar.addfile(info, io.BytesIO(body))
+    return buf.getvalue()
+
+
+def package(
+    name: str,
+    files: dict[str, bytes | str],
+    *,
+    sequence: int = 1,
+    version: str | None = None,
+    released: str = "2026-11-01",
+    min_engine: str = "0.1.0",
+    max_engine: str | None = None,
+    schema: list[str] | None = None,
+    signer: signing.Signer | None = None,
+) -> bytes:
+    """A signed ``.riftdef`` package, as ``riftdefs.package.build`` makes one."""
+    signer = signer or dev_signer()
+    blobs = {p: (b.encode() if isinstance(b, str) else b) for p, b in files.items()}
+    manifest = {
+        "format": "riftdef/1",
+        "package": name,
+        "version": version or f"{released.replace('-', '.')}.{sequence}",
+        "sequence": sequence,
+        "released_at": released,
+        "created_at": f"{released}T09:00:00+00:00",
+        "schema": ["defs.riftscope/v1"] if schema is None else schema,
+        "min_engine": min_engine,
+        "max_engine": max_engine,
+        "requires": {},
+        "entitlement": {"module": "scanning"},
+        "files": [
+            {"path": p, "size": len(blobs[p]), "sha256": hashlib.sha256(blobs[p]).hexdigest()}
+            for p in sorted(blobs)
+        ],
+        "counts": {},
+        "notes": "",
+        "key_id": signer.key_id(),
+    }
+    body = canonical(manifest)
+    entries = [("manifest.json", body), ("manifest.sig", signer.sign(body))]
+    entries += [(f"content/{p}", blobs[p]) for p in sorted(blobs)]
+    return targz(entries)
+
+
+def _manifest(data: bytes) -> dict:
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        return json.loads(tar.extractfile("manifest.json").read())
+
+
+def bundle(
+    packages: list[bytes],
+    *,
+    license_id: str = "RS-TEST",
+    revocations: list[dict] | None = None,
+    signer: signing.Signer | None = None,
+) -> bytes:
+    """A signed v2 bundle of ``packages``, as ``riftdefs.bundle.build_v2`` makes one."""
+    signer = signer or dev_signer()
+    listed = []
+    for data in packages:
+        m = _manifest(data)
+        listed.append(
+            (
+                {
+                    "package": m["package"],
+                    "version": m["version"],
+                    "sequence": m["sequence"],
+                    "file": f"{m['package']}-{m['version']}.riftdef",
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                },
+                data,
+            )
+        )
+    listed.sort(key=lambda x: x[0]["package"])
+    index = {
+        "format": "riftbundle/2",
+        "license_id": license_id,
+        "channel": "stable",
+        "created_at": "2026-11-12T09:00:00+00:00",
+        "packages": [e for e, _ in listed],
+        "revocations": revocations or [],
+        "key_id": signer.key_id(),
+    }
+    body = canonical(index)
+    entries = [("index.json", body), ("index.sig", signer.sign(body))]
+    entries += [(f"packages/{e['file']}", data) for e, data in listed]
+    return targz(entries)
+
+
+def header_rules(*rules: dict, tombstones: tuple[str, ...] = ()) -> str:
+    """A ``HeaderRuleSet`` file. Each rule gives at least ``header``."""
+    import yaml
+
+    out = []
+    for r in rules:
+        out.append(
+            {
+                "id": f"hdr.{r['header']}",
+                "severity": "low",
+                "cwe": "CWE-693",
+                "owasp": "A05:2021",
+                "cvss": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+                "description": f"No {r['header']}.",
+                **r,
+            }
+        )
+    out += [{"id": f"hdr.{h}", "deprecated": True} for h in tombstones]
+    return yaml.safe_dump(
+        {
+            "apiVersion": "defs.riftscope/v1",
+            "kind": "HeaderRuleSet",
+            "metadata": {"id": "web-rules/security-headers"},
+            "spec": {"rules": out},
+        }
+    )
+
+
+def probe_list(category: str, *entries: str | dict) -> str:
+    import yaml
+
+    return yaml.safe_dump(
+        {
+            "apiVersion": "defs.riftscope/v1",
+            "kind": "ProbeList",
+            "metadata": {"id": f"probe-lists/{category}"},
+            "spec": {
+                "category": category,
+                "entries": [e if isinstance(e, dict) else {"value": e} for e in entries],
+            },
+        }
+    )
+
+
+def apk_rules(*rules: dict) -> str:
+    import yaml
+
+    return yaml.safe_dump(
+        {
+            "apiVersion": "defs.riftscope/v1",
+            "kind": "ApkRuleSet",
+            "metadata": {"id": "apk-rules/all"},
+            "spec": {"rules": [{"check": "apk_manifest", **r} for r in rules]},
+        }
+    )

@@ -100,7 +100,9 @@ class ScanSettings(BaseModel):
     @field_validator("apk_rules")
     @classmethod
     def _known_rules(cls, v: dict[str, ApkRuleOverride]) -> dict[str, ApkRuleOverride]:
-        return canonical_apk_rules(v)
+        # What is stored was reduced against the rules of its day (the built-in
+        # ones, or the vendor's package): its values are kept as they are.
+        return canonical_apk_rules(v, stored=True)
 
     def rate_for(self, intensity: ScanIntensity) -> float:
         return {

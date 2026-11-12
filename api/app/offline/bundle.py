@@ -295,15 +295,18 @@ def check_manifest(manifest: object) -> dict[str, dict]:
     return entries
 
 
-def _extract_listed(tar: tarfile.TarFile, entries: dict[str, dict], content_dir: str) -> None:
+def _extract_listed(
+    tar: tarfile.TarFile, entries: dict[str, dict], content_dir: str, prefix: str = "content"
+) -> None:
     """Write the manifest-listed members under content_dir, checking each one's
     declared size and hash as it is read. Anything else in the archive — a file
-    the manifest does not list, a link, a device — rejects the whole bundle."""
-    allowed_dirs = {"content"}
+    the manifest does not list, a link, a device — rejects the whole bundle.
+    ``prefix`` is the archive directory the listed files live in."""
+    allowed_dirs = {prefix}
     for path in entries:
         parents = path.split("/")[:-1]
         for i in range(1, len(parents) + 1):
-            allowed_dirs.add("content/" + "/".join(parents[:i]))
+            allowed_dirs.add(f"{prefix}/" + "/".join(parents[:i]))
     seen: set[str] = set()
     while (member := tar.next()) is not None:
         name = _member_name(member)
@@ -315,7 +318,7 @@ def _extract_listed(tar: tarfile.TarFile, entries: dict[str, dict], content_dir:
             raise ContentTampered(f"Bundle contains a directory its manifest does not list: {name}")
         if not member.isreg():
             raise ContentTampered(f"Bundle contains a link or special file: {name}")
-        rel = name[len("content/") :] if name.startswith("content/") else ""
+        rel = name[len(prefix) + 1 :] if name.startswith(f"{prefix}/") else ""
         entry = entries.get(rel)
         if entry is None:
             raise ContentTampered(f"Bundle contains a file its manifest does not list: {name}")

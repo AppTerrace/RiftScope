@@ -95,6 +95,9 @@ class Context:
     target_hosts: tuple[str, ...] = ()
     # Every rule as it applies now: built-in, with the operator's changes.
     rules: dict[str, apk_rules.ApkRule] = field(default_factory=apk_rules.effective)
+    # The rules before the operator's changes: built-in, as the vendor's
+    # installed package classifies them.
+    base_rules: dict[str, apk_rules.ApkRule] = field(default_factory=apk_rules.base_rules)
     network_config: NetworkConfig | None = None
     # Per check: why it could not look at everything ("" entries are dropped).
     incomplete: dict[str, list[str]] = field(default_factory=dict)
@@ -142,7 +145,7 @@ def _finding(
     is a more specific weakness the source names (a CVE's own); it is used
     unless the operator changed the rule's."""
     rule = ctx.rules[apk_rules.rule_id(key)]
-    if cwe and rule.cwe == apk_rules.DEFAULT_BY_ID[rule.id].cwe:
+    if cwe and rule.cwe == ctx.base_rules[rule.id].cwe:
         rule = replace(rule, cwe=cwe)
     return RawFinding(
         title=title[:300],

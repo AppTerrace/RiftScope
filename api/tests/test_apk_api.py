@@ -829,6 +829,8 @@ def test_the_rules_are_listed_with_their_built_in_classification(admin):
         "default_cwe": "CWE-489",
         "default_owasp": "M8:2024",
         "origin": "builtin",
+        # No apk-rules package is installed: the classification is built in.
+        "source": None,
     }
     assert listed["secret:stripe_secret_key"]["check"] == "apk_secrets"
 

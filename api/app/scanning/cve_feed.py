@@ -310,17 +310,31 @@ def _entries_from(obj) -> list[dict]:
     return []
 
 
+def _read_entries(path: str) -> list:
+    """The entries of a feed file: a JSON document (a v1 bundle's ``nvd_cve``),
+    or JSON Lines, one record a line (the ``cve-db`` package). Raises OSError
+    or ValueError."""
+    if path.endswith(".jsonl"):
+        entries = []
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    entries.append(json.loads(line))
+        return entries
+    with open(path) as fh:
+        return _entries_from(json.load(fh))
+
+
 def load_path(path: str | None) -> CveFeed | None:
-    """Load a CVE feed from a JSON file, or None if absent/unreadable."""
+    """Load a CVE feed from a JSON or JSON Lines file, or None if absent/unreadable."""
     if not path:
         return None
     try:
-        with open(path) as fh:
-            obj = json.load(fh)
+        entries = _read_entries(path)
     except (OSError, ValueError) as e:
         log.warning("could not load CVE feed %s: %s", path, e)
         return None
-    feed = CveFeed(_entries_from(obj))
+    feed = CveFeed(entries)
     if feed.skipped:
         log.warning(
             "CVE feed %s: %d entr(ies) are not in the normalised format and were left out",
@@ -340,8 +354,30 @@ def usable_entries(data: bytes) -> tuple[int, int]:
     return sum(1 for e in entries if _well_formed(e)), len(entries)
 
 
-def load_active(db) -> CveFeed | None:
-    """The active bundle's imported NVD CVE feed, or None when none is imported."""
+def usable_entries_file(path: str) -> tuple[int, int]:
+    """As ``usable_entries``, for a feed file on disk (JSON or JSON Lines)."""
+    try:
+        entries = _read_entries(path)
+    except (OSError, ValueError):
+        return 0, 0
+    return sum(1 for e in entries if _well_formed(e)), len(entries)
+
+
+def active_path(db) -> str | None:
+    """The CVE feed in use: the ``cve-db`` package's, or a v1 bundle's
+    ``nvd_cve``, whichever is dated later (the package, when they are level)."""
+    from app.offline import packages
     from app.offline import service as offline_service
 
-    return load_path(offline_service.active_content_path(db, "nvd_cve"))
+    pkg = packages.active_one(db, packages.CVE_DB)
+    pkg_path = packages.file_of(pkg, packages.CVE_FILE)
+    bundle = offline_service.active_bundle(db)
+    bundle_path = offline_service.active_content_path(db, "nvd_cve")
+    if pkg is not None and pkg_path and bundle is not None and bundle_path:
+        return pkg_path if pkg.released_at >= bundle.bundle_date else bundle_path
+    return pkg_path or bundle_path
+
+
+def load_active(db) -> CveFeed | None:
+    """The imported CVE feed in use, or None when none is imported."""
+    return load_path(active_path(db))

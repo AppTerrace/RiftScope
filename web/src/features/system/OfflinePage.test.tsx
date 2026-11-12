@@ -572,3 +572,62 @@ describe("OfflinePage activation", () => {
     expect(screen.getByRole("heading", { name: "What Community includes" })).toBeInTheDocument();
   });
 });
+
+describe("OfflinePage package bundles", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lists what each package of a v2 bundle did, and the releases in use", async () => {
+    const result = {
+      format: "v2",
+      license_id: "RS-3F2A9C1B7D4E",
+      created_at: "2026-11-12T09:00:00+00:00",
+      withdrawn: [{ package: "probe-lists", version: "2026.10.01.1", reason: "Bad entry", now: null }],
+      packages: [
+        { package: "web-rules", title: "Web rules", version: "2026.11.03.1", sequence: 37, outcome: "installed", code: "", message: "", unused: ["page signatures"] },
+        { package: "cve-db", title: "CVE database", version: "2026.11.11.1", sequence: 412, outcome: "refused", code: "entitlement", message: "Released on 2026-11-11, after the license's update subscription ended (2026-11-10); renew it to install newer definitions", unused: [] },
+      ],
+    };
+    const installed = {
+      id: "p1",
+      package: "web-rules",
+      title: "Web rules",
+      version: "2026.11.03.1",
+      sequence: 37,
+      released_at: "2026-11-03",
+      key_id: "0123456789abcdef",
+      sha256: "a".repeat(64),
+      counts: {},
+      notes: "",
+      active: true,
+      revoked: false,
+      revoked_reason: "",
+      on_disk: true,
+      created_at: "2026-11-12T09:30:00Z",
+    };
+    let done = false;
+    stubApi((method, path, body) => {
+      const piece = uploadStub(method, path, body);
+      if (piece !== undefined) return piece;
+      if (path === "/system/offline") return STATUS;
+      if (path === "/system/bundles" && method === "GET") return [];
+      if (path === "/system/definitions") return done ? [installed] : [];
+      if (path === "/system/bundles" && method === "POST") {
+        done = true;
+        return result;
+      }
+      return undefined;
+    });
+    renderApp(<OfflinePage />, { permissions: ["system:manage"] });
+    const button = await screen.findByRole("button", { name: "Import bundle" });
+    expect(screen.queryByRole("heading", { name: "Definition packages" })).not.toBeInTheDocument();
+    await userEvent.upload(button.previousElementSibling as HTMLInputElement, new File([new Uint8Array(32)], "d.riftbundle"));
+
+    expect(await screen.findByRole("heading", { name: "Definition packages" })).toBeInTheDocument();
+    expect(screen.getByText("web-rules 2026.11.03.1")).toBeInTheDocument();
+    expect(screen.getByText(/Carries page signatures, which this RiftScope does not read yet/)).toBeInTheDocument();
+    expect(screen.getByText(/after the license's update subscription ended/)).toBeInTheDocument();
+    expect(screen.getByText(/withdrawn by the vendor \(Bad entry\); now using what is built in/)).toBeInTheDocument();
+    // The release in use, once the list is asked for again.
+    expect(await screen.findByText("in use")).toBeInTheDocument();
+  });
+});

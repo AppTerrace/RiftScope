@@ -200,16 +200,18 @@ def analyze(
     target_hosts: Collection[str] = (),
     limits: Limits | None = None,
     rule_overrides: Mapping[str, apk_rules.ApkRuleOverride] | None = None,
+    vendor_rules: Mapping[str, object] | None = None,
     cve_feed: CveFeed | None = None,
 ) -> ApkReport:
     """Analyse the APK at ``path``. ``target_hosts`` (or the single
     ``target_host``) are the host names of the backends the app belongs to —
     the project's other targets — so its own servers are recognised among the
     URLs the app carries. ``rule_overrides`` is what the operator changed about
-    the rules (their CWE, OWASP category, or off). ``cve_feed`` is the imported
+    the rules (their CWE, OWASP category, or off), over ``vendor_rules``, the
+    classification of the installed ``apk-rules`` package, if any. ``cve_feed`` is the imported
     CVE feed the bundled libraries are matched against; without one that check
     is skipped. Raises :class:`ApkError` when the file is not an APK."""
-    effective_rules = apk_rules.effective(rule_overrides)
+    effective_rules = apk_rules.effective(rule_overrides, vendor_rules)
     hosts = tuple(
         dict.fromkeys(
             h.strip().lower().rstrip(".") for h in (target_host, *target_hosts) if h and h.strip()
@@ -224,6 +226,7 @@ def analyze(
             corpus=content.Corpus(),
             target_hosts=hosts,
             rules=effective_rules,
+            base_rules=apk_rules.base_rules(vendor_rules),
             cve_feed=cve_feed,
         )
         # A name listed twice is how a file is made to show one thing to an

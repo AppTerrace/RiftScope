@@ -11,6 +11,7 @@ non-destructive — these are URL paths and parameter names to GET, not payloads
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 # Categories an operator can edit. Kept in sync with ScanWordlistEntry.category.
 DIR = "dir"
@@ -236,16 +237,56 @@ HINTS: dict[str, str] = {
 }
 
 
-def default_values(category: str) -> list[str]:
-    """The built-in entries for a category, as plain strings (for display)."""
-    return {
-        DIR: list(DEFAULT_DIRS),
-        SENSITIVE_FILE: [p for p, _ in DEFAULT_SENSITIVE_FILES],
-        API_DOC: [p for p, _ in DEFAULT_API_DOCS],
-        REDIRECT_PARAM: list(DEFAULT_REDIRECT_PARAMS),
-        REFLECTION_PARAM: list(DEFAULT_REFLECTION_PARAMS),
-        ERROR_SIGNATURE: list(DEFAULT_ERROR_SIGNATURES),
-    }.get(category, [])
+@dataclass(frozen=True)
+class Base:
+    """The lists under the operator's layer: the vendor's, from the installed
+    ``probe-lists`` package, for each category it carries, and the built-in
+    ones for the rest."""
+
+    lists: Wordlists = DEFAULTS
+    # The categories that come from the vendor's package.
+    vendor: frozenset[str] = frozenset()
+    # The release they come from (app/offline/packages.Source); None = built in.
+    source: Any = None
+
+
+BUILT_IN = Base()
+
+
+def base(db) -> Base:
+    """The vendor's probe lists where a ``probe-lists`` release is installed,
+    else the built-in ones."""
+    from app.offline import packages
+
+    layer = packages.layer(db, packages.PROBE_LISTS)
+    if layer is None or not layer.definitions.probes:
+        return BUILT_IN
+    probes = layer.definitions.probes
+
+    def plain(category: str, built_in: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(v for v, _ in probes[category]) if category in probes else built_in
+
+    def signed(category: str, built_in: tuple) -> tuple:
+        return tuple(probes[category]) if category in probes else built_in
+
+    return Base(
+        lists=Wordlists(
+            dirs=plain(DIR, DEFAULT_DIRS),
+            sensitive_files=signed(SENSITIVE_FILE, DEFAULT_SENSITIVE_FILES),
+            api_docs=signed(API_DOC, DEFAULT_API_DOCS),
+            redirect_params=plain(REDIRECT_PARAM, DEFAULT_REDIRECT_PARAMS),
+            reflection_params=plain(REFLECTION_PARAM, DEFAULT_REFLECTION_PARAMS),
+            error_signatures=plain(ERROR_SIGNATURE, DEFAULT_ERROR_SIGNATURES),
+        ),
+        vendor=frozenset(probes),
+        source=layer.source,
+    )
+
+
+def default_values(category: str, lists: Wordlists = DEFAULTS) -> list[str]:
+    """The base entries for a category, as plain strings (for display): the
+    built-in ones, or those of ``lists``."""
+    return effective_values(lists, category)
 
 
 def effective_values(wl: Wordlists, category: str) -> list[str]:
@@ -272,14 +313,16 @@ def _merge(defaults: tuple, enabled_add: list, disabled: set, key=lambda x: x) -
     return tuple(out)
 
 
-def load(db) -> Wordlists:
-    """Merge enabled ScanWordlistEntry rows over the built-in defaults. A disabled
-    row whose value matches a default removes that default; an enabled custom row
-    adds to the list. No DB rows => the defaults, unchanged."""
+def load(db, current: Base | None = None) -> Wordlists:
+    """Merge enabled ScanWordlistEntry rows over the base lists (the vendor's,
+    or the built-in ones). A disabled row whose value matches a base entry
+    removes it; an enabled custom row adds to the list. No DB rows => the base,
+    unchanged."""
     from sqlalchemy import select
 
     from app.models import ScanWordlistEntry
 
+    lists = (current or base(db)).lists
     rows = list(db.scalars(select(ScanWordlistEntry)))
     by_cat: dict[str, list[ScanWordlistEntry]] = {c: [] for c in CATEGORIES}
     disabled: dict[str, set[str]] = {c: set() for c in CATEGORIES}
@@ -292,31 +335,31 @@ def load(db) -> Wordlists:
             disabled[r.category].add(r.value)
 
     return Wordlists(
-        dirs=_merge(DEFAULT_DIRS, [r.value for r in by_cat[DIR]], disabled[DIR]),
+        dirs=_merge(lists.dirs, [r.value for r in by_cat[DIR]], disabled[DIR]),
         sensitive_files=_merge(
-            DEFAULT_SENSITIVE_FILES,
+            lists.sensitive_files,
             [(r.value, r.signature or None) for r in by_cat[SENSITIVE_FILE]],
             disabled[SENSITIVE_FILE],
             key=lambda x: x[0],
         ),
         api_docs=_merge(
-            DEFAULT_API_DOCS,
+            lists.api_docs,
             [(r.value, r.signature or None) for r in by_cat[API_DOC]],
             disabled[API_DOC],
             key=lambda x: x[0],
         ),
         redirect_params=_merge(
-            DEFAULT_REDIRECT_PARAMS,
+            lists.redirect_params,
             [r.value for r in by_cat[REDIRECT_PARAM]],
             disabled[REDIRECT_PARAM],
         ),
         reflection_params=_merge(
-            DEFAULT_REFLECTION_PARAMS,
+            lists.reflection_params,
             [r.value for r in by_cat[REFLECTION_PARAM]],
             disabled[REFLECTION_PARAM],
         ),
         error_signatures=_merge(
-            DEFAULT_ERROR_SIGNATURES,
+            lists.error_signatures,
             [r.value for r in by_cat[ERROR_SIGNATURE]],
             disabled[ERROR_SIGNATURE],
         ),

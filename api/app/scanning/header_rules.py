@@ -3,16 +3,25 @@ template, but for the "missing security header" checks.
 
 Each rule says: which response header to look for, and — when it is absent — what
 to report (title, severity, CWE, OWASP category, CVSS vector, and why it matters).
-The built-in defaults below are the same set the engine always shipped; an
-operator can now override any field of a built-in, disable one, or add their own
-rule, all without a code change (``SecurityHeaderRule`` rows merged over the
-defaults by :func:`load`). This is the data behind the findings on a target's
-page, so tuning a rule's severity or CWE here changes how the next scan reports.
+The rules come in layers, each over the one before (:func:`load`):
+
+1. the **base**: the vendor's rules from the installed ``web-rules`` package,
+   or, with none installed, the defaults built into this file;
+2. the **operator's** rows (``SecurityHeaderRule``): a field changed on a base
+   rule, a base rule switched off, or a rule of their own.
+
+An operator's row remembers the base rule it was made against (``row.base``).
+A field that still equals it was not changed by the operator and follows the
+vendor; a field that differs is the operator's and stays, and when the vendor
+later changes that same field the rule is flagged (:func:`drift`) rather than
+silently overwritten. This is the data behind the findings on a target's page,
+so tuning a rule's severity or CWE here changes how the next scan reports.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
+from typing import Any
 
 from app.enums import Severity
 
@@ -111,6 +120,57 @@ DEFAULT_HEADER_RULES: tuple[HeaderRule, ...] = (
 DEFAULT_BY_HEADER: dict[str, HeaderRule] = {r.header: r for r in DEFAULT_HEADER_RULES}
 
 
+@dataclass(frozen=True)
+class Base:
+    """The rules under the operator's layer: the vendor's, or the built-in ones."""
+
+    rules: tuple[HeaderRule, ...] = DEFAULT_HEADER_RULES
+    # Headers whose rule arrives switched off, until an operator turns it on.
+    off: frozenset[str] = frozenset()
+    # The release they come from (app/offline/packages.Source); None = built in.
+    source: Any = None
+
+    @property
+    def by_header(self) -> dict[str, HeaderRule]:
+        return {r.header: r for r in self.rules}
+
+
+BUILT_IN = Base()
+
+
+def base(db) -> Base:
+    """The vendor's header rules when a ``web-rules`` release that carries them
+    is installed, else the built-in ones."""
+    from app.offline import packages
+
+    layer = packages.layer(db, packages.WEB_RULES)
+    if layer is None or layer.definitions.header_rules is None:
+        return BUILT_IN
+    vendor = layer.definitions.header_rules
+    return Base(
+        rules=tuple(v.rule for v in vendor),
+        off=frozenset(v.rule.header for v in vendor if not v.default_enabled),
+        source=layer.source,
+    )
+
+
+# The fields an operator can change, in the order the page shows them.
+FIELDS = ("title", "severity", "cwe", "owasp", "cvss", "description", "requires_https")
+
+
+def values(rule: HeaderRule) -> dict[str, Any]:
+    """A rule's editable fields as plain JSON (the title in its effective form)."""
+    return {
+        "title": rule.effective_title,
+        "severity": rule.severity.value,
+        "cwe": rule.cwe,
+        "owasp": rule.owasp,
+        "cvss": rule.cvss,
+        "description": rule.description,
+        "requires_https": rule.requires_https,
+    }
+
+
 def rule_from_row(row) -> HeaderRule:
     """Build a :class:`HeaderRule` from a ``SecurityHeaderRule`` ORM row."""
     return HeaderRule(
@@ -125,42 +185,106 @@ def rule_from_row(row) -> HeaderRule:
     )
 
 
+def made_against(row) -> dict[str, Any] | None:
+    """The base rule an operator's row was made against, as :func:`values`
+    gives it. A row from before that was recorded was made against the rule
+    built into the code; a rule the operator added has none."""
+    if isinstance(row.base, dict):
+        return row.base
+    built_in = DEFAULT_BY_HEADER.get(row.header)
+    return values(built_in) if built_in is not None else None
+
+
+def is_override(row) -> bool:
+    """Whether a row changes a base rule (as opposed to adding the operator's own)."""
+    return made_against(row) is not None
+
+
+def _changed_fields(row) -> dict[str, Any]:
+    """The fields of a row the operator changed: those that differ from the
+    base rule it was made against. Every field, for a rule of their own."""
+    mine = values(rule_from_row(row))
+    snapshot = made_against(row)
+    if snapshot is None:
+        return mine
+    return {f: mine[f] for f in FIELDS if mine[f] != snapshot.get(f)}
+
+
+def merged(row, current: HeaderRule | None) -> HeaderRule:
+    """The rule a row gives over ``current``, the base rule for its header now:
+    the operator's changed fields, and the vendor's for the rest."""
+    if current is None or not is_override(row):
+        return rule_from_row(row)
+    changed = _changed_fields(row)
+    if not changed:
+        return current
+    out = {f.name: getattr(current, f.name) for f in fields(HeaderRule)}
+    for name, value in changed.items():
+        out[name] = Severity(value) if name == "severity" else value
+    return HeaderRule(**out)
+
+
+def drift(row, current: HeaderRule | None) -> list[dict[str, Any]]:
+    """Fields the operator changed that the vendor has changed since: for each,
+    the vendor's value when the override was made (``was``), the vendor's value
+    now (``now``) and the operator's (``mine``). Empty when there is nothing to
+    decide, including when the vendor moved to the operator's value."""
+    snapshot = made_against(row)
+    if current is None or snapshot is None:
+        return []
+    now = values(current)
+    return [
+        {"field": f, "was": snapshot.get(f), "now": now[f], "mine": mine}
+        for f, mine in _changed_fields(row).items()
+        if snapshot.get(f) != now[f] and mine != now[f]
+    ]
+
+
+def is_retired(row, current: HeaderRule | None) -> bool:
+    """An override of a rule the vendor has since removed: kept, but not used."""
+    return current is None and is_override(row)
+
+
 def load(db) -> tuple[HeaderRule, ...]:
-    """The effective header rules: built-in defaults with operator rows merged on
-    top. An enabled row overrides (same header) or adds a rule; a disabled row
-    removes that header's check. No rows => the defaults, unchanged."""
+    """The effective header rules: the base with operator rows merged on top.
+    An enabled row overrides fields of the base rule for its header, or adds a
+    rule; a disabled row removes that header's check. An override of a rule the
+    vendor removed is not used. No rows => the base, unchanged."""
     from sqlalchemy import select
 
     from app.models import SecurityHeaderRule
 
-    rows = list(db.scalars(select(SecurityHeaderRule).order_by(SecurityHeaderRule.created_at)))
-    # Start from the defaults in order; track custom additions separately so
-    # built-ins keep their order and custom rules append after them.
-    active: dict[str, HeaderRule] = dict(DEFAULT_BY_HEADER)
-    custom_order: list[str] = []
-    for row in rows:
-        if row.enabled:
-            if row.header not in DEFAULT_BY_HEADER and row.header not in active:
-                custom_order.append(row.header)
-            active[row.header] = rule_from_row(row)
-        else:
-            active.pop(row.header, None)
-            if row.header in custom_order:
-                custom_order.remove(row.header)
-
-    ordered: list[HeaderRule] = [active[h] for h in DEFAULT_BY_HEADER if h in active]
-    ordered += [active[h] for h in custom_order if h in active]
+    current = base(db)
+    by_header = current.by_header
+    rows = {
+        r.header: r
+        for r in db.scalars(select(SecurityHeaderRule).order_by(SecurityHeaderRule.created_at))
+    }
+    ordered: list[HeaderRule] = []
+    for rule in current.rules:
+        row = rows.get(rule.header)
+        if row is None:
+            if rule.header not in current.off:
+                ordered.append(rule)
+        elif row.enabled:
+            ordered.append(merged(row, rule))
+    for header, row in rows.items():
+        if header in by_header or not row.enabled or is_retired(row, None):
+            continue
+        ordered.append(rule_from_row(row))
     return tuple(ordered)
 
 
-def default_rule(header: str) -> HeaderRule | None:
-    return DEFAULT_BY_HEADER.get(header)
+def default_rule(header: str, current: Base = BUILT_IN) -> HeaderRule | None:
+    return current.by_header.get(header)
 
 
-def is_default_values(rule: HeaderRule) -> bool:
-    """True when ``rule`` matches the built-in default for its header exactly."""
-    base = DEFAULT_BY_HEADER.get(rule.header)
-    if base is None:
+def is_default_values(rule: HeaderRule, current: Base = BUILT_IN) -> bool:
+    """True when ``rule`` matches the base rule for its header exactly."""
+    base_rule = current.by_header.get(rule.header)
+    if base_rule is None:
         return False
     # Compare on the meaningful fields (normalise the title to its effective form).
-    return replace(rule, title=rule.effective_title) == replace(base, title=base.effective_title)
+    return replace(rule, title=rule.effective_title) == replace(
+        base_rule, title=base_rule.effective_title
+    )
