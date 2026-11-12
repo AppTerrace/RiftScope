@@ -70,6 +70,7 @@ from app.scanning.policy import EgressContext, normalize_host
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import (
+    TLS_LEGACY_VERSIONS,
     RequestBudgetExhausted,
     RequestRecord,
     ScanHalted,
@@ -208,7 +209,7 @@ def _build_auth_session(target: Target) -> AuthSession | None:
         spec = target_auth.spec_from_target(target)
     except Exception as e:  # bad config or an undecryptable stored secret
         raise RuntimeError(f"authentication is misconfigured: {str(e)[:200]}") from e
-    return AuthSession(spec) if spec.active else None
+    return AuthSession(spec, target.base_url) if spec.active else None
 
 
 def _meets_floor(sev: Severity, floor: Severity) -> bool:
@@ -335,6 +336,39 @@ def live_request_writer(sessionmaker) -> tuple[Callable[[ScanRequest], None], Ca
             log.exception("could not record scan request %s#%s", row.scan_id, row.seq)
 
     return write, ldb.close
+
+
+# A request the client declined by design, not one the check lost.
+_BY_DESIGN = ("logout link skipped", "excluded path skipped")
+
+
+def _unseen(records: list[RequestRecord], silence_is_an_answer: bool = False) -> str:
+    """Why a check that ran to its end still did not see everything it asked
+    for ("" = every request was answered). A request refused by the egress
+    policy (the window closed under the run, an address stopped resolving to
+    somewhere allowed) or left unanswered (a timeout, a reset, a WAF that
+    started dropping the scanner) looked at nothing: the check then reports
+    less than is there, and what it reported before must not read as gone."""
+    refused = [r for r in records if not r.allowed and not any(m in r.reasons for m in _BY_DESIGN)]
+    unanswered = [
+        r
+        for r in records
+        # A legacy TLS version this host cannot offer says nothing either way,
+        # on any scan: the TLS check leaves that part out by itself.
+        if r.allowed and not r.got_answer and r.method not in TLS_LEGACY_VERSIONS
+    ]
+    if silence_is_an_answer:
+        unanswered = []
+    parts: list[str] = []
+    if refused:
+        why = (refused[0].reasons[0] if refused[0].reasons else "refused")[:160]
+        parts.append(
+            f"{len(refused)} of {len(records)} request(s) refused by the egress policy ({why})"
+        )
+    if unanswered:
+        why = (unanswered[0].reasons[0] if unanswered[0].reasons else "no response")[:160]
+        parts.append(f"{len(unanswered)} of {len(records)} request(s) got no answer ({why})")
+    return "; ".join(parts)
 
 
 # How an engine's own report says it did not get through its whole run.
@@ -497,6 +531,8 @@ def run_scan(
     check_failed: set[str] = set()
     halted = False
     partial: list[str] = []
+    # Checks that ran to the end without seeing everything they asked for.
+    unseen: list[str] = []
 
     # An opted-in crawl (never on a Focus scan — the planner leaves it out).
     # Every fetch is the shared page fetch through the scan's client, so the
@@ -593,9 +629,16 @@ def run_scan(
             request_log.check = tc.value
             _PROGRESS[scan.id] = {"phase": "checks", "check": tc.value}
             before = client.request_count
+            gaps_before = len(check_ctx.gaps)
             try:
                 run_baseline(tc)
                 finished.add(tc.value)
+                # Ran to its end — but did it see what it asked for?
+                lost = _unseen(client.records[before:], tc in checks.SILENCE_IS_AN_ANSWER)
+                missed = "; ".join(x for x in (lost, *check_ctx.gaps[gaps_before:]) if x)
+                if missed:
+                    check_detail[tc.value] = f"Incomplete — {missed}"
+                    unseen.append(tc.value)
             except RequestBudgetExhausted as e:
                 budget_spent = True
                 check_detail[tc.value] = f"stopped — the request budget of {e.limit} was reached"
@@ -612,6 +655,16 @@ def run_scan(
                 partial.append(f"the {tc.value} check failed")
             finally:
                 check_requests[tc.value] = client.request_count - before
+
+        if unseen:
+            partial.append(
+                "requests were refused or went unanswered in: " + ", ".join(sorted(unseen))
+            )
+        if client.session_unstable:
+            partial.append(
+                f"the target answered as logged out after {client.relogins} fresh logins; "
+                "part of the scan may have run without a session"
+            )
 
         # Nothing answered: the checks above saw no responses, so "no findings"
         # would be a false all-clear. Fail the run and say why instead.

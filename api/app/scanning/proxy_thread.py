@@ -12,9 +12,15 @@ from app.scanning.policy import EgressContext
 
 
 class ProxyThread:
-    def __init__(self, ctx: EgressContext, halt_check: Callable[[], bool] | None = None) -> None:
+    def __init__(
+        self,
+        ctx: EgressContext,
+        halt_check: Callable[[], bool] | None = None,
+        resolver: Callable[[str], list[str]] | None = None,
+    ) -> None:
         self.ctx = ctx
         self.halt_check = halt_check
+        self.resolver = resolver  # None = the proxy's own (the system resolver)
         self.proxy: EgressProxy | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -31,7 +37,10 @@ class ProxyThread:
     def _run(self) -> None:
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)
-        self.proxy = EgressProxy(self.ctx, halt_check=self.halt_check)
+        if self.resolver is not None:
+            self.proxy = EgressProxy(self.ctx, halt_check=self.halt_check, resolver=self.resolver)
+        else:
+            self.proxy = EgressProxy(self.ctx, halt_check=self.halt_check)
         self._loop.run_until_complete(self.proxy.start())
         self._ready.set()
         self._loop.run_forever()

@@ -555,3 +555,99 @@ def test_startup_recovery_fails_scans_left_running(db, make_project, vuln_server
         ScanStatus.AWAITING_APPROVAL,  # never started, so still waiting for a human
     ]
     assert "restarted" in rows[0].error
+
+
+# ── A check that could not see what it asked for is not complete ─────────────
+
+
+def test_unseen_counts_what_a_check_lost_and_not_what_it_skipped() -> None:
+    from app.scanning.runner import _unseen
+    from app.scanning.transport import RequestRecord
+
+    def answered():
+        return RequestRecord("u", "GET", True, 200)
+
+    def refused(why="After the authorization window has closed"):
+        return RequestRecord("u", "GET", False, None, [why])
+
+    def timeout():
+        return RequestRecord("u", "GET", True, None, ["timed out"])
+
+    assert _unseen([]) == ""
+    assert _unseen([answered(), answered()]) == ""
+    # Skipped by design: an excluded path, a logout link.
+    assert _unseen([answered(), refused("excluded path skipped")]) == ""
+    assert _unseen([answered(), refused("logout link skipped")]) == ""
+    out = _unseen([answered(), refused(), refused()])
+    assert out.startswith("2 of 3 request(s) refused by the egress policy (After the")
+    out = _unseen([answered(), timeout()])
+    assert out == "1 of 2 request(s) got no answer (timed out)"
+    assert "refused" in _unseen([refused(), timeout()]) and "no answer" in _unseen(
+        [refused(), timeout()]
+    )
+    # A refused TLS handshake is an answer; a legacy version this host cannot
+    # offer is nobody's loss; a closed port is what the transport check asks about.
+    assert _unseen([RequestRecord("u", "TLS", True, None, ["alert"], answered=True)]) == ""
+    assert _unseen([RequestRecord("u", "TLSv1.0", True, None, ["n/a"], answered=False)]) == ""
+    assert _unseen([timeout()], silence_is_an_answer=True) == ""
+    assert _unseen([refused()], silence_is_an_answer=True) != ""
+
+
+def test_a_page_that_failed_once_is_asked_for_again() -> None:
+    """One timeout on the page used to be remembered for the whole run: every
+    check that reads the page then reported nothing, from no request at all."""
+    from app.scanning import checks
+    from app.scanning.transport import RequestFailed, ScopedResponse
+
+    calls = []
+
+    class Client:
+        def get(self, url, headers=None):
+            calls.append(url)
+            if len(calls) == 1:
+                raise RequestFailed(url, "timed out")
+            return ScopedResponse(url, 200, {}, "ok", 1, [])
+
+    ctx = checks.CheckContext()
+    assert checks._page(Client(), "https://t.test/", ctx) is None
+    assert checks._page(Client(), "https://t.test/", ctx).status == 200
+    assert checks._page(Client(), "https://t.test/", ctx).status == 200
+    assert len(calls) == 2  # answered once, then remembered
+
+
+def test_a_target_that_stops_answering_mid_scan_leaves_the_scan_partial(
+    client, make_user, login, make_project, db, vuln_server, monkeypatch
+) -> None:
+    """A WAF that starts dropping the scanner, or a target that goes down: the
+    checks after that point found nothing because they saw nothing. The scan
+    says so, and what an earlier scan found is not taken as gone."""
+    from app.scanning import transport
+
+    login(make_user(Role.ADMIN))
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    first = _run_full_scan(client, target.id)
+    assert first["status"] == "completed" and first["partial_reason"] == ""
+    assert first["findings_total"] > 3
+    assert all(c["complete"] for c in first["engines"].values())
+
+    real = transport.pinned_send
+    sent = 0
+
+    def cut_off(method, url, timeout, headers=None, body=None, **kw):
+        nonlocal sent
+        sent += 1
+        if sent > 6:
+            raise OSError("connection reset by peer")
+        return real(method, url, timeout, headers, body, **kw)
+
+    monkeypatch.setattr(transport, "pinned_send", cut_off)
+    second = _run_full_scan(client, target.id)
+    assert second["status"] == "completed"
+    assert "refused or went unanswered in:" in second["partial_reason"]
+    incomplete = {k for k, c in second["engines"].items() if not c["complete"]}
+    assert incomplete, second["engines"]
+    for name in incomplete - {"transport_security"}:
+        assert "got no answer (connection reset by peer)" in second["engines"][name]["detail"]
+    # Nothing the first scan found in those checks is reported as gone.
+    counts = second["summary"]["counts"]
+    assert counts["no_longer_observed"] == 0 and counts["not_checked"] > 0, counts

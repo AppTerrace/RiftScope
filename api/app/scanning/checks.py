@@ -43,7 +43,18 @@ class CheckContext:
     # page is fetched once per run instead of once per check. Never shared
     # between runs: build a fresh context for each scan or retest.
     pages: dict[str, ScopedResponse | None] = dc_field(default_factory=dict, compare=False)
+    # What a check could not look at although its requests were answered (a TLS
+    # handshake refused before any certificate was shown). A check appends its
+    # reason here and the runner records the check as not complete, so that
+    # "reported nothing" is never read as "nothing there".
+    gaps: list[str] = dc_field(default_factory=list, compare=False)
 
+
+# Checks for which a request that gets no answer *is* the answer: the transport
+# check asks the host over the other scheme, and a closed port is what a site
+# that serves one scheme only looks like. For every other check an unanswered
+# request is something it could not look at.
+SILENCE_IS_AN_ANSWER = frozenset({TestClass.TRANSPORT_SECURITY})
 
 # Checks whose probes are host-wide (fixed paths under the origin, or a property
 # of the site as a whole), so running them again for each Focus-scoped endpoint
@@ -122,10 +133,16 @@ def _safe_get(
 
 
 def _page(client: ScopedHttpClient, url: str, ctx: CheckContext) -> ScopedResponse | None:
-    """The plain GET of ``url``, fetched at most once per run."""
-    if url not in ctx.pages:
-        ctx.pages[url] = _safe_get(client, url)
-    return ctx.pages[url]
+    """The plain GET of ``url``, fetched at most once per run — once it has been
+    answered. A fetch that failed is not remembered: one timeout on the page
+    would otherwise silence every check that reads it for the rest of the run,
+    each of them "complete" without having sent a request."""
+    page = ctx.pages.get(url)
+    if page is None:
+        page = _safe_get(client, url)
+        if page is not None:
+            ctx.pages[url] = page
+    return page
 
 
 def _safe_request(client: ScopedHttpClient, method: str, url: str) -> ScopedResponse | None:

@@ -158,10 +158,21 @@ def check_tls_certificate(
     shake = verified
     if not verified.established:
         if verified.verify_code is None:
-            return  # the handshake itself failed: there is no certificate to read
+            # The handshake itself failed: there is no certificate to read, and
+            # so nothing this check can say — which is not the same as clean.
+            ctx.gaps.append(
+                f"the TLS handshake with {host}:{port} failed "
+                f"({verified.error or 'no reason given'}); no certificate was read"
+            )
+            return
         # It did not verify. Read the certificate anyway, to say what is wrong.
         unverified = _probe(client, base_url)
         if unverified is None or not unverified.established:
+            if unverified is not None:
+                ctx.gaps.append(
+                    f"the certificate of {host}:{port} could not be read "
+                    f"({unverified.error or 'handshake refused'})"
+                )
             return
         shake = unverified
     if not shake.cert_der:

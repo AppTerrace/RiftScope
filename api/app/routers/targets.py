@@ -509,7 +509,7 @@ def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
             )
     if not spec.active:
         return TargetAuthTestOut(ok=False, detail="No authentication is configured for this target")
-    session = AuthSession(spec)
+    session = AuthSession(spec, target.base_url)
     cfg = cfg or scan_settings.DEFAULTS
     # A test login honours the target's scan settings like a scan does.
     tsettings = target_settings.load(target)

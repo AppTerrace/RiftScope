@@ -27,7 +27,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html import unescape
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import quote, quote_plus, urlencode, urljoin, urlsplit
 
 from app.enums import TargetAuthKind
 
@@ -121,12 +121,28 @@ class AuthSpec:
         return self.kind == TargetAuthKind.FORM
 
 
-class Scrubber:
-    """Masks exact secret strings out of free text (evidence, logged URLs)."""
+# A captured cookie shorter than this is a flag or a preference ("consent=true",
+# "lang=en"), not a session: masking it would blank that word wherever it
+# appears in evidence.
+MIN_CAPTURED_SECRET_LENGTH = 8
 
-    def __init__(self, secrets: tuple[str, ...]) -> None:
+
+class Scrubber:
+    """Masks exact secret strings out of free text (evidence, logged URLs).
+
+    A secret is masked as written and as it travels in a URL: a key sent in the
+    query string is percent-encoded there, and the log holds that form.
+    ``captured`` are values the scanner picked up itself (session cookies):
+    only the ones long enough to be a session are treated as secret."""
+
+    def __init__(self, secrets: tuple[str, ...], captured: tuple[str, ...] = ()) -> None:
+        values = {s for s in secrets if s and len(s) >= 3}
+        values |= {s for s in captured if s and len(s) >= MIN_CAPTURED_SECRET_LENGTH}
+        forms = set(values)
+        for v in values:
+            forms.update({quote(v, safe=""), quote_plus(v, safe=""), quote(v)})
         # Longest first so a value containing another is masked whole.
-        self._secrets = sorted({s for s in secrets if s and len(s) >= 3}, key=len, reverse=True)
+        self._secrets = sorted(forms, key=len, reverse=True)
 
     def __call__(self, text: str | None) -> str:
         if not text:
@@ -138,13 +154,35 @@ class Scrubber:
         return out
 
 
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """(scheme, host, port) of ``url``, or None when it has no host."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not host:
+        return None
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    return scheme, host, port or (443 if scheme == "https" else 80)
+
+
 class AuthSession:
     """Runtime auth state for one scan: the live cookie jar and whether we are
     logged in. Shared by the scoped HTTP client across all of a scan's requests.
     """
 
-    def __init__(self, spec: AuthSpec) -> None:
+    def __init__(self, spec: AuthSpec, base_url: str = "") -> None:
         self.spec = spec
+        # Where the credentials may be sent: the target's own origin, and the
+        # origin of the login it was configured with. A check that asks the
+        # same host over the other scheme or another port (the transport check
+        # requests http:// of an https target) is not sent the session — over
+        # plain http that would put it on the wire in cleartext. Empty (no base
+        # URL given) = wherever the scope allows, as before.
+        places = (base_url, spec.login_url, spec.logged_in_url) if base_url else ()
+        self._origins = frozenset(o for o in map(_origin, places) if o is not None)
         self._cookies: dict[str, str] = {}
         # A bearer token a login answered with in its body (API logins).
         self._token = ""
@@ -153,8 +191,11 @@ class AuthSession:
 
     # ── request decoration ────────────────────────────────────────────────
     def decorate(self, url: str, headers: dict[str, str]) -> tuple[str, dict[str, str]]:
-        """Return (url, headers) with static auth and the live cookie jar applied."""
+        """Return (url, headers) with static auth and the live cookie jar applied
+        — or untouched, when ``url`` is not somewhere the credentials go."""
         h = dict(headers)
+        if not self.carries_to(url):
+            return url, h
         for name, value in self.spec.static_headers.items():
             h[name] = value
         if self._token:
@@ -173,12 +214,19 @@ class AuthSession:
         parts += [f"{k}={v}" for k, v in self._cookies.items()]
         return "; ".join(parts)
 
+    def carries_to(self, url: str) -> bool:
+        """Whether a request to ``url`` is sent with the credentials."""
+        return not self._origins or _origin(url) in self._origins
+
     def should_skip(self, url: str) -> bool:
-        """True when ``url`` looks like a logout/session-ending link."""
+        """True when ``url`` looks like a logout/session-ending link. The query
+        counts: ``/wp-login.php?action=logout`` and ``/index.php?logout=1`` end
+        a session as surely as ``/logout`` does."""
         if not self.spec.active:
             return False
-        path = (urlsplit(url).path or "").lower()
-        return any(m in path for m in self.spec.logout_markers if m)
+        parts = urlsplit(url)
+        where = f"{parts.path}?{parts.query}".lower()
+        return any(m in where for m in self.spec.logout_markers if m)
 
     # ── form login ─────────────────────────────────────────────────────────
     def ensure_logged_in(self, send: LoginSender) -> None:
@@ -214,6 +262,7 @@ class AuthSession:
             headers = {"Content-Type": "application/x-www-form-urlencoded"}
         # A token from an earlier login must not ride on the login itself.
         self._token = ""
+        held_before = dict(self._cookies)
         status, resp_headers, text, final_url, hops = self._send_following(
             send, spec.login_method, post_url, headers, body
         )
@@ -238,6 +287,24 @@ class AuthSession:
         self._token = find_bearer_token(resp_headers, text)
         if not self._cookies and not self._token and not spec.logged_in_url:
             raise AuthError(_no_session_detail(status, as_json, page_has_form))
+        # A form that answers its own POST by showing the login form again, and
+        # gives no new cookie, has refused the credentials: a site that does
+        # this answers 200, and the cookie held is the one its login page set
+        # before anything was typed. With a logged-in check configured, that
+        # check decides instead.
+        if (
+            not as_json
+            and hops == 0
+            and not spec.logged_in_url
+            and not self._token
+            and self._cookies == held_before
+            and _login_form_block(text, urlsplit(spec.login_url).path)
+        ):
+            raise AuthError(
+                f"login answered HTTP {status} with the login form again and no new session "
+                "cookie — the credentials were not accepted. Check the username and password "
+                "and their field names; to be sure of a session, set a logged-in check URL."
+            )
         self._verify(send)
         self._logged_in = True
         held = [f"{len(self._cookies)} cookie(s)"]
@@ -313,7 +380,20 @@ class AuthSession:
                 if not location:
                     return status, resp_headers, text, cur_url, hops
                 hops += 1
-                cur_url = urljoin(cur_url, location)
+                previous, cur_url = cur_url, urljoin(cur_url, location)
+                if urlsplit(previous).scheme == "https" and urlsplit(cur_url).scheme == "http":
+                    # Following would carry on over cleartext what was begun
+                    # over TLS — the session, or with a 307 the password itself.
+                    raise AuthError(
+                        "the login redirected from https to plain http; it was not followed, "
+                        "so that the credentials are not sent unencrypted"
+                    )
+                if cur_body is not None and status in (307, 308) and not self.carries_to(cur_url):
+                    raise AuthError(
+                        "the login redirected its POST to another address "
+                        f"({urlsplit(cur_url).netloc}); the credentials were not sent there. "
+                        "Use that address as the login URL if it is the right one."
+                    )
                 # 303 (and, as browsers do, 301/302 after POST) continue as GET with
                 # no body; 307/308 preserve the method and body.
                 if status in (301, 302, 303) and cur_method != "GET":
@@ -330,18 +410,22 @@ class AuthSession:
         login_path = urlsplit(self.spec.login_url).path
         return bool(login_path) and urlsplit(url).path == login_path
 
-    def is_logged_out(self, status: int, resp_headers: dict[str, str]) -> bool:
-        """Does this response say the session has been lost? (form login only)."""
+    def is_logged_out(self, status: int, resp_headers: dict[str, str], url: str = "") -> bool:
+        """Does this response say the session has been lost? (form login only).
+        ``url`` is what was requested, to resolve a relative ``Location``."""
         if not self.spec.is_form or not self._logged_in:
             return False
         if status in self.spec.logged_out_statuses:
             return True
-        # A redirect whose Location points back at the login URL is a logout.
+        # A redirect to the login page is a logout. The path must *be* the login
+        # path: one that merely contains it (every redirect does, when the login
+        # is at "/") says nothing about the session.
         if status in (301, 302, 303, 307, 308):
             loc = resp_headers.get("location", "")
             login_path = urlsplit(self.spec.login_url).path
-            if loc and login_path and login_path in loc:
-                return True
+            if loc and login_path:
+                target = urlsplit(urljoin(url or self.spec.login_url, loc))
+                return target.path == login_path
         return False
 
     def invalidate(self) -> None:
@@ -373,7 +457,8 @@ class AuthSession:
         return tuple(self.spec.secrets) + tuple(self._cookies.values()) + token
 
     def scrubber(self) -> Scrubber:
-        return Scrubber(self.secret_values())
+        token = (self._token,) if self._token else ()
+        return Scrubber(tuple(self.spec.secrets) + token, tuple(self._cookies.values()))
 
 
 # Where a JavaScript sign-in page's API login is found, said once.

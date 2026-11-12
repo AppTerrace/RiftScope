@@ -37,6 +37,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from app import workdirs
 from app.apk.endpoints import EndpointSet
 from app.config import get_settings
 from app.redaction import redact
@@ -248,7 +249,7 @@ def decompile(apk_path: str, *, seconds: float | None = None) -> Iterator[Decomp
         raise DecompileError("jadx is not installed on this host")
     budget = float(seconds if seconds is not None else settings.apk_decompile_seconds)
     deadline = time.monotonic() + budget
-    root = tempfile.mkdtemp(prefix="rs-decompile-")
+    root = tempfile.mkdtemp(prefix=workdirs.prefix("decompile"))
     result = Decompiled(root=root, sources=None, resources=None)
     try:
         src = os.path.join(root, "jadx")

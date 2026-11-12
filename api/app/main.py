@@ -127,6 +127,12 @@ def create_app() -> FastAPI:
         from app.scanning import dispatch, killswitch, runner
 
         embedded = not dispatch.is_external()
+        if embedded:
+            # Working directories of engine runs a killed process never removed
+            # (a ZAP plan holds an authenticated scan's session).
+            from app import workdirs
+
+            workdirs.sweep_stale()
         try:
             with get_sessionmaker()() as db:
                 killswitch.sync_from_db(db)
