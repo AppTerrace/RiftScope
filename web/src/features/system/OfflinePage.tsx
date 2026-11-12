@@ -537,27 +537,56 @@ function ActiveBundle({ bundle }: { bundle: OfflineBundle }) {
   );
 }
 
+const KEY_SOURCE: Record<string, string> = {
+  built_in: "Built into this build. Configuration cannot replace it.",
+  configured: "From RS_VENDOR_PUBLIC_KEY.",
+  development: "The development key. Its private half is public.",
+};
+
 function TrustRoot({ status }: { status: OfflineStatus }) {
+  // Older servers send only the first key's id.
+  const keys =
+    status.vendor_keys ?? (status.vendor_key_id ? [{ key_id: status.vendor_key_id, source: "configured" as const }] : []);
   return (
     <Panel>
       <PanelHeader eyebrow="Trust root" title="Vendor signing key" />
       <PanelBody className="space-y-3">
-        <div className="flex items-center gap-2.5">
-          <KeyRound className="size-4 shrink-0 text-fg-muted" />
-          <div>
-            <div className="font-mono text-sm text-fg">{status.vendor_key_id}</div>
-            <div className="text-xs text-fg-subtle">
-              Ed25519 public key fingerprint — every bundle and license must verify against it.
+        {keys.length === 0 ? (
+          <div className="flex items-start gap-2.5">
+            <KeyRound className="mt-0.5 size-4 shrink-0 text-fg-muted" />
+            <div>
+              <div className="text-sm text-fg">No vendor key is trusted</div>
+              <div className="text-xs text-fg-subtle">
+                Nothing can be verified, so no license installs and no bundle imports: RiftScope runs as Community. A
+                release build has the vendor&rsquo;s key built in; a build from source takes it from
+                <code className="mx-1 rounded bg-surface-active px-1 font-mono text-xs">RS_VENDOR_PUBLIC_KEY</code>.
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          keys.map((k) => (
+            <div key={k.key_id} className="flex items-center gap-2.5">
+              <KeyRound className="size-4 shrink-0 text-fg-muted" />
+              <div>
+                <div className="font-mono text-sm text-fg">{k.key_id}</div>
+                <div className="text-xs text-fg-subtle">{KEY_SOURCE[k.source] ?? k.source}</div>
+              </div>
+            </div>
+          ))
+        )}
+        {keys.length > 0 && (
+          <p className="text-xs text-fg-subtle">
+            Ed25519 public key fingerprints. Every bundle and license must verify against one of them.
+          </p>
+        )}
         {status.dev_vendor_key && (
           <p className="flex items-start gap-2 border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" />
             <span>
-              This is the bundled <strong>development</strong> key. Production refuses to start on it — set
-              <code className="mx-1 rounded bg-surface-active px-1 font-mono text-xs">RS_VENDOR_PUBLIC_KEY</code>
-              to your real vendor key, whose private half lives in a KMS/HSM.
+              The <strong>development</strong> key is trusted here, and anyone can sign a license with it. It is
+              for development only: outside it, RiftScope refuses to start with
+              <code className="mx-1 rounded bg-surface-active px-1 font-mono text-xs">RS_TRUST_DEV_VENDOR_KEY</code>
+              set.
             </span>
           </p>
         )}

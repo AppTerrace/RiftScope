@@ -6,6 +6,9 @@ os.environ.setdefault(
     "postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope_test",
 )
 os.environ.setdefault("RS_SECRET_KEY", "test-secret-key-not-for-production-use-0123456789")
+# Tests sign licenses and bundles with the development vendor key, which is
+# trusted only when asked for (app/offline/trust.py).
+os.environ.setdefault("RS_TRUST_DEV_VENDOR_KEY", "true")
 
 import pytest
 from alembic.config import Config

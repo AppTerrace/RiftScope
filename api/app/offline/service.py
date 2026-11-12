@@ -7,6 +7,7 @@ force the install runs as Community (docs/licensing.md).
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -26,7 +27,7 @@ from app.config import get_settings
 from app.models import LicenseRecord, OfflineBundle, SystemState, User
 from app.offline import bundle as bundle_mod
 from app.offline import license as lic_mod
-from app.offline import licensekey, signing
+from app.offline import licensekey, trust
 
 
 class OfflineError(Exception):
@@ -47,8 +48,28 @@ class LicenseBlock(Exception):
         return {"message": self.message, "code": self.code, **self.extra}
 
 
-def vendor_key() -> bytes:
-    return get_settings().vendor_public_key_bytes
+NO_TRUSTED_KEY = (
+    "This installation trusts no vendor key, so nothing can be verified: it runs as "
+    "Community. A release build has the vendor's key built in; a build from source "
+    "takes it from RS_VENDOR_PUBLIC_KEY"
+)
+
+
+def verify_license(
+    raw: bytes, today: date, installation: str | None
+) -> tuple[lic_mod.LicenseStatus, str]:
+    """Verify a license against the trusted vendor keys (app/offline/trust.py):
+    the status, and the id of the key that verified it ("" when none did)."""
+    hint = None
+    with contextlib.suppress(ValueError, UnicodeDecodeError, AttributeError):
+        hint = json.loads(raw.decode("utf-8")).get("key_id")
+    keys = trust.ordered(trust.trusted(), hint if isinstance(hint, str) else None)
+    status = lic_mod.LicenseStatus(lic_mod.LicenseState.INVALID, None, None, None, NO_TRUSTED_KEY)
+    for key in keys:
+        status = lic_mod.verify(raw, key.pem, today, installation)
+        if not status.bad_signature:
+            return status, key.key_id
+    return status, ""
 
 
 # ── Licenses ─────────────────────────────────────────────────────────────────
@@ -176,7 +197,7 @@ def license_status(db: Session, today: date | None = None) -> lic_mod.LicenseSta
         return None
     observed = today or date.today()
     effective = observe_date(db, observed)
-    status = lic_mod.verify(_license_raw(db, rec), vendor_key(), effective, installation_id(db))
+    status, _ = verify_license(_license_raw(db, rec), effective, installation_id(db))
     if effective > observed and status.license is not None:
         status.message += (
             f" (the system clock reads {observed.isoformat()}, earlier than "
@@ -189,7 +210,7 @@ def license_status(db: Session, today: date | None = None) -> lic_mod.LicenseSta
 def install_license(db: Session, raw: bytes, actor: User) -> lic_mod.LicenseStatus:
     """Verify and install a license. Raises OfflineError when it is invalid,
     already expired, or older than the one in force."""
-    status = lic_mod.verify(raw, vendor_key(), observe_date(db), installation_id(db))
+    status, verified_by = verify_license(raw, observe_date(db), installation_id(db))
     if status.state == lic_mod.LicenseState.INVALID or status.license is None:
         raise OfflineError(status.message)
     lic = status.license
@@ -210,7 +231,7 @@ def install_license(db: Session, raw: bytes, actor: User) -> lic_mod.LicenseStat
         issued_at=issued,
         expires_at=date.fromisoformat(lic.expires_at),
         grace_days=lic.grace_days,
-        key_id=signing.key_id(vendor_key()),
+        key_id=verified_by,
         raw=raw.decode("utf-8"),
         installed_by=actor.id,
     )
@@ -375,15 +396,29 @@ def assert_content_entitled(db: Session, created_at: str) -> None:
         )
 
 
+def _verify_bundle(path: str, installed: str | None) -> bundle_mod.VerifiedBundle:
+    """Verify a bundle against the trusted vendor keys; the signature is checked
+    before anything is unpacked, so trying the next key costs little."""
+    keys = trust.trusted()
+    if not keys:
+        raise OfflineError(NO_TRUSTED_KEY)
+    for n, key in enumerate(keys, start=1):
+        try:
+            return bundle_mod.verify(path, key.pem, installed_version=installed)
+        except bundle_mod.BadSignature as e:
+            if n == len(keys):
+                raise OfflineError(str(e)) from e
+        except bundle_mod.BundleError as e:
+            raise OfflineError(str(e)) from e
+    raise OfflineError(NO_TRUSTED_KEY)  # unreachable: keys is not empty
+
+
 def import_bundle_file(db: Session, path: str, actor: User) -> OfflineBundle:
     """Verify a bundle file air-gapped and import its content. Raises OfflineError,
     or LicenseBlock when the license does not entitle it."""
     current = active_bundle(db)
     installed = current.bundle_version if current else None
-    try:
-        verified = bundle_mod.verify(path, vendor_key(), installed_version=installed)
-    except bundle_mod.BundleError as e:
-        raise OfflineError(str(e)) from e
+    verified = _verify_bundle(path, installed)
     with verified:
         manifest = verified.manifest
         assert_content_entitled(db, manifest["created_at"])

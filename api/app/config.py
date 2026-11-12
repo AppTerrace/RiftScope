@@ -6,6 +6,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The environments that may run on development defaults (the built-in signing
 # key, the development vendor key). Every other value is treated as production.
+# The development vendor key. Its private half is deploy/dev-keys/vendor-dev-private.pem.
+DEV_VENDOR_PUBLIC_KEY = (
+    "-----BEGIN PUBLIC KEY-----\n"
+    "MCowBQYDK2VwAyEAIbjpZ6sIY+vrS7qai9Pd+Dr9FiOHEiA3Qs8NAsjaZM4=\n"
+    "-----END PUBLIC KEY-----\n"
+)
+
 _DEVELOPMENT_ENVS = frozenset({"development", "dev", "local", "test", "testing", "ci"})
 # openssl rand -hex 32 gives 64; anything much shorter was typed, not generated.
 MIN_SECRET_KEY_LENGTH = 32
@@ -53,15 +60,14 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
 
     # ── Phase 7: on-prem & offline ──────────────────────────────────────────
-    # The trusted vendor Ed25519 public key that verifies content bundles and
-    # licenses. The default is a DEVELOPMENT key (its private half is in the repo
-    # under deploy/dev-keys); production MUST override RS_VENDOR_PUBLIC_KEY with
-    # the real key whose private half lives in a KMS/HSM.
-    vendor_public_key: str = (
-        "-----BEGIN PUBLIC KEY-----\n"
-        "MCowBQYDK2VwAyEAIbjpZ6sIY+vrS7qai9Pd+Dr9FiOHEiA3Qs8NAsjaZM4=\n"
-        "-----END PUBLIC KEY-----\n"
-    )
+    # The vendor Ed25519 public key(s) that verify licenses and content bundles:
+    # one PEM block, or several while a key is rotated. Used only when the build
+    # has no key of its own under api/vendor-keys (app/offline/trust.py). Unset,
+    # with no built-in key, nothing verifies and the install runs as Community.
+    vendor_public_key: str = ""
+    # Trust DEV_VENDOR_PUBLIC_KEY too. Development only: its private half is in
+    # the repository (deploy/dev-keys), so anyone can sign a license with it.
+    trust_dev_vendor_key: bool = False
     # Where verified offline bundle content is written on import.
     offline_data_dir: str = "offline-data"
     # Marks an air-gapped deployment (purely informational for the UI).
@@ -213,14 +219,6 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_host)
-
-    @property
-    def vendor_public_key_bytes(self) -> bytes:
-        return self.vendor_public_key.encode("utf-8")
-
-    @property
-    def is_dev_vendor_key(self) -> bool:
-        return "IbjpZ6sIY" in self.vendor_public_key
 
     @property
     def oidc_enabled(self) -> bool:

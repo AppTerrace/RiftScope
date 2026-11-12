@@ -23,6 +23,10 @@ services:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:-riftscope}@db:5432/riftscope
       RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
       RS_ENV: ${RS_ENV:-development}
+      # The vendor's public key, when the image has none built in
+      # (api/vendor-keys). Unset, RiftScope runs as Community.
+      RS_VENDOR_PUBLIC_KEY: ${RS_VENDOR_PUBLIC_KEY:-}
+      RS_TRUST_DEV_VENDOR_KEY: ${RS_TRUST_DEV_VENDOR_KEY:-false}
       # On Coolify, SERVICE_URL_WEB resolves to the web service's public URL.
       RS_PUBLIC_URL: ${RS_PUBLIC_URL:-${SERVICE_URL_WEB:-http://localhost:8080}}
       RS_CORS_ORIGINS: '["${RS_PUBLIC_URL:-${SERVICE_URL_WEB:-http://localhost:8080}}"]'
@@ -89,6 +93,10 @@ services:
       RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:-riftscope}@db:5432/riftscope
       RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
       RS_ENV: ${RS_ENV:-development}
+      # The vendor's public key, when the image has none built in
+      # (api/vendor-keys). Unset, RiftScope runs as Community.
+      RS_VENDOR_PUBLIC_KEY: ${RS_VENDOR_PUBLIC_KEY:-}
+      RS_TRUST_DEV_VENDOR_KEY: ${RS_TRUST_DEV_VENDOR_KEY:-false}
       RS_PUBLIC_URL: ${RS_PUBLIC_URL:-${SERVICE_URL_WEB:-http://localhost:8080}}
       RS_SCAN_WORKER: external
       # Give each worker its own id if you run more than one, so a restarting

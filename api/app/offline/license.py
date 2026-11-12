@@ -106,6 +106,9 @@ class LicenseStatus:
     days_to_expiry: int | None
     grace_days_left: int | None
     message: str
+    # The signature did not verify against the key it was checked with (another
+    # trusted key may still verify it).
+    bad_signature: bool = False
 
     @property
     def allows_mutations(self) -> bool:
@@ -261,7 +264,9 @@ def verify(
         return _invalid("License file is malformed")
 
     if not signing.verify(public_key_pem, payload_str.encode("utf-8"), signature):
-        return _invalid("License signature does not verify against the trusted vendor key")
+        status = _invalid("License signature does not verify against the trusted vendor key")
+        status.bad_signature = True
+        return status
     try:
         lic = _parse_payload(payload_str)
     except (ValueError, TypeError):

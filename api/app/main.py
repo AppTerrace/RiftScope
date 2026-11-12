@@ -11,6 +11,7 @@ from app import APP_VERSION
 from app import api_tokens as token_auth
 from app.body_limit import BodyLimitMiddleware
 from app.config import get_settings
+from app.offline import trust
 from app.routers import (
     ai,
     api_tokens,
@@ -49,8 +50,8 @@ def create_app() -> FastAPI:
     settings = get_settings()
     if problem := settings.secret_key_problem:
         raise RuntimeError(f"{problem}. Generate one with: openssl rand -hex 32")
-    if settings.is_production and settings.is_dev_vendor_key:
-        raise RuntimeError("RS_VENDOR_PUBLIC_KEY must be set to the real key in production")
+    if problem := trust.problem(settings):
+        raise RuntimeError(problem)
 
     app = FastAPI(
         title="RiftScope API",

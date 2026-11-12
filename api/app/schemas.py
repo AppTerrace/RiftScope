@@ -1170,9 +1170,15 @@ class ActivationOut(BaseModel):
     license_id: str | None = None
 
 
+class VendorKeyOut(BaseModel):
+    key_id: str
+    source: str  # built_in | configured | development (app/offline/trust.py)
+
+
 class OfflineStatusOut(BaseModel):
     air_gapped: bool
-    vendor_key_id: str
+    vendor_key_id: str  # the first trusted key; "" when none is trusted
+    vendor_keys: list[VendorKeyOut] = Field(default_factory=list)
     dev_vendor_key: bool
     installation_id: str  # quote it to the vendor to bind an offline license
     license: LicenseStatusOut

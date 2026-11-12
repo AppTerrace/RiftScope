@@ -135,7 +135,10 @@ export interface OfflineBundle {
 
 export interface OfflineStatus {
   air_gapped: boolean;
+  /** The first trusted key; "" when none is trusted. */
   vendor_key_id: string;
+  /** Every trusted vendor key and where it comes from. Absent from older servers. */
+  vendor_keys?: { key_id: string; source: "built_in" | "configured" | "development" }[];
   dev_vendor_key: boolean;
   /** This installation's id (rsi_…): the vendor binds an offline license to it. */
   installation_id: string;

@@ -98,9 +98,11 @@ You must set:
 - **`RS_SECRET_KEY`** — session signing secret. `openssl rand -hex 32`. The
   API and the worker refuse to start on the placeholder from the example
   file, and outside development on anything shorter than 32 characters.
-- **`RS_VENDOR_PUBLIC_KEY`** — the vendor Ed25519 **public** key (full PEM). The
-  running system verifies every bundle and license against this. Production
-  **refuses to start** on the bundled development key.
+- **`RS_VENDOR_PUBLIC_KEY`** — the vendor Ed25519 **public** key (full PEM; two
+  blocks while a key is rotated). The running system verifies every bundle and
+  license against it. It **refuses to start** on a placeholder or on the
+  development key. See **Which key is trusted** below: an image built with the
+  key inside ignores this variable.
 - **`POSTGRES_PASSWORD`**, **`RS_ADMIN_EMAIL`**, **`RS_ADMIN_PASSWORD`**.
 - **`RS_PUBLIC_URL`** / **`RS_COOKIE_SECURE`** — session cookies are marked
   Secure when the public URL is https; set `RS_COOKIE_SECURE` to `true` or
@@ -182,6 +184,33 @@ The license is checked wherever work starts, not only where a plan is made:
 planning, approving, a queued scan starting, a schedule firing and a retest. The
 full model, the feature matrix and the license format are in
 [`docs/licensing.md`](../docs/licensing.md).
+
+---
+
+### Which key is trusted
+
+`api/app/offline/trust.py` decides, in this order:
+
+1. **Keys built into the build** — every `*.pem` under `api/vendor-keys/`. They
+   travel with the code into the image, and when there is one they are the
+   **only** trust roots: `RS_VENDOR_PUBLIC_KEY` cannot add to or replace them, in
+   any environment. Build release images this way, so an installation cannot be
+   pointed at a key of its own and sign itself a license:
+
+   ```bash
+   cp vendor-license-public.pem api/vendor-keys/vendor-2026.pem
+   docker compose -f deploy/docker-compose.offline.yml build
+   ```
+
+2. **`RS_VENDOR_PUBLIC_KEY`** — used only when nothing is built in (a build from
+   source).
+3. **The development key** (`deploy/dev-keys/`, private half in the repository) —
+   only with `RS_TRUST_DEV_VENDOR_KEY=true`, only when `RS_ENV` is a development
+   environment, never beside built-in keys.
+
+With no key at all, nothing verifies: no license installs, no bundle imports, and
+RiftScope runs as Community. **System → Licensing & Offline** shows the trusted
+keys and where each comes from.
 
 ---
 
@@ -316,9 +345,10 @@ to pack bundles and issue licenses straight from the HSM. Export the matching
 
 Operational notes:
 
-- Rotation: issue the new public key as `RS_VENDOR_PUBLIC_KEY`, re-sign the
-  current bundle + licenses with the new key, import/install them, then retire
-  the old key. Each signed artifact records the signing `key_id` (SHA-256 of the
+- Rotation: trust the new key beside the old one (a second file in
+  `api/vendor-keys/`, or a second PEM block in `RS_VENDOR_PUBLIC_KEY`), issue
+  new bundles and licenses with the new key, and drop the old key once every
+  install has them. Each signed artifact records the signing `key_id` (SHA-256 of the
   public key) in its manifest for audit.
 - Access to the signing function should itself be logged in your KMS/HSM audit
   trail, independent of RiftScope's hash-chained audit log.

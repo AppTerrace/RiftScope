@@ -16,7 +16,7 @@ from app.deps import DbSession, client_ip, require
 from app.entitlements import Feature, Limit, require_feature
 from app.models import OfflineBundle, User
 from app.offline import license as lic_mod
-from app.offline import licensekey, service, signing
+from app.offline import licensekey, service, trust
 from app.rbac import Permission
 from app.schemas import (
     ActivationOut,
@@ -25,6 +25,7 @@ from app.schemas import (
     LimitUsageOut,
     OfflineBundleOut,
     OfflineStatusOut,
+    VendorKeyOut,
 )
 from app.uploads import read_bounded
 
@@ -112,11 +113,13 @@ def get_entitlements(user: entitlements.StaffUser, db: DbSession) -> Entitlement
 @router.get("/offline", response_model=OfflineStatusOut)
 def offline_status(user: Admin, db: DbSession) -> OfflineStatusOut:
     s = get_settings()
+    keys = trust.trusted(s)
     ab = service.active_bundle(db)
     return OfflineStatusOut(
         air_gapped=s.air_gapped,
-        vendor_key_id=signing.key_id(s.vendor_public_key_bytes),
-        dev_vendor_key=s.is_dev_vendor_key,
+        vendor_key_id=keys[0].key_id if keys else "",
+        vendor_keys=[VendorKeyOut(key_id=k.key_id, source=k.source) for k in keys],
+        dev_vendor_key=any(k.source == trust.DEVELOPMENT for k in keys),
         installation_id=service.installation_id(db),
         license=_license_status_out(db),
         active_bundle=OfflineBundleOut.model_validate(ab) if ab else None,

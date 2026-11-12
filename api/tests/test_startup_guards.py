@@ -14,7 +14,12 @@ REAL_VENDOR_KEY = (
 
 
 def _settings(**kw) -> Settings:
-    base = {"secret_key": GOOD_KEY, "vendor_public_key": REAL_VENDOR_KEY, "_env_file": None}
+    base = {
+        "secret_key": GOOD_KEY,
+        "vendor_public_key": REAL_VENDOR_KEY,
+        "trust_dev_vendor_key": False,  # the test environment asks for it; these do not
+        "_env_file": None,
+    }
     return Settings(**{**base, **kw})
 
 
@@ -57,10 +62,20 @@ def test_the_app_does_not_start_on_a_bad_key_or_the_development_vendor_key(monke
     monkeypatch.setattr(main, "get_settings", lambda: _settings(env="prod", secret_key="x" * 8))
     with pytest.raises(RuntimeError, match="RS_SECRET_KEY"):
         create_app()
-    dev_vendor = Settings(secret_key=GOOD_KEY, env="prod", _env_file=None)
+    from app.config import DEV_VENDOR_PUBLIC_KEY
+
+    dev_vendor = _settings(env="prod", vendor_public_key=DEV_VENDOR_PUBLIC_KEY)
     monkeypatch.setattr(main, "get_settings", lambda: dev_vendor)
     with pytest.raises(RuntimeError, match="RS_VENDOR_PUBLIC_KEY"):
         create_app()
+    asked_for = _settings(env="prod", trust_dev_vendor_key=True)
+    monkeypatch.setattr(main, "get_settings", lambda: asked_for)
+    with pytest.raises(RuntimeError, match="RS_TRUST_DEV_VENDOR_KEY"):
+        create_app()
+    # With no vendor key at all it starts: nothing verifies, and it runs as Community.
+    no_key = _settings(env="prod", vendor_public_key="", trust_dev_vendor_key=False)
+    monkeypatch.setattr(main, "get_settings", lambda: no_key)
+    create_app()
 
 
 def test_session_cookies_are_secure_behind_https_unless_told_otherwise() -> None:

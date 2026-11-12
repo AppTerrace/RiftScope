@@ -174,6 +174,13 @@ installation's request (`RSR1-…`, under **System → Licensing & Offline**) go
 the vendor, whose activation key binds the license to that installation; no
 network is needed on either side (`docs/licensing.md` §8).
 
+Which vendor key signs them is settled by the build, not the configuration: a
+key under `api/vendor-keys/` travels into the image and cannot be replaced by an
+environment variable. A build from source takes it from `RS_VENDOR_PUBLIC_KEY`,
+and with no key runs as Community. The development key in the repository is
+trusted only when `RS_TRUST_DEV_VENDOR_KEY=true` in a development environment
+(`deploy/README.md`, *Which key is trusted*).
+
 `api/app/entitlements.py` holds the matrix. A route that starts gated work
 declares the feature it needs, and `tests/test_entitlements.py` fails when a
 route that changes state has no license decision. Work that starts later (an
