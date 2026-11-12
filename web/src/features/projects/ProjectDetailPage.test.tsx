@@ -64,6 +64,15 @@ describe("ProjectDetailPage", () => {
     expect(calls).not.toContain("GET /projects/p1/targets");
   });
 
+  it("shows the window with its time zone, and in UTC on hover", async () => {
+    serve(project({ window_start: "2026-01-01T09:30:00Z" }));
+    renderPage(["projects:read"]);
+    const opens = (await screen.findByText("Window opens")).parentElement!;
+    const shown = within(opens).getByTitle("2026-01-01 09:30 UTC");
+    // The zone is the test machine's; what matters is that one is named.
+    expect(shown).toHaveTextContent(/:30:00.* (GMT[+-][\d:]+|[A-Z]{3,5})$/);
+  });
+
   it("shows the targets to someone who may read them", async () => {
     const calls = serve(project());
     renderPage(["projects:read", "targets:read", "reports:read"]);

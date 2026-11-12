@@ -21,7 +21,9 @@ import logging
 import signal
 import threading
 
+from app import workdirs
 from app.apk import pipeline
+from app.config import get_settings
 from app.db import get_sessionmaker
 from app.scanning import dispatch, killswitch, runner
 
@@ -31,6 +33,9 @@ log = logging.getLogger("riftscope.worker")
 def startup(owner: str) -> int:
     """Sync the kill switch and close out the scans this worker had claimed
     when it last stopped. Returns how many were marked interrupted."""
+    # Working directories of engine runs a killed worker never removed (a ZAP
+    # plan holds an authenticated scan's session).
+    workdirs.sweep_stale()
     with get_sessionmaker()() as db:
         killswitch.sync_from_db(db)
         interrupted = runner.recover_interrupted(db, owner=owner)
@@ -44,6 +49,10 @@ def startup(owner: str) -> int:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # The same key the API refuses to start on: it decrypts the stored target
+    # credentials this process uses.
+    if problem := get_settings().secret_key_problem:
+        raise SystemExit(f"{problem}. Generate one with: openssl rand -hex 32")
     owner = dispatch.owner_id(worker=True)
     interrupted = startup(owner)
     if interrupted:

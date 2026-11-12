@@ -33,6 +33,7 @@ from dataclasses import dataclass
 
 import yaml
 
+from app import workdirs
 from app.config import get_settings
 from app.enums import Confidence, ScanEngine, Severity
 from app.scanning import settings as scan_settings
@@ -248,7 +249,7 @@ class NucleiEngine(Engine):
             )
         # Scan configuration → Engine settings, frozen into the plan.
         limit = timeout or scan_settings.DEFAULTS.nuclei_timeout_seconds
-        with tempfile.TemporaryDirectory(prefix="rs-nuclei-") as home:
+        with tempfile.TemporaryDirectory(prefix=workdirs.prefix("nuclei")) as home:
             # The runtime user is a --system account without a home directory, and
             # Nuclei exits at startup when it can't write its config under $HOME.
             env = {
@@ -271,6 +272,12 @@ class NucleiEngine(Engine):
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
+                    encoding="utf-8",
+                    # What Nuclei prints holds what the target sent. One byte
+                    # that is not UTF-8 must not end the reader: the process
+                    # then blocks on a full pipe until its time limit, and
+                    # every result it had printed is lost.
+                    errors="replace",
                     env=env,
                 )
             except OSError as e:
@@ -451,7 +458,7 @@ class ZapEngine(Engine):
         # Scan configuration → Engine settings, frozen into the plan.
         limit = timeout or scan_settings.DEFAULTS.zap_timeout_seconds
         scoped = [u for u in dict.fromkeys(urls or []) if u != base_url]
-        with tempfile.TemporaryDirectory(prefix="rs-zap-") as work:
+        with tempfile.TemporaryDirectory(prefix=workdirs.prefix("zap")) as work:
             home = os.path.join(work, "home")
             tmp = os.path.join(work, "tmp")
             os.makedirs(home)

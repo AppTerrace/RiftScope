@@ -278,6 +278,16 @@ def assert_mutations(db: Session, today: date | None = None) -> None:
         raise LicenseBlock(status.message, "expired")
 
 
+def assert_scanning(db: Session) -> None:
+    """Whether traffic may be sent to a target under the installed license: it
+    has not run out, and it covers the ``scanning`` module. Asked wherever a
+    scan is planned, approved or started and wherever a retest is run — a plan
+    made while the license was good is not a way around its end. A no-op when
+    unlicensed."""
+    assert_mutations(db)
+    assert_module(db, "scanning")
+
+
 def assert_capacity(db: Session, adding: int = 1) -> None:
     rec = active_license(db)
     if rec is None or rec.target_cap <= 0:

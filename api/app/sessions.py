@@ -15,7 +15,7 @@ def issue_session(response: Response, user: User) -> None:
         create_session_token(user.id, user.session_version),
         max_age=settings.session_ttl_minutes * 60,
         httponly=True,
-        secure=settings.cookie_secure,
+        secure=settings.secure_cookies,
         samesite="lax",
         path="/",
     )

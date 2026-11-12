@@ -334,3 +334,23 @@ def test_the_worker_process_end_to_end(
     assert "scan worker 'worker-e2e' started" in output, output
     assert "scan worker 'worker-e2e' stopped" in output, output  # SIGTERM: a clean stop
     assert proc.returncode == 0, output
+
+
+def test_the_housekeeping_threads_end_with_the_service(db) -> None:
+    """They used to outlive it: started once per process and never stopped, they
+    went on querying the database after shutdown."""
+    import threading
+
+    def running() -> set[str]:
+        names = {"riftscope-sweep", "riftscope-notify", "scan-executor"}
+        return {t.name for t in threading.enumerate() if t.is_alive()} & names
+
+    assert running() == set()
+    app = create_app()
+    with TestClient(app):
+        assert running() == {"riftscope-sweep", "riftscope-notify", "scan-executor"}
+    assert running() == set()
+    # And they start again with the next start of the service.
+    with TestClient(app):
+        assert {"riftscope-sweep", "riftscope-notify"} <= running()
+    assert running() == set()

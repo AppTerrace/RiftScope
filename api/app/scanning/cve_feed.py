@@ -40,7 +40,18 @@ _SEVERITY = {
     "critical": Severity.CRITICAL,
 }
 # "Apache/2.4.49 (Unix)" -> [("apache", "2.4.49")]; also bare "nginx 1.2.3".
-_TOKEN_RE = re.compile(r"([A-Za-z][A-Za-z0-9_+-]*)[/ ]v?(\d+(?:\.\d+)*)")
+# OpenSSL's patch letter is part of the version: 1.0.1e and 1.0.1g differ by
+# Heartbleed.
+_TOKEN_RE = re.compile(
+    r"([A-Za-z][A-Za-z0-9_+-]*)[/ ]v?(\d+(?:\.\d+)*(?:[a-z]{1,2}(?![A-Za-z0-9]))?)"
+)
+# What a banner's product word stands for, where it is not the product's own
+# name: "Apache/2.4.58" is the HTTP server, never Log4j or Tomcat.
+_BANNER_PRODUCTS: dict[str, frozenset[str]] = {
+    "apache": frozenset({"apache httpd", "apache http server", "httpd", "apache"}),
+    "microsoft-iis": frozenset({"iis", "microsoft iis", "internet information services"}),
+    "microsoft-httpapi": frozenset({"http.sys", "microsoft http.sys"}),
+}
 
 
 @dataclass(frozen=True)
@@ -112,12 +123,39 @@ def _vtuple_lettered(v: str) -> tuple:
     return (tuple(core), letter_rank, (0, 0), extra)
 
 
-def _in_range(version: str, entry: dict, vtuple=_vtuple) -> bool:
+def _precision(version: str, *, stated: bool = False) -> int:
+    """How many numeric parts a version has. For a range's bound, trailing
+    zeros aside ("2.4.0" asks no more than "2.4"); ``stated`` counts what a
+    banner actually wrote ("1.4.0" names a patch release, "1.4" does not)."""
+    m = _COMPONENT_VERSION.match(version.strip().lower())
+    core = [int(p) for p in (m.group(1) if m else version).split(".") if p.isdigit()]
+    while not stated and len(core) > 1 and core[-1] == 0:
+        core.pop()
+    return len(core)
+
+
+_BOUNDS = (
+    "version_start_including",
+    "version_start_excluding",
+    "version_end_including",
+    "version_end_excluding",
+)
+
+
+def _in_range(version: str, entry: dict, vtuple=_vtuple, *, whole: bool = True) -> bool:
+    """``whole=False`` says ``version`` came from a banner, which may be cut
+    short ("Apache/2.4" under ServerTokens Minor): a version less precise than
+    the range it is held against cannot be placed in it, and is not matched —
+    2.4 is not "before 2.4.51"."""
     exact = entry.get("affected") or entry.get("versions")
     if isinstance(exact, str):
         exact = [exact]  # one version given bare; "in" would match part of it
     if exact and version in exact:
         return True
+    if not whole:
+        bounds = [str(entry[k]) for k in _BOUNDS if entry.get(k) is not None]
+        if bounds and _precision(version, stated=True) < max(_precision(b) for b in bounds):
+            return False
     v = vtuple(version)
     bounded = False
     for key, ok in (
@@ -136,6 +174,41 @@ def _in_range(version: str, entry: dict, vtuple=_vtuple) -> bool:
     return bounded
 
 
+def _names_banner_product(entry: dict, word: str) -> bool:
+    """Whether a banner's product word (lower case) names this entry's product.
+
+    ``match_tokens``, when the entry gives them, are the whole answer. Without
+    them the word must be the product's name, its last word ("apache tomcat"
+    announces itself as Tomcat), or a name the word is known to stand for —
+    not merely its first word: "Apache/2.4.58" is not Apache Log4j."""
+    tokens = [t.lower() for t in (entry.get("match_tokens") or []) if isinstance(t, str) and t]
+    if tokens:
+        return word in tokens
+    product = " ".join(str(entry.get("product") or "").lower().split())
+    if not product:
+        return False
+    return (
+        product == word or product.split()[-1] == word or product in _BANNER_PRODUCTS.get(word, ())
+    )
+
+
+def _well_formed(entry: object) -> bool:
+    """An entry in the normalised shape this module documents. A raw NVD file
+    (``cve`` is an object there) or a hand-edited one must not reach the
+    matcher: it is consulted on every scan, retest and APK analysis."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("cve"), str) or not entry["cve"]:
+        return False
+    if not isinstance(entry.get("product") or "", str):
+        return False
+    tokens = entry.get("match_tokens") or []
+    if not isinstance(tokens, list) or not all(isinstance(t, str) for t in tokens):
+        return False
+    exact = entry.get("affected") or entry.get("versions") or []
+    if not isinstance(exact, str | list) or not all(isinstance(x, str) for x in exact):
+        return False
+    return all(isinstance(entry.get(k) or "", str) for k in _BOUNDS)
+
+
 def _product_tokens(entry: dict) -> list[str]:
     tokens = [t.lower() for t in (entry.get("match_tokens") or []) if t]
     product = (entry.get("product") or "").lower()
@@ -149,7 +222,9 @@ class CveFeed:
     """A loaded, queryable CVE feed."""
 
     def __init__(self, entries: list[dict]) -> None:
-        self.entries = [e for e in entries if isinstance(e, dict) and e.get("cve")]
+        self.entries = [e for e in entries if _well_formed(e)]
+        # What the file held and could not be used (see ``_well_formed``).
+        self.skipped = len(entries) - len(self.entries)
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -166,9 +241,9 @@ class CveFeed:
                 cve = entry["cve"]
                 if cve in seen:
                     continue
-                if product not in _product_tokens(entry):
+                if not _names_banner_product(entry, product):
                     continue
-                if not _in_range(version, entry):
+                if not _in_range(version, entry, _vtuple_lettered, whole=False):
                     continue
                 seen.add(cve)
                 hits.append(
@@ -245,7 +320,24 @@ def load_path(path: str | None) -> CveFeed | None:
     except (OSError, ValueError) as e:
         log.warning("could not load CVE feed %s: %s", path, e)
         return None
-    return CveFeed(_entries_from(obj))
+    feed = CveFeed(_entries_from(obj))
+    if feed.skipped:
+        log.warning(
+            "CVE feed %s: %d entr(ies) are not in the normalised format and were left out",
+            path,
+            feed.skipped,
+        )
+    return feed
+
+
+def usable_entries(data: bytes) -> tuple[int, int]:
+    """(usable, total) entries of a feed file's bytes — for whoever packs or
+    imports one to refuse a file the matcher could make nothing of."""
+    try:
+        entries = _entries_from(json.loads(data))
+    except ValueError:
+        return 0, 0
+    return sum(1 for e in entries if _well_formed(e)), len(entries)
 
 
 def load_active(db) -> CveFeed | None:

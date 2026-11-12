@@ -1,8 +1,14 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The environments that may run on development defaults (the built-in signing
+# key, the development vendor key). Every other value is treated as production.
+_DEVELOPMENT_ENVS = frozenset({"development", "dev", "local", "test", "testing", "ci"})
+# openssl rand -hex 32 gives 64; anything much shorter was typed, not generated.
+MIN_SECRET_KEY_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -17,7 +23,9 @@ class Settings(BaseSettings):
     secret_key: str = "dev-insecure-change-me"  # noqa: S105  (rejected in production)
     session_cookie: str = "rs_session"
     session_ttl_minutes: int = 60 * 8
-    cookie_secure: bool = False
+    # Whether the session cookies carry ``Secure``. Left unset, it follows the
+    # public URL: on behind https, off for a plain-http lab or local run.
+    cookie_secure: bool | None = None
 
     # Public URL of the web app; used for OIDC redirects.
     public_url: str = "http://localhost:5173"
@@ -113,6 +121,9 @@ class Settings(BaseSettings):
     apk_decompile_seconds: int = Field(default=900, ge=30, le=7200)
     # Heap for the decompilers' JVMs, in megabytes.
     apk_decompile_memory_mb: int = Field(default=2048, ge=256, le=32_768)
+    # What one decompiler may write to its working directory, in megabytes. A
+    # large app decompiles to a few hundred; a crafted archive asks for far more.
+    apk_decompile_disk_mb: int = Field(default=4096, ge=64, le=1_048_576)
     # Decompiled code handed to the AI layer for review: how many files, and
     # how much of each. The review is a proposal; a person approves it.
     apk_review_max_files: int = Field(default=40, ge=1, le=400)
@@ -164,6 +175,41 @@ class Settings(BaseSettings):
     # them (e.g. a second replica).
     background_jobs: bool = True
 
+    @field_validator("cookie_secure", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, v: object) -> object:
+        # A compose file passes an unset variable through as an empty string.
+        return None if isinstance(v, str) and not v.strip() else v
+
+    @model_validator(mode="after")
+    def _secure_cookies_follow_the_url(self) -> "Settings":
+        if self.cookie_secure is None:
+            self.cookie_secure = self.public_url.strip().lower().startswith("https://")
+        return self
+
+    @property
+    def secure_cookies(self) -> bool:
+        return bool(self.cookie_secure)
+
+    @property
+    def secret_key_problem(self) -> str | None:
+        """Why the session-signing key cannot be used here (None = it can).
+
+        The key signs every session and derives the key that encrypts stored
+        target credentials: whoever knows it can sign in as anyone. A
+        placeholder copied from an example file is refused everywhere; outside
+        development the key must also be long, and not a development one."""
+        key = self.secret_key.strip()
+        if key.lower().startswith("change-me"):
+            return "RS_SECRET_KEY is still the placeholder from the example file"
+        if self.is_development:
+            return None
+        if key.startswith("dev-"):
+            return "RS_SECRET_KEY must be set outside development"
+        if len(key) < MIN_SECRET_KEY_LENGTH:
+            return f"RS_SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters"
+        return None
+
     @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_host)
@@ -181,8 +227,14 @@ class Settings(BaseSettings):
         return bool(self.oidc_issuer and self.oidc_client_id and self.oidc_client_secret)
 
     @property
+    def is_development(self) -> bool:
+        return self.env.strip().lower() in _DEVELOPMENT_ENVS
+
+    @property
     def is_production(self) -> bool:
-        return self.env == "production"
+        """Anything that is not explicitly development or test. A mistyped
+        ``RS_ENV`` ("prod", "staging") gets the production guards, not none."""
+        return not self.is_development
 
 
 @lru_cache

@@ -24,10 +24,24 @@ from app.scanning.policy import EgressContext, EgressDecision, evaluate
 
 
 def _resolve(host: str) -> list[str]:
+    """Every address of ``host``, in the resolver's own order (its preference:
+    the family this machine can actually route comes first)."""
     try:
-        return list({str(info[4][0]) for info in socket.getaddrinfo(host, None)})
+        infos = socket.getaddrinfo(host, None)
     except OSError:
         return []
+    ips: list[str] = []
+    for info in infos:
+        ip = str(info[4][0])
+        if ip not in ips:
+            ips.append(ip)
+    return ips
+
+
+# A request body an engine sends in one piece; more than this is not a probe.
+MAX_REQUEST_BODY = 8 * 1024 * 1024
+# How long one vetted address is given to accept before the next is tried.
+CONNECT_TIMEOUT = 10.0
 
 
 # Headers that say how one hop's connection is kept. They are not passed on,
@@ -122,12 +136,11 @@ class EgressProxy:
             line = await reader.readline()
             if line in (b"\r\n", b"\n", b""):
                 break
-        try:
-            # Connect to the exact address we vetted (prevents DNS rebinding).
-            upstream_r, upstream_w = await asyncio.open_connection(ips[0], port)
-        except OSError:
+        upstream = await self._open(ips, port)
+        if upstream is None:
             await self._refuse(writer, 502, "Bad Gateway")
             return
+        upstream_r, upstream_w = upstream
         self.allowed += 1
         writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         await writer.drain()
@@ -153,18 +166,24 @@ class EgressProxy:
             return
         self.allowed += 1
         # Minimal forwarding: establish upstream (pinned to the vetted IP), relay.
+        method = request_line.decode("latin-1").split()[0]
         parts = urlsplit(request_line.decode("latin-1").split()[1])
-        try:
-            upstream_r, upstream_w = await asyncio.open_connection(ips[0], port)
-        except OSError:
+        upstream = await self._open(ips, port)
+        if upstream is None:
             await self._refuse(writer, 502, "Bad Gateway")
             return
+        upstream_r, upstream_w = upstream
         path = parts.path or "/"
         if parts.query:
             path += f"?{parts.query}"
-        upstream_w.write(
-            f"{request_line.decode('latin-1').split()[0]} {path} HTTP/1.1\r\n".encode()
-        )
+        upstream_w.write(f"{method} {path} HTTP/1.1\r\n".encode("latin-1"))
+        # The Host the target sees is the one that was vetted, whatever the
+        # client wrote: a template that sets its own Host would otherwise reach
+        # another site served from the same address — one nobody authorized.
+        authority = (f"[{host}]" if ":" in host else host) + ("" if port == 80 else f":{port}")
+        upstream_w.write(f"Host: {authority}\r\n".encode("latin-1"))
+        length = 0
+        chunked = False
         while True:
             line = await reader.readline()
             if line in (b"\r\n", b"\n", b""):
@@ -175,9 +194,26 @@ class EgressProxy:
                 # next request into a relay that only reads the other way.
                 upstream_w.write(b"Connection: close\r\n\r\n")
                 break
-            if line.lower().startswith(_HOP_HEADERS):
+            low = line.lower()
+            if low.startswith(_HOP_HEADERS) or low.startswith(b"host:"):
                 continue
+            if low.startswith(b"content-length:"):
+                value = line.split(b":", 1)[1].strip()
+                if not value.isdigit() or int(value) > MAX_REQUEST_BODY:
+                    with suppress_close():
+                        upstream_w.close()
+                    await self._refuse(writer, 413, "Request body too large")
+                    return
+                length = int(value)
+            if low.startswith(b"transfer-encoding:") and b"chunked" in low:
+                chunked = True
             upstream_w.write(line)
+        # The body the request declared goes with it. Without it a POST reaches
+        # the target as headers that promise a body, and both ends wait.
+        if chunked:
+            await self._relay_chunked(reader, upstream_w)
+        elif length:
+            await self._relay_exactly(reader, upstream_w, length)
         await upstream_w.drain()
         # The client is told the same in the response's head, whether or not the
         # target said it: it must not send another request down this connection.
@@ -193,6 +229,58 @@ class EgressProxy:
             writer.write(line)
         await writer.drain()
         await self._pipe(upstream_r, writer)
+
+    @staticmethod
+    async def _open(
+        ips: list[str], port: int
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
+        """Connect to one of the vetted addresses — only those, in order (which
+        prevents DNS rebinding) — or None when none of them accepts. A name
+        with an address this machine cannot route (an AAAA record and no IPv6)
+        is reached on the next one, as the built-in client does."""
+        for ip in ips:
+            try:
+                return await asyncio.wait_for(asyncio.open_connection(ip, port), CONNECT_TIMEOUT)
+            except (OSError, TimeoutError):
+                continue
+        return None
+
+    @staticmethod
+    async def _relay_exactly(
+        src: asyncio.StreamReader, dst: asyncio.StreamWriter, length: int
+    ) -> None:
+        left = length
+        while left > 0:
+            data = await src.read(min(65536, left))
+            if not data:
+                break
+            dst.write(data)
+            await dst.drain()
+            left -= len(data)
+
+    async def _relay_chunked(self, src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+        """Pass a chunked body through as it is framed, up to its last chunk."""
+        total = 0
+        while True:
+            size_line = await src.readline()
+            if not size_line:
+                return
+            dst.write(size_line)
+            try:
+                size = int(size_line.split(b";", 1)[0].strip() or b"0", 16)
+            except ValueError:
+                return
+            total += size
+            if size == 0 or total > MAX_REQUEST_BODY:
+                # Trailers (usually none) up to the blank line that ends them.
+                while True:
+                    line = await src.readline()
+                    dst.write(line)
+                    if line in (b"\r\n", b"\n", b""):
+                        break
+                await dst.drain()
+                return
+            await self._relay_exactly(src, dst, size + 2)  # the chunk and its CRLF
 
     @staticmethod
     async def _pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:

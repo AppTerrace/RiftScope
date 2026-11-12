@@ -22,6 +22,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -101,6 +102,42 @@ def clean_config(provider: str, raw: dict[str, Any]) -> dict[str, Any]:
     raise ValueError("Provider must be jira or github")
 
 
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    port = parts.port or {"https": 443, "http": 80}.get(scheme)
+    return scheme, (parts.hostname or "").lower().rstrip("."), port
+
+
+def destination_changed(conn: TrackerConnection, config: dict[str, Any]) -> bool:
+    """Whether ``config`` would send the connection's stored token to a server
+    other than the one it was saved for. GitHub's is always api.github.com;
+    Jira's is whatever the base URL names, so its scheme, host and port count
+    (a path may move)."""
+    if conn.provider != "jira":
+        return False
+    return _origin(str((conn.config or {}).get("base_url") or "")) != _origin(
+        str(config.get("base_url") or "")
+    )
+
+
+def _github_block(text: str) -> str:
+    """``text`` as a fenced block it cannot get out of. Evidence is what the
+    target sent: a line of three backticks in it would end a three-backtick
+    fence, and the rest would be read as Markdown — mentions that notify
+    people, links, images. The fence is one longer than any run inside."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}\n{text}\n{fence}"
+
+
+def _jira_block(text: str) -> str:
+    """The same for Jira's wiki markup, which has no longer fence to reach for:
+    the marker itself is broken up wherever the text contains it."""
+    safe = re.sub(r"\{(\s*)noformat", r"{\1 noformat", text, flags=re.IGNORECASE)
+    return f"{{noformat}}\n{safe}\n{{noformat}}"
+
+
 def connection_for(db: Session, project_id: uuid.UUID) -> TrackerConnection | None:
     return db.scalar(select(TrackerConnection).where(TrackerConnection.project_id == project_id))
 
@@ -178,7 +215,7 @@ def build_draft(
         return f"h3. {s}" if jira else f"### {s}"
 
     def code(s: str) -> str:
-        return f"{{noformat}}\n{s}\n{{noformat}}" if jira else f"```\n{s}\n```"
+        return _jira_block(s) if jira else _github_block(s)
 
     facts = [f"{bold('Severity:')} {finding.severity.value.capitalize()}"]
     if finding.cvss4_score:
@@ -276,6 +313,12 @@ def _claim_fix(
 ) -> bool:
     """The external issue was closed: move a finding in remediation to
     ``fix_claimed``, one allowed step at a time. Returns whether it moved."""
+    # The tracker was asked over the network since this finding was loaded: a
+    # triager may have decided on it meanwhile (accepted the risk, rejected it
+    # as a false positive). Judge the status it has now, under its row lock —
+    # written from the stale one, "fix claimed" would overwrite that decision.
+    db.execute(select(Finding.id).where(Finding.id == finding.id).with_for_update())
+    db.refresh(finding)
     path = _PATH_TO_FIX_CLAIMED.get(finding.status)
     if path is None:
         return False

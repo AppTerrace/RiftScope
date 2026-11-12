@@ -11,6 +11,7 @@ from app.documents import store_upload
 from app.enums import DocumentKind, ProjectStatus
 from app.models import Organization, Project, User
 from app.rbac import Permission
+from app.scanning import dispatch
 from app.schemas import DocumentOut, ProjectCreateIn, ProjectOut, ProjectUpdateIn
 from app.scoping import can_see_organization, get_project_or_404, visible_projects
 from app.serializers import document_out, project_out
@@ -85,6 +86,16 @@ def update_project(
     eng = get_project_or_404(db, actor, project_id)
     _require_draft(eng)
     data = body.model_dump(exclude_unset=True)
+    if eng.status == ProjectStatus.ACTIVE and (
+        ("roe_signed_by" in data and not data["roe_signed_by"].strip())
+        or ("roe_signed_on" in data and data["roe_signed_on"] is None)
+    ):
+        # Activation required them; an active project must not lose the record
+        # of who signed its Rules of Engagement, and when.
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "An active project keeps who signed the RoE and the date; correct them, do not clear",
+        )
     for field in (
         "name",
         "description",
@@ -113,6 +124,8 @@ def update_project(
         details={k: str(v) for k, v in data.items()},
     )
     db.commit()
+    # A window moved to exclude this moment ends what is running under it.
+    dispatch.enforce_gate(db)
     return project_out(eng)
 
 
@@ -129,7 +142,19 @@ async def upload_roe(
     doc = await store_upload(file, DocumentKind.ROE, actor)
     db.add(doc)
     db.flush()
+    replaced = eng.roe_document_id
     eng.roe_document_id = doc.id
+    details = {"document_id": str(doc.id), "sha256": doc.sha256, "filename": doc.filename}
+    if replaced is not None:
+        details["replaces"] = str(replaced)
+    # The destructive grant was given against the document that was on file.
+    # A different document has not been read for it: the grant goes, and a
+    # person grants it again if the new Rules of Engagement authorize it.
+    if replaced is not None and eng.allow_destructive:
+        eng.allow_destructive = False
+        eng.destructive_authorized_by = None
+        eng.destructive_authorized_at = None
+        details["destructive_authorization"] = "revoked"
     audit.record(
         db,
         actor=actor,
@@ -138,7 +163,7 @@ async def upload_roe(
         entity_id=eng.id,
         project_id=eng.id,
         ip=client_ip(request),
-        details={"document_id": str(doc.id), "sha256": doc.sha256, "filename": doc.filename},
+        details=details,
     )
     db.commit()
     return document_out(doc)
@@ -259,4 +284,7 @@ def close_project(
         details={},
     )
     db.commit()
+    # Closing ends the authorization: scans running under it stop now, and the
+    # ones waiting are refused by the gate when their turn comes.
+    dispatch.enforce_gate(db)
     return project_out(eng)

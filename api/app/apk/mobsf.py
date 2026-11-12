@@ -54,8 +54,11 @@ _TAG = re.compile(r"<[^>]{0,300}>")
 _SPACE = re.compile(r"\s+")
 _CWE = re.compile(r"cwe-(\d{1,5})", re.IGNORECASE)
 _PARENS = re.compile(r"\s*\([^)]{0,300}\)")
-# "key" : "value" as MobSF lists a possible hard-coded secret.
-_SECRET = re.compile(r"^\s*\"?(?P<key>[^\"]{1,200}?)\"?\s*[:=]\s*\"?(?P<value>.*?)\"?\s*$")
+# "key" : "value" as MobSF lists a possible hard-coded secret — with the
+# quotes. A bare string is a value on its own and is masked whole: read as
+# key = value wherever it holds a ":" or "=", a Base64 secret ("c2Vj…ZGVm==")
+# was shown in full as the "key" of an empty value.
+_SECRET = re.compile(r"^\s*\"(?P<key>[^\"]{1,200})\"\s*[:=]\s*\"(?P<value>.*)\"\s*$")
 
 
 # What MobSF's check of a native library found wrong, by the check's name in

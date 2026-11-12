@@ -77,17 +77,19 @@ def run_once(
 
 
 _started = False
+_thread: threading.Thread | None = None
 _lock = threading.Lock()
 _stop = threading.Event()
 
 
 def start(sessionmaker: Callable[[], Session]) -> bool:
     """Start the sweep thread (once per process). App startup only."""
-    global _started
+    global _started, _thread
     with _lock:
         if _started:
             return False
         _started = True
+        _stop.clear()
 
     def _loop() -> None:
         # The first hourly run happens on the first tick, not an hour after startup.
@@ -98,5 +100,19 @@ def start(sessionmaker: Callable[[], Session]) -> bool:
                 next_hourly = time.monotonic() + INTERVAL_SECONDS
                 log.info("sweep: %s", run_once(sessionmaker))
 
-    threading.Thread(target=_loop, name="riftscope-sweep", daemon=True).start()
+    _thread = threading.Thread(target=_loop, name="riftscope-sweep", daemon=True)
+    _thread.start()
     return True
+
+
+def stop(wait: float = 5.0) -> None:
+    """End the sweep thread at shutdown, giving a job in progress ``wait``
+    seconds to finish. A process that has stopped serving must not go on
+    reading and writing the database from a thread nobody is waiting for."""
+    global _started, _thread
+    with _lock:
+        thread, _thread = _thread, None
+        _started = False
+        _stop.set()
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(wait)

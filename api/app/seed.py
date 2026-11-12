@@ -10,7 +10,7 @@ from app.config import get_settings
 from app.db import get_sessionmaker
 from app.models import User
 from app.rbac import Role
-from app.security import hash_password
+from app.security import MIN_PASSWORD_LENGTH, hash_password
 
 log = logging.getLogger("riftscope.seed")
 
@@ -22,6 +22,17 @@ def seed_admin(db: Session) -> User | None:
     # Blank counts as unset: compose passes RS_ADMIN_PASSWORD="" when .env leaves
     # it empty, and an admin seeded with an empty password could never log in.
     password = s.admin_password or None
+    if password is not None and (
+        password.lower().startswith("change-me") or len(password) < MIN_PASSWORD_LENGTH
+    ):
+        # The placeholder from an example file, or shorter than any user may
+        # choose: an administrator must not start out on a guessable password.
+        log.warning(
+            "RS_ADMIN_PASSWORD is a placeholder or shorter than %d characters; "
+            "it was not used and a password was generated instead",
+            MIN_PASSWORD_LENGTH,
+        )
+        password = None
     generated = password is None
     if generated:
         password = secrets.token_urlsafe(18)

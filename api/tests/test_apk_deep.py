@@ -1328,3 +1328,71 @@ def test_a_build_reports_what_it_names_and_news_of_an_earlier_build_is_not_its_o
     latest.finding_ids = [str(finding.id)]
     db.commit()
     assert run() == LatestRun.REPORTED
+
+
+# ── What the November 2026 review found in the deep analysis ─────────────────
+
+
+def test_a_bare_secret_from_mobsf_is_masked_whole() -> None:
+    """A Base64 value holds "=" (and a URL holds ":"): read as key = value, all
+    of the secret before that character was shown as the "key"."""
+    report = {
+        **REPORT,
+        "secrets": [
+            "c2VjcmV0LWFlcy1rZXktMTIzNDU2Nzg5MGFiY2RlZg==",
+            "https://user:hunter2-password@db.internal.example/x",
+            '"api_key" : "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"',
+        ],
+    }
+    result = mobsf.parse_report(report, "com.example.app")
+    secret = {f.param: f for f in result.findings}["mobsf:secrets:possible-hardcoded-secrets"]
+    for leaked in ("c2VjcmV0LWFlcy1rZXkt", "hunter2-password", "AIzaSyDyT5W0Jh49F30"):
+        assert leaked not in secret.evidence, secret.evidence
+    assert "c2Vj…== (44 chars)" in secret.evidence
+    assert "api_key: AIza…nw (39 chars)" in secret.evidence  # the quoted form, as before
+
+
+def test_a_decompiler_is_stopped_when_it_writes_more_than_it_may(tmp_path) -> None:
+    """The APK is hostile input and the decompilers read it without our limits:
+    a few megabytes of archive can ask for hundreds of gigabytes of files. And
+    what a tool prints is kept only at its end, not held whole."""
+    import time
+
+    home = tmp_path / "work"
+    home.mkdir()
+    writer = _script(
+        tmp_path / "writer",
+        'i=0; while [ $i -lt 20000 ]; do echo "line $i of a very long log"; i=$((i+1)); done\n'
+        f'dd if=/dev/zero of="{home}/big.bin" bs=1M count=64 2>/dev/null\n'
+        "sleep 30\n",
+    )
+    decompile._MEASURE_EVERY, before = 0.3, decompile._MEASURE_EVERY
+    try:
+        started = time.monotonic()
+        code, tail, timed_out = decompile._run(
+            [writer], timeout=60, home=str(home), heap_mb=256, disk_mb=16
+        )
+    finally:
+        decompile._MEASURE_EVERY = before
+    assert time.monotonic() - started < 15
+    assert timed_out is False and code != 0
+    assert tail.rstrip().endswith("(RS_APK_DECOMPILE_DISK_MB)")
+    assert "stopped by RiftScope: it had written more than 16 MB" in tail
+    assert len(tail) <= 8000 and "line 19999" in tail and "line 5 of" not in tail
+
+    # A tool that behaves is left to finish, and its exit code is its own.
+    quiet = _script(tmp_path / "quiet", "echo done; exit 3\n")
+    assert decompile._run([quiet], timeout=20, home=str(home), heap_mb=256, disk_mb=1024) == (
+        3,
+        "done\n",
+        False,
+    )
+
+
+def test_the_job_file_has_a_path_the_decompilers_can_find(tmp_path, monkeypatch) -> None:
+    """They run in a directory of their own: handed a relative path (the
+    default data directory outside the images), they found no file."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(get_settings(), "offline_data_dir", "offline-data")
+    path = pipeline.job_path(uuid.uuid4())
+    assert os.path.isabs(path) and path.startswith(str(tmp_path))

@@ -79,6 +79,16 @@ def _san(cert: x509.Certificate) -> tuple[list[str], list[str]]:
     )
 
 
+def _same_address(entry: str, wanted: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """A subjectAltName iPAddress entry against the address asked for. An entry
+    that is not one address (a network, as name constraints write them) names
+    no host and matches nothing — it must not end the check."""
+    try:
+        return ipaddress.ip_address(entry) == wanted
+    except ValueError:
+        return False
+
+
 def certificate_matches(host: str, dns_names: list[str], ip_addresses: list[str]) -> bool:
     """Whether a certificate with these subjectAltName entries is valid for
     ``host``, by the rules browsers apply (RFC 6125): an exact name, or a
@@ -90,7 +100,7 @@ def certificate_matches(host: str, dns_names: list[str], ip_addresses: list[str]
     except ValueError:
         pass
     else:
-        return any(ipaddress.ip_address(ip) == wanted for ip in ip_addresses)
+        return any(_same_address(ip, wanted) for ip in ip_addresses)
     for pattern in dns_names:
         p = pattern.lower().rstrip(".")
         if p == name:
@@ -158,10 +168,21 @@ def check_tls_certificate(
     shake = verified
     if not verified.established:
         if verified.verify_code is None:
-            return  # the handshake itself failed: there is no certificate to read
+            # The handshake itself failed: there is no certificate to read, and
+            # so nothing this check can say — which is not the same as clean.
+            ctx.gaps.append(
+                f"the TLS handshake with {host}:{port} failed "
+                f"({verified.error or 'no reason given'}); no certificate was read"
+            )
+            return
         # It did not verify. Read the certificate anyway, to say what is wrong.
         unverified = _probe(client, base_url)
         if unverified is None or not unverified.established:
+            if unverified is not None:
+                ctx.gaps.append(
+                    f"the certificate of {host}:{port} could not be read "
+                    f"({unverified.error or 'handshake refused'})"
+                )
             return
         shake = unverified
     if not shake.cert_der:

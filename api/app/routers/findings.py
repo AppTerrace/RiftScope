@@ -22,6 +22,7 @@ from app.enums import FindingStatus, Priority, ResolutionStack, ScanEngine, Seve
 from app.findings_scope import latest_run, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Finding, ResolutionGuide, Scan, Target, User
+from app.offline import service as offline_service
 from app.rbac import Permission, Role
 from app.scanning import cvss4, killswitch
 from app.scanning import retest as retest_mod
@@ -166,17 +167,26 @@ def list_assignees(user: Triager, db: DbSession) -> list[AssigneeOut]:
     return [AssigneeOut.model_validate(u) for u in users]
 
 
-def _get_finding(db: DbSession, user: User, finding_id: uuid.UUID) -> Finding:
+def _get_finding(
+    db: DbSession, user: User, finding_id: uuid.UUID, *, to_change: bool = False
+) -> Finding:
+    """The finding, if ``user`` may see it. ``to_change`` takes its row lock
+    and reads it afresh: two triagers deciding on one finding at once (or a
+    decision and a tracker sync) are then taken one after the other, each
+    judging the status the other left — not both the status they loaded."""
     finding = db.get(Finding, finding_id)
     if finding is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Finding not found")
     get_target_or_404(db, user, finding.target_id)  # scope check
+    if to_change:
+        db.execute(select(Finding.id).where(Finding.id == finding_id).with_for_update())
+        db.refresh(finding)
     return finding
 
 
 @router.get("/findings/{finding_id}", response_model=FindingOut)
 def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOut:
-    return finding_out(_get_finding(db, user, finding_id))
+    return finding_out(_get_finding(db, user, finding_id), viewer=user)
 
 
 @router.post(
@@ -192,7 +202,11 @@ def create_manual_finding(
     vector = body.cvss4_vector or cvss4.propose_from_cvss31("", body.severity)
     if body.cvss4_vector and not cvss4.is_valid(body.cvss4_vector):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid CVSS 4.0 vector")
-    score4, _ = cvss4.score(vector)
+    score4, sev4 = cvss4.score(vector)
+    # A vector the tester supplied is their rating, and the severity is what
+    # it says — as when a vector is confirmed later. Left as typed beside it,
+    # "low" with a 10.0 vector was stored as a confirmed low.
+    severity = sev4 if body.cvss4_vector else body.severity
     cve = canonical_cves(body.cve)
     if body.cve.strip() and not cve:
         raise HTTPException(
@@ -205,7 +219,7 @@ def create_manual_finding(
         fingerprint=unique,
         title=body.title,
         description=body.description,
-        severity=body.severity,
+        severity=severity,
         confidence=body.confidence,
         cwe=body.cwe,
         cve=cve,
@@ -220,7 +234,7 @@ def create_manual_finding(
         cvss4_proposed_vector=vector,
         cvss4_score=score4,
         severity_confirmed=bool(body.cvss4_vector),
-        priority=triage.propose_priority(body.severity, body.confidence),
+        priority=triage.propose_priority(severity, body.confidence),
         last_seen_at=datetime.now(UTC),
     )
     db.add(finding)
@@ -245,7 +259,7 @@ def update_finding(
     finding_id: uuid.UUID, body: FindingTriageIn, actor: Triager, db: DbSession, request: Request
 ) -> FindingOut:
     """Lifecycle update: status transition, priority, assignee and notes."""
-    finding = _get_finding(db, actor, finding_id)
+    finding = _get_finding(db, actor, finding_id, to_change=True)
     fields = body.model_dump(exclude_unset=True)
     before = finding.status.value
 
@@ -400,7 +414,7 @@ def confirm_severity(
 ) -> FindingOut:
     """Confirm (and optionally edit) the proposed CVSS 4.0 vector. This sets the
     finding's authoritative severity from the human-confirmed vector."""
-    finding = _get_finding(db, actor, finding_id)
+    finding = _get_finding(db, actor, finding_id, to_change=True)
     if not cvss4.is_valid(body.cvss4_vector):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid CVSS 4.0 vector")
     score4, sev4 = cvss4.score(body.cvss4_vector)
@@ -435,7 +449,9 @@ def retest_finding_endpoint(
     kill-switch-checked; runs in the background and resolves to Closed/Reopened."""
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
-    finding = _get_finding(db, actor, finding_id)
+    # A retest sends traffic, like a scan: under the license, like a scan.
+    offline_service.assert_scanning(db)
+    finding = _get_finding(db, actor, finding_id, to_change=True)
     if finding.is_manual or not retest_mod.is_retestable(finding):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
@@ -502,7 +518,7 @@ def risk_accept(
     finding_id: uuid.UUID, body: RiskAcceptIn, actor: Triager, db: DbSession, request: Request
 ) -> FindingOut:
     """Accept the risk with a required expiry and the approver on record."""
-    finding = _get_finding(db, actor, finding_id)
+    finding = _get_finding(db, actor, finding_id, to_change=True)
     if body.until <= date.today():
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "Risk acceptance must expire in the future"

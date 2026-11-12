@@ -138,6 +138,55 @@ describe("FindingDetailDialog lifecycle", () => {
   });
 });
 
+describe("FindingDetailDialog · the fix note", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Serves one finding and keeps what each PATCH sent. */
+  function serveNote(initial: Finding) {
+    let current = initial;
+    const patches: Record<string, unknown>[] = [];
+    stubApi((method, path, body) => {
+      if (path === "/findings/f1" && method === "GET") return current;
+      if (path === "/findings/f1" && method === "PATCH") {
+        patches.push(body as Record<string, unknown>);
+        current = { ...current, ...(body as Partial<Finding>) };
+        return current;
+      }
+      return undefined;
+    });
+    return patches;
+  }
+
+  it("saves a note edited after the fix was claimed", async () => {
+    const patches = serveNote(finding({ status: "fix_claimed", fix_note: "Patched the export" }));
+    open(TRIAGE);
+    const note = await screen.findByLabelText("Fix note");
+    expect(screen.queryByRole("button", { name: "Save note" })).not.toBeInTheDocument();
+    await userEvent.type(note, " in 4.2.1");
+    await userEvent.click(screen.getByRole("button", { name: "Save note" }));
+    await vi.waitFor(() => expect(patches).toEqual([{ fix_note: "Patched the export in 4.2.1" }]));
+    // Saved: nothing is left to save.
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Save note" })).not.toBeInTheDocument());
+  });
+
+  it("sends an edited note with the next step, whichever it is", async () => {
+    const patches = serveNote(finding({ status: "fix_claimed", fix_note: "Patched the export" }));
+    open(TRIAGE);
+    await userEvent.type(await screen.findByLabelText("Fix note"), " in 4.2.1");
+    await userEvent.click(screen.getByRole("button", { name: "Send to manual retest" }));
+    await vi.waitFor(() =>
+      expect(patches).toEqual([{ status: "retest", fix_note: "Patched the export in 4.2.1" }]),
+    );
+  });
+
+  it("leaves the note out of a step when it was not edited", async () => {
+    const patches = serveNote(finding({ status: "fix_claimed", fix_note: "Patched the export" }));
+    open(TRIAGE);
+    await userEvent.click(await screen.findByRole("button", { name: "Send to manual retest" }));
+    await vi.waitFor(() => expect(patches).toEqual([{ status: "retest" }]));
+  });
+});
+
 describe("ManualFindingDialog", () => {
   it("offers New finding only to someone who may record one", () => {
     const { unmount } = renderApp(<ManualFindingDialog />, { permissions: ["findings:read", "findings:triage"] });
@@ -188,5 +237,17 @@ describe("FindingsTable", () => {
     expect(screen.getByText("No findings")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "IDOR on invoice export" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm" })).toBeInTheDocument();
+  });
+
+  it("links the hostname to the target page only for someone who can open it", () => {
+    const table = <FindingsTable rows={[ROW]} isPending={false} isError={false} />;
+    const tester = renderApp(table, { permissions: ["findings:read", "targets:read"] });
+    expect(screen.getByRole("link", { name: "shop.example" })).toHaveAttribute("href", "/projects/p1/targets/t1");
+    tester.unmount();
+
+    // A client viewer: findings, not targets.
+    renderApp(table, { permissions: ["findings:read"] });
+    expect(screen.getByText("shop.example")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "shop.example" })).not.toBeInTheDocument();
   });
 });

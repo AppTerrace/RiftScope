@@ -4,6 +4,7 @@ and Nuclei is held to templates whose traffic the HTTP scope proxy can see."""
 
 import asyncio
 import http.server
+import socket
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -215,6 +216,102 @@ def test_each_plain_http_request_is_a_connection_and_a_decision_of_its_own() -> 
         server.server_close()
     assert [h["connection"] for h in _KeepAlive.seen] == ["close"] * 3
     assert not any("proxy-connection" in h or "keep-alive" in h for h in _KeepAlive.seen)
+
+
+class _Echo(http.server.BaseHTTPRequestHandler):
+    """Answers with what it was sent: the Host it saw and the body it read."""
+
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def _answer(self) -> None:
+        if "chunked" in (self.headers.get("Transfer-Encoding") or ""):
+            body = b""
+            while True:
+                size = int(self.rfile.readline().split(b";")[0], 16)
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                body += self.rfile.read(size)
+                self.rfile.readline()
+        else:
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        out = f"host={self.headers.get('Host')} body={body.decode()}".encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    do_GET = do_POST = do_PUT = _answer
+
+
+@pytest.fixture
+def echo_server():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Echo)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_plain_http_request_keeps_its_body_and_the_vetted_host(echo_server) -> None:
+    """An engine's POST used to arrive as headers promising a body that never
+    came, so both ends waited; and a template that set its own Host reached
+    whatever other site the in-scope address also serves."""
+    port = echo_server
+    with ProxyThread(_live_ctx(port)) as proxy:
+        with httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c:
+            started = time.monotonic()
+            posted = c.post(
+                f"http://localhost:{port}/login",
+                content=b"user=a&password=b",
+                headers={"Host": "other-tenant.example"},
+            )
+            assert posted.status_code == 200, posted.text
+            assert posted.text == f"host=localhost:{port} body=user=a&password=b"
+            assert time.monotonic() - started < 3
+
+            def pieces():
+                yield b"first,"
+                yield b"second"
+
+            streamed = c.post(f"http://localhost:{port}/upload", content=pieces())
+            assert streamed.text == f"host=localhost:{port} body=first,second"
+            plain = c.get(f"http://localhost:{port}/")
+            assert plain.text == f"host=localhost:{port} body="
+        assert proxy.allowed == 3 and proxy.denied == 0
+
+
+def test_the_proxy_tries_each_vetted_address_in_turn(echo_server) -> None:
+    """A name with an address this machine cannot reach (an AAAA record and no
+    IPv6 route) must not turn every request into a 502 — and so an engine's
+    whole run into "0 findings"."""
+    port = echo_server
+    unreachable = "127.0.0.2"  # nothing listens there
+    for scheme in ("http", "connect"):
+        with ProxyThread(
+            _live_ctx(port), resolver=lambda host: [unreachable, "127.0.0.1"]
+        ) as proxy:
+            if scheme == "http":
+                with httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c:
+                    assert c.get(f"http://localhost:{port}/").status_code == 200
+            else:
+                with socket.create_connection(("127.0.0.1", proxy.port), timeout=5) as sock:
+                    sock.sendall(f"CONNECT localhost:{port} HTTP/1.1\r\n\r\n".encode())
+                    assert b" 200 " in sock.recv(200)
+            assert proxy.allowed == 1
+
+
+def test_resolved_addresses_keep_the_resolvers_order(monkeypatch) -> None:
+    from app.scanning import egress_proxy
+
+    answers = [(0, 0, 0, "", (ip, 0)) for ip in ("192.0.2.9", "192.0.2.1", "192.0.2.9")]
+    monkeypatch.setattr(egress_proxy.socket, "getaddrinfo", lambda *a, **k: answers)
+    assert egress_proxy._resolve("x.test") == ["192.0.2.9", "192.0.2.1"]
 
 
 def test_proxy_refuses_connect_to_another_port(two_services) -> None:

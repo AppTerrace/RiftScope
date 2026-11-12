@@ -3,11 +3,13 @@ import { Component, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 
 import { Button } from "@/components/ui";
+import { PageLoadError } from "@/lib/lazyPage";
 
 /** Catches a render error in the routed page so it takes down that page only:
  *  the sidebar, command menu and status bar stay usable, and the way out is on
  *  screen. Without it React unmounts the whole app and leaves a blank window.
- *  Navigating to another page clears it. */
+ *  A page whose code could not be fetched ends here too. Navigating to another
+ *  page clears it. */
 export function RouteErrorBoundary({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   return <Boundary pathname={pathname}>{children}</Boundary>;
@@ -38,15 +40,19 @@ class Boundary extends Component<Props, State> {
   render() {
     const { error } = this.state;
     if (!error) return this.props.children;
+    const notFetched = error instanceof PageLoadError;
     return (
       <div role="alert" className="flex flex-col items-center px-6 py-20 text-center">
         <div className="reticle grid size-10 place-items-center border border-dashed border-danger/50 text-danger">
           <TriangleAlert className="size-4" aria-hidden />
         </div>
-        <p className="mt-4 text-sm font-medium text-fg">This page couldn't be shown</p>
+        <p className="mt-4 text-sm font-medium text-fg">
+          {notFetched ? "This page couldn't be loaded" : "This page couldn't be shown"}
+        </p>
         <p className="mt-1 max-w-sm text-sm text-fg-muted">
-          Something went wrong while drawing it. Reload to try again, or go back to the overview — the rest of
-          RiftScope still works.
+          {notFetched
+            ? "Its code could not be fetched. RiftScope may have been updated since this tab was opened, or the connection dropped: reload to get the current version."
+            : "Something went wrong while drawing it. Reload to try again, or go back to the overview — the rest of RiftScope still works."}
         </p>
         {error.message && (
           <p className="mt-2 max-w-md font-mono text-xs [overflow-wrap:anywhere] text-fg-subtle">{error.message}</p>

@@ -6,3 +6,5 @@ Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.setPointerCapture ??= () => {};
 Element.prototype.releasePointerCapture ??= () => {};
 Element.prototype.scrollIntoView ??= () => {};
+// Nor Element.scrollTo, which the shell calls on <main> when the page changes.
+Element.prototype.scrollTo ??= () => {};

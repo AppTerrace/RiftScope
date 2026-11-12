@@ -87,9 +87,11 @@ def test_offset_paging_is_newest_first_with_a_total(client, make_user, login, db
     first = client.get("/api/audit?limit=3").json()
     second = client.get("/api/audit?limit=3&offset=3").json()
     last = client.get("/api/audit?limit=3&offset=6").json()
-    assert first["total"] == second["total"] == last["total"] == 7
+    assert len(last["items"]) == 2
+    # The seven seeded entries, and the admin's own sign-in.
+    assert first["total"] == second["total"] == last["total"] == 8
     ids = [e["id"] for page in (first, second, last) for e in page["items"]]
-    assert ids == sorted(ids, reverse=True) and len(set(ids)) == 7
+    assert ids == sorted(ids, reverse=True) and len(set(ids)) == 8
     assert (first["limit"], second["offset"]) == (3, 3)
 
 
@@ -141,13 +143,15 @@ def test_filters_by_actor_and_time(client, make_user, login, db) -> None:
 
 
 def test_facets_list_distinct_values(client, make_user, login, db) -> None:
-    login(make_user(Role.ADMIN))
+    admin = make_user(Role.ADMIN)
+    login(admin)
     _seed(db, 3, action="b.event", entity_type="scan")
     _seed(db, 1, action="a.event", entity_type="report")
     f = client.get("/api/audit/facets").json()
-    assert f["actions"] == ["a.event", "b.event"]
-    assert f["entity_types"] == ["report", "scan"]
-    assert f["actors"] == [""]
+    # What was seeded, and the admin's own sign-in.
+    assert f["actions"] == ["a.event", "auth.login", "b.event"]
+    assert f["entity_types"] == ["report", "scan", "user"]
+    assert f["actors"] == ["", admin.email]
 
 
 def test_search_uses_the_trigram_index(db) -> None:
@@ -212,4 +216,6 @@ def test_entries_from_before_the_project_rename_still_filter(client, make_user, 
     assert client.get("/api/audit", params={"entity_type": "project"}).json()["total"] == 2
     assert client.get("/api/audit", params={"q": "project close"}).json()["total"] == 2
     facets = client.get("/api/audit/facets").json()
-    assert facets["actions"] == ["project.close"] and facets["entity_types"] == ["project"]
+    # (The admin's sign-in is in the log as well.)
+    assert facets["actions"] == ["auth.login", "project.close"]
+    assert facets["entity_types"] == ["project", "user"]

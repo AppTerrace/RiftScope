@@ -467,11 +467,14 @@ def test_estimate_covers_the_new_checks() -> None:
     assert estimate_requests([TestClass.API_EXPOSURE], wl, urls=4) == (
         len(wl.api_docs) + 1 + len(GRAPHQL_PATHS)
     )
-    # Page content reads the shared fetch: one GET per page, with or without the
-    # header checks beside it.
-    assert estimate_requests([TestClass.PAGE_CONTENT], wl, urls=3) == 3
+    # Page content reads the shared fetch: one GET per page (two at most, when
+    # the first goes unanswered), with or without the header checks beside it —
+    # which may follow the page's own redirects.
+    from app.scanning.checks import MAX_PAGE_ATTEMPTS, MAX_REDIRECT_HOPS
+
+    assert estimate_requests([TestClass.PAGE_CONTENT], wl, urls=3) == 3 * MAX_PAGE_ATTEMPTS
     both = [TestClass.PAGE_CONTENT, TestClass.SECURITY_HEADERS]
-    assert estimate_requests(both, wl, urls=3) == 3
+    assert estimate_requests(both, wl, urls=3) == 3 * (MAX_PAGE_ATTEMPTS + MAX_REDIRECT_HOPS)
 
 
 # ── Through the API ──────────────────────────────────────────────────────────

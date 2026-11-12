@@ -535,3 +535,9 @@ def test_scan_reports_the_certificate_it_was_told_to_accept(
         assert client.post(f"/api/findings/{tls[0]['id']}/retest", json={}).status_code == 200
         done = _poll_status(client, tls[0]["id"], ("reopened", "closed"))
         assert done["status"] == "reopened" and done["retest_reproduced"] is True
+
+
+def test_a_name_entry_that_is_not_one_address_matches_nothing_and_breaks_nothing() -> None:
+    assert not certificate_matches("192.0.2.7", [], ["192.0.2.0/24"])
+    assert certificate_matches("192.0.2.7", [], ["192.0.2.0/24", "192.0.2.7"])
+    assert not certificate_matches("192.0.2.7", [], ["not-an-address"])

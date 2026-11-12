@@ -129,6 +129,18 @@ def pack(
             contents.append(
                 {"path": name, "kind": kind, "sha256": _sha256(data), "size": len(data)}
             )
+            if kind == "nvd_cve":
+                # The matcher reads RiftScope's own shape (scanning/cve_feed.py),
+                # not NVD's: a raw download would install and then match nothing.
+                from app.scanning import cve_feed
+
+                usable, total = cve_feed.usable_entries(data)
+                if total and not usable:
+                    raise InvalidBundle(
+                        f"{os.path.basename(src)} holds {total} entries, none in the "
+                        "normalised CVE format (is it a raw NVD download?). See the "
+                        "format at the top of app/scanning/cve_feed.py."
+                    )
             counts[kind] = _count(kind, data)
 
         manifest = {

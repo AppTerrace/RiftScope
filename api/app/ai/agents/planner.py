@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import audit, notify
 from app.ai.agents.base import Agent, AgentError, AgentInput
 from app.ai.types import AgentKind
 from app.enums import (
@@ -27,7 +28,8 @@ from app.gate import MOBILE_APP_REASON, TargetNotActionable, assert_actionable
 from app.models import CatalogFunction, Finding, Scan, Target
 from app.offline import service as offline_service
 from app.rbac import Permission
-from app.scanning import killswitch
+from app.scanning import killswitch, wordlists
+from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
 
@@ -130,7 +132,7 @@ class PlannerAgent(Agent):
     def apply(self, db: Session, proposal, actor) -> str:
         if killswitch.is_halted():
             raise AgentError("scanning is halted by the kill switch")
-        offline_service.assert_mutations(db)
+        offline_service.assert_scanning(db)
         p = proposal.proposed
         profile = ScanProfile(p["profile"])
         intensity = ScanIntensity(p["intensity"])
@@ -157,7 +159,24 @@ class PlannerAgent(Agent):
             )
             scoped = focus_scope_endpoints(db, target, fn_ids) if fn_ids else []
 
-        plan = build_plan(profile, intensity, target, scoped)
+        # The same plan a person would get from the Run-scan dialog: Scan
+        # configuration applies (request rate, budget, User-Agent, the checks
+        # switched off, the operator's probe lists). Built with the defaults,
+        # an approved proposal ran at the built-in rate with every check on,
+        # whatever the operator — or the client — had agreed.
+        plan = build_plan(
+            profile,
+            intensity,
+            target,
+            scoped,
+            wordlists=wordlists.load(db),
+            settings=scan_settings.load(db),
+        )
+        if not plan.test_classes:
+            raise AgentError(
+                "this plan has nothing to run: every check it would use is switched off "
+                "in Scan configuration"
+            )
         scan = Scan(
             project_id=target.project_id,
             target_id=target.id,
@@ -171,4 +190,26 @@ class PlannerAgent(Agent):
         )
         db.add(scan)
         db.flush()
+        # A plan is a plan, whoever drafted it: recorded and announced as one.
+        audit.record(
+            db,
+            actor=actor,
+            action="scan.plan",
+            entity_type="scan",
+            entity_id=scan.id,
+            project_id=target.project_id,
+            target_id=target.id,
+            details={
+                "profile": profile.value,
+                "intensity": intensity.value,
+                "estimated_requests": plan.estimated_requests,
+                "destructive": False,
+                "checks": [t.value for t in plan.test_classes],
+                "rate_per_second": plan.rate_per_second,
+                "crawl": plan.crawl,
+                "via": "ai_proposal",
+                "proposal_id": str(proposal.id),
+            },
+        )
+        notify.scan_awaiting_approval(db, scan)
         return f"scan:{scan.id}"

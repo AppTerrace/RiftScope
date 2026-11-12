@@ -32,8 +32,10 @@ import ipaddress
 import posixpath
 import socket
 import ssl
+import time
 import urllib.request
 import warnings
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -50,6 +52,14 @@ DESTRUCTIVE_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
 MAX_BODY_BYTES = 64 * 1024
 DEFAULT_USER_AGENT = "RiftScope/0.1 (+authorized assessment)"
 DEFAULT_TIMEOUT = 8.0
+# The request timeout bounds one wait on the socket, not the request: a server
+# that sends a byte every few seconds never trips it. So each request also has
+# a wall-clock limit, this many times the timeout (and at least the floor).
+TOTAL_TIMEOUT_FACTOR = 4.0
+MIN_TOTAL_TIMEOUT = 5.0
+# How often a scan logs in again because the session looked lost, in all. More
+# than this is not a dropped session but a target that answers that way.
+MAX_RELOGINS = 5
 
 
 class EgressDenied(Exception):
@@ -213,21 +223,135 @@ def _pin_url(url: str, ip: str) -> tuple[str, str]:
     return pinned, host_header
 
 
-def _read_capped(resp) -> str:
+def total_timeout(timeout: float) -> float:
+    """The wall-clock limit of one request whose socket timeout is ``timeout``."""
+    return max(MIN_TOTAL_TIMEOUT, timeout * TOTAL_TIMEOUT_FACTOR)
+
+
+class _Deadline:
+    """One request's wall-clock limit, and a way to cut it short."""
+
+    def __init__(self, seconds: float, should_abort: Callable[[], bool] | None = None) -> None:
+        self.at = time.monotonic() + seconds
+        self.seconds = seconds
+        self.should_abort = should_abort
+
+    def remaining(self) -> float:
+        return self.at - time.monotonic()
+
+    def check(self) -> float:
+        """Seconds left; raises when there are none, or the scan was halted."""
+        import httpcore
+
+        if self.should_abort is not None and self.should_abort():
+            raise httpcore.ReadError("the scan was halted during this request")
+        left = self.remaining()
+        if left <= 0:
+            raise httpcore.ReadTimeout(f"the response was not complete after {self.seconds:.0f}s")
+        return left
+
+
+def _deadline_transport(verify: bool, deadline: _Deadline):
+    """An httpx transport whose every socket read and write is held to
+    ``deadline`` — the whole request, headers and body, not each wait."""
+    import httpcore
+    import httpx
+
+    class Stream(httpcore.NetworkStream):
+        def __init__(self, inner: httpcore.NetworkStream) -> None:
+            self._inner = inner
+
+        def _limit(self, timeout: float | None) -> float:
+            left = deadline.check()
+            return left if timeout is None else min(timeout, left)
+
+        def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            return self._inner.read(max_bytes, self._limit(timeout))
+
+        def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            self._inner.write(buffer, self._limit(timeout))
+
+        def close(self) -> None:
+            self._inner.close()
+
+        def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+            return Stream(self._inner.start_tls(ssl_context, server_hostname, self._limit(timeout)))
+
+        def get_extra_info(self, info: str):
+            return self._inner.get_extra_info(info)
+
+    class Backend(httpcore.NetworkBackend):
+        def __init__(self) -> None:
+            self._real = httpcore.SyncBackend()
+
+        def connect_tcp(
+            self, host, port, timeout=None, local_address=None, socket_options=None
+        ) -> httpcore.NetworkStream:
+            left = deadline.check()
+            return Stream(
+                self._real.connect_tcp(
+                    host,
+                    port,
+                    left if timeout is None else min(timeout, left),
+                    local_address,
+                    socket_options,
+                )
+            )
+
+        def sleep(self, seconds: float) -> None:
+            self._real.sleep(seconds)
+
+    transport = httpx.HTTPTransport(verify=verify)
+    # httpx builds its connection pool itself and offers no way to hand it a
+    # network backend; the pool is replaced with one that has ours. (Pinned by
+    # tests/test_egress.py: a response dripped past the limit must be cut off.)
+    transport._pool = httpcore.ConnectionPool(
+        # The same trust store as any httpx client here (SSL_CERT_FILE included).
+        ssl_context=httpx.create_ssl_context(verify=verify),
+        network_backend=Backend(),
+        max_connections=4,
+        http1=True,
+        http2=False,
+    )
+    return transport
+
+
+def _body_decoder(encoding: str):
+    """A bounded decompressor for a ``Content-Encoding`` we asked for, or None
+    (no encoding, or one we cannot undo: the bytes are kept as they came)."""
+    encoding = encoding.strip().lower()
+    if encoding in ("gzip", "x-gzip"):
+        return zlib.decompressobj(16 + zlib.MAX_WBITS)
+    if encoding == "deflate":
+        return zlib.decompressobj()
+    return None
+
+
+def _read_capped(resp, deadline: _Deadline | None = None) -> str:
     """Read at most MAX_BODY_BYTES of the body, so a huge (or endless) response
-    cannot exhaust the scanner's memory."""
-    chunks: list[bytes] = []
-    size = 0
-    for chunk in resp.iter_bytes():
-        chunks.append(chunk)
-        size += len(chunk)
-        if size >= MAX_BODY_BYTES:
+    cannot exhaust the scanner's memory.
+
+    The cap is applied to the bytes as decompressed here, piece by piece: left
+    to the HTTP library, one small compressed piece is inflated in full before
+    anyone can count it (64 kB of gzip is 67 MB of zeros)."""
+    decoder = _body_decoder(resp.headers.get("content-encoding", ""))
+    raw = bytearray()
+    for chunk in resp.iter_raw():
+        if decoder is not None:
+            try:
+                chunk = decoder.decompress(chunk, MAX_BODY_BYTES - len(raw))
+            except zlib.error:
+                break  # not what it said it was: keep what was read so far
+        raw += chunk
+        if len(raw) >= MAX_BODY_BYTES:
             break
-    raw = b"".join(chunks)[:MAX_BODY_BYTES]
+        if deadline is not None and deadline.remaining() <= 0:
+            break  # a body dripped past the limit: what arrived is kept
+    data = bytes(raw[:MAX_BODY_BYTES])
     try:
-        return raw.decode(resp.encoding or "utf-8", errors="replace")
+        return data.decode(resp.encoding or "utf-8", errors="replace")
     except LookupError:  # a charset Python doesn't know
-        return raw.decode("utf-8", errors="replace")
+        return data.decode("utf-8", errors="replace")
 
 
 def pinned_send(
@@ -240,8 +364,14 @@ def pinned_send(
     ips: list[str] | None = None,
     user_agent: str = DEFAULT_USER_AGENT,
     verify: bool = True,
+    should_abort: Callable[[], bool] | None = None,
 ) -> tuple[int, dict[str, str], str]:
     """Send one request, connecting only to addresses the egress policy vetted.
+
+    The whole exchange is held to :func:`total_timeout` of wall-clock time —
+    connecting, the headers and the body together — and ``should_abort`` (the
+    kill switch, a stop) is asked at every read, so a target that answers a
+    byte at a time can neither hold a scan for days nor outlast a halt.
 
     Resolving the name a second time at connect would let a hostile DNS answer
     differ from the one that was checked (DNS rebinding: public address for the
@@ -254,7 +384,8 @@ def pinned_send(
     port, window and address checks have already run and the pin still holds."""
     import httpx
 
-    final_headers = {"User-Agent": user_agent}
+    # Only encodings the capped reader can undo piece by piece.
+    final_headers = {"User-Agent": user_agent, "Accept-Encoding": "gzip, deflate"}
     if headers:
         final_headers.update(headers)
     host = urlsplit(url).hostname or ""
@@ -274,7 +405,20 @@ def pinned_send(
         attempts.append((url, final_headers, {}))
 
     last: Exception | None = None
-    with httpx.Client(timeout=timeout, follow_redirects=False, verify=verify) as client:
+    deadline = _Deadline(total_timeout(timeout), should_abort)
+    if _outbound_proxy_applies(url):
+        # Through the environment's proxy the sockets are the library's own:
+        # the limit is then applied between pieces of the body only.
+        client = httpx.Client(timeout=timeout, follow_redirects=False, verify=verify)
+    else:
+        client = httpx.Client(
+            timeout=timeout,
+            follow_redirects=False,
+            transport=_deadline_transport(verify, deadline),
+            # No proxy applies to this URL (checked above): keep it that way.
+            trust_env=False,
+        )
+    with client:
         for send_url, hdrs, ext in attempts:
             try:
                 with client.stream(
@@ -287,7 +431,7 @@ def pinned_send(
                     cookies = resp.headers.get_list("set-cookie")
                     if len(cookies) > 1:
                         resp_headers["set-cookie"] = "\n".join(cookies)
-                    return resp.status_code, resp_headers, _read_capped(resp)
+                    return resp.status_code, resp_headers, _read_capped(resp, deadline)
             except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                 last = e  # this address is unreachable; try the next vetted one
     assert last is not None  # noqa: S101 — attempts is never empty
@@ -470,6 +614,11 @@ class ScopedHttpClient:
         # URLs — an API key carried in the query string must not leak to the log.
         self._scrub = auth.scrubber() if auth is not None else (lambda s: s or "")
         self.records: list[RequestRecord] = []
+        # Logging in again mid-scan: how often it was done, and the paths that
+        # answered "logged out" again straight after a fresh login — they answer
+        # that way with a session too (a directory behind its own password).
+        self.relogins = 0
+        self._logged_out_anyway: set[str] = set()
 
     def _record(self, rec: RequestRecord) -> None:
         self.records.append(rec)
@@ -521,15 +670,35 @@ class ScopedHttpClient:
             )
         resp = self._dispatch(method, url, headers)
         # Session dropped mid-scan? Re-login once and retry the same request.
-        if self.auth is not None and self.auth.is_logged_out(resp.status, resp.headers):
-            self.auth.invalidate()
+        auth = self.auth
+        if auth is not None and self._looks_logged_out(auth, url, resp):
+            self.relogins += 1
+            auth.invalidate()
             try:
-                self.auth.login(self._login_send)
-                self._scrub = self.auth.scrubber()
+                auth.login(self._login_send)
+                self._scrub = auth.scrubber()
             except AuthError:
                 return resp  # couldn't re-establish the session; return as-is
             resp = self._dispatch(method, url, headers)
+            if auth.is_logged_out(resp.status, resp.headers, url):
+                # Fresh session, same answer: this path says so to everyone.
+                self._logged_out_anyway.add(urlsplit(url).path)
         return resp
+
+    @property
+    def session_unstable(self) -> bool:
+        """The scan stopped logging in again: it had done so MAX_RELOGINS times."""
+        return self.relogins >= MAX_RELOGINS
+
+    def _looks_logged_out(self, auth: AuthSession, url: str, resp: ScopedResponse) -> bool:
+        """Whether to log in again because of this response. Not for a request
+        the credentials were not sent with, not for a path already seen to
+        answer this way with a fresh session, and not without limit."""
+        if not auth.carries_to(url) or not auth.is_logged_out(resp.status, resp.headers, url):
+            return False
+        if urlsplit(url).path in self._logged_out_anyway:
+            return False
+        return self.relogins < MAX_RELOGINS
 
     def would_skip(self, url: str) -> str | None:
         """Why the client would refuse ``url`` before any policy check — "excluded
@@ -609,9 +778,7 @@ class ScopedHttpClient:
         self, method: str, url: str, headers: dict[str, str] | None, body: bytes | None
     ) -> tuple[int, dict[str, str], str, int, list[str]]:
         ips, logged_url = self._vet(url, method)
-        import time as _time
-
-        t0 = _time.monotonic()
+        t0 = time.monotonic()
         try:
             if self.sender is not None:
                 status, resp_headers, text = self.sender(method, url, self.timeout, headers, body)
@@ -625,12 +792,13 @@ class ScopedHttpClient:
                     ips=ips,
                     user_agent=self.user_agent,
                     verify=self.verify_tls,
+                    should_abort=self.halt_check,
                 )
         except Exception as e:  # network error, timeout, TLS failure
-            elapsed = int((_time.monotonic() - t0) * 1000)
+            elapsed = int((time.monotonic() - t0) * 1000)
             self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
             raise RequestFailed(url, str(e)) from e
-        elapsed = int((_time.monotonic() - t0) * 1000)
+        elapsed = int((time.monotonic() - t0) * 1000)
         self._record(RequestRecord(logged_url, method, True, status, elapsed_ms=elapsed))
         return (
             status,
@@ -664,9 +832,7 @@ class ScopedHttpClient:
         probe_url = urlunsplit(("https", netloc, "/", "", ""))
         method = version or "TLS"
         ips, logged_url = self._vet(probe_url, method)
-        import time as _time
-
-        t0 = _time.monotonic()
+        t0 = time.monotonic()
         send = self.tls_sender or pinned_tls_handshake
         try:
             if self.tls_sender is None and self.sender is not None:
@@ -675,12 +841,12 @@ class ScopedHttpClient:
                 raise RuntimeError("no TLS sender is configured for this client")
             result = send(host, port, ips, self.timeout, verify, version)
         except Exception as e:  # no TCP connection, timeout, or no direct route
-            elapsed = int((_time.monotonic() - t0) * 1000)
+            elapsed = int((time.monotonic() - t0) * 1000)
             self._record(RequestRecord(logged_url, method, True, None, [str(e)[:200]], elapsed))
             if isinstance(e, TlsProbeUnsupported):
                 raise
             raise RequestFailed(probe_url, str(e)) from e
-        elapsed = int((_time.monotonic() - t0) * 1000)
+        elapsed = int((time.monotonic() - t0) * 1000)
         if result.established:
             self._record(RequestRecord(logged_url, method, True, 0, [], elapsed, answered=True))
         else:

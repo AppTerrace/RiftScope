@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { Badge, Dialog, DialogContent, SeverityBadge, Spinner, StatusDot } from "@/components/ui";
@@ -205,6 +205,18 @@ const readable = (s: string) => {
 const LOG_COLS =
   "grid grid-cols-[1.75rem_minmax(0,1fr)_3.25rem_2.5rem] gap-2 px-2 py-1 sm:grid-cols-[2rem_7.5rem_minmax(0,1fr)_3.5rem_2.5rem]";
 
+// The server's largest page of the request log (api/app/routers/scans.py).
+const LOG_PAGE = 2000;
+// Rows on screen at once; a longer log shows its newest.
+const LOG_ROWS = 2000;
+
+/** The request log as far as it has been read: `more` while the last read
+ *  came back full, so there is more on the server already. */
+interface RequestLogData {
+  rows: ScanRequest[];
+  more: boolean;
+}
+
 /** Every request the scan sent, in order — follows along live while it runs. */
 function RequestLog({
   requests,
@@ -218,18 +230,24 @@ function RequestLog({
   onClearFilter: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const rows = (requests ?? []).filter((r) => !filter || r.check === filter);
+  const matching = (requests ?? []).filter((r) => !filter || r.check === filter);
+  const rows = matching.length > LOG_ROWS ? matching.slice(-LOG_ROWS) : matching;
   // Keep the newest request in view while the scan is running.
   useEffect(() => {
     if (live && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [live, rows.length]);
+  }, [live, matching.length]);
 
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between">
         <div className="label-mono flex items-center gap-1.5">
-          Requests · {rows.length}
+          Requests · {matching.length}
           {live && <Spinner />}
+          {rows.length < matching.length && (
+            <span className="font-sans tracking-normal normal-case">
+              · showing the last {rows.length.toLocaleString()} of {matching.length.toLocaleString()}
+            </span>
+          )}
         </div>
         {filter && (
           <button type="button" className="text-xs text-fg-muted hover:text-fg" onClick={onClearFilter}>
@@ -340,6 +358,7 @@ export function ScanDetailDialog({
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
+  const qc = useQueryClient();
   // Keep the detail fresh (and live while running) from the id of the selected row.
   const live = useQuery({
     queryKey: ["scan", initial?.id],
@@ -357,11 +376,21 @@ export function ScanDetailDialog({
     setFilterState(check && scan ? { scanId: scan.id, check } : null);
   const running = ["approved", "running"].includes(scan?.status ?? "");
   const queued = scan?.status === "queued";
+  // The log is followed, not re-read: each read asks for what came after the
+  // last request it holds and adds it to them.
   const requests = useQuery({
     queryKey: ["scan-requests", scan?.id],
-    queryFn: () => api.get<ScanRequest[]>(`/scans/${scan!.id}/requests?limit=2000`),
+    queryFn: async ({ queryKey }): Promise<RequestLogData> => {
+      const seen = qc.getQueryData<RequestLogData>(queryKey)?.rows ?? [];
+      const after = seen.at(-1)?.seq ?? 0;
+      const page = await api.get<ScanRequest[]>(`/scans/${scan!.id}/requests?after=${after}&limit=${LOG_PAGE}`);
+      const fresh = page.filter((r) => r.seq > after);
+      return { rows: fresh.length > 0 ? [...seen, ...fresh] : seen, more: page.length >= LOG_PAGE };
+    },
     enabled: open && !!scan && !["awaiting_approval", "blocked", "rejected", "queued"].includes(scan.status),
-    refetchInterval: running ? 1000 : false,
+    // A full page means more is waiting: read on at once. Otherwise look again
+    // every second while the scan runs, and not at all once it has ended.
+    refetchInterval: (q) => (q.state.data?.more ? 100 : running ? 1000 : false),
   });
   // One last read once the run finishes, so the log matches the final counts.
   useEffect(() => {
@@ -492,7 +521,7 @@ export function ScanDetailDialog({
               </div>
             </>
           ) : scan.status === "running" || scan.status === "approved" ? (
-            <Running progress={scan.progress} sent={requests.data?.length ?? 0} />
+            <Running progress={scan.progress} sent={requests.data?.rows.length ?? 0} />
           ) : null}
 
           {ran && <ScanFindings scan={scan} />}
@@ -501,7 +530,7 @@ export function ScanDetailDialog({
           )}
           {sent && (
             <RequestLog
-              requests={requests.data}
+              requests={requests.data?.rows}
               live={running}
               filter={checkFilter}
               onClearFilter={() => setCheckFilter(null)}

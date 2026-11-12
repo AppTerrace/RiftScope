@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, FileCheck2, Globe, ScanLine } from "lucide-react";
+import { Check, Copy, FileCheck2, FileText, Globe, ScanLine } from "lucide-react";
 import { useRef, useState } from "react";
 
 import {
@@ -230,6 +230,14 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
               <FileCheck2 className="size-4 text-fg-muted" />
               A signed letter is awaiting review.
             </div>
+            {/* Whoever approves it, or waits for the approval, can read what was submitted. */}
+            {target.letter_document_id && (
+              <Button asChild size="sm" className="mt-3 mr-2">
+                <a href={`/api/documents/${target.letter_document_id}`} target="_blank" rel="noreferrer">
+                  <FileText /> View letter
+                </a>
+              </Button>
+            )}
             {canVerify && (
               <>
                 <Button

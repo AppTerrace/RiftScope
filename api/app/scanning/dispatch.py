@@ -43,7 +43,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, object_session, sessionmaker
 
 from app import audit
 from app.config import get_settings
@@ -283,7 +283,46 @@ def _start_refusal(scan: Scan) -> list[str]:
         return list(e.reasons)
     if scan.destructive and not scan.target.project.allow_destructive:
         return ["Destructive testing is no longer authorized for this project"]
+    # The license, at the moment traffic would begin: a scan that waited in
+    # the queue past its end does not start.
+    db = object_session(scan)
+    if db is not None:
+        from app.offline import service as offline_service
+
+        try:
+            offline_service.assert_scanning(db)
+        except offline_service.LicenseBlock as e:
+            return [e.message or "The license does not allow scans"]
     return []
+
+
+def _gate_refusal(scan: Scan) -> list[str]:
+    """Why a scan that is already running may not go on ([] = it may): the gate
+    alone. The destructive grant is not asked again — a run keeps the grant it
+    started with (see ``revoke_destructive``)."""
+    try:
+        assert_actionable(scan.target)
+    except TargetNotActionable as e:
+        return list(e.reasons)
+    return []
+
+
+def enforce_gate(db: Session) -> list[uuid.UUID]:
+    """Ask the gate again for every scan this process is running, and end the
+    ones it now refuses: ownership revoked, the project closed, its window
+    moved or run out. The gate is the authority for as long as traffic is
+    sent, not only at the moment it starts. Returns the scans it ended."""
+    active = list(runner._ACTIVE)
+    if not active:
+        return []
+    ended: list[uuid.UUID] = []
+    for scan in db.scalars(
+        select(Scan).where(Scan.id.in_(active)).execution_options(populate_existing=True)
+    ):
+        reasons = _gate_refusal(scan)
+        if reasons and runner.withdraw(scan.id, reasons):
+            ended.append(scan.id)
+    return ended
 
 
 def dispatch(sm: SessionFactory, owner: str) -> list[uuid.UUID]:
@@ -376,6 +415,7 @@ def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
     finally:
         runner._ACTIVE.discard(scan_id)
         runner._STOP_REQUESTED.discard(scan_id)
+        runner._WITHDRAWN.pop(scan_id, None)
         try:
             _finished(scan_id, sm, owner)
         finally:
@@ -452,7 +492,8 @@ def _finished(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
 
 def sync_signals(sm: SessionFactory, *, follow_resume: bool = True) -> None:
     """Mirror the database's kill switch and per-scan stop requests into this
-    process, where the scan transport checks them before every request.
+    process, where the scan transport checks them before every request, and
+    end the running scans whose target the gate no longer opens for.
 
     ``follow_resume=False`` is for the API process, which changes the switch
     itself: there a halt is picked up from the database but a resume is not
@@ -465,6 +506,9 @@ def sync_signals(sm: SessionFactory, *, follow_resume: bool = True) -> None:
             if active
             else []
         )
+        # The gate, again, for what is running: an authorization withdrawn in
+        # the API (or by another process) reaches the run within one poll.
+        enforce_gate(db)
         db.commit()
     for scan_id in stops:
         runner.request_stop(scan_id)

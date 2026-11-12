@@ -559,7 +559,11 @@ def _scan_dex(
     }
     own: dict[str, ClassDef] = {}
     if defining:
-        for cls in dex.classes():
+        for n, cls in enumerate(dex.classes()):
+            # Every class of the file is walked here, and a crafted one can make
+            # each cost a great deal: the time limit is asked as it goes.
+            if n % 256 == 0:
+                check_deadline()
             if cls.name in defining:
                 own[cls.name] = cls
 

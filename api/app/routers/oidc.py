@@ -65,6 +65,16 @@ def resolve_sso_user(db: Session, issuer: str, claims: dict[str, Any], ip: str =
             if user.oidc_subject is not None:
                 raise SsoRejected("sso_account_conflict")
             user.oidc_issuer, user.oidc_subject = issuer, subject
+            # From now on this identity signs in as that account: say so.
+            audit.record(
+                db,
+                actor=user,
+                action="user.sso_link",
+                entity_type="user",
+                entity_id=user.id,
+                ip=ip,
+                details={"email": user.email, "issuer": issuer},
+            )
 
     if user is None:
         if not settings.oidc_auto_provision or not email:
@@ -132,6 +142,15 @@ async def oidc_callback(request: Request) -> RedirectResponse:
                 return _login_error(e.code)
             response = RedirectResponse(f"{s.public_url}/", status_code=status.HTTP_303_SEE_OTHER)
             issue_session(response, user)
+            audit.record(
+                db,
+                actor=user,
+                action="auth.login",
+                entity_type="user",
+                entity_id=user.id,
+                ip=ip,
+                details={"email": user.email, "method": "sso"},
+            )
             db.commit()
             return response
 

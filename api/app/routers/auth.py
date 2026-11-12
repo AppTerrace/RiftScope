@@ -5,7 +5,7 @@ from sqlalchemy import case, func, or_, select, update
 
 from app import audit
 from app.config import get_settings
-from app.deps import CurrentUser, DbSession, client_ip
+from app.deps import CurrentUser, DbSession, HumanOnly, client_ip
 from app.models import User
 from app.schemas import AuthConfigOut, LoginIn, MeOut, PasswordChangeIn
 from app.security import decode_session_token, hash_password, verify_password
@@ -27,16 +27,20 @@ def auth_config() -> AuthConfigOut:
     )
 
 
-def _record_failed_login(db: DbSession, user: User, now: datetime) -> None:
-    """Count one failed attempt and lock the account at the threshold.
+def _record_failed_login(
+    db: DbSession, user: User, now: datetime, ip: str = "", during: str = "login"
+) -> None:
+    """Count one failed attempt, lock the account at the threshold, and leave
+    an audit entry.
 
     One UPDATE computed in the database: concurrent failures each add one (a
     read-modify-write in Python lets parallel guesses share a single count and
-    so never reach the threshold).
+    so never reach the threshold). The audit entries are bounded by the lock
+    itself: a locked account is refused before it gets here.
     """
     settings = get_settings()
     reached = User.failed_logins + 1 >= settings.max_failed_logins
-    db.execute(
+    locked_until = db.execute(
         update(User)
         .where(User.id == user.id)
         .values(
@@ -46,13 +50,24 @@ def _record_failed_login(db: DbSession, user: User, now: datetime) -> None:
                 else_=User.locked_until,
             ),
         )
+        .returning(User.locked_until)
         .execution_options(synchronize_session=False)
+    ).scalar()
+    locked = locked_until is not None and locked_until > now
+    audit.record(
+        db,
+        action="auth.lockout" if locked else "auth.login_failed",
+        entity_type="user",
+        entity_id=user.id,
+        ip=ip,
+        # Never the password that was tried.
+        details={"email": user.email, "during": during},
     )
     db.commit()
 
 
 @router.post("/login", response_model=MeOut)
-def login(body: LoginIn, response: Response, db: DbSession) -> MeOut:
+def login(body: LoginIn, request: Request, response: Response, db: DbSession) -> MeOut:
     settings = get_settings()
     if not settings.password_login_enabled:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Password login is disabled")
@@ -70,7 +85,7 @@ def login(body: LoginIn, response: Response, db: DbSession) -> MeOut:
     if user is None or locked:
         raise invalid
     if not password_ok:
-        _record_failed_login(db, user, now)
+        _record_failed_login(db, user, now, client_ip(request))
         raise invalid
     if not user.is_active:
         raise invalid
@@ -89,6 +104,15 @@ def login(body: LoginIn, response: Response, db: DbSession) -> MeOut:
         raise invalid
     db.refresh(user)
     issue_session(response, user)
+    audit.record(
+        db,
+        actor=user,
+        action="auth.login",
+        entity_type="user",
+        entity_id=user.id,
+        ip=client_ip(request),
+        details={"email": user.email, "method": "password"},
+    )
     db.commit()
     return me_out(user)
 
@@ -108,12 +132,24 @@ def logout(request: Request, response: Response, db: DbSession) -> None:
         user_id, version = decoded
         # Only a token that is still current may revoke; a stale or forged one
         # cannot be used to sign somebody out.
-        db.execute(
+        ended = db.execute(
             update(User)
             .where(User.id == user_id, User.session_version == version)
             .values(session_version=User.session_version + 1)
+            .returning(User.id)
             .execution_options(synchronize_session=False)
-        )
+        ).first()
+        if ended is not None:
+            user = db.get(User, user_id)
+            audit.record(
+                db,
+                actor=user,
+                action="auth.logout",
+                entity_type="user",
+                entity_id=user_id,
+                ip=client_ip(request),
+                details={"email": user.email if user else ""},
+            )
         db.commit()
     clear_session(response)
 
@@ -123,7 +159,7 @@ def me(user: CurrentUser) -> MeOut:
     return me_out(user)
 
 
-@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT, dependencies=[HumanOnly])
 def change_password(
     body: PasswordChangeIn,
     request: Request,
@@ -131,9 +167,23 @@ def change_password(
     user: CurrentUser,
     db: DbSession,
 ) -> None:
+    """Change the signed-in person's own password.
+
+    A person only: an API token is not a session, and this route answers with
+    one. Wrong guesses of the current password count towards the same lock as
+    wrong sign-ins, so a borrowed session cannot be used to guess it."""
+    now = datetime.now(UTC)
+    if user.locked_until is not None and user.locked_until > now:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many wrong attempts. Try again later.",
+        )
     if not verify_password(body.current_password, user.password_hash):
+        _record_failed_login(db, user, now, client_ip(request), during="password_change")
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
     user.password_hash = hash_password(body.new_password)
+    user.failed_logins = 0
+    user.locked_until = None
     # Revoke every other session, then re-issue this one.
     user.session_version += 1
     issue_session(response, user)

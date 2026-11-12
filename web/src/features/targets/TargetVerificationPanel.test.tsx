@@ -61,6 +61,20 @@ describe("TargetVerificationPanel", () => {
     expect(count(calls, "GET /targets/t1/attempts")).toBe(2);
   });
 
+  it("links to the letter that is awaiting approval, beside the button that approves it", async () => {
+    stubApi((_method, path) => (path === "/targets/t1/attempts" ? [] : undefined));
+    renderApp(
+      <TargetVerificationPanel
+        target={target({ verification_status: "pending_review", verification_method: "signed_letter", letter_document_id: "d7" })}
+      />,
+      { permissions: ["targets:read", "targets:verify"] },
+    );
+    expect(await screen.findByRole("button", { name: "Approve letter" })).toBeInTheDocument();
+    const letter = screen.getByRole("link", { name: "View letter" });
+    expect(letter).toHaveAttribute("href", "/api/documents/d7");
+    expect(letter).toHaveAttribute("target", "_blank");
+  });
+
   it("uploads the same letter again after a failed upload", async () => {
     const calls = stubApi((method, path) => {
       if (path === "/targets/t1/verification") return INSTRUCTIONS;

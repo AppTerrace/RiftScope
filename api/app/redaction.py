@@ -122,7 +122,14 @@ _SECRET_WORDS = (
 )
 # "sess" and "sid" only where a name starts (connect.sid, sess_id) — not inside
 # "inside" or "assess". PHPSESSID and JSESSIONID are caught by the longer forms.
-_SESSION_WORDS = r"session[_-]?id|sessid|session|(?<![A-Za-z])sess|(?<![A-Za-z])sid"
+_SESSION_WORDS = r"session[_-]?id|sessid|session|(?<![A-Za-z])sess|(?<![A-Za-z])sid|remember[_-]?me"
+# Short names that are a credential only when they are the whole name: a form
+# field called "pass" (Drupal's), a query parameter called "key", "auth" or
+# "sig". Inside a longer word ("passenger", "author", "monkey") they are not.
+_EXACT_SECRET_NAMES = r"pass|auth|sig|signature"  # noqa: S105  (names, not values)
+# "key" names a credential often (?key=AIza…) and something else as often
+# ({"key": "color"}): only with a value long enough to be one.
+_EXACT_KEY_NAMES = r"key"
 
 
 def _quoted_key(words: str) -> re.Pattern[str]:
@@ -253,6 +260,66 @@ _RULES: list[Rule] = [
         ),
         _repl_keyed("secret"),
     ),
+    # The same, where the whole name is a short credential word: "pass" as a
+    # form field or JSON key, "?key=…", "&sig=…", "?auth=…".
+    Rule(
+        "exact_secret",
+        "secret",
+        re.compile(
+            rf"""(?P<key>(?<![A-Za-z0-9_\-])\\?["']?(?:{_EXACT_SECRET_NAMES})\\?["']?)"""
+            rf"(?P<sep>\s*[:=]\s*)"
+            rf"(?P<val>\[REDACTED:[a-z_]{{1,40}}\]|{_QUOTED_VALUE}|[^\s'\"&;,}}\]]{{4,}})",
+            re.IGNORECASE,
+        ),
+        _repl_keyed("secret"),
+    ),
+    Rule(
+        "exact_key",
+        "secret",
+        re.compile(
+            rf"""(?P<key>(?<![A-Za-z0-9_\-])\\?["']?(?:{_EXACT_KEY_NAMES})\\?["']?)"""
+            r"(?P<sep>\s*[:=]\s*)"
+            # (A value an earlier rule masked is matched whole, and so left alone.)
+            r"""(?P<val>\[REDACTED:[a-z_]{1,40}\]|"[^"\r\n]{12,}"|'[^'\r\n]{12,}'"""
+            r"""|[^\s'"&;,}\]]{12,})""",
+            re.IGNORECASE,
+        ),
+        _repl_keyed("secret"),
+    ),
+    # A header whose name says it carries a key or token, whatever comes before:
+    # Ocp-Apim-Subscription-Key, X-Functions-Key, X-Vault-Token, X-Amz-Security-Token.
+    Rule(
+        "key_header",
+        "secret",
+        re.compile(
+            r"(?P<name>(?<![A-Za-z0-9-])[A-Za-z][A-Za-z0-9-]{0,60}-(?:Key|Token|Secret|Signature)):"
+            r"[ \t]*[^\r\n]+",
+            re.IGNORECASE,
+        ),
+        _repl_header("secret"),
+    ),
+    # A user and password given to a command: curl -u admin:S3cret, --user a:b.
+    Rule(
+        "command_credentials",
+        "secret",
+        re.compile(
+            r"(?P<key>(?<![\w-])(?:-u|--user|--proxy-user))(?P<sep>[ \t=]+)"
+            r"(?P<val>'[^'\r\n]{1,300}'|\"[^\"\r\n]{1,300}\"|[^\s:'\"]{1,200}:[^\s'\"]{1,300})"
+        ),
+        _repl_keyed("secret"),
+    ),
+    # Tokens recognisable by their own prefix: OpenAI and Anthropic keys,
+    # GitLab and fine-grained GitHub tokens, npm, PyPI, Hugging Face.
+    Rule(
+        "vendor_token",
+        "secret",
+        re.compile(
+            r"(?<![A-Za-z0-9_\-])(?:sk-(?:proj-|ant-|live-|svcacct-)?[A-Za-z0-9_\-]{20,}"
+            r"|glpat-[A-Za-z0-9_\-]{20,}|github_pat_[A-Za-z0-9_]{22,}"
+            r"|npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_\-]{40,}|hf_[A-Za-z0-9]{30,})"
+        ),
+        _mask("secret"),
+    ),
     # Session identifiers as key=value (a cookie pair, a query parameter):
     # PHPSESSID=…, JSESSIONID=…, connect.sid=…, session=…
     Rule(
@@ -306,6 +373,24 @@ MODEL_SKIP: frozenset[str] = frozenset({"pan"})
 EVIDENCE_SKIP: frozenset[str] = frozenset({"card_number", "high_entropy"})
 
 
+_PLACEHOLDER = r"\[REDACTED:[a-z_]{1,40}\]"
+_ONLY_PLACEHOLDER = re.compile(rf"""\\?["']?{_PLACEHOLDER}\\?["']?""")
+_HEADER_ALREADY = re.compile(rf"[A-Za-z0-9-]+:[ \t]*{_PLACEHOLDER}\s*")
+
+
+def _already_masked(m: re.Match[str]) -> bool:
+    """Whether what this match would mask is already a placeholder: its value
+    (rules that name one), or all of it after a header's name."""
+    val = m.groupdict().get("val")
+    if val is not None:
+        return _ONLY_PLACEHOLDER.fullmatch(val) is not None
+    whole = m.group(0)
+    return (
+        _ONLY_PLACEHOLDER.fullmatch(whole) is not None
+        or _HEADER_ALREADY.fullmatch(whole) is not None
+    )
+
+
 def redact(
     text: str | None, *, redact_pii: bool = True, skip: frozenset[str] = MODEL_SKIP
 ) -> RedactionResult:
@@ -320,11 +405,18 @@ def redact(
             continue
 
         def _counting_repl(m: re.Match[str], _rule: Rule = rule) -> str:
-            # Don't re-redact (and double-count) a placeholder an earlier rule inserted.
-            if "[REDACTED:" in m.group(0):
+            # Don't re-redact (and double-count) what an earlier rule masked —
+            # which is when the secret part of this match is a placeholder and
+            # nothing else. A match that merely contains one is still masked:
+            # skipped whole, "Cookie: auth=…; note=[REDACTED:x]" kept its
+            # cookie, and a response had only to say "[REDACTED:" to switch a
+            # rule off for itself.
+            if _already_masked(m):
                 return m.group(0)
-            counts[_rule.kind] += 1
-            return _rule.repl(m) if callable(_rule.repl) else _rule.repl
+            new = _rule.repl(m) if callable(_rule.repl) else _rule.repl
+            if new != m.group(0):
+                counts[_rule.kind] += 1
+            return new
 
         out = rule.pattern.sub(_counting_repl, out)
 

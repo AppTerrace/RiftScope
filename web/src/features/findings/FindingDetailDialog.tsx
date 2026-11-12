@@ -311,6 +311,9 @@ function RatingsRow({ finding: f, canTriage, qc }: { finding: Finding; canTriage
 
 function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding; canTriage: boolean; canRun: boolean; qc: ReturnType<typeof useQueryClient> }) {
   const [fixNote, setFixNote] = useState(f.fix_note);
+  // The note is written while the fix is under way or claimed.
+  const noteShown = canTriage && (f.status === "in_progress" || f.status === "fix_claimed");
+  const noteChanged = noteShown && fixNote !== f.fix_note;
   const [showRisk, setShowRisk] = useState(false);
   const [until, setUntil] = useState("");
   const [reason, setReason] = useState("");
@@ -352,7 +355,8 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
 
   function transition(to: FindingStatus) {
     const body: Record<string, unknown> = { status: to };
-    if (to === "fix_claimed" && fixNote !== f.fix_note) body.fix_note = fixNote;
+    // An edited note goes with whichever step is taken, not only the first claim.
+    if (noteChanged) body.fix_note = fixNote;
     patch.mutate(body);
   }
 
@@ -395,10 +399,26 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
 
       {(canTriage || retestable) && (
         <>
-          {canTriage && (f.status === "in_progress" || f.status === "fix_claimed") && (
+          {noteShown && (
             <div className="mt-2.5">
               <Label htmlFor="fix-note" className="mb-1 block">Fix note</Label>
-              <Input id="fix-note" placeholder="What was changed to fix this" value={fixNote} onChange={(e) => setFixNote(e.target.value)} />
+              <div className="flex items-center gap-2">
+                <Input
+                  id="fix-note"
+                  placeholder="What was changed to fix this"
+                  maxLength={4000}
+                  value={fixNote}
+                  onChange={(e) => setFixNote(e.target.value)}
+                />
+                {/* Not every step from here is one of the buttons below (an
+                    automated retest is its own request), so the note can be
+                    saved on its own. */}
+                {noteChanged && (
+                  <Button size="sm" loading={patch.isPending} onClick={() => patch.mutate({ fix_note: fixNote })}>
+                    Save note
+                  </Button>
+                )}
+              </div>
             </div>
           )}
 

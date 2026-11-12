@@ -135,7 +135,8 @@ false-positive memory; Jira and GitHub issue sync.
   path changes that finding's endpoint, and so its fingerprint.
 - ZAP reports no request count, so a scan's coverage shows none for it.
 - `PATCH /findings/{id}` accepts a client viewer as assignee.
-- Document uploads (`api/app/documents.py`) still read the whole file.
+- Document uploads (`api/app/documents.py`) still read the whole file — at
+  most 16 MB of it now: the request is capped before it is read (part 5).
 
 **Not started**
 - Session-level heartbeat and takeover for workers.
@@ -177,3 +178,102 @@ web app showed (or did not) while and after a build is analysed.
   although the build was analysed.
 - A Tester can add a build on the app's page but is not shown **Add
   targets**, where the README says a build can also be added.
+
+## 5. The core functions, a second review
+
+Every core area was read again by an independent reviewer per area —
+authorization, the scan engine's egress and execution, the built-in checks,
+findings and reports, the APK analysis, the AI layer with licences, bundles and
+spec import, the web app, and the Update Server — with the suspicious cases run
+against the code. What follows was confirmed and fixed; each fix has a test
+that fails without it. The commits on this branch say the rest.
+
+**Authorization**
+- A running scan ended when it finished, whatever happened to its
+  authorization. The gate is now asked again while it runs: revoking a
+  target's verification, closing its project, moving the window, or the window
+  running out ends the scan at its next request (engines included), keeping
+  what it found.
+- `POST /auth/password` took an API token and answered with a session, with no
+  limit on guesses. It needs a signed-in person and counts towards the lock.
+- Replacing the RoE of an active project withdraws its destructive grant.
+- A window timestamp with no UTC form made the project list unreadable.
+- A request body is capped before anything reads it (`app/body_limit.py`):
+  without a session, any amount was written to disk before the 401.
+- The placeholder secret key of the example files is refused; outside
+  development a short or development key is; an unknown `RS_ENV` gets the
+  production guards. Session cookies are Secure when the public URL is https.
+- A saved Jira token is not carried to another server; a client viewer gets an
+  assignee's name, not their address and role; two decisions on one plan are
+  taken in turn; sign-in, sign-out and lockout are audited.
+
+**Scan engine**
+- Credentials go to the target's own origin only (the transport check sent
+  them to `http://`).
+- One request has a wall-clock limit and is ended by a halt; a compressed body
+  is capped as it inflates.
+- A check whose requests were refused or went unanswered is incomplete, and
+  the scan partial: a target that went down half-way no longer reads as
+  "completed" with the earlier findings "no longer observed".
+- The scope proxy forwards request bodies, pins `Host` to the vetted
+  authority, and tries each vetted address.
+- Login: a form answered with the form again is a refusal; re-login is
+  bounded; logout links are recognised in the query.
+
+**Checks**
+- Versions are matched by range, not by substring (`PHP/5.4.16` is not
+  `PHP/5.4.1`); a banner's product word is not every product starting with it.
+- Sensitive files: a catch-all page is not a file; the evidence no longer
+  quotes the file.
+- Headers are judged on the page a redirect leads to; a retest asks for the
+  finding's own path and survives an edited rule.
+- Each built-in finding's severity agrees with its own CVSS vector.
+
+**Findings and reports**
+- Per-target coverage was always empty for scanned targets.
+- A second rendition of a delta used the first as its base.
+- The closure letter accounts for every confirmed finding.
+- The PDF renderer runs no script and fetches nothing.
+- A finding is locked while it is changed; evidence cannot leave its code
+  block in a filed issue.
+
+**APK, AI, licence, specs**
+- A crafted DEX, ZIP64 directory, YAML merge key, Markdown line or Word
+  document no longer costs minutes or gigabytes.
+- The decompilers have a disk limit; a switched-off rule does not make its
+  findings read as gone.
+- A plan drafted by the AI planner follows Scan configuration.
+- The `scanning` licence module is enforced, and the licence is asked again at
+  approval, at start and for a retest.
+- Deciding on a catalog function needs a person and is audited.
+
+**Web app and deployment**
+- Both nginx configs send the same security headers and a
+  Content-Security-Policy, revalidate the HTML shell, and limit request bodies
+  per route.
+- A password can be changed in the app; the scan request log follows a scan
+  past 2000 requests; an AI proposal shows everything approving it applies.
+
+**Still open** (found, and left for a decision or for want of the real thing)
+- *Who may adjudicate.* `findings:triage` — held by Developer, the fixing
+  party — covers accepting risk, rejecting as a false positive and closing by
+  hand. Splitting it is a change of role policy, not a fix.
+- *What a token may do.* A full API token of a Lead can still activate a
+  project and replace its RoE; only approvals and grants are held to a person.
+- A `/.well-known` proof on a non-standard port authorizes ports 80 and 443 of
+  the same host as well (the scope is host plus those ports).
+- The audit chain is unkeyed and the application's database role owns the
+  table: someone with that role could rewrite it consistently.
+- An approved AI code-review finding is identified by the model's own title
+  and CWE, so a differently worded finding on the next build is filed again.
+- The scope proxy cannot see methods inside an HTTPS tunnel: the external
+  engines are held non-destructive by their own configuration (Nuclei's
+  excluded tags, ZAP's passive plan), not by the proxy.
+- MobSF's report is read whole, without a size cap; a scan whose upload answer
+  was lost is not deleted from MobSF.
+- The default X-Frame-Options rule's CVSS vector changed (AC:H) so that it
+  agrees with its Low rating; an install that had overridden the rule keeps
+  its own.
+- Not run here: Docker (neither image was built), a real identity provider,
+  real Jira/GitHub, real MobSF, jadx or apktool (`--no-assets` is from
+  apktool's documentation), ZAP and Nuclei binaries.

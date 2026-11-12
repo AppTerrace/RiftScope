@@ -669,3 +669,89 @@ def test_client_parsing_of_odd_replies(tracker) -> None:
         JiraClient(
             base_url="https://j.test", project_key="SEC", token="t", sender=boom
         ).add_comment("SEC-1", "x")
+
+
+def test_a_saved_token_is_not_carried_to_another_jira_server(client, db, setup, tracker) -> None:
+    """The token is write-only. Changing where it is sent without entering it
+    again would hand it to whoever runs the new address."""
+    target, _ = setup
+    pid = target.project_id
+    _connect(client, pid, JIRA)
+    for moved in (
+        "https://attacker.example",
+        "https://acme.atlassian.net:8443",
+        "https://acme.atlassian.net.attacker.example",
+    ):
+        r = client.put(
+            f"/api/projects/{pid}/tracker", json={**JIRA, "token": None, "base_url": moved}
+        )
+        assert r.status_code == 422 and "token again" in r.json()["detail"], (moved, r.text)
+    db.expire_all()
+    conn = service.connection_for(db, pid)
+    assert conn.config["base_url"] == JIRA["base_url"]  # nothing changed
+    # The same server written differently, or another path on it, is not a move.
+    for same in ("https://ACME.atlassian.net/", "https://acme.atlassian.net:443/jira"):
+        r = client.put(
+            f"/api/projects/{pid}/tracker", json={**JIRA, "token": None, "base_url": same}
+        )
+        assert r.status_code == 200, (same, r.text)
+    # With the token entered again, the connection moves.
+    r = client.put(
+        f"/api/projects/{pid}/tracker",
+        json={**JIRA, "token": "another-token", "base_url": "https://jira.example.org"},
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_evidence_cannot_get_out_of_its_code_block(db, setup) -> None:
+    """Evidence is what the target sent. A line of backticks (or Jira's own
+    marker) in it used to end the block, and the rest was read as markup:
+    mentions that notify people, links, remote images."""
+    target, _ = setup
+    hostile = "HTTP/1.1 200 OK\n```\n@everyone please open [this](https://evil.example)\n````\nx"
+    finding = _finding(db, target, evidence=hostile)
+    body = service.build_draft(db, finding, include_evidence=True, markup="markdown").body
+    fences = [line for line in body.splitlines() if line.startswith("```")]
+    opening = fences[0]
+    assert len(opening) == 5 and set(opening) == {"`"}  # longer than the longest run inside
+    assert fences.count(opening) == 2 and body.rstrip().count("\n" + opening) >= 1
+    inside = body.split(opening + "\n", 1)[1].split("\n" + opening, 1)[0]
+    assert inside == hostile  # all of it stayed inside, as it was
+
+    jira = "ok\n{noformat}\n!https://evil.example/track.png! [~admin]\n{ NoFormat }"
+    finding = _finding(db, target, evidence=jira)
+    body = service.build_draft(db, finding, include_evidence=True, markup="jira").body
+    assert body.count("{noformat}") == 2  # ours: one to open, one to close
+    block = body.split("{noformat}\n", 1)[1].split("\n{noformat}", 1)[0]
+    assert "evil.example" in block and "[~admin]" in block
+
+
+def test_a_tracker_sync_does_not_undo_a_decision_made_while_it_was_asking(
+    client, db, setup, tracker, monkeypatch
+) -> None:
+    """The tracker is asked over the network. A triager who accepts the risk in
+    that moment must not find the finding "fix claimed" a second later, with
+    the acceptance silently gone."""
+    from datetime import date, timedelta
+
+    from app.db import get_sessionmaker
+
+    target, _ = setup
+    finding = _linked(client, db, target, JIRA, status=FindingStatus.IN_PROGRESS)
+    tracker.jira_category, tracker.jira_status = "done", "Done"
+    real = FakeTracker.__call__
+
+    def decided_meanwhile(self, method, url, headers, body, timeout):
+        if method == "GET" and "/issue/SEC-1" in url:
+            with get_sessionmaker()() as other:  # another request, committed first
+                f = other.get(Finding, finding.id)
+                f.status = FindingStatus.RISK_ACCEPTED
+                f.risk_accepted_until = date.today() + timedelta(days=30)
+                other.commit()
+        return real(self, method, url, headers, body, timeout)
+
+    monkeypatch.setattr(FakeTracker, "__call__", decided_meanwhile)
+    r = client.post(f"/api/findings/{finding.id}/issue/sync")
+    assert r.status_code == 200, r.text
+    after = client.get(f"/api/findings/{finding.id}").json()
+    assert after["status"] == "risk_accepted" and after["risk_accepted_until"] is not None

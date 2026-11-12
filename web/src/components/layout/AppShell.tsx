@@ -3,6 +3,7 @@ import {
   ChevronsUpDown,
   KeyRound,
   Keyboard,
+  LockKeyhole,
   LogOut,
   Monitor,
   Moon,
@@ -12,7 +13,7 @@ import {
   Sun,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, Suspense, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 
 import { Wordmark, LogoMark } from "@/components/brand/Logo";
@@ -28,8 +29,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Kbd,
+  LoadingState,
   Tooltip,
 } from "@/components/ui";
+import { ChangePasswordDialog } from "@/features/account/ChangePasswordDialog";
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -123,6 +126,7 @@ export function AppShell() {
   }, [location.pathname]);
   const [commandOpen, setCommandOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(getStoredSidebarCollapsed);
   const toggleSidebar = () =>
     setCollapsed((c) => {
@@ -293,6 +297,12 @@ export function AppShell() {
                 <DropdownMenuItem onSelect={() => navigate("/account/tokens")}>
                   <KeyRound /> API tokens
                 </DropdownMenuItem>
+                {/* An SSO-only account has no password here to change. */}
+                {user?.has_password && (
+                  <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>
+                    <LockKeyhole /> Change password
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem onSelect={() => setHelpOpen(true)} shortcut={<Kbd>?</Kbd>}>
                   <Keyboard /> Keyboard shortcuts
                 </DropdownMenuItem>
@@ -375,7 +385,12 @@ export function AppShell() {
             {/* Keyed by path: each page enters fresh (and starts at the top, below). */}
             <div key={location.pathname} className="animate-[rs-page-in_var(--dur-page)_var(--ease-out)]">
               <RouteErrorBoundary>
-                <Outlet />
+                {/* Some pages are fetched when first opened (App.tsx). Waiting
+                    here keeps the shell on screen, and a page that cannot be
+                    fetched ends in the boundary's message, not a blank window. */}
+                <Suspense fallback={<LoadingState />}>
+                  <Outlet />
+                </Suspense>
               </RouteErrorBoundary>
             </div>
           </main>
@@ -385,6 +400,7 @@ export function AppShell() {
       <StatusBar />
       <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
       <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
+      <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
     </div>
   );
 }

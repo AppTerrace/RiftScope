@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import User
@@ -156,6 +157,50 @@ def test_password_change_revokes_other_sessions(client: TestClient, make_user) -
     assert other.get("/api/auth/me").status_code == 401
 
 
+def test_wrong_current_passwords_lock_the_account(
+    client: TestClient, make_user, login, db: Session
+) -> None:
+    """A borrowed session must not be a way to guess the password without limit."""
+    from app.config import get_settings
+    from app.models import AuditLog
+
+    user = make_user()
+    login(user)
+    limit = get_settings().max_failed_logins
+    body = {"current_password": "not-the-password", "new_password": "a-much-longer-password"}
+    for _ in range(limit):
+        assert client.post("/api/auth/password", json=body).status_code == 400
+    # Locked: the right current password is refused as well, for now.
+    body["current_password"] = PASSWORD
+    r = client.post("/api/auth/password", json=body)
+    assert r.status_code == 429
+    db.expire_all()
+    assert db.get(type(user), user.id).locked_until is not None
+    actions = [a.action for a in db.scalars(select(AuditLog).order_by(AuditLog.id))]
+    assert actions.count("auth.login_failed") == limit - 1
+    assert actions[-1] == "auth.lockout"
+    assert "user.password_change" not in actions
+    # Nothing that was tried is in the log.
+    for a in db.scalars(select(AuditLog)):
+        assert "not-the-password" not in str(a.details)
+
+
+def test_signing_in_and_out_is_audited(client: TestClient, make_user, db: Session) -> None:
+    from app.models import AuditLog
+
+    user = make_user()
+    client.post("/api/auth/login", json={"email": user.email, "password": "nope"})
+    # An address nobody has is not written down: anyone could fill the log.
+    client.post("/api/auth/login", json={"email": "ghost@example.test", "password": "nope"})
+    client.post("/api/auth/login", json={"email": user.email, "password": PASSWORD})
+    client.post("/api/auth/logout")
+    client.post("/api/auth/logout")  # already signed out: nothing more to record
+    rows = list(db.scalars(select(AuditLog).order_by(AuditLog.id)))
+    assert [r.action for r in rows] == ["auth.login_failed", "auth.login", "auth.logout"]
+    assert rows[1].actor_id == user.id and rows[1].details["method"] == "password"
+    assert all(r.entity_id == str(user.id) for r in rows)
+
+
 def test_logout(client: TestClient, make_user, login) -> None:
     login(make_user())
     client.post("/api/auth/logout")
@@ -214,6 +259,35 @@ def test_seed_admin_is_idempotent(db: Session) -> None:
     assert first is not None and first.role == Role.ADMIN
     assert seed_admin(db) is None
     assert db.query(User).count() == 1
+
+
+def test_seed_admin_does_not_use_a_placeholder_or_short_password(
+    client: TestClient, db: Session, monkeypatch
+) -> None:
+    from app import seed
+    from app.config import Settings
+
+    placeholder = "change-me-strong-admin-password"  # deploy/offline.env.example
+    for configured in (placeholder, "short"):
+        db.query(User).delete()
+        db.commit()
+        monkeypatch.setattr(
+            seed, "get_settings", lambda c=configured: Settings(admin_password=c, _env_file=None)
+        )
+        admin = seed_admin(db)
+        assert admin is not None
+        # It was not used: a password was generated (and printed once) instead.
+        r = client.post("/api/auth/login", json={"email": admin.email, "password": configured})
+        assert r.status_code == 401, configured
+    # A real one is used as given.
+    db.query(User).delete()
+    db.commit()
+    monkeypatch.setattr(
+        seed, "get_settings", lambda: Settings(admin_password=PASSWORD, _env_file=None)
+    )
+    admin = seed_admin(db)
+    r = client.post("/api/auth/login", json={"email": admin.email, "password": PASSWORD})
+    assert r.status_code == 200
 
 
 def test_auth_config_reports_sso_disabled_by_default(client: TestClient) -> None:

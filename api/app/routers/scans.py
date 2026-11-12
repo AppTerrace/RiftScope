@@ -39,7 +39,8 @@ def plan_scan(
     """Step 1: build a plan. It AWAITS HUMAN APPROVAL before anything runs."""
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
-    offline_service.assert_mutations(db)  # license expiry grace (no-op when unlicensed)
+    # The license: not run out, and covering scans (a no-op when unlicensed).
+    offline_service.assert_scanning(db)
     if body.profile == ScanProfile.FOCUS:
         offline_service.assert_module(db, "focus")
     target = get_target_or_404(db, actor, target_id)
@@ -162,6 +163,15 @@ def _get_scan(db: DbSession, user: User, scan_id: uuid.UUID) -> Scan:
     return scan
 
 
+def _lock_for_decision(db: DbSession, scan: Scan) -> None:
+    """Two decisions on one plan that arrive together are taken one after the
+    other: the second waits here, then finds the plan already decided. Without
+    the lock both read "awaiting approval", and the later write could put
+    "approved" (or "rejected") over a scan the dispatcher had already started."""
+    db.execute(select(Scan.id).where(Scan.id == scan.id).with_for_update())
+    db.refresh(scan)
+
+
 @router.get("/scans/{scan_id}/requests", response_model=list[ScanRequestOut])
 def list_scan_requests(
     scan_id: uuid.UUID,
@@ -189,7 +199,10 @@ def approve_scan(
     """Step 2: a human approves. Execution then starts in the background."""
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
+    # A plan made while the license was good does not outlive it.
+    offline_service.assert_scanning(db)
     scan = _get_scan(db, actor, scan_id)
+    _lock_for_decision(db, scan)
     if scan.status != ScanStatus.AWAITING_APPROVAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not awaiting approval")
     # Re-check the gate at approval time — the window may have closed since planning.
@@ -295,6 +308,7 @@ def reject_scan(
     scan_id: uuid.UUID, body: ScanDecisionIn, actor: Runner, db: DbSession, request: Request
 ) -> ScanOut:
     scan = _get_scan(db, actor, scan_id)
+    _lock_for_decision(db, scan)
     if scan.status != ScanStatus.AWAITING_APPROVAL:
         raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not awaiting approval")
     scan.status = ScanStatus.REJECTED

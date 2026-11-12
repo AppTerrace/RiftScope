@@ -234,6 +234,7 @@ def analyze(
         findings: list[RawFinding] = []
         coverage: dict[str, dict[str, Any]] = {}
         failed: list[str] = []
+        disabled = sorted(rid for rid, rule in effective_rules.items() if not rule.enabled)
         for name in checks.CHECKS:
             found: list[RawFinding] = []
             try:
@@ -261,6 +262,10 @@ def analyze(
                 # Reported up to a cap: which ones, the next build may choose
                 # differently (app/apk/scope.py).
                 coverage[name]["capped"] = sorted(set(ctx.capped[name]))
+            if disabled:
+                # Rules switched off report nothing: what one of them reported
+                # for an earlier build was not looked for in this one.
+                coverage[name]["disabled_rules"] = disabled
             if name in ctx.skipped and not why:
                 # It had nothing to check against: what it did not report was
                 # not looked for, though nothing went wrong.
