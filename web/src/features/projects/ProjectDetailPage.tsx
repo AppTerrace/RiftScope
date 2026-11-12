@@ -49,16 +49,11 @@ import { TrackerPanel } from "@/features/projects/TrackerPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
 import { PendingLetters, VerifyWithLetterDialog } from "@/features/targets/SharedLetter";
+import { TargetSubtitle, TargetTypeLabel } from "@/features/targets/TargetTypeLabel";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, displayAddress, relativeTime } from "@/lib/format";
-import {
-  CRITICALITY,
-  PROJECT_STATUS,
-  SCAN_STATUS,
-  TARGET_TYPE,
-  VERIFICATION_STATUS,
-} from "@/lib/labels";
+import { CRITICALITY, PROJECT_STATUS, SCAN_STATUS, VERIFICATION_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import { targetPath } from "@/lib/nav";
 import type { Project } from "@/lib/types";
@@ -576,7 +571,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
         }
       />
       {targets.isPending ? (
-        <TableSkeleton rows={3} cols={5} />
+        <TableSkeleton rows={3} cols={6} />
       ) : targets.isError ? (
         <ErrorState message={(targets.error as Error).message} onRetry={() => void targets.refetch()} />
       ) : rows.length > 0 ? (
@@ -597,10 +592,13 @@ function TargetsPanel({ project: e }: { project: Project }) {
           )}
           <Table
             // Spelled out, not computed: Tailwind only generates classes it can read in the source.
+            // Narrower, in this order: Verification (the Gate says whether a
+            // target may be scanned), Last scan, Type (then said under the
+            // address instead), Open findings.
             className={
               canSelect
-                ? "@max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden"
-                : "@max-2xl:[&_tr>*:nth-child(4)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+                ? "@max-3xl:[&_tr>*:nth-child(4)]:hidden @max-2xl:[&_tr>*:nth-child(6)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(5)]:hidden"
+                : "@max-3xl:[&_tr>*:nth-child(3)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden"
             }
             framed={false}
           >
@@ -617,6 +615,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
                   </Th>
                 )}
                 <Th>Target</Th>
+                <Th>Type</Th>
                 <Th>Verification</Th>
                 <Th>Open findings</Th>
                 <Th>Last scan</Th>
@@ -649,10 +648,10 @@ function TargetsPanel({ project: e }: { project: Project }) {
                       >
                         {displayAddress(t.base_url)}
                       </Link>
-                      <div className="text-xs text-fg-subtle">
-                        {t.label ? `${t.label} · ` : ""}
-                        {TARGET_TYPE[t.type]}
-                      </div>
+                      <TargetSubtitle label={t.label} type={t.type} />
+                    </Td>
+                    <Td>
+                      <TargetTypeLabel type={t.type} />
                     </Td>
                     <Td>
                       {app ? (
@@ -672,7 +671,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
                           <div className="text-xs text-fg">
                             {app ? "Analysed" : SCAN_STATUS[t.last_scan_status].label}
                           </div>
-                          <div className="font-mono text-2xs text-fg-subtle tabular-nums">
+                          <div className="font-mono text-2xs whitespace-nowrap text-fg-subtle tabular-nums">
                             {relativeTime(t.last_scan_at)}
                           </div>
                         </div>

@@ -155,7 +155,7 @@ describe("a mobile app among a project's targets", () => {
     serve();
     renderProject(["projects:read", "targets:read", "targets:verify"]);
     const row = (await screen.findByRole("link", { name: "com.example.shop" })).closest("tr")!;
-    expect(within(row).getByText("Shop · Mobile app")).toBeInTheDocument();
+    expect(within(row).getByText("Shop")).toBeInTheDocument();
     expect(within(row).getByText("Not needed")).toBeInTheDocument();
     expect(within(row).getByText("Analysed")).toBeInTheDocument();
     expect(within(row).getByText("static analysis")).toBeInTheDocument();
@@ -164,6 +164,18 @@ describe("a mobile app among a project's targets", () => {
     expect(within(row).getByRole("checkbox")).toBeDisabled();
     // …and it is not counted against the gate: one network target, and it is actionable.
     expect(screen.getByText("1/1 actionable")).toBeInTheDocument();
+  });
+
+  it("says what kind of target each one is, in a column of its own", async () => {
+    serve();
+    renderProject(["projects:read", "targets:read", "targets:verify"]);
+    const app = (await screen.findByRole("link", { name: "com.example.shop" })).closest("tr")!;
+    const web = screen.getByRole("link", { name: "shop.example.test" }).closest("tr")!;
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    const type = headers.indexOf("Type");
+    expect(headers[type - 1]).toBe("Target"); // right after the address
+    expect(within(app).getAllByRole("cell")[type]).toHaveTextContent(/^Mobile app$/);
+    expect(within(web).getAllByRole("cell")[type]).toHaveTextContent(/^Web app$/);
   });
 
   it("is added from Add targets by choosing the type and uploading its APK", async () => {

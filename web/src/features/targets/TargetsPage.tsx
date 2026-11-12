@@ -31,13 +31,15 @@ import type { TargetRow } from "@/lib/types_ext";
 import { usePagination } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useSort } from "@/lib/useSort";
+import { TargetSubtitle, TargetTypeLabel } from "./TargetTypeLabel";
 
 const FILTERS = ["all", "actionable", "locked", "unverified"] as const;
 type Filter = (typeof FILTERS)[number];
 
-type SortKey = "target" | "project" | "verification" | "status" | "gate";
+type SortKey = "target" | "type" | "project" | "verification" | "status" | "gate";
 const SORT: Record<SortKey, (t: TargetRow) => string | number | null> = {
   target: (t) => t.label || t.hostname,
+  type: (t) => TARGET_TYPE[t.type],
   project: (t) => t.project_name,
   verification: (t) => VERIFICATION_STATUS[t.verification_status].label,
   status: (t) => t.status,
@@ -129,15 +131,18 @@ export function TargetsPage() {
         </div>
         <Panel className="overflow-hidden">
           {query.isPending ? (
-            <TableSkeleton rows={4} cols={5} />
+            <TableSkeleton rows={4} cols={6} />
           ) : query.isError ? (
             <ErrorState message={(query.error as Error).message} onRetry={() => void query.refetch()} />
           ) : rows.length > 0 ? (
             <>
-            <Table className="@max-2xl:[&_tr>*:nth-child(2)]:hidden @max-xl:[&_tr>*:nth-child(4)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden" framed={false}>
+            {/* Narrower, in this order: Project, Status, Type (then said under the
+                address instead), Verification. */}
+            <Table className="@max-3xl:[&_tr>*:nth-child(3)]:hidden @max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden" framed={false}>
               <Thead>
                 <Tr>
                   <SortTh sortKey="target" sort={sort} onSort={toggle}>Target</SortTh>
+                  <SortTh sortKey="type" sort={sort} onSort={toggle}>Type</SortTh>
                   <SortTh sortKey="project" sort={sort} onSort={toggle}>Project</SortTh>
                   <SortTh sortKey="verification" sort={sort} onSort={toggle}>Verification</SortTh>
                   <SortTh sortKey="status" sort={sort} onSort={toggle}>Status</SortTh>
@@ -156,10 +161,10 @@ export function TargetsPage() {
                         >
                           {displayAddress(t.base_url)}
                         </Link>
-                        <div className="text-xs text-fg-subtle">
-                          {t.label ? `${t.label} · ` : ""}
-                          {TARGET_TYPE[t.type]}
-                        </div>
+                        <TargetSubtitle label={t.label} type={t.type} />
+                      </Td>
+                      <Td>
+                        <TargetTypeLabel type={t.type} />
                       </Td>
                       <Td>
                         <Link to={`/projects/${t.project_id}`} className="text-fg-muted hover:text-fg">
