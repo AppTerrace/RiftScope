@@ -18,6 +18,8 @@ import { ApkBuildsPanel, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel"
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
 import { FindingsPanel } from "@/features/findings/FindingsPanel";
+import { EditionBadge } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { RunScanDialog } from "@/features/scans/RunScanDialog";
 import { ScansPanel } from "@/features/scans/ScansPanel";
 import { SpecCatalogDialog } from "@/features/specs/SpecCatalogDialog";
@@ -250,22 +252,25 @@ function GatePanel({ target: t }: { target: TargetRow }) {
 
 function CatalogPanel({ target: t }: { target: TargetRow }) {
   const [open, setOpen] = useState(false);
+  const focus = useEntitlements().has("focus");
   const specs = useQuery({
     queryKey: ["specs", t.id],
     queryFn: () => api.get<SpecDocument[]>(`/targets/${t.id}/specs`),
   });
   const approved = (specs.data ?? []).reduce((n, s) => n + s.approved_count, 0);
+  const built = (specs.data?.length ?? 0) > 0;
   return (
     <Panel>
-      <PanelHeader eyebrow="Focus scans" title="Function catalog" />
+      <PanelHeader eyebrow="Focus scans" title="Function catalog" actions={<EditionBadge feature="focus" />} />
       <div className="flex items-center justify-between gap-3 px-3.5 py-3">
         <p className="text-xs text-fg-subtle">
           {specs.data && specs.data.length > 0
             ? `${approved} approved · ${specs.data.length} spec${specs.data.length !== 1 ? "s" : ""}`
             : "Ingest a spec to scope a Focus scan."}
         </p>
-        <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
-          <ListChecks /> {specs.data?.length ? "Manage catalog" : "Build catalog"}
+        {/* A catalog already built stays readable whatever the edition. */}
+        <Button size="sm" variant="secondary" disabled={!built && !focus} onClick={() => setOpen(true)}>
+          <ListChecks /> {built ? "Manage catalog" : "Build catalog"}
         </Button>
       </div>
       <SpecCatalogDialog target={t} open={open} onOpenChange={setOpen} />

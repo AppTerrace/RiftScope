@@ -73,6 +73,7 @@ export const SelectItem = forwardRef<
       className={cn(
         "relative flex cursor-default flex-col justify-center rounded-[var(--radius-sm)] py-1.5 pr-8 pl-2",
         "text-sm text-fg outline-none select-none data-[highlighted]:bg-surface-hover",
+        "data-[disabled]:pointer-events-none data-[disabled]:text-fg-subtle",
         className,
       )}
       {...props}

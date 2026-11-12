@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, FileCheck2, Globe, ScanLine } from "lucide-react";
+import { Check, FileCheck2, Globe, ScanLine } from "lucide-react";
 import { useRef, useState } from "react";
 
 import {
   Button,
+  CopyField,
   LoadingState,
   Panel,
   PanelHeader,
   Segmented,
   StatusDot,
-  Tooltip,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
@@ -23,38 +23,6 @@ import type {
   VerificationInstructions,
   VerificationMethod,
 } from "@/lib/types";
-
-function CopyField({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div>
-      <div className="label-mono mb-1">{label}</div>
-      <div className="flex items-stretch gap-1.5">
-        <code className="min-w-0 flex-1 overflow-x-auto rounded-[var(--radius-md)] border border-border bg-bg-subtle px-2.5 py-1.5 font-mono text-xs whitespace-nowrap text-fg">
-          {value}
-        </code>
-        <Tooltip content={copied ? "Copied" : "Copy"}>
-          <Button
-            variant="secondary"
-            size="icon"
-            aria-label={`Copy ${label}`}
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(value);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1200);
-              } catch {
-                /* clipboard may be blocked */
-              }
-            }}
-          >
-            {copied ? <Check className="text-accent-text" /> : <Copy />}
-          </Button>
-        </Tooltip>
-      </div>
-    </div>
-  );
-}
 
 /** A bare IP has no DNS name to hold a TXT record. */
 function isIpHost(hostname: string): boolean {

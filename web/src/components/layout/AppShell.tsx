@@ -31,6 +31,7 @@ import {
   Tooltip,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { LicenseBanner } from "@/features/licensing/LicenseBanner";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { GROUPS, NAV, navFor, type NavItem } from "@/lib/nav";
@@ -371,6 +372,7 @@ export function AppShell() {
               </Tooltip>
             </div>
           </header>
+          <LicenseBanner />
           <main ref={mainRef} id="main" className="relative min-h-0 flex-1 overflow-y-auto">
             {/* Keyed by path: each page enters fresh (and starts at the top, below). */}
             <div key={location.pathname} className="animate-[rs-page-in_var(--dur-page)_var(--ease-out)]">

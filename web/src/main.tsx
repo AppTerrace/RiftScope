@@ -7,7 +7,8 @@ import { App } from "./App";
 import { ThemeProvider } from "./components/layout/ThemeProvider";
 import { Toaster, TooltipProvider } from "./components/ui";
 import { AuthProvider } from "./features/auth/AuthContext";
-import { ApiError } from "./lib/api";
+import { ENTITLEMENTS_KEY } from "./features/licensing/useEntitlements";
+import { ApiError, licenseRefusal } from "./lib/api";
 import { applyTheme, getStoredTheme } from "./lib/theme";
 import { toast } from "./lib/toast";
 import "./styles/index.css";
@@ -20,6 +21,9 @@ applyTheme(getStoredTheme());
 // route guard sends them to sign in and back, instead of every panel showing
 // its own "couldn't load" error.
 function onRequestError(error: unknown) {
+  // Refused by the license: what the page knows of it is out of date (it
+  // expired, or a limit filled up), so ask again and the markers catch up.
+  if (licenseRefusal(error)) void queryClient.invalidateQueries({ queryKey: ENTITLEMENTS_KEY });
   if (!(error instanceof ApiError) || error.status !== 401) return;
   if (!queryClient.getQueryData(["me"])) return;
   queryClient.setQueryData(["me"], null);

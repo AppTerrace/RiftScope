@@ -20,19 +20,88 @@ export interface TargetSummary extends TargetRow {
 
 export type LicenseState = "valid" | "grace" | "expired" | "invalid" | "unlicensed";
 
+/** The edition in force. "legacy" is a license issued before editions: its
+ *  modules and target cap decide (docs/licensing.md §6). */
+export type Edition = "community" | "standard" | "professional" | "enterprise" | "legacy";
+
+export type LicenseTerm = "subscription" | "perpetual" | "trial" | "engagement";
+
+/** A gated capability (api/app/entitlements.py). */
+export type Feature =
+  | "scan"
+  | "reports"
+  | "reports.unwatermarked"
+  | "scan.authenticated"
+  | "scan.nuclei"
+  | "scan.zap"
+  | "scan.destructive"
+  | "scan.schedules"
+  | "api_tokens"
+  | "notifications"
+  | "content.updates"
+  | "focus"
+  | "trackers"
+  | "ai.models"
+  | "sso.provisioning"
+  | "client_portal"
+  | "mobile";
+
+export type LimitKey = "seats" | "active_targets" | "concurrent_scans" | "organizations";
+
 export interface LicenseStatus {
   installed: boolean;
   state: LicenseState;
   org: string | null;
   license_id: string | null;
+  /** The edition in force: community without a license in force. */
+  edition: Edition;
+  edition_label: string;
+  term: LicenseTerm | null;
+  add_ons: string[];
+  /** Each limit's maximum; 0 = unlimited. */
+  limits: Partial<Record<LimitKey, number>>;
+  /** The installation the license is bound to, if it is bound. */
+  instance: string | null;
+  /** The active-target limit; 0 = unlimited. */
   target_cap: number | null;
+  /** Active targets: those in projects that are not closed. */
   targets_used: number;
   modules: string[];
   issued_at: string | null;
+  /** null for a perpetual license. */
   expires_at: string | null;
+  /** Content updates are accepted up to this date. */
+  updates_until: string | null;
   days_to_expiry: number | null;
   grace_days_left: number | null;
   message: string;
+}
+
+/** A limit and how much of it is in use. */
+export interface LimitUsage {
+  used: number;
+  /** 0 = unlimited. */
+  max: number;
+}
+
+/** What the license in force allows (GET /system/entitlements). */
+export interface Entitlements {
+  edition: Edition;
+  edition_label: string;
+  term: LicenseTerm | null;
+  state: LicenseState;
+  licensed: boolean;
+  features: string[];
+  limits: Partial<Record<LimitKey, LimitUsage>>;
+  /** The first edition that includes each feature. */
+  needs: Partial<Record<string, Edition>>;
+  /** What PDF and Word reports are marked with; null when they are not. */
+  watermark: string | null;
+  message: string;
+  expires_at: string | null;
+  updates_until: string | null;
+  days_to_expiry: number | null;
+  grace_days_left: number | null;
 }
 
 export interface OfflineBundle {
@@ -51,6 +120,8 @@ export interface OfflineStatus {
   air_gapped: boolean;
   vendor_key_id: string;
   dev_vendor_key: boolean;
+  /** This installation's id (rsi_…): the vendor binds an offline license to it. */
+  installation_id: string;
   license: LicenseStatus;
   active_bundle: OfflineBundle | null;
 }
@@ -69,6 +140,9 @@ export interface AiStatus {
   air_gapped: boolean;
   redact_pii: boolean;
   base_url_set: boolean;
+  /** Whether the license includes model-backed proposals. Without them a
+   *  configured model is not used: the built-in proposer answers instead. */
+  models_licensed: boolean;
   error: string | null;
 }
 

@@ -17,6 +17,8 @@ import {
   Skeleton,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { TrackerConnection, TrackerProvider, TrackerSyncResult } from "@/lib/types_platform";
@@ -33,6 +35,8 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
   const canTriage = can("findings:triage");
   const [editing, setEditing] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  // Connecting and syncing need the edition; disconnecting never does.
+  const licensed = useEntitlements({ enabled: canManage || canTriage }).has("trackers");
 
   const query = useQuery({
     queryKey: ["project-tracker", projectId],
@@ -84,18 +88,24 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
         eyebrow="Integration"
         title="Issue tracker"
         actions={
-          conn ? (
-            <Badge tone="accent" mono>
-              <Link2 /> {conn.provider}
-            </Badge>
-          ) : (
-            <Badge tone="outline" mono>
-              not connected
-            </Badge>
-          )
+          <>
+            <EditionBadge feature="trackers" />
+            {conn ? (
+              <Badge tone="accent" mono>
+                <Link2 /> {conn.provider}
+              </Badge>
+            ) : (
+              <Badge tone="outline" mono>
+                not connected
+              </Badge>
+            )}
+          </>
         }
       />
       <PanelBody className="space-y-3">
+        <FeatureNote feature="trackers">
+          {conn ? "Issue links are kept; they are not synced." : null}
+        </FeatureNote>
         {query.isPending ? (
           <Skeleton className="h-10 w-full" />
         ) : query.isError ? (
@@ -120,14 +130,14 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
             </p>
             <div className="flex flex-wrap gap-2">
               {canTriage && (
-                <Button size="sm" loading={sync.isPending} onClick={() => sync.mutate()}>
+                <Button size="sm" loading={sync.isPending} disabled={!licensed} onClick={() => sync.mutate()}>
                   <RefreshCw />
                   Sync now
                 </Button>
               )}
               {canManage && (
                 <>
-                  <Button size="sm" onClick={() => setEditing(true)}>
+                  <Button size="sm" disabled={!licensed} onClick={() => setEditing(true)}>
                     Edit
                   </Button>
                   <Button size="sm" variant="danger" onClick={() => setConfirmDisconnect(true)}>
@@ -143,7 +153,7 @@ export function TrackerPanel({ projectId }: { projectId: string }) {
               Connect Jira or GitHub Issues to file findings as issues and follow their state from here.
             </p>
             {canManage ? (
-              <Button size="sm" onClick={() => setEditing(true)}>
+              <Button size="sm" disabled={!licensed} onClick={() => setEditing(true)}>
                 Connect a tracker
               </Button>
             ) : (

@@ -8,6 +8,7 @@ import {
   FileSearch,
   FileText,
   LibraryBig,
+  Lock,
   Radar,
   ShieldAlert,
   Smartphone,
@@ -45,6 +46,7 @@ import {
   Tooltip,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { api, ApiError } from "@/lib/api";
 import { dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
@@ -115,6 +117,15 @@ export function AiConsolePage() {
             <ShieldAlert className="mt-0.5 size-4 shrink-0 text-danger" />
             <span>AI is misconfigured: {s.error}</span>
           </p>
+        )}
+        {s?.models_licensed === false && (
+          <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-sm text-fg-muted">
+            <Lock className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+            <span>
+              Model-backed proposals are not part of this edition: the built-in proposer answers instead.
+            </span>
+            <EditionBadge feature="ai.models" />
+          </div>
         )}
 
         {/* Status strip */}

@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 
+import { ENTITLEMENTS_KEY } from "@/features/licensing/useEntitlements";
 import { toast } from "@/lib/toast";
 import type { ApkAnalysisDetail } from "@/lib/types_apk";
 
@@ -13,6 +14,7 @@ export function apkAnalysed(qc: QueryClient, a: ApkAnalysisDetail): void {
   // The app may be a new target of its project.
   qc.invalidateQueries({ queryKey: ["project-targets", a.project_id] });
   qc.invalidateQueries({ queryKey: ["targets"] });
+  qc.invalidateQueries({ queryKey: ENTITLEMENTS_KEY }); // active targets in use
   qc.setQueryData(["apk", a.id], a);
   const n = a.findings_total;
   toast(`Analysed ${a.app_label || a.package}`, {

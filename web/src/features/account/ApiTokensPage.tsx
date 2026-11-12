@@ -32,6 +32,8 @@ import {
   Tr,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
@@ -83,6 +85,7 @@ export function ApiTokensPage() {
         actions={<CreateTokenDialog />}
       />
       <PageBody className="space-y-4">
+        <FeatureNote feature="api_tokens">Tokens already created keep working.</FeatureNote>
         <Panel className="overflow-hidden">
           <PanelHeader eyebrow="Yours" title="Your tokens" />
           {mine.isPending ? (
@@ -238,6 +241,7 @@ function TokenTable({
 
 function CreateTokenDialog() {
   const qc = useQueryClient();
+  const licensed = useEntitlements().has("api_tokens");
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [days, setDays] = useState("90");
@@ -287,7 +291,8 @@ function CreateTokenDialog() {
         if (!o) reset();
       }}
     >
-      <Button variant="primary" onClick={() => setOpen(true)}>
+      <EditionBadge feature="api_tokens" />
+      <Button variant="primary" disabled={!licensed} onClick={() => setOpen(true)}>
         <Plus />
         Create token
       </Button>

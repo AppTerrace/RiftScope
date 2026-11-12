@@ -3,8 +3,9 @@ import {
   AlertTriangle,
   BadgeCheck,
   CircleCheck,
+  CircleDashed,
   Database,
-  FileKey2,
+  InfinityIcon,
   KeyRound,
   Package,
   ShieldCheck,
@@ -16,6 +17,7 @@ import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
   Badge,
   Button,
+  CopyField,
   EmptyState,
   ErrorState,
   Panel,
@@ -29,12 +31,17 @@ import {
   Th,
   Thead,
   Tr,
+  UsageBar,
+  UsageMeter,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge } from "@/features/licensing/EditionBadge";
+import { addOnLabel, EDITION_RANK, FEATURES, LIMITS, neededLabel, TERM_LABEL } from "@/features/licensing/editions";
+import { ENTITLEMENTS_KEY, useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
-import { dateTime } from "@/lib/format";
+import { calendarDate, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
-import type { LicenseState, LicenseStatus, OfflineBundle, OfflineStatus } from "@/lib/types_ext";
+import type { Entitlements, LicenseState, LicenseStatus, OfflineBundle, OfflineStatus } from "@/lib/types_ext";
 import { uploadInPieces, uploadProgressLabel, type UploadProgress } from "@/lib/upload";
 
 /* Entitlement state, expressed by shape and text — never hue alone. Error
@@ -51,31 +58,29 @@ const STATE: Record<
   unlicensed: { label: "Unlicensed", dot: "neutral", badge: "outline" },
 };
 
-const MODULES: { key: string; label: string; hint: string }[] = [
-  { key: "scanning", label: "Scanning", hint: "Plan and run approved scans" },
-  { key: "focus", label: "Focus", hint: "Spec-driven function catalog" },
-  { key: "reporting", label: "Reporting", hint: "Generate reports and exports" },
-];
-
 const KIND_LABEL: Record<string, string> = {
   nvd_cve: "NVD CVE feed",
   nuclei_templates: "Nuclei templates",
   cwe_owasp: "CWE / OWASP mappings",
 };
 
-function fmtDate(iso: string | null): string {
-  if (!iso) return "—";
-  // Noon avoids a DST/UTC off-by-one when formatting a bare calendar date.
-  return new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+/** The edition tile's second line: how long the license runs. */
+function termLine(l: LicenseStatus): string {
+  if (!l.installed) return "No license installed";
+  if (l.state === "expired" || l.state === "invalid") return "Running as Community";
+  if (l.state === "grace") {
+    const n = l.grace_days_left ?? 0;
+    return `Expired · ${n} day${n === 1 ? "" : "s"} of grace left`;
+  }
+  if (l.term === "perpetual") return "Perpetual · never expires";
+  const term = l.term ? TERM_LABEL[l.term] : "License";
+  return l.expires_at ? `${term} · until ${calendarDate(l.expires_at)}` : term;
 }
 
 export function OfflinePage() {
   const { can } = useAuth();
   const canManage = can("system:manage");
+  const ent = useEntitlements();
 
   const status = useQuery({
     queryKey: ["offline"],
@@ -87,13 +92,18 @@ export function OfflinePage() {
   });
 
   const data = status.data;
+  const license = data?.license;
+  const targets = ent.data?.limits.active_targets ?? {
+    used: license?.targets_used ?? 0,
+    max: license?.target_cap ?? 0,
+  };
 
   return (
     <div>
       <PageHeader
         eyebrow="System"
         title="Licensing & Offline"
-        description="Entitlement and vulnerability content, verified offline against the vendor's signature. RiftScope never phones home: updates arrive as signed bundles, and the license is a signed file."
+        description="The edition this install runs and the vulnerability content it uses, both verified offline against the vendor's signature. RiftScope never phones home: updates arrive as signed bundles, and the license is a signed file."
         actions={
           data?.air_gapped ? (
             <Badge tone="outline" mono>
@@ -112,38 +122,31 @@ export function OfflinePage() {
             {/* Status strip */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <StatTile
-                label="License"
+                label="Edition"
                 loading={status.isPending}
                 value={
-                  data && (
-                    <span className="flex items-center gap-2">
-                      <StatusDot tone={STATE[data.license.state].dot} label={STATE[data.license.state].label} />
+                  license && (
+                    <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      {license.edition_label}
+                      <StatusDot tone={STATE[license.state].dot} label={STATE[license.state].label} />
                     </span>
                   )
                 }
-                sub={data?.license.org ?? "Running open — no license installed"}
+                sub={license ? termLine(license) : ""}
               />
               <StatTile
-                label="Targets in use"
+                label="Active targets"
                 loading={status.isPending}
                 value={
-                  data && (
-                    <span className="font-mono tabular-nums">
-                      {data.license.targets_used}
-                      <span className="text-fg-subtle">
-                        {" / "}
-                        {!data.license.target_cap ? "∞" : data.license.target_cap}
-                      </span>
+                  <span className="font-mono tabular-nums">
+                    {targets.used}
+                    <span className="text-fg-subtle">
+                      {" / "}
+                      {targets.max > 0 ? targets.max : "∞"}
                     </span>
-                  )
+                  </span>
                 }
-                sub={
-                  data?.license.target_cap ? (
-                    <CapacityBar used={data.license.targets_used} cap={data.license.target_cap} />
-                  ) : (
-                    "No cap enforced"
-                  )
-                }
+                sub={targets.max > 0 ? <UsageBar used={targets.used} max={targets.max} /> : "No limit"}
               />
               <StatTile
                 label="Content bundle"
@@ -155,7 +158,7 @@ export function OfflinePage() {
                 }
                 sub={
                   data?.active_bundle
-                    ? `Dated ${fmtDate(data.active_bundle.bundle_date)}`
+                    ? `Dated ${calendarDate(data.active_bundle.bundle_date)}`
                     : "Import a signed bundle to load content"
                 }
               />
@@ -172,28 +175,40 @@ export function OfflinePage() {
                       label="Install license"
                       accept=".riftlicense,application/json,.json"
                       path="/system/license"
-                      queryKeys={[["offline"]]}
+                      queryKeys={[["offline"], [...ENTITLEMENTS_KEY]]}
                       successTone="license"
                     />
                   )
                 }
               />
-              {status.isPending ? (
+              {status.isPending || !license ? (
                 <PanelBody>
                   <TableSkeleton rows={2} cols={2} />
                 </PanelBody>
-              ) : data && data.license.installed ? (
-                <LicenseDetails license={data.license} />
               ) : (
-                <PanelBody>
-                  <EmptyState
-                    icon={FileKey2}
-                    title="No license installed"
-                    description="RiftScope runs open without a license (development / trial). Install a signed license to enforce the target cap, module entitlements and expiry."
-                  />
-                </PanelBody>
+                <LicenseDetails license={license} />
               )}
             </Panel>
+
+            {/* What the edition in force includes */}
+            {license && <EditionPanel license={license} ent={ent.data} />}
+
+            {/* This installation, for binding an offline license */}
+            {data && (
+              <Panel>
+                <PanelHeader eyebrow="Installation" title="This installation" />
+                <PanelBody className="space-y-2">
+                  <CopyField label="Installation ID" value={data.installation_id} />
+                  <p className="text-xs text-fg-subtle">
+                    Send this to your vendor to bind an offline license.
+                    {license?.instance &&
+                      (license.instance === data.installation_id
+                        ? " The installed license is bound to it."
+                        : ` The installed license is bound to ${license.instance}.`)}
+                  </p>
+                </PanelBody>
+              </Panel>
+            )}
 
             {/* Content bundles */}
             <Panel>
@@ -202,13 +217,17 @@ export function OfflinePage() {
                 title="Content bundles"
                 actions={
                   canManage && (
-                    <UploadButton
-                      label="Import bundle"
-                      accept=".riftbundle,.gz,application/gzip"
-                      path="/system/bundles"
-                      queryKeys={[["offline"], ["offline-bundles"]]}
-                      successTone="bundle"
-                    />
+                    <>
+                      <EditionBadge feature="content.updates" />
+                      <UploadButton
+                        label="Import bundle"
+                        accept=".riftbundle,.gz,application/gzip"
+                        path="/system/bundles"
+                        queryKeys={[["offline"], ["offline-bundles"]]}
+                        successTone="bundle"
+                        disabled={!ent.has("content.updates")}
+                      />
+                    </>
                   )
                 }
               />
@@ -243,7 +262,7 @@ export function OfflinePage() {
                       <Tr key={b.id}>
                         <Td>
                           <div className="font-mono text-sm tabular-nums text-fg">{b.bundle_version}</div>
-                          <div className="font-mono text-2xs text-fg-subtle">{fmtDate(b.bundle_date)}</div>
+                          <div className="font-mono text-2xs text-fg-subtle">{calendarDate(b.bundle_date)}</div>
                         </Td>
                         <Td>
                           <div className="flex flex-wrap gap-1">
@@ -312,82 +331,182 @@ function StatTile({
   );
 }
 
-function CapacityBar({ used, cap }: { used: number; cap: number }) {
-  const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
-  const full = used >= cap;
-  return (
-    <span className="flex items-center gap-2">
-      <span className="h-1 flex-1 overflow-hidden rounded-full bg-surface-active" aria-hidden>
-        <span
-          className="block h-full rounded-full"
-          style={{ width: `${pct}%`, background: full ? "var(--danger)" : "var(--accent)" }}
-        />
-      </span>
-      <span className="font-mono text-2xs tabular-nums text-fg-subtle">{pct}%</span>
-    </span>
-  );
-}
-
+/** The state of the license, then what it says about itself. */
 function LicenseDetails({ license }: { license: LicenseStatus }) {
   const s = STATE[license.state];
-  const licensedModules = license.modules.length === 0 ? MODULES.map((m) => m.key) : license.modules;
-  const warn = license.state === "grace" || license.state === "expired";
+  const fallenBack = license.state === "expired" || license.state === "invalid";
+  const warn = license.state === "grace" || fallenBack;
+  const perpetual = license.term === "perpetual";
   return (
     <PanelBody className="space-y-3.5">
-      {/* Expiry / grace callout */}
-      <div
-        className={
-          warn
-            ? "flex items-start gap-2.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3"
-            : "flex items-start gap-2.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3"
-        }
-      >
+      {/* State callout */}
+      <div className="flex items-start gap-2.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3">
         {warn ? (
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-fg-muted" />
-        ) : (
+          <AlertTriangle className={fallenBack ? "mt-0.5 size-4 shrink-0 text-danger" : "mt-0.5 size-4 shrink-0 text-fg-muted"} />
+        ) : license.installed ? (
           <BadgeCheck className="mt-0.5 size-4 shrink-0 text-accent-text" />
+        ) : (
+          <KeyRound className="mt-0.5 size-4 shrink-0 text-fg-muted" />
         )}
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Badge tone={s.badge} mono>
-              {s.label}
-            </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            {license.installed ? (
+              <Badge tone={s.badge} mono>
+                {s.label}
+              </Badge>
+            ) : (
+              <Badge tone="outline" mono>
+                Community
+              </Badge>
+            )}
+            {license.installed && !fallenBack && license.term === "perpetual" && (
+              <Badge tone="accent" mono>
+                <InfinityIcon /> Perpetual
+              </Badge>
+            )}
+            {license.installed && !fallenBack && license.term === "trial" && (
+              <Badge tone="outline" mono>
+                Trial
+              </Badge>
+            )}
+            {fallenBack && <span className="text-xs text-fg-muted">running as Community</span>}
             {license.state === "grace" && license.grace_days_left != null && (
               <span className="text-xs text-fg-muted">
-                {license.grace_days_left} day{license.grace_days_left === 1 ? "" : "s"} of offline grace left
+                {license.grace_days_left} day{license.grace_days_left === 1 ? "" : "s"} of grace left
               </span>
             )}
-            {license.state === "valid" && license.days_to_expiry != null && (
-              <span className="text-xs text-fg-muted">expires in {license.days_to_expiry} days</span>
+            {license.state === "valid" && !perpetual && license.days_to_expiry != null && (
+              <span className="text-xs text-fg-muted">
+                {license.term === "trial" ? "ends" : "expires"} in {license.days_to_expiry} day
+                {license.days_to_expiry === 1 ? "" : "s"}
+              </span>
             )}
           </div>
           <p className="mt-1 text-sm text-fg-muted">{license.message}</p>
+          {!license.installed && (
+            <p className="mt-1 text-sm text-fg-muted">
+              Community is free, for evaluation and a single tester. Install a signed license to run
+              Standard, Professional or Enterprise.
+            </p>
+          )}
+          {license.state === "valid" && license.term === "trial" && (
+            <p className="mt-1 text-xs text-fg-subtle">A trial marks every PDF and Word report.</p>
+          )}
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
-        <Detail label="Organization" value={license.org ?? "—"} />
-        <Detail label="License ID" value={<span className="font-mono text-xs">{license.license_id ?? "—"}</span>} />
-        <Detail label="Issued" value={fmtDate(license.issued_at)} />
-        <Detail label="Expires" value={fmtDate(license.expires_at)} />
-      </dl>
-
-      <div>
-        <div className="label-mono mb-1.5">Modules</div>
-        <div className="flex flex-wrap gap-1.5">
-          {MODULES.map((m) => {
-            const on = licensedModules.includes(m.key);
-            return (
-              <Badge key={m.key} tone={on ? "accent" : "outline"} title={m.hint}>
-                {on && <CircleCheck />}
-                {m.label}
-              </Badge>
-            );
-          })}
-          {license.modules.length === 0 && <span className="self-center text-xs text-fg-subtle">(all modules)</span>}
-        </div>
-      </div>
+      {license.installed && (
+        <>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+            <Detail label="Edition" value={license.edition_label} />
+            <Detail label="Term" value={license.term ? TERM_LABEL[license.term] ?? license.term : "—"} />
+            <Detail label="Organization" value={license.org ?? "—"} />
+            <Detail label="License ID" value={<span className="font-mono text-xs">{license.license_id ?? "—"}</span>} />
+            <Detail label="Issued" value={calendarDate(license.issued_at)} />
+            <Detail label="Expires" value={perpetual ? "Never" : calendarDate(license.expires_at)} />
+            <Detail label="Updates until" value={calendarDate(license.updates_until)} />
+            <Detail
+              label="Bound to"
+              value={
+                license.instance ? (
+                  <span className="font-mono text-xs break-all">{license.instance}</span>
+                ) : (
+                  "Any installation"
+                )
+              }
+            />
+          </dl>
+          <div>
+            <div className="label-mono mb-1.5">Add-ons</div>
+            {license.add_ons?.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {license.add_ons.map((a) => (
+                  <Badge key={a} tone="accent">
+                    <CircleCheck /> {addOnLabel(a)}
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-fg-subtle">None</p>
+            )}
+          </div>
+        </>
+      )}
     </PanelBody>
+  );
+}
+
+/** What the edition in force includes: its limits and how much of each is in
+ *  use, and every feature, with the edition that adds the ones it lacks. */
+function EditionPanel({ license, ent }: { license: LicenseStatus; ent: Entitlements | null }) {
+  const limits = LIMITS.map((l) => {
+    const u = ent?.limits[l.key];
+    return {
+      ...l,
+      max: u?.max ?? license.limits?.[l.key] ?? 0,
+      used: u?.used ?? (l.key === "active_targets" ? license.targets_used : null),
+    };
+  });
+  const rank = ent ? (EDITION_RANK[ent.edition] ?? 0) : 0;
+  return (
+    <Panel>
+      <PanelHeader eyebrow="Edition" title={`What ${license.edition_label} includes`} />
+      <PanelBody className="space-y-4">
+        <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+          {limits.map((l) =>
+            l.used === null ? (
+              <div key={l.key} className="space-y-1.5">
+                <span className="label-mono">{l.label}</span>
+                <div className="font-mono text-xs text-fg tabular-nums">{l.max > 0 ? `up to ${l.max}` : "No limit"}</div>
+              </div>
+            ) : (
+              <UsageMeter key={l.key} label={l.label} used={l.used} max={l.max} />
+            ),
+          )}
+        </div>
+
+        {ent && (
+          <div>
+            <div className="label-mono mb-1.5">Features</div>
+            <ul className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
+              {FEATURES.map((f) => {
+                const on = ent.features.includes(f.key);
+                const needs = ent.needs[f.key];
+                return (
+                  <li key={f.key} className="flex min-h-6 items-center gap-2 text-sm">
+                    {on ? (
+                      <CircleCheck className="size-3.5 shrink-0 text-accent-text" aria-hidden />
+                    ) : (
+                      <CircleDashed className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                    )}
+                    <span className={on ? "text-fg" : "text-fg-muted"}>
+                      <span className="sr-only">{on ? "Included: " : "Not included: "}</span>
+                      {f.label}
+                    </span>
+                    {!on && needs && (
+                      <Badge tone="outline" mono className="ml-auto">
+                        {/* Lacking a lower edition's feature: a trial, or a license from before editions. */}
+                        {(EDITION_RANK[needs] ?? 0) <= rank
+                          ? ent.term === "trial"
+                            ? "not in a trial"
+                            : "not included"
+                          : neededLabel(f.key, needs)}
+                      </Badge>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        {license.installed && license.modules.length > 0 && (
+          <p className="font-mono text-2xs text-fg-subtle">
+            Modules for older builds: {license.modules.join(" · ")}
+          </p>
+        )}
+      </PanelBody>
+    </Panel>
   );
 }
 
@@ -443,7 +562,7 @@ function TrustRoot({ status }: { status: OfflineStatus }) {
 
 function Detail({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div>
+    <div className="min-w-0">
       <dt className="label-mono mb-1">{label}</dt>
       <dd className="text-sm text-fg">{value}</dd>
     </div>
@@ -456,12 +575,14 @@ function UploadButton({
   path,
   queryKeys,
   successTone,
+  disabled,
 }: {
   label: string;
   accept: string;
   path: string;
   queryKeys: string[][];
   successTone: "license" | "bundle";
+  disabled?: boolean;
 }) {
   const qc = useQueryClient();
   const ref = useRef<HTMLInputElement>(null);
@@ -479,7 +600,7 @@ function UploadButton({
       for (const key of queryKeys) qc.invalidateQueries({ queryKey: key });
       if (successTone === "license") {
         const l = res as LicenseStatus;
-        toast(`License installed for ${l.org ?? "organization"}`, {
+        toast(`${l.edition_label ?? "License"} license installed for ${l.org ?? "organization"}`, {
           tone: l.state === "expired" ? "error" : "success",
           description: l.message,
         });
@@ -508,7 +629,13 @@ function UploadButton({
           ev.target.value = "";
         }}
       />
-      <Button variant="secondary" size="sm" loading={upload.isPending} onClick={() => ref.current?.click()}>
+      <Button
+        variant="secondary"
+        size="sm"
+        loading={upload.isPending}
+        disabled={disabled}
+        onClick={() => ref.current?.click()}
+      >
         <Upload />{" "}
         {progress === null
           ? label

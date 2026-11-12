@@ -46,6 +46,17 @@ export function splitDateTime(iso: string): [string, string] {
   return [date, time];
 }
 
+/** A calendar date the API sends bare ("2027-11-12"), as "Nov 12, 2027".
+ *  Read at noon, so no time zone moves it to the day before. */
+export function calendarDate(iso: string | null, empty = "—"): string {
+  if (!iso) return empty;
+  return new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
 export function absoluteTime(iso: string | null): string {
   if (!iso) return "No sign-in recorded";
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });

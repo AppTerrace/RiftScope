@@ -21,6 +21,8 @@ import {
   Spinner,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
@@ -39,6 +41,9 @@ const PAGE_SIZE = 5;
 export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; readOnly?: boolean }) {
   const { can } = useAuth();
   const canRun = can("scans:run") && !readOnly;
+  // A new build is analysed only with Enterprise or the Mobile add-on; the
+  // builds already analysed stay readable.
+  const licensed = useEntitlements({ enabled: canRun }).has("mobile");
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -110,7 +115,13 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
                     e.target.value = ""; // the same file can be picked again
                   }}
                 />
-                <Button size="sm" variant="primary" disabled={analyse.isPending} onClick={() => fileRef.current?.click()}>
+                <EditionBadge feature="mobile" />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={analyse.isPending || !licensed}
+                  onClick={() => fileRef.current?.click()}
+                >
                   <Upload /> Analyse a build
                 </Button>
               </>

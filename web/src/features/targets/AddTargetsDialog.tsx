@@ -22,6 +22,8 @@ import {
 } from "@/components/ui";
 import { apkAnalysed } from "@/features/apk/analysed";
 import { ApkFileField } from "@/features/apk/ApkFileField";
+import { licenseName, neededLabel } from "@/features/licensing/editions";
+import { ENTITLEMENTS_KEY, useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { TARGET_TYPE } from "@/lib/labels";
@@ -69,6 +71,10 @@ export function AddTargetsDialog({ project }: { project: Project }) {
   const navigate = useNavigate();
   const timer = useRef<number | undefined>(undefined);
   const mobile = type === "mobile_app";
+  const ent = useEntitlements();
+  // A mobile app is analysed only with Enterprise or the Mobile add-on.
+  const mobileNeeds = ent.needs("mobile");
+  const targetLimit = ent.limit("active_targets");
 
   const lines = useMemo(() => entryLines(text), [text]);
   const entries = lines.filter((l) => l.trim() && !l.trim().startsWith("#")).length;
@@ -83,6 +89,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ["project-targets", project.id] });
       qc.invalidateQueries({ queryKey: ["targets"] });
+      qc.invalidateQueries({ queryKey: ENTITLEMENTS_KEY }); // active targets in use
       const skipped = r.rows.length - r.created;
       toast(`Added ${r.created} target${r.created === 1 ? "" : "s"}`, {
         tone: "success",
@@ -128,6 +135,9 @@ export function AddTargetsDialog({ project }: { project: Project }) {
 
   const rows = preview.data?.rows ?? [];
   const addable = rows.filter((r) => r.outcome === "ok").length;
+  // The preview does not count against the limit; adding does, all or nothing.
+  const room = targetLimit ? Math.max(0, targetLimit.max - targetLimit.used) : null;
+  const overLimit = !mobile && room !== null && addable > room;
   // The preview is stale while a re-check is pending; don't let a submit act on it.
   const ready = !preview.isPending && preview.isSuccess && addable > 0;
 
@@ -190,11 +200,17 @@ export function AddTargetsDialog({ project }: { project: Project }) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {(Object.keys(TARGET_TYPE) as TargetType[]).map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {TARGET_TYPE[t]}
-                      </SelectItem>
-                    ))}
+                    {(Object.keys(TARGET_TYPE) as TargetType[]).map((t) =>
+                      t === "mobile_app" && mobileNeeds ? (
+                        <SelectItem key={t} value={t} disabled hint={`Needs ${neededLabel("mobile", mobileNeeds)}`}>
+                          {TARGET_TYPE[t]}
+                        </SelectItem>
+                      ) : (
+                        <SelectItem key={t} value={t}>
+                          {TARGET_TYPE[t]}
+                        </SelectItem>
+                      ),
+                    )}
                   </SelectContent>
                 </Select>
               </div>
@@ -304,6 +320,13 @@ export function AddTargetsDialog({ project }: { project: Project }) {
             </div>
           )}
 
+          {overLimit && targetLimit && (
+            <p role="status" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-xs text-fg">
+              {ent.data ? licenseName(ent.data) : "This edition"} allows {targetLimit.max} active targets and{" "}
+              {targetLimit.used} are in use:{" "}
+              {room === 0 ? "no more can be added" : `${room} more can be added`}. Closing a project frees its targets.
+            </p>
+          )}
           {create.isError && (
             <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
               {(create.error as ApiError).message}

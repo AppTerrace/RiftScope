@@ -8,11 +8,13 @@ import { vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui";
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
+import type { Me } from "@/lib/types";
 
 const JSON_HEADERS = { "content-type": "application/json" };
 
-/** An API error response, as FastAPI shapes it. */
-export function apiError(status: number, detail: string): Response {
+/** An API error response, as FastAPI shapes it: `detail` is a message, or an
+ *  object such as the license's refusals. */
+export function apiError(status: number, detail: unknown): Response {
   return new Response(JSON.stringify({ detail }), { status, headers: JSON_HEADERS });
 }
 
@@ -54,13 +56,14 @@ export function uploadStub(method: string, path: string, body: unknown): unknown
   return undefined;
 }
 
-/** Renders `ui` signed in as someone holding exactly `permissions`. */
+/** Renders `ui` signed in as someone holding exactly `permissions` (and, when
+ *  a test needs one, as `user`). */
 export function renderApp(
   ui: ReactNode,
-  { permissions = [], url = "/" }: { permissions?: string[]; url?: string } = {},
+  { permissions = [], url = "/", user = null }: { permissions?: string[]; url?: string; user?: Me | null } = {},
 ) {
   const auth: AuthValue = {
-    user: null,
+    user,
     isLoading: false,
     can: (p) => permissions.includes(p),
     refetch: vi.fn(),

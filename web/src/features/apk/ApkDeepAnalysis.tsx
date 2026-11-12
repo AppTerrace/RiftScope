@@ -14,6 +14,8 @@ import {
   Spinner,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { APK_STAGE } from "@/lib/labels";
 import { toast } from "@/lib/toast";
@@ -185,6 +187,8 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
   const relative = found?.relative ?? [];
   const [open, setOpen] = useState<string | null>(null);
   const canImport = can("scans:run");
+  // A function catalog is a Focus feature: without it the paths are only listed.
+  const focus = useEntitlements({ enabled: canImport && named }).has("focus");
   const targets = useQuery({
     queryKey: ["project-targets", a.project_id],
     queryFn: () => api.get<Target[]>(`/projects/${a.project_id}/targets`),
@@ -217,7 +221,11 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
   const chooser = (label: string, onPick: (t: Target) => void) =>
     backends.length > 0 && (
       <div className="w-56 shrink-0">
-        <Select value="" onValueChange={(id) => onPick(backends.find((t) => t.id === id)!)} disabled={send.isPending}>
+        <Select
+          value=""
+          onValueChange={(id) => onPick(backends.find((t) => t.id === id)!)}
+          disabled={send.isPending || !focus}
+        >
           <SelectTrigger aria-label={label}>
             <SelectValue placeholder="Send to a target's catalog…" />
           </SelectTrigger>
@@ -257,6 +265,7 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
                 size="sm"
                 variant="secondary"
                 loading={send.isPending && send.variables?.host === h.host}
+                disabled={!focus}
                 onClick={() => send.mutate({ target: own, host: h.host })}
               >
                 Send to its catalog
@@ -289,7 +298,10 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
     <section aria-label="Endpoints the app names" className="rounded-[var(--radius-md)] border border-border">
       <header className="border-b border-border px-3 py-2">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="label-mono">Endpoints the app names</span>
+          <span className="flex items-center gap-2">
+            <span className="label-mono">Endpoints the app names</span>
+            {canImport && <EditionBadge feature="focus" />}
+          </span>
           <span className="font-mono text-xs tabular-nums text-fg-muted">
             {found.path_count} paths · {found.host_count} hosts
           </span>

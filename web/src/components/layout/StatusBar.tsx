@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 
 import { Kbd, Tooltip } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { editionSummary } from "@/features/licensing/notice";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { cn } from "@/lib/cn";
 import { modKey } from "@/lib/useHotkeys";
 
@@ -12,11 +14,12 @@ async function probe(): Promise<number> {
   return Math.round(performance.now() - t0);
 }
 
-/** Instrument-style footer: live API health, environment, role, key hints. */
+/** Instrument-style footer: live API health, environment, edition, role, key hints. */
 export function StatusBar() {
   const { user } = useAuth();
   const health = useQuery({ queryKey: ["health"], queryFn: probe, refetchInterval: 15_000, retry: 0 });
   const ok = health.isSuccess;
+  const edition = useEntitlements().data;
 
   return (
     <footer className="flex h-[var(--statusbar-h)] shrink-0 items-center gap-4 border-t border-border bg-bg-subtle px-3 font-mono text-2xs text-fg-subtle">
@@ -47,6 +50,17 @@ export function StatusBar() {
         <Kbd>?</Kbd>
         <span>shortcuts</span>
       </span>
+      {edition && (
+        <Tooltip content={editionSummary(edition)}>
+          <span className="uppercase">
+            edition{" "}
+            <span className="text-fg-muted">
+              {edition.edition_label}
+              {edition.term === "trial" && edition.licensed ? " trial" : ""}
+            </span>
+          </span>
+        </Tooltip>
+      )}
       <span className="uppercase">
         role <span className="text-fg-muted">{user?.role}</span>
       </span>

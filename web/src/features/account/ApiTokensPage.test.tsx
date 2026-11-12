@@ -3,9 +3,12 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { TooltipProvider } from "@/components/ui";
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
 import type { Me } from "@/lib/types";
+import type { Entitlements } from "@/lib/types_ext";
 import type { ApiToken } from "@/lib/types_platform";
+import { entitlements } from "@/test/entitlements";
 import { ApiTokensPage } from "./ApiTokensPage";
 
 const ME = { id: "u1", email: "lead@example.test", name: "Lead" } as Me;
@@ -37,7 +40,7 @@ class NoopResizeObserver {
   disconnect() {}
 }
 
-function renderPage(opts: { admin?: boolean; mine?: ApiToken[]; all?: ApiToken[] } = {}) {
+function renderPage(opts: { admin?: boolean; mine?: ApiToken[]; all?: ApiToken[]; license?: Entitlements } = {}) {
   const calls: { method: string; url: string; body: unknown }[] = [];
   vi.stubGlobal("ResizeObserver", NoopResizeObserver);
   let mine = opts.mine ?? [];
@@ -58,6 +61,8 @@ function renderPage(opts: { admin?: boolean; mine?: ApiToken[]; all?: ApiToken[]
         data = opts.all ?? [];
       } else if (url === "/api/tokens") {
         data = mine;
+      } else if (url === "/api/system/entitlements" && opts.license) {
+        data = opts.license;
       }
       return new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
     }),
@@ -72,7 +77,9 @@ function renderPage(opts: { admin?: boolean; mine?: ApiToken[]; all?: ApiToken[]
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthContext value={auth}>
-        <ApiTokensPage />
+        <TooltipProvider>
+          <ApiTokensPage />
+        </TooltipProvider>
       </AuthContext>
     </QueryClientProvider>,
   );
@@ -137,5 +144,28 @@ describe("ApiTokensPage", () => {
     expect(screen.queryByText("Other users' tokens")).not.toBeInTheDocument();
     expect(calls.some((c) => c.url === "/api/tokens/all")).toBe(false);
     expect(screen.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+  });
+
+  it("marks token creation with the edition that adds it, and keeps existing tokens working", async () => {
+    renderPage({ mine: [token({})], license: entitlements("community") });
+    const marker = await screen.findByRole("button", {
+      name: "Standard: API tokens need Standard or above. This install runs Community.",
+    });
+    expect(marker).toHaveTextContent("Standard");
+    expect(screen.getByRole("button", { name: "Create token" })).toBeDisabled();
+    expect(screen.getByText(/Tokens already created keep working\./)).toBeInTheDocument();
+    // What exists is not taken away: the token is listed and can be revoked.
+    expect(screen.getByText("GitLab pipeline")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeEnabled();
+  });
+
+  it("shows no marker when the edition includes API tokens", async () => {
+    const calls = renderPage({ license: entitlements("standard") });
+    await vi.waitFor(() => expect(calls.some((c) => c.url === "/api/system/entitlements")).toBe(true));
+    expect(await screen.findByText("No API tokens yet")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 20)); // the answer has been read
+    expect(screen.getByRole("button", { name: "Create token" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^Standard:/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Tokens already created keep working/)).not.toBeInTheDocument();
   });
 });

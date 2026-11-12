@@ -6,6 +6,7 @@ import {
   Avatar,
   Badge,
   Button,
+  CopyField,
   Dialog,
   DialogClose,
   DialogContent,
@@ -15,6 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  EditionMarker,
   EmptyState,
   ErrorState,
   Field,
@@ -46,6 +48,7 @@ import {
   TabsTrigger,
   Tooltip,
   Tr,
+  UsageMeter,
 } from "@/components/ui";
 import type { Severity } from "@/components/ui";
 import { toast } from "@/lib/toast";
@@ -232,7 +235,7 @@ export function GalleryPage() {
             </Panel>
           </Section>
 
-          <Section id="status" title="Status & severity" note="Severity reads by bar count as well as hue">
+          <Section id="status" title="Status & severity" note="Severity reads by bar count as well as hue · editions by name">
             <Panel className="space-y-4 p-4">
               <div className="flex flex-wrap items-center gap-2">
                 {SEVERITIES.map((s) => (
@@ -260,6 +263,20 @@ export function GalleryPage() {
                 <StatusDot tone="accent" label="Running" pulse />
                 <StatusDot tone="danger" label="Out of window" />
               </div>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                <span className="flex items-center gap-2 text-sm text-fg">
+                  Include Nuclei templates
+                  <EditionMarker label="Standard" reason="The Nuclei engine needs Standard or above. This install runs Community." />
+                </span>
+                <UsageMeter inline label="Tester seats" used={1} max={2} />
+                <UsageMeter inline label="Organizations" used={1} max={1} />
+                <UsageMeter inline label="Active targets" used={12} max={0} />
+              </div>
+              <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-3">
+                <UsageMeter label="Tester seats" used={4} max={10} />
+                <UsageMeter label="Active targets" used={250} max={250} />
+                <UsageMeter label="Organizations" used={3} max={0} />
+              </div>
             </Panel>
           </Section>
 
@@ -283,6 +300,7 @@ export function GalleryPage() {
               <Field id="g-url" label="Base URL" error="Must be https:// and inside the project scope.">
                 <Input id="g-url" aria-invalid defaultValue="http://staging.example.com" aria-describedby="g-url-error" className="font-mono" />
               </Field>
+              <CopyField label="Installation ID" value="rsi_4b1f0c9e2d8a47e6b3c5a1f9e0d7c2b8" />
               <Field id="g-switch" label="Testing mode" hint="Destructive tests need a separate, signed opt-in.">
                 <div className="flex h-8 items-center gap-2.5">
                   <Switch id="g-switch" checked={on} onCheckedChange={setOn} aria-describedby="g-switch-hint" />

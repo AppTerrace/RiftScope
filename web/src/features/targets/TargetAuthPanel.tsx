@@ -19,6 +19,8 @@ import {
   inputClass,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { dateTime } from "@/lib/format";
@@ -114,6 +116,8 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   const qc = useQueryClient();
   const canManage = can("targets:manage");
   const canRun = can("scans:run");
+  // Saving and testing credentials need the edition; clearing them never does.
+  const licensed = useEntitlements().has("scan.authenticated");
 
   const authQ = useQuery({
     queryKey: ["target", target.id, "auth"],
@@ -236,10 +240,13 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
         eyebrow="Authenticated scanning"
         title="Login"
         actions={
-          <StatusDot
-            tone={configured ? "accent" : "neutral"}
-            label={configured ? TARGET_AUTH_KIND[authQ.data!.kind].label : "Anonymous"}
-          />
+          <>
+            <EditionBadge feature="scan.authenticated" />
+            <StatusDot
+              tone={configured ? "accent" : "neutral"}
+              label={configured ? TARGET_AUTH_KIND[authQ.data!.kind].label : "Anonymous"}
+            />
+          </>
         }
       />
       <div className="space-y-4 px-3.5 py-3">
@@ -247,6 +254,9 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
           Give the scanner credentials to reach this target&apos;s authenticated surface. Secrets
           are encrypted at rest, never shown again, and kept out of findings and request logs.
         </p>
+        <FeatureNote feature="scan.authenticated">
+          {configured ? "Scans of this target are refused while it has credentials: Clear removes them." : null}
+        </FeatureNote>
 
         {authQ.isPending ? (
           <LoadingState label="Loading" />
@@ -473,7 +483,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                   variant="primary"
                   size="sm"
                   loading={saveJson.isPending}
-                  disabled={invalid || (needsSecret && !form.secret)}
+                  disabled={!licensed || invalid || (needsSecret && !form.secret)}
                   onClick={() => saveJson.mutate()}
                 >
                   <ShieldCheck /> Save
@@ -483,7 +493,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     variant="secondary"
                     size="sm"
                     loading={test.isPending}
-                    disabled={invalid || (needsSecret && !form.secret)}
+                    disabled={!licensed || invalid || (needsSecret && !form.secret)}
                     onClick={() => test.mutate()}
                   >
                     <LogIn /> Test login

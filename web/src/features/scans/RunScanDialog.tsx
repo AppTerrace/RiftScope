@@ -28,6 +28,8 @@ import {
   Switch,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError, errorReasons } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { DATA_SENSITIVITY, SCAN_INTENSITY, SCAN_PROFILE, TEST_CLASS } from "@/lib/labels";
@@ -95,6 +97,15 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
   // Opt in to a bounded same-origin crawl; a Focus scan stays on its functions.
   const [crawl, setCrawl] = useState(false);
 
+  // What the edition includes. Unknown counts as included: the server decides.
+  const ent = useEntitlements();
+  const focusLicensed = ent.has("focus");
+  const nucleiLicensed = ent.has("scan.nuclei");
+  const zapLicensed = ent.has("scan.zap");
+  const destructiveLicensed = ent.has("scan.destructive");
+  // Any scan of a target with login credentials is an authenticated scan.
+  const authBlocked = target.auth_kind !== "none" && !ent.has("scan.authenticated");
+
   const settings = useQuery({
     queryKey: ["scan-settings"],
     queryFn: () => api.get<ScanSettingsPayload>("/system/scan-settings"),
@@ -135,6 +146,8 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
   const [useNuclei, setUseNuclei] = useState(false);
   const zapAvailable = engines.data?.zap?.available ?? false;
   const [useZap, setUseZap] = useState(false);
+  const withNuclei = useNuclei && nucleiAvailable && nucleiLicensed;
+  const withZap = useZap && zapAvailable && zapLicensed;
 
   const catalog = useQuery({
     queryKey: ["target-catalog", target.id],
@@ -157,9 +170,9 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
         profile,
         intensity,
         function_ids: profile === "focus" ? functionIds : [],
-        destructive: destructive && destructiveAuthorized,
-        use_nuclei: useNuclei && nucleiAvailable,
-        use_zap: useZap && zapAvailable,
+        destructive: destructive && destructiveAuthorized && destructiveLicensed,
+        use_nuclei: withNuclei,
+        use_zap: withZap,
         // Only sent when the selection differs from the preset, so an ordinary
         // scan keeps following the intensity.
         ...(customChecks ? { checks: selectedChecks } : {}),
@@ -236,9 +249,10 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setIntensity(p.intensity === "safe" ? "active" : p.intensity);
     setCustomChecks(p.checks ? BASELINE.filter((c) => p.checks!.includes(c)) : null);
     setRate(p.rate_per_second === null ? "" : String(p.rate_per_second));
-    setUseNuclei(p.use_nuclei);
+    // An engine the edition lacks stays off; the preset is still usable.
+    setUseNuclei(p.use_nuclei && nucleiLicensed);
     setCrawl(p.options?.crawl === true);
-    setUseZap(p.options?.zap === true);
+    setUseZap(p.options?.zap === true && zapLicensed);
     // Show what the preset changed from the plain intensity.
     setAdvanced(p.checks !== null || p.rate_per_second !== null);
   }
@@ -256,9 +270,9 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
 
   const focusEmpty = profile === "focus" && (catalog.data?.length ?? 0) === 0;
   const focusUnselected = profile === "focus" && functionIds.length === 0;
+  const focusBlocked = profile === "focus" && !focusLicensed;
 
-  const nothingToRun =
-    selectedChecks.length === 0 && !(useNuclei && nucleiAvailable) && !(useZap && zapAvailable);
+  const nothingToRun = selectedChecks.length === 0 && !withNuclei && !withZap;
 
   const blocked = plan.error instanceof ApiError && plan.error.status === 409;
   const blockReasons = blocked ? errorReasons(plan.error) : [];
@@ -309,7 +323,14 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
                 size="sm"
                 variant="primary"
                 loading={plan.isPending}
-                disabled={halted.data?.scanning_halted || focusUnselected || nothingToRun || rateInvalid}
+                disabled={
+                  halted.data?.scanning_halted ||
+                  focusUnselected ||
+                  focusBlocked ||
+                  authBlocked ||
+                  nothingToRun ||
+                  rateInvalid
+                }
                 onClick={() => plan.mutate()}
               >
                 <Radar /> Build plan
@@ -338,17 +359,27 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
             <PresetPicker onPick={applyPreset} />
             <div>
               <Label className="mb-2 block">Profile</Label>
-              <Segmented<ScanProfile>
-                label="Scan profile"
-                value={profile}
-                onChange={setProfile}
-                options={(["quick", "full", "focus"] as ScanProfile[]).map((p) => ({
-                  value: p,
-                  label: SCAN_PROFILE[p].label,
-                }))}
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Segmented<ScanProfile>
+                  label="Scan profile"
+                  value={profile}
+                  onChange={setProfile}
+                  options={(["quick", "full", "focus"] as ScanProfile[]).map((p) => ({
+                    value: p,
+                    label: SCAN_PROFILE[p].label,
+                  }))}
+                />
+                {/* Next to Focus, the profile the edition may lack. */}
+                <EditionBadge feature="focus" />
+              </div>
               <p className="mt-1.5 text-xs text-fg-subtle">{SCAN_PROFILE[profile].hint}</p>
+              {focusBlocked && <FeatureNote feature="focus" className="mt-1.5" />}
             </div>
+            {authBlocked && (
+              <FeatureNote feature="scan.authenticated">
+                This target has login credentials: clear them on its page to scan it anonymously.
+              </FeatureNote>
+            )}
             <div>
               <Label className="mb-2 block">Intensity</Label>
               <Segmented<ScanIntensity>
@@ -520,15 +551,16 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
               <div className="rounded-[var(--radius-md)] border border-border p-3">
                 <div className="flex items-start gap-2.5">
                   <Switch
-                    checked={useNuclei}
+                    checked={useNuclei && nucleiLicensed}
                     onCheckedChange={setUseNuclei}
-                    disabled={!canApprove}
+                    disabled={!canApprove || !nucleiLicensed}
                     aria-label="Include Nuclei templates"
                     className="mt-0.5"
                   />
                   <span>
                     <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
                       <Radar className="size-3.5 text-fg-muted" /> Include Nuclei templates (CVE)
+                      <EditionBadge feature="scan.nuclei" />
                     </span>
                     <span className="mt-1 block text-xs text-fg-muted">
                       Runs the imported Nuclei template library on top of the baseline — thousands of
@@ -544,15 +576,16 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
               <div className="rounded-[var(--radius-md)] border border-border p-3">
                 <div className="flex items-start gap-2.5">
                   <Switch
-                    checked={useZap}
+                    checked={useZap && zapLicensed}
                     onCheckedChange={setUseZap}
-                    disabled={!canApprove}
+                    disabled={!canApprove || !zapLicensed}
                     aria-label="Include ZAP passive scan"
                     className="mt-0.5"
                   />
                   <span>
                     <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
                       <ScanSearch className="size-3.5 text-fg-muted" /> Include ZAP passive scan
+                      <EditionBadge feature="scan.zap" />
                     </span>
                     <span className="mt-1 block text-xs text-fg-muted">
                       ZAP's spider follows the site's links (GET only; forms are not submitted) and ZAP
@@ -566,6 +599,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
 
             <DestructiveOptIn
               authorized={destructiveAuthorized}
+              licensed={destructiveLicensed}
               value={destructive}
               onChange={setDestructive}
               canRun={canApprove}
@@ -586,7 +620,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
             )}
 
             <p className="border-t border-border pt-3 font-mono text-2xs text-fg-subtle uppercase">
-              {destructive && destructiveAuthorized
+              {destructive && destructiveAuthorized && destructiveLicensed
                 ? "Destructive · state-changing · scope-enforced · awaits your approval"
                 : "Non-destructive · read-only requests · scope-enforced · awaits your approval"}
             </p>
@@ -685,15 +719,30 @@ function PlanReview({
 
 function DestructiveOptIn({
   authorized,
+  licensed,
   value,
   onChange,
   canRun,
 }: {
   authorized: boolean;
+  licensed: boolean;
   value: boolean;
   onChange: (v: boolean) => void;
   canRun: boolean;
 }) {
+  // Not in this edition: say which edition adds it, no toggle.
+  if (!licensed) {
+    return (
+      <div className="rounded-[var(--radius-md)] border border-dashed border-border-strong/60 bg-bg-subtle p-3">
+        <div className="flex items-center gap-2">
+          <Ban className="size-3.5 text-fg-subtle" />
+          <span className="text-sm font-medium text-fg-muted">Destructive tests</span>
+          <EditionBadge feature="scan.destructive" />
+        </div>
+        <FeatureNote feature="scan.destructive" className="mt-1.5" />
+      </div>
+    );
+  }
   // Not authorized at the project level: show the gate, no toggle.
   if (!authorized) {
     return (
