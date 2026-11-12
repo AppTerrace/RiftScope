@@ -282,7 +282,7 @@ def resolution_guide_out(guide):
     return ResolutionGuideOut.model_validate(guide)
 
 
-def report_out(report):
+def report_out(report, up_to_date: bool = True):
     from app.schemas import ReportOut
 
     gen = report.generator
@@ -301,6 +301,7 @@ def report_out(report):
         base_report_id=report.base_report_id,
         generated_by_name=(gen.name or gen.email) if gen else "",
         created_at=report.created_at,
+        up_to_date=up_to_date,
     )
 
 

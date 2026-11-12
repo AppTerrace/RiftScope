@@ -551,6 +551,9 @@ export interface Report {
   base_report_id: string | null;
   generated_by_name: string;
   created_at: string;
+  /** The findings it lists, in their status, severity and priority, are still
+   *  what a report of the same scope would list now. */
+  up_to_date: boolean;
 }
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────

@@ -37,6 +37,7 @@ async function open(targets = TARGETS, permissions = ["reports:generate", "targe
   });
   renderApp(<GenerateReportDialog projectId="p1" reports={[]} />, { permissions });
   await userEvent.click(screen.getByRole("button", { name: /Generate report/ }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: /Executive summary/ }));
   return { posted, calls, dialog: within(await screen.findByRole("dialog")) };
 }
 

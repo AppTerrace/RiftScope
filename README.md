@@ -297,6 +297,14 @@ The `/gallery` page renders every token and component.
   chosen targets diffs against a prior report that covered all of them (the
   latest such report by default) and reads only their part of it, so the other
   targets' findings are not counted as gone.
+- **Reports panel**: the project page lists the newest of each report (one
+  kind, format, language and set of targets) as *Up to date* or *Outdated* —
+  outdated once the findings a report of that scope would list now, or their
+  status, severity or priority, differ from what it recorded
+  (`up_to_date` on each report; `api/app/reporting/freshness.py`). An outdated
+  one is **Regenerate**d with the same settings in one click. **Generate
+  report** opens on the kind picked from its menu, and every file generated
+  before is under **History**, five to a page.
 
 - **Report design: "Signal"** *(done)*: the PDF, Word and Excel reports share
   one look, the product's own: near-black covers and bands, warm paper and the

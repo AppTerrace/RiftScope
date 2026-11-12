@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText } from "lucide-react";
+import { ChevronDown, FilePlus2 } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -8,7 +8,10 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
-  DialogTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Field,
   Select,
   SelectContent,
@@ -93,9 +96,29 @@ export function GenerateReportDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button size="sm" variant="primary"><FileText /> Generate report</Button>
-      </DialogTrigger>
+      {/* Which report first; the dialog then asks for the rest. */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="sm" variant="primary">
+            <FilePlus2 /> Generate report <ChevronDown />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="w-64">
+          {(Object.keys(REPORT_KIND) as ReportKind[]).map((k) => (
+            <DropdownMenuItem
+              key={k}
+              className="h-auto flex-col items-start gap-0 py-1.5 leading-snug"
+              onSelect={() => {
+                pickKind(k);
+                setOpen(true);
+              }}
+            >
+              <span>{REPORT_KIND[k].label}</span>
+              <span className="text-xs text-fg-subtle">{REPORT_KIND[k].hint}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <DialogContent
         style={{ maxWidth: "32rem" }}
         title="Generate report"

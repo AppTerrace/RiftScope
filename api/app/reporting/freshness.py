@@ -1,0 +1,53 @@
+"""Whether a stored report still says what one generated now would say.
+
+A report keeps a snapshot of the findings it listed — their status, severity
+and priority — at generation time (app/reporting/delta.py). It is *up to date*
+while the findings a report of the same scope would list now are the same
+ones, in the same state. A newer scan that changes nothing leaves it up to
+date; a new finding, one no longer observed, or a triage decision does not.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import triage
+from app.apk.scope import ApkScope
+from app.enums import ScanEngine
+from app.findings_scope import in_latest_scan, latest_scans
+from app.models import Finding, Report
+
+# finding id -> (target id, status, severity, priority)
+Current = dict[str, tuple[str, str, str, str | None]]
+
+
+def current_findings(db: Session, project_id: uuid.UUID) -> Current:
+    """The findings a report of the whole project would list now — the same
+    choice app/reporting/dataset.py makes."""
+    findings = list(db.scalars(select(Finding).where(Finding.project_id == project_id)))
+    latest = latest_scans(db, {f.target_id for f in findings})
+    apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
+    return {
+        str(f.id): (
+            str(f.target_id),
+            f.status.value,
+            f.severity.value,
+            f.priority.value if f.priority else None,
+        )
+        for f in findings
+        if in_latest_scan(f, latest, apk) or not triage.is_active(f.status)
+    }
+
+
+def up_to_date(report: Report, current: Current) -> bool:
+    scope = {str(t.get("id")) for t in report.scope_targets or []}
+    now = {fid: state[1:] for fid, state in current.items() if not scope or state[0] in scope}
+    then = {
+        fid: (entry.get("status"), entry.get("severity"), entry.get("priority"))
+        for fid, entry in (report.snapshot or {}).items()
+        if isinstance(entry, dict)
+    }
+    return now == then

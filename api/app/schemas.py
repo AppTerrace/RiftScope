@@ -1059,6 +1059,9 @@ class ReportOut(BaseModel):
     base_report_id: _uuid.UUID | None
     generated_by_name: str
     created_at: datetime
+    # The findings it lists, and their status, severity and priority, are still
+    # what a report of the same scope would list now (app/reporting/freshness.py).
+    up_to_date: bool = True
 
 
 # ── Phase 7: on-prem & offline ───────────────────────────────────────────────
