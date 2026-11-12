@@ -141,6 +141,9 @@ def test_a_finished_scan_says_what_it_went_through(
     assert sum(s["requests"] for s in timeline) == done["requests_made"] > 0
     assert timeline[-1]["detail"].startswith(f"{done['findings_total']} finding(s) stored")
     assert done["claimed_by"] == "api"
+    # A list of scans does not carry every run's stages; the detail does.
+    [row] = client.get("/api/scans").json()
+    assert row["id"] == scan["id"] and row["timeline"] == []
     # Nothing of the run is left in this process.
     sid = db.get(Scan, scan["id"]).id
     assert runner.progress(sid) is None and sid not in runner._STAGES
@@ -358,6 +361,45 @@ def test_an_executor_that_came_back_keeps_its_scans(db, make_project, vuln_serve
     assert monitor.reap_lost(db, timeout=TIMEOUT, confirm=0) == []
     db.rollback()
     assert db.get(Scan, other.id).status == ScanStatus.RUNNING
+
+
+def test_a_run_that_was_taken_for_lost_and_finishes_has_the_last_word(
+    client, make_user, login, make_project, db, vuln_server, hold
+) -> None:
+    """An executor whose loop is stuck stops reporting while its scans go on.
+    This process does not take its own running scan for lost; and when a row
+    was closed out by somebody else and the run then ends, the row is the
+    run's account, whole — not its status over the other's error."""
+    entered, release = hold
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    login(make_user(Role.TESTER))
+    dispatch.ExecutorLoop(SM, dispatch.EMBEDDED_OWNER).beat()
+    scan = plan(client, target)
+    approve(client, scan)
+    assert entered.wait(5)
+
+    _silence("api", TIMEOUT + 60)
+    assert monitor.reap_lost(db, timeout=TIMEOUT, confirm=0) == []  # it is running right here
+    db.rollback()
+    assert client.get(f"/api/scans/{scan['id']}").json()["status"] == "running"
+
+    # Another process had no way to know, and closed it out.
+    with SM() as other:
+        other.execute(
+            update(Scan)
+            .where(Scan.id == scan["id"])
+            .values(
+                status=ScanStatus.FAILED,
+                error="Interrupted: the scan executor 'api' stopped responding",
+                finished_at=datetime.now(UTC),
+            )
+        )
+        other.commit()
+    release.set()
+    assert dispatch.wait_idle(15)
+    done = client.get(f"/api/scans/{scan['id']}").json()
+    assert (done["status"], done["error"]) == ("completed", "")
+    assert done["findings_total"] > 0 and done["timeline"][-1]["state"] == "done"
 
 
 def test_an_executor_that_said_goodbye_is_not_waited_for(db, make_project, vuln_server) -> None:
@@ -647,6 +689,11 @@ def test_the_monitor_raises_what_needs_attention(
 
     assert sweeps.run_once(SM, sweeps.MINUTE_JOBS)["scan_watch"] == 1
     assert client.get(f"/api/scans/{scan['id']}").json()["status"] == "failed"
+
+    # A worker retired long ago, with nothing in its name, is history, not health.
+    _silence("worker-1", 2 * 3600)
+    snap = client.get("/api/system/scan-monitor").json()
+    assert snap["executors"] == [] and {a["code"] for a in snap["alerts"]} == {"no_executor"}
 
     killswitch_on = client.post("/api/system/kill-switch", json={"reason": "drill"})
     assert killswitch_on.status_code == 200, killswitch_on.text

@@ -1432,6 +1432,11 @@ def execute(
         _STOP_REQUESTED.discard(scan.id)
         _WITHDRAWN.pop(scan.id, None)
         _INTERRUPTED.pop(scan.id, None)
+    # The row as it stands now. While the run was out, something else may have
+    # written to it — the reaper, taking this executor for lost. The run did
+    # end, and its own account is what stands: read the row again so that
+    # everything written below replaces what was put there, error included.
+    db.refresh(scan)
     scan.requests_made = outcome.requests_made
     scan.requests_blocked = outcome.requests_blocked
     scan.findings_new = outcome.findings_new
@@ -1462,6 +1467,7 @@ def execute(
     else:
         # The run is done; humans review each finding through its own status.
         scan.status = ScanStatus.COMPLETED
+        scan.error = ""
         try:
             # What changed against the target's previous completed scan. In a
             # savepoint: a summary must never cost the scan its results.

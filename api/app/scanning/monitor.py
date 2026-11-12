@@ -79,6 +79,10 @@ _QUIET_ENGINES = frozenset({"zap"})
 # a look even when every executor reports.
 QUEUE_WAIT_WARN_SECONDS = 900.0
 
+# A gone executor stays in the snapshot this long (longer while it still has
+# scans in its name).
+_HISTORY_SECONDS = 3600.0
+
 # Executors this process has seen silent, and when it first did (monotonic).
 _SUSPECTS: dict[str, float] = {}
 
@@ -220,14 +224,19 @@ def reap_lost(db: Session, *, timeout: float, confirm: float = CONFIRM_SECONDS) 
     db.execute(delete(ScanExecutor).where(ScanExecutor.last_seen_at < func.now() - _FORGET_AFTER))
     if not confirmed:
         return []
-    ids = list(
-        db.scalars(
+    ids = [
+        scan_id
+        for scan_id in db.scalars(
             select(Scan.id)
             .where(Scan.status == ScanStatus.RUNNING, Scan.claimed_by.in_(list(confirmed)))
             .order_by(Scan.started_at)
             .with_for_update(skip_locked=True)
         )
-    )
+        # A scan this very process is running is not lost, whatever its
+        # executor's heartbeat says (its loop is stuck; the dead-man's switch
+        # deals with that from the inside).
+        if not runner.is_active(scan_id)
+    ]
     if not ids:
         return []
     finished = datetime.now(UTC)
@@ -331,16 +340,23 @@ def _running_view(db: Session, scan: Scan, now: datetime, states: dict[str, str]
 def snapshot(db: Session, *, external: bool, timeout: float, hours: int = 24) -> dict[str, Any]:
     """Whether scanning is healthy right now, and what it is doing."""
     now = datetime.now(UTC)
-    views = executors(db, timeout)
+    running = list(
+        db.scalars(select(Scan).where(Scan.status == ScanStatus.RUNNING).order_by(Scan.started_at))
+    )
+    holding = {s.claimed_by for s in running}
+    # An executor that left long ago with nothing in its hands (a worker that
+    # was retired) is history, not health.
+    views = [
+        e
+        for e in executors(db, timeout)
+        if not (e.gone and e.silent_seconds > _HISTORY_SECONDS and e.owner not in holding)
+    ]
     states = {e.owner: e.state for e in views}
     state = db.get(SystemState, 1)  # read only: this never creates the row
     halted = bool(state is not None and state.scanning_halted) or killswitch.is_halted()
     halt_reason = state.halt_reason if state is not None else ""
     limit = scan_settings.load(db).max_concurrent_scans
 
-    running = list(
-        db.scalars(select(Scan).where(Scan.status == ScanStatus.RUNNING).order_by(Scan.started_at))
-    )
     waiting = db.execute(
         select(func.count(), func.min(func.coalesce(Scan.approved_at, Scan.created_at))).where(
             Scan.status.in_((ScanStatus.APPROVED, ScanStatus.QUEUED))

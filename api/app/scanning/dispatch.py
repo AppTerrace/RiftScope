@@ -69,6 +69,9 @@ WAITING = (ScanStatus.APPROVED, ScanStatus.QUEUED)
 IN_FLIGHT = (*WAITING, ScanStatus.RUNNING)
 
 EMBEDDED_OWNER = "api"
+# How often an executor looks for scans that are "running" with nobody running
+# them. Its own cadence: the schedule tick can be set to an hour.
+WATCH_SECONDS = 30.0
 WORKER_OWNER = "worker"
 
 # Serialises dispatch passes across processes (transaction-scoped).
@@ -731,7 +734,7 @@ class ExecutorLoop:
         return max(grace, 5 * self.poll_seconds) if grace > 0 else 0.0
 
     def run_forever(self) -> None:
-        next_tick = 0.0
+        next_tick = next_watch = 0.0
         runner.arm_signal_watch(self.signal_grace())
         try:
             while not self._stop.is_set():
@@ -745,6 +748,8 @@ class ExecutorLoop:
                         self.tick_schedules()
                     except Exception:
                         log.exception("schedule tick failed")
+                if time.monotonic() >= next_watch:
+                    next_watch = time.monotonic() + WATCH_SECONDS
                     self.watch()
                 self._stop.wait(self.poll_seconds)
         finally:
