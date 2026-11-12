@@ -70,6 +70,17 @@ def _extract(archive: str, dest: str) -> None:
             tf.extractall(dest, filter="data")
 
 
+def extract_archive(archive: str, dest: str) -> None:
+    """Extract a templates archive into ``dest`` (an empty directory). Raises
+    ValueError when it cannot be read or holds no template."""
+    try:
+        _extract(archive, dest)
+    except (tarfile.TarError, zipfile.BadZipFile, OSError, ValueError) as e:
+        raise ValueError(f"Could not extract the templates archive: {e}") from e
+    if not _looks_like_templates(dest):
+        raise ValueError("The templates archive holds no Nuclei template (.yaml)")
+
+
 def upload_suffix(filename: str) -> str:
     """The archive suffix `_extract` keys on for an uploaded file name.
     Raises ValueError when the name is not an accepted archive type."""
@@ -182,16 +193,7 @@ def _extract_archive(archive: str, dest: str) -> str | None:
         return dest
 
 
-def resolve_templates_dir(db) -> str | None:
-    """The Nuclei templates directory to use, or None when none is available.
-    Precedence: mounted dir (ops override) > direct upload > imported bundle."""
-    configured = get_settings().nuclei_templates_dir
-    if configured and _looks_like_templates(configured):
-        return configured
-
-    if _looks_like_templates(uploaded_dir()):
-        return uploaded_dir()
-
+def _bundle_templates_dir(db) -> str | None:
     content = offline_service.active_content_path(db, "nuclei_templates")
     if not content:
         return None
@@ -203,6 +205,55 @@ def resolve_templates_dir(db) -> str | None:
     return None
 
 
+def vendor_templates(db) -> tuple[str, dict] | None:
+    """The vendor's template set, as (directory, what it is): the
+    ``nuclei-templates`` package, or a v1 bundle's ``nuclei_templates``,
+    whichever is dated later (the package, when they are level). None when
+    neither is installed."""
+    from app.offline import packages
+
+    bundle_dir = _bundle_templates_dir(db)
+    bundle = offline_service.active_bundle(db) if bundle_dir else None
+    from_bundle = (
+        (
+            bundle_dir,
+            {
+                "kind": "bundle",
+                "version": bundle.bundle_version if bundle is not None else "",
+                "released_at": bundle.bundle_date.isoformat() if bundle is not None else "",
+            },
+        )
+        if bundle_dir
+        else None
+    )
+    pkg = packages.active_one(db, packages.NUCLEI)
+    pkg_dir = packages.file_of(pkg, packages.NUCLEI_DIR)
+    if pkg is None or not pkg_dir or not _looks_like_templates(pkg_dir):
+        return from_bundle
+    if from_bundle is not None and bundle is not None and bundle.bundle_date > pkg.released_at:
+        return from_bundle
+    return pkg_dir, {
+        "kind": "package",
+        "version": pkg.version,
+        "released_at": pkg.released_at.isoformat(),
+    }
+
+
+def resolve_templates_dir(db) -> str | None:
+    """The Nuclei templates directory to use, or None when none is available.
+    Precedence: mounted dir (ops override) > direct upload > the vendor's set
+    (a definition package or an imported bundle)."""
+    configured = get_settings().nuclei_templates_dir
+    if configured and _looks_like_templates(configured):
+        return configured
+
+    if _looks_like_templates(uploaded_dir()):
+        return uploaded_dir()
+
+    vendor = vendor_templates(db)
+    return vendor[0] if vendor else None
+
+
 def availability(db) -> dict:
     """Report, for the UI, whether the Nuclei engine can actually run, and from
     where its templates come."""
@@ -211,13 +262,14 @@ def availability(db) -> dict:
 
     binary = ENGINES[ScanEngine.NUCLEI].is_available()
     resolved = resolve_templates_dir(db)
+    vendor = vendor_templates(db)
     source = None
     if resolved == get_settings().nuclei_templates_dir and resolved:
         source = "mounted"
     elif resolved == uploaded_dir():
         source = "uploaded"
     elif resolved:
-        source = "bundle"
+        source = vendor[1]["kind"] if vendor else "bundle"
     return {
         "binary": binary,
         "templates": resolved is not None,
@@ -225,4 +277,9 @@ def availability(db) -> dict:
         "source": source,
         "count": _count_templates(resolved),
         "uploaded": uploaded_meta(),
+        # The vendor's set (a definition package or a v1 bundle), when one is
+        # installed: {kind, version, released_at, count}. An upload or a mounted
+        # directory is used instead of it, so its updates then change nothing.
+        "vendor": {**vendor[1], "count": _count_templates(vendor[0])} if vendor else None,
+        "vendor_hidden": vendor is not None and source in ("mounted", "uploaded"),
     }

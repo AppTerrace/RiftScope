@@ -17,6 +17,11 @@ Update Server's **Signing keys** page (the license key's public PEM):
 cp vendor-license-public.pem api/vendor-keys/vendor-2026.pem
 ```
 
+If the Update Server signs content with a key of its own (its `content` role),
+put that public key here as well: package bundles (v2) and the packages in
+them are signed with it. Every key here is trusted for licenses and bundles
+alike.
+
 To rotate, add the new key beside the old one, release, re-issue licenses and
 bundles with the new key, then remove the old one in a later release.
 

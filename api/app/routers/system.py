@@ -32,6 +32,8 @@ from app.scanning import settings as scan_settings
 from app.scanning.header_rules import HeaderRule
 from app.scanning.settings import ScanSettings
 from app.schemas import (
+    DefinitionSourceOut,
+    HeaderRuleDrift,
     HeaderRuleIn,
     HeaderRuleOut,
     HeaderRulesOut,
@@ -132,8 +134,18 @@ def resume_scanning(actor: Operator, db: DbSession, request: Request) -> SystemS
     return system_state_out(state)
 
 
+def _source_out(source) -> DefinitionSourceOut | None:
+    """Where a rule layer comes from; None = what is built into the code."""
+    if source is None:
+        return None
+    return DefinitionSourceOut(
+        package=source.package, version=source.version, released_at=source.released_at
+    )
+
+
 def _wordlists_payload(db: DbSession) -> WordlistsOut:
-    resolved = wordlists.load(db)
+    current = wordlists.base(db)
+    resolved = wordlists.load(db, current)
     rows = list(db.scalars(select(ScanWordlistEntry).order_by(ScanWordlistEntry.created_at)))
     cats: list[WordlistCategoryOut] = []
     for cat in wordlists.CATEGORIES:
@@ -142,12 +154,13 @@ def _wordlists_payload(db: DbSession) -> WordlistsOut:
                 category=cat,
                 label=wordlists.LABELS[cat],
                 hint=wordlists.HINTS[cat],
-                defaults=wordlists.default_values(cat),
+                defaults=wordlists.default_values(cat, current.lists),
                 effective=wordlists.effective_values(resolved, cat),
                 entries=[WordlistEntryOut.model_validate(r) for r in rows if r.category == cat],
+                vendor=cat in current.vendor,
             )
         )
-    return WordlistsOut(categories=cats)
+    return WordlistsOut(categories=cats, source=_source_out(current.source))
 
 
 @router.get("/scan-engines")
@@ -283,7 +296,7 @@ def bulk_add_scan_wordlist_entries(
             select(ScanWordlistEntry).where(ScanWordlistEntry.category == body.category)
         )
     }
-    known = existing | set(wordlists.default_values(body.category))
+    known = existing | set(wordlists.default_values(body.category, wordlists.base(db).lists))
     added: list[str] = []
     skipped: list[str] = []
     invalid: list[dict[str, str]] = []
@@ -327,7 +340,7 @@ def toggle_scan_wordlist_default(
     carrying the built-in's value; on removes that row again."""
     if body.category not in wordlists.CATEGORIES:
         raise HTTPException(http_status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown wordlist category")
-    if body.value not in wordlists.default_values(body.category):
+    if body.value not in wordlists.default_values(body.category, wordlists.base(db).lists):
         raise HTTPException(http_status.HTTP_404_NOT_FOUND, "Not a built-in entry of this list")
     row = db.scalar(
         select(ScanWordlistEntry).where(
@@ -422,39 +435,69 @@ def _values(rule: HeaderRule) -> HeaderRuleValues:
     )
 
 
-def _view(rule: HeaderRule, *, enabled: bool, origin: str) -> HeaderRuleOut:
-    base = header_rules.default_rule(rule.header)
+def _view(
+    rule: HeaderRule,
+    *,
+    enabled: bool,
+    origin: str,
+    default: HeaderRule | None,
+    drift: list[dict] | None = None,
+) -> HeaderRuleOut:
     return HeaderRuleOut(
         **_values(rule).model_dump(),
         enabled=enabled,
         origin=origin,
-        default=_values(base) if base is not None else None,
+        default=_values(default) if default is not None else None,
+        drift=[HeaderRuleDrift(**d) for d in drift or []],
     )
 
 
 def _header_rules_payload(db: DbSession) -> HeaderRulesOut:
+    current = header_rules.base(db)
     rows = {
         r.header: r
         for r in db.scalars(select(SecurityHeaderRule).order_by(SecurityHeaderRule.created_at))
     }
     views: list[HeaderRuleOut] = []
-    # Built-ins first, in their scan order; a row overrides/disables one.
-    for base in header_rules.DEFAULT_HEADER_RULES:
-        row = rows.get(base.header)
+    # The base rules first, in their scan order; a row changes or disables one.
+    for rule in current.rules:
+        row = rows.get(rule.header)
         if row is None:
-            views.append(_view(base, enabled=True, origin="builtin"))
-        elif not row.enabled:
-            views.append(_view(header_rules.rule_from_row(row), enabled=False, origin="disabled"))
-        else:
-            rule = header_rules.rule_from_row(row)
-            origin = "builtin" if header_rules.is_default_values(rule) else "overridden"
-            views.append(_view(rule, enabled=True, origin=origin))
-    # Then operator-added rules for headers that aren't built-ins.
-    for header, row in rows.items():
-        if header in header_rules.DEFAULT_BY_HEADER:
+            # A rule the vendor ships switched off reads as disabled until an
+            # operator turns it on.
+            on = rule.header not in current.off
+            views.append(
+                _view(rule, enabled=on, origin="builtin" if on else "disabled", default=rule)
+            )
             continue
-        views.append(_view(header_rules.rule_from_row(row), enabled=row.enabled, origin="custom"))
-    return HeaderRulesOut(rules=views)
+        effective = header_rules.merged(row, rule)
+        drift = header_rules.drift(row, rule)
+        if not row.enabled:
+            origin = "disabled"
+        else:
+            # Edited, or switched on where the vendor ships it switched off.
+            edited = (
+                not header_rules.is_default_values(effective, current) or rule.header in current.off
+            )
+            origin = "overridden" if edited else "builtin"
+        views.append(
+            _view(effective, enabled=row.enabled, origin=origin, default=rule, drift=drift)
+        )
+    # Then the operator's rows for headers the base does not have: rules of
+    # their own, and overrides of a rule the vendor has since removed.
+    for header, row in rows.items():
+        if header in current.by_header:
+            continue
+        retired = header_rules.is_retired(row, None)
+        views.append(
+            _view(
+                header_rules.rule_from_row(row),
+                enabled=row.enabled and not retired,
+                origin="retired" if retired else "custom",
+                default=None,
+            )
+        )
+    return HeaderRulesOut(rules=views, source=_source_out(current.source))
 
 
 def _single_view(db: DbSession, header: str) -> HeaderRuleOut:
@@ -510,17 +553,39 @@ def put_header_rule(
         title=body.title,
         requires_https=body.requires_https,
     )
-    base = header_rules.default_rule(header)
+    current = header_rules.base(db)
+    base = header_rules.default_rule(header, current)
     existing = db.scalar(select(SecurityHeaderRule).where(SecurityHeaderRule.header == header))
 
-    # Overriding a built-in back to its exact defaults = revert (drop the row).
-    if base is not None and body.enabled and header_rules.is_default_values(rule):
+    # Setting a base rule back to exactly what the base says = revert (drop the
+    # row), unless that leaves it in a different on/off state than it arrives in.
+    arrives_on = header not in current.off
+    if (
+        base is not None
+        and body.enabled == arrives_on
+        and header_rules.is_default_values(rule, current)
+    ):
         if existing is not None:
             db.delete(existing)
             _audit_header(db, actor, request, "header_rule.reset", header, body.enabled)
             db.commit()
         return _single_view(db, header)
 
+    was_override = existing is not None and header_rules.is_override(existing)
+    # Switching a rule on or off, with nothing else changed, is not a decision
+    # about its fields: what the row was made against stays as it is, and a
+    # field the vendor changed under the override stays flagged.
+    if (
+        existing is not None
+        and was_override
+        and base is not None
+        and existing.enabled != body.enabled
+        and header_rules.values(rule) == header_rules.values(header_rules.merged(existing, base))
+    ):
+        existing.enabled = body.enabled
+        _audit_header(db, actor, request, "header_rule.update", header, body.enabled)
+        db.commit()
+        return _single_view(db, header)
     if existing is None:
         existing = SecurityHeaderRule(header=header, created_by=actor.id)
         db.add(existing)
@@ -532,7 +597,15 @@ def put_header_rule(
     existing.description = body.description
     existing.requires_https = body.requires_https
     existing.enabled = body.enabled
-    action = "header_rule.update" if base is not None else "header_rule.add"
+    # What the base says now is what this row is made against: the fields that
+    # equal it follow the vendor from here on, the others are the operator's.
+    # Saving a rule the vendor had changed under an override therefore settles
+    # it, whichever value each field was saved with.
+    if base is not None:
+        existing.base = header_rules.values(base)
+    elif not was_override:
+        existing.base = None
+    action = "header_rule.update" if base is not None or was_override else "header_rule.add"
     _audit_header(db, actor, request, action, header, body.enabled)
     db.commit()
     return _single_view(db, header)
@@ -708,11 +781,41 @@ def export_scan_config(_: Manager, db: DbSession) -> ScanConfigExport:
                 "description": r.description,
                 "requires_https": r.requires_https,
                 "enabled": r.enabled,
+                # The vendor's rule the override was made against (null: made
+                # against the built-in rule, or a rule of the operator's own).
+                **({"base": r.base} if r.base is not None else {}),
             }
             for r in rules
         ],
         presets=scan_presets.export_presets(db),
+        based_on=_based_on(db),
     )
+
+
+def _based_on(db: DbSession) -> dict[str, str] | None:
+    """The rule packages in use, package -> version; None when all is built in."""
+    from app.offline import packages
+
+    in_use = packages.active(db)
+    found = {
+        name: in_use[name].version
+        for name in (packages.WEB_RULES, packages.PROBE_LISTS, packages.APK_RULES)
+        if name in in_use
+    }
+    return found or None
+
+
+def _rule_base(item: dict) -> dict | None:
+    """The ``base`` an exported header rule carries, when it is one: the
+    editable fields of a rule, and nothing else."""
+    raw = item.get("base")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        base = HeaderRuleIn(**{k: raw[k] for k in header_rules.FIELDS if k in raw})
+    except ValidationError:
+        return None
+    return {**base.model_dump(mode="json", exclude={"enabled"})}
 
 
 @router.post("/scan-config/import", response_model=ScanConfigImportOut)
@@ -739,10 +842,11 @@ def import_scan_config(
             ) from e
         entries[(category, value)] = (signature, bool(item.get("enabled", True)))
     rules: dict[str, HeaderRuleIn] = {}
+    bases: dict[str, dict | None] = {}
     for i, item in enumerate(body.header_rules):
         header = str(item.get("header", "")).strip().lower()
         try:
-            rule_in = HeaderRuleIn(**{k: v for k, v in item.items() if k != "header"})
+            rule_in = HeaderRuleIn(**{k: v for k, v in item.items() if k not in ("header", "base")})
         except ValidationError as e:
             raise HTTPException(
                 http_status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -753,6 +857,7 @@ def import_scan_config(
         except HTTPException as e:
             raise HTTPException(e.status_code, f"header_rules[{i}]: {e.detail}") from e
         rules[header] = rule_in
+        bases[header] = _rule_base(item)
     # A document exported before presets existed has none: leave them alone.
     presets = None
     if body.presets is not None:
@@ -792,6 +897,7 @@ def import_scan_config(
                 description=r.description,
                 requires_https=r.requires_https,
                 enabled=r.enabled,
+                base=bases[header],
                 created_by=actor.id,
             )
         )
@@ -808,6 +914,13 @@ def import_scan_config(
             "header_rules": len(rules),
             # None = the document carried no presets, so they were kept.
             "presets": preset_count,
+            # The rule packages the document was made over, when they are not
+            # the ones in use here: the same edits then sit on other rules.
+            **(
+                {"based_on": body.based_on, "in_use": _based_on(db)}
+                if (body.based_on or None) != _based_on(db)
+                else {}
+            ),
         },
     )
     db.commit()

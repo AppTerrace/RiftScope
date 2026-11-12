@@ -36,7 +36,16 @@ log = logging.getLogger("riftscope.config_history")
 
 KEEP_VERSIONS = 200
 # Audit actions that change the scan configuration.
-ACTION_PREFIXES = ("wordlist.", "header_rule.", "scan_settings.", "scan_config.", "scan_preset.")
+# ``definitions.``: a rule package was installed or withdrawn. The operator's
+# layer is untouched, but what it sits on moved, so it gets a version of its own.
+ACTION_PREFIXES = (
+    "wordlist.",
+    "header_rule.",
+    "scan_settings.",
+    "scan_config.",
+    "scan_preset.",
+    "definitions.",
+)
 ENTITY_TYPES = frozenset({"scan_wordlist_entry", "security_header_rule", "scan_preset"})
 
 _PENDING = "scan_config_history.pending"
@@ -57,6 +66,8 @@ ACTION_LABELS = {
     "scan_settings.apk_rule": "APK rule changed",
     "scan_settings.apk_rule_reset": "APK rule reset",
     "scan_config.import": "Configuration imported",
+    "definitions.install": "Definitions updated",
+    "definitions.revoked": "Definitions withdrawn by the vendor",
     "scan_config.revert": "Reverted to an earlier version",
 }
 
@@ -64,6 +75,7 @@ _SECTION_LABELS = {
     "settings": "Engine settings",
     "wordlists": "Probe lists",
     "header_rules": "Header rules",
+    "based_on": "Definition packages",
 }
 # Fields that identify one entry of a list section, tried in order.
 _IDENTITY_FIELDS = (("category", "value"), ("header",), ("name",), ("id",), ("key",))

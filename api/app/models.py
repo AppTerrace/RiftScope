@@ -20,6 +20,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, deferred, mapped_column, relationship
@@ -515,6 +516,12 @@ class SecurityHeaderRule(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     requires_https: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # The vendor's rule for this header as it stood when the operator last saved
+    # this row (scanning/header_rules.py): a field that still equals it was not
+    # changed by the operator, and follows the vendor. Null for a rule the
+    # operator added, and for a row from before this column, whose base was the
+    # rule built into the code.
+    base: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -774,6 +781,44 @@ class OfflineBundle(TimestampMixin, Base):
     kinds: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     imported_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+
+
+class DefinitionPackage(TimestampMixin, Base):
+    """One installed release of a definition package (``cve-db``, ``web-rules``,
+    ``probe-lists``, ``apk-rules``, ``nuclei-templates``), as the Update Server
+    signed it (app/offline/packages.py). Its files live under
+    ``offline_data_dir/packages/<package>/<sequence>/``.
+
+    At most one release of a package is active. Rows are kept after a newer
+    release replaces them: the highest sequence ever installed is what an
+    older file is refused against, and a withdrawn release falls back to the
+    newest one still on disk."""
+
+    __tablename__ = "definition_packages"
+    __table_args__ = (
+        UniqueConstraint("package", "sequence", name="uq_definition_package_sequence"),
+        Index(
+            "uq_definition_package_active",
+            "package",
+            unique=True,
+            postgresql_where=text("active"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    package: Mapped[str] = mapped_column(String(41), nullable=False)
+    version: Mapped[str] = mapped_column(String(32), nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    released_at: Mapped[date] = mapped_column(Date, nullable=False)
+    key_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    counts: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Withdrawn by the vendor (a signed revocation in a later bundle).
+    revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    revoked_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    installed_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
 
 
 class LicenseRecord(TimestampMixin, Base):

@@ -665,17 +665,31 @@ class WordlistEntryOut(BaseModel):
     created_at: datetime
 
 
+class DefinitionSourceOut(BaseModel):
+    """The release of a definition package a part of the scan configuration
+    comes from. Where one is expected and absent, that part is built in."""
+
+    package: str
+    version: str
+    released_at: date
+
+
 class WordlistCategoryOut(BaseModel):
     category: str
     label: str
     hint: str = ""
+    # The base entries: the vendor's (see ``vendor``) or the built-in ones.
     defaults: list[str]
     effective: list[str]
     entries: list[WordlistEntryOut]
+    # The base entries of this category come from the installed package.
+    vendor: bool = False
 
 
 class WordlistsOut(BaseModel):
     categories: list[WordlistCategoryOut]
+    # The probe-lists release in use; None = every list is built in.
+    source: DefinitionSourceOut | None = None
 
 
 # ── Editable security-header rules (Scan configuration) ──────────────────────
@@ -690,7 +704,8 @@ class HeaderRuleValues(BaseModel):
     cwe: str = Field(default="", max_length=32)
     owasp: str = Field(default="", max_length=32)
     cvss: str = Field(default="", max_length=128)
-    description: str = Field(default="", max_length=1000)
+    # As long as a vendor's rule may be (the definitions schema allows 4000).
+    description: str = Field(default="", max_length=4000)
     requires_https: bool = False
 
 
@@ -702,18 +717,33 @@ class HeaderRuleIn(BaseModel):
     cwe: str = Field(default="", max_length=32)
     owasp: str = Field(default="", max_length=32)
     cvss: str = Field(default="", max_length=128)
-    description: str = Field(default="", max_length=1000)
+    description: str = Field(default="", max_length=4000)
     requires_https: bool = False
     enabled: bool = True
 
 
+class HeaderRuleDrift(BaseModel):
+    """A field the operator changed that the vendor has changed since: the
+    vendor's value when the override was made, the vendor's value now, and the
+    operator's, which stays in force until they decide."""
+
+    field: str
+    was: str | bool | None = None
+    now: str | bool | None = None
+    mine: str | bool | None = None
+
+
 class HeaderRuleOut(HeaderRuleValues):
     enabled: bool = True
-    # builtin = default, unchanged; overridden = a built-in with edited fields;
-    # disabled = a built-in turned off; custom = an operator-added rule.
-    origin: Literal["builtin", "overridden", "disabled", "custom"]
-    # The built-in values for this header, when there is one (for "reset" + compare).
+    # builtin = a base rule, unchanged (the base is the vendor's package when
+    # HeaderRulesOut.source is set, else what is built in); overridden = a base
+    # rule with edited fields; disabled = a base rule turned off; custom = an
+    # operator-added rule; retired = an override of a rule the vendor has
+    # removed, kept but not used.
+    origin: Literal["builtin", "overridden", "disabled", "custom", "retired"]
+    # The base values for this header, when there is one (for "reset" + compare).
     default: HeaderRuleValues | None = None
+    drift: list[HeaderRuleDrift] = Field(default_factory=list)
 
 
 class ScanSettingsOut(BaseModel):
@@ -737,6 +767,12 @@ class ScanConfigExport(BaseModel):
     # Scan presets. None = the document predates presets (or leaves them out):
     # an import then keeps the presets that are there.
     presets: list[dict] | None = Field(default=None, max_length=200)
+    # The definition packages the document was made over, package -> version
+    # (only the rule packages: web-rules, probe-lists, apk-rules). The
+    # document holds the operator's layer alone, so over other releases the
+    # same edits can give different rules. None = made over what is built in,
+    # or by a build from before packages.
+    based_on: dict[str, str] | None = None
 
 
 class ScanConfigImportOut(BaseModel):
@@ -747,6 +783,8 @@ class ScanConfigImportOut(BaseModel):
 
 class HeaderRulesOut(BaseModel):
     rules: list[HeaderRuleOut]
+    # The web-rules release the base rules come from; None = built in.
+    source: DefinitionSourceOut | None = None
 
 
 class FindingTraceOut(BaseModel):
@@ -979,6 +1017,8 @@ class ApkRuleOut(BaseModel):
     default_owasp: str
     # builtin | overridden | disabled
     origin: str
+    # The apk-rules release that classifies this rule; None = built in.
+    source: DefinitionSourceOut | None = None
 
 
 class ApkAnalysisOut(BaseModel):
@@ -1226,6 +1266,65 @@ class OfflineBundleOut(BaseModel):
     kinds: list[str]
     active: bool
     created_at: datetime
+
+
+class DefinitionPackageOut(BaseModel):
+    """One release of a definition package this install has taken."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    package: str
+    title: str = ""
+    version: str
+    sequence: int
+    released_at: date
+    key_id: str
+    sha256: str
+    counts: dict
+    notes: str = ""
+    active: bool
+    revoked: bool
+    revoked_reason: str = ""
+    # Its files are still here: an earlier release kept to fall back to.
+    on_disk: bool = True
+    created_at: datetime
+
+
+class PackageResultOut(BaseModel):
+    """What happened to one package of an imported v2 bundle."""
+
+    package: str
+    title: str = ""
+    version: str
+    sequence: int
+    outcome: Literal["installed", "unchanged", "refused"]
+    # Why it was refused: unsupported | signature | hash | revoked | engine |
+    # entitlement | downgrade | schema | validation
+    code: str = ""
+    message: str = ""
+    # Kinds of definition it carries that this RiftScope does not read yet.
+    unused: list[str] = Field(default_factory=list)
+
+
+class PackageWithdrawnOut(BaseModel):
+    """A release that was in use and the vendor withdrew."""
+
+    package: str
+    version: str
+    reason: str = ""
+    # The version in use now; None = what is built in.
+    now: str | None = None
+
+
+class DefinitionsImportOut(BaseModel):
+    """The result of importing a v2 bundle: each package on its own."""
+
+    format: Literal["v2"] = "v2"
+    license_id: str
+    created_at: str
+    packages: list[PackageResultOut]
+    withdrawn: list[PackageWithdrawnOut] = Field(default_factory=list)
 
 
 class ActivationOut(BaseModel):

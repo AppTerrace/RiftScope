@@ -218,16 +218,48 @@ class ApkRuleOverride(BaseModel):
         return v
 
 
-def canonical(overrides: Mapping[str, ApkRuleOverride]) -> dict[str, ApkRuleOverride]:
+def base_rules(vendor: Mapping[str, object] | None = None) -> dict[str, ApkRule]:
+    """The rules under the operator's layer: the built-in ones, with the
+    vendor's title, CWE and OWASP category where the installed ``apk-rules``
+    package classifies a rule (app/offline/defs.VendorApkRule). A rule is the
+    check that reports it, so the package cannot add one: an id this engine
+    does not have is left out, and a rule the package does not name keeps its
+    built-in classification."""
+    rules = dict(DEFAULT_BY_ID)
+    for rid, v in (vendor or {}).items():
+        built_in = rules.get(rid)
+        if built_in is not None:
+            rules[rid] = replace(
+                built_in,
+                title=getattr(v, "title", "") or built_in.title,
+                cwe=getattr(v, "cwe", "") or built_in.cwe,
+                owasp=getattr(v, "owasp", "") or built_in.owasp,
+            )
+    return rules
+
+
+def canonical(
+    overrides: Mapping[str, ApkRuleOverride],
+    base: Mapping[str, ApkRule] | None = None,
+    *,
+    stored: bool = False,
+) -> dict[str, ApkRuleOverride]:
     """``overrides`` with unknown rules refused and no-op entries dropped, so
-    what is stored is exactly what differs from the built-in rules."""
+    what is kept is exactly what differs from ``base`` (the built-in rules,
+    unless the vendor's classification is given).
+
+    ``stored`` is for overrides read back from storage, where the base they
+    were reduced against is not known: a value is then kept as it is. It may
+    equal the built-in one and still be a change, over a vendor package that
+    says otherwise."""
+    base = base if base is not None else DEFAULT_BY_ID
     out: dict[str, ApkRuleOverride] = {}
     for rid in DEFAULT_BY_ID:  # the built-in order, whatever order they came in
         if rid not in overrides:
             continue
-        o, base = overrides[rid], DEFAULT_BY_ID[rid]
-        cwe = o.cwe if o.cwe and o.cwe != base.cwe else None
-        owasp = o.owasp if o.owasp and o.owasp != base.owasp else None
+        o, under = overrides[rid], base[rid]
+        cwe = o.cwe if o.cwe and (stored or o.cwe != under.cwe) else None
+        owasp = o.owasp if o.owasp and (stored or o.owasp != under.owasp) else None
         if cwe is None and owasp is None and o.enabled:
             continue
         out[rid] = ApkRuleOverride(cwe=cwe, owasp=owasp, enabled=o.enabled)
@@ -237,13 +269,28 @@ def canonical(overrides: Mapping[str, ApkRuleOverride]) -> dict[str, ApkRuleOver
     return out
 
 
-def effective(overrides: Mapping[str, ApkRuleOverride] | None = None) -> dict[str, ApkRule]:
-    """Every rule as it applies: the built-in with the operator's changes on top."""
-    rules = dict(DEFAULT_BY_ID)
+def effective(
+    overrides: Mapping[str, ApkRuleOverride] | None = None,
+    vendor: Mapping[str, object] | None = None,
+) -> dict[str, ApkRule]:
+    """Every rule as it applies: the built-in, the vendor's classification over
+    it, and the operator's changes on top."""
+    rules = base_rules(vendor)
     for rid, o in (overrides or {}).items():
-        base = rules.get(rid)
-        if base is not None:
+        under = rules.get(rid)
+        if under is not None:
             rules[rid] = replace(
-                base, cwe=o.cwe or base.cwe, owasp=o.owasp or base.owasp, enabled=o.enabled
+                under, cwe=o.cwe or under.cwe, owasp=o.owasp or under.owasp, enabled=o.enabled
             )
     return rules
+
+
+def vendor_rules(db) -> tuple[dict[str, object] | None, object]:
+    """(the vendor's classification, the release it comes from) when an
+    ``apk-rules`` release that carries one is installed, else (None, None)."""
+    from app.offline import packages
+
+    layer = packages.layer(db, packages.APK_RULES)
+    if layer is None or layer.definitions.apk_rules is None:
+        return None, None
+    return dict(layer.definitions.apk_rules), layer.source

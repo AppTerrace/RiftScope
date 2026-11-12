@@ -44,7 +44,15 @@ import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { calendarDate, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
-import type { EntitlementState, Entitlements, LicenseStatus, OfflineBundle, OfflineStatus } from "@/lib/types_ext";
+import type {
+  DefinitionPackage,
+  DefinitionsImport,
+  EntitlementState,
+  Entitlements,
+  LicenseStatus,
+  OfflineBundle,
+  OfflineStatus,
+} from "@/lib/types_ext";
 import { uploadInPieces, uploadProgressLabel, type UploadProgress } from "@/lib/upload";
 
 /* Entitlement state, expressed by shape and text — never hue alone. Error
@@ -102,6 +110,13 @@ export function OfflinePage() {
     queryKey: ["offline-bundles"],
     queryFn: () => api.get<OfflineBundle[]>("/system/bundles"),
   });
+  const definitions = useQuery({
+    queryKey: ["definitions"],
+    queryFn: () => api.get<DefinitionPackage[]>("/system/definitions"),
+  });
+  const inUse = (definitions.data ?? []).filter((r) => r.active);
+  // What the last package bundle imported here did, package by package.
+  const [imported, setImported] = useState<DefinitionsImport | null>(null);
   const activation = useActivation({ enabled: canManage });
 
   const data = status.data;
@@ -118,7 +133,7 @@ export function OfflinePage() {
       <PageHeader
         eyebrow="System"
         title="Licensing & Offline"
-        description="The edition this install runs and the vulnerability content it uses, both verified offline against the vendor's signature. RiftScope never phones home: updates arrive as signed bundles, and the license is a signed file or key."
+        description="The edition this install runs and the vulnerability content it uses, both verified offline against the vendor's signature. RiftScope never phones home: definitions arrive as signed bundles, and the license is a signed file or key."
         actions={
           data?.air_gapped ? (
             <Badge tone="outline" mono>
@@ -164,20 +179,31 @@ export function OfflinePage() {
                 }
                 sub={targets.max > 0 ? <UsageBar used={targets.used} max={targets.max} /> : "No limit"}
               />
-              <StatTile
-                label="Content bundle"
-                loading={status.isPending}
-                value={
-                  data && (
-                    <span className="font-mono tabular-nums">{data.active_bundle?.bundle_version ?? "None"}</span>
-                  )
-                }
-                sub={
-                  data?.active_bundle
-                    ? `Dated ${calendarDate(data.active_bundle.bundle_date)}`
-                    : "Import a signed bundle to load content"
-                }
-              />
+              {inUse.length > 0 ? (
+                // Definition packages are what this install runs on; a v1
+                // bundle, if there is one, is listed with the bundles below.
+                <StatTile
+                  label="Definitions"
+                  loading={status.isPending}
+                  value={<span className="font-mono tabular-nums">{plural(inUse.length, "package")}</span>}
+                  sub={`Newest released ${calendarDate(inUse.map((r) => r.released_at).sort().at(-1)!)}`}
+                />
+              ) : (
+                <StatTile
+                  label="Content bundle"
+                  loading={status.isPending}
+                  value={
+                    data && (
+                      <span className="font-mono tabular-nums">{data.active_bundle?.bundle_version ?? "None"}</span>
+                    )
+                  }
+                  sub={
+                    data?.active_bundle
+                      ? `Dated ${calendarDate(data.active_bundle.bundle_date)}`
+                      : "Import a signed bundle to load content"
+                  }
+                />
+              )}
             </div>
 
             {/* License */}
@@ -222,16 +248,21 @@ export function OfflinePage() {
               </Panel>
             )}
 
+            {/* Definition packages: what a package bundle (v2) installed */}
+            {((definitions.data?.length ?? 0) > 0 || imported) && (
+              <DefinitionPackages rows={definitions.data ?? []} imported={imported} />
+            )}
+
             {/* Content bundles */}
             <Panel>
               <PanelHeader
                 eyebrow="Offline content"
-                title="Content bundles"
+                title="Bundles"
                 actions={
                   canManage && (
                     <>
                       <EditionBadge feature="content.updates" />
-                      <ImportBundleButton disabled={!ent.has("content.updates")} />
+                      <ImportBundleButton disabled={!ent.has("content.updates")} onPackages={setImported} />
                     </>
                   )
                 }
@@ -248,7 +279,11 @@ export function OfflinePage() {
                   <EmptyState
                     icon={Package}
                     title="No bundles imported"
-                    description="A bundle packs NVD CVE feeds, Nuclei templates and CWE/OWASP mappings into a dated, Ed25519-signed archive. Import verifies the signature, rejects downgrades and re-hashes every file."
+                    description={
+                      (definitions.data?.length ?? 0) > 0
+                        ? "No v1 bundle has been imported. Definition packages, above, came from a package bundle."
+                        : "A bundle is a dated, Ed25519-signed archive from the vendor. A package bundle carries definition packages (the CVE database, Nuclei templates, header rules, probe lists and APK rules), each installed on its own. A v1 bundle carries the CVE feed and Nuclei templates under one version. Import verifies the signature, rejects downgrades and re-hashes every file."
+                    }
                   />
                 </PanelBody>
               ) : (
@@ -604,19 +639,170 @@ function Detail({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+const OUTCOME: Record<string, { label: string; tone: "accent" | "outline" | "danger" }> = {
+  installed: { label: "installed", tone: "accent" },
+  unchanged: { label: "already installed", tone: "outline" },
+  refused: { label: "refused", tone: "danger" },
+};
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** The definition packages this install has taken from the vendor, release by
+ *  release, and what the last package bundle imported here did. Scan
+ *  configuration shows which rules come from which release. */
+function DefinitionPackages({ rows, imported }: { rows: DefinitionPackage[]; imported: DefinitionsImport | null }) {
+  return (
+    <Panel>
+      <PanelHeader
+        eyebrow="Offline content"
+        title="Definition packages"
+        actions={
+          <Badge tone="outline" mono>
+            {rows.filter((r) => r.active).length} in use
+          </Badge>
+        }
+      />
+      {imported && (
+        <PanelBody className="space-y-2 border-b border-border">
+          <div className="text-xs font-medium text-fg-muted">
+            Last import · built for <span className="font-mono">{imported.license_id}</span>
+          </div>
+          <ul className="space-y-1.5">
+            {imported.withdrawn.map((w) => (
+              <li key={`w-${w.package}-${w.version}`} className="flex flex-wrap items-baseline gap-x-2 text-xs text-fg">
+                <AlertTriangle className="size-3.5 shrink-0 self-center text-fg-muted" aria-hidden />
+                <span className="font-mono">{w.package} {w.version}</span>
+                <span>
+                  withdrawn by the vendor{w.reason ? ` (${w.reason})` : ""}; now using{" "}
+                  {w.now ? <span className="font-mono">{w.now}</span> : "what is built in"}
+                </span>
+              </li>
+            ))}
+            {imported.packages.map((p) => {
+              const o = OUTCOME[p.outcome] ?? OUTCOME.refused!;
+              return (
+                <li key={p.package} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+                  <Badge tone={o.tone} mono>{o.label}</Badge>
+                  <span className="font-mono text-fg">{p.package} {p.version}</span>
+                  {p.outcome === "refused" && <span className="text-fg-muted">{p.message}</span>}
+                  {p.unused.length > 0 && (
+                    <span className="text-fg-subtle">
+                      Carries {p.unused.join(", ")}, which this RiftScope does not read yet.
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </PanelBody>
+      )}
+      {rows.length > 0 && (
+        <Table className="@max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden" framed={false}>
+          <Thead>
+            <Tr>
+              <Th>Package</Th>
+              <Th>Release</Th>
+              <Th className="w-40">Signing key</Th>
+              <Th>Imported</Th>
+              <Th className="w-24 text-right">State</Th>
+            </Tr>
+          </Thead>
+          <Tbody>
+            {rows.map((r) => (
+              <Tr key={r.id}>
+                <Td>
+                  <div className="text-sm text-fg">{r.title}</div>
+                  <div className="font-mono text-2xs text-fg-subtle">{r.package}</div>
+                </Td>
+                <Td>
+                  <div className="font-mono text-sm tabular-nums text-fg">{r.version}</div>
+                  <div className="font-mono text-2xs text-fg-subtle">{calendarDate(r.released_at)}</div>
+                </Td>
+                <Td>
+                  <span className="font-mono text-2xs text-fg-subtle" title={`sha256 ${r.sha256}`}>
+                    {r.key_id}
+                  </span>
+                </Td>
+                <Td>
+                  <span className="text-xs text-fg-muted">{dateTime(r.created_at)}</span>
+                </Td>
+                <Td className="text-right">
+                  {r.active ? (
+                    <Badge tone="accent" mono>
+                      <CircleCheck /> in use
+                    </Badge>
+                  ) : r.revoked ? (
+                    <Badge tone="danger" mono title={r.revoked_reason || undefined}>
+                      withdrawn
+                    </Badge>
+                  ) : (
+                    <Badge tone="outline" mono title={r.on_disk ? "Kept to fall back to" : "Its files are no longer kept"}>
+                      {r.on_disk ? "kept" : "superseded"}
+                    </Badge>
+                  )}
+                </Td>
+              </Tr>
+            ))}
+          </Tbody>
+        </Table>
+      )}
+    </Panel>
+  );
+}
+
 /** Import bundle. A license is a few kilobytes (see InstallLicense); a bundle
  *  can be gigabytes, so it goes in pieces: no single request is big or slow
- *  enough for a proxy to end it. */
-function ImportBundleButton({ disabled }: { disabled?: boolean }) {
+ *  enough for a proxy to end it. A package bundle answers per package. */
+function ImportBundleButton({
+  disabled,
+  onPackages,
+}: {
+  disabled?: boolean;
+  onPackages?: (result: DefinitionsImport) => void;
+}) {
   const qc = useQueryClient();
   const ref = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
 
   const upload = useMutation({
-    mutationFn: (file: File) => uploadInPieces<OfflineBundle>("bundle", "/system/bundles", file, setProgress),
+    mutationFn: (file: File) =>
+      uploadInPieces<OfflineBundle | DefinitionsImport>("bundle", "/system/bundles", file, setProgress),
     onSettled: () => setProgress(null),
     onSuccess: (b) => {
-      for (const key of [["offline"], ["offline-bundles"]]) qc.invalidateQueries({ queryKey: key });
+      // Scan configuration reads its rules from what was just installed.
+      for (const key of [
+        ["offline"],
+        ["offline-bundles"],
+        ["definitions"],
+        ["scan-engines"],
+        ["scan-header-rules"],
+        ["scan-wordlists"],
+        ["scan-apk-rules"],
+      ]) {
+        qc.invalidateQueries({ queryKey: key });
+      }
+      if ("format" in b) {
+        onPackages?.(b);
+        const installed = b.packages.filter((p) => p.outcome === "installed").length;
+        const refused = b.packages.filter((p) => p.outcome === "refused").length;
+        toast(
+          installed > 0
+            ? `${plural(installed, "package")} installed`
+            : refused > 0
+              ? "No package installed"
+              : "Nothing new in this bundle",
+          {
+            tone: installed > 0 ? "success" : refused > 0 ? "error" : undefined,
+            description:
+              refused > 0
+                ? `${plural(refused, "package")} refused; the reasons are listed under Definition packages.`
+                : "Each package was verified on its own.",
+          },
+        );
+        return;
+      }
       toast(`Bundle ${b.bundle_version} imported`, {
         tone: "success",
         description: "Signature verified; content installed and marked active.",

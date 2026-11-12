@@ -224,9 +224,19 @@ keys and where each comes from.
 
 ## 6. Install / update content bundles
 
-A bundle is a dated, versioned, Ed25519-signed `tar.gz` (`manifest.json` +
-detached `manifest.sig` + `content/`). Import it under **System → Licensing &
-Offline**, or:
+A bundle is a dated, Ed25519-signed `tar.gz` from the vendor's Update Server.
+There are two formats, and the same import takes either:
+
+- **A package bundle (v2)** carries *definition packages*, each with its own
+  version and signature: `cve-db`, `nuclei-templates`, `web-rules`,
+  `probe-lists` and `apk-rules`. It is built for one license and installs only
+  under that license. Each package installs or is refused **on its own**, and
+  the import says which and why (see below).
+- **A v1 bundle** (`manifest.json` + detached `manifest.sig` + `content/`)
+  carries the CVE feed and the Nuclei templates under one version, and installs
+  whole or not at all.
+
+Import it under **System → Licensing & Offline**, or:
 
 ```bash
 curl -u "$ADMIN" -X POST http://localhost:8080/api/system/bundles \
@@ -240,6 +250,38 @@ that includes definition updates (Standard or above), and a bundle made after
 the license's update end date (`updates.until`, else its expiry) is refused:
 definitions freeze, they are not removed. The verified content is
 written to the `offline-data` volume and recorded as the active bundle.
+
+**Package bundles.** The same checks apply to the bundle's index and then to
+every package in it. A package is refused, and the release in use stays in use,
+when: this RiftScope does not read that package yet (`unsupported`:
+`remediation-kb`, `taxonomy`); its signature or hash is wrong; the vendor
+withdrew that release (`revoked`); it needs a newer RiftScope (`engine`,
+`schema`); it was released after the license's update end (`entitlement`); a
+newer release of it was installed before (`downgrade`); or its content cannot
+be read (`validation`). The bundle also carries the vendor's list of withdrawn
+releases: one that is in use is replaced by the newest release still kept
+(the last four of each package are), or by what is built in.
+
+What the packages change, and where it shows:
+
+| Package | Becomes | Shown under |
+|---|---|---|
+| `cve-db` | the CVE feed the banner check and the APK analysis match against | Licensing & Offline |
+| `nuclei-templates` | the Nuclei templates, unless an upload or `RS_NUCLEI_TEMPLATES_DIR` is in place: either is used instead, and the page says the vendor's set is hidden | Scan configuration → Nuclei templates |
+| `web-rules` | the base security-header rules | Scan configuration → Header rules |
+| `probe-lists` | the base probe lists, for each category it carries | Scan configuration → Probe lists |
+| `apk-rules` | the title, CWE and OWASP category of the APK rules it names | Scan configuration → APK rules |
+
+Scan configuration names the release each part comes from (`vendor ·
+web-rules 2026.11.03.1`, or `built-in`). What an operator changed stays on
+top: a header-rule field they changed is kept when the vendor updates the
+rule, the other fields follow the update, and a field both changed is flagged
+**Vendor changed since your override** with *Keep mine* / *Take vendor's*.
+With no package installed, the rules built into the code apply, as before.
+
+A package bundle is signed with the Update Server's **content** key. Where
+that is not the license key, its public half must be in `api/vendor-keys/`
+(or `RS_VENDOR_PUBLIC_KEY`) too, or the bundle is refused.
 
 ---
 

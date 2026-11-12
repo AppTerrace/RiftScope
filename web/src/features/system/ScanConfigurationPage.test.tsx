@@ -249,3 +249,123 @@ describe("APK rules", () => {
     expect(screen.getByText(/Only an administrator can change it/)).toBeInTheDocument();
   });
 });
+
+describe("where the rules come from", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const CSP = {
+    header: "content-security-policy",
+    title: "Missing security header: content-security-policy",
+    severity: "high",
+    cwe: "CWE-1021",
+    owasp: "A05:2021",
+    cvss: "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+    description: "No Content-Security-Policy.",
+    requires_https: false,
+  };
+  const WEB_RULES = { package: "web-rules", version: "2026.11.03.1", released_at: "2026-11-03" };
+
+  function serveHeaders(rules: unknown[], source: unknown = WEB_RULES) {
+    const puts: { path: string; body: Record<string, unknown> }[] = [];
+    const calls = stubApi((method, path, body) => {
+      if (path === "/system/scan-header-rules") return { rules, source };
+      if (method === "PUT" && path.startsWith("/system/scan-header-rules/")) {
+        puts.push({ path, body: body as Record<string, unknown> });
+        return rules[0];
+      }
+      return undefined;
+    });
+    return { calls, puts };
+  }
+
+  it("names the vendor's package, or says the rules are built in", async () => {
+    serveHeaders([{ ...CSP, enabled: true, origin: "builtin", default: CSP, drift: [] }]);
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=headers" });
+    expect(await screen.findByText("vendor · web-rules 2026.11.03.1")).toBeInTheDocument();
+    vi.unstubAllGlobals();
+
+    serveHeaders([{ ...CSP, enabled: true, origin: "builtin", default: CSP }], null);
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=headers" });
+    expect(await screen.findByText("built-in")).toBeInTheDocument();
+  });
+
+  it("flags a field the vendor changed under an override, and settles it either way", async () => {
+    const drift = [{ field: "severity", was: "medium", now: "low", mine: "high" }];
+    const { puts } = serveHeaders([
+      { ...CSP, enabled: true, origin: "overridden", default: { ...CSP, severity: "low" }, drift },
+    ]);
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=headers" });
+    expect(await screen.findByText("Vendor changed since your override")).toBeInTheDocument();
+    expect(screen.getByText(/severity: vendor medium → low; yours is high and stays in force/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]!.path).toBe("/system/scan-header-rules/content-security-policy");
+    expect(puts[0]!.body).toMatchObject({ severity: "high", enabled: true });
+
+    await userEvent.click(screen.getByRole("button", { name: "Take vendor's" }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1]!.body).toMatchObject({ severity: "low", cwe: "CWE-1021", enabled: true });
+  });
+
+  it("keeps an override of a rule the vendor removed, out of use, with only a way to delete it", async () => {
+    serveHeaders([{ ...CSP, enabled: false, origin: "retired", default: null, drift: [] }]);
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=headers" });
+    expect(await screen.findByText("removed by vendor")).toBeInTheDocument();
+    expect(screen.getByText(/kept but no scan uses it/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete content-security-policy" })).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
+  it("says when an upload hides the vendor's Nuclei templates", async () => {
+    const vendor = { kind: "package", version: "2026.11.10.1", released_at: "2026-11-10", count: 4210 };
+    stubApi((_method, path) => {
+      if (path === "/system/scan-engines") {
+        return {
+          nuclei: {
+            binary: true,
+            templates: true,
+            available: true,
+            source: "uploaded",
+            count: 9321,
+            uploaded: { filename: "mine.zip", uploaded_at: "2026-11-12T00:00:00Z", count: 9321 },
+            vendor,
+            vendor_hidden: true,
+          },
+        };
+      }
+      return undefined;
+    });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration?tab=templates" });
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent("The vendor's templates (2026.11.10.1, 4,210 templates) are installed but not used");
+    expect(notice).toHaveTextContent("Remove the upload to use them.");
+    expect(screen.getByRole("button", { name: "Replace upload" })).toBeInTheDocument();
+  });
+
+  it("warns before importing a configuration made over other vendor rules", async () => {
+    stubApi((_method, path) => {
+      if (path === "/system/scan-settings") return { settings: SETTINGS, defaults: SETTINGS, checks: [], updated_at: null };
+      if (path === "/system/definitions") {
+        return [{ package: "web-rules", version: "2026.11.03.1", active: true }];
+      }
+      return undefined;
+    });
+    renderApp(<ScanConfigurationPage />, { permissions: ADMIN, url: "/system/scan-configuration" });
+    const doc = {
+      version: 1,
+      settings: { rate_active: 2, apk_rules: { debuggable: { cwe: "CWE-215" } } },
+      wordlists: [],
+      header_rules: [],
+      based_on: { "web-rules": "2026.10.01.1" },
+    };
+    const input = (await screen.findByRole("button", { name: "Export" })).previousElementSibling;
+    await userEvent.upload(input as HTMLInputElement, new File([JSON.stringify(doc)], "riftscope-scan-config.json"));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("every APK-rule change");
+    expect(within(dialog).getByText(/APK-rule changes/).textContent).toMatch(/^1\s/);
+    expect(await within(dialog).findByText(/This file was made over web-rules 2026.10.01.1/)).toHaveTextContent(
+      "this install uses web-rules 2026.11.03.1",
+    );
+  });
+});

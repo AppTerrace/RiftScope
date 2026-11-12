@@ -3,6 +3,7 @@
 Everything here verifies against the vendor public key with no network access.
 """
 
+import os
 from datetime import date
 from typing import Annotated
 
@@ -14,17 +15,23 @@ from app import audit, entitlements, uploads
 from app.config import get_settings
 from app.deps import DbSession, client_ip, require
 from app.entitlements import Feature, Limit, require_feature
-from app.models import OfflineBundle, User
+from app.models import DefinitionPackage, OfflineBundle, User
+from app.offline import bundle as bundle_mod
 from app.offline import license as lic_mod
-from app.offline import licensekey, online, service, trust
+from app.offline import licensekey, online, packages, service, trust
+from app.offline import package as package_mod
 from app.rbac import Permission
 from app.schemas import (
     ActivationOut,
+    DefinitionPackageOut,
+    DefinitionsImportOut,
     EntitlementsOut,
     LicenseStatusOut,
     LimitUsageOut,
     OfflineBundleOut,
     OfflineStatusOut,
+    PackageResultOut,
+    PackageWithdrawnOut,
     VendorKeyOut,
 )
 from app.uploads import read_bounded
@@ -232,9 +239,39 @@ def activate_license_online(actor: Admin, db: DbSession, request: Request) -> Li
     return _license_status_out(db)
 
 
+def _package_out(row: DefinitionPackage) -> DefinitionPackageOut:
+    out = DefinitionPackageOut.model_validate(row)
+    out.title = packages.TITLES.get(row.package, row.package)
+    out.on_disk = os.path.isdir(packages.path_of(row))
+    return out
+
+
+@router.get("/definitions", response_model=list[DefinitionPackageOut])
+def list_definitions(user: Admin, db: DbSession) -> list[DefinitionPackageOut]:
+    """Every release of a definition package this install has taken (from a v2
+    bundle), packages in their usual order, newest release first. The one in
+    use is ``active``."""
+    return [_package_out(r) for r in packages.installed(db)]
+
+
+def _import_any(db: DbSession, path: str, actor: User) -> OfflineBundle | packages.Imported:
+    """Import a bundle file of either format: v1 (one manifest, everything in
+    one version) or v2 (definition packages, each on its own)."""
+    try:
+        fmt = package_mod.bundle_format(path)
+    except bundle_mod.BundleError as e:
+        raise service.OfflineError(str(e)) from e
+    if fmt == "v1":
+        return service.import_bundle_file(db, path, actor)
+    try:
+        return packages.import_file(db, path, actor)
+    except packages.ImportRefused as e:
+        raise service.OfflineError(str(e)) from e
+
+
 @router.post(
     "/bundles",
-    response_model=OfflineBundleOut,
+    response_model=OfflineBundleOut | DefinitionsImportOut,
     status_code=status.HTTP_201_CREATED,
     dependencies=[require_feature(Feature.CONTENT_UPDATES)],
 )
@@ -244,18 +281,26 @@ async def import_bundle(
     request: Request,
     file: UploadFile | None = File(None),
     upload: str | None = Form(None, max_length=64),
-) -> OfflineBundleOut:
-    """Verify and import a signed content bundle: the request's ``file``, or
-    the finished upload named by ``upload`` (app/routers/uploads.py)."""
+) -> OfflineBundleOut | DefinitionsImportOut:
+    """Verify and import a signed bundle from the vendor: the request's
+    ``file``, or the finished upload named by ``upload``
+    (app/routers/uploads.py).
+
+    A v1 bundle (the CVE feed and Nuclei templates under one version) installs
+    whole or not at all and answers with the bundle. A v2 bundle carries
+    definition packages; each installs or is refused on its own, and the
+    answer says which and why (app/offline/packages.py)."""
     bundle = uploads.incoming(file, upload, actor, uploads.BUNDLE)
     async with bundle.on_disk(suffix=".riftbundle") as path:
         try:
             # Verifying, unpacking and copying up to two gigabytes: off the
             # event loop, which every other request — the kill switch among
             # them — is served from.
-            rec = await run_in_threadpool(service.import_bundle_file, db, path, actor)
+            rec = await run_in_threadpool(_import_any, db, path, actor)
         except service.OfflineError as e:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    if isinstance(rec, packages.Imported):
+        return _definitions_imported(db, actor, request, rec)
     audit.record(
         db,
         actor=actor,
@@ -267,3 +312,60 @@ async def import_bundle(
     )
     db.commit()
     return OfflineBundleOut.model_validate(rec)
+
+
+def _definitions_imported(
+    db: DbSession, actor: User, request: Request, rec: packages.Imported
+) -> DefinitionsImportOut:
+    """Audit a v2 import, one entry per package, and answer with what happened."""
+    ip = client_ip(request)
+    for w in rec.withdrawn:
+        audit.record(
+            db,
+            actor=actor,
+            action="definitions.revoked",
+            entity_type="definitions",
+            entity_id=w.package,
+            ip=ip,
+            details={"version": w.version, "reason": w.reason, "now": w.now or "built in"},
+        )
+    for r in rec.results:
+        if r.outcome == "unchanged":
+            continue
+        installed = r.outcome == "installed"
+        audit.record(
+            db,
+            actor=actor,
+            action="definitions.install" if installed else "definitions.reject",
+            entity_type="definitions",
+            entity_id=r.package,
+            ip=ip,
+            details={
+                "version": r.version,
+                "sequence": r.sequence,
+                "license_id": rec.license_id,
+                **({} if installed else {"reason": r.code, "message": r.message[:300]}),
+            },
+        )
+    db.commit()
+    return DefinitionsImportOut(
+        license_id=rec.license_id,
+        created_at=rec.created_at,
+        packages=[
+            PackageResultOut(
+                package=r.package,
+                title=packages.TITLES.get(r.package, r.package),
+                version=r.version,
+                sequence=r.sequence,
+                outcome=r.outcome,
+                code=r.code,
+                message=r.message,
+                unused=r.unused,
+            )
+            for r in rec.results
+        ],
+        withdrawn=[
+            PackageWithdrawnOut(package=w.package, version=w.version, reason=w.reason, now=w.now)
+            for w in rec.withdrawn
+        ],
+    )
