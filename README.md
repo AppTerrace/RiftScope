@@ -378,17 +378,19 @@ The `/gallery` page renders every token and component.
     survived there, so a page that encodes `<` and still lets a quote out of
     an attribute or a script string is reported, and one that encodes
     correctly for its context is not (`scanning/reflection.py`). The same
-    request also shows whether the quote reached a database: a driver's
-    syntax error that the page does not show without the probe is reported
-    as **possible SQL injection** (High). Every parameter is probed, not only
-    up to the first hit.
+    request also shows whether the quote reached a database: a *syntax*
+    error from the database that the page does not show without the probe is
+    reported as **possible SQL injection** (High). Every parameter is probed,
+    not only up to the first hit, and a page's own query parameters are kept.
   - **Open redirect** also recognises a redirect the page performs itself
     (meta refresh, a script that sets the location), and asks a parameter
     that steers a same-site redirect again with `//host` and `/\host` — the
     forms a "must start with /" check lets through.
   - **CORS** asks, once per run, whether the allow-list can be talked round:
-    the site's own name with something attached before or after it, and an
-    HTTPS site's own origin over `http://`.
+    the site's own name with something attached after it, its domain with
+    something attached before it (a name anyone can register — never one
+    under the site's own domain), and an HTTPS site's own origin over
+    `http://`.
   - **JavaScript files** (`client_scripts`, Passive and up): the scripts a
     page loads. Libraries with known vulnerabilities by the version in the
     URL (a CDN's file is recognised by its address and never requested) or in

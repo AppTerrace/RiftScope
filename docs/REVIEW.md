@@ -351,11 +351,21 @@ against a local server, vulnerable and then fixed.
   feed, whose product names must then match the library's (`jquery`,
   `bootstrap`, `lodash`, …).
 - The CORS look-alike origins are asked at the first page of a run only; an
-  API path with its own, different policy is not asked.
+  API path with its own, different policy is not asked. The suffix look-alike
+  is glued onto the host's last two labels, the one place it is certainly
+  somebody else's domain: under a two-label public suffix (`example.co.uk`)
+  that is no domain at all, and a suffix-matching policy there is not found.
 - The redirect forms `//host` and `/\host` are tried only on a parameter that
   visibly steers a redirect, and on two of them per page.
 - A form whose token travels in a request header set by script is reported as
   having none (Low, low confidence, and the text says so).
+- The reflection reader splits a page the way a browser does, but it does not
+  parse JavaScript: the string a value sits in is taken to be the one whose
+  quote is nearest on both sides of it, on its line. A value concatenated
+  between two strings (`'a' + VALUE + 'b'`) is read as inside one.
+- A database error is reported as possible SQL injection only when it is a
+  syntax error. An application that answers a broken query with a generic
+  error page, or with its driver's class name and nothing else, is not found.
 - Not run against the real thing: a real jQuery/Bootstrap deployment behind a
   CDN, a real cache in front of a forwarded-host probe, and an APK built by
   the Kotlin compiler — the null-check pattern (`const-string`, then
@@ -366,3 +376,49 @@ against a local server, vulnerable and then fixed.
 - The framework ids used for `android:autoVerify` and `android:resource` when
   a build strips attribute names are from the platform's public resource
   list; no stripped real-world manifest was at hand to confirm them.
+
+### 6.1 What a second reader found in part 6
+
+The code of part 6 was read by an independent reviewer after it was merged,
+with every suspicion run against the code. Confirmed, and fixed with a test
+each (`tests/test_web_depth.py`, `tests/test_apk_depth.py`, under "What a
+second reader of this code found"):
+
+- *Any* database error was reported as possible SQL injection — a
+  parameterised query refusing `abc` for an integer, a database that is down.
+  The signatures are now syntax errors only.
+- The parameter probes replaced a page's own query string, so `/item?id=5`
+  probed for `q` answered for its missing `id`, and `q` was blamed. The page's
+  parameters are kept.
+- The CORS suffix look-alike was glued onto the whole host, which makes it one
+  more name under the site's own domain: a policy of "any subdomain of ours"
+  was reported High.
+- A port that is not one, in a `<script src>` or a form `action`, raised out
+  of the check and ended it for the rest of the run.
+- A page that refreshes to itself and keeps its query was three open
+  redirects: the pattern found `url=` inside the probe's own parameter.
+- A library named by a script's URL was reported although the target no
+  longer served the file — so a retest of that finding could never close it.
+- The reflection reader took a `>` inside an attribute for the end of its tag,
+  an apostrophe in a script comment for the start of a string, and `a < b` in
+  text for the start of a tag. It is now one pass over the page that knows
+  tags, quoted values, comments and the elements whose content is not markup.
+- One site written four ways (letter case, a default port) was asked about its
+  look-alikes four times, past the plan's estimate.
+- A host that one intent filter has verified was reported unverified because
+  another filter (its `http://` twin) names it too.
+- Library ranges: Bootstrap 4 pre-releases were outside their range;
+  Handlebars 3.0.8 and jQuery 1.12.0-1.12.2 / 2.2.0-2.2.2 were inside one they
+  are not in; Lodash below 3.7.0 likewise. The banner of jQuery 1.7/1.8 and
+  file names with `.slim` or `.custom` after the version are recognised.
+- A manifest listing tens of thousands of link hosts took seconds to read; a
+  script shared by every page of a crawl was searched again for each page.
+- A form with `action="javascript:…"` was reported as posting to the
+  application.
+- The credential catalogue's vector for High was a Critical one (9.1); every
+  kind's vector now falls in the band of its severity, in both engines.
+
+Also found by the first complete run of the test suite on the merged code: two
+tests whose expectations the new checks had moved (a count of checks in the
+presets; a helper that waited twenty seconds for a scan that now sends every
+probe). Neither was an engine defect; both are corrected.

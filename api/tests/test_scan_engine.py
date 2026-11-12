@@ -99,7 +99,7 @@ def test_header_reading_checks_share_one_fetch() -> None:
         "https://riftscope-oob.example",
         "null",
         "https://app.example.test.riftscope-oob.example",
-        "https://riftscope-oobapp.example.test",
+        "https://riftscope-oobexample.test",
     ]
 
 
