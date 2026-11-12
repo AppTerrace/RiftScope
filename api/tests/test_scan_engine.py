@@ -91,10 +91,16 @@ def test_header_reading_checks_share_one_fetch() -> None:
     ):
         checks.run_check(tc, client, "http://app.example.test/", ctx)
     # One plain GET shared by the three header-reading checks; the CORS check
-    # sends its own two probes (a foreign Origin, then a null one).
-    assert len(calls) == 3
+    # sends its own probes: a foreign Origin, a null one, then — both refused —
+    # the two look-alikes of the site's own name (an http:// site has no
+    # cleartext twin to ask about).
     assert "Origin" not in calls[0][1]
-    assert [c[1].get("Origin") for c in calls[1:]] == ["https://riftscope-oob.example", "null"]
+    assert [c[1].get("Origin") for c in calls[1:]] == [
+        "https://riftscope-oob.example",
+        "null",
+        "https://app.example.test.riftscope-oob.example",
+        "https://riftscope-oobapp.example.test",
+    ]
 
 
 def test_page_cache_is_not_shared_between_runs() -> None:
@@ -284,11 +290,17 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     # then the parameter probes
     page = checks.MAX_PAGE_ATTEMPTS + checks.MAX_REDIRECT_HOPS
     per_url = page + 3 + len(wl.reflection_params) + len(wl.redirect_params)
+    # a parameter that steers a redirect is asked again in two more forms
+    per_url += 2 * checks.MAX_REDIRECT_BYPASS_PARAMS
     # error page + transport + directories + files (and their catch-all probe),
     # the TLS check's four handshakes, security.txt (two places) and robots.txt,
     # and the API documentation paths (with their catch-all probe) and GraphQL endpoints
     host = 2 + len(wl.dirs) + len(wl.sensitive_files) + 1 + 4 + 3
     host += len(wl.api_docs) + 1 + len(checks.GRAPHQL_PATHS)
+    # once per run: the CORS look-alike origins, the target's own script files
+    # and their source maps, and the forwarded-host probe
+    host += checks.CORS_LOOKALIKE_REQUESTS + checks.MAX_SCRIPT_FETCHES
+    host += checks.MAX_SOURCE_MAP_PROBES + 1
     assert base.estimated_requests == per_url + host
     # Three more URLs for the per-page checks; the host-wide probes are not repeated.
     assert focus.estimated_requests == per_url * 4 + host
@@ -412,6 +424,7 @@ def test_disabled_check_is_left_out_of_plans(client, make_user, login, make_targ
         "tls_certificate",
         "well_known_files",
         "page_content",
+        "client_scripts",
     ]
     assert scan["plan"]["skipped_checks"] == ["security_headers", "banner_disclosure"]
 

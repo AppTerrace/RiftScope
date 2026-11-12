@@ -60,6 +60,7 @@ const PASSIVE: TestClass[] = [
   "tls_certificate",
   "well_known_files",
   "page_content",
+  "client_scripts",
 ];
 const ACTIVE: TestClass[] = [
   ...PASSIVE,
@@ -68,6 +69,7 @@ const ACTIVE: TestClass[] = [
   "open_redirect",
   "http_methods",
   "api_exposure",
+  "host_header",
 ];
 const PRESET: Record<ScanIntensity, TestClass[]> = {
   passive: PASSIVE,

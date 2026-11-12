@@ -74,6 +74,7 @@ def retest_finding(db, finding: Finding) -> bool:
         header_rules=header_rules.load(db),
         cve_matcher=feed.match if feed is not None else None,
         authenticated=auth_session is not None,
+        cve_feed=feed,
     )
 
     # A parameter probe reproduces only if it asks about the finding's own

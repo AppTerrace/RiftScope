@@ -268,6 +268,8 @@ export type TestClass =
   | "well_known_files"
   | "page_content"
   | "api_exposure"
+  | "client_scripts"
+  | "host_header"
   | "nuclei"
   | "zap";
 

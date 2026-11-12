@@ -306,10 +306,15 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     wl = wordlists.DEFAULTS
     # the page (asked again once if unanswered, and its redirects followed by
     # the header check), 2 CORS probes, 1 OPTIONS, then the parameter probes
-    from app.scanning.checks import MAX_PAGE_ATTEMPTS, MAX_REDIRECT_HOPS
+    from app.scanning.checks import (
+        MAX_PAGE_ATTEMPTS,
+        MAX_REDIRECT_BYPASS_PARAMS,
+        MAX_REDIRECT_HOPS,
+    )
 
     page = MAX_PAGE_ATTEMPTS + MAX_REDIRECT_HOPS
     per_url = page + 3 + len(wl.reflection_params) + len(wl.redirect_params)
+    per_url += 2 * MAX_REDIRECT_BYPASS_PARAMS  # a steering parameter, in two more forms
     # The crawl's fetches, the per-page checks on every page it may find, and
     # up to ten discovered parameter names on each for both parameter probes.
     extra = (12 + SEED_REQUESTS) + per_url * 12 + 2 * MAX_PARAMS_PER_PAGE * 12
@@ -318,8 +323,11 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     # Passive: no parameter probes, so discovered parameters add nothing.
     passive = [TestClass.SECURITY_HEADERS, TestClass.CORS_MISCONFIG]
     each = page + 2
+    from app.scanning.checks import CORS_LOOKALIKE_REQUESTS
+
+    # The CORS look-alike origins are asked once per run, not once per page.
     assert estimate_requests(passive, wl, urls=1, crawl_pages=5) == (
-        each + (5 + SEED_REQUESTS) + each * 5
+        each + (5 + SEED_REQUESTS) + each * 5 + CORS_LOOKALIKE_REQUESTS
     )
 
 
