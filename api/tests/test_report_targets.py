@@ -226,3 +226,37 @@ def test_audit_log_names_the_targets(client, make_user, login, make_target, db):
         if e["action"] == "report.generate"
     ]
     assert sorted(entries, key=str) == [["shop.example.test"], "all"]
+
+
+def test_a_report_is_up_to_date_until_what_it_lists_changes(
+    client, make_user, login, make_target, db
+):
+    """A report says whether a report of the same scope generated now would
+    list the same findings in the same state."""
+    login(make_user(Role.LEAD))
+    api, shop, on_api, on_shop = _two_targets(db, make_target)
+    pid = api.project_id
+    whole = _gen(client, pid, "technical", "json").json()
+    of_shop = _gen(client, pid, "tracker", "csv", targets=[shop]).json()
+    assert whole["up_to_date"] is True and of_shop["up_to_date"] is True
+
+    def fresh() -> dict[str, bool]:
+        rows = client.get(f"/api/projects/{pid}/reports").json()
+        return {r["id"]: r["up_to_date"] for r in rows}
+
+    assert fresh() == {whole["id"]: True, of_shop["id"]: True}
+
+    # A triage decision on the API target: the whole-project report is behind;
+    # the one of the shop alone is not.
+    on_api[0].status = FindingStatus.CONFIRMED
+    db.commit()
+    assert fresh() == {whole["id"]: False, of_shop["id"]: True}
+    assert client.get(f"/api/reports/{whole['id']}").json()["up_to_date"] is False
+
+    # A new finding on the shop: now that one is behind too.
+    _finding(db, shop, "Another shop issue")
+    assert fresh() == {whole["id"]: False, of_shop["id"]: False}
+
+    # Generated again, it is up to date.
+    again = _gen(client, pid, "technical", "json").json()
+    assert again["up_to_date"] is True and fresh()[again["id"]] is True

@@ -16,7 +16,7 @@ import {
   Tr,
 } from "@/components/ui";
 import { targetPath } from "@/lib/nav";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { CONFIDENCE, FINDING_STATUS, PRIORITY } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
 import type { SortState } from "@/lib/useSort";
@@ -135,7 +135,7 @@ export function FindingsTable({
                 <div className="flex items-center gap-1.5">
                   <span className="font-medium text-fg">{f.title}</span>
                   {f.is_manual && <Badge tone="outline" mono>manual</Badge>}
-                  {!f.in_latest_scan &&
+                  {f.latest_run === "no_longer_observed" &&
                     (f.engine === "apk" ? (
                       <Badge tone="outline" mono title="The latest analysed build of this app did not report it">
                         earlier build
@@ -145,6 +145,19 @@ export function FindingsTable({
                         earlier scan
                       </Badge>
                     ))}
+                  {f.latest_run === "not_checked" && (
+                    <Badge
+                      tone="outline"
+                      mono
+                      title={
+                        f.engine === "apk"
+                          ? "Not reported by the latest analysed build, whose check for it did not run in full or only read chosen code. Not taken as fixed."
+                          : "Not reported by the latest scan of this target, which did not look for it (a narrower or partial run). Not taken as fixed."
+                      }
+                    >
+                      not re-checked
+                    </Badge>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-subtle">
                   <span className="font-mono whitespace-nowrap">{f.cwe}</span>
@@ -186,7 +199,7 @@ export function FindingsTable({
                 </Badge>
               </Td>
               <Td className="text-right font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
-                {relativeTime(f.last_seen_at)}
+                {dateTime(f.last_seen_at)}
               </Td>
             </Tr>
           ))}

@@ -32,7 +32,7 @@ import {
 import { api } from "@/lib/api";
 import { useSearchHotkey } from "@/lib/useSearchHotkey";
 import { cn } from "@/lib/cn";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime } from "@/lib/format";
 import { auditActionLabel, auditEntityLabel, summarizeAuditDetails } from "@/lib/labels";
 import type { AuditEntry, AuditFacets, AuditPage as AuditPageData, AuditVerification } from "@/lib/types";
 
@@ -401,7 +401,7 @@ function AuditRow({ entry: e }: { entry: AuditEntry }) {
       <Td className="text-right">
         <Tooltip content={`${absoluteTime(e.created_at)} · hash ${e.hash.slice(0, 12)}…`}>
           <button type="button" className="cursor-default font-mono text-xs text-fg-muted tabular-nums">
-            {relativeTime(e.created_at)}
+            {dateTime(e.created_at)}
           </button>
         </Tooltip>
       </Td>

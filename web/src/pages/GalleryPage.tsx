@@ -312,7 +312,7 @@ export function GalleryPage() {
                     </>
                   }
                 >
-                  <p className="font-mono text-xs text-fg-muted">api.example.com · verified 3d ago via DNS TXT</p>
+                  <p className="font-mono text-xs text-fg-muted">api.example.com · verified Nov 9, 2026, 10:12 via DNS TXT</p>
                 </DialogContent>
               </Dialog>
               <DropdownMenu>

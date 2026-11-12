@@ -476,11 +476,19 @@ export interface FindingRow {
   is_manual: boolean;
   last_seen_at: string;
   target_hostname: string;
-  /** Reported by its target's latest completed scan (manual findings always
-   *  are) — or, for a finding from an APK analysis, by the latest analysis of
-   *  its app. */
+  /** Still current as of its target's latest completed scan — or, for a
+   *  finding from an APK analysis, the latest analysis of its app: false once
+   *  that run looked for it and no longer observes it. What reports count. */
   in_latest_scan: boolean;
+  /** How it stands with that latest run. The Results panel's "Latest" shows
+   *  what it `reported` (manual findings always count as reported). */
+  latest_run: LatestRun;
 }
+
+/** `not_checked`: the latest run did not report it, but could not have — its
+ *  check did not run, not in full, or only reads a choice of the code. Not
+ *  reported, and not taken as fixed either. */
+export type LatestRun = "reported" | "not_checked" | "no_longer_observed";
 
 /** One way to confirm a fix; `run` is empty for a step done in the app. */
 export interface VerifyStep {
@@ -508,19 +516,6 @@ export interface FindingRemediation {
   engine_advice: string;
 }
 
-export interface ResolutionGuide {
-  id: string;
-  cwe: string;
-  stack: ResolutionStack;
-  title: string;
-  summary: string;
-  short_term: string;
-  permanent_fix: string;
-  code_example: string;
-  code_language: string;
-  references: string[];
-}
-
 // ── Phase 6: reporting ─────────────────────────────────────────────────────
 
 export type ReportKind = "executive" | "technical" | "tracker" | "delta" | "closure";
@@ -543,6 +538,9 @@ export interface Report {
   base_report_id: string | null;
   generated_by_name: string;
   created_at: string;
+  /** The findings it lists, in their status, severity and priority, are still
+   *  what a report of the same scope would list now. */
+  up_to_date: boolean;
 }
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────

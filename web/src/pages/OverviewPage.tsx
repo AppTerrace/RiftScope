@@ -22,7 +22,7 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { absoluteTime, relativeTime, windowPhase } from "@/lib/format";
+import { absoluteTime, dateTime, windowPhase } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, UNRESOLVED_STATUSES } from "@/lib/labels";
 import { targetPath } from "@/lib/nav";
 import type { AuthConfig, Project, FindingRow, Organization, Role, RoleInfo, ScanRow, SystemState, User } from "@/lib/types";
@@ -187,7 +187,7 @@ function RecentScans({ scans }: { scans: ScanRow[] | undefined }) {
                   <span className="flex shrink-0 flex-col items-end gap-0.5">
                     <StatusDot tone={st.tone} label={st.label} pulse={s.status === "running"} />
                     <span className="font-mono text-2xs text-fg-subtle tabular-nums" title={absoluteTime(s.created_at)}>
-                      {relativeTime(s.created_at)}
+                      {dateTime(s.created_at)}
                     </span>
                   </span>
                 </Link>

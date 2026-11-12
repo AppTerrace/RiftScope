@@ -31,7 +31,7 @@ import {
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type {
   NotificationChannel,
@@ -282,7 +282,7 @@ export function NotificationsPage() {
                   <Tr key={d.id} className="align-top">
                     <Td>
                       <time dateTime={d.created_at} title={absoluteTime(d.created_at)} className="font-mono text-xs tabular-nums">
-                        {relativeTime(d.created_at)}
+                        {dateTime(d.created_at)}
                       </time>
                     </Td>
                     <Td className="text-sm text-fg">{d.channel_name}</Td>
@@ -290,7 +290,7 @@ export function NotificationsPage() {
                     <Td>
                       <StatusDot tone={DELIVERY[d.status].dot} label={DELIVERY[d.status].label} />
                       {d.status === "pending" && d.next_attempt_at && (
-                        <div className="font-mono text-2xs text-fg-subtle">next {relativeTime(d.next_attempt_at)}</div>
+                        <div className="font-mono text-2xs text-fg-subtle">next try {dateTime(d.next_attempt_at)}</div>
                       )}
                     </Td>
                     <Td className="font-mono text-xs tabular-nums">

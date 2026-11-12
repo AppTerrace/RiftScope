@@ -6,7 +6,7 @@ import { Button, Field, Input, Panel, PanelHeader, StatusDot, Switch, inputClass
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Target, TargetScanSettings } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
@@ -228,7 +228,7 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
         )}
         {target.scan_settings_updated_at && (
           <p className="font-mono text-2xs text-fg-subtle">
-            Updated {relativeTime(target.scan_settings_updated_at)}
+            Updated {dateTime(target.scan_settings_updated_at)}
           </p>
         )}
       </div>

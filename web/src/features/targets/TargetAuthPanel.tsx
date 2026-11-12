@@ -21,7 +21,7 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { TARGET_AUTH_KIND } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { TargetAuth, TargetAuthKind, TargetAuthTestResult } from "@/lib/types";
@@ -511,7 +511,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
             )}
             {authQ.data?.updated_at && (
               <p className="font-mono text-2xs text-fg-subtle">
-                Updated {relativeTime(authQ.data.updated_at)}
+                Updated {dateTime(authQ.data.updated_at)}
               </p>
             )}
           </>

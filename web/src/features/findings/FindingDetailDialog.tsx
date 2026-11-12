@@ -20,7 +20,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime } from "@/lib/format";
 import { BASELINE_TEST_CLASSES, CONFIDENCE, ENGINE_LABEL, FINDING_STATUS, PRIORITY } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Assignee, Finding, FindingStatus, Priority } from "@/lib/types";
@@ -165,7 +165,7 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
         </Meta>
         <Meta label="Confidence">{CONFIDENCE[f.confidence]}</Meta>
         <Meta label="Observed">
-          <span title={absoluteTime(f.last_seen_at)}>{f.times_seen}× · last {relativeTime(f.last_seen_at)}</span>
+          <span title={absoluteTime(f.last_seen_at)}>{f.times_seen}× · last {dateTime(f.last_seen_at)}</span>
         </Meta>
       </dl>
 
@@ -385,7 +385,7 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
       )}
       {f.last_retest_at && f.retest_reproduced !== null && f.status !== "retest" && (
         <p className="mt-2 text-xs text-fg-muted">
-          Last retest {relativeTime(f.last_retest_at)}:{" "}
+          Last retest {dateTime(f.last_retest_at)} —{" "}
           {f.retest_reproduced ? <span className="text-danger">still present</span> : <span className="text-accent-text">not reproduced (fixed)</span>}
         </p>
       )}

@@ -26,9 +26,12 @@ import { FINDING_SORT } from "./findingSort";
 
 const PAGE_SIZE = 5;
 
-/** "latest": what the target's newest completed scan reported (plus manual
- *  findings), so the results follow the latest run instead of accumulating.
- *  "all": every finding ever recorded, older ones marked "earlier scan". */
+/** "latest": what the target's newest completed scan — or an app's newest
+ *  build — reported (plus manual findings), so the results follow the latest
+ *  run instead of accumulating; its count is the one the run itself shows.
+ *  "all": every finding ever recorded; the ones the latest run did not report
+ *  are marked "earlier scan" (it looked and they were gone) or "not
+ *  re-checked" (it did not look for them, so they are not taken as fixed). */
 type View = "latest" | "all";
 
 /** One target's findings. */
@@ -45,7 +48,10 @@ export function FindingsPanel({ targetId, app = false }: { targetId: string; app
   });
 
   const all = useMemo(() => query.data ?? [], [query.data]);
-  const latest = useMemo(() => all.filter((f) => f.in_latest_scan), [all]);
+  const latest = useMemo(() => all.filter((f) => f.latest_run === "reported"), [all]);
+  // Left out of "latest" because the latest run did not look for them — said
+  // so, so a narrower run does not silently empty the list.
+  const notChecked = useMemo(() => all.filter((f) => f.latest_run === "not_checked").length, [all]);
   const inView = view === "latest" ? latest : all;
   const statuses = useMemo(() => [...new Set(all.map((f) => f.status))], [all]);
   const filtered = useMemo(() => {
@@ -133,6 +139,21 @@ export function FindingsPanel({ targetId, app = false }: { targetId: string; app
           </div>
         </PanelToolbar>
       )}
+      {view === "latest" && notChecked > 0 && (
+        <p className="border-b border-border px-3.5 py-2 text-xs text-fg-muted">
+          {notChecked === 1 ? "1 finding" : `${notChecked} findings`} from an earlier {run}{" "}
+          {notChecked === 1 ? "was" : "were"} not re-checked by the latest one, so{" "}
+          {notChecked === 1 ? "it is" : "they are"} not counted here — nor taken as fixed. See{" "}
+          <button
+            type="button"
+            className="text-fg underline underline-offset-2 hover:opacity-80"
+            onClick={() => filter(setView)("all")}
+          >
+            All history
+          </button>
+          .
+        </p>
+      )}
       <FindingsTable
         rows={paging.pageItems}
         isPending={query.isPending}
@@ -142,7 +163,15 @@ export function FindingsPanel({ targetId, app = false }: { targetId: string; app
         showHost={false}
         sort={sort}
         onSort={toggle}
-        emptyTitle={narrowed ? "No findings match" : view === "latest" && all.length > 0 ? `Latest ${run} is clean` : "No findings"}
+        emptyTitle={
+          narrowed
+            ? "No findings match"
+            : view === "latest" && all.length > 0
+              ? notChecked > 0
+                ? `Latest ${run} reported nothing`
+                : `Latest ${run} is clean`
+              : "No findings"
+        }
         emptyDescription={
           narrowed
             ? "Try a different search or filter."

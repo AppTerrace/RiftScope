@@ -1,12 +1,6 @@
 import { scanStatusLabel } from "@/features/scans/queue";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import type { ScanSchedule, ScanScheduleBody, ScheduleCadence } from "@/lib/types_scans";
-
-/** A relative time for the middle of a sentence ("just now", "in 3 hr."). */
-function rel(iso: string | null, now: number): string {
-  const text = relativeTime(iso, now);
-  return text.charAt(0).toLowerCase() + text.slice(1);
-}
 
 export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 
@@ -73,25 +67,25 @@ export function approvalState(
 }
 
 /** When it runs next, in words — or why it will not. */
-export function nextRunText(s: ScanSchedule, now = Date.now()): string {
+export function nextRunText(s: ScanSchedule): string {
   if (!s.enabled) return s.last_result === "disabled" ? "Disabled" : "Paused";
   if (!s.approved_by || s.approval_problem) return "Will not run until it is approved";
-  return s.next_run_at ? `Next run ${rel(s.next_run_at, now)}` : "Not scheduled";
+  return s.next_run_at ? `Next run ${dateTime(s.next_run_at)}` : "Not scheduled";
 }
 
 /** How the last firing went, in words. */
-export function lastResultText(s: ScanSchedule, now = Date.now()): string {
-  if (s.last_result === "skipped") return `Skipped ${rel(s.last_run_at, now)}: ${s.last_detail}`;
+export function lastResultText(s: ScanSchedule): string {
+  if (s.last_result === "skipped") return `Skipped ${dateTime(s.last_run_at)} · ${s.last_detail}`;
   if (s.last_result === "disabled") return `Disabled itself: ${s.last_detail}`;
   const scan = s.last_scan;
   if (!scan) return "Has not run yet";
-  const when = rel(scan.finished_at ?? scan.created_at, now);
+  const when = dateTime(scan.finished_at ?? scan.created_at);
   if (scan.status !== "completed") {
-    return `Last run ${when}: ${scanStatusLabel(scan)}${scan.error ? ` — ${scan.error}` : ""}`;
+    return `Last run ${when} · ${scanStatusLabel(scan)}${scan.error ? ` — ${scan.error}` : ""}`;
   }
   const c = scan.summary?.counts;
   const changes = c
     ? ` — ${c.new} new, ${c.reopened} reopened, ${c.no_longer_observed} no longer observed`
     : "";
-  return `Last run ${when}: completed, ${scan.findings_total} finding${scan.findings_total === 1 ? "" : "s"}${changes}`;
+  return `Last run ${when} · completed, ${scan.findings_total} finding${scan.findings_total === 1 ? "" : "s"}${changes}`;
 }

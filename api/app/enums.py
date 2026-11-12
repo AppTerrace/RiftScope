@@ -182,6 +182,20 @@ OPEN_FINDING_STATUSES = (
 )
 
 
+class LatestRun(StrEnum):
+    """How a finding stands with its target's latest run — the newest completed
+    scan, or for an app's finding the newest analysis of that app
+    (app/findings_scope.py)."""
+
+    # The run reported it (a manual finding, or one with no run to go by, too).
+    REPORTED = "reported"
+    # The run did not report it, but could not have: its check did not run, or
+    # not in full, or only reads a choice. Not reported, and not taken as fixed.
+    NOT_CHECKED = "not_checked"
+    # The run looked for it and did not find it.
+    NO_LONGER_OBSERVED = "no_longer_observed"
+
+
 class Priority(StrEnum):
     # Remediation priority, proposed from severity × confidence × data sensitivity.
     P1 = "p1"  # urgent

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { EmptyState, ErrorState, Pagination, TableSkeleton, Tooltip } from "@/components/ui";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime } from "@/lib/format";
 import { auditActionLabel, summarizeAuditDetails } from "@/lib/labels";
 import type { AuditPage } from "@/lib/types";
 
@@ -46,7 +46,7 @@ export function AuditTimeline({ targetId }: { targetId: string }) {
             </div>
             <Tooltip content={absoluteTime(e.created_at)}>
               <button type="button" className="shrink-0 cursor-default font-mono text-xs text-fg-muted tabular-nums">
-                {relativeTime(e.created_at)}
+                {dateTime(e.created_at)}
               </button>
             </Tooltip>
           </li>

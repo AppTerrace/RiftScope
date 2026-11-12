@@ -1,7 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
   Bell,
-  BookOpen,
   BrainCircuit,
   Building2,
   Component,
@@ -46,9 +45,6 @@ export const NAV: NavItem[] = [
   { id: "scans", label: "Scans", to: "/scans", icon: Radar, group: "Assess", key: "s",
     permission: "targets:read",
     description: "Plan, approve and track scans; the kill switch lives here" },
-  { id: "resolutions", label: "Resolutions", to: "/resolutions", icon: BookOpen, group: "Assess",
-    key: "r", permission: "findings:read",
-    description: "Remediation guidance keyed by CWE × stack" },
   { id: "suppressions", label: "False-positive rules", to: "/suppressions", icon: BrainCircuit,
     group: "Assess", key: "x", permission: "findings:triage",
     description: "What is already known to be a false alarm, per organization" },

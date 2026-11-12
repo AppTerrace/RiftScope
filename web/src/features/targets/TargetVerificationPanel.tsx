@@ -14,7 +14,7 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime } from "@/lib/format";
 import { VERIFICATION_METHOD, VERIFICATION_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type {
@@ -146,7 +146,7 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
       <div className="space-y-4 px-3.5 py-3">
         {target.verified_at && (
           <p className="font-mono text-2xs text-fg-subtle">
-            Verified via {VERIFICATION_METHOD[target.verification_method!]} · {relativeTime(target.verified_at)}
+            Verified via {VERIFICATION_METHOD[target.verification_method!]} · {dateTime(target.verified_at)}
           </p>
         )}
 
@@ -296,7 +296,7 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
                     </span>
                     <span className="text-fg-subtle"> — {a.detail}</span>
                     <div className="font-mono text-2xs text-fg-subtle" title={absoluteTime(a.created_at)}>
-                      {relativeTime(a.created_at)}
+                      {dateTime(a.created_at)}
                     </div>
                   </div>
                 </li>

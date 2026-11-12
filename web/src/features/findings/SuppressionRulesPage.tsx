@@ -23,7 +23,7 @@ import {
   Tr,
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { SuppressionRule } from "@/lib/types_platform";
 
@@ -133,7 +133,7 @@ export function SuppressionRulesPage() {
                     <Td>
                       <p className="text-sm break-words">{r.reason}</p>
                       <p className="mt-0.5 font-mono text-2xs text-fg-subtle" title={absoluteTime(r.created_at)}>
-                        {r.created_by_name} · {relativeTime(r.created_at)}
+                        {r.created_by_name} · {dateTime(r.created_at)}
                       </p>
                     </Td>
                     <Td className="text-right font-mono text-xs tabular-nums">{r.suppressed_findings}</Td>

@@ -22,7 +22,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Target } from "@/lib/types";
 import type { ApkAnalysis, ApkAnalysisDetail } from "@/lib/types_apk";
@@ -155,7 +155,7 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
                     <button
                       type="button"
                       className="block text-left font-mono text-xs text-fg hover:underline"
-                      aria-label={`Open the analysis of build ${versionLabel(a)}, ${relativeTime(a.created_at)}`}
+                      aria-label={`Open the analysis of build ${versionLabel(a)}, ${dateTime(a.created_at)}`}
                       onClick={(e) => {
                         e.stopPropagation();
                         setOpenId(a.id);
@@ -190,7 +190,7 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
                     {a.min_sdk ?? "—"} → {a.target_sdk ?? "—"}
                   </Td>
                   <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
-                    {relativeTime(a.created_at)}
+                    {dateTime(a.created_at)}
                   </Td>
                 </Tr>
               ))}

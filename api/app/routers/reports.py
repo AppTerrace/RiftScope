@@ -14,6 +14,7 @@ from app.enums import ReportKind
 from app.models import Project, Report, Target, User
 from app.offline import service as offline_service
 from app.rbac import Permission
+from app.reporting import freshness
 from app.reporting.generate import ReportFormatError, generate
 from app.reporting.pdf import PdfUnavailable
 from app.schemas import ReportGenerateIn, ReportOut
@@ -64,7 +65,9 @@ def _covers(scope_targets: list[dict] | None, targets: list[Target] | None) -> b
 def list_reports(project_id: uuid.UUID, user: Reader, db: DbSession) -> list[ReportOut]:
     get_project_or_404(db, user, project_id)
     stmt = select(Report).where(Report.project_id == project_id).order_by(Report.created_at.desc())
-    return [report_out(r) for r in db.scalars(stmt)]
+    reports = list(db.scalars(stmt))
+    current = freshness.current_findings(db, project_id) if reports else {}
+    return [report_out(r, freshness.up_to_date(r, current)) for r in reports]
 
 
 @router.post(
@@ -166,7 +169,9 @@ def _get_report(db: DbSession, user: User, report_id: uuid.UUID, with_data: bool
 
 @router.get("/reports/{report_id}", response_model=ReportOut)
 def get_report(report_id: uuid.UUID, user: Reader, db: DbSession) -> ReportOut:
-    return report_out(_get_report(db, user, report_id))
+    report = _get_report(db, user, report_id)
+    current = freshness.current_findings(db, report.project_id)
+    return report_out(report, freshness.up_to_date(report, current))
 
 
 @router.get("/reports/{report_id}/download")

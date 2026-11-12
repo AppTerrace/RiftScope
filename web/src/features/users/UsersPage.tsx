@@ -38,7 +38,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Organization, Role, User } from "@/lib/types";
 
@@ -261,7 +261,7 @@ export function UsersPage() {
                           title={absoluteTime(u.last_login_at)}
                           className="font-mono text-xs text-fg-muted tabular-nums"
                         >
-                          {relativeTime(u.last_login_at)}
+                          {dateTime(u.last_login_at)}
                         </time>
                         <span className="sr-only">, {absoluteTime(u.last_login_at)}</span>
                       </Td>

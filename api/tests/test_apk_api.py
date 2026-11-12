@@ -421,6 +421,11 @@ def test_a_fixed_build_lists_what_is_gone_and_closes_nothing(tester, db, make_ap
     assert rows["debuggable"]["in_latest_scan"] is False
     assert rows["exported:service:com.example.app.Sync"]["in_latest_scan"] is True
     assert rows["secret:stripe_secret_key"]["in_latest_scan"] is True
+    assert {p: r["latest_run"] for p, r in rows.items()} == {
+        "debuggable": "no_longer_observed",
+        "exported:service:com.example.app.Sync": "reported",
+        "secret:stripe_secret_key": "reported",
+    }
 
 
 def test_a_finding_closed_as_fixed_that_is_back_is_reopened(tester, db, make_app):
@@ -488,6 +493,9 @@ def test_an_incomplete_check_does_not_make_its_findings_look_fixed(
     assert second["summary"]["counts"]["not_checked"] == 1
     rows = {r["param"]: r for r in tester.get(f"/api/targets/{target.id}/findings").json()}
     assert rows["secret:stripe_secret_key"]["in_latest_scan"] is True
+    # Not this build's finding, though: its "Latest build" leaves it out.
+    assert rows["secret:stripe_secret_key"]["latest_run"] == "not_checked"
+    assert sum(r["latest_run"] == "reported" for r in rows.values()) == second["findings_total"]
 
 
 # ── Fitting in with the rest ─────────────────────────────────────────────────
@@ -999,6 +1007,7 @@ def test_upgrading_the_library_shows_the_cve_as_gone(tester, db, make_app, feed)
     ]
     (row,) = tester.get(f"/api/targets/{target.id}/findings").json()
     assert row["in_latest_scan"] is False
+    assert row["latest_run"] == "no_longer_observed"
 
 
 def test_a_new_cve_arrives_with_a_newer_feed_not_with_new_code(tester, db, make_app, feed):
@@ -1027,6 +1036,7 @@ def test_without_a_feed_the_check_is_skipped_and_nothing_looks_fixed(tester, db,
     assert (counts["no_longer_observed"], counts["not_checked"]) == (0, 1)
     (row,) = tester.get(f"/api/targets/{target.id}/findings").json()
     assert row["in_latest_scan"] is True
+    assert row["latest_run"] == "not_checked"
 
 
 def test_an_imported_cve_bundle_is_what_the_apk_is_matched_against(make_user, login, db, make_app):

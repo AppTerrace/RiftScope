@@ -30,6 +30,7 @@ const row = (over: Partial<FindingRow>): FindingRow => ({
   last_seen_at: "2026-10-27T12:00:00Z",
   target_hostname: "shop.example",
   in_latest_scan: true,
+  latest_run: "reported",
   ...over,
 });
 

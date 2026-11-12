@@ -5,8 +5,6 @@ import {
   Crosshair,
   FileText,
   Play,
-  ShieldCheck,
-  Smartphone,
   SquarePen,
   Swords,
   Upload,
@@ -42,23 +40,18 @@ import {
   Td,
   Th,
   Thead,
-  Tooltip,
   Tr,
 } from "@/components/ui";
 import { TrackerPanel } from "@/features/projects/TrackerPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
 import { PendingLetters, VerifyWithLetterDialog } from "@/features/targets/SharedLetter";
+import { TargetAddress } from "@/features/targets/TargetAddress";
+import { TargetSubtitle, TargetTypeLabel } from "@/features/targets/TargetTypeLabel";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, displayAddress, relativeTime } from "@/lib/format";
-import {
-  CRITICALITY,
-  PROJECT_STATUS,
-  SCAN_STATUS,
-  TARGET_TYPE,
-  VERIFICATION_STATUS,
-} from "@/lib/labels";
+import { absoluteTime, dateTime, displayAddress } from "@/lib/format";
+import { CRITICALITY, PROJECT_STATUS, SCAN_STATUS, VERIFICATION_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import { targetPath } from "@/lib/nav";
 import type { Project } from "@/lib/types";
@@ -597,10 +590,12 @@ function TargetsPanel({ project: e }: { project: Project }) {
           )}
           <Table
             // Spelled out, not computed: Tailwind only generates classes it can read in the source.
+            // Narrower, in this order: Last scan, Type (then said under the
+            // address instead), Verification.
             className={
               canSelect
-                ? "@max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden"
-                : "@max-2xl:[&_tr>*:nth-child(4)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
+                ? "@max-2xl:[&_tr>*:nth-child(6)]:hidden @max-xl:[&_tr>*:nth-child(3)]:hidden @max-lg:[&_tr>*:nth-child(4)]:hidden"
+                : "@max-2xl:[&_tr>*:nth-child(5)]:hidden @max-xl:[&_tr>*:nth-child(2)]:hidden @max-lg:[&_tr>*:nth-child(3)]:hidden"
             }
             framed={false}
           >
@@ -617,10 +612,10 @@ function TargetsPanel({ project: e }: { project: Project }) {
                   </Th>
                 )}
                 <Th>Target</Th>
+                <Th>Type</Th>
                 <Th>Verification</Th>
                 <Th>Open findings</Th>
                 <Th>Last scan</Th>
-                <Th className="text-right">Gate</Th>
               </Tr>
             </Thead>
             <Tbody>
@@ -647,12 +642,12 @@ function TargetsPanel({ project: e }: { project: Project }) {
                         className="font-mono text-xs text-fg hover:underline"
                         onClick={(ev) => ev.stopPropagation()}
                       >
-                        {displayAddress(t.base_url)}
+                        <TargetAddress baseUrl={t.base_url} />
                       </Link>
-                      <div className="text-xs text-fg-subtle">
-                        {t.label ? `${t.label} · ` : ""}
-                        {TARGET_TYPE[t.type]}
-                      </div>
+                      <TargetSubtitle label={t.label} type={t.type} />
+                    </Td>
+                    <Td>
+                      <TargetTypeLabel type={t.type} />
                     </Td>
                     <Td>
                       {app ? (
@@ -672,33 +667,12 @@ function TargetsPanel({ project: e }: { project: Project }) {
                           <div className="text-xs text-fg">
                             {app ? "Analysed" : SCAN_STATUS[t.last_scan_status].label}
                           </div>
-                          <div className="font-mono text-2xs text-fg-subtle tabular-nums">
-                            {relativeTime(t.last_scan_at)}
+                          <div className="font-mono text-2xs whitespace-nowrap text-fg-subtle tabular-nums">
+                            {dateTime(t.last_scan_at)}
                           </div>
                         </div>
                       ) : (
                         <span className="text-xs text-fg-subtle">Never</span>
-                      )}
-                    </Td>
-                    <Td className="text-right">
-                      {app ? (
-                        <Tooltip content={t.gate_reasons.join(" · ")}>
-                          <span>
-                            <Badge tone="outline">
-                              <Smartphone /> static analysis
-                            </Badge>
-                          </span>
-                        </Tooltip>
-                      ) : t.actionable ? (
-                        <Badge tone="accent">
-                          <ShieldCheck /> actionable
-                        </Badge>
-                      ) : (
-                        <Tooltip content={t.gate_reasons.join(" · ")}>
-                          <span>
-                            <Badge tone="outline">locked</Badge>
-                          </span>
-                        </Tooltip>
                       )}
                     </Td>
                   </Tr>

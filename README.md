@@ -233,7 +233,11 @@ The `/gallery` page renders every token and component.
     closed as fixed that shows up again is **reopened** (a regression);
   - a finding counts as "no longer observed" only when the latest scan could
     have seen it — a Quick, Passive, Focus or partial run does not make the
-    findings it did not look for disappear from reports;
+    findings it did not look for disappear from reports. A target's
+    **Latest scan** lists what that run reported, as many findings as its
+    own count; what it did not look for is under **All history**, marked
+    *not re-checked* (and *earlier scan* what it looked for and no longer
+    saw);
   - a **retest** uses the same probe lists and header rules as a scan, and is
     inconclusive (not "fixed") when the target did not answer;
 - **Authenticated scanning** *(done)*: a target's owner can give the scanner
@@ -293,6 +297,14 @@ The `/gallery` page renders every token and component.
   chosen targets diffs against a prior report that covered all of them (the
   latest such report by default) and reads only their part of it, so the other
   targets' findings are not counted as gone.
+- **Reports panel**: the project page lists the newest of each report (one
+  kind, format, language and set of targets) as *Up to date* or *Outdated* —
+  outdated once the findings a report of that scope would list now, or their
+  status, severity or priority, differ from what it recorded
+  (`up_to_date` on each report; `api/app/reporting/freshness.py`). An outdated
+  one is **Regenerate**d with the same settings in one click. **Generate
+  report** opens on the kind picked from its menu, and every file generated
+  before is under **History**, five to a page.
 
 - **Report design: "Signal"** *(done)*: the PDF, Word and Excel reports share
   one look, the product's own: near-black covers and bands, warm paper and the
@@ -400,18 +412,21 @@ The `/gallery` page renders every token and component.
 
   Findings are the app target's findings (`engine: apk`) with the check's own
   fix advice, and are triaged, reported and tracked like any other; in reports
-  the app's builds stand where another target's scans do. Uploading the
-  next build re-observes them: nothing is duplicated, a human-confirmed
-  severity stands, and a finding closed as fixed that is back is reopened.
-  What the new build no longer shows is listed and marked *earlier build* —
-  closing it stays a person's decision — and reports follow the latest build
-  of each app. The file is treated as hostile: reads are bounded per entry and
-  in total (a ZIP bomb stops at the budget), parsers refuse rather than crash,
-  and a part that could not be read makes its check *incomplete*, never
-  clean. `RS_APK_MAX_MB` (200) and `RS_APK_ANALYSIS_SECONDS` (120) bound an
-  upload; two analyses run at a time. The web app sends the APK in pieces
-  (see **Large uploads** below); sending it as the `file` of one request
-  still works, for scripts and API tokens.
+  the app's builds stand where another target's scans do. Uploading the next
+  build re-observes them: nothing is duplicated, a human-confirmed severity
+  stands, and a finding closed as fixed that is back is reopened. What the new
+  build no longer shows is listed and marked *earlier build* — closing it
+  stays a person's decision — and reports follow the latest build of each app.
+  The app's **Latest build** is what its newest build reported, as many
+  findings as that build's count; one an earlier build reported that the
+  newest did not look for (see *not checked* below) is under **All history**,
+  marked *not re-checked*. The file is treated as hostile: reads are bounded
+  per entry and in total (a ZIP bomb stops at the budget), parsers refuse
+  rather than crash, and a part that could not be read makes its check
+  *incomplete*, never clean. `RS_APK_MAX_MB` (200) and
+  `RS_APK_ANALYSIS_SECONDS` (120) bound an upload; two analyses run at a time.
+  The web app sends the APK in pieces (see **Large uploads** below); sending
+  it as the `file` of one request still works, for scripts and API tokens.
 
   - **Components** — third-party libraries the app bundles that have a known
     CVE. The libraries and their versions are read from the markers builds
