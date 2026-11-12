@@ -51,7 +51,8 @@ def require_human(request: Request, _: CurrentUser) -> None:
     Applied to every approval and grant route — approving or rejecting a scan
     plan, an ownership letter or an AI proposal, accepting a risk, granting
     destructive testing, resuming after the kill switch, managing users, and
-    creating API tokens — so a pipeline can plan and read but never approve."""
+    creating API tokens — so a pipeline can plan and read but never approve.
+    Deleting a project, which cannot be undone, is kept to a person too."""
     if api_tokens.request_token(request) is not None:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,

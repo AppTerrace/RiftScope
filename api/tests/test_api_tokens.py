@@ -276,6 +276,9 @@ HUMAN_ONLY = {
     # Not an approval, but it answers with a session: a token must not be able
     # to turn itself into a signed-in person by guessing the password.
     ("POST", "/api/auth/password"),
+    # Not an approval either, but it cannot be undone: a leaked token must not
+    # be able to erase a project and everything recorded under it.
+    ("DELETE", "/api/projects/{project_id}"),
 }
 
 
