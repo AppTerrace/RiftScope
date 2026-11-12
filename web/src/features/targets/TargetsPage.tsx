@@ -25,12 +25,12 @@ import {
 } from "@/components/ui";
 import { targetPath } from "@/lib/nav";
 import { api } from "@/lib/api";
-import { displayAddress } from "@/lib/format";
 import { TARGET_TYPE, VERIFICATION_STATUS } from "@/lib/labels";
 import type { TargetRow } from "@/lib/types_ext";
 import { usePagination } from "@/lib/usePagination";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
 import { useSort } from "@/lib/useSort";
+import { TargetAddress } from "./TargetAddress";
 import { TargetSubtitle, TargetTypeLabel } from "./TargetTypeLabel";
 
 const FILTERS = ["all", "actionable", "locked", "unverified"] as const;
@@ -159,7 +159,7 @@ export function TargetsPage() {
                           to={targetPath(t.project_id, t.id)}
                           className="font-mono text-xs text-fg hover:underline"
                         >
-                          {displayAddress(t.base_url)}
+                          <TargetAddress baseUrl={t.base_url} />
                         </Link>
                         <TargetSubtitle label={t.label} type={t.type} />
                       </Td>

@@ -49,6 +49,7 @@ import { TrackerPanel } from "@/features/projects/TrackerPanel";
 import { ReportsPanel } from "@/features/reports/ReportsPanel";
 import { AddTargetsDialog } from "@/features/targets/AddTargetsDialog";
 import { PendingLetters, VerifyWithLetterDialog } from "@/features/targets/SharedLetter";
+import { TargetAddress } from "@/features/targets/TargetAddress";
 import { TargetSubtitle, TargetTypeLabel } from "@/features/targets/TargetTypeLabel";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
@@ -646,7 +647,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
                         className="font-mono text-xs text-fg hover:underline"
                         onClick={(ev) => ev.stopPropagation()}
                       >
-                        {displayAddress(t.base_url)}
+                        <TargetAddress baseUrl={t.base_url} />
                       </Link>
                       <TargetSubtitle label={t.label} type={t.type} />
                     </Td>
