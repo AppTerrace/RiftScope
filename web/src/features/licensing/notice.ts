@@ -1,18 +1,22 @@
 import { calendarDate } from "@/lib/format";
 import type { Entitlements, LimitKey } from "@/lib/types_ext";
-import { LIMITS, licenseName, TERM_LABEL } from "./editions";
+import { days, LIMITS, licenseName, TERM_LABEL } from "./editions";
 
 export interface LicenseNotice {
   /** Changes when the situation does, so a banner put away comes back then. */
   key: string;
   text: string;
-  /** Lost features (expired, invalid) read as danger; grace and limits stay calm. */
+  /** Lost features (expired, invalid, not activated) read as danger; grace,
+   *  activation still to do and limits stay calm. */
   tone: "danger" | "neutral";
 }
 
 /** Limits that refuse additions. Concurrent scans only queue, so a busy
  *  install is not warned about them. */
 const WARNED: LimitKey[] = ["seats", "active_targets", "organizations"];
+
+/** Activation still to do is mentioned once this few days are left. */
+const ACTIVATION_WARN_DAYS = 7;
 
 /** At 90% or more of a limit, or over it. A limit of one in use is the
  *  edition as designed (Community and Standard have one organization), not a
@@ -22,17 +26,37 @@ function near(u: { used: number; max: number } | undefined): boolean {
   return u.used > u.max || (u.max > 1 && u.used >= u.max * 0.9);
 }
 
+/** The license is not yet bound to this installation and must be: it works
+ *  some days more, or the install runs as Community until it is. */
+export function notActivated(e: Entitlements): boolean {
+  return e.state === "unactivated" || e.activation === "pending" || e.activation === "overdue";
+}
+
 /** What the app-wide banner says, or null for no banner: only while the
- *  license is in grace, expired or invalid, or a limit is at 90% or more. */
+ *  license is in grace, expired, invalid or not activated, activation has a
+ *  week or less left, or a limit is at 90% or more. */
 export function licenseNotice(e: Entitlements | null): LicenseNotice | null {
   if (!e) return null;
-  if (e.state === "grace") {
-    const n = e.grace_days_left ?? 0;
+  const name = e.edition === "legacy" ? "" : `${e.edition_label} `;
+  // Whichever runs out first: the days to activate, or the grace.
+  const grace = e.state === "grace" ? (e.grace_days_left ?? 0) : null;
+  const left = e.activation === "pending" ? e.activation_days_left : null;
+  if (left != null && left <= ACTIVATION_WARN_DAYS && (grace === null || left < grace)) {
     return {
-      key: `grace:${n}`,
+      key: `activation:${left}`,
       tone: "neutral",
-      text: `The ${e.edition === "legacy" ? "" : `${e.edition_label} `}license has expired: ${n} day${n === 1 ? "" : "s"} of grace left, then RiftScope runs as Community.`,
+      text: `The ${name}license is not activated: ${days(left)} left, then RiftScope runs as Community.`,
     };
+  }
+  if (grace !== null) {
+    return {
+      key: `grace:${grace}`,
+      tone: "neutral",
+      text: `The ${name}license has expired: ${days(grace)} of grace left, then RiftScope runs as Community.`,
+    };
+  }
+  if (e.state === "unactivated") {
+    return { key: "unactivated", tone: "danger", text: "The license is not activated: running as Community." };
   }
   if (e.state === "expired") {
     return { key: "expired", tone: "danger", text: "The license has expired: running as Community." };
@@ -61,6 +85,9 @@ export function editionSummary(e: Entitlements): string {
     if (e.updates_until) parts.push(`updates until ${calendarDate(e.updates_until)}`);
   } else if (e.expires_at) {
     parts.push(`until ${calendarDate(e.expires_at)}`);
+  }
+  if (e.activation === "pending") {
+    parts.push(e.activation_days_left != null ? `activate within ${days(e.activation_days_left)}` : "not activated");
   }
   return parts.join(" · ");
 }

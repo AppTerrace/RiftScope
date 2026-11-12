@@ -18,9 +18,10 @@ function readDismissed(): string | null {
   }
 }
 
-/** The app-wide license banner: while the license is in grace, expired or
- *  invalid, or a limit that refuses additions is at 90% or more. Put away, it
- *  stays away until the situation changes. */
+/** The app-wide license banner, for every staff user: while the license is in
+ *  grace, expired, invalid or not activated, has a week or less left to
+ *  activate, or a limit that refuses additions is at 90% or more. Admins get a
+ *  link to Licensing. Put away, it stays away until the situation changes. */
 export function LicenseBanner() {
   const { can } = useAuth();
   const ent = useEntitlements();

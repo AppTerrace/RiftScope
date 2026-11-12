@@ -58,6 +58,8 @@ export function entitlements(
     term: licensed ? "subscription" : null,
     state: licensed ? "valid" : "unlicensed",
     licensed,
+    activation: licensed ? "not_required" : "none",
+    activation_days_left: null,
     features: [...FEATURES[edition]!].sort(),
     limits: {
       seats: { used: 1, max: seats },

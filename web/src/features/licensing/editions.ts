@@ -32,6 +32,11 @@ export const EDITION_RANK: Record<Edition, number> = {
   legacy: 3,
 };
 
+/** "1 day", "12 days". */
+export function days(n: number): string {
+  return `${n} day${n === 1 ? "" : "s"}`;
+}
+
 export const TERM_LABEL: Record<LicenseTerm, string> = {
   subscription: "Subscription",
   perpetual: "Perpetual",

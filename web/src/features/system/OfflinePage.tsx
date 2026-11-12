@@ -35,28 +35,38 @@ import {
   UsageMeter,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { ActivationPanel } from "@/features/licensing/ActivationPanel";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
-import { addOnLabel, EDITION_RANK, FEATURES, LIMITS, neededLabel, TERM_LABEL } from "@/features/licensing/editions";
-import { ENTITLEMENTS_KEY, useEntitlements } from "@/features/licensing/useEntitlements";
+import { addOnLabel, days, EDITION_RANK, FEATURES, LIMITS, neededLabel, TERM_LABEL } from "@/features/licensing/editions";
+import { InstallLicense } from "@/features/licensing/InstallLicense";
+import { awaitsActivation, useActivation } from "@/features/licensing/license";
+import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { api, ApiError } from "@/lib/api";
 import { calendarDate, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
-import type { Entitlements, LicenseState, LicenseStatus, OfflineBundle, OfflineStatus } from "@/lib/types_ext";
+import type { EntitlementState, Entitlements, LicenseStatus, OfflineBundle, OfflineStatus } from "@/lib/types_ext";
 import { uploadInPieces, uploadProgressLabel, type UploadProgress } from "@/lib/upload";
 
 /* Entitlement state, expressed by shape and text — never hue alone. Error
    states borrow the base danger color; grace stays chromatically calm (the
    design system reserves semantic hues for finding severity). */
 const STATE: Record<
-  LicenseState,
+  EntitlementState,
   { label: string; dot: "accent" | "neutral" | "danger" | "pending"; badge: "accent" | "outline" | "danger" }
 > = {
   valid: { label: "Licensed", dot: "accent", badge: "accent" },
   grace: { label: "Grace period", dot: "pending", badge: "outline" },
   expired: { label: "Expired", dot: "danger", badge: "danger" },
   invalid: { label: "Invalid", dot: "danger", badge: "danger" },
+  unactivated: { label: "Not activated", dot: "danger", badge: "danger" },
   unlicensed: { label: "Unlicensed", dot: "neutral", badge: "outline" },
 };
+
+/** The license's state as the page shows it: once its activation is overdue
+ *  it is not in force, whatever its own dates say. */
+function shownState(l: LicenseStatus): EntitlementState {
+  return l.activation === "overdue" ? "unactivated" : l.state;
+}
 
 const KIND_LABEL: Record<string, string> = {
   nvd_cve: "NVD CVE feed",
@@ -67,10 +77,12 @@ const KIND_LABEL: Record<string, string> = {
 /** The edition tile's second line: how long the license runs. */
 function termLine(l: LicenseStatus): string {
   if (!l.installed) return "No license installed";
-  if (l.state === "expired" || l.state === "invalid") return "Running as Community";
-  if (l.state === "grace") {
-    const n = l.grace_days_left ?? 0;
-    return `Expired · ${n} day${n === 1 ? "" : "s"} of grace left`;
+  const state = shownState(l);
+  if (state === "unactivated") return "Running as Community until activated";
+  if (state === "expired" || state === "invalid") return "Running as Community";
+  if (state === "grace") return `Expired · ${days(l.grace_days_left ?? 0)} of grace left`;
+  if (l.activation === "pending" && l.activation_days_left != null) {
+    return `Activate within ${days(l.activation_days_left)}`;
   }
   if (l.term === "perpetual") return "Perpetual · never expires";
   const term = l.term ? TERM_LABEL[l.term] : "License";
@@ -90,9 +102,12 @@ export function OfflinePage() {
     queryKey: ["offline-bundles"],
     queryFn: () => api.get<OfflineBundle[]>("/system/bundles"),
   });
+  const activation = useActivation({ enabled: canManage });
 
   const data = status.data;
   const license = data?.license;
+  const activationState = activation.data?.status ?? license?.activation;
+  const shown = license ? STATE[shownState(license)] : null;
   const targets = ent.data?.limits.active_targets ?? {
     used: license?.targets_used ?? 0,
     max: license?.target_cap ?? 0,
@@ -103,7 +118,7 @@ export function OfflinePage() {
       <PageHeader
         eyebrow="System"
         title="Licensing & Offline"
-        description="The edition this install runs and the vulnerability content it uses, both verified offline against the vendor's signature. RiftScope never phones home: updates arrive as signed bundles, and the license is a signed file."
+        description="The edition this install runs and the vulnerability content it uses, both verified offline against the vendor's signature. RiftScope never phones home: updates arrive as signed bundles, and the license is a signed file or key."
         actions={
           data?.air_gapped ? (
             <Badge tone="outline" mono>
@@ -125,10 +140,11 @@ export function OfflinePage() {
                 label="Edition"
                 loading={status.isPending}
                 value={
-                  license && (
+                  license &&
+                  shown && (
                     <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       {license.edition_label}
-                      <StatusDot tone={STATE[license.state].dot} label={STATE[license.state].label} />
+                      <StatusDot tone={shown.dot} label={shown.label} />
                     </span>
                   )
                 }
@@ -166,21 +182,7 @@ export function OfflinePage() {
 
             {/* License */}
             <Panel>
-              <PanelHeader
-                eyebrow="Entitlement"
-                title="License"
-                actions={
-                  canManage && (
-                    <UploadButton
-                      label="Install license"
-                      accept=".riftlicense,application/json,.json"
-                      path="/system/license"
-                      queryKeys={[["offline"], [...ENTITLEMENTS_KEY]]}
-                      successTone="license"
-                    />
-                  )
-                }
-              />
+              <PanelHeader eyebrow="Entitlement" title="License" actions={canManage && <InstallLicense />} />
               {status.isPending || !license ? (
                 <PanelBody>
                   <TableSkeleton rows={2} cols={2} />
@@ -189,6 +191,9 @@ export function OfflinePage() {
                 <LicenseDetails license={license} />
               )}
             </Panel>
+
+            {/* Binding the license to this installation, while that is still to do */}
+            {license && canManage && awaitsActivation(activationState) && <ActivationPanel license={license} />}
 
             {/* What the edition in force includes */}
             {license && <EditionPanel license={license} ent={ent.data} />}
@@ -199,13 +204,20 @@ export function OfflinePage() {
                 <PanelHeader eyebrow="Installation" title="This installation" />
                 <PanelBody className="space-y-2">
                   <CopyField label="Installation ID" value={data.installation_id} />
-                  <p className="text-xs text-fg-subtle">
-                    Send this to your vendor to bind an offline license.
-                    {license?.instance &&
-                      (license.instance === data.installation_id
-                        ? " The installed license is bound to it."
-                        : ` The installed license is bound to ${license.instance}.`)}
-                  </p>
+                  {activationState === "activated" ? (
+                    <p className="flex items-center gap-1.5 text-xs text-fg-muted">
+                      <BadgeCheck className="size-3.5 shrink-0 text-accent-text" aria-hidden />
+                      Activated for this installation
+                    </p>
+                  ) : (
+                    <p className="text-xs text-fg-subtle">
+                      Send this to your vendor to bind an offline license.
+                      {license?.instance &&
+                        (license.instance === data.installation_id
+                          ? " The installed license is bound to it."
+                          : ` The installed license is bound to ${license.instance}.`)}
+                    </p>
+                  )}
                 </PanelBody>
               </Panel>
             )}
@@ -219,14 +231,7 @@ export function OfflinePage() {
                   canManage && (
                     <>
                       <EditionBadge feature="content.updates" />
-                      <UploadButton
-                        label="Import bundle"
-                        accept=".riftbundle,.gz,application/gzip"
-                        path="/system/bundles"
-                        queryKeys={[["offline"], ["offline-bundles"]]}
-                        successTone="bundle"
-                        disabled={!ent.has("content.updates")}
-                      />
+                      <ImportBundleButton disabled={!ent.has("content.updates")} />
                     </>
                   )
                 }
@@ -333,9 +338,10 @@ function StatTile({
 
 /** The state of the license, then what it says about itself. */
 function LicenseDetails({ license }: { license: LicenseStatus }) {
-  const s = STATE[license.state];
-  const fallenBack = license.state === "expired" || license.state === "invalid";
-  const warn = license.state === "grace" || fallenBack;
+  const state = shownState(license);
+  const s = STATE[state];
+  const fallenBack = state === "expired" || state === "invalid" || state === "unactivated";
+  const warn = state === "grace" || fallenBack;
   const perpetual = license.term === "perpetual";
   return (
     <PanelBody className="space-y-3.5">
@@ -370,12 +376,10 @@ function LicenseDetails({ license }: { license: LicenseStatus }) {
               </Badge>
             )}
             {fallenBack && <span className="text-xs text-fg-muted">running as Community</span>}
-            {license.state === "grace" && license.grace_days_left != null && (
-              <span className="text-xs text-fg-muted">
-                {license.grace_days_left} day{license.grace_days_left === 1 ? "" : "s"} of grace left
-              </span>
+            {state === "grace" && license.grace_days_left != null && (
+              <span className="text-xs text-fg-muted">{days(license.grace_days_left)} of grace left</span>
             )}
-            {license.state === "valid" && !perpetual && license.days_to_expiry != null && (
+            {state === "valid" && !perpetual && license.days_to_expiry != null && (
               <span className="text-xs text-fg-muted">
                 {license.term === "trial" ? "ends" : "expires"} in {license.days_to_expiry} day
                 {license.days_to_expiry === 1 ? "" : "s"}
@@ -389,7 +393,7 @@ function LicenseDetails({ license }: { license: LicenseStatus }) {
               Standard, Professional or Enterprise.
             </p>
           )}
-          {license.state === "valid" && license.term === "trial" && (
+          {state === "valid" && license.term === "trial" && (
             <p className="mt-1 text-xs text-fg-subtle">A trial marks every PDF and Word report.</p>
           )}
         </div>
@@ -410,6 +414,8 @@ function LicenseDetails({ license }: { license: LicenseStatus }) {
               value={
                 license.instance ? (
                   <span className="font-mono text-xs break-all">{license.instance}</span>
+                ) : awaitsActivation(license.activation) ? (
+                  "Not activated"
                 ) : (
                   "Any installation"
                 )
@@ -569,48 +575,23 @@ function Detail({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-function UploadButton({
-  label,
-  accept,
-  path,
-  queryKeys,
-  successTone,
-  disabled,
-}: {
-  label: string;
-  accept: string;
-  path: string;
-  queryKeys: string[][];
-  successTone: "license" | "bundle";
-  disabled?: boolean;
-}) {
+/** Import bundle. A license is a few kilobytes (see InstallLicense); a bundle
+ *  can be gigabytes, so it goes in pieces: no single request is big or slow
+ *  enough for a proxy to end it. */
+function ImportBundleButton({ disabled }: { disabled?: boolean }) {
   const qc = useQueryClient();
   const ref = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
 
   const upload = useMutation({
-    // A license is a few kilobytes. A bundle can be gigabytes, so it goes in
-    // pieces: no single request is big or slow enough for a proxy to end it.
-    mutationFn: (file: File): Promise<LicenseStatus | OfflineBundle> =>
-      successTone === "bundle"
-        ? uploadInPieces<OfflineBundle>("bundle", path, file, setProgress)
-        : api.postFile<LicenseStatus>(path, file),
+    mutationFn: (file: File) => uploadInPieces<OfflineBundle>("bundle", "/system/bundles", file, setProgress),
     onSettled: () => setProgress(null),
-    onSuccess: (res) => {
-      for (const key of queryKeys) qc.invalidateQueries({ queryKey: key });
-      if (successTone === "license") {
-        const l = res as LicenseStatus;
-        toast(`${l.edition_label ?? "License"} license installed for ${l.org ?? "organization"}`, {
-          tone: l.state === "expired" ? "error" : "success",
-          description: l.message,
-        });
-      } else {
-        const b = res as OfflineBundle;
-        toast(`Bundle ${b.bundle_version} imported`, {
-          tone: "success",
-          description: "Signature verified; content installed and marked active.",
-        });
-      }
+    onSuccess: (b) => {
+      for (const key of [["offline"], ["offline-bundles"]]) qc.invalidateQueries({ queryKey: key });
+      toast(`Bundle ${b.bundle_version} imported`, {
+        tone: "success",
+        description: "Signature verified; content installed and marked active.",
+      });
     },
     onError: (e) =>
       toast("Rejected", { tone: "error", description: (e as ApiError).message }),
@@ -621,7 +602,7 @@ function UploadButton({
       <input
         ref={ref}
         type="file"
-        accept={accept}
+        accept=".riftbundle,.gz,application/gzip"
         className="hidden"
         onChange={(ev) => {
           const f = ev.target.files?.[0];
@@ -638,7 +619,7 @@ function UploadButton({
       >
         <Upload />{" "}
         {progress === null
-          ? label
+          ? "Import bundle"
           : progress.phase === "uploading"
             ? `Uploading ${uploadProgressLabel(progress)}`
             : "Verifying and importing…"}

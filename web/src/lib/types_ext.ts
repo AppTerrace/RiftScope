@@ -20,6 +20,16 @@ export interface TargetSummary extends TargetRow {
 
 export type LicenseState = "valid" | "grace" | "expired" | "invalid" | "unlicensed";
 
+/** The state the entitlements report: the license's, or "unactivated" when a
+ *  license that must be activated was not within its 30 days, so the install
+ *  runs as Community until it is (docs/licensing.md §8). */
+export type EntitlementState = LicenseState | "unactivated";
+
+/** Binding the license to this installation (docs/licensing.md §8): "none"
+ *  without a license in force; "pending" works for some days more; "overdue"
+ *  runs as Community until activated; "activated" is bound to this one. */
+export type ActivationState = "none" | "not_required" | "pending" | "overdue" | "activated";
+
 /** The edition in force. "legacy" is a license issued before editions: its
  *  modules and target cap decide (docs/licensing.md §6). */
 export type Edition = "community" | "standard" | "professional" | "enterprise" | "legacy";
@@ -62,6 +72,10 @@ export interface LicenseStatus {
   limits: Partial<Record<LimitKey, number>>;
   /** The installation the license is bound to, if it is bound. */
   instance: string | null;
+  /** When "overdue", the edition is community and `state` is still the license's own. */
+  activation: ActivationState;
+  /** Days left to activate, while "pending". */
+  activation_days_left: number | null;
   /** The active-target limit; 0 = unlimited. */
   target_cap: number | null;
   /** Active targets: those in projects that are not closed. */
@@ -89,8 +103,11 @@ export interface Entitlements {
   edition: Edition;
   edition_label: string;
   term: LicenseTerm | null;
-  state: LicenseState;
+  state: EntitlementState;
   licensed: boolean;
+  activation: ActivationState;
+  /** Days left to activate, while "pending". */
+  activation_days_left: number | null;
   features: string[];
   limits: Partial<Record<LimitKey, LimitUsage>>;
   /** The first edition that includes each feature. */
@@ -124,6 +141,18 @@ export interface OfflineStatus {
   installation_id: string;
   license: LicenseStatus;
   active_bundle: OfflineBundle | null;
+}
+
+/** GET /system/license/activation (Admin): whether the installed license must
+ *  be bound to this installation, and the request to send the vendor for it. */
+export interface ActivationStatus {
+  status: ActivationState;
+  /** Days left to activate, while "pending". */
+  days_left: number | null;
+  /** The RSR1-… request, while "pending" or "overdue". */
+  request: string | null;
+  installation_id: string;
+  license_id: string | null;
 }
 
 /* ── Phase 8: AI layer (propose-only) ──────────────────────────────────── */

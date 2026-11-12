@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { Kbd, Tooltip } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
-import { editionSummary } from "@/features/licensing/notice";
+import { editionSummary, notActivated } from "@/features/licensing/notice";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { cn } from "@/lib/cn";
 import { modKey } from "@/lib/useHotkeys";
@@ -57,6 +57,7 @@ export function StatusBar() {
             <span className="text-fg-muted">
               {edition.edition_label}
               {edition.term === "trial" && edition.licensed ? " trial" : ""}
+              {notActivated(edition) ? " · not activated" : ""}
             </span>
           </span>
         </Tooltip>

@@ -1,5 +1,6 @@
-/* The app-wide license banner: only for a license in grace, expired or
-   invalid, or a limit at 90% or more; put away until the situation changes. */
+/* The app-wide license banner: only for a license in grace, expired, invalid
+   or not activated, a week or less left to activate, or a limit at 90% or
+   more; put away until the situation changes. */
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +10,7 @@ import { entitlements } from "@/test/entitlements";
 import { renderApp, stubApi } from "@/test/harness";
 import { LicenseBanner } from "./LicenseBanner";
 import { editionSummary, licenseNotice } from "./notice";
+import { useEntitlements } from "./useEntitlements";
 
 const used = (e: Entitlements, key: keyof Entitlements["limits"], n: number): Entitlements => ({
   ...e,
@@ -38,6 +40,36 @@ describe("licenseNotice", () => {
     );
   });
 
+  it("says a license not activated in time runs the install as Community", () => {
+    const overdue = entitlements("community", { state: "unactivated", activation: "overdue", activation_days_left: 0 });
+    expect(licenseNotice(overdue)).toEqual({
+      key: "unactivated",
+      tone: "danger",
+      text: "The license is not activated: running as Community.",
+    });
+  });
+
+  it("mentions activation still to do only in its last week, and the deadline that comes first", () => {
+    const pending = (n: number, over: Partial<Entitlements> = {}) =>
+      entitlements("professional", { activation: "pending", activation_days_left: n, ...over });
+    expect(licenseNotice(pending(8))).toBeNull();
+    expect(licenseNotice(pending(7))).toEqual({
+      key: "activation:7",
+      tone: "neutral",
+      text: "The Professional license is not activated: 7 days left, then RiftScope runs as Community.",
+    });
+    // A new day, a new notice: one put away yesterday comes back.
+    expect(licenseNotice(pending(1))).toMatchObject({
+      key: "activation:1",
+      text: "The Professional license is not activated: 1 day left, then RiftScope runs as Community.",
+    });
+    // In grace as well: whichever runs out first.
+    expect(licenseNotice(pending(3, { state: "grace", grace_days_left: 10 }))?.key).toBe("activation:3");
+    expect(licenseNotice(pending(5, { state: "grace", grace_days_left: 2 }))?.key).toBe("grace:2");
+    // Activated, or never needing it: nothing to say.
+    expect(licenseNotice(entitlements("professional", { activation: "activated" }))).toBeNull();
+  });
+
   it("counts limits at 90% or more, but not concurrent scans, which only queue", () => {
     const standard = entitlements("standard");
     // Standard's one organization, in use, is the edition as designed.
@@ -56,6 +88,10 @@ describe("licenseNotice", () => {
     expect(editionSummary(entitlements("standard"))).toMatch(/^Standard edition · Subscription · until /);
     const perpetual = entitlements("enterprise", { term: "perpetual", expires_at: null });
     expect(editionSummary(perpetual)).toMatch(/^Enterprise edition · Perpetual · updates until /);
+    const pending = entitlements("standard", { activation: "pending", activation_days_left: 12 });
+    expect(editionSummary(pending)).toMatch(/^Standard edition · Subscription · until .* · activate within 12 days$/);
+    const overdue = entitlements("community", { state: "unactivated", activation: "overdue", message: "Activate it." });
+    expect(editionSummary(overdue)).toBe("Activate it.");
   });
 });
 
@@ -96,5 +132,57 @@ describe("LicenseBanner", () => {
     renderApp(<LicenseBanner />, { permissions: [] });
     expect(await screen.findByRole("status")).toHaveTextContent("Community edition: 5 of 5 active targets in use.");
     expect(screen.queryByRole("link", { name: "Licensing" })).not.toBeInTheDocument();
+  });
+
+  const unactivated = entitlements("community", {
+    state: "unactivated",
+    activation: "overdue",
+    activation_days_left: 0,
+    message: "This license must be activated on this installation…",
+  });
+
+  it("warns every staff user when the license was not activated in time, and links admins to Licensing", async () => {
+    serve(unactivated);
+    const { unmount } = renderApp(<LicenseBanner />, { permissions: [] });
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("The license is not activated: running as Community.");
+    expect(banner).toHaveClass("bg-danger-weak");
+    expect(screen.queryByRole("link", { name: "Licensing" })).not.toBeInTheDocument();
+    unmount();
+
+    renderApp(<LicenseBanner />, { permissions: ["system:manage"] });
+    expect(await screen.findByRole("status")).toHaveTextContent("The license is not activated: running as Community.");
+    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/system/offline");
+  });
+
+  it("puts the not-activated warning away like any other, until the situation changes", async () => {
+    /** Says when the entitlements are in, so "no banner" is not "not loaded yet". */
+    function Loaded() {
+      return useEntitlements().data ? <span>entitlements loaded</span> : null;
+    }
+    serve(unactivated);
+    const { unmount } = renderApp(<LicenseBanner />, { permissions: ["system:manage"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Dismiss license notice" }));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    unmount();
+
+    renderApp(
+      <>
+        <LicenseBanner />
+        <Loaded />
+      </>,
+      { permissions: ["system:manage"] },
+    );
+    expect(await screen.findByText("entitlements loaded")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("is softer while activation is pending with a week or less left", async () => {
+    serve(entitlements("standard", { activation: "pending", activation_days_left: 3 }));
+    renderApp(<LicenseBanner />, { permissions: ["system:manage"] });
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("The Standard license is not activated: 3 days left, then RiftScope runs as Community.");
+    expect(banner).not.toHaveClass("bg-danger-weak");
+    expect(screen.getByRole("link", { name: "Licensing" })).toHaveAttribute("href", "/system/offline");
   });
 });
