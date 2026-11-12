@@ -142,6 +142,8 @@ class Project(TimestampMixin, Base):
     )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The project's person in charge (PIC), as free text: a name, a title, a way to reach them.
+    pic: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     status: Mapped[ProjectStatus] = mapped_column(
         pg_enum(ProjectStatus, "project_status"),
         nullable=False,

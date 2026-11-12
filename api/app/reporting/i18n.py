@@ -17,7 +17,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "title.tracker": {"en": "Findings Tracker", "id": "Pelacak Temuan"},
     # Signal layout (cover, overview band, tickets, delta hero, closure strip)
     "cover.eyebrow": {"en": "Security assessment", "id": "Penilaian keamanan"},
-    "common.criticality": {"en": "Asset criticality", "id": "Kritikalitas aset"},
+    "common.criticality": {"en": "Project criticality", "id": "Kritikalitas proyek"},
     "common.roe_signed": {
         "en": "Rules of engagement signed {date}",
         "id": "Aturan pelibatan ditandatangani {date}",

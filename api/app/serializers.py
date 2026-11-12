@@ -58,6 +58,7 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         organization_name=eng.organization.name,
         name=eng.name,
         description=eng.description,
+        pic=eng.pic,
         status=eng.status,
         criticality=eng.criticality,
         window_start=eng.window_start,
