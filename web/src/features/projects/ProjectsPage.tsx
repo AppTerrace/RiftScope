@@ -35,7 +35,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, relativeTime, windowPhase } from "@/lib/format";
+import { absoluteTime, dateTime, windowPhase } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Criticality, Project, Organization } from "@/lib/types";
@@ -191,7 +191,7 @@ export function ProjectsPage() {
                         )}
                       </Td>
                       <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
-                        {relativeTime(e.created_at)}
+                        {dateTime(e.created_at)}
                       </Td>
                     </Tr>
                   );

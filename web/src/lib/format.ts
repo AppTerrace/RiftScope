@@ -19,6 +19,33 @@ export function relativeTime(iso: string | null, now = Date.now()): string {
   return rtf.format(Math.round(secs / 60), "minute");
 }
 
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/** When something happened (or will), as a date and a time to the minute:
+ *  "Nov 12, 2026, 14:05" in the browser's own order. `empty` stands in for no
+ *  time at all. */
+export function dateTime(iso: string | null, empty = "Never"): string {
+  return iso ? dateTimeFormat.format(new Date(iso)) : empty;
+}
+
+/** The same moment as {@link dateTime}, as [date, time], for a narrow cell
+ *  that puts one over the other. */
+export function splitDateTime(iso: string): [string, string] {
+  const parts = dateTimeFormat.formatToParts(new Date(iso));
+  const at = parts.findIndex((p) => p.type === "hour");
+  if (at <= 0) return [dateTimeFormat.format(new Date(iso)), ""]; // a time-first language
+  const date = parts.slice(0, at).map((p) => p.value).join("").replace(/[\s,]+$/, "");
+  const time = parts.slice(at).map((p) => p.value).join("");
+  return [date, time];
+}
+
 export function absoluteTime(iso: string | null): string {
   if (!iso) return "No sign-in recorded";
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
@@ -31,16 +58,6 @@ export function formatDuration(ms: number): string {
   const m = Math.floor(s / 60);
   if (m < 60) return `${m} min ${String(s % 60).padStart(2, "0")} s`;
   return `${Math.floor(m / 60)} hr ${String(m % 60).padStart(2, "0")} min`;
-}
-
-/** A moment as a clock time — with its date unless that is today. */
-export function clockTime(iso: string, now = Date.now()): string {
-  const at = new Date(iso);
-  const today = new Date(now);
-  const sameDay =
-    at.getFullYear() === today.getFullYear() && at.getMonth() === today.getMonth() && at.getDate() === today.getDate();
-  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  return sameDay ? time : `${at.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
 }
 
 export function initials(nameOrEmail: string): string {

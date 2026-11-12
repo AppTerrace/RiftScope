@@ -50,7 +50,7 @@ import { TargetAddress } from "@/features/targets/TargetAddress";
 import { TargetSubtitle, TargetTypeLabel } from "@/features/targets/TargetTypeLabel";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, displayAddress, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime, displayAddress } from "@/lib/format";
 import { CRITICALITY, PROJECT_STATUS, SCAN_STATUS, VERIFICATION_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import { targetPath } from "@/lib/nav";
@@ -668,7 +668,7 @@ function TargetsPanel({ project: e }: { project: Project }) {
                             {app ? "Analysed" : SCAN_STATUS[t.last_scan_status].label}
                           </div>
                           <div className="font-mono text-2xs whitespace-nowrap text-fg-subtle tabular-nums">
-                            {relativeTime(t.last_scan_at)}
+                            {dateTime(t.last_scan_at)}
                           </div>
                         </div>
                       ) : (

@@ -28,7 +28,7 @@ import {
   Tr,
 } from "@/components/ui";
 import { api } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import type { Scan, ScanProfile, ScanRow, ScanStatus } from "@/lib/types";
 import { usePagination } from "@/lib/usePagination";
@@ -212,7 +212,7 @@ export function ScansPanel({ targetId }: { targetId: string }) {
                             ? "Select to compare with another scan"
                             : "Only a scan that ran has findings to compare"
                         }
-                        aria-label={`Select the ${SCAN_PROFILE[s.profile].label} scan from ${relativeTime(s.created_at)} to compare`}
+                        aria-label={`Select the ${SCAN_PROFILE[s.profile].label} scan from ${dateTime(s.created_at)} to compare`}
                         onClick={(e) => e.stopPropagation()}
                         onCheckedChange={() => togglePick(s.id)}
                       />
@@ -221,7 +221,7 @@ export function ScansPanel({ targetId }: { targetId: string }) {
                         <button
                           type="button"
                           className="block text-left text-sm text-fg hover:underline"
-                          aria-label={`Open scan details: ${SCAN_PROFILE[s.profile].label}, ${SCAN_INTENSITY[s.intensity].label}, ${scanStatusLabel(s)}, ${relativeTime(s.created_at)}`}
+                          aria-label={`Open scan details: ${SCAN_PROFILE[s.profile].label}, ${SCAN_INTENSITY[s.intensity].label}, ${scanStatusLabel(s)}, ${dateTime(s.created_at)}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setSelected(s);

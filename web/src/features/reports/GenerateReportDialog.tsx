@@ -21,7 +21,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { displayAddress, relativeTime } from "@/lib/format";
+import { dateTime, displayAddress } from "@/lib/format";
 import { REPORT_FORMAT, REPORT_FORMATS, REPORT_KIND, REPORT_LANG } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Report, ReportFormat, ReportKind, ReportLang } from "@/lib/types";
@@ -240,7 +240,7 @@ export function GenerateReportDialog({
                   <SelectItem value="latest">Most recent report</SelectItem>
                   {bases.map((r) => (
                     <SelectItem key={r.id} value={r.id}>
-                      {[REPORT_KIND[r.kind].label, reportScope(r), relativeTime(r.created_at)]
+                      {[REPORT_KIND[r.kind].label, reportScope(r), dateTime(r.created_at)]
                         .filter(Boolean)
                         .join(" · ")}
                     </SelectItem>

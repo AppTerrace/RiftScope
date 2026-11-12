@@ -32,7 +32,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { LicenseState, LicenseStatus, OfflineBundle, OfflineStatus } from "@/lib/types_ext";
 import { uploadInPieces, uploadProgressLabel, type UploadProgress } from "@/lib/upload";
@@ -261,7 +261,7 @@ export function OfflinePage() {
                           </span>
                         </Td>
                         <Td>
-                          <span className="text-xs text-fg-muted">{relativeTime(b.created_at)}</span>
+                          <span className="text-xs text-fg-muted">{dateTime(b.created_at)}</span>
                         </Td>
                         <Td className="text-right">
                           {b.active ? (

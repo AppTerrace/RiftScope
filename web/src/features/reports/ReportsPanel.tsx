@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Download, Ellipsis, FileText, RotateCw } from "lucide-react";
-import { useMemo } from "react";
+import { Fragment, useMemo } from "react";
 
 import {
   Badge,
@@ -18,7 +18,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime, splitDateTime } from "@/lib/format";
 import { REPORT_FORMAT, REPORT_KIND, REPORT_LANG } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Report, ReportFormat } from "@/lib/types";
@@ -198,7 +198,7 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
               const details = [
                 r.format.toUpperCase(),
                 fmtBytes(r.size),
-                relativeTime(r.created_at),
+                dateTime(r.created_at),
                 !r.up_to_date && `${r.finding_count} ${r.finding_count === 1 ? "finding" : "findings"}`,
                 r.lang !== "en" && REPORT_LANG[r.lang],
                 r.base_report_id && "delta",
@@ -218,10 +218,13 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
                     >
                       {/* Each separator stays with the part before it, so a wrapped line never starts with one. */}
                       {details.map((d, i) => (
-                        <span key={i} className="whitespace-nowrap">
-                          {d}
-                          {i < details.length - 1 && " · "}
-                        </span>
+                        <Fragment key={i}>
+                          <span className="whitespace-nowrap">
+                            {d}
+                            {i < details.length - 1 && " ·"}
+                          </span>
+                          {i < details.length - 1 && " "}
+                        </Fragment>
                       ))}
                     </div>
                   </div>
@@ -285,8 +288,13 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
                       key={r.id}
                       className="border-t border-border [&>td]:px-1.5 [&>td]:py-1.5 [&>td:first-child]:pl-3.5 [&>td:last-child]:pr-2.5"
                     >
-                      <td className="text-xs whitespace-nowrap text-fg-muted" title={r.created_at}>
-                        {relativeTime(r.created_at)}
+                      <td className="w-[5.5rem] font-mono text-2xs text-fg-muted tabular-nums" title={absoluteTime(r.created_at)}>
+                        {/* The date over the time, so the column stays narrow. */}
+                        {splitDateTime(r.created_at).filter(Boolean).map((part) => (
+                          <span key={part} className="block whitespace-nowrap">
+                            {part}
+                          </span>
+                        ))}
                       </td>
                       <td className="min-w-0 text-xs text-fg" title={r.filename}>
                         {REPORT_KIND[r.kind].label}{" "}

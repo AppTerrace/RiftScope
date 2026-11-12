@@ -27,7 +27,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { CATALOG_STATUS, DATA_SENSITIVITY, SPEC_FORMAT } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type {
@@ -321,7 +321,7 @@ function Catalog({
           <Badge tone="outline" mono>{SPEC_FORMAT[spec.source_format]}</Badge>
           <span className="font-mono">{all} functions</span>
           {spec.approved_at ? (
-            <span>· approved {relativeTime(spec.approved_at)}</span>
+            <span>· approved {dateTime(spec.approved_at)}</span>
           ) : (
             <span>· awaiting approval</span>
           )}

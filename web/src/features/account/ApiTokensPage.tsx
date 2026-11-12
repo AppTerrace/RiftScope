@@ -33,7 +33,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { ApiToken, ApiTokenCreated, ApiTokenStatus } from "@/lib/types_platform";
 
@@ -208,7 +208,7 @@ function TokenTable({
             </Td>
             <Td>
               <time dateTime={t.expires_at} title={absoluteTime(t.expires_at)} className="font-mono text-xs tabular-nums">
-                {relativeTime(t.expires_at)}
+                {dateTime(t.expires_at)}
               </time>
             </Td>
             <Td>
@@ -217,7 +217,7 @@ function TokenTable({
                 title={t.last_used_at ? absoluteTime(t.last_used_at) : "Never used"}
                 className="font-mono text-xs tabular-nums"
               >
-                {relativeTime(t.last_used_at)}
+                {dateTime(t.last_used_at)}
               </time>
             </Td>
             <Td className="text-right">

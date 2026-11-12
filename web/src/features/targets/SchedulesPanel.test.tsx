@@ -4,12 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext, type AuthValue } from "@/features/auth/auth-context";
+import { dateTime } from "@/lib/format";
 import type { Me, Scan } from "@/lib/types";
 import type { ScanSchedule } from "@/lib/types_scans";
 import { SchedulesPanel } from "./SchedulesPanel";
 import { approvalState, cadenceBody, cadenceProblem, lastResultText, nextRunText } from "./schedules";
 
-const NOW = Date.parse("2026-11-10T12:00:00Z");
 
 const SCHEDULE: ScanSchedule = {
   id: "sch1",
@@ -111,16 +111,16 @@ describe("schedule helpers", () => {
   });
 
   it("says when it runs next, or why it will not", () => {
-    expect(nextRunText(SCHEDULE, NOW)).toBe("Will not run until it is approved");
-    expect(nextRunText(APPROVED, NOW)).toMatch(/^Next run in 1[45] hr/);
-    expect(nextRunText({ ...APPROVED, enabled: false }, NOW)).toBe("Paused");
-    expect(nextRunText({ ...APPROVED, enabled: false, last_result: "disabled" }, NOW)).toBe("Disabled");
+    expect(nextRunText(SCHEDULE)).toBe("Will not run until it is approved");
+    expect(nextRunText(APPROVED)).toBe(`Next run ${dateTime(APPROVED.next_run_at)}`);
+    expect(nextRunText({ ...APPROVED, enabled: false })).toBe("Paused");
+    expect(nextRunText({ ...APPROVED, enabled: false, last_result: "disabled" })).toBe("Disabled");
   });
 
   it("puts the last result into words", () => {
-    expect(lastResultText(SCHEDULE, NOW)).toBe("Has not run yet");
+    expect(lastResultText(SCHEDULE)).toBe("Has not run yet");
     const skipped = { ...APPROVED, last_result: "skipped" as const, last_run_at: "2026-11-10T11:00:00Z", last_detail: "Scanning is halted by the kill switch" };
-    expect(lastResultText(skipped, NOW)).toBe("Skipped 1 hr. ago: Scanning is halted by the kill switch");
+    expect(lastResultText(skipped)).toBe(`Skipped ${dateTime("2026-11-10T11:00:00Z")} · Scanning is halted by the kill switch`);
     const scan = {
       status: "completed",
       finished_at: "2026-11-10T10:00:00Z",
@@ -129,15 +129,15 @@ describe("schedule helpers", () => {
       error: "",
       summary: { counts: { new: 2, reopened: 1, no_longer_observed: 0, unchanged: 4, not_checked: 0 } },
     } as unknown as Scan;
-    expect(lastResultText({ ...APPROVED, last_result: "started", last_scan: scan }, NOW)).toBe(
-      "Last run 2 hr. ago: completed, 7 findings — 2 new, 1 reopened, 0 no longer observed",
+    expect(lastResultText({ ...APPROVED, last_result: "started", last_scan: scan })).toBe(
+      `Last run ${dateTime("2026-11-10T10:00:00Z")} · completed, 7 findings — 2 new, 1 reopened, 0 no longer observed`,
     );
     const queued = { ...scan, status: "queued", queue_position: 3, finished_at: null } as unknown as Scan;
-    expect(lastResultText({ ...APPROVED, last_result: "started", last_scan: queued }, NOW)).toMatch(
+    expect(lastResultText({ ...APPROVED, last_result: "started", last_scan: queued })).toMatch(
       /Queued · #3 in line$/,
     );
     const disabled = { ...APPROVED, enabled: false, last_result: "disabled" as const, last_detail: "The project's authorization window has closed" };
-    expect(lastResultText(disabled, NOW)).toMatch(/^Disabled itself: The project's authorization window/);
+    expect(lastResultText(disabled)).toMatch(/^Disabled itself: The project's authorization window/);
   });
 });
 

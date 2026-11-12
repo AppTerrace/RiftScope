@@ -23,7 +23,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Organization } from "@/lib/types";
 
@@ -64,7 +64,7 @@ export function OrganizationsPage() {
                     <Td className="font-medium text-fg">{o.name}</Td>
                     <Td className="text-fg-muted">{o.notes || <span className="text-fg-subtle">—</span>}</Td>
                     <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
-                      {relativeTime(o.created_at)}
+                      {dateTime(o.created_at)}
                     </Td>
                   </Tr>
                 ))}

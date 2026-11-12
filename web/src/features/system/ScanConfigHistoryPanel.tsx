@@ -22,7 +22,7 @@ import {
   Tr,
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { ScanConfigRevertPreview, ScanConfigVersion } from "@/lib/types_platform";
 
@@ -113,7 +113,7 @@ export function ScanConfigHistoryPanel({ canManage }: { canManage: boolean }) {
               <Tr key={v.id} className="align-top">
                 <Td>
                   <time dateTime={v.created_at} title={absoluteTime(v.created_at)} className="font-mono text-xs tabular-nums">
-                    {relativeTime(v.created_at)}
+                    {dateTime(v.created_at)}
                   </time>
                 </Td>
                 <Td>
@@ -165,7 +165,7 @@ export function ScanConfigHistoryPanel({ canManage }: { canManage: boolean }) {
         {confirm && (
           <DialogContent
             title="Revert the scan configuration?"
-            description={`The engine settings, probe lists and header rules go back to how they were ${relativeTime(confirm.created_at).toLowerCase()} (${absoluteTime(confirm.created_at)}). The revert is recorded as a new version, so it can be undone.`}
+            description={`The engine settings, probe lists and header rules go back to how they were on ${absoluteTime(confirm.created_at)}. The revert is recorded as a new version, so it can be undone.`}
             footer={
               <>
                 <DialogClose asChild>

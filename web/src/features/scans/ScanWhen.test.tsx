@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { clockTime, formatDuration } from "@/lib/format";
+import { dateTime, formatDuration, splitDateTime } from "@/lib/format";
 import { ScanWhen } from "./ScanWhen";
 import { scanDurationMs } from "./timing";
 
@@ -18,13 +18,24 @@ describe("formatDuration", () => {
   });
 });
 
-describe("clockTime", () => {
-  it("leaves the date out for today only", () => {
-    const today = clockTime(at(30), NOW);
-    const earlier = clockTime(at(3 * 24 * 60), NOW);
-    expect(today).toMatch(/\d{1,2}:\d{2}/);
-    expect(earlier).toContain(today.length > 0 ? "," : "");
-    expect(earlier.length).toBeGreaterThan(today.length);
+describe("dateTime", () => {
+  it("is a date and a 24-hour time to the minute", () => {
+    const text = dateTime("2026-11-11T14:05:59");
+    expect(text).toMatch(/2026/);
+    expect(text).toMatch(/14:05/);
+    expect(text).not.toMatch(/59|PM/);
+  });
+
+  it("splits into the date and the time for a narrow cell", () => {
+    const [date, time] = splitDateTime("2026-11-11T14:05:00");
+    expect(date).toMatch(/2026/);
+    expect(date).not.toMatch(/14:05|,$/);
+    expect(time).toBe("14:05");
+  });
+
+  it("says Never, or what it is told to, for no time", () => {
+    expect(dateTime(null)).toBe("Never");
+    expect(dateTime(null, "Not yet")).toBe("Not yet");
   });
 });
 
@@ -53,7 +64,8 @@ describe("ScanWhen", () => {
         now={NOW}
       />,
     );
-    expect(screen.getByText(/· 2 min 14 s$/)).toBeInTheDocument();
+    expect(screen.getByText(dateTime(at(180)))).toBeInTheDocument();
+    expect(screen.getByText("2 min 14 s")).toBeInTheDocument();
     expect(screen.queryByText(/running/)).not.toBeInTheDocument();
     // The exact start and finish are in the tooltip.
     expect(screen.getByTitle(/^Started .* · finished /)).toBeInTheDocument();
@@ -62,9 +74,9 @@ describe("ScanWhen", () => {
   it("counts up for a run in progress", () => {
     const scan = { status: "running" as const, created_at: at(4), started_at: at(3, 12), finished_at: null };
     const { rerender } = render(<ScanWhen scan={scan} now={NOW} />);
-    expect(screen.getByText(/· running 3 min 12 s$/)).toBeInTheDocument();
+    expect(screen.getByText("running 3 min 12 s")).toBeInTheDocument();
     rerender(<ScanWhen scan={scan} now={NOW + 5000} />);
-    expect(screen.getByText(/· running 3 min 17 s$/)).toBeInTheDocument();
+    expect(screen.getByText("running 3 min 17 s")).toBeInTheDocument();
   });
 
   it("says a run awaiting approval has not started", () => {

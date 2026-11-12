@@ -16,7 +16,7 @@ import {
   Tr,
 } from "@/components/ui";
 import { targetPath } from "@/lib/nav";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { CONFIDENCE, FINDING_STATUS, PRIORITY } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
 import type { SortState } from "@/lib/useSort";
@@ -199,7 +199,7 @@ export function FindingsTable({
                 </Badge>
               </Td>
               <Td className="text-right font-mono text-xs whitespace-nowrap text-fg-muted tabular-nums">
-                {relativeTime(f.last_seen_at)}
+                {dateTime(f.last_seen_at)}
               </Td>
             </Tr>
           ))}

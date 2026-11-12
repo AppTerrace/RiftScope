@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Badge, Button, Checkbox, Label } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { absoluteTime, relativeTime } from "@/lib/format";
+import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { Finding } from "@/lib/types";
 import type { FindingIssue, TrackerProvider } from "@/lib/types_platform";
@@ -96,7 +96,7 @@ export function IssueTrackerCard({ finding: f }: { finding: Finding }) {
           </div>
           <p className="mt-2 text-xs text-fg-muted">
             {link.last_synced_at ? (
-              <span title={absoluteTime(link.last_synced_at)}>State checked {relativeTime(link.last_synced_at)}.</span>
+              <span title={absoluteTime(link.last_synced_at)}>State checked {dateTime(link.last_synced_at)}.</span>
             ) : (
               "State not checked yet."
             )}{" "}

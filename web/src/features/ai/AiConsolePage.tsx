@@ -46,7 +46,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { relativeTime } from "@/lib/format";
+import { dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { AgentKind, AiAgent, AiProposal, AiStatus, ProposalStatus } from "@/lib/types_ext";
 import type { Project, FindingRow } from "@/lib/types";
@@ -342,7 +342,7 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
               </Tooltip>
             )}
             <span>by {p.created_by_name}</span>
-            <span>{relativeTime(p.created_at)}</span>
+            <span>{dateTime(p.created_at)}</span>
             {p.reviewed_by_name && <span>· reviewed by {p.reviewed_by_name}</span>}
           </div>
         </div>
