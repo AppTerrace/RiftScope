@@ -597,11 +597,15 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             references=[f"{_DOCS}/training/app-links", _cwe(939)],
         )
 
+    # A host one filter asks to have verified is verified for the app: another
+    # filter for it (the http:// twin, an older activity) is covered by that.
+    verified = {h for c in m.components for h in c.verified_web_hosts}
     unverified: dict[str, list[str]] = {}
     for c in m.components:
         if c.exported and c.enabled:
             for host in c.unverified_web_hosts:
-                unverified.setdefault(host, []).append(c.name)
+                if host not in verified:
+                    unverified.setdefault(host, []).append(c.name)
     if unverified:
         yield _finding(
             ctx,

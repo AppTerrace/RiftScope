@@ -34,6 +34,8 @@ _PROVIDER_PATHS_META = "android.support.FILE_PROVIDER_PATHS"
 # about this app's own deep links.
 _COMMON_SCHEMES = {"file", "content", "package", "tel", "mailto", "sms", "smsto", "geo", "market"}
 MAX_COMPONENTS = 5_000
+# Hosts read from one component's link filters (a real app names a handful).
+MAX_LINK_HOSTS = 200
 MAX_PERMISSIONS = 2_000
 
 
@@ -55,6 +57,9 @@ class Component:
     # Hosts of the https:// (or http://) links this component opens whose
     # intent filter does not ask the platform to verify them (autoVerify).
     unverified_web_hosts: list[str] = field(default_factory=list)
+    # …and the hosts of those that do. Verification is about the host, for the
+    # whole app: one filter that asks for it covers the host in every filter.
+    verified_web_hosts: list[str] = field(default_factory=list)
     # A FileProvider's paths file, as the manifest names it: its path in the
     # archive, "" when there is none, None when it is named by a resource that
     # could not be resolved.
@@ -251,12 +256,14 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
     seen_actions: set[str] = set()
     schemes: list[str] = []
     launcher = False
-    unverified: list[str] = []
+    # Insertion-ordered sets: a manifest can list tens of thousands of hosts.
+    unverified: dict[str, None] = {}
+    verified_hosts: dict[str, None] = {}
     for f in filters:
         own_actions: set[str] = set()
         own_categories: set[str] = set()
         own_schemes: set[str] = set()
-        own_hosts: list[str] = []
+        own_hosts: dict[str, None] = {}
         for child in f.children:
             if child.tag == "action":
                 name = r.text(child, "name")
@@ -273,8 +280,8 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
                     if scheme not in schemes:
                         schemes.append(scheme)
                 host = r.text(child, "host").lower()
-                if host and host not in own_hosts:
-                    own_hosts.append(host[:253])
+                if host and len(own_hosts) < MAX_LINK_HOSTS:
+                    own_hosts[host[:253]] = None
         # The launcher entry is one filter with both: MAIN in one filter and
         # LAUNCHER in another is not it.
         if "android.intent.action.MAIN" in own_actions and own_categories & _LAUNCHER_CATEGORIES:
@@ -292,8 +299,10 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
             # Given as a resource that could not be read: unknown, which is
             # not "no" (the check is left incomplete for it).
             unknown = verified is None and "autoVerify" in f.attrs
-            if verified is not True and not unknown:
-                unverified.extend(h for h in own_hosts if h not in unverified)
+            if verified is True:
+                verified_hosts.update(own_hosts)
+            elif not unknown:
+                unverified.update(own_hosts)
 
     provider_paths: str | None = ""
     if kind == "provider":
@@ -333,7 +342,8 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
         grant_uri_permissions=bool(r.flag(el, "grantUriPermissions"))
         if kind == "provider"
         else False,
-        unverified_web_hosts=unverified[:20],
+        unverified_web_hosts=list(unverified)[:MAX_LINK_HOSTS],
+        verified_web_hosts=list(verified_hosts)[:MAX_LINK_HOSTS],
         provider_paths=provider_paths,
     )
 

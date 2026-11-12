@@ -49,7 +49,6 @@ _ENCODED: dict[str, tuple[str, ...]] = {
 # Elements whose content is text, never markup: a tag written there is shown,
 # not parsed — until the element is closed, which takes a raw "<".
 _TEXT_ELEMENTS = ("textarea", "title", "style", "xmp", "noscript")
-_TAG_OPEN = re.compile(r"<([a-zA-Z][a-zA-Z0-9-]*)")
 
 
 @dataclass(frozen=True)
@@ -138,73 +137,126 @@ def _survivors(tail: str, in_script: bool) -> str:
     return raw
 
 
-def _open_quote(text: str, quotes: str, escapes: bool) -> str:
-    """The quote character left open at the end of ``text`` ("" when none)."""
-    open_q = ""
+# Elements whose content is not markup: a "<" there starts nothing until the
+# element's own closing tag.
+_RAW_TEXT = frozenset(_TEXT_ELEMENTS) | {"script"}
+_TAG_START = re.compile(r"</?([a-zA-Z][a-zA-Z0-9-]*)")
+_TAG_STOP = re.compile(r"[\"'>]")
+_JS_QUOTES = "'\"`"
+
+
+def _contexts(body: str, positions: list[int]) -> dict[int, tuple[str, str, int]]:
+    """(context, quote, where that context began) for each of ``positions``,
+    read the way a browser splits a page: text, tags with their quoted
+    attribute values, comments, and the elements whose content is not markup.
+
+    One pass from the top, because nothing shorter is right: a ">" inside an
+    attribute value does not end its tag, a "<" followed by a space starts
+    none, and "<!--" inside a script is script."""
+    out: dict[int, tuple[str, str, int]] = {}
+    pending = sorted(positions)
+    done = 0
+    n = len(body)
+    low = body.lower()
+
+    def assign(upto: int, context: str, quote: str, since: int) -> None:
+        nonlocal done
+        while done < len(pending) and pending[done] < upto:
+            out[pending[done]] = (context, quote, since)
+            done += 1
+
     i = 0
-    while i < len(text):
-        c = text[i]
-        if escapes and c == "\\":
-            i += 2
+    while i < n and done < len(pending):
+        lt = body.find("<", i)
+        if lt == -1:
+            break
+        assign(lt, "html", "", i)
+        if body.startswith("<!--", lt):
+            end = body.find("-->", lt + 4)
+            i = n if end == -1 else end + 3
+            assign(i, "comment", "", lt)
             continue
-        if open_q:
-            if c == open_q:
-                open_q = ""
-        elif c in quotes:
-            open_q = c
-        i += 1
-    return open_q
+        m = _TAG_START.match(body, lt)
+        if m is None:
+            i = lt + 1  # "a < b": text
+            continue
+        name = m.group(1).lower()
+        j = m.end()
+        while j < n:
+            stop = _TAG_STOP.search(body, j)
+            if stop is None:
+                assign(n, "tag", "", lt)  # a tag that never ends
+                j = n
+                break
+            assign(stop.start(), "tag", "", lt)
+            if stop.group() == ">":
+                j = stop.end()
+                break
+            close = body.find(stop.group(), stop.end())
+            j = n if close == -1 else close + 1
+            assign(n if close == -1 else close, "attribute", stop.group(), stop.end())
+        i = j
+        if body[lt + 1] != "/" and name in _RAW_TEXT and i < n:
+            end = low.find("</" + name, i)
+            stop_at = n if end == -1 else end
+            assign(stop_at, "script" if name == "script" else "text-element", "", i)
+            i = stop_at
+    assign(n + 1, "html", "", i)
+    return out
 
 
-def _context(body: str, idx: int) -> tuple[str, str]:
-    """(context, quote) of the position ``idx`` in ``body``."""
-    head = body[:idx]
-    low = head.lower()
+def _nearest_quote(text: str, backwards: bool) -> str:
+    """The first quote character in ``text`` (the last, read ``backwards``)
+    that a backslash does not escape; "" when there is none."""
+    order = range(len(text) - 1, -1, -1) if backwards else range(len(text))
+    for k in order:
+        if text[k] in _JS_QUOTES:
+            slashes = 0
+            while k - slashes - 1 >= 0 and text[k - slashes - 1] == "\\":
+                slashes += 1
+            if slashes % 2 == 0:
+                return text[k]
+    return ""
 
-    comment = low.rfind("<!--")
-    if comment != -1 and low.find("-->", comment + 4) == -1:
-        return "comment", ""
 
-    script = low.rfind("<script")
-    if script != -1 and low.find("</script", script) == -1:
-        opened = head.find(">", script)
-        if opened != -1:
-            # In the script's text. Only the current line decides the string
-            # state: JavaScript strings do not run over a line end.
-            line = head[max(opened + 1, head.rfind("\n") + 1) :]
-            return "script", _open_quote(line, "'\"`", escapes=True)
-        # Still inside the <script …> tag itself: an attribute of it.
-
-    lt, gt = head.rfind("<"), head.rfind(">")
-    if lt > gt:
-        quote = _open_quote(head[lt:], "'\"", escapes=False)
-        return ("attribute", quote) if quote else ("tag", "")
-
-    # In text. Is that text markup, or one of the elements that hold only text?
-    for name in _TEXT_ELEMENTS:
-        opened = low.rfind(f"<{name}")
-        if opened != -1 and low.find(f"</{name}", opened) == -1:
-            m = _TAG_OPEN.match(head, opened)
-            if m is not None and m.group(1).lower() == name:
-                return "text-element", ""
-    return "html", ""
+def _script_quote(body: str, since: int, start: int, end: int) -> str:
+    """The quote of the JavaScript string the value at ``body[start:end]``
+    sits in ("" when it is in none). Read from both sides: the nearest quote
+    before the value and the nearest after it, on its own line, must be the
+    same character. Counting quotes from the start of the line instead is
+    thrown by an apostrophe in a comment or a quote in a regular expression."""
+    line_start = max(since, body.rfind("\n", 0, start) + 1, start - 2000)
+    line_end = body.find("\n", end, end + 2000)
+    before = _nearest_quote(body[line_start:start], backwards=True)
+    after = _nearest_quote(body[end : line_end if line_end != -1 else end + 2000], False)
+    if before and (before == after or not after):
+        return before
+    return ""
 
 
 def find(body: str, marker: str) -> list[Reflection]:
     """Every place ``marker`` appears in ``body`` (the first MAX_OCCURRENCES),
     without repeats."""
-    out: list[Reflection] = []
-    start = 0
-    for _ in range(MAX_OCCURRENCES):
-        idx = body.find(marker, start)
+    starts: list[int] = []
+    at = 0
+    while len(starts) < MAX_OCCURRENCES:
+        idx = body.find(marker, at)
         if idx == -1:
             break
+        starts.append(idx)
+        at = idx + len(marker)
+    contexts = _contexts(body, starts)
+    out: list[Reflection] = []
+    for idx in starts:
+        context, quote, since = contexts.get(idx, ("html", "", 0))
         start = idx + len(marker)
-        context, quote = _context(body, idx)
         # Only what lies between the probe's two halves is the probe's. An
         # echo cut short before the closing half shows no character of ours.
         end = body.find(closing(marker), start, start + _TAIL)
         tail = body[start:end] if end != -1 else ""
+        if context == "script":
+            after = end + len(marker) if end != -1 else start
+            quote = _script_quote(body, since, idx, after)
         found = Reflection(context, quote, _survivors(tail, context == "script"))
         if found not in out:
             out.append(found)
@@ -221,34 +273,29 @@ def worst(reflections: list[Reflection]) -> Reflection | None:
 
 # ── Database errors ──────────────────────────────────────────────────────────
 
-# What a database driver says when a quote in a parameter reaches the query
-# text. Specific on purpose: "SQL" alone is on half the web's pages.
+# What a database says when a quote in a parameter reached the query text: a
+# *syntax* error. A driver's name is not enough — a parameterised query given
+# "abc" for an integer column raises the same exception class, and so does a
+# database that is down. Specific on purpose: "SQL" alone is on half the web.
 _DB_ERRORS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (name, re.compile(pattern))
     for name, pattern in (
         ("MySQL", r"You have an error in your SQL syntax"),
-        ("MySQL", r"Warning: mysqli?_"),
-        ("MySQL", r"com\.mysql\.(?:cj\.)?jdbc"),
-        ("MySQL", r"MySqlException|MySQLSyntaxErrorException"),
+        ("MySQL", r"MySQLSyntaxErrorException"),
+        ("MySQL", r"SQLSTATE\[42000\][^\n]{0,80}\b1064\b"),
         ("PostgreSQL", r"syntax error at or near \""),
         ("PostgreSQL", r"unterminated quoted string at or near"),
-        ("PostgreSQL", r"org\.postgresql\.util\.PSQLException"),
-        ("PostgreSQL", r"Warning: pg_(?:query|exec)"),
-        ("PostgreSQL", r"psycopg2?\.errors\.\w+|PG::SyntaxError"),
+        ("PostgreSQL", r"psycopg2?\.errors\.SyntaxError|PG::SyntaxError"),
+        ("PostgreSQL", r"SQLSTATE\[42601\]"),
         ("Microsoft SQL Server", r"Unclosed quotation mark after the character string"),
         ("Microsoft SQL Server", r"Incorrect syntax near "),
-        ("Microsoft SQL Server", r"System\.Data\.SqlClient\.SqlException"),
-        ("Microsoft SQL Server", r"Microsoft OLE DB Provider for (?:SQL Server|ODBC Drivers)"),
-        ("Microsoft SQL Server", r"\[ODBC SQL Server Driver\]"),
         ("Oracle", r"ORA-(?:00933|00936|00921|01756|00907|00923)\b"),
         ("Oracle", r"quoted string not properly terminated"),
-        ("SQLite", r"SQLite3::SQLException|sqlite3\.OperationalError"),
-        ("SQLite", r"SQLITE_ERROR|SQLiteException"),
         ("SQLite", r"unrecognized token: \""),
         ("SQLite", r"near \"[^\"\n]{0,40}\": syntax error"),
-        ("a database", r"SQLSTATE\[\w{5}\]"),
-        ("a database", r"java\.sql\.SQLSyntaxErrorException"),
-        ("a database", r"\bSQL syntax\b.{0,40}\berror\b|\berror\b.{0,40}\bSQL syntax\b"),
+        ("an SQL database", r"SQLSTATE\[37000\]"),
+        ("an SQL database", r"java\.sql\.SQLSyntaxErrorException"),
+        ("an SQL database", r"\bSQL syntax\b.{0,40}\berror\b|\berror\b.{0,40}\bSQL syntax\b"),
     )
 )
 
@@ -260,7 +307,9 @@ def database_error(body: str) -> tuple[str, str] | None:
         m = pattern.search(body)
         if m is not None:
             line_start = body.rfind("\n", 0, m.start()) + 1
-            line_end = body.find("\n", m.end())
-            line = body[max(line_start, m.start() - 80) : line_end if line_end != -1 else m.end()]
+            line_end = body.find("\n", m.end(), m.end() + 160)
+            line = body[
+                max(line_start, m.start() - 80) : line_end if line_end != -1 else m.end() + 160
+            ]
             return name, line.strip()[:240]
     return None

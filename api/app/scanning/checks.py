@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from dataclasses import field as dc_field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 from app import secret_patterns
 from app.enums import Confidence, Severity, TestClass
@@ -29,6 +29,13 @@ from app.scanning.normalize import RawFinding
 from app.scanning.tls_check import check_tls_certificate
 from app.scanning.transport import EgressDenied, RequestFailed, ScopedHttpClient, ScopedResponse
 from app.scanning.wordlists import API_DOC_MARKERS, DEFAULTS, Wordlists
+
+
+@dataclass(frozen=True)
+class _ScriptFacts:
+    libraries: tuple[jslibs.Library, ...]
+    credentials: tuple[tuple[str, str], ...]  # (kind, masked value)
+    source_map: str  # the reference as the script gives it ("" = none)
 
 
 @dataclass(frozen=True)
@@ -61,6 +68,9 @@ class CheckContext:
     # Script files read in this run, by URL (None: asked for, and not usable).
     # A site's pages share their scripts: each file is fetched once per run.
     scripts: dict[str, ScopedResponse | None] = dc_field(default_factory=dict, compare=False)
+    # What was read out of each of them (libraries, masked credentials, the
+    # source map it names): worked out once, however many pages load the file.
+    script_facts: dict[str, _ScriptFacts] = dc_field(default_factory=dict, compare=False)
     # What the run has spent of its per-run allowances ("scripts", "maps").
     spent: dict[str, int] = dc_field(default_factory=dict, compare=False)
     # Probes that are about the site, not the page: made once per run, at the
@@ -284,8 +294,13 @@ def _body_facts(body: str) -> str:
 
 
 def _with_query(base_url: str, params: dict[str, str]) -> str:
+    """``base_url`` with ``params`` set in its query. The page's own parameters
+    stay: /item?id=5 probed for "q" is /item?id=5&q=…, or the answer is what
+    the page says when its id is missing, and gets blamed on "q"."""
     parts = urlsplit(base_url)
-    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", urlencode(params), ""))
+    kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in params]
+    query = urlencode([*kept, *params.items()])
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, ""))
 
 
 _HSTS_MIN_AGE = 15_552_000  # 180 days, the shortest max-age commonly recommended
@@ -700,7 +715,8 @@ def check_input_reflection(
                     param=field,
                     evidence=(
                         f"Sent {field}={probe!r} -> HTTP {resp.status}; the response carries a "
-                        f"{dbms} error that the page without the parameter does not:\n{line}"
+                        f"syntax error from {dbms} that the page without the parameter does "
+                        f"not:\n{line}"
                     ),
                 )
                 continue  # the error is the finding; the status adds nothing
@@ -891,9 +907,14 @@ def _leaves_for_marker(location: str) -> bool:
 # or a script that assigns the location. Matched with the marker host as the
 # destination — the value we sent, where a browser would go.
 _MARKER_URL = r"(?:https?:)?//" + re.escape(_REDIRECT_MARKER)
-# The destination of a refresh, in the element's content="0; url=…" (read from
-# the parsed page: a pattern over raw markup can be made to take minutes).
-_REFRESH_TARGET_RE = re.compile(r"url\s{0,8}=\s{0,8}['\"]?\s{0,8}" + _MARKER_URL, re.IGNORECASE)
+# A refresh's content is "<seconds>; url=<destination>" (read from the parsed
+# page: a pattern over raw markup can be made to take minutes). The marker must
+# BE the destination: a page that refreshes to itself and keeps its query
+# carries our value along, and goes nowhere.
+_REFRESH_RE = re.compile(
+    r"^\s{0,8}[\d.]{0,8}\s{0,8}[;,]?\s{0,8}(?:url\s{0,8}=\s{0,8})?['\"]?\s{0,8}" + _MARKER_URL,
+    re.IGNORECASE,
+)
 _SCRIPT_REDIRECT_RE = re.compile(
     r"(?:location(?:\.href)?\s{0,8}=|location\.(?:replace|assign)\s{0,8}\(|window\.open\s{0,8}\()"
     r"\s{0,8}[\"']" + _MARKER_URL,
@@ -913,7 +934,7 @@ def _client_redirect(resp: ScopedResponse) -> str:
     if not (200 <= resp.status < 300) or not _is_markup(resp) or _REDIRECT_MARKER not in text:
         return ""
     refresh = markup.parse(text).http_equiv.get("refresh", "")[:2000]
-    if _REFRESH_TARGET_RE.search(refresh):
+    if _REFRESH_RE.match(refresh):
         return f'<meta http-equiv="refresh" content="{refresh[:160]}">'
     m = _SCRIPT_REDIRECT_RE.search(text)
     return text[m.start() : m.end() + 20].strip()[:200] if m is not None else ""
@@ -1132,14 +1153,23 @@ def _cors_lookalikes(
     host = (parts.hostname or "").lower()
     if not host or ":" in host:
         return  # an IPv6 literal has no look-alikes
-    # The site's own origin ends with its port, when it names one: so does
-    # the allow-list entry a suffix check is made against.
-    authority = parts.netloc.rsplit("@", 1)[-1].lower()
-    key = f"cors-lookalikes:{parts.scheme}://{parts.netloc}"
+    try:
+        port = parts.port
+    except ValueError:
+        return
+    # One site, however its address is written (letter case, a default port).
+    scheme = parts.scheme.lower()
+    key = f"cors-lookalikes:{scheme}://{host}:{port or (80 if scheme == 'http' else 443)}"
     if key in ctx.once:
         return
     ctx.once.add(key)
+    # The site's own origin ends with its port, when it names one: so does
+    # the allow-list entry a suffix check is made against.
+    with_port = f":{port}" if port else ""
+    authority = host + with_port
     slug = _REDIRECT_MARKER.split(".")[0]
+    labels = host.split(".")
+    numeric = all(label.isdigit() for label in labels)
     candidates = [
         (
             f"https://{host}.{_REDIRECT_MARKER}",
@@ -1147,14 +1177,21 @@ def _cors_lookalikes(
             "an origin that merely starts with the site's name",
             "anyone can register such a name",
         ),
-        (
-            f"https://{slug}{authority}",
-            "origin-suffix",
-            "an origin that merely ends with the site's name",
-            "anyone can register such a name",
-        ),
     ]
-    if parts.scheme.lower() == "https":
+    if len(labels) >= 2 and not numeric:
+        # Glued onto the last two labels: a different domain, which anyone can
+        # register. Glued onto the whole of app.example.com it would be one
+        # more name under example.com — which only its owner can create, and
+        # which a policy of "any subdomain of ours" rightly lets in.
+        candidates.append(
+            (
+                f"https://{slug}{'.'.join(labels[-2:])}{with_port}",
+                "origin-suffix",
+                "an origin that merely ends with the site's domain",
+                "anyone can register such a name",
+            )
+        )
+    if scheme == "https":
         candidates.append(
             (
                 f"http://{authority}",
@@ -1534,9 +1571,7 @@ def check_page_content(
                     evidence="\n".join(f"<{tag}> {url[:200]}" for tag, url in insecure[:10]),
                 )
 
-        def host_port(u) -> tuple[str, int]:
-            return (u.hostname or "").lower(), u.port or (80 if u.scheme == "http" else 443)
-
+        host_port = _host_port
         own = host_port(page)
         unpinned: list[str] = []
         for res in doc.resources:
@@ -1577,7 +1612,9 @@ def check_page_content(
             if form.method != "POST":
                 continue  # a GET form changes nothing (or should not)
             action = _resource_url(base_url, doc, form.action or base_url)
-            if action is not None and host_port(urlsplit(action)) != own:
+            if action is None:
+                continue  # action="javascript:…": a script sends it, not the form
+            if host_port(urlsplit(action)) != own:
                 continue  # posts to another site: not this application's to protect
             if any(any(w in name.lower() for w in _CSRF_TOKEN_WORDS) for name in form.fields):
                 continue
@@ -1736,17 +1773,16 @@ MAX_SOURCE_MAP_PROBES = 3
 # How much of one script is read: a bundle is far larger than a page.
 MAX_SCRIPT_BYTES = 1024 * 1024
 MAX_SCRIPTS_PER_PAGE = 40
-# A vector that says what a published credential's severity says.
-_SECRET_CVSS = {
-    Severity.CRITICAL: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:N",
-    Severity.HIGH: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-    Severity.MEDIUM: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
-    Severity.LOW: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-}
 
 
 def _host_port(u) -> tuple[str, int]:
-    return (u.hostname or "").lower(), u.port or (80 if u.scheme == "http" else 443)
+    """(host, port) of a split URL. A port that is not one ("…:99999") makes
+    it nobody's: -1, which matches no site."""
+    try:
+        port = u.port
+    except ValueError:
+        return (u.hostname or "").lower(), -1
+    return (u.hostname or "").lower(), port or (80 if u.scheme.lower() == "http" else 443)
 
 
 def _script(client: ScopedHttpClient, url: str, ctx: CheckContext) -> ScopedResponse | None:
@@ -1772,6 +1808,35 @@ def _script(client: ScopedHttpClient, url: str, ctx: CheckContext) -> ScopedResp
         resp = None
     ctx.scripts[url] = resp
     return resp
+
+
+def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptFacts | None:
+    """What one script of the target's holds, worked out the first time it is
+    read in a run. None when it could not be read (see :func:`_script`)."""
+    known = ctx.script_facts.get(url)
+    if known is not None:
+        return known
+    script = _script(client, url, ctx)
+    if script is None:
+        return None
+    text = script.text or ""
+    found: list[tuple[str, str]] = []
+    for kind, value in secret_patterns.find(text.encode("utf-8", "replace")):
+        item = (kind, secret_patterns.mask(value))
+        if item not in found:
+            found.append(item)
+    ref = (
+        script.headers.get("sourcemap")
+        or script.headers.get("x-sourcemap")
+        or jslibs.source_map_reference(text)
+    )
+    if ref is None and len(text) >= MAX_SCRIPT_BYTES - 4:
+        # Cut off before its last line, where the reference would be: ask at
+        # the conventional place instead.
+        ref = (urlsplit(url).path.rsplit("/", 1)[-1] or "script.js") + ".map"
+    facts = _ScriptFacts(tuple(jslibs.from_banner(text)), tuple(found[:200]), (ref or "").strip())
+    ctx.script_facts[url] = facts
+    return facts
 
 
 def _vulnerabilities(lib: jslibs.Library, feed: CveFeed | None) -> list[CveHit]:
@@ -1812,46 +1877,36 @@ def check_client_scripts(
     # (the map's URL, the script that names it — "" when asked for directly)
     maps: list[tuple[str, str]] = []
 
-    def look_for_credentials(text: str, where: str) -> None:
-        for kind, value in secret_patterns.find(text.encode("utf-8", "replace")):
-            masked = secret_patterns.mask(value)
-            found = credentials.setdefault((kind, where), [])
-            if masked not in found and len(found) < 10:
-                found.append(masked)
+    def note_credential(kind: str, masked: str, where: str) -> None:
+        found = credentials.setdefault((kind, where), [])
+        if masked not in found and len(found) < 10:
+            found.append(masked)
 
     def is_own(parts) -> bool:
         return parts.scheme == page.scheme and _host_port(parts) == _host_port(page)
 
-    def read_script(target: str) -> None:
-        """One script of the target's own: its banner, its strings, its map."""
-        parts = urlsplit(target)
-        where = parts.path or "/"
-        script = _script(client, target, ctx)
-        if script is None:
-            return
-        text = script.text or ""
+    def read_script(target: str) -> bool | None:
+        """One script of the target's own: its banner, its strings, its map.
+        True when it was read, False when the target does not serve it, None
+        when it was not asked for (the run's allowance of files is spent)."""
+        facts = _facts_of(client, target, ctx)
+        if facts is None:
+            return False if target in ctx.scripts else None
+        where = urlsplit(target).path or "/"
         # What the file says of itself outranks what its name suggests.
-        for lib in jslibs.from_banner(text):
+        for lib in facts.libraries:
             libraries[(lib.name, where)] = (lib, where)
-        look_for_credentials(text, where)
-        ref = (
-            script.headers.get("sourcemap")
-            or script.headers.get("x-sourcemap")
-            or jslibs.source_map_reference(text)
-        )
-        if ref is None and len(text) >= MAX_SCRIPT_BYTES - 4:
-            # Cut off before its last line, where the reference would be: ask
-            # at the conventional place instead.
-            ref = parts.path.rsplit("/", 1)[-1] + ".map"
-        if not ref:
-            return
-        try:
-            map_url = urljoin(target, ref.strip())
-            own_map = is_own(urlsplit(map_url))
-        except ValueError:
-            return
-        if own_map:
-            maps.append((map_url, where))
+        for kind, masked in facts.credentials:
+            note_credential(kind, masked, where)
+        if facts.source_map:
+            try:
+                map_url = urljoin(target, facts.source_map)
+                own_map = is_own(urlsplit(map_url))
+            except ValueError:
+                return True
+            if own_map:
+                maps.append((map_url, where))
+        return True
 
     loaded_by = ""
     if endpoint.lower().endswith(".map"):
@@ -1859,10 +1914,11 @@ def check_client_scripts(
         maps.append((base_url, ""))
     elif endpoint.lower().endswith((".js", ".mjs")):
         # … and one filed under a script, by reading that script.
+        # Only a file that is there: the name of one that is gone says nothing
+        # (and a retest of its finding must be able to come back clean).
         named = jslibs.from_url(base_url)
-        if named is not None:
-            libraries[(named.name, endpoint)] = (named, endpoint)
-        read_script(base_url)
+        if read_script(base_url) is True and named is not None:
+            libraries.setdefault((named.name, endpoint), (named, endpoint))
     else:
         resp = _page(client, base_url, ctx)
         if resp is None or resp.status != 200:
@@ -1872,7 +1928,8 @@ def check_client_scripts(
             return
         loaded_by = endpoint
         doc = markup.parse(body)
-        look_for_credentials(body, endpoint)
+        for kind, value in secret_patterns.find(body.encode("utf-8", "replace")):
+            note_credential(kind, secret_patterns.mask(value), endpoint)
         visited: list[str] = []
         for res in doc.resources:
             if res.tag != "script":
@@ -1889,17 +1946,17 @@ def check_client_scripts(
             parts = urlsplit(target)
             own = is_own(parts)
             named = jslibs.from_url(target)
-            if named is not None:
+            # A file the target does not serve is not loaded, whatever it is
+            # called; one that was not asked for is taken by its name.
+            served = read_script(target) if own else None
+            if named is not None and served is not False:
                 # The target's own file is one finding wherever it is loaded;
                 # another host's file is outside this scan, and is filed under
-                # the page that loads it.
+                # the page that loads it. The banner, when read, stands.
                 where = (parts.path or "/") if own else endpoint
-                libraries[(named.name, where)] = (
-                    named,
-                    where if own else _without_query(target),
+                libraries.setdefault(
+                    (named.name, where), (named, where if own else _without_query(target))
                 )
-            if own:
-                read_script(target)
 
     for (_name, where), (lib, address) in sorted(libraries.items()):
         hits = _vulnerabilities(lib, ctx.cve_feed)
@@ -1962,7 +2019,7 @@ def check_client_scripts(
             confidence=rule.confidence,
             cwe="CWE-798",
             owasp_category="A07:2021",
-            cvss_vector=_SECRET_CVSS.get(rule.severity, _SECRET_CVSS[Severity.LOW]),
+            cvss_vector=rule.cvss,
             endpoint=where,
             param=f"secret:{kind}",
             # Masked: the evidence says where to look, it is not another copy.

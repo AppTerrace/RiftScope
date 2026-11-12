@@ -91,15 +91,22 @@ BUILTIN_FEED = CveFeed(
             "through a __proto__ property in the source object (CVE-2019-11358).",
             below="3.4.0",
         ),
-        _entry(
-            "jquery",
-            "CVE-2015-9251",
-            "medium",
-            "CWE-79",
-            _XSS,
-            "jQuery before 3.0.0 executes text/javascript responses to cross-domain Ajax "
-            "requests made without the dataType option (CVE-2015-9251).",
-            below="3.0.0",
+        # Fixed in 1.12.0 and 2.2.0, taken back out in 1.12.3 and 2.2.3 for
+        # compatibility, and fixed for good in 3.0.0.
+        *(
+            _entry(
+                "jquery",
+                "CVE-2015-9251",
+                "medium",
+                "CWE-79",
+                _XSS,
+                "jQuery before 3.0.0 (other than 1.12.0-1.12.2 and 2.2.0-2.2.2) executes "
+                "text/javascript responses to cross-domain Ajax requests made without the "
+                "dataType option (CVE-2015-9251).",
+                from_=start,
+                below=end,
+            )
+            for start, end in (("1.4.0", "1.12.0"), ("1.12.3", "2.2.0"), ("2.2.3", "3.0.0"))
         ),
         _entry(
             "jquery",
@@ -151,7 +158,7 @@ BUILTIN_FEED = CveFeed(
             _XSS,
             "Bootstrap before 3.4.1, and 4.x before 4.3.1, allows XSS through the tooltip or "
             "popover data-template attribute (CVE-2019-8331).",
-            from_="4.0.0",
+            from_="4.0.0-alpha",
             below="4.3.1",
         ),
         _entry(
@@ -174,7 +181,7 @@ BUILTIN_FEED = CveFeed(
             "Bootstrap before 3.4.0, and 4.x before 4.1.2, allows XSS through the tooltip "
             "data-container attribute (CVE-2018-14042); the collapse data-parent and scrollspy "
             "data-target attributes are affected the same way (CVE-2018-14040, CVE-2018-14041).",
-            from_="4.0.0",
+            from_="4.0.0-alpha",
             below="4.1.2",
         ),
         _entry(
@@ -215,7 +222,9 @@ BUILTIN_FEED = CveFeed(
             "high",
             "CWE-1321",
             "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:H",
-            "Lodash before 4.17.19 lets zipObjectDeep() pollute Object.prototype (CVE-2020-8203).",
+            "Lodash 3.7.0 up to 4.17.19 lets zipObjectDeep() pollute Object.prototype "
+            "(CVE-2020-8203).",
+            from_="3.7.0",
             below="4.17.19",
         ),
         _entry(
@@ -240,15 +249,20 @@ BUILTIN_FEED = CveFeed(
             from_="2.18.0",
             below="2.29.4",
         ),
-        _entry(
-            "handlebars",
-            "CVE-2019-19919",
-            "critical",
-            "CWE-1321",
-            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
-            "Handlebars before 4.3.0 lets a crafted template reach Object's prototype and "
-            "run arbitrary code (CVE-2019-19919).",
-            below="4.3.0",
+        # Fixed in 4.3.0, and in 3.0.8 for the 3.x line.
+        *(
+            _entry(
+                "handlebars",
+                "CVE-2019-19919",
+                "critical",
+                "CWE-1321",
+                "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                "Handlebars before 3.0.8, and 4.x before 4.3.0, lets a crafted template reach "
+                "Object's prototype and run arbitrary code (CVE-2019-19919).",
+                from_=start,
+                below=end,
+            )
+            for start, end in (("", "3.0.8"), ("4.0.0-alpha", "4.3.0"))
         ),
         _entry(
             "handlebars",
@@ -327,7 +341,7 @@ _LIBRARIES: tuple[_Known, ...] = (
         re.compile(
             r"(?:/\*!? ?jQuery v"
             + _VERSION
-            + r" (?:\||-\w)|jQuery JavaScript Library v"
+            + r" (?:\||-\w|jquery\.com \|)|jQuery JavaScript Library v"
             + _VERSION
             + ")"
         ),
@@ -389,7 +403,9 @@ _LIBRARIES: tuple[_Known, ...] = (
 )
 MAX_URL = 2048
 _VERSION_ONLY = re.compile(r"^v?" + _VERSION + "$")
-_MIN = re.compile(r"(?:[.-]min|[.-]prod|[.-]production|[.-]slim\.min)$")
+# What a build adds after the name or the version: jquery-3.4.1.slim.min.js,
+# jquery-ui-1.12.1.custom.min.js.
+_MIN = re.compile(r"(?:[.-](?:min|prod|production|slim|custom|bundle)){1,3}$")
 
 
 def _file_stem(filename: str) -> tuple[str, str]:

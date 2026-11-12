@@ -418,3 +418,52 @@ def test_the_new_rules_can_be_switched_off(run) -> None:
     assert {"unverified_app_links", "shared_user_id"} <= keys(run(data))
     off = {"shared_user_id": rules.ApkRuleOverride(enabled=False)}
     assert "shared_user_id" not in keys(run(data, rule_overrides=off))
+
+
+# ── What a second reader of this code found ──────────────────────────────────
+
+
+def test_a_host_one_filter_verifies_is_verified_in_every_filter(run) -> None:
+    # The https:// filter asks for verification; its http:// twin does not, and
+    # another activity opens the same host without asking either.
+    twin = _link_activity(auto_verify=None, scheme="http")
+    twin.attrs["name"] = ".LegacyLinkActivity"
+    app = clean_app(components=[b.launcher_activity(), _link_activity(auto_verify=True), twin])
+    assert "unverified_app_links" not in keys(run(app))
+    # A different host in the unverified filter is still unverified.
+    other = _link_activity(auto_verify=None, host="pay.acme.io")
+    other.attrs["name"] = ".PayLinkActivity"
+    app = clean_app(components=[b.launcher_activity(), _link_activity(auto_verify=True), other])
+    f = by_key(run(app))["unverified_app_links"]
+    assert "pay.acme.io" in f.evidence and "app.acme.io" not in f.evidence
+
+
+def test_a_manifest_with_tens_of_thousands_of_link_hosts_costs_no_more(run) -> None:
+    import time
+
+    hosts = [b.el("data", scheme="https", host=f"h{i}.acme.io") for i in range(20000)]
+    activity = b.el(
+        "activity",
+        b.el(
+            "intent-filter",
+            b.el("action", name="android.intent.action.VIEW"),
+            b.el("category", name="android.intent.category.BROWSABLE"),
+            *hosts,
+        ),
+        name=".LinkActivity",
+        exported=True,
+    )
+    data = b.apk(b.manifest(components=[b.launcher_activity(), activity]))
+    started = time.monotonic()
+    report = run(data)
+    assert time.monotonic() - started < 10  # measured: about a second, most of it parsing
+    assert "unverified_app_links" in keys(report)
+
+
+def test_a_credentials_vector_says_what_its_severity_says() -> None:
+    from app.scanning.normalize import cvss_base_score
+
+    bands = {Severity.CRITICAL: (9.0, 10.0), Severity.HIGH: (7.0, 8.9), Severity.MEDIUM: (4.0, 6.9)}
+    for kind, rule in secret_patterns.RULES.items():
+        low, high = bands.get(rule.severity, (0.1, 3.9))
+        assert low <= cvss_base_score(rule.cvss) <= high, kind

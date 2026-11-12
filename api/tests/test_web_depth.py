@@ -272,16 +272,44 @@ def test_an_origin_check_by_prefix_or_suffix_is_bypassed() -> None:
     assert (f.param, f.severity) == ("origin-prefix", Severity.HIGH)
     assert f"https://{HOST}.{MARKER}" in f.evidence
 
-    suffix = _cors(lambda o: o.endswith(HOST), credentials=False)
+    # "Ends with our domain", written without the dot that makes it a subdomain.
+    suffix = _cors(lambda o: o.endswith("example.test"), credentials=False)
     f = _only(_run(TestClass.CORS_MISCONFIG, suffix)[0])
     assert (f.param, f.severity) == ("origin-suffix", Severity.MEDIUM)
+    assert "https://riftscope-oobexample.test" in f.evidence
+
+
+def test_a_policy_of_any_subdomain_of_ours_is_not_a_bypass() -> None:
+    # Only the domain's owner can create a name under it: a look-alike glued
+    # onto the whole host would be one, and would rightly be let in.
+    import re
+
+    subdomains = re.compile(r"^https://([a-z0-9-]+\.)*example\.test$")
+    found, client = _run(TestClass.CORS_MISCONFIG, _cors(lambda o: bool(subdomains.match(o))))
+    assert found == []
+    assert client.request_count == 2 + c.CORS_LOOKALIKE_REQUESTS
 
 
 def test_look_alikes_of_a_site_on_its_own_port_carry_the_port() -> None:
-    suffix = _cors(lambda o: o.endswith(f"{HOST}:8443"))
+    suffix = _cors(lambda o: o.endswith("example.test:8443"))
     found, _ = _run(TestClass.CORS_MISCONFIG, suffix, base=f"https://{HOST}:8443/")
     f = _only(found)
-    assert f.param == "origin-suffix" and f"https://riftscope-oob{HOST}:8443" in f.evidence
+    assert f.param == "origin-suffix" and "https://riftscope-oobexample.test:8443" in f.evidence
+
+
+def test_one_site_written_four_ways_is_asked_about_its_look_alikes_once() -> None:
+    exact = _cors(lambda o: o == f"https://{HOST}")
+    client = _client(exact)
+    ctx = CheckContext()
+    written = (
+        BASE,
+        f"https://{HOST.upper()}/a",
+        f"https://{HOST}:443/b",
+        "https://App.Example.Test/c",
+    )
+    for base in written:
+        assert run_check(TestClass.CORS_MISCONFIG, client, base, ctx) == []
+    assert client.request_count == 2 * 4 + c.CORS_LOOKALIKE_REQUESTS
 
 
 def test_an_https_site_that_trusts_its_cleartext_twin() -> None:
@@ -305,7 +333,7 @@ def test_an_exact_allow_list_is_clean_and_asked_once_per_run() -> None:
 def test_cors_findings_carry_a_vector_that_agrees_with_their_severity() -> None:
     for site in (
         _cors(lambda o: o.startswith(f"https://{HOST}")),
-        _cors(lambda o: o.endswith(HOST), credentials=False),
+        _cors(lambda o: o.endswith("example.test"), credentials=False),
         _cors(lambda o: o == f"http://{HOST}"),
         _cors(lambda o: o == f"http://{HOST}", credentials=False),
     ):
@@ -769,7 +797,8 @@ def _shop_handler(state: type[_Shop]):
                 return self._send(
                     500,
                     "text/html",
-                    "<html>SQLSTATE[42000]: Syntax error or access violation</html>",
+                    "<html>SQLSTATE[42000]: Syntax error or access violation: 1064 You have an "
+                    "error in your SQL syntax</html>",
                 )
             host = self.headers.get("X-Forwarded-Host") if not state.fixed else None
             host = host or self.headers.get("Host")
@@ -880,3 +909,180 @@ def test_a_page_built_to_stall_the_new_readers_costs_milliseconds() -> None:
     for junk in (b"eyJ" * 300000, (b".eyJ" + b"a" * 80) * 12000, (b"sk.eyJ" + b"a" * 400) * 2500):
         assert list(secret_patterns.find(junk)) == []
     assert time.monotonic() - started < 5  # measured: well under a second in all
+
+
+# ── What a second reader of this code found ──────────────────────────────────
+
+
+def test_a_database_error_that_is_not_a_syntax_error_is_not_sql_injection() -> None:
+    """A parameterised query refuses "abc" for an integer column with the same
+    exception class a broken query raises. Only a syntax error says the quote
+    reached the query text."""
+    others = [
+        "SQLSTATE[22P02]: Invalid text representation: 7 ERROR: invalid input syntax for type "
+        "integer (SQL: select * from items where id = ?)",
+        "org.postgresql.util.PSQLException: ERROR: invalid input syntax for integer",
+        "System.Data.SqlClient.SqlException: Conversion failed when converting the varchar value",
+        "psycopg2.errors.InvalidTextRepresentation: invalid input syntax",
+        "SQLSTATE[HY000] [2002] Connection refused",
+        "sqlite3.OperationalError: database is locked",
+    ]
+    for text in others:
+        assert reflection.database_error(text) is None, text
+
+        def handler(m, u, h, text=text):
+            return _html(f"<html>{text}</html>" if _q(u, "id") else "<html>product</html>")
+
+        found, _ = _run(TestClass.INPUT_REFLECTION, handler)
+        assert [f.cwe for f in found] == [], text
+    # The line quoted as evidence is a line, also when the page has no line ends.
+    hit = reflection.database_error(
+        "<html><h1>QueryException</h1><p>SQLSTATE[42601]: Syntax error: 7 ERROR: unterminated "
+        "quoted string at or near</p></html>"
+    )
+    assert hit is not None and hit[0] == "PostgreSQL" and "unterminated quoted string" in hit[1]
+
+
+def test_a_probe_keeps_the_pages_own_parameters() -> None:
+    # /item?id=5 — a page that cannot do without its id. Probed without it,
+    # every parameter in the list "causes" the error the missing id causes.
+    def handler(m, u, h):
+        if _q(u, "id") != "5":
+            return _html("<html>You have an error in your SQL syntax near ''</html>", status=500)
+        return _html("<html>item five</html>")
+
+    found, client = _run(TestClass.INPUT_REFLECTION, handler, base=f"https://{HOST}/item?id=5&x=")
+    assert [f.param for f in found] == ["id"]  # only the probe that replaced it
+    assert all("x=" in r.url for r in client.records)
+    kept = [r.url for r in client.records if "id=5" in r.url]
+    assert len(kept) == len(client.records) - 1
+
+
+def test_a_page_that_refreshes_to_itself_is_not_an_open_redirect() -> None:
+    def self_refresh(m, u, h):
+        query = urlsplit(u).query
+        return _html(f'<html><meta http-equiv="refresh" content="30; url=/status?{query}"></html>')
+
+    assert _run(TestClass.OPEN_REDIRECT, self_refresh)[0] == []
+    # …while one that goes where the parameter says, is — with or without "url=".
+    for content in ("0; url={v}", "0;URL='{v}'", "0; {v}"):
+
+        def decide(v, content=content):
+            return _html(f'<meta http-equiv="refresh" content="{content.format(v=v)}">')
+
+        assert _only(_run(TestClass.OPEN_REDIRECT, _next(decide))[0]).param == "next", content
+
+
+def test_an_address_with_a_port_that_is_not_one_does_not_end_the_check() -> None:
+    page = _html(
+        '<html><script src="https://cdn.example.net:99999/x.js"></script>'
+        '<script src="https://code.jquery.com/jquery-1.12.4.min.js"></script>'
+        '<form method="post" action="https://app.example.test:99999/x"><input name="a"></form>'
+        '<form method="post" action="javascript:void(0)"><input name="b"></form>'
+        '<form method="post" action="/save"><input name="c"></form></html>'
+    )
+    site = _files({"/": page})
+    assert [f.param for f in _run(TestClass.CLIENT_SCRIPTS, site)[0]] == ["js-library:jquery"]
+    forms = [f for f in _run(TestClass.PAGE_CONTENT, site)[0] if f.param == "anti-csrf-token"]
+    # The form a script sends and the one that posts nowhere are not reported.
+    assert len(forms) == 1
+    assert "/save" in forms[0].evidence and "javascript:" not in forms[0].evidence
+
+
+def test_a_script_that_is_gone_is_not_a_library() -> None:
+    """Its name says jQuery 1.12.4; the target answers 404. Reported, a retest
+    of the finding could never come back clean."""
+    gone = _files({})
+    found, _ = _run(TestClass.CLIENT_SCRIPTS, gone, base=f"https://{HOST}/js/jquery-1.12.4.min.js")
+    assert found == []
+    # The same on the page that still names it: a file not served is not loaded.
+    page = _files({"/": _html('<html><script src="/js/jquery-1.12.4.min.js"></script></html>')})
+    assert _run(TestClass.CLIENT_SCRIPTS, page)[0] == []
+    # Served, with nothing in it but its name: the name is what there is.
+    served = _files(
+        {
+            "/": _html('<html><script src="/js/jquery-1.12.4.min.js"></script></html>'),
+            "/js/jquery-1.12.4.min.js": _js("!function(){}();"),
+        }
+    )
+    f = _only(_run(TestClass.CLIENT_SCRIPTS, served)[0])
+    assert (f.endpoint, f.confidence) == ("/js/jquery-1.12.4.min.js", Confidence.MEDIUM)
+
+
+def test_a_script_shared_by_many_pages_is_worked_through_once(monkeypatch) -> None:
+    calls = []
+    real = jslibs.from_banner
+    monkeypatch.setattr(jslibs, "from_banner", lambda text: calls.append(1) or real(text))
+    site = _files(
+        {
+            "/": _html('<html><script src="/app.js"></script></html>'),
+            "/two": _html('<html><script src="/app.js"></script></html>'),
+            "/app.js": _js(JQUERY_BANNER),
+        }
+    )
+    client = _client(site)
+    ctx = CheckContext()
+    first = run_check(TestClass.CLIENT_SCRIPTS, client, BASE, ctx)
+    second = run_check(TestClass.CLIENT_SCRIPTS, client, BASE + "two", ctx)
+    assert [f.param for f in first] == [f.param for f in second] == ["js-library:jquery"]
+    assert len(calls) == 1
+
+
+def test_the_context_reader_on_pages_that_fooled_it() -> None:
+    m = "rsRefl0a1b2c"
+    p = reflection.probe(m)
+    lt_encoded = p.replace("<", "&lt;").replace(">", "&gt;")
+
+    def worst(body):
+        hit = reflection.worst(reflection.find(body, m))
+        return (hit.context, hit.quote) if hit else None
+
+    # A ">" inside an earlier attribute does not end the tag.
+    assert worst(f'<a title="a > b" href="{lt_encoded}">x</a>') == ("attribute", '"')
+    # An apostrophe in a comment, a quote in a regular expression: the string
+    # the value sits in is the one whose quotes are on both sides of it.
+    escaped = p.replace('"', '\\"').replace("<", "\\u003c")
+    assert worst(f'<script>/* don\'t */ var q = "{escaped}";</script>') is None
+    assert worst(f'<script>var r = /"/g, q = "{escaped}";</script>') is None
+    # "a < b" in text opens no tag, so the apostrophe after it opens no attribute.
+    assert worst(f"<p>if a < b then it's {html.escape(p)}</p>") is None
+    # "<!--" at the top of a script is script, not a comment.
+    old_style = "<script><!--\nvar q = '" + p.replace("<", "\\x3c") + "';\n//--></script>"
+    assert worst(old_style) == ("script", "'")
+    # A quoted attribute of the <script> tag itself is not the script's string.
+    assert worst(f'<script type="text/javascript">var q = {p};</script>') == ("script", "")
+
+
+def test_library_versions_at_the_edges_of_their_ranges() -> None:
+    def cves(name: str, version: str) -> set[str]:
+        hits = jslibs.BUILTIN_FEED.match_component((name,), version, name)
+        return {h.cve for h in hits}
+
+    # Pre-releases of a line are in it.
+    assert "CVE-2019-8331" in cves("bootstrap", "4.0.0-beta.2")
+    assert "CVE-2019-8331" not in cves("bootstrap", "4.3.1")
+    assert "CVE-2019-8331" not in cves("bootstrap", "3.4.1")
+    # Fixed in 3.0.8 for the 3.x line, in 4.3.0 for 4.x.
+    assert "CVE-2019-19919" not in cves("handlebars", "3.0.8")
+    assert "CVE-2019-19919" in cves("handlebars", "3.0.7")
+    assert "CVE-2019-19919" in cves("handlebars", "4.2.0")
+    assert "CVE-2021-23369" in cves("handlebars", "3.0.8")
+    # Introduced with zipObjectDeep, in 3.7.0.
+    assert "CVE-2020-8203" not in cves("lodash", "3.6.0")
+    assert "CVE-2020-8203" in cves("lodash", "4.17.15")
+    # Fixed, unfixed, fixed again.
+    assert "CVE-2015-9251" not in cves("jquery", "1.12.1")
+    assert "CVE-2015-9251" in cves("jquery", "1.12.4")
+    assert "CVE-2015-9251" not in cves("jquery", "2.2.1")
+    assert "CVE-2015-9251" in cves("jquery", "2.2.4")
+    assert "CVE-2015-9251" not in cves("jquery", "3.0.0")
+    names = {
+        "/js/jquery-3.4.1.slim.js": ("jquery", "3.4.1"),
+        "/js/jquery-ui-1.12.1.custom.min.js": ("jquery-ui", "1.12.1"),
+        "/js/bootstrap.bundle.min.js": None,  # no version anywhere
+    }
+    for url, expected in names.items():
+        lib = jslibs.from_url(url)
+        assert (lib and (lib.name, lib.version)) == expected, url
+    old_banner = "/*! jQuery v1.8.3 jquery.com | jquery.org/license */"
+    assert [(x.name, x.version) for x in jslibs.from_banner(old_banner)] == [("jquery", "1.8.3")]

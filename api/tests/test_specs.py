@@ -73,7 +73,10 @@ def _ingest_text(client, target_id, filename, content):
 
 
 def _run_scan(client, target_id, *, profile, function_ids=None, intensity="active", timeout=20.0):
-    body = {"profile": profile, "intensity": intensity}
+    # Fast: the parameter probes go through every name on every scoped URL
+    # (they no longer stop at the first that hits), which at the default rate
+    # is longer than this helper waits.
+    body = {"profile": profile, "intensity": intensity, "rate_per_second": 50}
     if function_ids is not None:
         body["function_ids"] = function_ids
     r = client.post(f"/api/targets/{target_id}/scans", json=body)
