@@ -105,6 +105,7 @@ _HEADER_EXTRA_REFS = {
 _HEADER_RE = re.compile(r"^Missing security header:\s*([a-z0-9-]+)", re.I)
 _WEAK_HEADER_RE = re.compile(r"^Weak security header:\s*([a-z0-9-]+)", re.I)
 _COMPONENT_RE = re.compile(r"^Known-vulnerable version:\s*(.+?)\s*\(CVE-", re.I)
+_JS_LIBRARY_RE = re.compile(r"^Known-vulnerable JavaScript library:\s*(.+?)\s*$", re.I)
 _RETESTABLE = {tc.value for tc in BASELINE_TEST_CLASSES}
 
 
@@ -215,6 +216,10 @@ def _header(header: str, lang: str, stack: str, f: dict, weak: bool = False) -> 
 def _component(f: dict, lang: str) -> dict:
     cves = [c.strip() for c in f["cve"].split(",") if c.strip()]
     verify: list[dict] = []
+    # "Known-vulnerable version: Apache/2.4.49 (CVE-…)" names what to upgrade;
+    # so does "Known-vulnerable JavaScript library: jQuery 1.12.4".
+    named = _COMPONENT_RE.match(f["title"]) or _JS_LIBRARY_RE.match(f["title"])
+    component = named.group(1).strip() if named else ""
     if f.get("test_class") == "banner_disclosure":
         verify.append(
             _step(
@@ -222,11 +227,29 @@ def _component(f: dict, lang: str) -> dict:
                 t(lang, "mit.component.expect", cves=", ".join(cves[:3])),
             )
         )
+    elif f.get("test_class") == "client_scripts":
+        # Filed under the script itself (its banner says the version), or under
+        # the page that loads it from another host (its <script> tag does).
+        endpoint = f.get("endpoint") or "/"
+        is_script = endpoint.lower().endswith((".js", ".mjs"))
+        run = (
+            f"curl -s {shlex.quote(_page(f))} | head -c 400"
+            if is_script
+            else f"curl -s {shlex.quote(_page(f))} | grep -io '<script[^>]*src=[^>]*>'"
+        )
+        verify.append(
+            _step(
+                run,
+                t(
+                    lang,
+                    "mit.jslib.expect",
+                    component=component.rsplit(" ", 1)[0] or component,
+                    cves=", ".join(cves[:3]),
+                ),
+            )
+        )
     else:
         verify.append(_step("", t(lang, "mit.verify.rescan")))
-    # "Known-vulnerable version: Apache/2.4.49 (CVE-…)" names what to upgrade.
-    named = _COMPONENT_RE.match(f["title"])
-    component = named.group(1).strip() if named else ""
     return {
         "source": "component",
         "title": t(lang, "mit.component.title_named", component=component)
@@ -283,8 +306,23 @@ def _cookie(f: dict, lang: str, stack: str) -> dict:
 
 
 def _cors(f: dict, lang: str, stack: str) -> dict:
-    variant = {"origin": "origin", "origin-null": "null"}.get(f.get("param") or "", "wildcard")
-    probe = "null" if variant == "null" else "https://attacker.example"
+    param = f.get("param") or ""
+    variant = {
+        "origin": "origin",
+        "origin-null": "null",
+        "origin-prefix": "lookalike",
+        "origin-suffix": "lookalike",
+        "origin-cleartext": "lookalike",
+    }.get(param, "wildcard")
+    host = urlsplit(_root(f)).hostname or "TARGET"
+    probe = {
+        "origin-null": "null",
+        # The origin the check was let in with: the site's own name, with
+        # something of the sender's attached, or over plain HTTP.
+        "origin-prefix": f"https://{host}.attacker.example",
+        "origin-suffix": f"https://attacker{host}",
+        "origin-cleartext": f"http://{urlsplit(_root(f)).netloc}",
+    }.get(param, "https://attacker.example")
     return _advice(
         "cors",
         lang,
@@ -327,7 +365,7 @@ def _redirect(f: dict, lang: str, stack: str) -> dict:
 
 def _xss(f: dict, lang: str, stack: str) -> dict:
     param = f.get("param") or "q"
-    url = _with_query(f, param, "rsProbe%22%3Cx%3E")
+    url = _with_query(f, param, "rsProbe%27%22%3Cx%3E")
     return _advice(
         "xss",
         lang,
@@ -336,8 +374,47 @@ def _xss(f: dict, lang: str, stack: str) -> dict:
             f"{_OWASP_CS}/Cross_Site_Scripting_Prevention_Cheat_Sheet.html",
             "https://cwe.mitre.org/data/definitions/79.html",
         ],
+        # What follows the marker, wherever it lands: a value encoded for text
+        # may still carry a raw quote into an attribute or a script.
         verify=[
-            _step(f"curl -s {shlex.quote(url)} | grep -F 'rsProbe\"<x>'", t(lang, "mit.xss.expect"))
+            _step(
+                f"curl -s {shlex.quote(url)} | grep -o 'rsProbe.\\{{0,24\\}}'",
+                t(lang, "mit.xss.expect"),
+            )
+        ],
+        param=param,
+    )
+
+
+def _sqli(f: dict, lang: str, stack: str) -> dict:
+    param = f.get("param") or "id"
+    url = _with_query(f, param, "1%27")
+    return _advice(
+        "sqli",
+        lang,
+        code=(
+            "# Python (DB-API): the driver sends the value apart from the SQL\n"
+            'cur.execute("SELECT * FROM items WHERE id = %s", (item_id,))\n\n'
+            "// Java (JDBC)\n"
+            'PreparedStatement ps = conn.prepareStatement("SELECT * FROM items WHERE id = ?");\n'
+            "ps.setInt(1, itemId);\n\n"
+            "// PHP (PDO)\n"
+            "$stmt = $pdo->prepare('SELECT * FROM items WHERE id = :id');\n"
+            "$stmt->execute(['id' => $id]);\n\n"
+            "// Node.js (pg)\n"
+            "await pool.query('SELECT * FROM items WHERE id = $1', [id]);",
+            "python",
+        ),
+        references=[
+            f"{_OWASP_CS}/SQL_Injection_Prevention_Cheat_Sheet.html",
+            f"{_OWASP_CS}/Query_Parameterization_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/89.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(url)} | grep -ci 'sql\\|syntax error\\|ORA-\\|sqlstate'",
+                t(lang, "mit.sqli.expect"),
+            )
         ],
         param=param,
     )
@@ -775,16 +852,138 @@ def _graphql(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+_SECRET_TITLE_RE = re.compile(r"^(.+?) exposed in (?:the page source|a script the site serves)$")
+
+
+def _client_secret(f: dict, lang: str, stack: str) -> dict:
+    named = _SECRET_TITLE_RE.match(f["title"])
+    label = named.group(1) if named else "credential"
+    label = label[:1].lower() + label[1:] if label[1:2].islower() else label
+    path = f.get("endpoint") or "/"
+    # The evidence shows the first characters of the value: enough to look for.
+    shown = (f.get("evidence") or "").split("…", 1)[0].strip()
+    needle = shown if 3 <= len(shown) <= 12 and "\n" not in shown else "PRIVATE KEY"
+    return _advice(
+        "clientsecret",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Secrets_Management_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/798.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_root(f) + path)} | grep -cF {shlex.quote(needle)}",
+                t(lang, "mit.clientsecret.expect", path=path),
+            )
+        ],
+        label=label,
+        path=path,
+    )
+
+
+def _source_map(f: dict, lang: str, stack: str) -> dict:
+    path = f.get("endpoint") or "/"
+    return _advice(
+        "sourcemap",
+        lang,
+        code=(
+            "# nginx: source maps are for developers, not for visitors\n"
+            "location ~* \\.map$ { return 404; }\n\n"
+            "// webpack.config.js (production)\n"
+            "module.exports = { devtool: 'hidden-source-map' };\n\n"
+            "// vite.config.js\n"
+            "export default { build: { sourcemap: 'hidden' } };",
+            "nginx",
+        ),
+        references=[
+            f"{_WSTG}/01-Information_Gathering/05-Review_Web_Page_Content_for_Information_Leakage",
+            "https://cwe.mitre.org/data/definitions/540.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' {shlex.quote(_root(f) + path)}",
+                t(lang, "mit.sourcemap.expect"),
+            )
+        ],
+        path=path,
+    )
+
+
+def _forwarded_host(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "fwdhost",
+        lang,
+        code=(
+            "# nginx (the outermost proxy): never pass a client's value through\n"
+            "proxy_set_header Host              $host;\n"
+            "proxy_set_header X-Forwarded-Host  $host;\n"
+            'proxy_set_header Forwarded         "";\n'
+            'proxy_set_header X-Host            "";\n'
+            'proxy_set_header X-Forwarded-Server "";\n\n'
+            "# Django (settings.py)\n"
+            'ALLOWED_HOSTS = ["www.example.com"]\n'
+            "USE_X_FORWARDED_HOST = False\n\n"
+            "// Express: trust forwarded headers from your proxy only\n"
+            "app.set('trust proxy', ['10.0.0.0/8']);",
+            "nginx",
+        ),
+        references=[
+            f"{_WSTG}/07-Input_Validation_Testing/17-Testing_for_Host_Header_Injection",
+            "https://portswigger.net/web-security/host-header",
+        ],
+        verify=[
+            _step(
+                "curl -si -H 'X-Forwarded-Host: attacker.example' "
+                f"{shlex.quote(_page(f) + '?cb=1')} | grep -c 'attacker.example'",
+                t(lang, "mit.fwdhost.expect"),
+            )
+        ],
+    )
+
+
+def _csrf(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "csrf",
+        lang,
+        code=(
+            "<!-- Django -->\n"
+            '<form method="post">{% csrf_token %} … </form>\n\n'
+            "<!-- Rails -->\n"
+            "<%= form_with url: account_path do |form| %> … <% end %>  <%# adds authenticity_token %>\n\n"
+            "<!-- ASP.NET Core -->\n"
+            '<form method="post" asp-antiforgery="true"> … </form>   // + [ValidateAntiForgeryToken]\n\n'
+            "# And on the session cookie\n"
+            "Set-Cookie: session=…; Secure; HttpOnly; SameSite=Lax",
+            "html",
+        ),
+        references=[
+            f"{_OWASP_CS}/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/352.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s {shlex.quote(_page(f))} | grep -io '<form[^>]*>\\|<input[^>]*hidden[^>]*>'",
+                t(lang, "mit.csrf.expect"),
+            )
+        ],
+    )
+
+
 # What the built-in checks title their findings, mapped to the playbook for it.
 # Titles are stable engine output; a manual finding worded the same way gets the
 # same advice, which is what its author would want.
 _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     (re.compile(r"^Version disclosure in ", re.I), _banner),
     (re.compile(r"^Cookie set without ", re.I), _cookie),
-    (re.compile(r"^(Permissive CORS policy|CORS policy trusts)", re.I), _cors),
+    (re.compile(r"^(Permissive CORS policy|CORS policy trusts|CORS origin check)", re.I), _cors),
     (re.compile(r"^Open redirect via parameter", re.I), _redirect),
     (re.compile(r"^Unescaped reflection of parameter", re.I), _xss),
     (re.compile(r"^Parameter '.*' triggers a server error", re.I), _input),
+    (re.compile(r"^Parameter '.*' causes a database error", re.I), _sqli),
+    (_SECRET_TITLE_RE, _client_secret),
+    (re.compile(r"^Source map exposed", re.I), _source_map),
+    (re.compile(r"^Forwarded host header is trusted", re.I), _forwarded_host),
+    (re.compile(r"^Form submits without an anti-CSRF token", re.I), _csrf),
     (re.compile(r"^Sensitive file exposed", re.I), _file),
     (re.compile(r"^Directory listing enabled", re.I), _dirlist),
     (re.compile(r"^Verbose error message", re.I), _errors),
