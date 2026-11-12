@@ -38,6 +38,10 @@ cp .env.example .env
 docker compose up --build
 ```
 
+The API (and the worker) refuse to start while `RS_SECRET_KEY` is still the
+placeholder from `.env.example`: it signs every session and derives the key
+that encrypts stored target credentials.
+
 - Web UI: http://localhost:8080
 - API docs: http://localhost:8080/api/docs
 
@@ -121,10 +125,15 @@ The `/gallery` page renders every token and component.
 - **RBAC** with five roles — Admin, Lead, Tester, Developer, ClientViewer. The
   permission matrix lives in `api/app/rbac.py` and is enforced server-side; the
   frontend mirrors it (read-only) to hide what a user cannot do.
+- A person changes their own password from the account menu; an API token
+  cannot (the route answers with a session), and wrong guesses of the current
+  password count towards the same lock as wrong sign-ins. Sign-ins, sign-outs
+  and lockouts are in the audit log.
 - Sessions are signed, HTTP-only cookies with a per-user version so password
   changes, role or organization changes, deactivation and signing out revoke
   outstanding sessions (signing out ends the user's sessions on every device).
-  A custom header guards against CSRF. Failed logins are counted atomically,
+  They are marked `Secure` when `RS_PUBLIC_URL` is https (`RS_COOKIE_SECURE`
+  overrules that either way). A custom header guards against CSRF. Failed logins are counted atomically,
   and a locked account answers exactly like a wrong password.
 - A **Client viewer** belongs to exactly one organization and sees only that
   organization's projects, findings, reports and documents. Scoping fails
@@ -587,6 +596,18 @@ The `/gallery` page renders every token and component.
   survives a clock set back; uploaded specs are treated as hostile input; one
   redactor serves stored evidence and model input; AI proposals obey the
   finding lifecycle; tracker exports are safe to open in a spreadsheet.
+
+- **Hardening from the second review of the core functions**
+  (`docs/REVIEW.md`, part 5): the gate is asked again while a scan runs, so
+  withdrawing an authorization (or its window running out) ends the scan; a
+  request body is capped before it is read, and a request to a target has a
+  wall-clock limit; credentials go to the target's own origin only; a check
+  that could not see what it asked for is incomplete, never clean; versions
+  are matched by range and catch-all pages are not exposed files; reports
+  show real coverage and a closure letter that adds up; the PDF renderer runs
+  no script and fetches nothing; the licence is asked wherever traffic would
+  start; and the web server sends a Content-Security-Policy and revalidates
+  the HTML shell.
 
 ## Repository layout
 

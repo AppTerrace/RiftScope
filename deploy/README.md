@@ -95,12 +95,17 @@ cp deploy/offline.env.example deploy/offline.env
 
 You must set:
 
-- **`RS_SECRET_KEY`** — session signing secret. `openssl rand -hex 32`.
+- **`RS_SECRET_KEY`** — session signing secret. `openssl rand -hex 32`. The
+  API and the worker refuse to start on the placeholder from the example
+  file, and outside development on anything shorter than 32 characters.
 - **`RS_VENDOR_PUBLIC_KEY`** — the vendor Ed25519 **public** key (full PEM). The
   running system verifies every bundle and license against this. Production
   **refuses to start** on the bundled development key.
 - **`POSTGRES_PASSWORD`**, **`RS_ADMIN_EMAIL`**, **`RS_ADMIN_PASSWORD`**.
-- **`RS_PUBLIC_URL`** / **`RS_COOKIE_SECURE`** — set `true` behind TLS.
+- **`RS_PUBLIC_URL`** / **`RS_COOKIE_SECURE`** — session cookies are marked
+  Secure when the public URL is https; set `RS_COOKIE_SECURE` to `true` or
+  `false` only to overrule that. A placeholder or short `RS_ADMIN_PASSWORD` is
+  not used: a password is generated and printed once instead.
 
 `deploy/offline.env` holds secrets and is gitignored. Keep it `chmod 600`.
 
@@ -150,6 +155,12 @@ Enforcement (all no-ops while unlicensed, so first boot is never bricked):
 - **Target cap** — adding a target beyond the cap is refused (code `cap`).
 - **Modules** — a feature whose module is not licensed is refused (code
   `module`). An empty module list means **all** modules.
+
+Scans are held to the license wherever traffic would start, not only where a
+plan is made: planning, approving, a queued scan starting, a schedule firing
+and a retest all ask for an unexpired license that covers `scanning`. A
+license issued without `scanning` in a non-empty module list therefore does
+not scan — include it, as the example below does.
 
 Module keys: `scanning`, `focus` (spec-driven function catalog), `reporting`.
 
