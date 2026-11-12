@@ -31,7 +31,7 @@ stateDiagram-v2
     awaiting_approval --> blocked: gate closed at approval
 
     approved --> running: slot free, target free
-    approved --> queued: no slot, target busy,\nor a separate worker runs scans
+    approved --> queued: no slot, target busy, or a worker runs scans
     queued --> running: claimed by an executor
     queued --> blocked: gate or license closed at start
     queued --> killed: kill switch
@@ -40,7 +40,7 @@ stateDiagram-v2
     running --> completed: plan ran (may be partial)
     running --> killed: kill switch
     running --> cancelled: Stop, or authorization withdrawn
-    running --> failed: nothing answered, an error,\nor the executor was interrupted
+    running --> failed: no answer, an error, or interrupted
 
     completed --> [*]
     rejected --> [*]
