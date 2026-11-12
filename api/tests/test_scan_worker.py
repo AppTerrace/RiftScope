@@ -140,6 +140,47 @@ def test_the_worker_observes_a_stop_request_from_the_database(
     assert not killswitch.is_halted()
 
 
+def test_the_api_shows_what_a_worker_run_scan_is_doing(
+    client, make_user, login, make_project, db, vuln_server, external, hold, monkeypatch
+) -> None:
+    """Live progress lives in the memory of the process running the scan. With
+    a separate worker the API saw none, and the scan read "Scanning..." with
+    no check, and no Nuclei counters, for its whole run."""
+    from app.models import ScanLiveProgress
+
+    entered, release = hold
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    login(make_user(Role.TESTER))
+    scan = plan(client, target)
+    approve(client, scan)
+    worker = dispatch.ExecutorLoop(SM, "worker-1")
+    worker.poll_once()
+    assert entered.wait(5)
+    sid = db.get(Scan, scan["id"]).id
+    assert runner.progress(sid) == {"phase": "checks", "check": "security_headers"}
+
+    # The API is another process: it cannot see the worker's memory.
+    monkeypatch.setattr(runner, "progress", lambda scan_id: None)
+    assert client.get(f"/api/scans/{scan['id']}").json()["progress"] is None
+
+    dispatch.sync_signals(SM)  # the worker's next poll publishes it
+    shown = client.get(f"/api/scans/{scan['id']}").json()["progress"]
+    assert shown == {"phase": "checks", "check": "security_headers"}
+
+    # A row from a worker that stopped writing says nothing about the scan now.
+    with SM() as other:
+        row = other.get(ScanLiveProgress, sid)
+        row.updated_at = datetime.now(UTC) - runner.STORED_PROGRESS_TTL * 2
+        other.commit()
+    assert client.get(f"/api/scans/{scan['id']}").json()["progress"] is None
+
+    release.set()
+    final = wait_for(client, scan["id"])
+    assert final["status"] == "completed", final
+    with SM() as other:
+        assert other.get(ScanLiveProgress, sid) is None
+
+
 def test_the_worker_observes_the_kill_switch_from_the_database(
     client, make_user, login, make_project, db, vuln_server, external, hold
 ) -> None:

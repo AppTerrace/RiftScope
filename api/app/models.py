@@ -397,6 +397,25 @@ class Scan(TimestampMixin, Base):
     target: Mapped[Target] = relationship(lazy="joined")
 
 
+class ScanLiveProgress(Base):
+    """What a running scan is doing right now — the check at work, or an
+    engine's own counters — as the process running it last saw it.
+
+    Live progress is kept in the memory of the process that runs the scan. A
+    separate worker (``RS_SCAN_WORKER=external``) shares none with the API, so
+    its executor copies it here on every poll and the API reads it back. The
+    row goes when the run ends; one left behind by a worker that died is
+    ignored once it is stale."""
+
+    __tablename__ = "scan_live_progress"
+
+    scan_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), primary_key=True
+    )
+    progress: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ScanRequest(Base):
     """One HTTP request a scan sent (or the egress policy refused), in order."""
 
