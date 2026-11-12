@@ -57,7 +57,7 @@ export interface OfflineStatus {
 
 /* ── Phase 8: AI layer (propose-only) ──────────────────────────────────── */
 
-export type AgentKind = "spec" | "planner" | "triage" | "reporter" | "remediation";
+export type AgentKind = "spec" | "planner" | "triage" | "reporter" | "remediation" | "apk_review";
 export type ProposalStatus = "pending" | "applied" | "approved" | "rejected";
 
 export interface AiStatus {

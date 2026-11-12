@@ -30,6 +30,8 @@ _V2_ID = 0x7109871A
 _V3_ID = 0xF05368C0
 _V31_ID = 0x1B93AD61
 MAX_SIGNING_BLOCK = 32 * 1024 * 1024
+_SCHEME_IDS = frozenset({_V2_ID, _V3_ID, _V31_ID})
+MAX_BLOCK_PAIRS = 100_000
 MAX_V1_BLOCK = 1024 * 1024
 MAX_CERTIFICATES = 16
 _V1_SUFFIXES = (".RSA", ".DSA", ".EC")
@@ -59,6 +61,9 @@ class SigningInfo:
     certificates: list[Certificate] = field(default_factory=list)
     # Why part of this could not be read ("" = everything was).
     detail: str = ""
+    # There is an APK Signing Block and it could not be walked: which schemes
+    # signed the app is then not known, and "none" would be a guess.
+    block_unreadable: bool = False
 
     @property
     def signed(self) -> bool:
@@ -146,8 +151,15 @@ def _sequence(data: bytes) -> list[bytes]:
     return out
 
 
+class _BlockDamaged(Exception):
+    """There is an APK Signing Block, and it cannot be walked."""
+
+
 def _signing_block(apk: ApkArchive) -> dict[int, bytes]:
-    """The id → value pairs of the APK Signing Block; empty when there is none."""
+    """The id → value pairs of the APK Signing Block that name a signature
+    scheme; empty when the archive has no such block. Raises
+    :class:`_BlockDamaged` when it has one that cannot be read: that is not
+    the same as an app nobody signed."""
     cd = apk.central_directory_offset
     if cd < 32:
         return {}
@@ -159,18 +171,25 @@ def _signing_block(apk: ApkArchive) -> dict[int, bytes]:
         (size,) = struct.unpack_from("<Q", tail, 0)
         # ``size`` counts everything after the leading size field.
         if size < 24 or size > MAX_SIGNING_BLOCK or size + 8 > cd:
-            return {}
+            raise _BlockDamaged("its size is not one the file can hold")
         fh.seek(cd - size)
         body = fh.read(size - 24)
     pairs: dict[int, bytes] = {}
     pos = 0
-    while pos + 12 <= len(body) and len(pairs) < 64:
+    # Other pairs (padding, a store's stamp, source stamps) may come first and
+    # in any number; only the scheme blocks are kept.
+    for _ in range(MAX_BLOCK_PAIRS):
+        if pos + 12 > len(body):
+            break
         (n,) = struct.unpack_from("<Q", body, pos)
         if n < 4 or n > len(body) - pos - 8:
-            break
+            raise _BlockDamaged("a length in it runs past its end")
         (key,) = struct.unpack_from("<I", body, pos + 8)
-        pairs.setdefault(key, body[pos + 12 : pos + 8 + n])
+        if key in _SCHEME_IDS:
+            pairs.setdefault(key, body[pos + 12 : pos + 8 + n])
         pos += 8 + n
+    else:
+        raise _BlockDamaged(f"it holds more than {MAX_BLOCK_PAIRS:,} entries")
     return pairs
 
 
@@ -204,9 +223,29 @@ def read(apk: ApkArchive) -> SigningInfo:
     except OSError as e:
         pairs = {}
         info.detail = info.detail or f"the signing block could not be read ({type(e).__name__})"
+    except _BlockDamaged as e:
+        pairs = {}
+        info.block_unreadable = True
+        info.detail = info.detail or f"the APK Signing Block could not be read: {e}"
     info.v2 = _V2_ID in pairs
     info.v3 = _V3_ID in pairs or _V31_ID in pairs
     for key in (_V3_ID, _V31_ID, _V2_ID):
         if key in pairs:
+            before = len(info.certificates)
             _read_block_certificates(pairs[key], info)
+            if len(info.certificates) == before and not _names_known_signer(pairs[key], info):
+                # A scheme block that names no certificate that could be read
+                # is a damaged one: who signed the app is then not known, and
+                # the check must not pass for having found nothing wrong.
+                info.detail = info.detail or (
+                    "the APK signature scheme block names no certificate that could be read"
+                )
     return info
+
+
+def _names_known_signer(value: bytes, info: SigningInfo) -> bool:
+    """Did the block's certificates parse, and only repeat ones already read
+    (from the v1 signature, or another scheme's block)?"""
+    probe = SigningInfo()
+    _read_block_certificates(value, probe)
+    return bool(probe.certificates) and not probe.detail

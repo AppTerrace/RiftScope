@@ -19,10 +19,17 @@ export function DeleteTargetButton({ target, onDeleted }: { target: Target; onDe
     queryFn: () => api.get<FindingRow[]>(`/targets/${target.id}/findings`),
     enabled: open,
   });
+  // A mobile app has builds where another target has scans.
+  const app = target.type === "mobile_app";
   const scans = useQuery({
     queryKey: ["target", target.id, "scans"],
     queryFn: () => api.get<ScanRow[]>(`/targets/${target.id}/scans`),
-    enabled: open,
+    enabled: open && !app,
+  });
+  const builds = useQuery({
+    queryKey: ["target", target.id, "apk"],
+    queryFn: () => api.get<unknown[]>(`/targets/${target.id}/apk`),
+    enabled: open && app,
   });
 
   const remove = useMutation({
@@ -65,8 +72,12 @@ export function DeleteTargetButton({ target, onDeleted }: { target: Target; onDe
           <div className="space-y-2 text-sm text-fg-muted">
             <p>
               This permanently removes <span className="font-medium text-fg">{target.label || target.hostname}</span>{" "}
-              along with {count(findings.data?.length, "finding")}, {count(scans.data?.length, "scan")}, its specs
-              and its verification history.
+              along with {count(findings.data?.length, "finding")}
+              {app ? (
+                <> and {count(builds.data?.length, "analysed build")}.</>
+              ) : (
+                <>, {count(scans.data?.length, "scan")}, its specs and its verification history.</>
+              )}
             </p>
             <p>This can't be undone. The audit log keeps a record of the target and of this deletion.</p>
           </div>

@@ -21,8 +21,9 @@ from app.enums import (
     ScanIntensity,
     ScanProfile,
     ScanStatus,
+    TargetType,
 )
-from app.gate import TargetNotActionable, assert_actionable
+from app.gate import MOBILE_APP_REASON, TargetNotActionable, assert_actionable
 from app.models import CatalogFunction, Finding, Scan, Target
 from app.offline import service as offline_service
 from app.rbac import Permission
@@ -62,6 +63,9 @@ class PlannerAgent(Agent):
         target = db.get(Target, subject_id)
         if target is None:
             raise AgentError("target not found")
+        if target.type == TargetType.MOBILE_APP:
+            # Nothing to plan: a plan for it could never be approved.
+            raise AgentError(MOBILE_APP_REASON)
         approved_fns = int(
             db.scalar(
                 select(func.count())

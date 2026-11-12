@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Smartphone, TriangleAlert, Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   Badge,
@@ -30,15 +30,15 @@ import { uploadInPieces, type UploadProgress } from "@/lib/upload";
 import { usePagination } from "@/lib/usePagination";
 import { apkAnalysed } from "./analysed";
 import { ApkAnalysisDialog } from "./ApkAnalysisDialog";
-import { deepAnalysisActive, versionLabel } from "./version";
+import { deepAnalysisActive, FOLLOW_MS, versionLabel } from "./version";
 
 const PAGE_SIZE = 5;
 
 /** A mobile app target's builds — where another target has its scans. Upload
  *  the next build to see what it fixed and what it brought back. */
-export function ApkBuildsPanel({ target }: { target: Target }) {
+export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; readOnly?: boolean }) {
   const { can } = useAuth();
-  const canRun = can("scans:run");
+  const canRun = can("scans:run") && !readOnly;
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -47,9 +47,32 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
   const query = useQuery({
     queryKey: ["target", target.id, "apk"],
     queryFn: () => api.get<ApkAnalysis[]>(`/targets/${target.id}/apk`),
+    // The deep analysis of a build runs on after the upload was answered:
+    // follow it, so a build does not go on saying "analysing" once it is done.
+    refetchInterval: (q) => (q.state.data?.some(deepAnalysisActive) ? FOLLOW_MS : false),
   });
   const all = query.data ?? [];
   const paging = usePagination(all, PAGE_SIZE);
+
+  // What a stage finds is filed with the target while the job runs. When a
+  // build's job moves on, or its count changes, the lists that show the
+  // target's findings and activity are asked again.
+  const jobs = query.data
+    ? `${target.id} ` + query.data.map((a) => `${a.id}:${a.job_status ?? ""}:${a.findings_total}`).join(" ")
+    : null;
+  const jobsSeen = useRef<string | null>(null);
+  useEffect(() => {
+    if (jobs === null) return;
+    const before = jobsSeen.current;
+    jobsSeen.current = jobs;
+    // Not on the first load, and not for another target's builds.
+    if (before === null || before === jobs || !before.startsWith(`${target.id} `)) return;
+    qc.invalidateQueries({ queryKey: ["target", target.id, "findings"] });
+    qc.invalidateQueries({ queryKey: ["audit", "target", target.id] });
+    qc.invalidateQueries({ queryKey: ["findings"] });
+    qc.invalidateQueries({ queryKey: ["project-targets", target.project_id] });
+    qc.invalidateQueries({ queryKey: ["targets"] });
+  }, [qc, jobs, target.id, target.project_id]);
 
   const analyse = useMutation({
     mutationFn: (file: File) => uploadInPieces<ApkAnalysisDetail>("apk", `/targets/${target.id}/apk`, file, setProgress),
@@ -65,7 +88,7 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
     <Panel className="overflow-hidden">
       <PanelHeader
         eyebrow="Static analysis"
-        title="Builds"
+        title={readOnly ? "App builds analysed here" : "Builds"}
         actions={
           <>
             {all.length > 0 && (
@@ -179,4 +202,19 @@ export function ApkBuildsPanel({ target }: { target: Target }) {
       <ApkAnalysisDialog analysisId={openId} open={!!openId} onOpenChange={(o) => !o && setOpenId(null)} />
     </Panel>
   );
+}
+
+/** Builds analysed before a mobile app was a target of its own were filed with
+ *  the web or API target they were uploaded to, and are still there. They are
+ *  shown on that target, to be read: the next build goes to the app's own
+ *  target. Nothing is shown for a target that has none. */
+export function EarlierApkBuilds({ target }: { target: Target }) {
+  const { can } = useAuth();
+  const query = useQuery({
+    queryKey: ["target", target.id, "apk"],
+    queryFn: () => api.get<ApkAnalysis[]>(`/targets/${target.id}/apk`),
+    enabled: can("targets:read"),
+  });
+  if (!query.data?.length) return null;
+  return <ApkBuildsPanel target={target} readOnly />;
 }

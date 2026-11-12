@@ -204,6 +204,19 @@ def analyze(
         )
         if table_detail and (model.unresolved or model.network_security_config is None):
             ctx.unfinished(checks.MANIFEST, table_detail)
+        cut = table is not None and table.truncated
+        if cut and (model.unresolved or model.network_security_config is None):
+            ctx.unfinished(checks.MANIFEST, "resources.arsc stops before its end")
+        if table_detail or cut or (table is not None and table.strings is None):
+            # The resource strings are where an app keeps its API keys and
+            # base URLs: unread, neither check below has looked at them.
+            unread = (
+                table_detail
+                or (cut and "resources.arsc stops before its end")
+                or "resources.arsc has no string table that could be read"
+            )
+            for name in (checks.SECRETS, checks.NETWORK):
+                ctx.unfinished(name, f"the resource strings were not searched: {unread}")
 
         try:
             ctx.signing = signing.read(apk)
@@ -215,7 +228,7 @@ def analyze(
             ctx.corpus = content.scan(apk, table, ctx.target_hosts)
         except Exception as e:  # noqa: BLE001
             log.exception("could not scan the contents of %s", model.package)
-            for name in (checks.NETWORK, checks.SECRETS, checks.CODE):
+            for name in (checks.NETWORK, checks.SECRETS, checks.CODE, checks.COMPONENTS):
                 ctx.unfinished(name, f"the app's files could not be scanned ({type(e).__name__})")
 
         findings: list[RawFinding] = []
@@ -244,6 +257,10 @@ def analyze(
             }
             if name in failed:
                 coverage[name]["failed"] = True
+            if ctx.capped.get(name):
+                # Reported up to a cap: which ones, the next build may choose
+                # differently (app/apk/scope.py).
+                coverage[name]["capped"] = sorted(set(ctx.capped[name]))
             if name in ctx.skipped and not why:
                 # It had nothing to check against: what it did not report was
                 # not looked for, though nothing went wrong.

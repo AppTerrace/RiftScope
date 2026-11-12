@@ -14,7 +14,7 @@ import {
   PanelHeader,
   StatusDot,
 } from "@/components/ui";
-import { ApkBuildsPanel } from "@/features/apk/ApkBuildsPanel";
+import { ApkBuildsPanel, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel";
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
 import { FindingsPanel } from "@/features/findings/FindingsPanel";
@@ -152,14 +152,16 @@ export function TargetPage() {
         {/* What happened to this target. */}
         <div className="space-y-5">
           {app
-            ? can("targets:read") && <ApkBuildsPanel target={t} />
+            ? // Keyed: an upload under way on one app's page is not another's.
+              can("targets:read") && <ApkBuildsPanel key={t.id} target={t} />
             : can("targets:read") && (
                 <>
                   <ScansPanel targetId={t.id} />
                   <SchedulesPanel targetId={t.id} />
+                  <EarlierApkBuilds key={t.id} target={t} />
                 </>
               )}
-          {can("findings:read") && <FindingsPanel targetId={t.id} />}
+          {can("findings:read") && <FindingsPanel targetId={t.id} app={app} />}
           {can("audit:read") && <ActivityPanel targetId={t.id} />}
         </div>
 

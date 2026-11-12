@@ -57,6 +57,20 @@ class _TypeChunk:
     entry_count: int
     entries_start: int
     default_config: bool
+    # The API level of a configuration that asks for nothing else
+    # (values-v23); 0 for the default and for every other configuration.
+    sdk_only: int = 0
+
+
+def _sdk_only(config: bytes) -> int:
+    """The sdkVersion of a configuration that is qualified by nothing else.
+    ``config`` is a ResTable_config after its size field: imsi, locale,
+    screen type, input, screen size (4 bytes each), then the version."""
+    if len(config) < 22:
+        return 0
+    (sdk,) = struct.unpack_from("<H", config, 20)
+    rest = config[:20] + config[22:]
+    return sdk if sdk and not any(rest) else 0
 
 
 class ResourceTable:
@@ -68,10 +82,26 @@ class ResourceTable:
         # package id -> resource type id -> its chunks, default configuration first
         self._types: dict[int, dict[int, list[_TypeChunk]]] = {}
         self._lookups = 0
+        # The table stops before its end: what it holds was read, and a value
+        # it does not give may be in the part that is missing.
+        self.truncated = False
         try:
+            (declared,) = struct.unpack_from("<I", data, 4)
+            self.truncated = declared > len(data)
             self._read_chunks()
         except (struct.error, IndexError, OverflowError) as e:
             raise ArscError(f"the resource table is damaged ({type(e).__name__})") from e
+        # The order a value is looked for in: what a current device sees. A
+        # resource given again for newer Android (values-v23) is the one in
+        # force there, so the newest of those first; then the default; then
+        # the configurations for a locale, a screen, a night mode.
+        for types in self._types.values():
+            for bucket in types.values():
+                bucket.sort(
+                    key=lambda c: (
+                        (0, -c.sdk_only) if c.sdk_only else (1 if c.default_config else 2, 0)
+                    )
+                )
         if self.strings is None:
             raise ArscError("the resource table has no string pool")
 
@@ -83,6 +113,7 @@ class ResourceTable:
         while pos + 8 <= len(data):
             kind, chunk_header, size = struct.unpack_from("<HHI", data, pos)
             if size < 8 or chunk_header < 8 or chunk_header > size or pos + size > len(data):
+                self.truncated = True
                 break
             chunks += 1
             if kind == 0x0001 and self.strings is None:
@@ -112,6 +143,7 @@ class ResourceTable:
                 or chunk_header > chunk_size
                 or pos + chunk_size > end
             ):
+                self.truncated = True
                 break
             chunks += 1
             if chunks > MAX_CHUNKS:
@@ -130,12 +162,9 @@ class ResourceTable:
                     entry_count=entry_count,
                     entries_start=entries_start,
                     default_config=not any(config),
+                    sdk_only=_sdk_only(config),
                 )
-                bucket = types.setdefault(type_id, [])
-                if chunk.default_config:
-                    bucket.insert(0, chunk)
-                else:
-                    bucket.append(chunk)
+                types.setdefault(type_id, []).append(chunk)
             pos += chunk_size
         return chunks
 
@@ -218,7 +247,10 @@ class ResourceTable:
                 continue
             vtype, value = found
             if vtype == TYPE_STRING:
-                return self.strings.get(value)
+                try:
+                    return self.strings.get(value)
+                except AxmlError:
+                    return None  # more text than is read: not resolved
             if vtype in (TYPE_REFERENCE, TYPE_DYNAMIC_REFERENCE):
                 if value == 0:
                     return None

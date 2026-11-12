@@ -1182,9 +1182,17 @@ def test_without_a_feed_the_component_check_is_skipped_not_clean(run):
     assert "the 1 libraries identified were not checked" in check["notes"][0]
     assert report.partial_reason == ""
 
-    with_feed = run(clean_app(), cve_feed=_feed())
+    entry = {"product": "okhttp", "cve": "CVE-2099-0001", "version_end_excluding": "9"}
+    with_feed = run(clean_app(), cve_feed=_feed(entry))
     assert "skipped" not in with_feed.checks[apk_checks.COMPONENTS]
     assert "No library with a version marker" in with_feed.checks[apk_checks.COMPONENTS]["notes"][0]
+
+    # A feed with nothing in it (an import that went wrong) checks nothing either.
+    empty = run(
+        clean_app(files={"META-INF/androidx.core_core.version": b"1.9.0"}), cve_feed=_feed()
+    )
+    check = empty.checks[apk_checks.COMPONENTS]
+    assert check["skipped"] is True and "has no entries" in check["notes"][0]
 
 
 def test_many_cves_are_capped_and_the_rest_counted(run):
@@ -1197,3 +1205,526 @@ def test_many_cves_are_capped_and_the_rest_counted(run):
     report = run(clean_app(dex_files=[b.dex(strings=["okhttp/3.12.0"])]), cve_feed=feed)
     assert len(report.findings) == apk_checks.MAX_CVE_FINDINGS
     assert "15 more known CVE(s)" in report.checks[apk_checks.COMPONENTS]["notes"][0]
+
+
+# ── What a second review found ───────────────────────────────────────────────
+#
+# Each of these was a case the analysis got wrong: a secret it walked past, a
+# verdict that did not follow the platform, a check that called itself
+# complete without having looked.
+
+SENDGRID = "SG." + "aB3_" * 5 + "xy" + "." + "Zz9-" * 10 + "abc"  # 69 characters, always
+STRIPE = "sk_live_51H" + "a1B2c3D4" * 12  # 107 characters, as issued today
+
+
+def _secret_kinds(report) -> set[str]:
+    return {k.split(":", 1)[1] for k in keys(report) if k.startswith("secret:")}
+
+
+@pytest.mark.parametrize("utf8", [True, False])
+def test_a_key_is_found_whatever_its_length_reads_as(run, utf8):
+    # A string table writes a string's length in front of it. 69 is "E" and 107
+    # is "k": a letter before the key, which is not the middle of a word.
+    assert len(SENDGRID) == 69 and len(STRIPE) == 107
+    in_code = run(clean_app(dex_files=[b.dex(strings=[SENDGRID, STRIPE])]))
+    assert _secret_kinds(in_code) == {"sendgrid_key", "stripe_secret_key"}
+
+    res = b.Resources()
+    res.add("string", "mail_key", SENDGRID)
+    res.add("string", "pay_key", STRIPE)
+    in_resources = run(clean_app(resources=res.build(utf8=utf8)))
+    assert _secret_kinds(in_resources) == {"sendgrid_key", "stripe_secret_key"}
+
+    # In the middle of a longer word it still is not a key.
+    inside = run(clean_app(files={"assets/notes.txt": b"task_live_" + b"a1B2c3D4" * 4}))
+    assert _secret_kinds(inside) == set()
+
+
+def test_a_credential_in_a_url_is_masked_on_both_sides_and_samples_are_told_apart(run):
+    token = "9f8e7d6c5b4a39281706f5e4d3c2b1a0"
+    report = run(
+        clean_app(
+            dex_files=[
+                b.dex(
+                    strings=[
+                        f"https://{token}:X@acme.freshdesk.com/api/v2/tickets",
+                        "https://deploy:S3cr3tPw@registry.myexampleshop.com/v2/",
+                        "http://admin:hunter22@10.1.2.3/",
+                        "https://user:password@api.acme-corp.com/",  # a sample
+                        "https://bob:hunter2pw@docs.example.com/",  # a sample host
+                    ]
+                )
+            ]
+        )
+    )
+    evidence = by_key(report)["secret:url_credentials"].evidence
+    assert token not in evidence and "S3cr3tPw" not in evidence and "hunter22" not in evidence
+    assert "https://9f8e…(32 characters):••••@acme.freshdesk.com" in evidence
+    assert "deploy:••••@registry.myexampleshop.com" in evidence
+    assert "admin:••••@10.1.2.3" in evidence
+    assert "api.acme-corp.com" not in evidence and "docs.example.com" not in evidence
+    # Nor does a URL keep its user and password where the endpoints are listed.
+    assert all("@" not in url for url, _ in report.urls)
+
+
+def test_a_url_whose_path_is_the_secret_is_listed_by_its_host_only(run):
+    hook = "https://hooks.slack.com/services/T01ABCDEF/B01ABCDEF/aB3dE6gH9jK2mN5pQ8sT1vW4"
+    report = run(clean_app(dex_files=[b.dex(strings=[hook])]))
+    assert "secret:slack_webhook" in keys(report)
+    assert [url for url, _ in report.urls] == ["https://hooks.slack.com"]
+
+
+def test_the_projects_own_backend_is_recognised_behind_a_login_and_by_address(run):
+    report = run(
+        clean_app(
+            dex_files=[
+                b.dex(
+                    strings=[
+                        "http://svc:Sup3rS3cret@api.acme.com/v1/login",
+                        "http://10.0.2.25/api",  # not the emulator's 10.0.2.2
+                        "http://devbox/api",
+                    ]
+                )
+            ]
+        ),
+        target_hosts=["api.acme.com", "10.0.2.25", "devbox"],
+    )
+    f = by_key(report)["cleartext_urls"]
+    assert f.severity == Severity.MEDIUM
+    assert report.metadata["cleartext_hosts"] == ["10.0.2.25", "api.acme.com", "devbox"]
+
+
+def test_with_a_network_security_config_the_manifest_switch_is_not_what_counts(run):
+    # Declared, and silent about cleartext: the platform ignores
+    # usesCleartextTraffic and applies the default of the targeted API level.
+    silent = _nsc(b.el("base-config"))
+    modern = run(_with_nsc(silent, application={"usesCleartextTraffic": True}))
+    assert "cleartext_allowed" not in keys(modern)
+
+    old = run(_with_nsc(silent, application={"usesCleartextTraffic": False}, target_sdk=27))
+    f = by_key(old)["cleartext_allowed"]
+    assert "targetSdkVersion is 27" in f.evidence
+
+    # Below Android 7.0 the configuration is not read at all.
+    legacy = run(
+        _with_nsc(
+            _nsc(b.el("base-config", cleartextTrafficPermitted=False)),
+            application={"usesCleartextTraffic": True},
+            min_sdk=21,
+        )
+    )
+    assert "Android below 7.0" in by_key(legacy)["cleartext_allowed"].evidence
+
+
+def test_a_config_without_trust_anchors_trusts_user_cas_below_api_24(run):
+    report = run(_with_nsc(_nsc(b.el("base-config")), min_sdk=21, target_sdk=23))
+    f = by_key(report)["user_ca_trusted"]
+    assert f.severity == Severity.LOW and "no <trust-anchors>" in f.evidence
+    system_only = _nsc(
+        b.el("base-config", b.el("trust-anchors", b.el("certificates", src="system")))
+    )
+    assert "user_ca_trusted" not in keys(run(_with_nsc(system_only, min_sdk=21, target_sdk=23)))
+    assert "user_ca_trusted" not in keys(run(_with_nsc(_nsc(b.el("base-config")))))
+
+
+def test_an_attribute_is_what_its_id_says_whatever_it_is_called(run, monkeypatch):
+    # The platform reads an attribute by its resource id. A manifest that
+    # writes another name over android:debuggable is still debuggable.
+    monkeypatch.setitem(b.ATTR_IDS, "zz1", 0x0101000F)  # debuggable
+    monkeypatch.setitem(b.ATTR_IDS, "zz2", 0x01010010)  # exported
+    report = run(
+        clean_app(application={"zz1": True}, components=[b.el("service", name=".S", zz2=True)])
+    )
+    assert {"debuggable", "exported:service:com.example.app.S"} <= keys(report)
+    assert report.metadata["flags"]["debuggable"] is True
+
+
+def test_resource_strings_that_could_not_be_read_leave_two_checks_open(run):
+    res = b.Resources()
+    res.add("string", "maps_key", "AIzaSy" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q")
+    table = bytearray(res.build())
+    table[0:2] = b"\x00\x00"  # not a resource table any more
+    report = run(clean_app(resources=bytes(table)))
+    assert report.findings == []
+    for name in (apk_checks.SECRETS, apk_checks.NETWORK):
+        assert report.checks[name]["complete"] is False
+        assert "resource strings were not searched" in report.checks[name]["detail"]
+
+
+def test_a_manifest_value_that_could_not_be_read_is_not_guessed(run):
+    missing = b.Ref(0x7F050099)  # no such resource
+    cleartext = run(clean_app(application={"usesCleartextTraffic": missing}))
+    assert cleartext.checks[apk_checks.NETWORK]["complete"] is False
+
+    sdk = run(b.apk(b.manifest(min_sdk=missing, target_sdk=missing)))
+    assert sdk.findings == []  # not "targets API 1"
+    assert sdk.checks[apk_checks.MANIFEST]["complete"] is False
+    assert sdk.checks[apk_checks.NETWORK]["complete"] is False
+
+    level = run(
+        clean_app(
+            declared={"com.example.app.SYNC": missing},
+            components=[
+                b.launcher_activity(),
+                b.el("service", name=".Sync", exported=True, permission="com.example.app.SYNC"),
+            ],
+        )
+    )
+    assert not any(k.startswith("exported:") for k in keys(level))
+    assert level.checks[apk_checks.MANIFEST]["complete"] is False
+
+
+def test_a_damaged_signature_block_is_not_a_clean_signature(run):
+    cert, key = b.certificate("Android Debug")
+    good = b.apk(b.manifest(), sign=("v2",), cert=cert, key=key)
+    assert any(k.startswith("known_key:") for k in keys(run(good)))
+
+    bad = bytearray(good)
+    at = good.find((0x7109871A).to_bytes(4, "little"))
+    bad[at + 4 : at + 8] = (0xFFFFFF).to_bytes(4, "little")  # a length that runs off the end
+    report = run(bytes(bad))
+    assert report.metadata["signing"]["certificates"] == []
+    assert report.checks[apk_checks.SIGNING]["complete"] is False
+
+
+def test_a_cap_leaves_what_is_beyond_it_unjudged(run):
+    from app.apk.scope import looked
+
+    def build(names):
+        return b.apk(
+            b.manifest(components=[b.el("activity", name=f".{n}", exported=True) for n in names])
+        )
+
+    first = [f"B{i:02d}" for i in range(apk_checks.MAX_COMPONENT_FINDINGS)]
+    before = run(build(first))
+    after = run(build(["A00", *first]))  # one more, and it sorts first
+    dropped = keys(before) - keys(after)
+    assert dropped == {"exported:activity:com.example.app.B24"}
+    entry = after.checks[apk_checks.MANIFEST]
+    assert entry["complete"] is True and entry["capped"] == ["exported:activity:"]
+    # Still exported, only not reported one by one: not gone. Anything else is.
+    assert looked(entry, "exported:activity:com.example.app.B24") is False
+    assert looked(entry, "debuggable") is True
+    assert "capped" not in before.checks[apk_checks.MANIFEST]
+
+
+def test_a_disabled_application_exports_nothing_and_a_launcher_is_one_filter(run):
+    service = b.el("service", name=".Sync", exported=True)
+    off = run(clean_app(application={"enabled": False}, components=[service]))
+    assert not any(k.startswith("exported:") for k in keys(off))
+
+    # MAIN in one filter and LAUNCHER in another is a deep-link target, not the launcher.
+    split = b.el(
+        "activity",
+        b.el("intent-filter", b.el("action", name="android.intent.action.MAIN")),
+        b.el(
+            "intent-filter",
+            b.el("action", name="android.intent.action.VIEW"),
+            b.el("category", name="android.intent.category.LAUNCHER"),
+            b.el("data", scheme="myapp"),
+        ),
+        name=".Deep",
+        exported=True,
+    )
+    assert "exported:activity:com.example.app.Deep" in keys(run(clean_app(components=[split])))
+
+
+def test_a_library_named_by_two_markers_is_one_library(run):
+    pom = b"groupId=com.squareup.okhttp3\nartifactId=okhttp\nversion=4.9.0\n"
+    feed = _feed(
+        {
+            "cve": "CVE-2021-0341",
+            "match_tokens": ["okhttp", "com.squareup.okhttp3:okhttp"],
+            "version_end_excluding": "4.9.2",
+        }
+    )
+    report = run(
+        clean_app(
+            dex_files=[b.dex(strings=["okhttp/4.9.0"])],
+            files={"META-INF/maven/com.squareup.okhttp3/okhttp/pom.properties": pom},
+        ),
+        cve_feed=feed,
+    )
+    assert [k for k in keys(report) if k.startswith("vulnerable_component:")] == [
+        "vulnerable_component:com.squareup.okhttp3:okhttp:CVE-2021-0341"
+    ]
+
+
+def test_openssl_patch_letters_past_z_are_read_and_ordered(run):
+    feed = _feed(
+        {
+            "cve": "CVE-2022-0778",
+            "product": "openssl",
+            "version_start_including": "1.0.2",
+            "version_end_excluding": "1.0.2zd",
+        },
+        {
+            "cve": "CVE-2023-0286",
+            "product": "openssl",
+            "version_start_including": "1.0.2",
+            "version_end_excluding": "1.0.2zg",
+        },
+    )
+
+    def cves(banner: bytes) -> set[str]:
+        lib = {"lib/arm64-v8a/libcrypto.so": b"\x7fELF\x00" + banner + b"\x00"}
+        return {f.cve for f in run(clean_app(files=lib), cve_feed=feed).findings}
+
+    assert cves(b"OpenSSL 1.0.2u  20 Dec 2019") == {"CVE-2022-0778", "CVE-2023-0286"}
+    assert cves(b"OpenSSL 1.0.2zf  21 Jun 2022") == {"CVE-2023-0286"}
+    assert cves(b"OpenSSL 1.0.2zg  7 Feb 2023") == set()
+
+
+@pytest.mark.parametrize(
+    ("version", "bounds", "affected"),
+    [
+        ("4.9", {"version_end_excluding": "4.9.0"}, False),  # the same version
+        ("4.0", {"version_start_including": "4.0.0", "version_end_excluding": "4.9.2"}, True),
+        ("4.9.0-RC1", {"version_end_excluding": "4.9.0"}, True),  # not yet the fix
+        ("1.4.0-alpha01", {"version_end_excluding": "1.4.0"}, True),
+        ("1.1.1k-fips", {"version_end_excluding": "1.1.1k"}, False),
+        ("32.0.0-android", {"version_end_excluding": "32.0.0"}, False),
+        ("31.1-android", {"version_end_excluding": "32.0.0-android"}, True),
+        ("1.1.1k", {"version_end_excluding": "1.1.1l"}, True),
+        ("1.2", {"affected": "1.2.1"}, False),  # a bare string is one version, not text to search
+    ],
+)
+def test_library_versions_are_compared_as_versions(version, bounds, affected):
+    feed = _feed({"cve": "CVE-2099-0001", "product": "lib", **bounds})
+    assert bool(feed.match_component(("lib",), version, "lib")) is affected
+
+
+def test_a_path_keeps_its_brackets_and_loses_what_looks_like_a_key():
+    from app.apk.endpoints import EndpointSet
+
+    found = EndpointSet()
+    for url in (
+        "https://api.acme.com/items(1)",
+        'https://api.acme.com/login").',
+        "https://api.acme.com/search?tags[]=a&q=1",
+        "https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage",
+    ):
+        assert found.add_url(url)
+    hosts = {h["host"]: h for h in found.as_dict()["hosts"]}
+    acme = {p["path"]: p for p in hosts["api.acme.com"]["paths"]}
+    assert {"/items(1)", "/login", "/search"} <= set(acme)
+    assert acme["/search"]["params"] == ["tags[]", "q"]
+    assert [p["path"] for p in hosts["api.telegram.org"]["paths"]] == ["/{token}/sendMessage"]
+
+
+# ── A file made to be misread, or to cost more than it should ────────────────
+
+
+def _uleb(n: int) -> bytes:
+    out = b""
+    while True:
+        byte, n = n & 0x7F, n >> 7
+        if not n:
+            return out + bytes([byte])
+        out += bytes([byte | 0x80])
+
+
+def _shared_members_dex(classes: int, members: int = 20_000) -> bytes:
+    """``classes`` classes that each "define" verify(), all pointing at one
+    member list of ``members`` methods: a few kilobytes that ask for
+    classes × members steps."""
+    import struct
+
+    names = [b"L%05x;" % i for i in range(classes)] + [b"verify"]
+    string_ids = 0x70
+    type_ids = string_ids + 4 * len(names)
+    method_ids = type_ids + 4 * classes
+    class_defs = method_ids + 8 * classes
+    data_off = class_defs + 32 * classes
+    data, offsets = b"", []
+    for name in names:
+        offsets.append(data_off + len(data))
+        data += _uleb(len(name)) + name + b"\x00"
+    class_data = data_off + len(data)
+    data += _uleb(0) * 3 + _uleb(members) + b"\x00\x01\x00" * members
+    tables = b"".join(struct.pack("<I", o) for o in offsets)
+    tables += b"".join(struct.pack("<I", i) for i in range(classes))
+    tables += b"".join(struct.pack("<HHI", i, 0, classes) for i in range(classes))
+    tables += b"".join(
+        struct.pack("<8I", i, 1, 0xFFFFFFFF, 0, 0xFFFFFFFF, 0, class_data, 0)
+        for i in range(classes)
+    )
+    size = data_off + len(data)
+    head = b"dex\n035\x00" + b"\x00" * 24 + struct.pack("<III", size, 0x70, 0x12345678)
+    head += struct.pack("<III", 0, 0, 0)
+    head += struct.pack(
+        "<12I", len(names), string_ids, classes, type_ids, 0, 0, 0, 0, classes, method_ids,
+        classes, class_defs,
+    )  # fmt: skip
+    return head + struct.pack("<II", len(data), data_off) + tables + data
+
+
+def test_code_that_claims_more_than_it_holds_is_not_walked_for_ever(run):
+    import time
+
+    started = time.monotonic()
+    report = run(clean_app(dex_files=[_shared_members_dex(4_000)]))
+    # Without a budget this is 4,000 × 20,000 steps: minutes, whatever the
+    # analysis time limit says.
+    assert time.monotonic() - started < 20
+    check = report.checks[apk_checks.CODE]
+    assert check["complete"] is False and "more members than the file defines" in check["detail"]
+
+
+def test_one_long_string_named_many_times_is_held_once(run):
+    import struct
+    import tracemalloc
+
+    none = 0xFFFFFFFF
+    attrs = 4_000
+    small = ["manifest", "package", "com.example.app", "a"]
+    body, offsets = b"", []
+    for text in small:
+        offsets.append(len(body))
+        body += struct.pack("<H", len(text)) + text.encode("utf-16-le") + b"\x00\x00"
+    big, chars = len(body), 128 * 1024
+    body += struct.pack("<HH", 0x8000 | (chars >> 16), chars & 0xFFFF)
+    body += ("一" * chars).encode("utf-16-le") + b"\x00\x00"
+    count = len(small) + attrs
+    start = 28 + 4 * count
+    pool = struct.pack("<HHIIIIII", 1, 28, start + len(body), count, 0, 0, start, 0)
+    pool += b"".join(struct.pack("<I", o) for o in offsets) + struct.pack("<I", big) * attrs + body
+
+    def open_tag(tag: int, items: list[tuple[int, int, int, int]]) -> bytes:
+        packed = b"".join(
+            struct.pack("<IIIHBBI", none, n, raw, 8, 0, t, d) for n, raw, t, d in items
+        )
+        return (
+            struct.pack("<HHI", 0x0102, 16, 36 + len(packed))
+            + struct.pack("<II", 1, none)
+            + struct.pack("<IIHHHHHH", none, tag, 20, 20, len(items), 0, 0, 0)
+            + packed
+        )
+
+    def close_tag(tag: int) -> bytes:
+        return struct.pack("<HHI", 0x0103, 16, 24) + struct.pack("<IIII", 1, none, none, tag)
+
+    chunks = open_tag(0, [(1, 2, 3, 2)])  # <manifest package="com.example.app">
+    chunks += open_tag(3, [(3, len(small) + i, 0x10, 0) for i in range(attrs)]) + close_tag(3)
+    chunks += close_tag(0)
+    document = pool + chunks
+    manifest = struct.pack("<HHI", 3, 8, 8 + len(document)) + document
+    assert len(manifest) < 400_000
+
+    tracemalloc.start()
+    try:
+        report = run(b.apk(manifest))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert report.package == "com.example.app"
+    # 4,000 copies of the string would be a gigabyte.
+    assert peak < 64 * 1024 * 1024
+
+
+def test_an_archive_of_nothing_but_entries_is_refused_before_it_is_read(tmp_path):
+    import struct
+
+    from app.apk.container import ApkArchive
+
+    record = struct.pack(
+        "<4s6H3L5H2L", b"PK\x01\x02", 20, 20, 0, 0, 0, 0x21, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    )
+    directory = record * 3_000
+    end = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, 3_000, 3_000, len(directory), 0, 0)
+    path = tmp_path / "entries.apk"
+    path.write_bytes(directory + end)
+    with pytest.raises(ApkError, match="more than 2000 entries"):
+        ApkArchive(str(path), Limits(max_entries=2_000))
+
+
+def test_a_zip_this_reader_does_not_know_is_refused_not_crashed_on(run):
+    data = bytearray(clean_app(sign=()))
+    at = data.rfind(b"PK\x01\x02")
+    data[at + 6 : at + 8] = (99).to_bytes(2, "little")  # "version needed": 9.9
+    with pytest.raises(ApkError):
+        run(bytes(data))
+
+
+def test_parts_cut_short_are_not_read_as_clean(run):
+    trust_all = b.DexClass(
+        "Lcom/example/app/TrustAll;",
+        interfaces=(X509_TM,),
+        methods={"checkServerTrusted": (0x0E,)},
+    )
+    code = b.dex([trust_all])
+    assert "trust_all_certificates" in keys(run(clean_app(dex_files=[code])))
+    cut = run(clean_app(dex_files=[code[:-1]]))
+    assert cut.checks[apk_checks.CODE]["complete"] is False
+    assert "header says" in cut.checks[apk_checks.CODE]["detail"]
+
+    service = b.el("service", name=".Sync", exported=True)
+    manifest = b.axml(b.manifest(components=[b.launcher_activity(), service]))
+    whole = run(b.apk(manifest))
+    assert "exported:service:com.example.app.Sync" in keys(whole)
+    shorter = run(b.apk(manifest[: len(manifest) - 150]))
+    assert shorter.checks[apk_checks.MANIFEST]["complete"] is False
+    assert "stops before its end" in shorter.checks[apk_checks.MANIFEST]["detail"]
+
+    nsc = _nsc(b.el("base-config", cleartextTrafficPermitted=True))
+    assert "cleartext_allowed" in keys(run(_with_nsc(nsc)))
+    half = run(_with_nsc(nsc[: len(nsc) - 60]))
+    assert half.checks[apk_checks.NETWORK]["complete"] is False
+
+
+def test_a_decoy_attribute_does_not_hide_the_real_one(run, monkeypatch):
+    # The platform reads android:exported by its id. An attribute that only
+    # has the name — here with another attribute's id — is not it.
+    monkeypatch.setitem(b.ATTR_IDS, "exported", 0x01010002)  # android:icon's id
+    monkeypatch.setitem(b.ATTR_IDS, "zz", 0x01010010)  # the real android:exported
+    service = b.el("service", name=".Sync", exported=False, zz=True)
+    assert "exported:service:com.example.app.Sync" in keys(run(clean_app(components=[service])))
+
+    # Nor one with the name and no id at all, standing in front of the real one.
+    monkeypatch.delitem(b.ATTR_IDS, "debuggable")
+    monkeypatch.setitem(b.ATTR_IDS, "zy", 0x0101000F)  # the real android:debuggable
+    assert "debuggable" in keys(run(clean_app(application={"debuggable": False, "zy": True})))
+
+
+def test_a_flag_is_true_in_every_form_the_platform_takes_for_true(run):
+    assert "debuggable" in keys(run(clean_app(application={"debuggable": "1"})))
+    assert "debuggable" in keys(run(clean_app(application={"debuggable": 1})))  # an integer
+    assert "debuggable" not in keys(run(clean_app(application={"debuggable": "0"})))
+
+
+def test_more_components_than_are_read_leaves_the_check_open(run, monkeypatch):
+    from app.apk import manifest as manifest_model
+
+    monkeypatch.setattr(manifest_model, "MAX_COMPONENTS", 5)
+    plain = [b.el("activity", name=f".A{i}") for i in range(5)]
+    provider = b.el("provider", name=".Files", authorities="com.example.app.files", exported=True)
+    report = run(clean_app(components=[*plain, provider]))
+    assert report.checks[apk_checks.MANIFEST]["complete"] is False
+    assert "more than 5 components" in report.checks[apk_checks.MANIFEST]["detail"]
+
+
+def test_a_signing_block_that_cannot_be_read_is_not_an_unsigned_app(run):
+    cert, key = b.certificate("Android Debug")
+    good = b.apk(b.manifest(), sign=("v2",), cert=cert, key=key)
+    bad = bytearray(good)
+    magic = good.rfind(b"APK Sig Block 42")
+    bad[magic - 8 : magic] = (10).to_bytes(8, "little")  # a size no block has
+    report = run(bytes(bad))
+    assert "unsigned" not in keys(report)
+    check = report.checks[apk_checks.SIGNING]
+    assert check["complete"] is False and "APK Signing Block could not be read" in check["detail"]
+
+
+def test_a_value_given_again_for_newer_android_is_the_one_in_force():
+    from app.apk.arsc import _sdk_only
+
+    def config(sdk: int = 0, density: int = 0) -> bytes:
+        import struct
+
+        # After the size field: imsi, locale, screen type (… density), input,
+        # screen size, then sdkVersion and minorVersion.
+        return struct.pack("<IIHHIIHH", 0, 0, 0, density, 0, 0, sdk, 0)
+
+    assert _sdk_only(config()) == 0  # the default
+    assert _sdk_only(config(sdk=23)) == 23  # values-v23
+    assert _sdk_only(config(sdk=23, density=480)) == 0  # values-xxhdpi-v23: not for every device

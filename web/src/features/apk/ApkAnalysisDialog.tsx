@@ -11,10 +11,7 @@ import { APK_CHECK, APK_CHECK_ORDER } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
 import type { ApkAnalysisDetail, ApkComponent } from "@/lib/types_apk";
 import { ApkEndpoints, ApkStages } from "./ApkDeepAnalysis";
-import { deepAnalysisActive, versionLabel } from "./version";
-
-/** How often the page asks again while the deep analysis is running. */
-const FOLLOW_MS = 4000;
+import { deepAnalysisActive, FOLLOW_MS, versionLabel } from "./version";
 
 const CHECK_ORDER = APK_CHECK_ORDER;
 
@@ -54,7 +51,6 @@ export function ApkAnalysisDialog({
     if (!analysisId || !progress) return;
     qc.invalidateQueries({ queryKey: ["apk", analysisId, "findings"] });
     qc.invalidateQueries({ queryKey: ["findings"] });
-    qc.invalidateQueries({ queryKey: ["apk"], exact: true });
   }, [qc, analysisId, progress, total]);
 
   return (
@@ -74,7 +70,7 @@ export function ApkAnalysisDialog({
       >
         {detail.isPending ? (
           <LoadingState label="Loading analysis" />
-        ) : detail.isError || !a ? (
+        ) : !a ? (
           <ErrorState message={(detail.error as Error | null)?.message} onRetry={() => void detail.refetch()} />
         ) : (
           <div className="space-y-4">

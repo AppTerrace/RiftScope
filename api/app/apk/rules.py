@@ -26,7 +26,7 @@ CODE = "apk_code"
 COMPONENTS = "apk_components"
 CHECKS = (MANIFEST, NETWORK, SIGNING, SECRETS, CODE, COMPONENTS)
 
-_CWE_RE = re.compile(r"^CWE-\d{1,6}$")
+_CWE_RE = re.compile(r"^CWE-[0-9]{1,6}$")
 _OWASP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._ -]{0,31}$")
 
 

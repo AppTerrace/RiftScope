@@ -98,14 +98,42 @@ _HOST = re.compile(r"^[a-z0-9](?:[a-z0-9.\-]{0,251}[a-z0-9])?$")
 _PATH_OK = re.compile(r"^/[A-Za-z0-9_\-./%{}~+=:@,$!*'()]*$")
 _PARAM = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-.\[\]]{0,63}$")
 # What a string in code ends a URL with, without being part of it.
-_TRAILING = " \t\r\n\"'`<>)]};,\\"
+_TRAILING = " \t\r\n\"'`<>;,.\\"
+# A closing bracket ends it too — unless the path opened one.
+_CLOSERS = {")": "(", "]": "[", "}": "{"}
+# One segment of a path that is a credential rather than a name: a Slack
+# webhook's last part, a Telegram bot token, a key some APIs take in the path.
+# Long, one unbroken word, letters and digits mixed.
+_TOKEN_SEGMENT = re.compile(r"^[A-Za-z0-9_\-:~=+]{24,}$")
+_REDACTED_SEGMENT = "{token}"
 
 
 def _strip(raw: str) -> str:
     """Without what followed it in the code — but a ``{name}`` placeholder at
-    the end keeps its brace."""
-    raw = raw.strip().rstrip(_TRAILING)
+    the end keeps its brace, and ``/items(1)`` its bracket."""
+    raw = raw.strip()
+    while raw:
+        last = raw[-1]
+        if last in _TRAILING or (last in _CLOSERS and raw.count(last) > raw.count(_CLOSERS[last])):
+            raw = raw[:-1]
+        else:
+            break
     return raw + "}" * max(0, raw.count("{") - raw.count("}"))
+
+
+def _without_tokens(path: str) -> str:
+    """The path with any segment that looks like a credential replaced by a
+    placeholder: the inventory is stored and shown, and says where an API is,
+    not what the app's key for it is."""
+
+    def looks_like_token(segment: str) -> bool:
+        if not _TOKEN_SEGMENT.match(segment):
+            return False
+        digits = sum(ch.isdigit() for ch in segment)
+        letters = sum(ch.isalpha() for ch in segment)
+        return digits >= 3 and letters >= 3
+
+    return "/".join(_REDACTED_SEGMENT if looks_like_token(seg) else seg for seg in path.split("/"))
 
 
 @dataclass
@@ -144,6 +172,7 @@ def clean_path(raw: str) -> tuple[str, list[str]] | None:
     path = re.sub(r"/{2,}", "/", path)
     if len(path) > MAX_PATH_CHARS or not _PATH_OK.match(path):
         return None
+    path = _without_tokens(path)
     last = path.rsplit("/", 1)[-1]
     if "." in last and last.rsplit(".", 1)[-1].lower() in _STATIC_EXT:
         return None

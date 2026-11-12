@@ -465,7 +465,9 @@ export function OverviewPage() {
   if (!user) return null;
   const teamSize = users.data?.length;
   const activeEng = projects.data?.filter((e) => e.status === "active").length;
-  const verified = targets.data?.filter((t) => t.verification_status === "verified").length;
+  // A mobile app has no ownership to verify: it is not one of the targets counted here.
+  const verifiable = targets.data?.filter((t) => t.type !== "mobile_app");
+  const verified = verifiable?.filter((t) => t.verification_status === "verified").length;
   const actionable = targets.data?.filter((t) => t.actionable).length;
   const open = findings.data?.filter((f) => UNRESOLVED_STATUSES.includes(f.status));
   const urgent = open?.filter((f) => f.severity === "critical" || f.severity === "high").length;
@@ -644,7 +646,7 @@ export function OverviewPage() {
               ) : targets.data ? (
                 <>
                   {verified}
-                  <span className="text-fg-subtle">/{targets.data.length}</span>
+                  <span className="text-fg-subtle">/{verifiable?.length ?? 0}</span>
                 </>
               ) : (
                 count(undefined)

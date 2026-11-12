@@ -113,7 +113,7 @@ def _summary(
                 continue
         missing = list(db.scalars(select(Finding).where(Finding.id.in_(wanted))))
     # "Gone" only when this analysis's check looked at everything.
-    gone = [f for f in missing if looked(checks.get(f.test_class))]
+    gone = [f for f in missing if looked(checks.get(f.test_class), f.param)]
     changed = {f.id for f in new} | {f.id for f in reopened}
     return {
         "previous_analysis_id": str(previous.id),
@@ -130,6 +130,10 @@ def _summary(
         "new": _listed(new),
         "reopened": _listed(reopened),
         "no_longer_observed": _listed(gone),
+        # Every id, not only the ones listed above: a later stage works the
+        # comparison out again from these (see :func:`extend`).
+        "new_ids": sorted(str(f.id) for f in new),
+        "reopened_ids": sorted(str(f.id) for f in reopened),
     }
 
 
@@ -267,8 +271,14 @@ def extend(
                 continue
         everything = list(db.scalars(select(Finding).where(Finding.id.in_(ids)))) if ids else []
         before = analysis.summary or {}
-        new_ids = {i["id"] for i in before.get("new", [])} | {str(f.id) for f in new}
-        reopened_ids = {i["id"] for i in before.get("reopened", [])} | {str(f.id) for f in reopened}
+        # The lists shown are cut to MAX_LISTED; the ids are all of them. (An
+        # analysis stored before the ids were kept has only the lists.)
+        new_ids = set(before.get("new_ids") or [i["id"] for i in before.get("new", [])]) | {
+            str(f.id) for f in new
+        }
+        reopened_ids = set(
+            before.get("reopened_ids") or [i["id"] for i in before.get("reopened", [])]
+        ) | {str(f.id) for f in reopened}
         analysis.summary = _summary(
             db, previous, analysis.checks, new_ids, reopened_ids, everything
         )

@@ -9,6 +9,7 @@ the analysis deadline has passed.
 
 from __future__ import annotations
 
+import struct
 import time
 import zipfile
 from dataclasses import dataclass
@@ -42,6 +43,48 @@ class Limits:
     seconds: float = 120.0
 
 
+_EOCD = b"PK\x05\x06"
+_CD_ENTRY = b"PK\x01\x02"
+
+
+def _count_entries(path: str, stop_after: int) -> int:
+    """How many entries the archive's central directory lists, counted by
+    walking it — up to one past ``stop_after``. 0 when the directory cannot be
+    found this way (no end record, or a ZIP64 one): zipfile then says what the
+    file is."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            tail_len = min(size, 65_535 + 22)
+            fh.seek(size - tail_len)
+            tail = fh.read(tail_len)
+            at = tail.rfind(_EOCD)
+            if at < 0 or at + 22 > len(tail):
+                return 0
+            cd_size, cd_offset = struct.unpack_from("<II", tail, at + 12)
+            eocd = size - tail_len + at
+            if cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF or cd_size > eocd:
+                return 0
+            # Where it is, not where it says it is: data may stand in front of
+            # the archive, and zipfile allows for that the same way.
+            pos = eocd - cd_size
+            count = 0
+            while pos + 46 <= eocd:
+                fh.seek(pos)
+                header = fh.read(46)
+                if len(header) < 46 or header[:4] != _CD_ENTRY:
+                    break
+                count += 1
+                if count > stop_after:
+                    break
+                name, extra, comment = struct.unpack_from("<HHH", header, 28)
+                pos += 46 + name + extra + comment
+            return count
+    except (OSError, struct.error):
+        return 0
+
+
 class ApkArchive:
     """The archive, opened read-only, with the limits applied to every read."""
 
@@ -49,9 +92,18 @@ class ApkArchive:
         self.limits = limits or Limits()
         self._deadline = time.monotonic() + self.limits.seconds
         self._spent = 0
+        # Counted before zipfile reads the directory: it builds an object for
+        # every entry before anyone can say there are too many.
+        listed = _count_entries(path, self.limits.max_entries)
+        if listed > self.limits.max_entries:
+            raise ApkError(
+                f"The archive lists more than {self.limits.max_entries} entries; "
+                "that many are not accepted"
+            )
         try:
             self._zip = zipfile.ZipFile(path)
-        except (zipfile.BadZipFile, OSError, ValueError) as e:
+        except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, RuntimeError) as e:
+            # NotImplementedError: a "version needed" zipfile does not know.
             raise ApkError("This file is not a ZIP archive, so it is not an APK") from e
         infos = self._zip.infolist()
         if len(infos) > self.limits.max_entries:

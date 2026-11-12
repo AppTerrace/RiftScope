@@ -32,7 +32,9 @@ const PAGE_SIZE = 5;
 type View = "latest" | "all";
 
 /** One target's findings. */
-export function FindingsPanel({ targetId }: { targetId: string }) {
+export function FindingsPanel({ targetId, app = false }: { targetId: string; app?: boolean }) {
+  // A mobile app has builds where another target has scans.
+  const run = app ? "build" : "scan";
   const [view, setView] = useState<View>("latest");
   const [search, setSearch] = useState("");
   const [severity, setSeverity] = useState<Severity | "all">("all");
@@ -90,7 +92,7 @@ export function FindingsPanel({ targetId }: { targetId: string }) {
             value={view}
             onChange={filter(setView)}
             options={[
-              { value: "latest", label: "Latest scan", count: latest.length },
+              { value: "latest", label: `Latest ${run}`, count: latest.length },
               { value: "all", label: "All history", count: all.length },
             ]}
           />
@@ -140,13 +142,15 @@ export function FindingsPanel({ targetId }: { targetId: string }) {
         showHost={false}
         sort={sort}
         onSort={toggle}
-        emptyTitle={narrowed ? "No findings match" : view === "latest" && all.length > 0 ? "Latest scan is clean" : "No findings"}
+        emptyTitle={narrowed ? "No findings match" : view === "latest" && all.length > 0 ? `Latest ${run} is clean` : "No findings"}
         emptyDescription={
           narrowed
             ? "Try a different search or filter."
             : view === "latest" && all.length > 0
-              ? "The newest scan of this target reported nothing. Switch to All history for earlier findings."
-              : undefined
+              ? `The newest ${run} of this ${app ? "app" : "target"} reported nothing. Switch to All history for earlier findings.`
+              : app
+                ? "What the analysis of a build finds is filed here."
+                : undefined
         }
       />
       <Pagination {...paging} />

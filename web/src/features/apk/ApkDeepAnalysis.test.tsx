@@ -88,6 +88,38 @@ describe("the deep analysis of a build", () => {
     const { container } = renderApp(<ApkStages analysis={analysis({ stages: undefined })} />);
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("lets a person request the review that was not run by itself", async () => {
+    // A hosted model is not sent an app's code unasked; the stage says to ask.
+    const held = analysis({
+      job_status: "done",
+      stages: {
+        mobsf: { status: "unavailable", detail: "MobSF is not configured" },
+        decompile: { status: "done", detail: "12 files decompiled" },
+        ai_review: { status: "skipped", detail: "Decompiled code is not sent to a hosted model automatically." },
+      },
+    });
+    const sent: unknown[] = [];
+    stubApi((method, path, body) => {
+      if (method === "POST" && path === "/ai/proposals") {
+        sent.push(body);
+        return { id: "pr1" };
+      }
+      return undefined;
+    });
+    const { unmount } = renderApp(<ApkStages analysis={held} />, { permissions: ["ai:propose"] });
+    await userEvent.click(screen.getByRole("button", { name: "Request the review" }));
+    await waitFor(() => expect(sent).toEqual([{ agent: "apk_review", subject_id: "a1" }]));
+    expect(await screen.findByRole("link", { name: /Review the proposal/ })).toHaveAttribute("href", "/system/ai");
+    unmount();
+
+    // Not offered to someone who may not ask, nor where there is no code to review.
+    renderApp(<ApkStages analysis={held} />, { permissions: [] }).unmount();
+    expect(screen.queryByRole("button", { name: "Request the review" })).not.toBeInTheDocument();
+    const undecompiled = { ...held, stages: { ...held.stages, decompile: { status: "failed", detail: "" } } };
+    renderApp(<ApkStages analysis={undecompiled as ApkAnalysisDetail} />, { permissions: ["ai:propose"] });
+    expect(screen.queryByRole("button", { name: "Request the review" })).not.toBeInTheDocument();
+  });
 });
 
 describe("the endpoints an app names", () => {
@@ -171,6 +203,13 @@ describe("the endpoints an app names", () => {
 
   it("is left out when the app names nothing", () => {
     const { container } = renderApp(<ApkEndpoints analysis={analysis({ endpoints: undefined })} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("is left out for a build analysed before endpoints were kept", () => {
+    // Such a build comes back with an empty object, not with nothing.
+    const old = analysis({ endpoints: {} as ApkAnalysisDetail["endpoints"] });
+    const { container } = renderApp(<ApkEndpoints analysis={old} />, { permissions: ["scans:run"] });
     expect(container).toBeEmptyDOMElement();
   });
 });

@@ -141,3 +141,39 @@ false-positive memory; Jira and GitHub issue sync.
 - Session-level heartbeat and takeover for workers.
 - Time zones for schedules.
 - A UI to test a tracker connection.
+
+## 4. The mobile app (APK) analysis, end to end
+
+A second pass over one feature: a small app with known weaknesses was built
+with the Android SDK, signed, and taken through the web app — upload in
+pieces, the built-in checks, jadx and apktool, the code review, approval, a
+second build, the endpoints sent to a target's catalog. The parsers were run
+on five apps from F-Droid and on crafted files; MobSF's client was read
+against MobSF's own source.
+
+**Fixed** — the three commits that follow this section's date say what, in
+their messages: secrets and verdicts the checks got wrong, checks that called
+themselves complete without having looked, files made to cost gigabytes or
+minutes, the built-in review's rules against real jadx output, and what the
+web app showed (or did not) while and after a build is analysed.
+
+**Still open**
+- MobSF itself was not run here (no container runtime): its stage is covered
+  by tests against recorded reports, and by CI for reachability only.
+- A finding about the network security configuration is filed under that
+  file's path. A build whose resource paths are renamed (shortened by the
+  build, differently) gets the same finding again under the new path.
+- An app's URL with a port is marked as the project's target of that host
+  name, whatever port the target is on.
+- Not searched for: encrypted private keys, PGP private key blocks, newer
+  Slack token forms, and keys in the manifest's own `<meta-data>` values.
+- The masking of stored code excerpts is the shared redactor's, which reads
+  `"password=" + x` as a credential and cuts into the line.
+- An archive with two `AndroidManifest.xml` entries is analysed (the last
+  one) without a note; a manifest whose file type word is not 0x0003 is
+  refused, where the platform reads it.
+- Two retries of one upload piece arriving at once could both be appended;
+  a lost answer to the request that uses an upload looks like a failure
+  although the build was analysed.
+- A Tester can add a build on the app's page but is not shown **Add
+  targets**, where the README says a build can also be added.

@@ -23,6 +23,10 @@ MAX_INTERFACES = 256
 MAX_CLASS_MEMBERS = 20_000
 MAX_CODE_UNITS = 4_096
 MAX_STRING_BYTES = 64 * 1024
+# Decoded strings kept for a second look. Past this they are decoded each time.
+MAX_CACHED_TEXT = 64 * 1024 * 1024
+# Interface names read for all classes together.
+MAX_INTERFACE_ROWS = 1_000_000
 
 
 class DexError(ValueError):
@@ -74,16 +78,50 @@ class DexFile:
         # Instructions index types, fields and methods with 16 bits, so a real
         # DEX file never holds more than 65,536 of each; more is a lie.
         cap = MAX_TABLE_ROWS
+        # Why not all of the file was read, in sentences: a caller that got no
+        # finding from a file it could not read whole must not call it clean.
+        self.problems: list[str] = []
+        (declared,) = struct.unpack_from("<I", data, 0x20)
+        if declared != n:
+            self._problem(f"it is {n:,} bytes long and its header says {declared:,}")
+        claimed = (
+            self._string_count,
+            self._type_count,
+            self._field_count,
+            self._method_count,
+            self._class_count,
+        )
         self._string_count = self._fit(self._string_off, self._string_count, 4, n)
         self._type_count = min(cap, self._fit(self._type_off, self._type_count, 4, n))
         self._field_count = min(cap, self._fit(self._field_off, self._field_count, 8, n))
         self._method_count = min(cap, self._fit(self._method_off, self._method_count, 8, n))
         self._class_count = min(cap, self._fit(self._class_off, self._class_count, 32, n))
+        if claimed != (
+            self._string_count,
+            self._type_count,
+            self._field_count,
+            self._method_count,
+            self._class_count,
+        ):
+            self._problem("its tables run past the end of the file")
+        # By where the string is, not by its index, and only up to a total:
+        # a table can point every index at the same long string.
         self._strings: dict[int, str] = {}
+        self._decoded = 0
+        # A class defines each of its fields and methods once, so all classes
+        # together cannot define more than the file has. A file that says
+        # otherwise (sixty thousand classes sharing one long member list) is
+        # read up to that many and no further.
+        self._members_left = self._field_count + self._method_count
+        self._interfaces_left = MAX_INTERFACE_ROWS
         self._types = array("I")
         self._types.frombytes(data[self._type_off : self._type_off + self._type_count * 4])
         if struct.pack("=H", 1) != struct.pack("<H", 1):  # pragma: no cover — big-endian host
             self._types.byteswap()
+
+    def _problem(self, why: str) -> None:
+        if why not in self.problems and len(self.problems) < 5:
+            self.problems.append(why)
 
     @staticmethod
     def _fit(offset: int, count: int, row: int, size: int) -> int:
@@ -96,12 +134,14 @@ class DexFile:
     def string(self, index: int) -> str:
         if index < 0 or index >= self._string_count:
             return ""
-        hit = self._strings.get(index)
+        (off,) = struct.unpack_from("<I", self.data, self._string_off + index * 4)
+        hit = self._strings.get(off)
         if hit is not None:
             return hit
-        (off,) = struct.unpack_from("<I", self.data, self._string_off + index * 4)
         value = self._string_at(off)
-        self._strings[index] = value
+        if self._decoded <= MAX_CACHED_TEXT:
+            self._decoded += len(value)
+            self._strings[off] = value
         return value
 
     def _string_at(self, off: int) -> str:
@@ -187,7 +227,13 @@ class DexFile:
         if off <= 0 or off + 4 > len(self.data):
             return ()
         (size,) = struct.unpack_from("<I", self.data, off)
+        if size > MAX_INTERFACES:
+            self._problem(f"a class lists more than {MAX_INTERFACES} interfaces")
         size = min(size, MAX_INTERFACES, (len(self.data) - off - 4) // 2)
+        if size > self._interfaces_left:
+            self._problem("its classes list more interfaces than can be read")
+            return ()
+        self._interfaces_left -= size
         return tuple(
             self.type_name(idx)
             for (idx,) in struct.iter_unpack("<H", self.data[off + 4 : off + 4 + size * 2])
@@ -215,8 +261,14 @@ class DexFile:
             instance_fields, pos = self._uleb(pos)
             direct, pos = self._uleb(pos)
             virtual, pos = self._uleb(pos)
-            if static_fields + instance_fields + direct + virtual > MAX_CLASS_MEMBERS:
+            members = static_fields + instance_fields + direct + virtual
+            if members > MAX_CLASS_MEMBERS:
+                self._problem(f"a class has more than {MAX_CLASS_MEMBERS:,} members")
                 return []
+            if members > self._members_left:
+                self._problem("its classes list more members than the file defines")
+                return []
+            self._members_left -= members
             for _ in range(static_fields + instance_fields):
                 _, pos = self._uleb(pos)
                 _, pos = self._uleb(pos)
@@ -230,7 +282,8 @@ class DexFile:
                     index += diff
                     out.append(Method(self._method_name(index), index, code_off))
             return out
-        except DexError:
+        except DexError as e:
+            self._problem(str(e))
             return []
 
     def _method_name(self, index: int) -> str:
