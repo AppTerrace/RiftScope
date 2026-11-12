@@ -750,14 +750,21 @@ def _find_existing(db: Session, target_id: uuid.UUID, n: NormalizedFinding) -> F
     existing = db.scalar(
         select(Finding).where(Finding.target_id == target_id, Finding.fingerprint == n.fingerprint)
     )
-    editable_cwe = n.test_class == TestClass.SECURITY_HEADERS.value or n.engine == ScanEngine.APK
-    if existing is not None or not editable_cwe:
+    cwe_may_change = (
+        n.test_class == TestClass.SECURITY_HEADERS.value
+        or n.engine == ScanEngine.APK
+        or (n.test_class == TestClass.BANNER_DISCLOSURE.value and bool(n.cve))
+    )
+    if existing is not None or not cwe_may_change:
         return existing
     # A header rule's CWE is operator-editable and part of the fingerprint, and
-    # so is an APK rule's. When it was changed, the same missing header (or the
-    # same issue in the app) must stay the same finding, with its triage
+    # so is an APK rule's. A known-vulnerable-version finding takes its CWE from
+    # the imported CVE feed, and a newer feed may revise it (NVD reassigns
+    # CWEs). When the CWE changes, the same missing header, the same issue in
+    # the app or the same CVE must stay the same finding, with its triage
     # history, not become a duplicate under a new fingerprint. Endpoint and
-    # param name one header on one page, or one rule's finding in one app.
+    # param name one header on one page, one rule's finding in one app, or one
+    # CVE on one origin (the banner check puts the CVE id in param).
     moved = db.scalar(
         select(Finding).where(
             Finding.target_id == target_id,
@@ -768,6 +775,7 @@ def _find_existing(db: Session, target_id: uuid.UUID, n: NormalizedFinding) -> F
         )
     )
     if moved is not None:
+        # It takes the new CWE too, so its fingerprint still matches its fields.
         moved.fingerprint = n.fingerprint
         moved.cwe = n.cwe
     return moved

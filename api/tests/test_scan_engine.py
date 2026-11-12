@@ -704,6 +704,61 @@ def test_changing_a_rule_cwe_keeps_the_same_finding(
     assert same.times_seen == 2
 
 
+def test_a_newer_feed_changing_a_cves_cwe_keeps_the_same_finding(
+    client, make_user, login, make_project, db, vuln_server, tmp_path, monkeypatch
+) -> None:
+    """NVD revises CWEs. When a newer CVE feed gives a CVE another CWE, the
+    known-vulnerable-version finding it raised must stay the same finding, with
+    its triage history, not come back as a duplicate under a new fingerprint."""
+    import json
+
+    from app.config import get_settings
+    from app.models import Finding
+    from app.offline import bundle as bundle_mod
+    from app.offline import service as offline_service
+
+    from .test_offline import _dev_signer
+
+    monkeypatch.setattr(get_settings(), "offline_data_dir", str(tmp_path / "offline"))
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    admin = make_user(Role.ADMIN)
+    login(admin)
+
+    def import_feed(version: str, cwe: str) -> None:
+        # The test server answers with "Server: Apache/2.4.49 (Unix)".
+        entry = {
+            "product": "apache httpd",
+            "cve": "CVE-2099-0001",
+            "severity": "critical",
+            "cwe": cwe,
+            "version_start_including": "2.4.49",
+            "version_end_excluding": "2.4.51",
+        }
+        feed = tmp_path / f"nvd-{version}.json"
+        feed.write_text(json.dumps([entry]))
+        out = str(tmp_path / f"{version}.riftbundle")
+        bundle_mod.pack({"nvd_cve": str(feed)}, version, _dev_signer(), out)
+        offline_service.import_bundle_file(db, out, admin)
+        db.commit()
+
+    import_feed("2099.01.01", "CWE-20")
+    _scan(client, target.id, checks=["banner_disclosure"])
+    old = db.query(Finding).filter(Finding.param == "CVE-2099-0001").one()
+    assert old.cwe == "CWE-20"
+    old.status = FindingStatus.CONFIRMED
+    db.commit()
+    before = db.query(Finding).filter(Finding.target_id == target.id).count()
+
+    import_feed("2099.01.02", "CWE-22")
+    scan = _scan(client, target.id, checks=["banner_disclosure"])
+    db.expire_all()
+    assert scan["findings_new"] == 0
+    assert db.query(Finding).filter(Finding.target_id == target.id).count() == before
+    same = db.get(Finding, old.id)
+    assert same.cwe == "CWE-22" and same.status == FindingStatus.CONFIRMED
+    assert same.times_seen == 2
+
+
 def test_recover_interrupted_scans(db, make_target, make_user) -> None:
     from app.models import Scan
     from app.scanning.runner import recover_interrupted
