@@ -107,6 +107,49 @@ const finding = (n: number): FindingRow =>
     param: "",
   }) as unknown as FindingRow;
 
+describe("scan detail · an engine's own counters", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function open(progress: Scan["progress"]) {
+    const scan = { ...SCAN, progress } as Scan;
+    stubApi((_method, path) => {
+      if (path === "/scans/s1") return scan;
+      if (path.startsWith("/scans/s1/requests")) return [];
+      return undefined;
+    });
+    renderApp(<ScanDetailDialog scan={scan} open onOpenChange={() => {}} />, { permissions: ["targets:read"] });
+    return screen.findByRole("dialog");
+  }
+
+  it("shows how far Nuclei is through the requests it estimated", async () => {
+    const dialog = within(
+      await open({ phase: "nuclei", requests: 7784, total: 15568, percent: 50, templates: 9904, sent: 125 }),
+    );
+    expect(await dialog.findByText(/7,784 of about 15,568 requests · 9,904 templates · 50%/)).toBeInTheDocument();
+    expect(dialog.queryByText(/can no longer say how far along/)).not.toBeInTheDocument();
+  });
+
+  it("does not show more requests than the total, or 100%, while Nuclei is still running", async () => {
+    // Nuclei's total is an estimate made before the run; it has sent more.
+    const dialog = within(
+      await open({ phase: "nuclei", requests: 15602, total: 15568, percent: 100, templates: 9904, sent: 125 }),
+    );
+    const line = await dialog.findByText(/15,602 requests · 9,904 templates/);
+    expect(line).not.toHaveTextContent("15,568");
+    expect(line).not.toHaveTextContent("%");
+    expect(dialog.getByText(/estimated 15,568 requests before it started and has sent more/)).toHaveTextContent(
+      "It is still running.",
+    );
+  });
+
+  it("never calls a running engine 100% done", async () => {
+    const dialog = within(
+      await open({ phase: "nuclei", requests: 15560, total: 15568, percent: 100, templates: 9904, sent: 125 }),
+    );
+    expect(await dialog.findByText(/15,560 of about 15,568 requests · 9,904 templates · 99%/)).toBeInTheDocument();
+  });
+});
+
 describe("scan detail · the findings of a run", () => {
   afterEach(() => vi.unstubAllGlobals());
 
