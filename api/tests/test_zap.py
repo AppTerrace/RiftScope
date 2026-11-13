@@ -221,7 +221,9 @@ def test_a_scoped_scan_requests_its_functions_and_does_not_spider() -> None:
         ("req_header", "Authorization", "Bearer t0ken"),
         ("req_header", "X-Tenant", "7"),
     ]
-    assert all(r["url"] == "" and r["matchRegex"] is False for r in rules)
+    # …on requests to the target's own origin, and on no other.
+    assert {r["url"] for r in rules} == {zap.origin_pattern("https://app.example/")}
+    assert all(r["matchRegex"] is False for r in rules)
 
 
 def test_zap_is_started_silent_proxied_and_rate_limited() -> None:
@@ -446,6 +448,190 @@ def test_the_time_limit_and_the_kill_switch_stop_zap_and_what_it_started(
 
     result = ZapEngine().run("https://app.example", PROXY, halt_check=lambda: True)
     assert result.detail == "stopped by the kill switch" and result.timed_out is False
+
+
+def test_the_session_is_sent_to_the_targets_origin_and_nowhere_else() -> None:
+    import re
+
+    def sent(base_url: str, url: str) -> bool:
+        pattern = re.compile(zap.origin_pattern(base_url))
+        # Whichever way ZAP applies the rule's pattern, it says the same.
+        assert bool(pattern.fullmatch(url)) == bool(pattern.search(url))
+        return bool(pattern.search(url))
+
+    for url in (
+        "https://app.example",
+        "https://app.example/",
+        "https://app.example/account?next=https://other.example/",
+        "https://app.example:443/x",
+        "HTTPS://APP.Example/x",
+    ):
+        assert sent("https://app.example/shop", url), url
+    for url in (
+        "http://app.example/",  # the session, in the clear
+        "https://app.example:8443/",
+        "https://app.example.other.test/",
+        "https://cdn.other.example/lib.js",
+        "https://appXexample/",
+        "https://app.example@other.example/",
+        "https://other.example/?next=https://app.example/",
+    ):
+        assert not sent("https://app.example/shop", url), url
+    # A port of its own is part of the origin; an IPv6 host keeps its brackets.
+    assert sent("http://app.example:8080", "http://app.example:8080/x")
+    assert not sent("http://app.example:8080", "http://app.example/x")
+    assert sent("http://[::1]:8080/", "http://[::1]:8080/x")
+
+
+def test_one_address_that_cannot_be_requested_does_not_cost_the_report() -> None:
+    plan = zap.build_plan(
+        "https://app.example", report_dir="/w", limit=900, urls=["https://app.example/api/a"]
+    )
+    # With failOnError on, a requestor job that fails ends the plan before the
+    # report job, and what ZAP saw of every other address is lost with it.
+    assert plan["env"]["parameters"]["failOnError"] is False
+    assert plan["jobs"][-1]["type"] == "report"
+
+
+def test_a_scoped_run_counts_only_what_it_requested_and_read(tmp_path, monkeypatch) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.scanning import runner
+    from app.scanning.policy import EgressContext
+
+    report = f'cp "{tmp_path}/report.json" "./{zap.REPORT_NAME}.json"\n'
+    urls = ["https://app.example/api/a", "https://app.example/admin/users"]
+    _stand_in(tmp_path, monkeypatch, report)
+    result = ZapEngine().run("https://app.example", PROXY, urls=urls, excluded_paths=("/admin/",))
+    # The address under an excluded path was never asked for: it is not counted.
+    assert result.detail == "2 addresses requested and read; 1 under an excluded path left out"
+    assert not result.incomplete
+
+    # ZAP says one request failed, and exits as if all went well.
+    _stand_in(
+        tmp_path,
+        monkeypatch,
+        'echo "Job requestor started"\n'
+        'echo "Job requestor failed to send a request to https://app.example/api/a : reset"\n'
+        'echo "Job requestor finished, time taken: 00:00:00"\n' + report,
+    )
+    result = ZapEngine().run("https://app.example", PROXY, urls=urls[:1])
+    assert result.detail == "1 address requested and read"
+    assert result.incomplete == "1 of 2 addresses could not be requested"
+    assert len(result.findings) == 3  # what the other address showed is kept
+
+    # In a scan, that is a partial result.
+    class _Zap:
+        engine = ScanEngine.ZAP
+
+        def is_available(self) -> bool:
+            return True
+
+        def run(self, base_url, proxy_url, **kwargs):
+            return result
+
+    monkeypatch.setitem(runner.ENGINES, ScanEngine.ZAP, _Zap())
+    now = datetime.now(UTC)
+    ctx = EgressContext(frozenset({"app.example"}), now - timedelta(hours=1), now)
+    _raw, coverage = runner._run_engines(
+        [_TC.ZAP], "https://app.example", ctx, halt_check=lambda: False
+    )
+    entry = coverage["zap"]
+    assert entry["partial"] is True and not runner._engine_ran_fully(entry)
+    assert runner._engine_partial_reason("zap", entry) == (
+        "the zap engine did not see everything: 1 of 2 addresses could not be requested"
+    )
+
+
+def test_a_report_written_before_zap_hung_is_kept_and_said_as_that(tmp_path, monkeypatch) -> None:
+    _stand_in(
+        tmp_path,
+        monkeypatch,
+        f'cp "{tmp_path}/report.json" "./{zap.REPORT_NAME}.json"\nsleep 60\n',
+    )
+    result = ZapEngine().run("https://app.example", PROXY, timeout=1)
+    assert result.timed_out is True and len(result.findings) == 3
+    assert result.detail == (
+        "stopped at its 1 s time limit after it wrote its report: ZAP had not exited by "
+        "itself — what it reported is kept"
+    )
+    # Stopped in the middle of writing it: there is no report to keep.
+    _stand_in(
+        tmp_path,
+        monkeypatch,
+        f'head -c 200 "{tmp_path}/report.json" > "./{zap.REPORT_NAME}.json"\nsleep 60\n',
+    )
+    result = ZapEngine().run("https://app.example", PROXY, timeout=1)
+    assert result.findings == []
+    assert result.detail.startswith("stopped at its 1 s time limit before it wrote its report")
+
+
+def test_alerts_on_another_host_are_not_findings_on_the_target() -> None:
+    elsewhere = {
+        "@name": "https://cdn.other.example",
+        "alerts": [
+            {
+                "pluginid": "10017",
+                "alertRef": "10017",
+                "name": "Cross-Domain JavaScript Source File Inclusion",
+                "riskcode": "1",
+                "confidence": "2",
+                "instances": [{"uri": "https://cdn.other.example/x.js", "method": "GET"}],
+            },
+            # The same rule as one on the target: its place there is not evidence here.
+            {
+                "pluginid": "10038",
+                "alertRef": "10038-1",
+                "name": "Content Security Policy (CSP) Header Not Set",
+                "riskcode": "2",
+                "confidence": "3",
+                "instances": [{"uri": "https://cdn.other.example/", "method": "GET"}],
+            },
+        ],
+    }
+    report = json.dumps({"site": [*REPORT["site"], elsewhere]})
+    found = {f.title: f for f in zap.parse_report(report, "https://app.example/shop")}
+    assert sorted(found) == [
+        "Content Security Policy (CSP) Header Not Set",
+        "Cookie No HttpOnly Flag",
+        "Modern Web Application",
+    ]
+    csp = found["Content Security Policy (CSP) Header Not Set"]
+    # Both schemes of the target's own host, and nothing of the other host.
+    assert len(csp.evidence.splitlines()) == 3 and "cdn.other.example" not in csp.evidence
+    # A site that does not say whose it is, is read by where its alerts fired.
+    unnamed = json.dumps({"site": [{"alerts": elsewhere["alerts"] + REPORT["site"][1]["alerts"]}]})
+    only = zap.parse_report(unnamed, "https://app.example")
+    assert [f.evidence for f in only] == ["GET http://app.example/robots.txt"]
+
+
+def test_zap_is_started_once_more_when_its_port_was_taken(tmp_path, monkeypatch) -> None:
+    _stand_in(
+        tmp_path,
+        monkeypatch,
+        f'echo start >> "{tmp_path}/starts"\n'
+        f'if [ "$(wc -l < "{tmp_path}/starts")" -eq 1 ]; then\n'
+        '  echo "Cannot listen on port: java.net.BindException: Address already in use" >&2\n'
+        "  exit 1\nfi\n"
+        f'cp "{tmp_path}/report.json" "./{zap.REPORT_NAME}.json"\n',
+    )
+    result = ZapEngine().run("https://app.example", PROXY)
+    assert len(result.findings) == 3 and "exited with code" not in result.detail
+    assert (tmp_path / "starts").read_text().count("start") == 2
+
+    # Any other failure is the run's result, not a reason to start again; and
+    # a port taken twice is not tried a third time.
+    for message in ("Job spider error: no route", "Address already in use"):
+        (tmp_path / "starts").unlink()
+        _stand_in(
+            tmp_path,
+            monkeypatch,
+            f'echo start >> "{tmp_path}/starts"\necho "{message}" >&2\nexit 1\n',
+        )
+        result = ZapEngine().run("https://app.example", PROXY)
+        assert result.detail == f"zap exited with code 1: {message}"
+        starts = (tmp_path / "starts").read_text().count("start")
+        assert starts == (2 if "in use" in message else 1)
 
 
 # ── The planner and the API ──────────────────────────────────────────────────

@@ -1,4 +1,5 @@
-"""Which Nuclei templates may run: those that can only speak HTTP.
+"""Which Nuclei templates may run: those that speak HTTP only, to the target
+only, and with the methods this scan may send.
 
 The scope proxy is an HTTP proxy. Nuclei's other protocols (tcp, dns, ssl,
 javascript, websocket, whois, headless, code, file) open their own sockets and
@@ -7,20 +8,36 @@ template by its first protocol block, so one with an ``http:`` block *and* a
 ``tcp:`` block counts as HTTP and runs both. A template is therefore screened
 here, before Nuclei sees it, and only the ones that pass are handed over.
 
-A template passes when every top-level key of its YAML is one this module
-knows and none of them is a non-HTTP protocol. The file is read as lines, not
-parsed: a library can hold ten thousand templates, and the question is only
-which keys start in column zero. Whatever the scan cannot be sure of is left
-out — a merge key (``<<``), a complex key (``?``), an escaped or unknown key, a
-second document, a flow-style or indented top level — because Nuclei would
-read it its own way.
+A template passes in two steps. First, every top-level key of its YAML must be
+one this module knows and none of them a non-HTTP protocol. This is read as
+lines, not parsed: the question is only which keys start in column zero, and
+whatever the scan cannot be sure of is left out — a merge key (``<<``), a
+complex key (``?``), an escaped or unknown key, a second document, a
+flow-style or indented top level — because Nuclei would read it its own way.
+
+Then the template is parsed, for what its requests do. Over HTTPS the scope
+proxy sees a host and a port and nothing of the request inside, so nothing
+below Nuclei can hold it to GET, HEAD and OPTIONS: a template that states
+another method, or writes a raw request with one, is held back here unless the
+scan carries the destructive authorization. So is one that is not about the
+target at all (``self-contained``), one marked intrusive, dos or fuzz, and one
+that reads a payload or helper file, which is not handed over with it.
+
+What is handed to Nuclei is a copy of the bytes that were screened, under a
+name made here (:func:`screen`, ``copy_to``): a file changed after it was read,
+or one whose own name says something to whatever reads a list of names, is not
+what Nuclei gets.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import stat
 from dataclasses import dataclass, field
+from typing import Any
+
+import yaml
 
 TEMPLATE_SUFFIXES = (".yaml", ".yml")
 # A template is a few kilobytes; one much larger is not read to the end.
@@ -57,17 +74,36 @@ OTHER_PROTOCOL_KEYS = frozenset(
         "workflows",
     }
 )
+# What a scan may send without the destructive authorization.
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# Tags a template's author gives one that does more than look. Nuclei is told
+# to leave them out as well (``-etags``); left out here, the number of
+# templates handed over is the number Nuclei should say it loaded.
+EXCLUDED_TAGS = ("intrusive", "dos", "fuzz")
+# The severities a template can name; anything else counts as unknown.
+SEVERITIES = ("info", "low", "medium", "high", "critical")
 
 MIXED = "also use another protocol"
 UNKNOWN = "use a key this version does not know"
 UNSURE = "could not be read with certainty"
 NOT_HTTP = "are not HTTP templates"
+UNSAFE_METHOD = (
+    "send a request other than GET, HEAD or OPTIONS (this scan is not authorized for those)"
+)
+SELF_CONTAINED = "are self-contained (they do not test the target)"
+HELPER_FILE = "read a payload or helper file (it is not handed to Nuclei)"
+MARKED = "are marked intrusive, dos or fuzz"
+BELOW_FLOOR = "are below the severity this scan reports"
+# Left out, and no news: the scan never asked for what these would report.
+_NOT_ASKED_FOR = frozenset({NOT_HTTP, BELOW_FLOOR})
 
 _KEY = re.compile(
     r"""^(?:([A-Za-z][A-Za-z0-9_-]*)|"([A-Za-z][A-Za-z0-9_-]*)"|'([A-Za-z][A-Za-z0-9_-]*)')\s*:(?:\s|$)"""
 )
 # A template's own name for itself, as its results carry it (``template-id``).
 _ID = re.compile(r"""^id\s*:\s*["']?([A-Za-z0-9][A-Za-z0-9_.-]*)["']?\s*(?:#.*)?$""", re.MULTILINE)
+# A helper that reads a file into a request, wherever in the template it is.
+_FILE_HELPER = re.compile(r"\{\{\s*file\b", re.IGNORECASE)
 
 
 @dataclass
@@ -81,28 +117,55 @@ class Screened:
     # they would have reported was not looked for, which is not the same as
     # not found (findings_scope.could_reobserve).
     held_ids: set[str] = field(default_factory=set)
+    # The ids of the templates that may run, in the order of ``allowed``.
+    allowed_ids: list[str] = field(default_factory=list)
+    # When the allowed templates were copied: the name each was given → the
+    # file in the library it is a copy of, to name it by in a message.
+    copies: dict[str, str] = field(default_factory=dict)
 
     @property
     def held_back(self) -> int:
         """Templates with HTTP requests that were left out all the same. Ones
-        that never were HTTP templates are no news: ``-pt http`` skipped them."""
-        return sum(n for reason, n in self.refused.items() if reason != NOT_HTTP)
+        the scan never asked for are no news: those that never were HTTP
+        templates, and those below the severity it reports."""
+        return sum(n for reason, n in self.refused.items() if reason not in _NOT_ASKED_FOR)
 
     def note(self) -> str:
         """One sentence for the scan's coverage, or "" when nothing was held back."""
         if not self.held_back:
             return ""
         why = "; ".join(
-            f"{n} {reason}" for reason, n in sorted(self.refused.items()) if reason != NOT_HTTP
+            f"{n} {reason}"
+            for reason, n in sorted(self.refused.items())
+            if reason not in _NOT_ASKED_FOR
         )
-        return (
-            f"{self.held_back} HTTP template(s) were not run, because the scope proxy could "
-            f"not hold everything they do to the target: {why}"
-        )
+        return f"{self.held_back} HTTP template(s) were not run: {why}"
 
 
-def refusal(text: str) -> str | None:
-    """Why this template may not run, or None when it speaks HTTP only."""
+class _Loader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
+    """``safe_load`` that gives up where two YAML readers may differ: a key
+    given twice in one mapping (which of the two counts?), a merge key, a key
+    that is not a plain scalar. Nuclei's reader is not this one."""
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+        if isinstance(node, yaml.MappingNode):
+            seen: set[str] = set()
+            for key, _value in node.value:
+                if (
+                    not isinstance(key, yaml.ScalarNode)
+                    or key.tag == "tag:yaml.org,2002:merge"
+                    or key.value in seen
+                ):
+                    raise yaml.constructor.ConstructorError(
+                        None, None, "a key this screen does not follow", key.start_mark
+                    )
+                seen.add(key.value)
+        return super().construct_mapping(node, deep)
+
+
+def _top_level(text: str) -> tuple[str | None, set[str]]:
+    """The first step: (why this template may not run going by its top-level
+    keys alone, or None; those keys)."""
     keys: list[str] = []
     documents = 0
     for line in text.splitlines():
@@ -111,22 +174,130 @@ def refusal(text: str) -> str | None:
         if line.startswith("---"):
             documents += 1
             if documents > 1 or keys:
-                return UNSURE  # a second document
+                return UNSURE, set(keys)  # a second document
             continue
         if line.startswith("..."):
             continue
         m = _KEY.match(line)
         if m is None:
-            return UNSURE
+            return UNSURE, set(keys)
         keys.append(m.group(1) or m.group(2) or m.group(3))
     found = set(keys)
     if "id" not in found or not HTTP_KEYS & found:
-        return NOT_HTTP
+        return NOT_HTTP, found
     if found & OTHER_PROTOCOL_KEYS:
-        return MIXED
+        return MIXED, found
     if found - ALLOWED_KEYS:
-        return UNKNOWN
+        return UNKNOWN, found
+    return None, found
+
+
+def _raw_method(raw: str) -> str:
+    """The method of a raw request as it is written, "" when there is none.
+    Lines that start with ``@`` are Nuclei's own annotations, not the request."""
+    for line in raw.splitlines():
+        line = line.strip()
+        if line and not line.startswith("@"):
+            return line.split(None, 1)[0]
+    return ""
+
+
+def _block_refusal(block: Any, allow_unsafe_methods: bool) -> str | None:
+    """Why one request block of a template may not run, or None."""
+    if not isinstance(block, dict):
+        return UNSURE
+    if block.get("fuzzing") is not None:
+        return MARKED  # it rewrites the target's own parameters
+    payloads = block.get("payloads")
+    if payloads is not None:
+        if not isinstance(payloads, dict):
+            return UNSURE
+        # A list is the values themselves; anything else names a file.
+        if any(not isinstance(values, list) for values in payloads.values()):
+            return HELPER_FILE
+    if allow_unsafe_methods:
+        return None
+    methods: list[str] = []
+    raw = block.get("raw")
+    if raw is not None:
+        if not isinstance(raw, list) or not raw or not all(isinstance(r, str) for r in raw):
+            return UNSURE
+        if block.get("unsafe") not in (None, False):
+            # Written out byte by byte: what follows its first line need not
+            # be the rest of one request.
+            return UNSAFE_METHOD
+        methods += [_raw_method(r) for r in raw]
+    if raw is None or "method" in block:
+        method = block.get("method")
+        if not isinstance(method, str):
+            return UNSURE  # none stated: not known to be a GET
+        methods.append(method.strip().upper())
+    if any(m not in SAFE_METHODS for m in methods):
+        return UNSAFE_METHOD
     return None
+
+
+def _severity(info: Any) -> str:
+    value = info.get("severity") if isinstance(info, dict) else None
+    name = str(value or "").strip().lower()
+    return name if name in SEVERITIES else "unknown"
+
+
+def _tags(info: Any) -> set[str]:
+    value = info.get("tags") if isinstance(info, dict) else None
+    items = value if isinstance(value, list) else str(value or "").split(",")
+    return {str(item).strip().lower() for item in items}
+
+
+def judge(
+    text: str,
+    *,
+    allow_unsafe_methods: bool = False,
+    severities: frozenset[str] | None = None,
+) -> tuple[str | None, str]:
+    """(why this template may not run — None when it may —, its id or "").
+
+    ``allow_unsafe_methods`` is the scan's destructive authorization: with it
+    a template may state any method. ``severities`` are the ones the scan
+    reports (None = all of them); a template of another is left out."""
+    why, keys = _top_level(text)
+    if why is not None:
+        return why, template_id(text)
+    if len(text) > MAX_TEMPLATE_BYTES:
+        return UNSURE, template_id(text)
+    try:
+        doc = yaml.load(text, Loader=_Loader)  # noqa: S506  (a SafeLoader)
+    except Exception:  # whatever it is, the template was not read with certainty
+        return UNSURE, template_id(text)
+    # The parser must have seen the top level the line scan saw, and an id.
+    if not isinstance(doc, dict) or set(doc) != keys:
+        return UNSURE, template_id(text)
+    if not isinstance(doc.get("id"), str) or not doc["id"].strip():
+        return UNSURE, template_id(text)
+    found = doc["id"].strip()
+    info = doc.get("info")
+    if severities is not None and _severity(info) not in severities:
+        return BELOW_FLOOR, found
+    if doc.get("self-contained") not in (None, False):
+        return SELF_CONTAINED, found
+    if _tags(info) & set(EXCLUDED_TAGS):
+        return MARKED, found
+    if _FILE_HELPER.search(text):
+        return HELPER_FILE, found
+    for key in sorted(HTTP_KEYS & set(doc)):
+        blocks = doc[key]
+        if not isinstance(blocks, list):
+            return UNSURE, found
+        for block in blocks:
+            why = _block_refusal(block, allow_unsafe_methods)
+            if why is not None:
+                return why, found
+    return None, found
+
+
+def refusal(text: str, *, allow_unsafe_methods: bool = False) -> str | None:
+    """Why this template may not run, or None when it may."""
+    return judge(text, allow_unsafe_methods=allow_unsafe_methods)[0]
 
 
 def template_id(text: str) -> str:
@@ -135,8 +306,28 @@ def template_id(text: str) -> str:
     return m.group(1) if m else ""
 
 
-def screen(templates_dir: str) -> Screened:
-    """Walk a template directory and sort its templates."""
+def _read(path: str) -> bytes | None:
+    """A template file's bytes, or None when it is not a plain file of a
+    template's size. A link is not followed: it could lead anywhere."""
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            return None
+        data = fh.read(MAX_TEMPLATE_BYTES + 1)
+    return data if len(data) <= MAX_TEMPLATE_BYTES else None
+
+
+def screen(
+    templates_dir: str,
+    *,
+    allow_unsafe_methods: bool = False,
+    severities: frozenset[str] | None = None,
+    copy_to: str | None = None,
+) -> Screened:
+    """Walk a template directory and sort its templates.
+
+    With ``copy_to`` (an empty directory) each template that may run is
+    written there as it was read, under a generated name: that directory is
+    then what Nuclei is given, not the library."""
     out = Screened()
     for root, dirs, files in os.walk(templates_dir):
         dirs.sort()
@@ -144,20 +335,30 @@ def screen(templates_dir: str) -> Screened:
             if not name.endswith(TEMPLATE_SUFFIXES):
                 continue
             path = os.path.join(root, name)
-            text = ""
+            found = ""
+            data: bytes | None = None
+            why: str | None = UNSURE
             try:
-                if os.path.islink(path) or os.path.getsize(path) > MAX_TEMPLATE_BYTES:
-                    why: str | None = UNSURE
-                else:
-                    with open(path, encoding="utf-8") as fh:
-                        text = fh.read()
-                    why = refusal(text)
+                data = _read(path)
+                if data is not None:
+                    why, found = judge(
+                        data.decode("utf-8"),
+                        allow_unsafe_methods=allow_unsafe_methods,
+                        severities=severities,
+                    )
             except (OSError, UnicodeDecodeError):
                 why = UNSURE
-            if why is None:
-                out.allowed.append(path)
+            if why is not None or data is None:
+                why = why or UNSURE
+                out.refused[why] = out.refused.get(why, 0) + 1
+                if why not in _NOT_ASKED_FOR and found:
+                    out.held_ids.add(found)
                 continue
-            out.refused[why] = out.refused.get(why, 0) + 1
-            if why != NOT_HTTP and (held := template_id(text)):
-                out.held_ids.add(held)
+            if copy_to is not None:
+                copy = f"t{len(out.allowed) + 1:06d}.yaml"
+                with open(os.path.join(copy_to, copy), "xb") as fh:
+                    fh.write(data)
+                out.copies[copy] = path
+            out.allowed.append(path)
+            out.allowed_ids.append(found)
     return out

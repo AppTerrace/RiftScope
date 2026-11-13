@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import tarfile
 import tempfile
@@ -59,13 +60,28 @@ def _meta_path() -> str:
     return os.path.join(uploaded_dir(), ".rs-upload.json")
 
 
+# A line break, a tab or any other control character: no template is named
+# with one, and a name that holds one says something else to whatever reads
+# names a line at a time.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
+
+
+def _refuse_control_characters(names: list[str]) -> None:
+    for name in names:
+        if _CONTROL.search(name):
+            shown = _CONTROL.sub("?", name)[:120]
+            raise ValueError(f"a file name in it holds a control character ({shown})")
+
+
 def _extract(archive: str, dest: str) -> None:
     if archive.endswith(".zip"):
         # ZipFile strips leading slashes and ".." components on extract.
         with zipfile.ZipFile(archive) as zf:
+            _refuse_control_characters(zf.namelist())
             zf.extractall(dest)  # noqa: S202
     else:
         with tarfile.open(archive) as tf:
+            _refuse_control_characters(tf.getnames())
             # filter="data" blocks path traversal / unsafe members (Python 3.12+).
             tf.extractall(dest, filter="data")
 
