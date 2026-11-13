@@ -1,0 +1,72 @@
+[
+ {
+  "users": 1,
+  "secs": 58,
+  "requests": 7,
+  "rps": 0.1,
+  "err_pct": 0.0,
+  "p50": 7265,
+  "p95": 9336,
+  "p99": 9336,
+  "max": 9336,
+  "api_cpu": 90,
+  "api_cpu_max": 103,
+  "pg_cpu": 1,
+  "nginx_cpu": 0,
+  "locust_cpu": 0,
+  "api_rss": 2593,
+  "pg_mem": 227,
+  "pg_backends": 3,
+  "api_threads": 122,
+  "errors": {},
+  "by_name": {
+   "POST reports technical/docx": {
+    "n": 4,
+    "p50": 7205,
+    "p95": 7265,
+    "err": 0
+   },
+   "POST reports technical/pdf": {
+    "n": 3,
+    "p50": 9089,
+    "p95": 9336,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 3,
+  "secs": 68,
+  "requests": 7,
+  "rps": 0.1,
+  "err_pct": 0.0,
+  "p50": 25032,
+  "p95": 27985,
+  "p99": 27985,
+  "max": 27985,
+  "api_cpu": 94,
+  "api_cpu_max": 102,
+  "pg_cpu": 1,
+  "nginx_cpu": 0,
+  "locust_cpu": 0,
+  "api_rss": 4980,
+  "pg_mem": 204,
+  "pg_backends": 4,
+  "api_threads": 239,
+  "errors": {},
+  "by_name": {
+   "POST reports technical/docx": {
+    "n": 4,
+    "p50": 25032,
+    "p95": 26786,
+    "err": 0
+   },
+   "POST reports technical/pdf": {
+    "n": 3,
+    "p50": 27012,
+    "p95": 27985,
+    "err": 0
+   }
+  }
+ }
+]

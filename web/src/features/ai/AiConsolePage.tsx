@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
   Check,
@@ -33,6 +33,7 @@ import {
   Panel,
   PanelBody,
   PanelHeader,
+  SearchInput,
   Segmented,
   Select,
   SelectContent,
@@ -57,6 +58,7 @@ import { api, ApiError } from "@/lib/api";
 import { dateTime } from "@/lib/format";
 import { CATALOG_STATUS, DATA_SENSITIVITY } from "@/lib/labels";
 import { toast } from "@/lib/toast";
+import { useDebounced } from "@/lib/useDebounced";
 import type { AgentKind, AiAgent, AiProposal, AiStatus, ProposalStatus } from "@/lib/types_ext";
 import type { DataSensitivity, Project, FindingRow, SpecDocumentDetail } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
@@ -641,6 +643,9 @@ function PromoteToLibrary({ proposal: p }: { proposal: AiProposal }) {
   );
 }
 
+/** How many findings the proposal dialog offers at once. */
+const FINDING_CHOICES = 50;
+
 function computeOptions(
   selected: AiAgent | undefined,
   findings: FindingRow[] | undefined,
@@ -676,11 +681,21 @@ function NewProposalButton({ agents, enabled }: { agents: AiAgent[]; enabled: bo
   const dialogAgents = agents.filter((a) => ["finding", "project", "target"].includes(a.subject_type));
   const selected = dialogAgents.find((a) => a.kind === agent);
 
-  const findingsQ = useQuery({ queryKey: ["findings"], queryFn: () => api.get<FindingRow[]>("/findings"), enabled: open });
+  // A finding is picked from a search the server runs: the most urgent matches,
+  // not every finding there is.
+  const [findingSearch, setFindingSearch] = useState("");
+  const findingQuery = useDebounced(findingSearch.trim());
+  const findingsQ = useQuery({
+    queryKey: ["findings", "search", findingQuery, FINDING_CHOICES],
+    queryFn: () =>
+      api.getPage<FindingRow>(`/findings?q=${encodeURIComponent(findingQuery)}&limit=${FINDING_CHOICES}`),
+    enabled: open && selected?.subject_type === "finding",
+    placeholderData: keepPreviousData,
+  });
   const projectsQ = useQuery({ queryKey: ["projects"], queryFn: () => api.get<Project[]>("/projects"), enabled: open });
   const targetsQ = useQuery({ queryKey: ["targets"], queryFn: () => api.get<TargetRow[]>("/targets"), enabled: open });
 
-  const options = computeOptions(selected, findingsQ.data, projectsQ.data, targetsQ.data);
+  const options = computeOptions(selected, findingsQ.data?.items, projectsQ.data, targetsQ.data);
 
   const create = useMutation({
     mutationFn: () => api.post<AiProposal>("/ai/proposals", { agent, subject_id: subjectId }),
@@ -701,7 +716,7 @@ function NewProposalButton({ agents, enabled }: { agents: AiAgent[]; enabled: bo
       open={open}
       onOpenChange={(o) => {
         setOpen(o);
-        if (!o) { setAgent(""); setSubjectId(""); create.reset(); }
+        if (!o) { setAgent(""); setSubjectId(""); setFindingSearch(""); create.reset(); }
       }}
     >
       <Button variant="primary" disabled={!enabled} onClick={() => setOpen(true)}>
@@ -730,6 +745,17 @@ function NewProposalButton({ agents, enabled }: { agents: AiAgent[]; enabled: bo
               </SelectContent>
             </Select>
           </Field>
+          {selected?.subject_type === "finding" && (
+            <SearchInput
+              label="Search findings"
+              placeholder="Search title, CWE, CVE, endpoint, target"
+              value={findingSearch}
+              onChange={(q) => {
+                setFindingSearch(q);
+                setSubjectId("");
+              }}
+            />
+          )}
           {selected && (
             <Field id="ai-subject" label={selected.subject_type === "finding" ? "Finding" : selected.subject_type === "project" ? "Project" : "Target"}>
               <Select value={subjectId} onValueChange={setSubjectId}>

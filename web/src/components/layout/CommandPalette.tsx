@@ -1,5 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowRight,
@@ -25,6 +25,7 @@ import { score } from "@/lib/fuzzy";
 import { NAV, targetPath } from "@/lib/nav";
 import type { FindingRow, Project } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
+import { useDebounced } from "@/lib/useDebounced";
 import { useTheme } from "@/lib/useTheme";
 
 interface Command {
@@ -43,6 +44,8 @@ interface Command {
  *  at most this many per kind, so pages and actions stay at the top when empty. */
 const MAX_PER_RECORD_GROUP = 6;
 const RECORD_GROUPS = new Set(["Projects", "Targets", "Findings"]);
+/** How many findings a search asks the server for. */
+const FINDING_MATCHES = 20;
 
 function rank(query: string, c: Command): number {
   return Math.max(
@@ -72,11 +75,16 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     enabled: open && can("targets:read"),
     staleTime: 30_000,
   });
+  // Findings are searched on the server, once the typing pauses: there can be
+  // far too many to hold here. The best matches come back, most urgent first.
+  const findingQuery = useDebounced(query.trim());
   const findings = useQuery({
-    queryKey: ["findings"],
-    queryFn: () => api.get<FindingRow[]>("/findings"),
-    enabled: open && can("findings:read"),
+    queryKey: ["findings", "search", findingQuery],
+    queryFn: () =>
+      api.getPage<FindingRow>(`/findings?q=${encodeURIComponent(findingQuery)}&limit=${FINDING_MATCHES}`),
+    enabled: open && can("findings:read") && findingQuery.length >= 2,
     staleTime: 30_000,
+    placeholderData: keepPreviousData,
   });
   const loadingRecords = projects.isFetching || targets.isFetching || findings.isFetching;
 
@@ -117,12 +125,12 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         icon: Crosshair,
         run: close(() => navigate(targetPath(t.project_id, t.id))),
       })),
-      ...(findings.data ?? []).map((f) => ({
+      ...(findings.data?.items ?? []).map((f) => ({
         id: `finding-${f.id}`,
         group: "Findings",
         label: f.title,
         hint: `${f.severity} · ${f.target_hostname}`,
-        keywords: `${f.cwe} ${f.cve} ${f.endpoint}`,
+        keywords: `${f.cwe} ${f.cve} ${f.endpoint} ${f.param} ${f.owasp_category}`,
         icon: ShieldAlert,
         run: close(() => navigate(`/findings?finding=${f.id}`)),
       })),

@@ -523,6 +523,14 @@ export interface VerifyStep {
   expect: string;
 }
 
+/** How many findings pass a filter, by severity and by status
+ *  (GET /findings/summary): the counts a page shows without the findings. */
+export interface FindingSummary {
+  total: number;
+  by_severity: Record<Severity, number>;
+  by_status: Record<FindingStatus, number>;
+}
+
 /** Remediation advice tailored to one finding (GET /findings/{id}/remediation). */
 export interface FindingRemediation {
   source: "header" | "component" | "playbook" | "library" | "engine" | "informational" | "generic";
