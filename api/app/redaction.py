@@ -22,6 +22,11 @@ including JSON that has been escaped into a string (``\\"token\\":\\"…\\"``).
 The text comes from scanned targets, so every pattern is written to run in time
 linear in its input: unbounded runs are anchored with a lookbehind so the engine
 cannot retry the same run from each of its characters.
+
+A credential that is told by its own shape (an Azure storage key, a SendGrid
+key, a Slack webhook) is masked by the patterns of the credential catalogue
+(``app.secret_patterns``) — the ones the scanners report by. A kind added
+there is masked here from then on, in stored evidence and in model input alike.
 """
 
 from __future__ import annotations
@@ -30,6 +35,8 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+
+from app import secret_patterns
 
 
 @dataclass
@@ -55,6 +62,9 @@ class Rule:
     kind: str  # the placeholder and the key hits are counted under
     pattern: re.Pattern[str]
     repl: _Repl
+    # Literals one of which a match must contain: without any of them in the
+    # text the pattern is not run at all.
+    anchors: tuple[str, ...] = ()
 
 
 # Rules that need to preserve part of the match (a header name, a URL scheme, a
@@ -87,7 +97,12 @@ def _repl_set_cookie(m: re.Match[str]) -> str:
 
 
 def _repl_url_creds(m: re.Match[str]) -> str:
-    return f"{m.group('scheme')}://{m.group('user')}:{_mask('url_password')}@"
+    user = m.group("user")
+    if len(user) > 16:
+        # A user name this long is a token sent as one (with "x" or
+        # "x-oauth-basic" for a password): it is the credential.
+        user = _mask("url_user")
+    return f"{m.group('scheme')}://{user}:{_mask('url_password')}@"
 
 
 def _repl_keyed(kind: str) -> Callable[[re.Match[str]], str]:
@@ -114,7 +129,11 @@ _QUOTED_VALUE = (
     r"|'(?:\\.|[^'\\\r\n])*'"
 )
 # After a quoted key: a quoted string, a list, or a bare token (number, null, word).
-_VALUE = rf"(?P<val>{_QUOTED_VALUE}|\[[^\]\r\n]*\]|[^\s\"',;&{{}}\[\]\\]+)"
+# A list ends at its bracket or, cut short, at the end of its line — so the
+# branch always matches what it has read. Made to find the bracket, it read to
+# the end of the line and gave up, once for every key on the line: a megabyte
+# of `"token":[` took minutes.
+_VALUE = rf"(?P<val>{_QUOTED_VALUE}|\[[^\]\r\n]*\]?|[^\s\"',;&{{}}\[\]\\]+)"
 
 _SECRET_WORDS = (
     r"password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|"  # noqa: S105
@@ -142,6 +161,38 @@ def _quoted_key(words: str) -> re.Pattern[str]:
     )
 
 
+def _catalogue_rules() -> list[Rule]:
+    """One rule for each kind of credential the catalogue tells by its shape,
+    made from the catalogue's own pattern. Aggressive, as everything here: a
+    sample key and the tail of a longer word are masked too.
+
+    Credentials in a URL are not among them: the URL rule below masks the
+    password and keeps the scheme, the user and the host readable."""
+    rules: list[Rule] = []
+    for p in secret_patterns.SECRET_PATTERNS:
+        if p.kind == "url_credentials":
+            continue
+        rules.append(
+            Rule(
+                f"catalogue_{p.kind}",
+                p.kind,
+                # The catalogue's patterns are written for bytes; they hold
+                # nothing but ASCII, and mean the same on text with re.ASCII.
+                re.compile(p.regex.pattern.decode("ascii"), re.ASCII),
+                _mask(p.kind),
+                tuple(a.decode("ascii") for a in p.anchors),
+            )
+        )
+    return rules
+
+
+_PEM_KEY_HEADER = (
+    r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----"
+)
+# What separates the lines of a key: a line break, as written or as escaped in
+# a string, and the quotes, spaces and plus signs of a string cut into pieces.
+_PEM_GAP = r"""(?:\\r|\\n|[\r\n \t"'+])"""
+
 _RULES: list[Rule] = [
     # PEM private key blocks (multiline; a key is a few KB at most). The body
     # may not run into another BEGIN line, so a page of unterminated headers
@@ -155,6 +206,26 @@ _RULES: list[Rule] = [
             r"-----END (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY-----"
         ),
         _mask("private_key"),
+    ),
+    # The same with no END line after it — a key cut short by a size limit, or
+    # one whose end is somewhere else in the file. Masked from its BEGIN line
+    # through the lines of key that follow; a BEGIN line with no key after it
+    # (how parsing code names the format) is left alone.
+    Rule(
+        "private_key_open",
+        "private_key",
+        re.compile(
+            _PEM_KEY_HEADER
+            + _PEM_GAP
+            + r"{0,12}(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): [^\r\n\\]{0,160}"
+            + _PEM_GAP
+            + r"{1,8}){0,4}(?:[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]+\Z)"
+            + r"(?:[A-Za-z0-9+/=]+|"
+            + _PEM_GAP
+            + r")*"
+        ),
+        _mask("private_key"),
+        ("PRIVATE KEY",),
     ),
     # Authorization / Proxy-Authorization / Cookie header lines — keep the header
     # name, drop the rest of the line.
@@ -245,7 +316,8 @@ _RULES: list[Rule] = [
         "url_password",
         re.compile(
             r"(?<![a-zA-Z0-9+.\-])(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]{0,30})://"
-            r"(?P<user>[^:/@\s]{1,200}):[^@/\s]{1,500}@"
+            # The user may be empty: redis://:password@host, https://:token@host.
+            r"(?P<user>[^:/@\s]{0,200}):[^@/\s]{1,500}@"
         ),
         _repl_url_creds,
     ),
@@ -320,6 +392,9 @@ _RULES: list[Rule] = [
         ),
         _mask("secret"),
     ),
+    # Every other credential the catalogue knows by its shape. After the rules
+    # above, so that what they mask keeps the name it has always had.
+    *_catalogue_rules(),
     # Session identifiers as key=value (a cookie pair, a query parameter):
     # PHPSESSID=…, JSESSIONID=…, connect.sid=…, session=…
     Rule(
@@ -402,6 +477,8 @@ def redact(
     out = text
     for rule in _RULES:
         if rule.name in skip or (rule.name in _PII_RULES and not redact_pii):
+            continue
+        if rule.anchors and not any(a in out for a in rule.anchors):
             continue
 
         def _counting_repl(m: re.Match[str], _rule: Rule = rule) -> str:

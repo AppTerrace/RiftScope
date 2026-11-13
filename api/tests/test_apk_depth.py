@@ -62,20 +62,22 @@ def _jwt(claims: dict) -> str:
 
 
 # Built at run time, in pieces: none of these is a credential of anything, and
-# none should read as one to a scanner looking at this repository.
+# none should read as one to a scanner looking at this repository. Each has at
+# least six different characters in its made-up part: fewer, and it is taken
+# for a placeholder ("xxxxxxxx") and not reported.
 HEX = "0123456789abcdef"
 SAMPLES = {
-    "gitlab_token": "glpat-" + "Ab3" * 6 + "xY",
-    "openai_api_key": "sk-" + "proj-" + "aB3_" * 12,
-    "anthropic_api_key": "sk-" + "ant-" + "api03-" + "Zq7-" * 23 + "AA",
-    "telegram_bot_token": "123456789" + ":AA" + "Hk9" * 11,
-    "google_oauth_secret": "GOCSPX" + "-" + "aB3d" * 7,
+    "gitlab_token": "glpat-" + "Ab3dE7" * 3 + "xY",
+    "openai_api_key": "sk-" + "proj-" + "aB3_xY7q" * 6,
+    "anthropic_api_key": "sk-" + "ant-" + "api03-" + "Zq7-" * 22 + "Xw2k" + "AA",
+    "telegram_bot_token": "123456789" + ":AA" + "Hk9" * 9 + "xQ2mZ7",
+    "google_oauth_secret": "GOCSPX" + "-" + "aB3d" * 5 + "xY7qZ2mK",
     "azure_storage_key": "AccountKey" + "=" + "Ab1+" * 21 + "Zz==",
     "square_secret": "sq0" + "csp-" + "aB3_" * 10 + "xyz",
     "shopify_token": "shp" + "at_" + HEX * 2,
     "braintree_access_token": "access_token" + "$production$" + "abcd1234efgh5678" + "$" + HEX * 2,
     "digitalocean_token": "dop" + "_v1_" + HEX * 4,
-    "npm_token": "npm" + "_" + "aB3d" * 9,
+    "npm_token": "npm" + "_" + "aB3d" * 7 + "xY7qZ2mK",
     "mapbox_secret_token": "sk" + ".eyJ" + "aB3d" * 12 + "." + "Zq7x" * 6,
     "supabase_service_key": _jwt({"iss": "supabase", "role": "service_role", "exp": 1999999999}),
 }
