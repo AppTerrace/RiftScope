@@ -142,6 +142,24 @@ describe("scan detail · an engine's own counters", () => {
     );
   });
 
+  it("shows the engine's own count on its row of the stage list, and the run's stages once", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const at = "2026-10-27T12:00:02Z";
+    const stages = [
+      { key: "security_headers", kind: "check", state: "done", started_at: at, seconds: 0.4, requests: 1, detail: "" },
+      { key: "nuclei", kind: "engine", state: "running", started_at: at, seconds: null, requests: 0, detail: "" },
+    ];
+    const dialog = within(
+      await open({ phase: "nuclei", requests: 15602, total: 15568, templates: 9904, sent: 1, stages } as Scan["progress"]),
+    );
+    const row = (await dialog.findByText("· Running")).closest("div.grid")!;
+    expect(row).toHaveTextContent(/15,602$/);
+    expect(dialog.getAllByRole("list", { name: "Stages of this run" })).toHaveLength(1);
+    // The stage list and the findings below it are both keyed by the scan: one key each.
+    expect(errors.mock.calls.filter((c) => /same key/.test(String(c[0])))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it("never calls a running engine 100% done", async () => {
     const dialog = within(
       await open({ phase: "nuclei", requests: 15560, total: 15568, percent: 100, templates: 9904, sent: 125 }),

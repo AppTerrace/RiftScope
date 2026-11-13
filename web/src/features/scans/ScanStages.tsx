@@ -50,15 +50,31 @@ function Marker({ state }: { state: ScanStageState }) {
 }
 
 const ROW = "grid w-full grid-cols-[1rem_minmax(0,1fr)_5.5rem_4rem] items-start gap-2 px-3 py-1.5 text-left";
+const FOLD = cn(ROW, "bg-bg-subtle text-fg-muted hover:text-fg");
+
+// A group of stages folds into one line once it is this long: folding two
+// rows into one saves nothing and hides something.
+const FOLD_FROM = 3;
+
+/** How much of the list is shown: nothing but the outline, the stages worth
+ *  watching with the rest folded, or every stage. */
+type View = "outline" | "folded" | "all";
 
 /** The run as a sequence: every stage it goes through, how each stands, how
  *  long it took and what it sent. Live while the scan runs (the stage at work
  *  counts up); afterwards it says where the time went and where a run that
- *  did not finish broke off. Choosing a stage filters the request log to it. */
+ *  did not finish broke off. Choosing a stage filters the request log to it.
+ *
+ *  A full scan has two dozen stages and most of them say "done, 0.1 s". So the
+ *  list opens folded: the stage at work, the one after it, and every stage
+ *  that did not end cleanly have a row; the ones that are done fold into one
+ *  line with their time and requests summed, the ones still waiting into
+ *  another. Either line, or "Show all stages", opens the whole list. */
 export function ScanStages({
   stages,
   live = false,
   sent,
+  engineRequests,
   selected,
   onSelect,
 }: {
@@ -68,6 +84,9 @@ export function ScanStages({
    *  stage's own count is recorded when it ends, so the one at work shows
    *  what the earlier ones leave over. */
   sent?: number;
+  /** What the engine at work says it has sent so far: its own count, which
+   *  is recorded on its stage only when it ends. */
+  engineRequests?: number;
   selected?: string | null;
   onSelect?: (key: string | null) => void;
 }) {
@@ -75,14 +94,40 @@ export function ScanStages({
   // A run in progress is what the reader came to watch; a finished one shows
   // its outline and opens on request (or by itself when it did not end well).
   const sum = summarizeStages(stages);
-  const [open, setOpen] = useState<boolean | null>(null);
-  const expanded = open ?? (live || sum.problems > 0);
+  const [chosen, setChosen] = useState<View | null>(null);
+  const view: View = chosen ?? (live || sum.problems > 0 ? "folded" : "outline");
   if (stages.length === 0) return null;
   const at = stages.findIndex((s) => s.state === "running");
   // An engine's traffic goes through the scope proxy and is counted by the engine.
   const sentBefore = stages.reduce((n, s) => n + (s.kind !== "engine" && s.state !== "running" ? s.requests : 0), 0);
   const requestsOf = (s: ScanStage) =>
-    s.state === "running" && s.kind !== "engine" && sent !== undefined ? Math.max(0, sent - sentBefore) : s.requests;
+    s.state !== "running"
+      ? s.requests
+      : s.kind === "engine"
+        ? (engineRequests ?? s.requests)
+        : sent !== undefined
+          ? Math.max(0, sent - sentBefore)
+          : s.requests;
+
+  // What folds: stages that ended as planned (or were not run), and the ones
+  // waiting past the next. The stage the request log is filtered to keeps its row.
+  const quiet = stages.filter((s) => (s.state === "done" || s.state === "skipped") && s.key !== selected);
+  const next = stages.find((s) => s.state === "pending");
+  const later = stages.filter((s) => s.state === "pending" && s !== next && s.key !== selected);
+  const canFold = quiet.length >= FOLD_FROM || later.length >= FOLD_FROM - 1;
+  const foldQuiet = view === "folded" && quiet.length >= FOLD_FROM;
+  const foldLater = view === "folded" && later.length >= FOLD_FROM - 1;
+  const done = quiet.filter((s) => s.state === "done").length;
+  const notRun = quiet.length - done;
+  // The button beside the heading: more when something is folded, less otherwise.
+  const toggle: { label: string; to: View } =
+    view === "outline"
+      ? { label: "Show stages", to: "all" }
+      : view === "folded" && canFold
+        ? { label: "Show all stages", to: "all" }
+        : live && canFold
+          ? { label: "Show fewer stages", to: "folded" }
+          : { label: "Hide stages", to: "outline" };
 
   return (
     <div>
@@ -101,10 +146,10 @@ export function ScanStages({
         <button
           type="button"
           className="text-xs text-fg-muted hover:text-fg"
-          aria-expanded={expanded}
-          onClick={() => setOpen(!expanded)}
+          aria-expanded={view !== "outline"}
+          onClick={() => setChosen(toggle.to)}
         >
-          {expanded ? "Hide stages" : "Show stages"}
+          {toggle.label}
         </button>
       </div>
       {/* The outline: one segment per stage, in order. */}
@@ -121,14 +166,14 @@ export function ScanStages({
           </li>
         ))}
       </ol>
-      {!expanded && !live && sum.slowest && (
+      {view === "outline" && !live && sum.slowest && (
         <p className="mt-1.5 text-xs text-fg-muted">
           Longest: {stageLabel(sum.slowest.key)}, {formatStageTime(sum.slowest.seconds)}
           {sum.skipped > 0 && ` · ${sum.skipped} not run`}
         </p>
       )}
-      {expanded && (
-        <div className="mt-2 divide-y divide-border rounded-[var(--radius-md)] border border-border text-xs">
+      {view !== "outline" && (
+        <div className="mt-2 divide-y divide-border overflow-hidden rounded-[var(--radius-md)] border border-border text-xs">
           <div className={cn(ROW, "py-1.5 text-fg-subtle")}>
             <span />
             <span>Stage</span>
@@ -136,6 +181,56 @@ export function ScanStages({
             <span className="text-right">Requests</span>
           </div>
           {stages.map((s) => {
+            if (foldQuiet && quiet.includes(s)) {
+              // One line for all of them, where the first one stood.
+              return s !== quiet[0] ? null : (
+                <button
+                  type="button"
+                  key="done"
+                  aria-expanded={false}
+                  title="Show every stage"
+                  onClick={() => setChosen("all")}
+                  className={FOLD}
+                >
+                  <span className="flex h-4 items-center">
+                    <Marker state={done > 0 ? "done" : "skipped"} />
+                  </span>
+                  <span>
+                    {done > 0 && `${done} stage${done === 1 ? "" : "s"} done`}
+                    {done > 0 && notRun > 0 && " · "}
+                    {notRun > 0 && `${notRun} not run`}
+                    <span className="text-fg-subtle"> · show</span>
+                  </span>
+                  <span className="text-right font-mono tabular-nums">
+                    {formatStageTime(quiet.reduce((n, q) => n + (q.seconds ?? 0), 0))}
+                  </span>
+                  <span className="text-right font-mono tabular-nums">
+                    {quiet.reduce((n, q) => n + q.requests, 0).toLocaleString()}
+                  </span>
+                </button>
+              );
+            }
+            if (foldLater && later.includes(s)) {
+              return s !== later[0] ? null : (
+                <button
+                  type="button"
+                  key="waiting"
+                  aria-expanded={false}
+                  title="Show every stage"
+                  onClick={() => setChosen("all")}
+                  className={FOLD}
+                >
+                  <span className="flex h-4 items-center">
+                    <Marker state="pending" />
+                  </span>
+                  <span>
+                    {later.length} more waiting<span className="text-fg-subtle"> · show</span>
+                  </span>
+                  <span className="text-right font-mono">—</span>
+                  <span className="text-right font-mono">—</span>
+                </button>
+              );
+            }
             const began = s.state !== "pending" && s.state !== "skipped";
             const body = (
               <>
@@ -149,6 +244,7 @@ export function ScanStages({
                   {s.state !== "done" && s.state !== "pending" && (
                     <span className={cn("ml-1.5", TONE[s.state])}>· {STAGE_STATE[s.state]}</span>
                   )}
+                  {foldLater && s === next && <span className="ml-1.5 text-fg-subtle">· Next</span>}
                   {s.detail && (
                     <span className="block text-fg-muted [overflow-wrap:anywhere]">{s.detail}</span>
                   )}
@@ -156,7 +252,9 @@ export function ScanStages({
                 <span className="text-right font-mono tabular-nums text-fg-muted">
                   {formatStageTime(stageSeconds(s, now))}
                 </span>
-                <span className="text-right font-mono tabular-nums text-fg-muted">{began ? requestsOf(s) : "—"}</span>
+                <span className="text-right font-mono tabular-nums text-fg-muted">
+                  {began ? requestsOf(s).toLocaleString() : "—"}
+                </span>
               </>
             );
             // A stage that sent something leads to its requests in the log.

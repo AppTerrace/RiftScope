@@ -88,6 +88,72 @@ describe("the stages of a run", () => {
     expect(screen.queryByRole("button", { name: /Nuclei/ })).not.toBeInTheDocument();
   });
 
+  describe("a long run", () => {
+    const CHECKS = ["security_headers", "banner_disclosure", "insecure_cookies", "cors_misconfig", "open_redirect"];
+    /** Five checks done, Nuclei at work, three stages still to come. */
+    const LONG: ScanStage[] = [
+      ...CHECKS.map((key, i) => stage(key, "done", { seconds: 0.5, requests: i + 1 })),
+      stage("nuclei", "running"),
+      stage("zap", "pending"),
+      stage("http_methods", "pending"),
+      stage("store", "pending"),
+    ];
+    const rows = () => screen.getAllByRole("button").map((b) => b.textContent);
+
+    it("folds what is done and what is waiting, and keeps the stage at work and the next in view", async () => {
+      renderApp(<ScanStages stages={LONG} live sent={15} selected={null} onSelect={() => {}} />);
+      // Nine stages, four lines: the five that are done as one, with their time and requests summed.
+      const done = screen.getByRole("button", { name: /5 stages done/ });
+      expect(done).toHaveTextContent(/2\.5 s\s*15$/);
+      expect(screen.getByText("· Running")).toBeInTheDocument();
+      expect(screen.getByText("· Next").parentElement).toHaveTextContent("ZAP baseline");
+      expect(screen.getByRole("button", { name: /2 more waiting/ })).toBeInTheDocument();
+      expect(screen.queryByText("Security headers")).not.toBeInTheDocument();
+      expect(screen.queryByText("Store findings")).not.toBeInTheDocument();
+      // The outline above still has every stage.
+      expect(within(screen.getByRole("list", { name: "Stages of this run" })).getAllByRole("listitem")).toHaveLength(9);
+
+      // The folded line opens the whole list; the button beside the heading folds it again.
+      await userEvent.click(done);
+      expect(screen.getByText("Security headers")).toBeInTheDocument();
+      expect(screen.getByText("Store findings")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /stages done/ })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Show fewer stages" }));
+      expect(screen.queryByText("Security headers")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Show all stages" }));
+      expect(screen.getByText("Security headers")).toBeInTheDocument();
+    });
+
+    it("never folds a stage that did not end cleanly, or the one the request log is filtered to", () => {
+      const broken = LONG.map((s) =>
+        s.key === "cors_misconfig" ? stage(s.key, "partial", { detail: "Incomplete — 2 of 6 request(s) got no answer" }) : s,
+      );
+      renderApp(<ScanStages stages={broken} live selected="insecure_cookies" onSelect={() => {}} />);
+      expect(screen.getByRole("button", { name: /3 stages done/ })).toBeInTheDocument();
+      expect(screen.getByText("Incomplete — 2 of 6 request(s) got no answer")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Cookie flags/ })).toHaveAttribute("aria-pressed", "true");
+      // In the order they ran: the fold stands where its first stage stood.
+      expect(rows().slice(1, 4)).toEqual([
+        expect.stringContaining("3 stages done"),
+        expect.stringContaining("Cookie flags"),
+        expect.stringContaining("CORS policy"),
+      ]);
+    });
+
+    it("folds a finished run that broke off, around the stage that broke", () => {
+      const ended: ScanStage[] = [
+        ...CHECKS.map((key) => stage(key, "done", { seconds: 0.5, requests: 2 })),
+        stage("nuclei", "failed", { seconds: 3, detail: "nuclei did not finish (OSError: no space left on device)" }),
+        stage("zap", "skipped"),
+        stage("store", "done", { seconds: 0.1 }),
+      ];
+      renderApp(<ScanStages stages={ended} />);
+      expect(screen.getByRole("button", { name: /6 stages done · 1 not run/ })).toHaveTextContent(/2\.6 s\s*10$/);
+      expect(screen.getByText("nuclei did not finish (OSError: no space left on device)")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Show all stages" })).toBeInTheDocument();
+    });
+  });
+
   it("keeps a clean finished run to its outline until asked", async () => {
     const clean = [RUN[0]!, RUN[3]!];
     renderApp(<ScanStages stages={clean} />);
