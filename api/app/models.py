@@ -821,6 +821,23 @@ class DefinitionPackage(TimestampMixin, Base):
     installed_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
 
 
+class DefinitionRevocation(TimestampMixin, Base):
+    """A release the vendor withdrew, as a signed revocation list said (a v2
+    bundle's index, or the Update Server's catalog). Kept whether or not the
+    release was ever installed here: a withdrawn release must not install
+    later from an older file, and a v1 bundle made from it is no longer used."""
+
+    __tablename__ = "definition_revocations"
+    __table_args__ = (
+        UniqueConstraint("package", "sequence", name="uq_definition_revocation_sequence"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    package: Mapped[str] = mapped_column(String(41), nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
 class LicenseRecord(TimestampMixin, Base):
     """An installed, signature-verified license. The most recent is authoritative."""
 

@@ -296,7 +296,10 @@ not air-gapped, and it happens only when an administrator presses **Activate onl
    trusted vendor key, locally. The server is believed about nothing.
 
 Nothing about targets, scans, findings or users is sent. The same button fetches a renewed
-license later; the stored token proves it is the same installation.
+license later; the stored token proves it is the same installation. So does **Check for
+updates** on the same page (`deploy/README.md` §6): it uses the same registration and
+token, asks for the license again before it asks for definitions, and installs a newer
+document the same way.
 
 ### 8.3 Which key a license is checked against
 

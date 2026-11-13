@@ -126,6 +126,43 @@ def bundle(
     return targz(entries)
 
 
+def v1_bundle(
+    contents: list[tuple[str, str, bytes, dict | None]],
+    *,
+    version: str,
+    created: str,
+    signer: signing.Signer | None = None,
+) -> bytes:
+    """A signed v1 bundle, as ``riftdefs.bundle.build_v1`` makes one: each
+    content is (kind, file name, bytes, the release it was made from or None)."""
+    signer = signer or dev_signer()
+    entries_meta = []
+    for kind, name, body, source in contents:
+        meta = {
+            "path": name,
+            "kind": kind,
+            "sha256": hashlib.sha256(body).hexdigest(),
+            "size": len(body),
+        }
+        if source is not None:
+            meta["source"] = source
+        entries_meta.append(meta)
+    manifest = {
+        "schema_version": 1,
+        "bundle_version": version,
+        "created_at": created,
+        "key_id": signer.key_id(),
+        "contents": sorted(entries_meta, key=lambda c: c["path"]),
+        "counts": {},
+    }
+    body = canonical(manifest)
+    entries = [("manifest.json", body), ("manifest.sig", signer.sign(body))]
+    entries += [
+        (f"content/{name}", data) for _, name, data, _ in sorted(contents, key=lambda c: c[1])
+    ]
+    return targz(entries)
+
+
 def header_rules(*rules: dict, tombstones: tuple[str, ...] = ()) -> str:
     """A ``HeaderRuleSet`` file. Each rule gives at least ``header``."""
     import yaml

@@ -224,6 +224,14 @@ keys and where each comes from.
 
 ## 6. Install / update content bundles
 
+Definitions arrive in one of two ways, and both end in the same per-package
+install with the same checks:
+
+- **By file**: a bundle from the vendor's Update Server, imported here. Works
+  air-gapped. The rest of this section is about it.
+- **Online**: **Check for updates** under **System → Licensing & Offline**, on
+  an install that is not air-gapped and has `RS_UPDATE_SERVER_URL` set (below).
+
 A bundle is a dated, Ed25519-signed `tar.gz` from the vendor's Update Server.
 There are two formats, and the same import takes either:
 
@@ -261,6 +269,38 @@ newer release of it was installed before (`downgrade`); or its content cannot
 be read (`validation`). The bundle also carries the vendor's list of withdrawn
 releases: one that is in use is replaced by the newest release still kept
 (the last four of each package are), or by what is built in.
+
+Withdrawn releases are remembered, also those never installed here, so a
+bundle made before a release was withdrawn does not install it afterwards. A
+withdrawn release does not count as "installed before": when the vendor
+withdraws the newest release, the one before it installs. A bundle may carry
+the list of withdrawn releases and no package at all, when the vendor has
+nothing to send in a withdrawn release's place. A v1 bundle carries no such
+list; the Update Server names the release each of its files was made from, and
+RiftScope stops using a file whose release it has since learned was withdrawn.
+
+**Check for updates (online).** One press does what importing a package bundle
+does, without the file (`api/app/offline/updates.py`):
+
+1. registers this installation with the Update Server if it holds no instance
+   token yet (the same registration **Activate online** makes; it takes one of
+   the license's `max_instances` seats);
+2. asks for the license again, so a renewal arrives without a file;
+3. fetches the signed catalog: the newest release of each package this license,
+   its channel and this RiftScope version may have, and the withdrawn releases;
+4. downloads what is new, each file held to the size and hash the catalog lists;
+5. applies the withdrawals and installs each package as an import does, with
+   every check above; and
+6. reports the installed versions and any refusal codes.
+
+The server is believed about nothing: the catalog must verify against a trusted
+vendor key and name this license and installation, and every package carries
+its own signature. A request carries the license ID, the installation ID and
+its token, the RiftScope version, installed package versions and refusal codes.
+It never carries targets, hosts, scans, findings or users. There is no
+scheduled check: it runs when an administrator presses the button.
+An installation that was activated offline holds no token; the vendor releases
+that activation before it can register online.
 
 What the packages change, and where it shows:
 
@@ -623,8 +663,9 @@ Defense in depth on the host:
   on the host that drops forwarded traffic from that container to anything else.
 - Terminate TLS in front of `web` (reverse proxy or the host) and set
   `RS_COOKIE_SECURE=true`.
-- Content and entitlement never require egress, with one exception an
-  administrator starts by hand: **Activate online** calls `RS_UPDATE_SERVER_URL`
-  when it is set. Otherwise, if the host sees RiftScope attempting any connection
+- Content and entitlement never require egress, with two exceptions an
+  administrator starts by hand, both to `RS_UPDATE_SERVER_URL` when it is set
+  and the install is not air-gapped: **Activate online** and **Check for
+  updates**. Otherwise, if the host sees RiftScope attempting any connection
   other than to a declared target, treat it as a signal worth investigating.
 ```

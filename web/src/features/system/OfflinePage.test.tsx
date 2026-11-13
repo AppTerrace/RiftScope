@@ -630,4 +630,70 @@ describe("OfflinePage package bundles", () => {
     // The release in use, once the list is asked for again.
     expect(await screen.findByText("in use")).toBeInTheDocument();
   });
+
+  it("checks the vendor's server for definitions when it is set up, and says what the check did", async () => {
+    const check = {
+      format: "v2",
+      source: "online",
+      license_id: "RS-3F2A9C1B7D4E",
+      created_at: "2026-11-13T09:30:00+00:00",
+      channel: "stable",
+      updates_state: "active",
+      updates_until: "2027-11-12",
+      license_refreshed: false,
+      license_note: "",
+      reported: true,
+      withdrawn: [],
+      packages: [
+        { package: "cve-db", title: "CVE database", version: "2026.11.13.1", sequence: 413, outcome: "installed", code: "", message: "", unused: [] },
+        { package: "taxonomy", title: "taxonomy", version: "2026.11.01.1", sequence: 3, outcome: "refused", code: "unsupported", message: "This RiftScope does not read the taxonomy package yet; what it covers is built in", unused: [] },
+      ],
+    };
+    let refuse = true;
+    const calls = stubApi((method, path) => {
+      if (path === "/system/offline") return { ...STATUS, air_gapped: false, online_updates: true, license: STANDARD };
+      if (path === "/system/bundles") return [];
+      if (path === "/system/definitions" && method === "GET") return [];
+      if (path === "/system/entitlements") return entitlements("standard");
+      if (method === "POST" && path === "/system/definitions/check") {
+        if (refuse) return apiError(502, "The vendor's server could not be reached (ConnectError).");
+        return check;
+      }
+      return undefined;
+    });
+    renderApp(<OfflinePage />, { permissions: ["system:manage"] });
+
+    // The page says what a check sends before anyone presses it.
+    expect(await screen.findByText(/only when an administrator asks/)).toBeInTheDocument();
+    const packages = await panel("Definition packages");
+    const toasts = toastStore.getSnapshot().length;
+    await userEvent.click(await packages.findByRole("button", { name: "Check for updates" }));
+    await waitFor(() =>
+      expect(toastStore.getSnapshot().slice(toasts)).toEqual([
+        expect.objectContaining({ title: "Check failed", tone: "error" }),
+      ]),
+    );
+
+    refuse = false;
+    await userEvent.click(packages.getByRole("button", { name: "Check for updates" }));
+    expect(await packages.findByText("cve-db 2026.11.13.1")).toBeInTheDocument();
+    expect(packages.getByText(/Last check/)).toHaveTextContent("stable channel of RS-3F2A9C1B7D4E");
+    expect(packages.getByText(/does not read the taxonomy package yet/)).toBeInTheDocument();
+    // A package this RiftScope does not read is no failure of the check.
+    expect(toastStore.getSnapshot().at(-1)).toEqual(expect.objectContaining({ title: "1 package installed", tone: "success" }));
+    expect(calls.filter((c) => c === "POST /system/definitions/check")).toHaveLength(2);
+  });
+
+  it("does not offer a check on an air-gapped install", async () => {
+    stubApi((_method, path) => {
+      if (path === "/system/offline") return { ...STATUS, license: STANDARD };
+      if (path === "/system/bundles" || path === "/system/definitions") return [];
+      if (path === "/system/entitlements") return entitlements("standard");
+      return undefined;
+    });
+    renderApp(<OfflinePage />, { permissions: ["system:manage"] });
+    await screen.findByRole("button", { name: "Import bundle" });
+    expect(screen.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument();
+    expect(screen.getByText(/RiftScope never phones home/)).toBeInTheDocument();
+  });
 });

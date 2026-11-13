@@ -178,6 +178,20 @@ export interface DefinitionsImport {
   withdrawn: { package: string; version: string; reason: string; now: string | null }[];
 }
 
+/** The answer to checking the vendor's Update Server: what its catalog
+ *  offered, each package on its own. */
+export interface DefinitionsCheck extends DefinitionsImport {
+  source: "online";
+  channel: string;
+  /** "active": new releases arrive; "ended": only those from before the update subscription ended. */
+  updates_state: string;
+  updates_until: string | null;
+  /** A newer document of the license came with the check and was installed. */
+  license_refreshed: boolean;
+  license_note: string;
+  reported: boolean;
+}
+
 /** The release of a definition package a part of the scan configuration comes from. */
 export interface DefinitionSource {
   package: string;
@@ -196,6 +210,9 @@ export interface OfflineStatus {
   installation_id: string;
   license: LicenseStatus;
   active_bundle: OfflineBundle | null;
+  /** Check for updates is available: an Update Server is configured and this
+   *  install is not air-gapped. Absent from older servers. */
+  online_updates?: boolean;
 }
 
 /** GET /system/license/activation (Admin): whether the installed license must

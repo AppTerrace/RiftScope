@@ -174,7 +174,10 @@ installation's request (`RSR1-…`, under **System → Licensing & Offline**) go
 the vendor, whose activation key binds the license to that installation; no
 network is needed on either side. An install that can reach the vendor's Update
 Server (`RS_UPDATE_SERVER_URL`) can do the same with **Activate online**
-(`docs/licensing.md` §8).
+(`docs/licensing.md` §8), and fetch the vendor's definitions (the CVE database,
+Nuclei templates, header rules, probe lists and APK rules) with **Check for
+updates** in place of importing a bundle file (`deploy/README.md` §6). Both
+happen only when an administrator presses the button.
 
 Which vendor key signs them is settled by the build, not the configuration: a
 key under `api/vendor-keys/` travels into the image and cannot be replaced by an

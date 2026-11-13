@@ -1335,6 +1335,24 @@ class DefinitionsImportOut(BaseModel):
     withdrawn: list[PackageWithdrawnOut] = Field(default_factory=list)
 
 
+class DefinitionsCheckOut(DefinitionsImportOut):
+    """The result of checking the Update Server: what its catalog offered, each
+    package on its own, as a bundle import answers."""
+
+    source: Literal["online"] = "online"
+    channel: str = ""
+    # "active": the license receives new releases; "ended": only those from
+    # before its update subscription ended.
+    updates_state: str = ""
+    updates_until: date | None = None
+    # A newer document of the license came with the check and was installed.
+    license_refreshed: bool = False
+    # Why the license the vendor's server sent was not installed, when it was not.
+    license_note: str = ""
+    # The Update Server took this install's status report.
+    reported: bool = False
+
+
 class ActivationOut(BaseModel):
     """Binding the installed license to this installation (docs/licensing.md §8)."""
 
@@ -1362,6 +1380,9 @@ class OfflineStatusOut(BaseModel):
     installation_id: str  # quote it to the vendor to bind an offline license
     license: LicenseStatusOut
     active_bundle: OfflineBundleOut | None = None
+    # Check for updates is available: an Update Server is configured and this
+    # install is not air-gapped.
+    online_updates: bool = False
 
 
 # ── Phase 8: AI layer (propose-only) ─────────────────────────────────────────
