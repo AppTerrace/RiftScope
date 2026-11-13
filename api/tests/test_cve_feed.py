@@ -227,3 +227,16 @@ def test_entries_that_are_not_in_the_format_never_reach_the_matcher(tmp_path) ->
         bundle.pack(
             {"nvd_cve": str(src)}, "2026.11.12", _dev_signer(), str(tmp_path / "out.riftbundle")
         )
+
+
+def test_a_bound_that_is_no_version_does_not_stop_the_matcher() -> None:
+    """A feed entry whose bound ends in a character that looks like a digit and
+    is none ("²") once made every match against its product raise."""
+    feed = cve_feed.CveFeed(
+        [
+            {"cve": "CVE-2099-0100", "product": "nginx", "version_end_excluding": "1.2.\u00b2"},
+            {"cve": "CVE-2099-0101", "product": "nginx", "version_end_excluding": "1.2.5"},
+        ]
+    )
+    assert "CVE-2099-0101" in [h.cve for h in feed.match("nginx/1.2.3")]
+    assert "CVE-2099-0101" in [h.cve for h in feed.match_component(("nginx",), "1.2.3", "nginx")]
