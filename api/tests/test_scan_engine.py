@@ -581,12 +581,98 @@ def test_an_engine_at_its_time_limit_gives_a_partial_result_not_a_failure(
     assert "port 9 on localhost is not in the project scope" in nuclei["refused_example"]
 
 
+class _HeldBackEngine:
+    """Stands in for Nuclei: every template it was given ran, and some of the
+    library was held back before it started."""
+
+    def is_available(self) -> bool:
+        return True
+
+    def run(self, base_url, proxy_url, **kw):
+        from app.enums import ScanEngine
+        from app.scanning.engines import EngineResult
+
+        return EngineResult(
+            ScanEngine.NUCLEI,
+            True,
+            [],
+            "9904 templates run",
+            40,
+            held_back=(
+                "232 HTTP template(s) were not run, because the scope proxy could not hold "
+                "everything they do to the target: 229 also use another protocol"
+            ),
+            held_back_templates=("mixed-one", "mixed-two"),
+        )
+
+
+def test_templates_held_back_do_not_make_a_finished_engine_a_failed_one(
+    db, make_project, vuln_server, monkeypatch
+) -> None:
+    from app.enums import ScanEngine
+    from app.scanning import runner
+
+    monkeypatch.setitem(runner.ENGINES, ScanEngine.NUCLEI, _HeldBackEngine())
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    plan = build_plan(
+        ScanProfile.FULL,
+        ScanIntensity.PASSIVE,
+        target,
+        use_nuclei=True,
+        nuclei_available=True,
+        settings=scan_settings.ScanSettings(rate_passive=50),
+    )
+    scan = _approved_scan(db, target, plan)
+    runner.execute(db, scan)
+    db.commit()
+
+    assert scan.status == ScanStatus.COMPLETED, scan.error
+    # The engine ran everything it was given: the scan is whole, the stage is done…
+    assert not scan.partial_reason
+    nuclei = scan.engines["nuclei"]
+    assert nuclei["complete"] is True and nuclei["detail"] == "9904 templates run"
+    stage = next(s for s in scan.timeline if s["key"] == "nuclei")
+    assert stage["state"] == "done"
+    # …and both the coverage and the stage still say what was left out.
+    assert nuclei["held_back"].startswith("232 HTTP template(s) were not run")
+    assert nuclei["held_back_templates"] == ["mixed-one", "mixed-two"]
+    assert stage["detail"].startswith("9904 templates run; 232 HTTP template(s) were not run")
+
+
+def test_a_finding_of_a_template_held_back_is_not_read_as_gone() -> None:
+    from types import SimpleNamespace as NS
+
+    from app.findings_scope import could_reobserve
+
+    scan = NS(
+        test_classes=["nuclei"],
+        engines={
+            "nuclei": {"available": True, "complete": True, "held_back_templates": ["mixed-one"]}
+        },
+        severity_floor=Severity.INFO,
+        plan={},
+        target=NS(base_url="http://t.example"),
+    )
+
+    def finding(param: str):
+        return NS(test_class="nuclei", severity=Severity.LOW, endpoint="/", param=param)
+
+    assert could_reobserve(scan, finding("exposed-panel"))
+    assert could_reobserve(scan, finding("exposed-panel:mixed-one"))  # a matcher's name
+    # The template was not run this time, so its silence says nothing.
+    assert not could_reobserve(scan, finding("mixed-one"))
+    assert not could_reobserve(scan, finding("mixed-one:version"))
+
+
 def test_an_engine_that_breaks_off_makes_the_scan_partial() -> None:
     from app.scanning.runner import _engine_partial_reason
 
     crashed = {"available": True, "detail": "nuclei exited with code 1: [FTL] boom"}
     assert _engine_partial_reason("nuclei", crashed) == "the nuclei engine did not finish"
     assert _engine_partial_reason("nuclei", {"available": True, "detail": "80 templates run"}) == ""
+    # Templates held back on purpose are told apart from the run's own account.
+    held = {"available": True, "detail": "80 templates run", "held_back": "2 were not run"}
+    assert _engine_partial_reason("nuclei", held) == ""
     # Not installed is its own state, already shown as unavailable.
     assert _engine_partial_reason("nuclei", {"available": False, "detail": "not installed"}) == ""
 

@@ -470,6 +470,12 @@ def _run_engines(
             # Kept apart from ``detail``: the proxy doing its job is not an engine error.
             report[tc.value]["refused"] = len(refused)
             report[tc.value]["refused_example"] = refused[0]
+        if result.held_back:
+            # Templates left out on purpose. Kept apart from ``detail`` as well:
+            # the engine ran all it was allowed to, so this is no sign of a run
+            # cut short — but what those templates report was not looked for.
+            report[tc.value]["held_back"] = result.held_back
+            report[tc.value]["held_back_templates"] = list(result.held_back_templates)
         if result.requests is not None:
             report[tc.value]["requests"] = result.requests
         for rf in result.findings:
@@ -481,7 +487,7 @@ def _run_engines(
                 tc.value,
                 stage.engine_state(entry, _engine_ran_fully(entry)),
                 requests=result.requests or 0,
-                detail=result.detail,
+                detail="; ".join(part for part in (result.detail, result.held_back) if part),
             )
     return raw, report
 

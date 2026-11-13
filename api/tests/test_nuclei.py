@@ -582,9 +582,27 @@ def test_nuclei_is_given_only_the_screened_templates(monkeypatch, tmp_path) -> N
     result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir=str(library))
     assert seen["templates"] == [str(library / "http" / "ok.yaml")]
     # The run says what it held back; templates that never were HTTP are no news.
-    assert "2 HTTP template(s) were not run" in result.detail
-    assert "1 also use another protocol" in result.detail
-    assert "1 could not be read with certainty" in result.detail  # the link
+    assert "2 HTTP template(s) were not run" in result.held_back
+    assert "1 also use another protocol" in result.held_back
+    assert "1 could not be read with certainty" in result.held_back  # the link
+    # …and says it apart from how the run went, which it names by id where it
+    # can (the link is never opened): the run itself was not cut short.
+    assert result.detail == "1 templates run"
+    assert result.held_back_templates == ("example-http",)
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        (HTTP_TEMPLATE, "example-http"),
+        ('info:\n  name: x\nid: "CVE-2024-0001" # the id\nhttp: []\n', "CVE-2024-0001"),
+        ("info:\n  id: nested\n", ""),
+        ("id: [a, b]\n", ""),
+        ("", ""),
+    ],
+)
+def test_the_id_of_a_template(text: str, found: str) -> None:
+    assert nuclei_screen.template_id(text) == found
 
 
 def test_a_library_with_no_http_only_template_runs_nothing(monkeypatch, tmp_path) -> None:
@@ -598,7 +616,8 @@ def test_a_library_with_no_http_only_template_runs_nothing(monkeypatch, tmp_path
 
     monkeypatch.setattr(engines.subprocess, "Popen", never)
     result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir=str(library))
-    assert result.findings == [] and "none was run" in result.detail
+    assert result.findings == [] and result.detail.startswith("not run")
+    assert "1 HTTP template(s) were not run" in result.held_back
 
 
 def test_an_address_with_a_line_break_is_never_a_second_target(monkeypatch) -> None:

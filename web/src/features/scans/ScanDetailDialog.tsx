@@ -164,6 +164,8 @@ function Coverage({
                   {c.refused_example ? ` (${c.refused_example})` : ""}
                 </span>
               )}
+              {/* Left out on purpose, before the engine started: not a run cut short. */}
+              {c?.held_back && <span className="ml-1.5 text-fg-subtle">· {c.held_back}</span>}
               {tc === "crawl" && c?.pages && !c.detail && (
                 <span className="ml-1.5 text-fg-subtle">
                   · {c.pages.length} page{c.pages.length === 1 ? "" : "s"} found for the per-page checks

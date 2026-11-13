@@ -76,6 +76,11 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
     entry = (scan.engines or {}).get(tc) or {}
     if entry.get("available") is False or entry.get("complete") is False:
         return False  # the check (or engine) did not run to the end
+    # A template the run held back (it speaks more than HTTP) was not run, so
+    # what it reported before was not looked for this time.
+    held_back = entry.get("held_back_templates") or ()
+    if tc == TestClass.NUCLEI.value and f.param and f.param.split(":", 1)[0] in held_back:
+        return False
     floor = _SEVERITY_RANK.get(scan.severity_floor, 0)
     if _SEVERITY_RANK.get(f.severity, 0) < floor:
         return False  # the profile's severity floor would have dropped it

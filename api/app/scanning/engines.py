@@ -67,6 +67,11 @@ class EngineResult:
     # The run was stopped at its time limit. What it found by then is kept, so
     # this is a partial result rather than a failed engine.
     timed_out: bool = False
+    # What the run left out on purpose (templates the scope proxy cannot hold),
+    # in a sentence, and the ids of those templates. Kept apart from ``detail``:
+    # a run that did everything it was allowed to has not been cut short.
+    held_back: str = ""
+    held_back_templates: tuple[str, ...] = ()
 
 
 class Engine:
@@ -268,13 +273,17 @@ class NucleiEngine(Engine):
                 "XDG_CACHE_HOME": os.path.join(home, ".cache"),
             }
             screened = nuclei_screen.screen(templates_dir)
+            held = {
+                "held_back": screened.note(),
+                "held_back_templates": tuple(sorted(screened.held_ids)),
+            }
             if not screened.allowed:
                 return EngineResult(
                     self.engine,
                     True,
                     [],
-                    "no template in the library is an HTTP-only template, so none was run"
-                    + (f"; {screened.note()}" if screened.note() else ""),
+                    "not run — no template in the library is an HTTP-only template",
+                    **held,
                 )
             # Only the screened templates, by path: Nuclei reads a file given
             # to -templates as a list of them.
@@ -310,7 +319,7 @@ class NucleiEngine(Engine):
                     env=env,
                 )
             except OSError as e:
-                return EngineResult(self.engine, True, [], f"nuclei failed to start: {e}")
+                return EngineResult(self.engine, True, [], f"nuclei failed to start: {e}", **held)
 
             def on_line(line: str) -> None:
                 if on_progress is not None and (stats := self.parse_stats(line)):
@@ -336,10 +345,8 @@ class NucleiEngine(Engine):
             )
         else:
             detail = ""
-        if screened.note():
-            detail = f"{detail}; {screened.note()}" if detail else screened.note()
         return EngineResult(
-            self.engine, True, findings, detail, stats.get("requests"), stopped == "timeout"
+            self.engine, True, findings, detail, stats.get("requests"), stopped == "timeout", **held
         )
 
 
