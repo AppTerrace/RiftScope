@@ -1,0 +1,1634 @@
+[
+ {
+  "users": 10,
+  "secs": 33,
+  "requests": 133,
+  "rps": 4.0,
+  "err_pct": 0.0,
+  "p50": 10,
+  "p95": 64,
+  "p99": 115,
+  "max": 226,
+  "api_cpu": 7,
+  "api_cpu_max": 33,
+  "pg_cpu": 2,
+  "nginx_cpu": 0,
+  "locust_cpu": 0,
+  "api_rss": 177,
+  "pg_mem": 183,
+  "pg_backends": 3,
+  "api_threads": 10,
+  "errors": {},
+  "by_name": {
+   "GET /api/assignees": {
+    "n": 4,
+    "p50": 8,
+    "p95": 8,
+    "err": 0
+   },
+   "GET /api/audit?target_id": {
+    "n": 1,
+    "p50": 6,
+    "p95": 6,
+    "err": 0
+   },
+   "GET /api/auth/me": {
+    "n": 6,
+    "p50": 6,
+    "p95": 6,
+    "err": 0
+   },
+   "GET /api/findings/{id}": {
+    "n": 7,
+    "p50": 10,
+    "p95": 12,
+    "err": 0
+   },
+   "GET /api/findings/{id}/issue": {
+    "n": 7,
+    "p50": 11,
+    "p95": 12,
+    "err": 0
+   },
+   "GET /api/findings/{id}/remediation": {
+    "n": 7,
+    "p50": 10,
+    "p95": 13,
+    "err": 0
+   },
+   "GET /api/health": {
+    "n": 2,
+    "p50": 4,
+    "p95": 4,
+    "err": 0
+   },
+   "GET /api/projects": {
+    "n": 7,
+    "p50": 9,
+    "p95": 14,
+    "err": 0
+   },
+   "GET /api/projects/{id}": {
+    "n": 10,
+    "p50": 6,
+    "p95": 21,
+    "err": 0
+   },
+   "GET /api/projects/{id}/findings": {
+    "n": 9,
+    "p50": 53,
+    "p95": 115,
+    "err": 0
+   },
+   "GET /api/projects/{id}/reports": {
+    "n": 6,
+    "p50": 36,
+    "p95": 75,
+    "err": 0
+   },
+   "GET /api/projects/{id}/targets": {
+    "n": 5,
+    "p50": 14,
+    "p95": 23,
+    "err": 0
+   },
+   "GET /api/reports/{id}/download": {
+    "n": 2,
+    "p50": 14,
+    "p95": 33,
+    "err": 0
+   },
+   "GET /api/scans": {
+    "n": 6,
+    "p50": 64,
+    "p95": 102,
+    "err": 0
+   },
+   "GET /api/scans/{id}": {
+    "n": 2,
+    "p50": 9,
+    "p95": 10,
+    "err": 0
+   },
+   "GET /api/scans/{id}/findings": {
+    "n": 2,
+    "p50": 38,
+    "p95": 43,
+    "err": 0
+   },
+   "GET /api/scans/{id}/requests": {
+    "n": 2,
+    "p50": 11,
+    "p95": 12,
+    "err": 0
+   },
+   "GET /api/system/entitlements": {
+    "n": 5,
+    "p50": 13,
+    "p95": 14,
+    "err": 0
+   },
+   "GET /api/system/scan-state": {
+    "n": 6,
+    "p50": 6,
+    "p95": 10,
+    "err": 0
+   },
+   "GET /api/targets": {
+    "n": 6,
+    "p50": 38,
+    "p95": 226,
+    "err": 0
+   },
+   "GET /api/targets/{id}": {
+    "n": 4,
+    "p50": 8,
+    "p95": 10,
+    "err": 0
+   },
+   "GET /api/targets/{id}/attempts": {
+    "n": 4,
+    "p50": 8,
+    "p95": 9,
+    "err": 0
+   },
+   "GET /api/targets/{id}/auth": {
+    "n": 1,
+    "p50": 6,
+    "p95": 6,
+    "err": 0
+   },
+   "GET /api/targets/{id}/findings": {
+    "n": 4,
+    "p50": 43,
+    "p95": 44,
+    "err": 0
+   },
+   "GET /api/targets/{id}/scans": {
+    "n": 4,
+    "p50": 13,
+    "p95": 14,
+    "err": 0
+   },
+   "GET /api/targets/{id}/schedules": {
+    "n": 4,
+    "p50": 7,
+    "p95": 23,
+    "err": 0
+   },
+   "GET /api/targets/{id}/specs": {
+    "n": 3,
+    "p50": 6,
+    "p95": 8,
+    "err": 0
+   },
+   "GET /api/targets/{id}/verification": {
+    "n": 4,
+    "p50": 7,
+    "p95": 7,
+    "err": 0
+   },
+   "GET /api/users": {
+    "n": 1,
+    "p50": 13,
+    "p95": 13,
+    "err": 0
+   },
+   "PATCH /api/findings/{id}": {
+    "n": 2,
+    "p50": 14,
+    "p95": 16,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 25,
+  "secs": 33,
+  "requests": 356,
+  "rps": 10.8,
+  "err_pct": 0.0,
+  "p50": 9,
+  "p95": 73,
+  "p99": 189,
+  "max": 472,
+  "api_cpu": 16,
+  "api_cpu_max": 47,
+  "pg_cpu": 5,
+  "nginx_cpu": 0,
+  "locust_cpu": 1,
+  "api_rss": 193,
+  "pg_mem": 191,
+  "pg_backends": 4,
+  "api_threads": 11,
+  "errors": {},
+  "by_name": {
+   "GET /api/assignees": {
+    "n": 9,
+    "p50": 7,
+    "p95": 9,
+    "err": 0
+   },
+   "GET /api/audit": {
+    "n": 1,
+    "p50": 12,
+    "p95": 12,
+    "err": 0
+   },
+   "GET /api/audit/facets": {
+    "n": 1,
+    "p50": 24,
+    "p95": 24,
+    "err": 0
+   },
+   "GET /api/audit/verify": {
+    "n": 1,
+    "p50": 472,
+    "p95": 472,
+    "err": 0
+   },
+   "GET /api/audit?target_id": {
+    "n": 6,
+    "p50": 6,
+    "p95": 12,
+    "err": 0
+   },
+   "GET /api/auth/me": {
+    "n": 17,
+    "p50": 6,
+    "p95": 8,
+    "err": 0
+   },
+   "GET /api/findings/{id}": {
+    "n": 10,
+    "p50": 9,
+    "p95": 18,
+    "err": 0
+   },
+   "GET /api/findings/{id}/issue": {
+    "n": 11,
+    "p50": 9,
+    "p95": 10,
+    "err": 0
+   },
+   "GET /api/findings/{id}/remediation": {
+    "n": 11,
+    "p50": 9,
+    "p95": 14,
+    "err": 0
+   },
+   "GET /api/health": {
+    "n": 8,
+    "p50": 4,
+    "p95": 24,
+    "err": 0
+   },
+   "GET /api/projects": {
+    "n": 15,
+    "p50": 8,
+    "p95": 12,
+    "err": 0
+   },
+   "GET /api/projects/{id}": {
+    "n": 28,
+    "p50": 5,
+    "p95": 32,
+    "err": 0
+   },
+   "GET /api/projects/{id}/findings": {
+    "n": 17,
+    "p50": 56,
+    "p95": 70,
+    "err": 0
+   },
+   "GET /api/projects/{id}/reports": {
+    "n": 10,
+    "p50": 37,
+    "p95": 88,
+    "err": 0
+   },
+   "GET /api/projects/{id}/targets": {
+    "n": 6,
+    "p50": 15,
+    "p95": 34,
+    "err": 0
+   },
+   "GET /api/scans": {
+    "n": 16,
+    "p50": 79,
+    "p95": 236,
+    "err": 0
+   },
+   "GET /api/scans/{id}": {
+    "n": 4,
+    "p50": 10,
+    "p95": 10,
+    "err": 0
+   },
+   "GET /api/scans/{id}/findings": {
+    "n": 4,
+    "p50": 48,
+    "p95": 56,
+    "err": 0
+   },
+   "GET /api/scans/{id}/requests": {
+    "n": 4,
+    "p50": 11,
+    "p95": 12,
+    "err": 0
+   },
+   "GET /api/system/entitlements": {
+    "n": 6,
+    "p50": 10,
+    "p95": 14,
+    "err": 0
+   },
+   "GET /api/system/scan-monitor": {
+    "n": 4,
+    "p50": 13,
+    "p95": 16,
+    "err": 0
+   },
+   "GET /api/system/scan-state": {
+    "n": 16,
+    "p50": 6,
+    "p95": 11,
+    "err": 0
+   },
+   "GET /api/system/{scan-config}": {
+    "n": 10,
+    "p50": 7,
+    "p95": 15,
+    "err": 0
+   },
+   "GET /api/targets": {
+    "n": 9,
+    "p50": 36,
+    "p95": 197,
+    "err": 0
+   },
+   "GET /api/targets/{id}": {
+    "n": 18,
+    "p50": 8,
+    "p95": 15,
+    "err": 0
+   },
+   "GET /api/targets/{id}/attempts": {
+    "n": 18,
+    "p50": 6,
+    "p95": 9,
+    "err": 0
+   },
+   "GET /api/targets/{id}/auth": {
+    "n": 6,
+    "p50": 6,
+    "p95": 10,
+    "err": 0
+   },
+   "GET /api/targets/{id}/findings": {
+    "n": 18,
+    "p50": 34,
+    "p95": 92,
+    "err": 0
+   },
+   "GET /api/targets/{id}/scans": {
+    "n": 18,
+    "p50": 10,
+    "p95": 15,
+    "err": 0
+   },
+   "GET /api/targets/{id}/schedules": {
+    "n": 18,
+    "p50": 6,
+    "p95": 14,
+    "err": 0
+   },
+   "GET /api/targets/{id}/specs": {
+    "n": 11,
+    "p50": 6,
+    "p95": 27,
+    "err": 0
+   },
+   "GET /api/targets/{id}/verification": {
+    "n": 18,
+    "p50": 6,
+    "p95": 19,
+    "err": 0
+   },
+   "GET /api/users": {
+    "n": 2,
+    "p50": 16,
+    "p95": 22,
+    "err": 0
+   },
+   "PATCH /api/findings/{id}": {
+    "n": 5,
+    "p50": 14,
+    "p95": 32,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 50,
+  "secs": 38,
+  "requests": 626,
+  "rps": 16.5,
+  "err_pct": 0.0,
+  "p50": 11,
+  "p95": 103,
+  "p99": 211,
+  "max": 561,
+  "api_cpu": 29,
+  "api_cpu_max": 68,
+  "pg_cpu": 8,
+  "nginx_cpu": 1,
+  "locust_cpu": 1,
+  "api_rss": 228,
+  "pg_mem": 202,
+  "pg_backends": 5,
+  "api_threads": 13,
+  "errors": {},
+  "by_name": {
+   "GET /api/assignees": {
+    "n": 10,
+    "p50": 8,
+    "p95": 31,
+    "err": 0
+   },
+   "GET /api/audit?target_id": {
+    "n": 4,
+    "p50": 8,
+    "p95": 59,
+    "err": 0
+   },
+   "GET /api/auth/me": {
+    "n": 44,
+    "p50": 6,
+    "p95": 32,
+    "err": 0
+   },
+   "GET /api/findings/{id}": {
+    "n": 17,
+    "p50": 9,
+    "p95": 14,
+    "err": 0
+   },
+   "GET /api/findings/{id}/issue": {
+    "n": 17,
+    "p50": 10,
+    "p95": 16,
+    "err": 0
+   },
+   "GET /api/findings/{id}/remediation": {
+    "n": 17,
+    "p50": 10,
+    "p95": 25,
+    "err": 0
+   },
+   "GET /api/health": {
+    "n": 20,
+    "p50": 4,
+    "p95": 44,
+    "err": 0
+   },
+   "GET /api/projects": {
+    "n": 42,
+    "p50": 9,
+    "p95": 43,
+    "err": 0
+   },
+   "GET /api/projects/{id}": {
+    "n": 48,
+    "p50": 6,
+    "p95": 28,
+    "err": 0
+   },
+   "GET /api/projects/{id}/findings": {
+    "n": 61,
+    "p50": 61,
+    "p95": 188,
+    "err": 0
+   },
+   "GET /api/projects/{id}/reports": {
+    "n": 28,
+    "p50": 38,
+    "p95": 91,
+    "err": 0
+   },
+   "GET /api/projects/{id}/targets": {
+    "n": 20,
+    "p50": 12,
+    "p95": 36,
+    "err": 0
+   },
+   "GET /api/reports/{id}/download": {
+    "n": 2,
+    "p50": 24,
+    "p95": 29,
+    "err": 0
+   },
+   "GET /api/scans": {
+    "n": 33,
+    "p50": 84,
+    "p95": 162,
+    "err": 0
+   },
+   "GET /api/scans/{id}": {
+    "n": 5,
+    "p50": 23,
+    "p95": 53,
+    "err": 0
+   },
+   "GET /api/scans/{id}/findings": {
+    "n": 5,
+    "p50": 37,
+    "p95": 195,
+    "err": 0
+   },
+   "GET /api/scans/{id}/requests": {
+    "n": 5,
+    "p50": 12,
+    "p95": 53,
+    "err": 0
+   },
+   "GET /api/system/entitlements": {
+    "n": 18,
+    "p50": 12,
+    "p95": 18,
+    "err": 0
+   },
+   "GET /api/system/scan-monitor": {
+    "n": 8,
+    "p50": 12,
+    "p95": 75,
+    "err": 0
+   },
+   "GET /api/system/scan-state": {
+    "n": 33,
+    "p50": 6,
+    "p95": 18,
+    "err": 0
+   },
+   "GET /api/system/{scan-config}": {
+    "n": 19,
+    "p50": 8,
+    "p95": 41,
+    "err": 0
+   },
+   "GET /api/targets": {
+    "n": 28,
+    "p50": 39,
+    "p95": 196,
+    "err": 0
+   },
+   "GET /api/targets/{id}": {
+    "n": 20,
+    "p50": 8,
+    "p95": 21,
+    "err": 0
+   },
+   "GET /api/targets/{id}/attempts": {
+    "n": 20,
+    "p50": 6,
+    "p95": 26,
+    "err": 0
+   },
+   "GET /api/targets/{id}/auth": {
+    "n": 4,
+    "p50": 6,
+    "p95": 53,
+    "err": 0
+   },
+   "GET /api/targets/{id}/findings": {
+    "n": 20,
+    "p50": 35,
+    "p95": 65,
+    "err": 0
+   },
+   "GET /api/targets/{id}/scans": {
+    "n": 20,
+    "p50": 10,
+    "p95": 23,
+    "err": 0
+   },
+   "GET /api/targets/{id}/schedules": {
+    "n": 20,
+    "p50": 7,
+    "p95": 13,
+    "err": 0
+   },
+   "GET /api/targets/{id}/specs": {
+    "n": 7,
+    "p50": 7,
+    "p95": 24,
+    "err": 0
+   },
+   "GET /api/targets/{id}/verification": {
+    "n": 20,
+    "p50": 6,
+    "p95": 27,
+    "err": 0
+   },
+   "GET /api/users": {
+    "n": 3,
+    "p50": 15,
+    "p95": 41,
+    "err": 0
+   },
+   "PATCH /api/findings/{id}": {
+    "n": 1,
+    "p50": 39,
+    "p95": 39,
+    "err": 0
+   },
+   "POST /api/projects/{id}/reports (csv/json/xlsx)": {
+    "n": 4,
+    "p50": 196,
+    "p95": 561,
+    "err": 0
+   },
+   "POST /api/targets/{id}/findings": {
+    "n": 1,
+    "p50": 16,
+    "p95": 16,
+    "err": 0
+   },
+   "POST /api/targets/{id}/scans": {
+    "n": 2,
+    "p50": 20,
+    "p95": 26,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 100,
+  "secs": 38,
+  "requests": 1240,
+  "rps": 32.6,
+  "err_pct": 0.0,
+  "p50": 22,
+  "p95": 154,
+  "p99": 286,
+  "max": 544,
+  "api_cpu": 49,
+  "api_cpu_max": 92,
+  "pg_cpu": 14,
+  "nginx_cpu": 1,
+  "locust_cpu": 2,
+  "api_rss": 257,
+  "pg_mem": 202,
+  "pg_backends": 9,
+  "api_threads": 18,
+  "errors": {},
+  "by_name": {
+   "GET /api/assignees": {
+    "n": 29,
+    "p50": 9,
+    "p95": 113,
+    "err": 0
+   },
+   "GET /api/audit": {
+    "n": 5,
+    "p50": 27,
+    "p95": 34,
+    "err": 0
+   },
+   "GET /api/audit/facets": {
+    "n": 5,
+    "p50": 47,
+    "p95": 141,
+    "err": 0
+   },
+   "GET /api/audit?target_id": {
+    "n": 12,
+    "p50": 9,
+    "p95": 56,
+    "err": 0
+   },
+   "GET /api/auth/me": {
+    "n": 65,
+    "p50": 8,
+    "p95": 91,
+    "err": 0
+   },
+   "GET /api/findings/{id}": {
+    "n": 50,
+    "p50": 12,
+    "p95": 132,
+    "err": 0
+   },
+   "GET /api/findings/{id}/issue": {
+    "n": 51,
+    "p50": 14,
+    "p95": 67,
+    "err": 0
+   },
+   "GET /api/findings/{id}/remediation": {
+    "n": 51,
+    "p50": 14,
+    "p95": 85,
+    "err": 0
+   },
+   "GET /api/health": {
+    "n": 36,
+    "p50": 4,
+    "p95": 90,
+    "err": 0
+   },
+   "GET /api/projects": {
+    "n": 48,
+    "p50": 10,
+    "p95": 113,
+    "err": 0
+   },
+   "GET /api/projects/{id}": {
+    "n": 96,
+    "p50": 11,
+    "p95": 76,
+    "err": 0
+   },
+   "GET /api/projects/{id}/findings": {
+    "n": 87,
+    "p50": 89,
+    "p95": 252,
+    "err": 0
+   },
+   "GET /api/projects/{id}/reports": {
+    "n": 56,
+    "p50": 52,
+    "p95": 240,
+    "err": 0
+   },
+   "GET /api/projects/{id}/targets": {
+    "n": 34,
+    "p50": 18,
+    "p95": 89,
+    "err": 0
+   },
+   "GET /api/reports/{id}/download": {
+    "n": 7,
+    "p50": 40,
+    "p95": 104,
+    "err": 0
+   },
+   "GET /api/scans": {
+    "n": 55,
+    "p50": 102,
+    "p95": 320,
+    "err": 0
+   },
+   "GET /api/scans/{id}": {
+    "n": 25,
+    "p50": 12,
+    "p95": 82,
+    "err": 0
+   },
+   "GET /api/scans/{id}/findings": {
+    "n": 26,
+    "p50": 54,
+    "p95": 130,
+    "err": 0
+   },
+   "GET /api/scans/{id}/requests": {
+    "n": 26,
+    "p50": 14,
+    "p95": 80,
+    "err": 0
+   },
+   "GET /api/system/entitlements": {
+    "n": 26,
+    "p50": 14,
+    "p95": 103,
+    "err": 0
+   },
+   "GET /api/system/scan-monitor": {
+    "n": 13,
+    "p50": 16,
+    "p95": 50,
+    "err": 0
+   },
+   "GET /api/system/scan-state": {
+    "n": 55,
+    "p50": 7,
+    "p95": 52,
+    "err": 0
+   },
+   "GET /api/system/{scan-config}": {
+    "n": 26,
+    "p50": 12,
+    "p95": 58,
+    "err": 0
+   },
+   "GET /api/targets": {
+    "n": 44,
+    "p50": 60,
+    "p95": 218,
+    "err": 0
+   },
+   "GET /api/targets/{id}": {
+    "n": 40,
+    "p50": 11,
+    "p95": 72,
+    "err": 0
+   },
+   "GET /api/targets/{id}/attempts": {
+    "n": 42,
+    "p50": 9,
+    "p95": 58,
+    "err": 0
+   },
+   "GET /api/targets/{id}/auth": {
+    "n": 12,
+    "p50": 10,
+    "p95": 49,
+    "err": 0
+   },
+   "GET /api/targets/{id}/findings": {
+    "n": 41,
+    "p50": 45,
+    "p95": 205,
+    "err": 0
+   },
+   "GET /api/targets/{id}/scans": {
+    "n": 42,
+    "p50": 18,
+    "p95": 79,
+    "err": 0
+   },
+   "GET /api/targets/{id}/schedules": {
+    "n": 42,
+    "p50": 15,
+    "p95": 101,
+    "err": 0
+   },
+   "GET /api/targets/{id}/specs": {
+    "n": 27,
+    "p50": 9,
+    "p95": 40,
+    "err": 0
+   },
+   "GET /api/targets/{id}/verification": {
+    "n": 41,
+    "p50": 8,
+    "p95": 65,
+    "err": 0
+   },
+   "GET /api/users": {
+    "n": 3,
+    "p50": 16,
+    "p95": 84,
+    "err": 0
+   },
+   "PATCH /api/findings/{id}": {
+    "n": 12,
+    "p50": 17,
+    "p95": 54,
+    "err": 0
+   },
+   "POST /api/projects/{id}/reports (csv/json/xlsx)": {
+    "n": 5,
+    "p50": 211,
+    "p95": 544,
+    "err": 0
+   },
+   "POST /api/targets/{id}/findings": {
+    "n": 2,
+    "p50": 17,
+    "p95": 148,
+    "err": 0
+   },
+   "POST /api/targets/{id}/scans": {
+    "n": 3,
+    "p50": 65,
+    "p95": 90,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 150,
+  "secs": 38,
+  "requests": 1914,
+  "rps": 50.4,
+  "err_pct": 0.0,
+  "p50": 53,
+  "p95": 380,
+  "p99": 506,
+  "max": 1466,
+  "api_cpu": 81,
+  "api_cpu_max": 100,
+  "pg_cpu": 17,
+  "nginx_cpu": 2,
+  "locust_cpu": 3,
+  "api_rss": 345,
+  "pg_mem": 238,
+  "pg_backends": 15,
+  "api_threads": 35,
+  "errors": {},
+  "by_name": {
+   "GET /api/assignees": {
+    "n": 38,
+    "p50": 40,
+    "p95": 329,
+    "err": 0
+   },
+   "GET /api/audit": {
+    "n": 4,
+    "p50": 106,
+    "p95": 122,
+    "err": 0
+   },
+   "GET /api/audit/facets": {
+    "n": 4,
+    "p50": 65,
+    "p95": 96,
+    "err": 0
+   },
+   "GET /api/audit/verify": {
+    "n": 2,
+    "p50": 1414,
+    "p95": 1466,
+    "err": 0
+   },
+   "GET /api/audit?target_id": {
+    "n": 14,
+    "p50": 26,
+    "p95": 257,
+    "err": 0
+   },
+   "GET /api/auth/me": {
+    "n": 122,
+    "p50": 31,
+    "p95": 284,
+    "err": 0
+   },
+   "GET /api/findings/{id}": {
+    "n": 59,
+    "p50": 79,
+    "p95": 366,
+    "err": 0
+   },
+   "GET /api/findings/{id}/issue": {
+    "n": 59,
+    "p50": 61,
+    "p95": 384,
+    "err": 0
+   },
+   "GET /api/findings/{id}/remediation": {
+    "n": 59,
+    "p50": 58,
+    "p95": 311,
+    "err": 0
+   },
+   "GET /api/health": {
+    "n": 50,
+    "p50": 25,
+    "p95": 291,
+    "err": 0
+   },
+   "GET /api/projects": {
+    "n": 79,
+    "p50": 34,
+    "p95": 416,
+    "err": 0
+   },
+   "GET /api/projects/{id}": {
+    "n": 163,
+    "p50": 26,
+    "p95": 254,
+    "err": 0
+   },
+   "GET /api/projects/{id}/findings": {
+    "n": 168,
+    "p50": 153,
+    "p95": 459,
+    "err": 0
+   },
+   "GET /api/projects/{id}/reports": {
+    "n": 93,
+    "p50": 85,
+    "p95": 368,
+    "err": 0
+   },
+   "GET /api/projects/{id}/targets": {
+    "n": 51,
+    "p50": 34,
+    "p95": 275,
+    "err": 0
+   },
+   "GET /api/reports/{id}/download": {
+    "n": 14,
+    "p50": 58,
+    "p95": 236,
+    "err": 0
+   },
+   "GET /api/scans": {
+    "n": 74,
+    "p50": 166,
+    "p95": 507,
+    "err": 0
+   },
+   "GET /api/scans/{id}": {
+    "n": 36,
+    "p50": 67,
+    "p95": 248,
+    "err": 0
+   },
+   "GET /api/scans/{id}/findings": {
+    "n": 36,
+    "p50": 144,
+    "p95": 365,
+    "err": 0
+   },
+   "GET /api/scans/{id}/requests": {
+    "n": 36,
+    "p50": 42,
+    "p95": 316,
+    "err": 0
+   },
+   "GET /api/system/entitlements": {
+    "n": 51,
+    "p50": 53,
+    "p95": 384,
+    "err": 0
+   },
+   "GET /api/system/scan-monitor": {
+    "n": 14,
+    "p50": 59,
+    "p95": 468,
+    "err": 0
+   },
+   "GET /api/system/scan-state": {
+    "n": 74,
+    "p50": 20,
+    "p95": 236,
+    "err": 0
+   },
+   "GET /api/system/{scan-config}": {
+    "n": 42,
+    "p50": 44,
+    "p95": 278,
+    "err": 0
+   },
+   "GET /api/targets": {
+    "n": 62,
+    "p50": 124,
+    "p95": 442,
+    "err": 0
+   },
+   "GET /api/targets/{id}": {
+    "n": 70,
+    "p50": 30,
+    "p95": 270,
+    "err": 0
+   },
+   "GET /api/targets/{id}/attempts": {
+    "n": 70,
+    "p50": 19,
+    "p95": 285,
+    "err": 0
+   },
+   "GET /api/targets/{id}/auth": {
+    "n": 14,
+    "p50": 20,
+    "p95": 89,
+    "err": 0
+   },
+   "GET /api/targets/{id}/findings": {
+    "n": 70,
+    "p50": 68,
+    "p95": 441,
+    "err": 0
+   },
+   "GET /api/targets/{id}/scans": {
+    "n": 70,
+    "p50": 33,
+    "p95": 237,
+    "err": 0
+   },
+   "GET /api/targets/{id}/schedules": {
+    "n": 70,
+    "p50": 22,
+    "p95": 283,
+    "err": 0
+   },
+   "GET /api/targets/{id}/specs": {
+    "n": 39,
+    "p50": 21,
+    "p95": 284,
+    "err": 0
+   },
+   "GET /api/targets/{id}/verification": {
+    "n": 70,
+    "p50": 14,
+    "p95": 340,
+    "err": 0
+   },
+   "GET /api/users": {
+    "n": 10,
+    "p50": 52,
+    "p95": 334,
+    "err": 0
+   },
+   "PATCH /api/findings/{id}": {
+    "n": 12,
+    "p50": 28,
+    "p95": 82,
+    "err": 0
+   },
+   "POST /api/projects/{id}/reports (csv/json/xlsx)": {
+    "n": 6,
+    "p50": 318,
+    "p95": 804,
+    "err": 0
+   },
+   "POST /api/targets/{id}/findings": {
+    "n": 3,
+    "p50": 47,
+    "p95": 68,
+    "err": 0
+   },
+   "POST /api/targets/{id}/scans": {
+    "n": 6,
+    "p50": 258,
+    "p95": 498,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 200,
+  "secs": 38,
+  "requests": 2326,
+  "rps": 61.2,
+  "err_pct": 0.0,
+  "p50": 336,
+  "p95": 904,
+  "p99": 1135,
+  "max": 2314,
+  "api_cpu": 97,
+  "api_cpu_max": 100,
+  "pg_cpu": 23,
+  "nginx_cpu": 2,
+  "locust_cpu": 4,
+  "api_rss": 404,
+  "pg_mem": 255,
+  "pg_backends": 15,
+  "api_threads": 53,
+  "errors": {},
+  "by_name": {
+   "GET /api/assignees": {
+    "n": 38,
+    "p50": 234,
+    "p95": 739,
+    "err": 0
+   },
+   "GET /api/audit": {
+    "n": 1,
+    "p50": 214,
+    "p95": 214,
+    "err": 0
+   },
+   "GET /api/audit/facets": {
+    "n": 1,
+    "p50": 229,
+    "p95": 229,
+    "err": 0
+   },
+   "GET /api/audit/verify": {
+    "n": 1,
+    "p50": 2314,
+    "p95": 2314,
+    "err": 0
+   },
+   "GET /api/audit?target_id": {
+    "n": 18,
+    "p50": 297,
+    "p95": 758,
+    "err": 0
+   },
+   "GET /api/auth/me": {
+    "n": 148,
+    "p50": 259,
+    "p95": 772,
+    "err": 0
+   },
+   "GET /api/findings/{id}": {
+    "n": 68,
+    "p50": 324,
+    "p95": 866,
+    "err": 0
+   },
+   "GET /api/findings/{id}/issue": {
+    "n": 68,
+    "p50": 356,
+    "p95": 1020,
+    "err": 0
+   },
+   "GET /api/findings/{id}/remediation": {
+    "n": 69,
+    "p50": 308,
+    "p95": 832,
+    "err": 0
+   },
+   "GET /api/health": {
+    "n": 52,
+    "p50": 209,
+    "p95": 721,
+    "err": 0
+   },
+   "GET /api/projects": {
+    "n": 120,
+    "p50": 292,
+    "p95": 908,
+    "err": 0
+   },
+   "GET /api/projects/{id}": {
+    "n": 200,
+    "p50": 262,
+    "p95": 760,
+    "err": 0
+   },
+   "GET /api/projects/{id}/findings": {
+    "n": 181,
+    "p50": 465,
+    "p95": 936,
+    "err": 0
+   },
+   "GET /api/projects/{id}/reports": {
+    "n": 103,
+    "p50": 367,
+    "p95": 837,
+    "err": 0
+   },
+   "GET /api/projects/{id}/targets": {
+    "n": 57,
+    "p50": 317,
+    "p95": 786,
+    "err": 0
+   },
+   "GET /api/reports/{id}/download": {
+    "n": 21,
+    "p50": 387,
+    "p95": 919,
+    "err": 0
+   },
+   "GET /api/scans": {
+    "n": 90,
+    "p50": 554,
+    "p95": 1031,
+    "err": 0
+   },
+   "GET /api/scans/{id}": {
+    "n": 32,
+    "p50": 390,
+    "p95": 755,
+    "err": 0
+   },
+   "GET /api/scans/{id}/findings": {
+    "n": 32,
+    "p50": 558,
+    "p95": 1062,
+    "err": 0
+   },
+   "GET /api/scans/{id}/requests": {
+    "n": 32,
+    "p50": 493,
+    "p95": 995,
+    "err": 0
+   },
+   "GET /api/system/entitlements": {
+    "n": 57,
+    "p50": 360,
+    "p95": 918,
+    "err": 0
+   },
+   "GET /api/system/scan-monitor": {
+    "n": 18,
+    "p50": 358,
+    "p95": 841,
+    "err": 0
+   },
+   "GET /api/system/scan-state": {
+    "n": 88,
+    "p50": 308,
+    "p95": 817,
+    "err": 0
+   },
+   "GET /api/system/{scan-config}": {
+    "n": 68,
+    "p50": 182,
+    "p95": 782,
+    "err": 0
+   },
+   "GET /api/targets": {
+    "n": 81,
+    "p50": 383,
+    "p95": 867,
+    "err": 0
+   },
+   "GET /api/targets/{id}": {
+    "n": 94,
+    "p50": 265,
+    "p95": 726,
+    "err": 0
+   },
+   "GET /api/targets/{id}/attempts": {
+    "n": 94,
+    "p50": 299,
+    "p95": 892,
+    "err": 0
+   },
+   "GET /api/targets/{id}/auth": {
+    "n": 18,
+    "p50": 214,
+    "p95": 910,
+    "err": 0
+   },
+   "GET /api/targets/{id}/findings": {
+    "n": 94,
+    "p50": 383,
+    "p95": 931,
+    "err": 0
+   },
+   "GET /api/targets/{id}/scans": {
+    "n": 94,
+    "p50": 369,
+    "p95": 823,
+    "err": 0
+   },
+   "GET /api/targets/{id}/schedules": {
+    "n": 94,
+    "p50": 303,
+    "p95": 938,
+    "err": 0
+   },
+   "GET /api/targets/{id}/specs": {
+    "n": 50,
+    "p50": 219,
+    "p95": 695,
+    "err": 0
+   },
+   "GET /api/targets/{id}/verification": {
+    "n": 94,
+    "p50": 289,
+    "p95": 717,
+    "err": 0
+   },
+   "GET /api/users": {
+    "n": 14,
+    "p50": 469,
+    "p95": 866,
+    "err": 0
+   },
+   "PATCH /api/findings/{id}": {
+    "n": 13,
+    "p50": 562,
+    "p95": 844,
+    "err": 0
+   },
+   "POST /api/projects/{id}/reports (csv/json/xlsx)": {
+    "n": 8,
+    "p50": 981,
+    "p95": 1734,
+    "err": 0
+   },
+   "POST /api/targets/{id}/findings": {
+    "n": 5,
+    "p50": 341,
+    "p95": 820,
+    "err": 0
+   },
+   "POST /api/targets/{id}/scans": {
+    "n": 10,
+    "p50": 150,
+    "p95": 837,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 300,
+  "secs": 38,
+  "requests": 40,
+  "rps": 1.1,
+  "err_pct": 80.0,
+  "p50": 30234,
+  "p95": 30257,
+  "p99": 30257,
+  "max": 30257,
+  "api_cpu": 1,
+  "api_cpu_max": 31,
+  "pg_cpu": 0,
+  "nginx_cpu": 0,
+  "locust_cpu": 0,
+  "api_rss": 407,
+  "pg_mem": 245,
+  "pg_backends": 15,
+  "api_threads": 53,
+  "errors": {
+   "GET /api/auth/me: URL http://127.0.0.1:8080/api/auth/me: code=500": 6,
+   "GET /api/system/entitlements: URL http://127.0.0.1:8080/api/system/entitlements: code=500": 4,
+   "GET /api/health: URL http://127.0.0.1:8080/api/health: code=500": 2,
+   "GET /api/findings/{id}/remediation: URL http://127.0.0.1:8080/api/findings/07a8012e-4638-4fa1-9fce-998a334": 1,
+   "GET /api/projects/{id}/findings: URL http://127.0.0.1:8080/api/projects/42d077de-2e11-4f50-b037-60ead15": 1,
+   "GET /api/scans: URL http://127.0.0.1:8080/api/scans: code=500": 1
+  },
+  "by_name": {
+   "GET /api/auth/me": {
+    "n": 6,
+    "p50": 0,
+    "p95": 0,
+    "err": 6
+   },
+   "GET /api/findings/{id}": {
+    "n": 5,
+    "p50": 30193,
+    "p95": 30193,
+    "err": 4
+   },
+   "GET /api/findings/{id}/remediation": {
+    "n": 1,
+    "p50": 0,
+    "p95": 0,
+    "err": 1
+   },
+   "GET /api/health": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "err": 2
+   },
+   "GET /api/projects": {
+    "n": 1,
+    "p50": 0,
+    "p95": 0,
+    "err": 1
+   },
+   "GET /api/projects/{id}": {
+    "n": 3,
+    "p50": 30236,
+    "p95": 30236,
+    "err": 2
+   },
+   "GET /api/projects/{id}/findings": {
+    "n": 4,
+    "p50": 30257,
+    "p95": 30257,
+    "err": 3
+   },
+   "GET /api/projects/{id}/targets": {
+    "n": 3,
+    "p50": 0,
+    "p95": 0,
+    "err": 3
+   },
+   "GET /api/scans": {
+    "n": 3,
+    "p50": 30212,
+    "p95": 30212,
+    "err": 2
+   },
+   "GET /api/scans/{id}": {
+    "n": 1,
+    "p50": 0,
+    "p95": 0,
+    "err": 1
+   },
+   "GET /api/system/entitlements": {
+    "n": 5,
+    "p50": 30255,
+    "p95": 30255,
+    "err": 4
+   },
+   "GET /api/system/scan-state": {
+    "n": 1,
+    "p50": 30193,
+    "p95": 30193,
+    "err": 0
+   },
+   "GET /api/system/{scan-config}": {
+    "n": 1,
+    "p50": 0,
+    "p95": 0,
+    "err": 1
+   },
+   "GET /api/targets": {
+    "n": 1,
+    "p50": 29782,
+    "p95": 29782,
+    "err": 0
+   },
+   "GET /api/targets/{id}/schedules": {
+    "n": 3,
+    "p50": 30234,
+    "p95": 30234,
+    "err": 2
+   }
+  }
+ },
+ {
+  "users": 400,
+  "secs": 48,
+  "requests": 64,
+  "rps": 1.3,
+  "err_pct": 100.0,
+  "p50": 0,
+  "p95": 0,
+  "p99": 0,
+  "max": 0,
+  "api_cpu": 2,
+  "api_cpu_max": 44,
+  "pg_cpu": 0,
+  "nginx_cpu": 0,
+  "locust_cpu": 0,
+  "api_rss": 408,
+  "pg_mem": 245,
+  "pg_backends": 15,
+  "api_threads": 56,
+  "errors": {
+   "GET /api/auth/me: URL http://127.0.0.1:8080/api/auth/me: code=500": 29,
+   "GET /api/health: URL http://127.0.0.1:8080/api/health: code=500": 8,
+   "GET /api/scans: URL http://127.0.0.1:8080/api/scans?limit=200&offset=0: code=500": 2,
+   "GET /api/projects: URL http://127.0.0.1:8080/api/projects: code=500": 2,
+   "GET /api/targets/{id}: URL http://127.0.0.1:8080/api/targets/ee9bf65f-dca4-420f-80e1-93e96a93": 1,
+   "GET /api/targets/{id}: URL http://127.0.0.1:8080/api/targets/3491579c-5cfa-462c-b0c1-76f77a64": 1
+  },
+  "by_name": {
+   "GET /api/auth/me": {
+    "n": 29,
+    "p50": 0,
+    "p95": 0,
+    "err": 29
+   },
+   "GET /api/findings/{id}": {
+    "n": 6,
+    "p50": 0,
+    "p95": 0,
+    "err": 6
+   },
+   "GET /api/health": {
+    "n": 8,
+    "p50": 0,
+    "p95": 0,
+    "err": 8
+   },
+   "GET /api/projects": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "err": 2
+   },
+   "GET /api/projects/{id}": {
+    "n": 5,
+    "p50": 0,
+    "p95": 0,
+    "err": 5
+   },
+   "GET /api/projects/{id}/findings": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "err": 2
+   },
+   "GET /api/scans": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "err": 2
+   },
+   "GET /api/scans/{id}": {
+    "n": 1,
+    "p50": 0,
+    "p95": 0,
+    "err": 1
+   },
+   "GET /api/targets": {
+    "n": 1,
+    "p50": 0,
+    "p95": 0,
+    "err": 1
+   },
+   "GET /api/targets/{id}": {
+    "n": 5,
+    "p50": 0,
+    "p95": 0,
+    "err": 5
+   },
+   "POST /api/projects/{id}/reports (csv/json/xlsx)": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "err": 2
+   },
+   "POST /api/targets/{id}/findings": {
+    "n": 1,
+    "p50": 0,
+    "p95": 0,
+    "err": 1
+   }
+  }
+ }
+]
