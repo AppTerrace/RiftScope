@@ -305,6 +305,8 @@ export interface Scan {
       /** Connections an engine tried outside the scope, which the scope proxy refused (count, and the first). */
       refused?: number;
       refused_example?: string;
+      /** Templates an engine left out on purpose, in a sentence: it ran all it was allowed to. */
+      held_back?: string;
       /** The "crawl" entry only: paths handed to the per-page checks, and whether the page cap cut it short. */
       pages?: string[];
       truncated?: boolean;

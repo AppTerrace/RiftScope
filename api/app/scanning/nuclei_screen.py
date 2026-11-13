@@ -66,6 +66,8 @@ NOT_HTTP = "are not HTTP templates"
 _KEY = re.compile(
     r"""^(?:([A-Za-z][A-Za-z0-9_-]*)|"([A-Za-z][A-Za-z0-9_-]*)"|'([A-Za-z][A-Za-z0-9_-]*)')\s*:(?:\s|$)"""
 )
+# A template's own name for itself, as its results carry it (``template-id``).
+_ID = re.compile(r"""^id\s*:\s*["']?([A-Za-z0-9][A-Za-z0-9_.-]*)["']?\s*(?:#.*)?$""", re.MULTILINE)
 
 
 @dataclass
@@ -75,6 +77,10 @@ class Screened:
 
     allowed: list[str] = field(default_factory=list)
     refused: dict[str, int] = field(default_factory=dict)
+    # The ids of the HTTP templates held back, where one could be read: what
+    # they would have reported was not looked for, which is not the same as
+    # not found (findings_scope.could_reobserve).
+    held_ids: set[str] = field(default_factory=set)
 
     @property
     def held_back(self) -> int:
@@ -123,6 +129,12 @@ def refusal(text: str) -> str | None:
     return None
 
 
+def template_id(text: str) -> str:
+    """The id a template gives itself, or "" when none can be read."""
+    m = _ID.search(text)
+    return m.group(1) if m else ""
+
+
 def screen(templates_dir: str) -> Screened:
     """Walk a template directory and sort its templates."""
     out = Screened()
@@ -132,16 +144,20 @@ def screen(templates_dir: str) -> Screened:
             if not name.endswith(TEMPLATE_SUFFIXES):
                 continue
             path = os.path.join(root, name)
+            text = ""
             try:
                 if os.path.islink(path) or os.path.getsize(path) > MAX_TEMPLATE_BYTES:
                     why: str | None = UNSURE
                 else:
                     with open(path, encoding="utf-8") as fh:
-                        why = refusal(fh.read())
+                        text = fh.read()
+                    why = refusal(text)
             except (OSError, UnicodeDecodeError):
                 why = UNSURE
             if why is None:
                 out.allowed.append(path)
-            else:
-                out.refused[why] = out.refused.get(why, 0) + 1
+                continue
+            out.refused[why] = out.refused.get(why, 0) + 1
+            if why != NOT_HTTP and (held := template_id(text)):
+                out.held_ids.add(held)
     return out

@@ -126,6 +126,39 @@ describe("scan detail · an engine stopped at its time limit", () => {
     expect(refused).toHaveClass("text-fg-subtle");
     expect(refused).toHaveTextContent("app.example:43800");
   });
+
+  it("shows templates held back apart from how the engine's run went", async () => {
+    const WHOLE = {
+      ...PARTIAL,
+      partial_reason: null,
+      engines: {
+        nuclei: {
+          available: true,
+          findings: 0,
+          requests: 9399,
+          below_floor: 0,
+          complete: true,
+          detail: "9904 templates run",
+          held_back: "232 HTTP template(s) were not run, because the scope proxy could not hold everything they do",
+        },
+      },
+    };
+    stubApi((_method, path) => {
+      if (path.split("?")[0] === "/targets/t1/scans") return [WHOLE];
+      if (path === "/scans/s1") return WHOLE;
+      if (path === "/scans/s1/findings" || path.startsWith("/scans/s1/requests")) return [];
+      return undefined;
+    });
+    renderApp(<ScansPanel targetId="t1" />, { permissions: ["targets:read"] });
+    await userEvent.click(await screen.findByRole("button", { name: /^Open scan details/ }));
+    const dialog = await screen.findByRole("dialog");
+
+    // The run itself reads as a run that finished; what was left out is said beside it.
+    const detail = await within(dialog).findByText(/9904 templates run/);
+    expect(detail).not.toHaveClass("text-danger");
+    const held = within(dialog).getByText(/232 HTTP template\(s\) were not run/);
+    expect(held).toHaveClass("text-fg-subtle");
+  });
 });
 
 describe("KillSwitch", () => {
