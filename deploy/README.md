@@ -532,6 +532,35 @@ who may run scans. The fields, the alerts and the whole flow of a scan are in
 
 ---
 
+## Capacity of the API process
+
+One API process serves a limited number of requests at a time, and the rest
+wait their turn. A request that has waited `RS_REQUEST_QUEUE_SECONDS` is
+answered `503` with `Retry-After`, so a server that is asked for more than it
+can do says so at once, keeps answering `/api/health`, and is back to normal
+the moment the load is. (Before this limit an overloaded API stopped answering
+altogether: see [the load test](../docs/load-test-2026-11-13.md).)
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `RS_MAX_CONCURRENT_REQUESTS` | `16` | Requests one API process serves at once (1–32). The API does not start if this is not smaller than the two pool settings added together. |
+| `RS_REQUEST_QUEUE_SECONDS` | `10` | How long a request waits for its turn before it is answered `503`. |
+| `RS_DB_POOL_SIZE` | `10` | Database connections a process keeps open. |
+| `RS_DB_MAX_OVERFLOW` | `20` | Further connections it may open under load, and closes again. |
+
+Things to know:
+
+- Every process has a pool of its own: each API process, and the scan worker.
+  With the defaults that is up to 30 connections each, so PostgreSQL's
+  `max_connections` (100 unless you changed it) covers the worker and two API
+  processes. Lower the pool settings, or raise `max_connections`, before you
+  run more.
+- One process uses one CPU core. To serve more people, run more API containers
+  behind the web container, with `RS_BACKGROUND_JOBS=false` on all but one of
+  them, so the notification sender and the hourly sweep run once.
+- A `503` from this limit is a sign to add capacity, not an error in the
+  request: the web app tries a failed read once more by itself.
+
 ## ZAP
 
 A scan plan can include ZAP's passive scan when `zap.sh` is on the executor's

@@ -24,9 +24,9 @@ import { scanPollInterval } from "@/features/scans/queue";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { absoluteTime, dateTime, windowPhase } from "@/lib/format";
-import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, UNRESOLVED_STATUSES } from "@/lib/labels";
+import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import { targetPath } from "@/lib/nav";
-import type { AuthConfig, Project, FindingRow, Organization, Role, RoleInfo, ScanRow, SystemState, User } from "@/lib/types";
+import type { AuthConfig, Project, FindingSummary, Organization, Role, RoleInfo, ScanRow, SystemState, User } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 
 /* ── Readiness strip ─────────────────────────────────────────────── */
@@ -436,9 +436,10 @@ export function OverviewPage() {
     enabled: canEng,
   });
   const targets = useQuery({ queryKey: ["targets"], queryFn: () => api.get<TargetRow[]>("/targets"), enabled: canTargets });
+  // Counts only: the findings themselves stay on the server.
   const findings = useQuery({
-    queryKey: ["findings"],
-    queryFn: () => api.get<FindingRow[]>("/findings"),
+    queryKey: ["findings", "summary", { unresolved: true }],
+    queryFn: () => api.get<FindingSummary>("/findings/summary?unresolved=true"),
     enabled: canFindings,
   });
   const scans = useQuery({
@@ -469,8 +470,8 @@ export function OverviewPage() {
   const verifiable = targets.data?.filter((t) => t.type !== "mobile_app");
   const verified = verifiable?.filter((t) => t.verification_status === "verified").length;
   const actionable = targets.data?.filter((t) => t.actionable).length;
-  const open = findings.data?.filter((f) => UNRESOLVED_STATUSES.includes(f.status));
-  const urgent = open?.filter((f) => f.severity === "critical" || f.severity === "high").length;
+  const open = findings.data;
+  const urgent = open && open.by_severity.critical + open.by_severity.high;
 
   // What is waiting on a person, most urgent first.
   const attention: Attention[] = [];
@@ -495,7 +496,7 @@ export function OverviewPage() {
     });
   }
   for (const sev of ["critical", "high"] as const) {
-    const n = open?.filter((f) => f.severity === sev).length ?? 0;
+    const n = open?.by_severity[sev] ?? 0;
     if (n > 0) {
       attention.push({
         id: sev,
@@ -511,7 +512,7 @@ export function OverviewPage() {
       });
     }
   }
-  const claimed = findings.data?.filter((f) => f.status === "fix_claimed").length ?? 0;
+  const claimed = open?.by_status.fix_claimed ?? 0;
   if (claimed > 0) {
     attention.push({
       id: "retest",
@@ -663,7 +664,7 @@ export function OverviewPage() {
           <Metric
             label="Open findings"
             to={canFindings ? "/findings?status=unresolved" : undefined}
-            value={canFindings ? count(open?.length) : "—"}
+            value={canFindings ? count(open?.total) : "—"}
             foot={!canFindings ? "Not visible to your role" : open ? `${urgent} critical or high` : "Needing work"}
           />
           <Metric
