@@ -6,6 +6,8 @@ what a hostile target can do to the client, and what the crawl follows."""
 import contextlib
 import gc
 import http.server
+import itertools
+import json
 import socket
 import threading
 import time
@@ -15,11 +17,31 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
+from app.enums import (
+    ProjectStatus,
+    TargetAuthKind,
+    TargetStatus,
+    VerificationMethod,
+    VerificationStatus,
+)
+from app.models import Target, User
+from app.rbac import Role
 from app.scanning import egress_proxy
+from app.scanning.auth import (
+    AuthError,
+    AuthSession,
+    build_auth_spec,
+    extract_hidden_fields,
+    find_bearer_token,
+    login_form_action,
+)
 from app.scanning.policy import EgressContext, evaluate, ip_category
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import (
+    MAX_RELOGINS,
+    RequestBudgetExhausted,
+    ScanHalted,
     ScopedHttpClient,
     path_is_excluded,
 )
@@ -466,3 +488,893 @@ def test_a_halt_closes_the_tunnels_that_are_open(tarpit, monkeypatch) -> None:
             s.close()
         # And nothing new is opened.
         assert b"403" in _raw(proxy.port, b"CONNECT localhost:%d HTTP/1.1\r\n\r\n" % tarpit.port)
+
+
+# ── The session: what counts as logged in ────────────────────────────────────
+
+_LOGIN_PAGE = (
+    '<html><form action="/login" method="post"><input name="username">'
+    '<input type="password" name="password"></form></html>'
+)
+
+
+def _form_spec(**config):
+    secret = {"password": config.pop("password", "pw-SECRET")}
+    return build_auth_spec(
+        kind=TargetAuthKind.FORM,
+        config={"login_url": f"{BASE}/login", "username": "u", **config},
+        secret=secret,
+    )
+
+
+def _rotating_balancer_cookie():
+    n = itertools.count()
+
+    def send(method, url, headers, body):
+        cookie = f"AWSALB=lbcookie{next(n):06d}; Path=/"
+        if method == "GET":
+            return 200, {"set-cookie": cookie + "\nPHPSESSID=anon-session-1; Path=/"}, _LOGIN_PAGE
+        return 200, {"set-cookie": cookie}, _LOGIN_PAGE.replace("<form", "<p>Invalid</p><form")
+
+    return send, _form_spec()
+
+
+def _error_page_without_form():
+    def send(method, url, headers, body):
+        if method == "GET":
+            return 200, {"set-cookie": "PHPSESSID=anon-session-1; Path=/"}, _LOGIN_PAGE
+        return 200, {}, "<html><p>Invalid username or password.</p><a href='/login'>Again</a>"
+
+    return send, _form_spec()
+
+
+def _json_refusal_with_a_cookie():
+    def send(method, url, headers, body):
+        answer = '{"success": false, "message": "bad credentials"}'
+        headers = {"content-type": "application/json", "set-cookie": "AWSALB=lbcookie000001"}
+        return 200, headers, answer
+
+    return send, _form_spec(login_format="json")
+
+
+def _json_error_with_a_csrf_token():
+    def send(method, url, headers, body):
+        answer = '{"error": "bad credentials", "csrf": {"token": "f3a9c1d2e4b5a6978877"}}'
+        return 200, {"content-type": "application/json"}, answer
+
+    return send, _form_spec(login_format="json")
+
+
+def _only_a_deleted_cookie():
+    def send(method, url, headers, body):
+        if method == "GET":
+            return 200, {}, _LOGIN_PAGE
+        gone = "rememberMe=deleteMe; Path=/; Max-Age=0; Expires=Thu, 01-Jan-1970 00:00:00 GMT"
+        return 200, {"set-cookie": gone}, "<html>Wrong password</html>"
+
+    return send, _form_spec()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        _rotating_balancer_cookie,
+        _error_page_without_form,
+        _json_refusal_with_a_cookie,
+        _json_error_with_a_csrf_token,
+        _only_a_deleted_cookie,
+    ],
+)
+def test_a_refused_login_answered_200_is_a_refusal(case) -> None:
+    """Without a logged-in check each of these was "logged in": the form again
+    beside a load balancer's cookie, an error page, a JSON body that says no
+    (with a cookie, or with an anti-forgery token then sent as Bearer), and a
+    cookie the server was taking away."""
+    send, spec = case()
+    session = AuthSession(spec, BASE)
+    with pytest.raises(AuthError, match="not accepted|no session"):
+        session.login(send)
+    assert not session.verified
+    assert "Authorization" not in session.decorate(BASE + "/x", {})[1]
+    assert "deleteMe" not in session.cookie_header()
+
+
+def test_a_deleted_cookie_is_removed_not_stored() -> None:
+    answers = iter(
+        [
+            {"set-cookie": "sid=SESSION-AAAA-1; Path=/\nremember=yes-please-1; Max-Age=3600"},
+            {"set-cookie": "remember=no; Max-Age=0\nold=x; Expires=Thu, 01 Jan 1970 00:00:00 GMT"},
+            {"set-cookie": "sid=; Path=/\nkept=still-here; Expires=Wed, 01 Jan 2099 00:00:00 GMT"},
+        ]
+    )
+    session = AuthSession(_form_spec(prefetch_login=False), BASE)
+    session.login(lambda m, u, h, b: (200, next(answers), "ok"))
+    assert session.cookie_header() == "sid=SESSION-AAAA-1; remember=yes-please-1"
+    session._store_cookies(next(answers))
+    assert session.cookie_header() == "sid=SESSION-AAAA-1"
+    session._store_cookies(next(answers))
+    assert session.cookie_header() == "kept=still-here"
+
+
+def test_a_token_is_taken_from_where_a_session_is_and_nowhere_else() -> None:
+    json_type = {"content-type": "application/json"}
+    token = "abcdefgh12345678"
+    for body in (
+        f'{{"token": "{token}"}}',
+        f'{{"data": {{"access_token": "{token}"}}}}',
+        f'{{"user": {{"token": "{token}"}}}}',
+        f'{{"success": true, "error": null, "result": {{"session": {{"jwt": "{token}"}}}}}}',
+    ):
+        assert find_bearer_token(json_type, body) == token, body
+    for body in (
+        f'{{"csrf": {{"token": "{token}"}}}}',
+        f'{{"device": {{"push": {{"token": "{token}"}}}}}}',
+        f'{{"success": false, "token": "{token}"}}',
+        f'{{"ok": false, "data": {{"token": "{token}"}}}}',
+        f'{{"error": "bad credentials", "token": "{token}"}}',
+        f'{{"errors": ["no"], "token": "{token}"}}',
+        f'{{"status": "error", "token": "{token}"}}',
+    ):
+        assert find_bearer_token(json_type, body) == "", body
+
+
+def test_a_login_with_nothing_to_show_for_it_stands_unverified() -> None:
+    """A redirect away from the login and no new cookie (the session the login
+    page began is the one that was signed in): nothing says no, nothing says
+    yes. The scan goes on, and says that it does not know."""
+
+    def send(method, url, headers, body):
+        if method == "GET" and url.endswith("/login"):
+            return 200, {"set-cookie": "PHPSESSID=began-at-the-form"}, _LOGIN_PAGE
+        if method == "POST":
+            return 302, {"location": "/index.php"}, ""
+        return 200, {}, "<html>Welcome</html>"
+
+    session = AuthSession(_form_spec(), BASE)
+    client = _client(lambda m, u, t, h, b: send(m, u, h, b), auth=session)
+    client.prepare()
+    assert client.session_state == "unverified"
+    assert "nothing shows that the credentials were accepted" in client.session_note
+    # With the check configured the same login is verified.
+    checked = AuthSession(_form_spec(logged_in_url=f"{BASE}/index.php"), BASE)
+    client = _client(lambda m, u, t, h, b: send(m, u, h, b), auth=checked)
+    client.prepare()
+    assert client.session_state == "verified" and client.session_note == ""
+
+
+def test_a_login_redirected_to_a_page_with_the_form_is_a_refusal() -> None:
+    """The form posts to /session; a wrong password is sent back to /signin."""
+
+    def send(method, url, headers, body):
+        if method == "POST":
+            return 302, {"location": "/signin?error=1", "set-cookie": "flash=bad-credentials-1"}, ""
+        return 200, {}, _LOGIN_PAGE.replace("/login", "/session")
+
+    spec = build_auth_spec(
+        kind=TargetAuthKind.FORM,
+        config={"login_url": f"{BASE}/session", "username": "u", "prefetch_login": False},
+        secret={"password": "pw-SECRET"},
+    )
+    with pytest.raises(AuthError, match="shows the login form again"):
+        AuthSession(spec, BASE).login(send)
+
+
+# ── The session: credentials that are sent as they are ───────────────────────
+
+
+def _behind_a_login(valid: str):
+    """A site whose home page is public and whose /account needs the cookie."""
+
+    def sender(method, url, timeout, headers, body):
+        if url.rstrip("/") == BASE:
+            return 200, {}, "public home page"
+        if valid in (headers or {}).get("Cookie", ""):
+            return 200, {}, "Signed in as operator"
+        return 401, {}, "session expired"
+
+    return sender
+
+
+def _cookie_spec(cookie: str, **config):
+    return build_auth_spec(kind=TargetAuthKind.COOKIE, config=config, secret={"cookie": cookie})
+
+
+def test_static_credentials_are_checked_when_a_check_is_configured() -> None:
+    """An expired pasted cookie: twenty of twenty requests answered 401 and
+    nothing said so."""
+    check = {"logged_in_url": f"{BASE}/account", "logged_in_contains": "Signed in"}
+    expired = _client(
+        _behind_a_login("sid=LIVE-1"),
+        auth=AuthSession(_cookie_spec("sid=EXPIRED-YESTERDAY", **check), BASE),
+    )
+    with pytest.raises(AuthError, match="still unauthenticated"):
+        expired.prepare()
+    live = _client(
+        _behind_a_login("sid=LIVE-1"), auth=AuthSession(_cookie_spec("sid=LIVE-1", **check), BASE)
+    )
+    live.prepare()
+    assert live.session_state == "verified" and live.session_note == ""
+    assert [r.url for r in live.records] == [f"{BASE}/account"]
+    # The marker decides when the page answers 200 to everyone.
+    wrong_marker = dict(check, logged_in_contains="Administrator console")
+    marked = _client(
+        _behind_a_login("sid=LIVE-1"),
+        auth=AuthSession(_cookie_spec("sid=LIVE-1", **wrong_marker), BASE),
+    )
+    with pytest.raises(AuthError, match="expected marker"):
+        marked.prepare()
+
+
+@pytest.mark.parametrize(
+    ("kind", "config", "secret"),
+    [
+        (TargetAuthKind.COOKIE, {}, {"cookie": "sid=EXPIRED-YESTERDAY"}),
+        (TargetAuthKind.HEADER, {}, {"header_value": "Bearer EXPIRED-YESTERDAY"}),
+        (TargetAuthKind.API_KEY, {"name": "X-Api-Key"}, {"key": "EXPIRED-YESTERDAY"}),
+        (TargetAuthKind.API_KEY, {"name": "key", "location": "query"}, {"key": "EXPIRED-1"}),
+    ],
+)
+def test_static_credentials_without_a_check_stand_unverified(kind, config, secret) -> None:
+    spec = build_auth_spec(kind=kind, config=config, secret=secret)
+    client = _client(_behind_a_login("sid=LIVE-1"), auth=AuthSession(spec, BASE))
+    client.prepare()
+    assert client.records == []  # nothing is asked: as before
+    assert client.session_state == "unverified"
+    assert "no logged-in check is configured" in client.session_note
+    # The same kinds, with the check: it is asked, and it fails.
+    checked = build_auth_spec(
+        kind=kind, config={**config, "logged_in_url": f"{BASE}/account"}, secret=secret
+    )
+    client = _client(_behind_a_login("sid=LIVE-1"), auth=AuthSession(checked, BASE))
+    with pytest.raises(AuthError):
+        client.prepare()
+
+
+def test_a_static_session_that_stops_passing_its_check_is_lost() -> None:
+    state = {"valid": "sid=LIVE-1"}
+
+    def sender(method, url, timeout, headers, body):
+        if state["valid"] in (headers or {}).get("Cookie", ""):
+            return 200, {}, "Signed in as operator"
+        return 401, {}, "session expired"
+
+    spec = _cookie_spec("sid=LIVE-1", logged_in_url=f"{BASE}/account")
+    client = _client(sender, auth=AuthSession(spec, BASE))
+    client.prepare()
+    assert client.get(f"{BASE}/orders").status == 200
+    state["valid"] = "sid=REVOKED"
+    assert client.get(f"{BASE}/orders/1").status == 401
+    assert client.session_state == "lost"
+    assert client.session_note.startswith("session lost at request 3: re-login failed")
+
+
+def test_no_credentials_is_its_own_state() -> None:
+    client = _client(lambda m, u, t, h, b: (200, {}, "ok"))
+    assert client.session_state == "none" and client.session_note == ""
+    assert not client.session_was_lost
+
+
+# ── The session: losing it ───────────────────────────────────────────────────
+
+
+def test_a_failed_relogin_is_reported_and_tried_again() -> None:
+    """One re-login that met a 503 switched session handling off: thirty-nine
+    further 401s, no login tried, nothing reported."""
+    state = {"alive": False, "login_posts": 0, "fail": {2}}
+
+    def sender(method, url, timeout, headers, body):
+        if url.endswith("/login"):
+            state["login_posts"] += 1
+            if state["login_posts"] in state["fail"]:
+                return 503, {}, "busy"
+            state["alive"] = True
+            return 200, {"set-cookie": f"sid=SESSION-{state['login_posts']:04d}"}, "ok"
+        return (200, {}, "private") if state["alive"] else (401, {}, "login required")
+
+    client = _client(sender, auth=AuthSession(_form_spec(prefetch_login=False), BASE))
+    client.prepare()
+    assert client.get(f"{BASE}/p0").status == 200
+    assert client.session_state == "verified"
+    state["alive"] = False  # the session is dropped
+    assert client.get(f"{BASE}/p1").status == 401  # the re-login met the 503
+    assert client.session_state == "lost"
+    assert client.session_note == (
+        "session lost at request 3: re-login failed: login answered HTTP 503 at /login — "
+        "the server failed while handling the login request."
+    )
+    # The next logged-out answer tries again, and this time the login works.
+    assert client.get(f"{BASE}/p2").status == 200
+    assert state["login_posts"] == 3
+    assert client.session_state == "verified" and client.session_was_lost
+    assert "was lost at request 3" in client.session_note
+    assert "established again at request" in client.session_note
+
+
+def test_a_session_that_cannot_be_brought_back_stays_lost_and_stops_trying() -> None:
+    state = {"alive": True, "login_posts": 0}
+
+    def sender(method, url, timeout, headers, body):
+        if url.endswith("/login"):
+            state["login_posts"] += 1
+            if state["login_posts"] > 1:
+                return 503, {}, "busy"
+            return 200, {"set-cookie": "sid=SESSION-0001"}, "ok"
+        return (200, {}, "private") if state["alive"] else (401, {}, "login required")
+
+    client = _client(sender, auth=AuthSession(_form_spec(prefetch_login=False), BASE))
+    client.prepare()
+    state["alive"] = False
+    statuses = {client.get(f"{BASE}/p{i}").status for i in range(40)}
+    assert statuses == {401}
+    assert state["login_posts"] == 1 + MAX_RELOGINS  # tried again, and not without end
+    assert client.session_state == "lost" and client.session_unstable
+    assert client.session_note.startswith("session lost at request 2: re-login failed")
+
+
+def test_the_login_form_served_in_place_of_a_page_is_a_lost_session() -> None:
+    """An expired session answered 200, with the login page: not noticed."""
+    state = {"alive": True, "logins": 0}
+
+    def sender(method, url, timeout, headers, body):
+        if url.endswith("/login") and method == "POST":
+            state["alive"] = True
+            state["logins"] += 1
+            return 200, {"set-cookie": f"sid=SESSION-{state['logins']:04d}"}, "ok"
+        if url.endswith("/login") or not state["alive"]:
+            return 200, {}, _LOGIN_PAGE
+        if url.endswith("/account/password"):
+            # Asks for passwords, but is no login form.
+            return (
+                200,
+                {},
+                (
+                    '<form action="/account/password" method="post">'
+                    '<input type="password" name="old"><input type="password" name="new"></form>'
+                ),
+            )
+        return 200, {}, "private page"
+
+    client = _client(sender, auth=AuthSession(_form_spec(prefetch_login=False), BASE))
+    client.prepare()
+    assert client.get(f"{BASE}/account").text == "private page"
+    state["alive"] = False
+    assert client.get(f"{BASE}/account/1").text == "private page"  # logged in again, asked again
+    assert state["logins"] == 2 and client.relogins == 1
+    # The login page itself, and a form that is not the login, cost nothing.
+    assert client.get(f"{BASE}/login").text == _LOGIN_PAGE
+    assert 'name="old"' in client.get(f"{BASE}/account/password").text
+    assert state["logins"] == 2
+
+
+def test_a_redirect_to_a_page_with_a_login_form_is_a_lost_session() -> None:
+    """A JSON login's URL is an API, not the page a visitor without a session
+    is sent to: the redirect to /signin was not read as "logged out"."""
+    state = {"alive": True, "logins": 0}
+
+    def sender(method, url, timeout, headers, body):
+        if url.endswith("/api/login"):
+            state["alive"] = True
+            state["logins"] += 1
+            answer = json.dumps({"token": f"token-number-{state['logins']:04d}"})
+            return 200, {"content-type": "application/json"}, answer
+        if url.endswith("/signin"):
+            return 200, {}, '<form><input name="email"><input type="password" name="pw"></form>'
+        if url.endswith("/help"):
+            return 200, {}, "<html>help</html>"
+        if url.endswith("/old-help"):
+            return 302, {"location": "/help"}, ""
+        if not state["alive"]:
+            return 302, {"location": "/signin"}, ""
+        return 200, {}, "private page"
+
+    spec = build_auth_spec(
+        kind=TargetAuthKind.FORM,
+        config={"login_url": f"{BASE}/api/login", "login_format": "json", "username": "u"},
+        secret={"password": "pw-SECRET"},
+    )
+    client = _client(sender, auth=AuthSession(spec, BASE))
+    client.prepare()
+    assert client.get(f"{BASE}/old-help").status == 302  # leads to no login form
+    assert state["logins"] == 1
+    state["alive"] = False
+    assert client.get(f"{BASE}/orders").text == "private page"
+    assert state["logins"] == 2
+    # Each page a redirect led to was looked at once.
+    looked = [r.url for r in client.records if r.url.endswith(("/signin", "/help"))]
+    assert looked == [f"{BASE}/help", f"{BASE}/signin"]
+    state["alive"] = False
+    assert client.get(f"{BASE}/orders/2").text == "private page"
+    assert [r.url for r in client.records if r.url.endswith("/signin")] == [f"{BASE}/signin"]
+
+
+def test_a_session_cookie_renewed_by_an_ordinary_answer_is_taken() -> None:
+    """A sliding session hands out a new cookie with every answer; the old one
+    stops working. Ignored, each request cost a login until none were left."""
+    state = {"n": 0}
+
+    def sender(method, url, timeout, headers, body):
+        if url.endswith("/login"):
+            state["n"] += 1
+            return 200, {"set-cookie": f"sid=SESSION-{state['n']:04d}"}, "ok"
+        if f"sid=SESSION-{state['n']:04d}" not in (headers or {}).get("Cookie", ""):
+            return 401, {}, "expired"
+        state["n"] += 1
+        renewed = f"sid=SESSION-{state['n']:04d}; Path=/\ntracker=not-held-before-1"
+        return 200, {"set-cookie": renewed}, "page"
+
+    session = AuthSession(_form_spec(prefetch_login=False), BASE)
+    client = _client(sender, auth=session)
+    client.prepare()
+    assert [client.get(f"{BASE}/p{i}").status for i in range(12)] == [200] * 12
+    assert client.relogins == 0 and client.session_state == "verified"
+    # Only cookies already held are renewed, and the new value is masked.
+    assert session.cookie_header() == "sid=SESSION-0013"
+    assert client._scrub("sid=SESSION-0013") == "sid=[REDACTED:credential]"
+    # Not from somewhere the credentials do not go.
+    client.ctx = _ctx(allowed_hosts=frozenset({"app.example.test", "other.example.test"}))
+    other = "https://other.example.test/x"
+    assert not session.carries_to(other)
+    client.sender = lambda m, u, t, h, b: (200, {"set-cookie": "sid=PLANTED-VALUE-1"}, "x")
+    client.get(other)
+    assert session.cookie_header() == "sid=SESSION-0013"
+
+
+def test_a_pasted_cookie_the_target_renews_replaces_the_pasted_value() -> None:
+    session = AuthSession(_cookie_spec("sid=PASTED-VALUE-1; theme=dark"), BASE)
+    sent: list[str] = []
+
+    def sender(method, url, timeout, headers, body):
+        sent.append(headers["Cookie"])
+        return 200, {"set-cookie": "sid=RENEWED-VALUE-2; Path=/"}, "ok"
+
+    client = _client(sender, auth=session)
+    client.get(f"{BASE}/a")
+    client.get(f"{BASE}/b")
+    assert sent == ["sid=PASTED-VALUE-1; theme=dark", "theme=dark; sid=RENEWED-VALUE-2"]
+    assert "RENEWED" not in client._scrub("Cookie: sid=RENEWED-VALUE-2")
+
+
+def test_a_malformed_location_is_not_a_logout_and_does_not_raise() -> None:
+    def sender(method, url, timeout, headers, body):
+        if url.endswith("/login"):
+            return 200, {"set-cookie": "sid=SESSION-0001"}, "ok"
+        return 302, {"location": "http://[oops"}, ""
+
+    client = _client(sender, auth=AuthSession(_form_spec(prefetch_login=False), BASE))
+    client.prepare()
+    assert client.get(f"{BASE}/x").status == 302
+    assert client.relogins == 0 and client.session_state == "verified"
+
+
+# ── The session: the login itself ────────────────────────────────────────────
+
+
+def test_the_set_cookie_headers_of_the_login_are_kept_as_sent() -> None:
+    logins = itertools.count(1)
+
+    def send(method, url, headers, body):
+        if method == "GET":
+            return 200, {"set-cookie": "seed=anon-0000001; Path=/; HttpOnly"}, _LOGIN_PAGE
+        sid = f"sid=SESSION-000{next(logins)}; Path=/; Secure; HttpOnly; SameSite=Lax"
+        return 200, {"set-cookie": sid + "\nlang=en; Path=/"}, "welcome"
+
+    session = AuthSession(_form_spec(), BASE)
+    session.login(send)
+    assert session.login_set_cookies == [
+        "seed=anon-0000001; Path=/; HttpOnly",
+        "sid=SESSION-0001; Path=/; Secure; HttpOnly; SameSite=Lax",
+        "lang=en; Path=/",
+    ]
+    session.invalidate()
+    session.login(send)
+    assert len(session.login_set_cookies) == 3  # of the last login, not of all
+
+
+_TWO_FORMS = (
+    '<form action="/register" method="post"><input name="username">'
+    '<input type="password" name="password"><input type="password" name="password2">'
+    "<input type=hidden name=csrf value=R1><input type=submit name=signup value=1></form>"
+    '<form action="/session" method="post"><input name="username">'
+    '<input type="password" name="password"><input type=hidden name=csrf value=L1></form>'
+)
+
+
+def test_the_credentials_go_to_the_login_form_not_to_the_first_form() -> None:
+    """A sign-up form above the sign-in form received the username and the
+    password: a state-changing request to an address nobody named."""
+    posts: list[tuple[str, bytes]] = []
+
+    def send(method, url, headers, body):
+        if method == "GET" and url.endswith("/welcome"):
+            return 200, {}, "<html>Welcome, alice</html>"
+        if method == "GET":
+            return 200, {"set-cookie": "sid=anon-0000001"}, _TWO_FORMS
+        posts.append((url, body))
+        return 302, {"location": "/welcome", "set-cookie": "sid=NEW-0000002"}, ""
+
+    spec = build_auth_spec(
+        kind=TargetAuthKind.FORM,
+        config={"login_url": f"{BASE}/account", "username": "alice"},
+        secret={"password": "pw-SECRET"},
+    )
+    AuthSession(spec, BASE).login(send)
+    assert posts == [(f"{BASE}/session", b"csrf=L1&username=alice&password=pw-SECRET")]
+
+
+def test_forms_that_cannot_be_told_apart_leave_the_login_where_it_was_configured() -> None:
+    page = BASE + "/account"
+    twins = (
+        '<form action="/register" method="post"><input name="email">'
+        '<input type="password" name="password"><input type=hidden name=csrf value=R1></form>'
+        '<form action="/session" method="post"><input name="email">'
+        '<input type="password" name="password"><input type=hidden name=csrf value=L1></form>'
+    )
+    # Neither carries the configured username field: no action is taken up,
+    # and neither form's hidden fields are sent.
+    assert login_form_action(twins, page, page, "username", "password") == ""
+    assert extract_hidden_fields(twins, page, page, "username", "password") == {}
+    # Named, the login form is the one with both fields ...
+    assert login_form_action(twins, page, page, "email", "password") == ""
+    named = twins.replace('name="email">', 'name="login">', 1)
+    assert login_form_action(named, page, page, "email", "password") == BASE + "/session"
+    assert extract_hidden_fields(named, page, page, "email", "password") == {"csrf": "L1"}
+    # ... and between equals, the one that posts to the configured URL.
+    assert login_form_action(twins, page, BASE + "/session", "email", "password") == (
+        BASE + "/session"
+    )
+    # A form that asks for two passwords is not a login form.
+    signup = '<form action="/register"><input type=password name=a><input type=password name=b>'
+    assert login_form_action(signup, page, page) == ""
+
+
+def test_reading_a_login_page_takes_no_longer_for_a_page_built_to_make_it() -> None:
+    """64 kB of ``<form>`` took the patterns more than two seconds a pass."""
+    size = 64 * 1024
+    for page in ("<form>" * (size // 6), "<form><input type=password>" * (size // 27)):
+        started = time.monotonic()
+        login_form_action(page, BASE + "/login", BASE + "/login")
+        extract_hidden_fields(page, BASE + "/login")
+        AuthSession(_form_spec(), BASE).is_login_page(page, BASE + "/x")
+        assert time.monotonic() - started < 1.0
+
+
+def test_a_halt_or_a_spent_budget_during_login_is_not_a_failed_login() -> None:
+    halted = {"on": False}
+
+    def sender(method, url, timeout, headers, body):
+        halted["on"] = True  # pressed while the login page is being fetched
+        return 200, {"set-cookie": "sid=SESSION-AAAA"}, _LOGIN_PAGE
+
+    client = _client(sender, auth=AuthSession(_form_spec(), BASE), halt_check=lambda: halted["on"])
+    with pytest.raises(ScanHalted):
+        client.prepare()
+    client = _client(
+        lambda *a: (200, {"set-cookie": "sid=SESSION-AAAA"}, _LOGIN_PAGE),
+        auth=AuthSession(_form_spec(), BASE),
+        max_requests=1,
+    )
+    with pytest.raises(RequestBudgetExhausted):
+        client.prepare()
+    # Anything else that stops the login request is still a failed login.
+    client = _client(
+        lambda *a: (200, {}, "x"), auth=AuthSession(_form_spec(), BASE), resolver=lambda host: []
+    )
+    with pytest.raises(AuthError, match="login request failed"):
+        client.prepare()
+
+
+def test_a_get_login_sends_its_fields_in_the_query_and_the_log_masks_the_password() -> None:
+    seen: list[tuple[str, str, bytes | None, dict]] = []
+
+    def sender(method, url, timeout, headers, body):
+        seen.append((method, url, body, headers or {}))
+        return 200, {"set-cookie": "sid=SESSION-AAAA"}, "ok"
+
+    spec = _form_spec(login_method="GET", prefetch_login=False, password="pw SECRET&1")
+    client = _client(sender, auth=AuthSession(spec, BASE))
+    client.prepare()
+    method, url, body, headers = seen[0]
+    assert (method, body) == ("GET", None) and "Content-Type" not in headers
+    assert url == f"{BASE}/login?username=u&password=pw+SECRET%261"
+    assert client.records[0].url == f"{BASE}/login?username=u&password=[REDACTED:credential]"
+
+
+def test_a_cookie_that_cannot_be_sent_back_is_not_kept() -> None:
+    """``display=José`` from the login made every later request fail before it
+    left: the Cookie header could not be encoded."""
+    session = AuthSession(_form_spec(prefetch_login=False), BASE)
+    session.login(
+        lambda m, u, h, b: (200, {"set-cookie": "sid=SESSION-AAAA\ndisplay=José García"}, "ok")
+    )
+    assert session.decorate(BASE + "/x", {})[1] == {"Cookie": "sid=SESSION-AAAA"}
+    assert "not kept: cookie(s) display" in session.login_detail
+    assert session.absorb({"set-cookie": "sid=SESSION-BBBB-é"}) is False
+
+
+@pytest.mark.parametrize(
+    ("kind", "config", "secret"),
+    [
+        (TargetAuthKind.HEADER, {}, {"header_value": "Bearer tökén"}),
+        (TargetAuthKind.HEADER, {}, {"header_value": "Bearer a\tb"}),
+        (TargetAuthKind.COOKIE, {}, {"cookie": "sid=José"}),
+        (TargetAuthKind.COOKIE, {}, {"cookie": "sid=a\r\nX-Evil: 1"}),
+        (TargetAuthKind.API_KEY, {"name": "X-Api-Key"}, {"key": "kéy"}),
+    ],
+)
+def test_a_credential_that_cannot_go_in_a_header_is_refused_when_saved(
+    kind, config, secret
+) -> None:
+    with pytest.raises(ValueError, match="printable ASCII"):
+        build_auth_spec(kind=kind, config=config, secret=secret)
+
+
+def test_a_key_sent_in_the_query_may_hold_anything() -> None:
+    spec = build_auth_spec(
+        kind=TargetAuthKind.API_KEY,
+        config={"name": "k", "location": "query"},
+        secret={"key": "ké y"},
+    )
+    assert AuthSession(spec, BASE).decorate(BASE + "/x", {})[0] == BASE + "/x?k=k%C3%A9+y"
+
+
+def test_the_username_is_not_masked_as_a_secret() -> None:
+    """With the username ``admin``, /wp-admin read /wp-[REDACTED:credential]."""
+    spec = _form_spec(username="admin", prefetch_login=False)
+    client = _client(
+        lambda *a: (200, {"set-cookie": "sid=SESSION-AAAA"}, "ok"), auth=AuthSession(spec, BASE)
+    )
+    client.prepare()
+    client.get(BASE + "/admin/users?role=administrator")
+    client.get(BASE + "/wp-admin/admin-ajax.php?pw=pw-SECRET")
+    assert [r.url for r in client.records[1:]] == [
+        BASE + "/admin/users?role=administrator",
+        BASE + "/wp-admin/admin-ajax.php?pw=[REDACTED:credential]",
+    ]
+    scrub = client.auth.scrubber()
+    assert scrub("path=/wp-admin; sid=SESSION-AAAA; pw-SECRET") == (
+        "path=/wp-admin; sid=[REDACTED:credential]; [REDACTED:credential]"
+    )
+
+
+def test_the_engines_are_told_when_they_run_without_the_credentials() -> None:
+    query_key = build_auth_spec(
+        kind=TargetAuthKind.API_KEY,
+        config={"name": "api_key", "location": "query"},
+        secret={"key": "KEY-SECRET-123"},
+    )
+    session = AuthSession(query_key, BASE)
+    assert session.engine_headers() == {}
+    note = session.engine_credentials_note()
+    assert "run without credentials" in note and "query parameter (api_key)" in note
+    assert "KEY-SECRET-123" not in note
+    header_key = build_auth_spec(
+        kind=TargetAuthKind.API_KEY, config={"name": "X-Api-Key"}, secret={"key": "KEY-SECRET-123"}
+    )
+    assert AuthSession(header_key, BASE).engine_credentials_note() == ""
+    assert AuthSession(build_auth_spec(kind=TargetAuthKind.NONE, config={}, secret={}), BASE)
+    none = AuthSession(build_auth_spec(kind=TargetAuthKind.NONE, config={}, secret={}), BASE)
+    assert none.engine_credentials_note() == ""
+    # A form login that holds nothing to give them says so too.
+    assert "run without credentials" in AuthSession(_form_spec(), BASE).engine_credentials_note()
+
+
+# ── The session, as a scan and the Test login report it ──────────────────────
+
+
+class _Site(http.server.BaseHTTPRequestHandler):
+    """A site with a public home page and everything else behind a session.
+    ``drop_after`` authenticated answers the session is dropped, and the login
+    then answers 503; ``on_login_page`` is called when the login page is asked
+    for."""
+
+    protocol_version = "HTTP/1.0"
+    live = "sid=LIVE-SESSION-1"
+    drop_after: int | None = None
+    answered = 0
+    on_login_page = None
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, code: int, body: str, headers: dict[str, str] | None = None) -> None:
+        raw = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        cls = type(self)
+        path = self.path.split("?", 1)[0]
+        if path == "/":
+            self._send(200, "<html><body>public home page</body></html>")
+        elif path == "/login":
+            if cls.on_login_page is not None:
+                cls.on_login_page()
+            self._send(200, _LOGIN_PAGE)
+        elif cls.live and cls.live in (self.headers.get("Cookie") or ""):
+            cls.answered += 1
+            if cls.drop_after is not None and cls.answered >= cls.drop_after:
+                cls.live = ""
+            self._send(200, "<html><body>Signed in as operator</body></html>")
+        else:
+            self._send(401, "please sign in")
+
+    do_HEAD = do_OPTIONS = do_GET
+
+    def do_POST(self):
+        cls = type(self)
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path == "/login" and cls.live:
+            self._send(302, "", {"Location": "/account", "Set-Cookie": f"{cls.live}; Path=/"})
+        else:
+            self._send(503, "busy")
+
+
+@pytest.fixture
+def site():
+    _Site.live, _Site.drop_after, _Site.answered = "sid=LIVE-SESSION-1", None, 0
+    _Site.on_login_page = None
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield server.server_address[1]
+    finally:
+        _Site.on_login_page = None
+        server.shutdown()
+        server.server_close()
+
+
+def _ready_target(db, make_project, port: int) -> Target:
+    project = make_project(status=ProjectStatus.ACTIVE)
+    project.allow_private_ips = True  # the RoE authorizes the loopback host
+    db.commit()
+    creator = db.query(User).first()
+    target = Target(
+        project_id=project.id,
+        type="web_app",
+        label="Local app",
+        base_url=f"http://localhost:{port}",
+        hostname="localhost",
+        verification_token="x",
+        created_by=creator.id,
+        verification_status=VerificationStatus.VERIFIED,
+        verification_method=VerificationMethod.SIGNED_LETTER,
+        verified_at=datetime.now(UTC),
+        verified_by=creator.id,
+        status=TargetStatus.READY,
+    )
+    db.add(target)
+    db.commit()
+    return target
+
+
+def _run_to_the_end(client, target_id, seconds: float = 40.0) -> dict:
+    planned = client.post(
+        f"/api/targets/{target_id}/scans", json={"profile": "full", "intensity": "active"}
+    )
+    assert planned.status_code == 201, planned.text
+    scan_id = planned.json()["id"]
+    client.post(f"/api/scans/{scan_id}/approve", json={})
+    until = time.time() + seconds
+    while time.time() < until:
+        scan = client.get(f"/api/scans/{scan_id}").json()
+        if scan["status"] not in ("approved", "queued", "running"):
+            return scan
+        time.sleep(0.2)
+    raise AssertionError(f"the scan did not end: {scan}")
+
+
+def test_test_login_asks_the_logged_in_check_of_a_pasted_cookie(
+    client, db, make_user, login, make_project, site
+) -> None:
+    """*Test login* reported an expired cookie as working: the public home page
+    answered 200."""
+    login(make_user(Role.ADMIN, email="admin@example.test"))
+    target = _ready_target(db, make_project, site)
+    check = {"logged_in_url": f"http://localhost:{site}/account", "logged_in_contains": "Signed in"}
+
+    def tried(**body) -> dict:
+        saved = client.put(f"/api/targets/{target.id}/auth", json=body)
+        assert saved.status_code == 200, saved.text
+        result = client.post(f"/api/targets/{target.id}/auth/test")
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    expired = tried(kind="cookie", secret="sid=EXPIRED-YESTERDAY", **check)
+    assert expired["ok"] is False and "still unauthenticated (HTTP 401)" in expired["detail"]
+    # The check is stored with the cookie, as it is with a form login.
+    stored = client.get(f"/api/targets/{target.id}/auth").json()["config"]
+    assert stored["logged_in_url"] == check["logged_in_url"]
+    live = tried(kind="cookie", secret="sid=LIVE-SESSION-1", **check)
+    assert live["ok"] is True and "the logged-in check passed" in live["detail"]
+    assert "LIVE-SESSION" not in live["detail"]
+    # A header and a key are asked the same way.
+    assert tried(kind="header", secret="Bearer nope-nope-nope", **check)["ok"] is False
+    assert tried(kind="api_key", name="X-Api-Key", secret="nope-nope", **check)["ok"] is False
+    # Without a check it is as before — and says what that is worth.
+    unchecked = tried(kind="cookie", secret="sid=EXPIRED-YESTERDAY")
+    assert unchecked["ok"] is True
+    assert "not verified: no logged-in check is configured" in unchecked["detail"]
+
+
+def test_a_scan_says_when_its_session_was_never_verified(
+    client, db, make_user, login, make_project, site
+) -> None:
+    login(make_user(Role.ADMIN, email="admin@example.test"))
+    target = _ready_target(db, make_project, site)
+    client.put(
+        f"/api/targets/{target.id}/auth", json={"kind": "cookie", "secret": "sid=LIVE-SESSION-1"}
+    )
+    scan = _run_to_the_end(client, target.id)
+    assert scan["status"] == "completed", scan
+    login_stage = next(s for s in scan["timeline"] if s["key"] == "auth.login")
+    assert login_stage["state"] == "done"
+    assert "not verified: no logged-in check is configured" in login_stage["detail"]
+    assert "session" not in scan["partial_reason"]
+    # With the check, the stage has nothing to add.
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "cookie",
+            "secret": "sid=LIVE-SESSION-1",
+            "logged_in_url": f"http://localhost:{site}/account",
+        },
+    )
+    scan = _run_to_the_end(client, target.id)
+    login_stage = next(s for s in scan["timeline"] if s["key"] == "auth.login")
+    assert scan["status"] == "completed" and login_stage["detail"] == ""
+
+
+def test_a_scan_that_lost_its_session_is_partial_and_says_where(
+    client, db, make_user, login, make_project, site
+) -> None:
+    """The session was dropped, the one re-login failed, and the scan
+    completed with no partial reason."""
+    login(make_user(Role.ADMIN, email="admin@example.test"))
+    target = _ready_target(db, make_project, site)
+    _Site.drop_after = 3
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_url": f"http://localhost:{site}/login",
+            "username": "operator",
+            "secret": "pw-SECRET",
+        },
+    )
+    scan = _run_to_the_end(client, target.id)
+    assert scan["status"] == "completed", scan
+    assert "session lost at request" in scan["partial_reason"], scan["partial_reason"]
+    assert "re-login failed: login answered HTTP 503" in scan["partial_reason"]
+    assert "pw-SECRET" not in scan["partial_reason"]
+
+
+def test_a_stop_during_the_login_ends_the_scan_as_stopped_not_as_a_failed_login(
+    client, db, make_user, login, make_project, site
+) -> None:
+    from app.scanning import runner
+
+    login(make_user(Role.ADMIN, email="admin@example.test"))
+    target = _ready_target(db, make_project, site)
+    client.put(
+        f"/api/targets/{target.id}/auth",
+        json={
+            "kind": "form",
+            "login_url": f"http://localhost:{site}/login",
+            "username": "operator",
+            "secret": "pw-SECRET",
+        },
+    )
+
+    def stop_whatever_runs() -> None:
+        # Stop is pressed while the login page is being fetched.
+        runner._STOP_REQUESTED.update(runner._ACTIVE)
+
+    _Site.on_login_page = stop_whatever_runs
+    scan = _run_to_the_end(client, target.id)
+    assert scan["status"] == "cancelled", scan
+    assert "authentication failed" not in (scan["error"] or "")
+    assert scan["partial_reason"] == "stopped by a user"

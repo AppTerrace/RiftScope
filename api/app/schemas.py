@@ -321,6 +321,7 @@ class TargetAuthIn(BaseModel):
     location: Literal["header", "query"] = "header"
     # FORM
     login_url: str | None = Field(default=None, max_length=2048)
+    # With GET the fields are sent in the query, as a browser sends a GET form.
     login_method: Literal["POST", "GET"] = "POST"
     # How the credentials are sent: an HTML form's body, or the JSON an API
     # login (the call a JavaScript sign-in page makes) expects.
@@ -328,6 +329,9 @@ class TargetAuthIn(BaseModel):
     username_field: str = Field(default="username", max_length=128)
     password_field: str = Field(default="password", max_length=128)
     username: str = Field(default="", max_length=320)
+    # The logged-in check, for every kind: a URL only a signed-in user is
+    # served and, optionally, text that page then holds. It is asked before a
+    # scan and by Test login; without it the session stands unverified.
     logged_in_url: str | None = Field(default=None, max_length=2048)
     logged_in_contains: str = Field(default="", max_length=512)
     # Fetch the login page first to pick up hidden fields (CSRF tokens) + cookies.

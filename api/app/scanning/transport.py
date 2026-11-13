@@ -72,6 +72,14 @@ MIN_TOTAL_TIMEOUT = 5.0
 # How often a scan logs in again because the session looked lost, in all. More
 # than this is not a dropped session but a target that answers that way.
 MAX_RELOGINS = 5
+# How many logins may turn out not to have been needed — the path answered
+# "logged out" to the fresh session as well — before such answers are no
+# longer followed up. A target with many password-protected directories would
+# otherwise be logged in to once for each.
+MAX_NEEDLESS_RELOGINS = 10
+# How many pages a redirect led to are fetched to see whether they are a login
+# page (once each).
+MAX_LOGIN_PAGE_LOOKUPS = 10
 # How long a host's addresses are reused before it is looked up again (the
 # scope proxy keeps the same time, app/scanning/egress_proxy.py). A scan sends
 # nearly all its requests to one host; looking it up before each one put a
@@ -859,6 +867,19 @@ class ScopedHttpClient:
         # that way with a session too (a directory behind its own password).
         self.relogins = 0
         self._logged_out_anyway: set[str] = set()
+        # Logins that turned out not to have been needed (the path answers
+        # "logged out" to a fresh session too). They are not counted against
+        # the session, but they are not made without limit either.
+        self._needless_relogins = 0
+        self._not_followed_up = False
+        # Where the session was lost (the number of the request that showed
+        # it) and why, while it is lost; and the stretches it was lost for
+        # before a later login brought it back: (lost at, why, back at).
+        self._lost_at: int | None = None
+        self._lost_why = ""
+        self._session_gaps: list[tuple[int, str, int]] = []
+        # Pages a redirect led to, by path: whether each holds a login form.
+        self._login_pages: dict[str, bool] = {}
         # What the client keeps between requests so that each one does not
         # start from nothing: the addresses a host resolved to (host -> (stale
         # at, addresses)) and, for a caller that asked for it and closes the
@@ -912,10 +933,13 @@ class ScopedHttpClient:
         return len(self.records)
 
     def prepare(self) -> None:
-        """Log in before the first probe (form auth only; a no-op otherwise).
+        """Log in before the first probe — a form login — or, for credentials
+        that are sent as they are, run the target's logged-in check if it has
+        one.
 
-        Raises :class:`AuthError` if the login can't be completed, so the scan
-        fails loudly rather than silently running unauthenticated."""
+        Raises :class:`AuthError` if the login can't be completed or the check
+        does not pass, so the scan fails loudly rather than silently running
+        unauthenticated."""
         if self.auth is not None:
             self.auth.ensure_logged_in(self._login_send)
             # Captured session cookies are secrets too; refresh the scrubber.
@@ -958,36 +982,158 @@ class ScopedHttpClient:
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )
         resp = self._dispatch(method, url, headers, max_body)
-        # Session dropped mid-scan? Re-login once and retry the same request.
         auth = self.auth
         if auth is not None and self._looks_logged_out(auth, url, resp):
-            self.relogins += 1
-            auth.invalidate()
-            try:
-                auth.login(self._login_send)
-                self._scrub = auth.scrubber()
-            except AuthError:
-                return resp  # couldn't re-establish the session; return as-is
-            resp = self._dispatch(method, url, headers, max_body)
-            if auth.is_logged_out(resp.status, resp.headers, url):
-                # Fresh session, same answer: this path says so to everyone.
-                self._logged_out_anyway.add(urlsplit(url).path)
+            resp = self._log_in_again(auth, method, url, headers, max_body, resp)
         return resp
+
+    def _log_in_again(
+        self,
+        auth: AuthSession,
+        method: str,
+        url: str,
+        headers: dict[str, str] | None,
+        max_body: int,
+        resp: ScopedResponse,
+    ) -> ScopedResponse:
+        """The session was dropped mid-scan: establish it again and send the
+        same request once more. When that fails the session is lost, and said
+        to be — the next logged-out answer tries again, MAX_RELOGINS times in
+        all, rather than the scan quietly going on without one."""
+        if self.relogins >= MAX_RELOGINS:
+            self._session_lost(
+                f"the target answered as logged out again after {self.relogins} fresh logins"
+            )
+            return resp
+        if self._needless_relogins >= MAX_NEEDLESS_RELOGINS:
+            self._not_followed_up = True
+            return resp
+        seen_at = self.request_count
+        auth.invalidate()
+        try:
+            auth.login(self._login_send)
+        except AuthError as e:
+            self.relogins += 1
+            self._session_lost(f"re-login failed: {e}", seen_at)
+            return resp  # couldn't re-establish the session; return as-is
+        self._scrub = auth.scrubber()
+        resp = self._dispatch(method, url, headers, max_body)
+        if self._says_logged_out(auth, url, resp):
+            # Fresh session, same answer: this path says so to everyone. The
+            # login was not needed, and is not held against the session.
+            self._logged_out_anyway.add(urlsplit(url).path)
+            self._needless_relogins += 1
+        else:
+            self.relogins += 1
+        if self._lost_at is not None:
+            self._session_gaps.append((self._lost_at, self._lost_why, self.request_count))
+            self._lost_at = None
+        return resp
+
+    def _session_lost(self, why: str, at: int | None = None) -> None:
+        if self._lost_at is None:
+            self._lost_at = at if at is not None else self.request_count
+            self._lost_why = self._scrub(why)[:300]
 
     @property
     def session_unstable(self) -> bool:
         """The scan stopped logging in again: it had done so MAX_RELOGINS times."""
         return self.relogins >= MAX_RELOGINS
 
+    @property
+    def session_state(self) -> str:
+        """What became of the scan's session, in one word:
+
+        ``"none"``        the scan carries no credentials;
+        ``"verified"``    something showed the credentials are accepted — the
+                          logged-in check passed, or the login was answered
+                          with a session;
+        ``"unverified"``  the credentials are sent, and nothing shows that
+                          they are accepted (:attr:`session_note` says why);
+        ``"lost"``        the session was dropped and could not be
+                          established again: what was requested since then
+                          was requested without it."""
+        auth = self.auth
+        if auth is None or not auth.spec.active:
+            return "none"
+        if self._lost_at is not None:
+            return "lost"
+        if not auth.verified or self._not_followed_up:
+            return "unverified"
+        return "verified"
+
+    @property
+    def session_was_lost(self) -> bool:
+        """Whether the session was lost at some point of the run — also when
+        a later login brought it back."""
+        return self._lost_at is not None or bool(self._session_gaps)
+
+    @property
+    def session_note(self) -> str:
+        """What a reader of the scan should know about its session, as a
+        sentence ("" when there is nothing to say)."""
+        auth = self.auth
+        if auth is None or not auth.spec.active:
+            return ""
+        parts: list[str] = []
+        if self._lost_at is not None:
+            parts.append(f"session lost at request {self._lost_at}: {self._lost_why}")
+        for lost_at, why, back_at in self._session_gaps[:3]:
+            parts.append(
+                f"the session was lost at request {lost_at} ({why}) and established again "
+                f"at request {back_at}; the requests in between were sent without it"
+            )
+        if self._lost_at is None:
+            if not auth.verified and auth.unverified_reason:
+                parts.append(f"the session is not verified: {auth.unverified_reason}")
+            if self._not_followed_up:
+                parts.append(
+                    f"{self._needless_relogins} paths answered as logged out to a fresh session "
+                    "too; logged-out answers after that were not followed up with a login"
+                )
+        return "; ".join(parts)
+
     def _looks_logged_out(self, auth: AuthSession, url: str, resp: ScopedResponse) -> bool:
         """Whether to log in again because of this response. Not for a request
-        the credentials were not sent with, not for a path already seen to
-        answer this way with a fresh session, and not without limit."""
-        if not auth.carries_to(url) or not auth.is_logged_out(resp.status, resp.headers, url):
+        the credentials were not sent with, and not for a path already seen to
+        answer this way with a fresh session."""
+        if not auth.carries_to(url) or urlsplit(url).path in self._logged_out_anyway:
             return False
-        if urlsplit(url).path in self._logged_out_anyway:
+        return self._says_logged_out(auth, url, resp)
+
+    def _says_logged_out(self, auth: AuthSession, url: str, resp: ScopedResponse) -> bool:
+        """Whether ``resp`` says the session is gone: by its status, by leading
+        to the login, or by being the login form in place of the page."""
+        if auth.is_logged_out(resp.status, resp.headers, url, resp.text):
+            return True
+        return self._redirects_to_a_login_page(auth, url, resp)
+
+    def _redirects_to_a_login_page(self, auth: AuthSession, url: str, resp: ScopedResponse) -> bool:
+        """A redirect to a page that is not the configured login URL can still
+        be "please sign in": the login URL of an API login is not a page, and
+        a form's action is not the page that shows it. The page a redirect
+        leads to is looked at once (same origin only, and never more than
+        MAX_LOGIN_PAGE_LOOKUPS pages in a run): does it hold a login form?"""
+        if not auth.spec.is_form or not auth.established:
             return False
-        return self.relogins < MAX_RELOGINS
+        target = auth.redirect_target(resp.status, resp.headers, url)
+        if target is None or not auth.carries_to(target):
+            return False
+        path = urlsplit(target).path
+        known = self._login_pages.get(path)
+        if known is None:
+            if len(self._login_pages) >= MAX_LOGIN_PAGE_LOOKUPS or self.would_skip(target):
+                return False
+            self._login_pages[path] = False  # one look per path, whatever comes of it
+            try:
+                page = self._dispatch("GET", target)
+            except (EgressDenied, RequestFailed):
+                return False
+            known = 200 <= page.status < 300 and auth.is_login_page(
+                page.text, target, any_login_form=True
+            )
+            self._login_pages[path] = known
+        return known
 
     def would_skip(self, url: str) -> str | None:
         """Why the client would refuse ``url`` before any policy check — "excluded
@@ -1019,6 +1165,15 @@ class ScopedHttpClient:
         status, resp_headers, text, elapsed, ips = self._egress_send(
             method, send_url, headers or None, None, max_body
         )
+        if (
+            self.auth is not None
+            and "set-cookie" in resp_headers
+            and self.auth.carries_to(url)
+            and self.auth.absorb(resp_headers)
+        ):
+            # A session cookie the target renewed with this answer: the next
+            # request carries the new value, and the log masks it.
+            self._scrub = self.auth.scrubber()
         return ScopedResponse(
             url=send_url,
             status=status,

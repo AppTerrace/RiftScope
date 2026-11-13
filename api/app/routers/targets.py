@@ -529,7 +529,9 @@ def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
     )
     scrub = session.scrubber()
     try:
-        client.prepare()  # form login happens here (no-op for static kinds)
+        # The form login happens here; so does the logged-in check, for every
+        # kind of credential that has one. Either failing fails the test.
+        client.prepare()
         check_url = spec.logged_in_url or target.base_url
         resp = client.get(check_url)
     except AuthError as e:
@@ -545,8 +547,12 @@ def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
     # Captured cookies are secrets too; rebuild the scrubber before formatting.
     scrub = session.scrubber()
     opened = session.login_detail or "credentials applied"
-    detail = scrub(f"{opened}; check {check_url} → HTTP {resp.status}")
-    return TargetAuthTestOut(ok=ok, detail=detail)
+    detail = f"{opened}; check {check_url} → HTTP {resp.status}"
+    if ok and client.session_state == "unverified":
+        # The request was answered, which is all that is known: without a
+        # logged-in check, a public page answers an expired cookie just as well.
+        detail += f" — {client.session_note}"
+    return TargetAuthTestOut(ok=ok, detail=scrub(detail))
 
 
 # ── Per-target scan settings ─────────────────────────────────────────────────

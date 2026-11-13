@@ -157,6 +157,28 @@ describe("TargetAuthPanel", () => {
     });
   });
 
+  it("offers the logged-in check for a pasted cookie and sends it with a save and a test", async () => {
+    const calls = renderPanel({
+      kind: "cookie",
+      config: { logged_in_url: "https://shop.example.test/account", logged_in_contains: "" },
+      secret_set: true,
+      updated_at: null,
+    });
+    expect(await screen.findByLabelText("Logged-in check URL")).toHaveValue(
+      "https://shop.example.test/account",
+    );
+    await userEvent.type(screen.getByLabelText("Expected text on that page"), "Sign out");
+    await userEvent.click(screen.getByRole("button", { name: "Test login" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const wanted = {
+      kind: "cookie",
+      logged_in_url: "https://shop.example.test/account",
+      logged_in_contains: "Sign out",
+    };
+    expect(tests(calls)[0]?.body).toMatchObject(wanted);
+    expect(saves(calls)[0]?.body).toMatchObject(wanted);
+  });
+
   it("shows the option to fetch the login page for an HTML form login", async () => {
     renderPanel(FORM_LOGIN);
     expect(await screen.findByRole("switch", { name: "Fetch the login page first" })).toBeChecked();

@@ -148,9 +148,10 @@ def test_path_exclusion_cannot_be_dodged_by_encoding() -> None:
         "https://t/%61dmin/users",  # percent-encoded
         "https://t/public/../admin/",  # dot segments
         "https://t/api/internal/keys",
+        "https://t/Admin",  # many servers do not tell letter case apart
     ):
         assert path_is_excluded(url, prefixes), url
-    for url in ("https://t/", "https://t/api/public", "https://t/Admin", "https://t/api/internal"):
+    for url in ("https://t/", "https://t/api/public", "https://t/api/internal"):
         assert path_is_excluded(url, prefixes) is None, url
     assert path_is_excluded("https://t/admin", ()) is None
 
