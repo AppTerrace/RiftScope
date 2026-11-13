@@ -34,16 +34,20 @@ RUN npm init -y >/dev/null \
 # bundle, or RS_NUCLEI_TEMPLATES_DIR), so nothing is fetched at scan time.
 # Best-effort on egress: without it the engine reports unavailable and the
 # baseline checks still run. Mirrors deploy/Dockerfile.api.
+# The checksum is the one the release publishes for this file
+# (nuclei_${NUCLEI_VERSION}_checksums.txt); change it with the version.
 ARG NUCLEI_VERSION=3.11.1
+ARG NUCLEI_SHA256=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
 RUN set -eux; \
     if curl -fsSL -o /tmp/nuclei.zip \
-      "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip"; then \
+      "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" \
+       && echo "${NUCLEI_SHA256}  /tmp/nuclei.zip" | sha256sum -c -; then \
         python3 -c "import zipfile; zipfile.ZipFile('/tmp/nuclei.zip').extract('nuclei','/usr/local/bin')"; \
         chmod +x /usr/local/bin/nuclei; \
-        rm -f /tmp/nuclei.zip; \
     else \
-        echo "WARNING: Nuclei was not installed (no build-time egress). The Nuclei engine will be unavailable until the image is rebuilt with network access; baseline checks are unaffected."; \
-    fi
+        echo "WARNING: Nuclei was not installed (no build-time egress, or the download is not the release it should be). The Nuclei engine will be unavailable until the image is rebuilt with network access; baseline checks are unaffected."; \
+    fi; \
+    rm -f /tmp/nuclei.zip
 
 # APK deep analysis (optional): jadx and apktool decompile an uploaded APK so
 # its code can be reviewed and its API paths read (app/apk/decompile.py). Both
