@@ -20,6 +20,10 @@ import {
 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
+import { percent, type Period } from "./impact";
+import { ImpactPanel } from "./ImpactPanel";
+import { PromptPreview } from "./PromptPreview";
+
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
   Badge,
@@ -30,6 +34,7 @@ import {
   EmptyState,
   ErrorState,
   Field,
+  inputClass,
   Panel,
   PanelBody,
   PanelHeader,
@@ -55,11 +60,21 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import { dateTime } from "@/lib/format";
 import { CATALOG_STATUS, DATA_SENSITIVITY } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import { useDebounced } from "@/lib/useDebounced";
-import type { AgentKind, AiAgent, AiProposal, AiStatus, ProposalStatus } from "@/lib/types_ext";
+import type {
+  AgentKind,
+  AiAgent,
+  AiAgentStats,
+  AiBatchResult,
+  AiProposal,
+  AiStats,
+  AiStatus,
+  ProposalStatus,
+} from "@/lib/types_ext";
 import type { DataSensitivity, Project, FindingRow, SpecDocumentDetail } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 
@@ -86,6 +101,7 @@ export function AiConsolePage() {
   const { can } = useAuth();
   const canApprove = can("ai:approve");
   const [filter, setFilter] = useState<ProposalStatus | "all">("pending");
+  const [days, setDays] = useState<Period>(30);
 
   const statusQ = useQuery({ queryKey: ["ai-status"], queryFn: () => api.get<AiStatus>("/ai") });
   const agentsQ = useQuery({ queryKey: ["ai-agents"], queryFn: () => api.get<AiAgent[]>("/ai/agents") });
@@ -93,6 +109,16 @@ export function AiConsolePage() {
     queryKey: ["ai-proposals"],
     queryFn: () => api.get<AiProposal[]>("/ai/proposals?limit=200"),
   });
+
+  const statsQ = useQuery({
+    queryKey: ["ai-stats", days],
+    queryFn: () => api.get<AiStats>(`/ai/stats?days=${days}`),
+    placeholderData: keepPreviousData,
+  });
+  const agentStats = useMemo(
+    () => new Map((statsQ.data?.agents ?? []).map((a) => [a.kind, a])),
+    [statsQ.data],
+  );
 
   const s = statusQ.data;
   const all = useMemo(() => proposalsQ.data ?? [], [proposalsQ.data]);
@@ -184,6 +210,13 @@ export function AiConsolePage() {
           />
         </div>
 
+        <ImpactPanel
+          stats={statsQ.data}
+          error={statsQ.isError ? (statsQ.error as Error) : null}
+          days={days}
+          onDays={setDays}
+        />
+
         {/* Agents */}
         <Panel>
           <PanelHeader eyebrow="Agents" title="Propose-only agents" />
@@ -202,6 +235,7 @@ export function AiConsolePage() {
                         <Badge tone="outline" mono>{a.subject_type}</Badge>
                       </div>
                       <p className="mt-0.5 text-xs text-fg-muted">{a.description}</p>
+                      <AgentRecord agent={a} stats={agentStats.get(a.kind)} days={days} />
                     </div>
                   </div>
                 );
@@ -255,6 +289,23 @@ export function AiConsolePage() {
 }
 
 /* ── pieces ──────────────────────────────────────────────────────────────── */
+
+/** An agent's track record in the period: how often a person accepted what it
+ *  proposed, and the minutes one accepted proposal is counted as saving. */
+function AgentRecord({ agent, stats, days }: { agent: AiAgent; stats: AiAgentStats | undefined; days: number }) {
+  if (!stats) return null;
+  const minutes = stats.minutes_each || agent.minutes_saved;
+  return (
+    <p className="mt-1.5 font-mono text-2xs text-fg-subtle">
+      {stats.proposed === 0
+        ? `No proposals in ${days} days`
+        : `${stats.proposed} proposed · ${
+            stats.acceptance_rate === null ? "none decided" : `${percent(stats.acceptance_rate)} accepted`
+          }`}
+      {minutes ? ` · ${minutes} min each` : ""}
+    </p>
+  );
+}
 
 function StatTile({ label, value, sub, loading }: { label: string; value: ReactNode; sub: ReactNode; loading?: boolean }) {
   return (
@@ -454,7 +505,7 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
     onSuccess: (updated) => {
       qc.invalidateQueries({ queryKey: ["ai-proposals"] });
       // The applied change may touch findings/scans/resolutions — refresh broadly.
-      for (const key of [["findings"], ["scans"], ["resolutions"], ["ai-status"]]) {
+      for (const key of [["findings"], ["scans"], ["resolutions"], ["ai-status"], ["ai-stats"]]) {
         qc.invalidateQueries({ queryKey: key });
       }
       toast(
@@ -502,9 +553,11 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
           </button>
           {p.status === "pending" && canApprove && (
             <>
-              <Button size="sm" variant="danger" loading={decide.isPending && decide.variables?.action === "reject"} onClick={() => decide.mutate({ action: "reject" })}>
-                <X /> Reject
-              </Button>
+              <RejectButton
+                title={p.title}
+                loading={decide.isPending && decide.variables?.action === "reject"}
+                onReject={(note) => decide.mutate({ action: "reject", note })}
+              />
               <Button size="sm" variant="primary" loading={decide.isPending && decide.variables?.action === "approve"} onClick={() => decide.mutate({ action: "approve" })}>
                 <Check /> Approve
               </Button>
@@ -548,6 +601,76 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
         </div>
       )}
     </div>
+  );
+}
+
+/** Reasons a reviewer can pick in one click; the note stays free text. */
+const REJECT_REASONS = [
+  "Not supported by the evidence",
+  "The rating is wrong",
+  "Already handled another way",
+  "Does not apply to this target",
+];
+
+/** Rejecting asks why, once. The reason is optional, is kept on the proposal
+ *  and goes into the oversight record: what people decline, and why, is how
+ *  the agents' prompts and rules get better. */
+function RejectButton({ title, loading, onReject }: { title: string; loading: boolean; onReject: (note: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) setNote("");
+      }}
+    >
+      <Button size="sm" variant="danger" loading={loading} onClick={() => setOpen(true)}>
+        <X /> Reject
+      </Button>
+      <DialogContent
+        title="Reject this proposal"
+        description={`“${title}” will change nothing. A reason is optional; it is kept with the decision.`}
+        footer={
+          <>
+            <DialogClose asChild><Button size="sm">Cancel</Button></DialogClose>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => {
+                onReject(note.trim());
+                setOpen(false);
+                setNote("");
+              }}
+            >
+              Reject proposal
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div role="group" aria-label="Common reasons" className="flex flex-wrap gap-1.5">
+            {REJECT_REASONS.map((r) => (
+              <Button key={r} size="sm" aria-pressed={note === r} onClick={() => setNote(note === r ? "" : r)}>
+                {r}
+              </Button>
+            ))}
+          </div>
+          <Field id="ai-reject-note" label="Reason">
+            <textarea
+              id="ai-reject-note"
+              rows={3}
+              maxLength={2000}
+              className={cn(inputClass, "h-auto min-h-[4.5rem] resize-y py-1.5 leading-5")}
+              placeholder="What was wrong with it"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </Field>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -671,15 +794,41 @@ function computeOptions(
 
 /* ── New proposal ────────────────────────────────────────────────────────── */
 
+/** How many findings one whole-project request proposes for. */
+const BATCH_SIZE = 25;
+
+function batchOutcome(r: AiBatchResult): { title: string; description: string; tone: "success" | "error" | "default" } {
+  const n = r.created.length;
+  const notes: string[] = [];
+  const [firstFailure] = r.failed;
+  if (firstFailure) {
+    notes.push(
+      `${r.failed.length} could not be proposed for (${firstFailure.error}${r.failed.length > 1 ? ", …" : ""}).`,
+    );
+  }
+  if (r.stopped) notes.push(`Stopped early: ${r.stopped}.`);
+  if (r.remaining > 0) notes.push(`${r.remaining} more ${r.remaining === 1 ? "finding is" : "findings are"} eligible: run it again for the rest.`);
+  if (n > 0) notes.unshift("Each one waits below for its own decision.");
+  return {
+    title: n === 0 ? "No proposals were generated" : `${n} proposal${n === 1 ? "" : "s"} generated`,
+    description: notes.join(" "),
+    tone: n > 0 ? "success" : r.failed.length || r.stopped ? "error" : "default",
+  };
+}
+
 function NewProposalButton({ agents, enabled }: { agents: AiAgent[]; enabled: boolean }) {
   const { can } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [agent, setAgent] = useState<AgentKind | "">("");
   const [subjectId, setSubjectId] = useState("");
+  // One subject, or every eligible finding of a project (agents that can).
+  const [scope, setScope] = useState<"one" | "project">("one");
+  const [projectId, setProjectId] = useState("");
 
   const dialogAgents = agents.filter((a) => ["finding", "project", "target"].includes(a.subject_type));
   const selected = dialogAgents.find((a) => a.kind === agent);
+  const whole = scope === "project" && !!selected?.batchable;
 
   // A finding is picked from a search the server runs: the most urgent matches,
   // not every finding there is.
@@ -689,25 +838,55 @@ function NewProposalButton({ agents, enabled }: { agents: AiAgent[]; enabled: bo
     queryKey: ["findings", "search", findingQuery, FINDING_CHOICES],
     queryFn: () =>
       api.getPage<FindingRow>(`/findings?q=${encodeURIComponent(findingQuery)}&limit=${FINDING_CHOICES}`),
-    enabled: open && selected?.subject_type === "finding",
+    enabled: open && !whole && selected?.subject_type === "finding",
     placeholderData: keepPreviousData,
   });
   const projectsQ = useQuery({ queryKey: ["projects"], queryFn: () => api.get<Project[]>("/projects"), enabled: open });
   const targetsQ = useQuery({ queryKey: ["targets"], queryFn: () => api.get<TargetRow[]>("/targets"), enabled: open });
+  const eligibleQ = useQuery({
+    queryKey: ["ai-batch", agent, projectId],
+    queryFn: () => api.get<{ eligible: number }>(`/ai/batch?agent=${agent}&project_id=${projectId}`),
+    enabled: open && whole && !!projectId,
+    staleTime: 0,
+  });
+  const count = eligibleQ.data?.eligible ?? 0;
 
   const options = computeOptions(selected, findingsQ.data?.items, projectsQ.data, targetsQ.data);
+
+  const reset = () => {
+    setAgent("");
+    setSubjectId("");
+    setScope("one");
+    setProjectId("");
+    setFindingSearch("");
+  };
+  const refresh = () => {
+    for (const key of [["ai-proposals"], ["ai-stats"], ["ai-batch"]]) qc.invalidateQueries({ queryKey: key });
+  };
 
   const create = useMutation({
     mutationFn: () => api.post<AiProposal>("/ai/proposals", { agent, subject_id: subjectId }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["ai-proposals"] });
+      refresh();
       setOpen(false);
-      setAgent("");
-      setSubjectId("");
+      reset();
       toast("Proposal generated", { tone: "success", description: "Review it below, then approve or reject." });
     },
     onError: (e) => toast("Couldn't generate proposal", { tone: "error", description: (e as ApiError).message }),
   });
+  const batch = useMutation({
+    mutationFn: () =>
+      api.post<AiBatchResult>("/ai/batch", { agent, project_id: projectId, limit: BATCH_SIZE }),
+    onSuccess: (result) => {
+      refresh();
+      setOpen(false);
+      reset();
+      const { title, description, tone } = batchOutcome(result);
+      toast(title, { tone, description });
+    },
+    onError: (e) => toast("Couldn't generate proposals", { tone: "error", description: (e as ApiError).message }),
+  });
+  const failure = (whole ? batch.error : create.error) as ApiError | null;
 
   if (!can("ai:propose")) return null;
 
@@ -716,27 +895,34 @@ function NewProposalButton({ agents, enabled }: { agents: AiAgent[]; enabled: bo
       open={open}
       onOpenChange={(o) => {
         setOpen(o);
-        if (!o) { setAgent(""); setSubjectId(""); setFindingSearch(""); create.reset(); }
+        if (!o) { reset(); create.reset(); batch.reset(); }
       }}
     >
       <Button variant="primary" disabled={!enabled} onClick={() => setOpen(true)}>
         <Sparkles /> Propose with AI
       </Button>
       <DialogContent
+        className="max-w-[560px]"
         title="Propose with AI"
         description="Pick an agent and a subject. The AI drafts a suggestion; you approve or reject it."
         footer={
           <>
             <DialogClose asChild><Button size="sm">Cancel</Button></DialogClose>
-            <Button size="sm" variant="primary" loading={create.isPending} disabled={!agent || !subjectId} onClick={() => create.mutate()}>
-              Generate proposal
-            </Button>
+            {whole ? (
+              <Button size="sm" variant="primary" loading={batch.isPending} disabled={!projectId || count === 0} onClick={() => batch.mutate()}>
+                {count ? `Propose for ${Math.min(count, BATCH_SIZE)} finding${Math.min(count, BATCH_SIZE) === 1 ? "" : "s"}` : "Generate proposals"}
+              </Button>
+            ) : (
+              <Button size="sm" variant="primary" loading={create.isPending} disabled={!agent || !subjectId} onClick={() => create.mutate()}>
+                Generate proposal
+              </Button>
+            )}
           </>
         }
       >
         <div className="space-y-4">
           <Field id="ai-agent" label="Agent">
-            <Select value={agent} onValueChange={(v) => { setAgent(v as AgentKind); setSubjectId(""); }}>
+            <Select value={agent} onValueChange={(v) => { setAgent(v as AgentKind); setSubjectId(""); setScope("one"); setProjectId(""); }}>
               <SelectTrigger id="ai-agent"><SelectValue placeholder="Choose an agent" /></SelectTrigger>
               <SelectContent>
                 {dialogAgents.map((a) => (
@@ -745,34 +931,78 @@ function NewProposalButton({ agents, enabled }: { agents: AiAgent[]; enabled: bo
               </SelectContent>
             </Select>
           </Field>
-          {selected?.subject_type === "finding" && (
-            <SearchInput
-              label="Search findings"
-              placeholder="Search title, CWE, CVE, endpoint, target"
-              value={findingSearch}
-              onChange={(q) => {
-                setFindingSearch(q);
-                setSubjectId("");
-              }}
+          {selected?.batchable && (
+            <Segmented<"one" | "project">
+              label="Propose for"
+              value={scope}
+              onChange={(v) => { setScope(v); setSubjectId(""); setProjectId(""); }}
+              options={[
+                { value: "one", label: "One finding" },
+                { value: "project", label: "A whole project" },
+              ]}
             />
           )}
-          {selected && (
-            <Field id="ai-subject" label={selected.subject_type === "finding" ? "Finding" : selected.subject_type === "project" ? "Project" : "Target"}>
-              <Select value={subjectId} onValueChange={setSubjectId}>
-                <SelectTrigger id="ai-subject"><SelectValue placeholder={`Choose a ${selected.subject_type}`} /></SelectTrigger>
-                <SelectContent className="max-h-72">
-                  {options.length === 0 ? (
-                    <div className="px-2 py-3 text-center text-xs text-fg-subtle">Nothing available</div>
-                  ) : (
-                    options.map((o) => <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>)
-                  )}
-                </SelectContent>
-              </Select>
-            </Field>
+          {whole ? (
+            <>
+              <Field id="ai-batch-project" label="Project">
+                <Select value={projectId} onValueChange={setProjectId}>
+                  <SelectTrigger id="ai-batch-project"><SelectValue placeholder="Choose a project" /></SelectTrigger>
+                  <SelectContent className="max-h-72">
+                    {(projectsQ.data ?? []).length === 0 ? (
+                      <div className="px-2 py-3 text-center text-xs text-fg-subtle">Nothing available</div>
+                    ) : (
+                      (projectsQ.data ?? []).map((e) => <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>)
+                    )}
+                  </SelectContent>
+                </Select>
+              </Field>
+              {projectId && (
+                <p role="status" className="text-sm text-fg-muted">
+                  {eligibleQ.isPending
+                    ? "Counting the findings…"
+                    : eligibleQ.isError
+                      ? (eligibleQ.error as ApiError).message
+                      : count === 0
+                        ? "No finding in this project needs one: each is decided, already has what this agent proposes, or has a proposal waiting."
+                        : `${count} open finding${count === 1 ? "" : "s"} would get a proposal${
+                            count > BATCH_SIZE ? `; the ${BATCH_SIZE} most severe go first` : ""
+                          }. Each proposal waits for its own decision: nothing is approved for you.`}
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              {selected?.subject_type === "finding" && (
+                <SearchInput
+                  label="Search findings"
+                  placeholder="Search title, CWE, CVE, endpoint, target"
+                  value={findingSearch}
+                  onChange={(q) => {
+                    setFindingSearch(q);
+                    setSubjectId("");
+                  }}
+                />
+              )}
+              {selected && (
+                <Field id="ai-subject" label={selected.subject_type === "finding" ? "Finding" : selected.subject_type === "project" ? "Project" : "Target"}>
+                  <Select value={subjectId} onValueChange={setSubjectId}>
+                    <SelectTrigger id="ai-subject"><SelectValue placeholder={`Choose a ${selected.subject_type}`} /></SelectTrigger>
+                    <SelectContent className="max-h-72">
+                      {options.length === 0 ? (
+                        <div className="px-2 py-3 text-center text-xs text-fg-subtle">Nothing available</div>
+                      ) : (
+                        options.map((o) => <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>)
+                      )}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+              {agent && subjectId && <PromptPreview key={`${agent}:${subjectId}`} agent={agent} subjectId={subjectId} />}
+            </>
           )}
-          {create.isError && (
+          {failure && (
             <p role="alert" className="border-l-2 border-danger bg-danger-weak px-3 py-2 text-sm text-fg">
-              {(create.error as ApiError).message}
+              {failure.message}
             </p>
           )}
         </div>

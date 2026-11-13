@@ -65,6 +65,12 @@ class Agent(ABC):
     schema_hint: str
     output_model: type[BaseModel]
     max_output_tokens: int = 1500
+    # Minutes of a person's work that an accepted proposal stands in for. An
+    # estimate, used only for the console's "time saved" figure and shown
+    # beside it; an installation sets its own with RS_AI_MINUTES_SAVED.
+    minutes_saved: int = 10
+    # Whether ``candidates`` can name the subjects of a whole project.
+    batchable: bool = False
 
     # ── proposing ────────────────────────────────────────────────────────────
     @abstractmethod
@@ -97,6 +103,12 @@ class Agent(ABC):
         the agent is advisory, or its apply is gated again downstream.
         """
         return None
+
+    def candidates(self, db: Session, project_id: uuid.UUID) -> list[uuid.UUID]:
+        """The subjects in a project that a proposal would be worth making for,
+        most urgent first — what "propose for the whole project" works through.
+        Only for agents that set ``batchable``."""
+        raise AgentError(f"the {self.title.lower()} agent proposes for one subject at a time")
 
     # ── asking a model ───────────────────────────────────────────────────────
     def batches(self, inp: AgentInput) -> list[AgentInput]:

@@ -40,6 +40,7 @@ class ReporterAgent(Agent):
     apply_permission = Permission.REPORTS_READ
     output_model = ReporterOut
     max_output_tokens = 1800
+    minutes_saved = 45
     task_instructions = (
         "Draft a concise executive summary for an authorized penetration-test "
         "project, written for a non-technical leadership audience. Use only the "

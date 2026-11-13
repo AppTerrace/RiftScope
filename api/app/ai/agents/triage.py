@@ -13,6 +13,7 @@ from collections import Counter
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app import audit, triage
@@ -20,11 +21,17 @@ from app.ai.agents.base import Agent, AgentError, AgentInput, lock_row
 from app.ai.redaction import redact
 from app.ai.types import AgentKind
 from app.config import get_settings
-from app.enums import Confidence, FindingStatus, Priority, Severity
+from app.enums import OPEN_FINDING_STATUSES, Confidence, FindingStatus, Priority, Severity
 from app.models import Finding
 from app.rbac import Permission
 from app.scanning import cvss4
 from app.triage import propose_priority
+
+
+def severity_rank():
+    """An ORDER BY term that puts the most severe findings first."""
+    order = (Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO)
+    return case({sev: i for i, sev in enumerate(order)}, value=Finding.severity, else_=len(order))
 
 
 class TriageOut(BaseModel):
@@ -43,6 +50,8 @@ class TriageAgent(Agent):
     subject_type = "finding"
     apply_permission = Permission.FINDINGS_TRIAGE
     output_model = TriageOut
+    minutes_saved = 10
+    batchable = True
     task_instructions = (
         "You are rating one security finding for an authorized penetration test. From "
         "the finding's metadata and redacted evidence, propose a CVSS v4.0 base vector, "
@@ -90,6 +99,21 @@ class TriageAgent(Agent):
             data_blocks=blocks,
             context=context,
             redaction=dict(counts),
+        )
+
+    def candidates(self, db: Session, project_id: uuid.UUID) -> list[uuid.UUID]:
+        """Findings still being worked whose severity nobody has confirmed: a
+        rating proposal for a confirmed one would be refused on approval."""
+        return list(
+            db.scalars(
+                select(Finding.id)
+                .where(
+                    Finding.project_id == project_id,
+                    Finding.status.in_(OPEN_FINDING_STATUSES),
+                    Finding.severity_confirmed.is_(False),
+                )
+                .order_by(severity_rank(), Finding.created_at, Finding.id)
+            )
         )
 
     def heuristic(self, inp: AgentInput) -> dict:

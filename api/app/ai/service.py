@@ -7,10 +7,11 @@ the hash-chained audit log. Nothing here sends scan traffic.
 
 from __future__ import annotations
 
+import statistics
 import time
 import uuid
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -25,6 +26,7 @@ from app.ai.providers import (
     AiDisabled,
     AiMode,
     InvalidModelOutput,
+    ModelRefused,
     Provider,
     ProviderError,
     current_mode,
@@ -34,7 +36,7 @@ from app.ai.redaction import credential_scrubber, scrub_input, scrub_text
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import Settings, get_settings
 from app.enums import ResolutionStack
-from app.models import AiProposal, ResolutionGuide, User
+from app.models import AiProposal, Project, ResolutionGuide, User
 from app.reporting.textsafe import scrub as storable
 from app.scanning.auth import Scrubber
 
@@ -105,7 +107,12 @@ def _validated(agent: Agent, data: dict) -> dict:
 
 
 def _ask_model(
-    agent: Agent, inp: AgentInput, provider: Provider, scrubber: Scrubber, settings: Settings
+    agent: Agent,
+    inp: AgentInput,
+    provider: Provider,
+    scrubber: Scrubber,
+    settings: Settings,
+    deadline: float | None = None,
 ) -> tuple[dict, str, dict, int]:
     """Ask the model for each of the agent's batches and merge the validated
     answers. Returns (payload, model name, usage, credentials masked in prompts).
@@ -113,9 +120,11 @@ def _ask_model(
     The whole exchange is bounded by ``ai_total_timeout_s`` and each call by
     ``ai_timeout_s``. If the model fails or time runs out after some batches
     were answered, what was answered is kept and the proposal says so; if
-    nothing was, the error is raised.
+    nothing was, the error is raised. A caller that is itself working through
+    several proposals passes the ``deadline`` they share.
     """
-    deadline = time.monotonic() + settings.ai_total_timeout_s
+    own = time.monotonic() + settings.ai_total_timeout_s
+    deadline = own if deadline is None else min(own, deadline)
     batches = agent.batches(inp)
     parts: list[dict] = []
     usage: Counter[str] = Counter()
@@ -155,7 +164,14 @@ def _ask_model(
     return merged, model_name, dict(usage), masked
 
 
-def propose(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID, actor: User) -> AiProposal:
+def propose(
+    db: Session,
+    agent_kind: AgentKind,
+    subject_id: uuid.UUID,
+    actor: User,
+    *,
+    deadline: float | None = None,
+) -> AiProposal:
     """Produce one proposal (model- or heuristic-backed) and store it as PENDING."""
     settings = get_settings()
     mode = current_mode(settings)  # raises AiConfigError
@@ -177,7 +193,7 @@ def propose(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID, actor: Us
     if mode in MODEL_MODES:
         provider = model_provider(settings)
         merged, model_name, usage, masked_in_prompt = _ask_model(
-            agent, inp, provider, scrubber, settings
+            agent, inp, provider, scrubber, settings, deadline
         )
         masked += masked_in_prompt
     else:  # HEURISTIC
@@ -226,6 +242,291 @@ def propose(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID, actor: Us
     db.commit()
     db.refresh(proposal)
     return proposal
+
+
+def _effective_mode(db: Session, settings: Settings) -> AiMode:
+    """The mode a proposal made now would be answered in: what is configured,
+    unless the license leaves model-backed proposals out. Raises AiConfigError
+    for a broken configuration and AiDisabled when the layer is off."""
+    mode = current_mode(settings)
+    if mode == AiMode.DISABLED:
+        raise AiDisabled("the AI layer is disabled")
+    if mode in MODEL_MODES and not entitlements.current(db).has(entitlements.Feature.AI_MODELS):
+        return AiMode.HEURISTIC
+    return mode
+
+
+def preview(db: Session, agent_kind: AgentKind, subject_id: uuid.UUID) -> dict:
+    """What a proposal for this subject would hand a model, as it would be sent:
+    gathered, redacted, stored credentials masked, fenced as data.
+
+    It runs the same steps as ``propose`` up to the model call and stops there:
+    no model is asked and nothing is stored. An agent that asks in several
+    calls shows the first, and says how many there would be.
+    """
+    settings = get_settings()
+    mode = _effective_mode(db, settings)
+    agent = get_agent(agent_kind)
+    inp = agent.gather(db, subject_id)
+    scrubber = credential_scrubber(db, inp.project_id)
+    masked = scrub_input(inp, scrubber)
+    batches = agent.batches(inp) or [inp]
+    prompt = agent.build_prompt(batches[0])
+    system, in_system = scrub_text(prompt.system, scrubber)
+    user, in_user = scrub_text(prompt.user, scrubber)
+    masked += in_system + in_user
+    redaction = dict(inp.redaction)
+    if masked:
+        redaction["credential"] = masked
+    return {
+        "agent": agent_kind,
+        "mode": mode.value,
+        "model_called": mode in MODEL_MODES,
+        "leaves_installation": mode == AiMode.ANTHROPIC,
+        "system": system,
+        "user": user,
+        "calls": len(batches),
+        "redaction": redaction,
+    }
+
+
+# ── a whole project at once ────────────────────────────────────────────────────
+
+# The most proposals one batch request makes. Each still waits, on its own, for
+# a person's decision.
+BATCH_MAX = 50
+
+
+def batch_eligible(db: Session, agent_kind: AgentKind, project_id: uuid.UUID) -> list[uuid.UUID]:
+    """The subjects in a project a batch would propose for, most urgent first:
+    the agent's candidates, less those that already have a proposal waiting."""
+    agent = get_agent(agent_kind)
+    if not agent.batchable:
+        raise AgentError(f"the {agent.title.lower()} agent proposes for one subject at a time")
+    if db.get(Project, project_id) is None:
+        raise AgentError("project not found")
+    waiting = set(
+        db.scalars(
+            select(AiProposal.subject_id).where(
+                AiProposal.agent == agent_kind,
+                AiProposal.status == ProposalStatus.PENDING,
+                AiProposal.project_id == project_id,
+            )
+        )
+    )
+    return [i for i in agent.candidates(db, project_id) if i not in waiting]
+
+
+def propose_batch(
+    db: Session, agent_kind: AgentKind, project_id: uuid.UUID, actor: User, *, limit: int
+) -> dict:
+    """Make a proposal for each eligible subject in a project, up to ``limit``.
+
+    Every one is an ordinary proposal: stored as PENDING, audited, and decided
+    by a person one at a time. The whole request shares one time budget
+    (``ai_total_timeout_s``); what did not fit is reported as ``remaining`` and
+    a second request picks up there. A subject that cannot be proposed for is
+    reported and skipped; a model that stops answering ends the batch.
+    """
+    settings = get_settings()
+    _effective_mode(db, settings)  # off or misconfigured: say so once, not per subject
+    eligible = batch_eligible(db, agent_kind, project_id)
+    deadline = time.monotonic() + settings.ai_total_timeout_s
+    created: list[AiProposal] = []
+    failed: list[dict] = []
+    stopped = ""
+    for subject_id in eligible[: max(1, min(limit, BATCH_MAX))]:
+        if deadline - time.monotonic() < _MIN_CALL_S:
+            stopped = f"the {settings.ai_total_timeout_s}s time budget ran out"
+            break
+        try:
+            created.append(propose(db, agent_kind, subject_id, actor, deadline=deadline))
+        except (AgentError, InvalidModelOutput, ModelRefused) as e:
+            # About this subject: it changed, or the model's answer for it was
+            # unusable or withheld.
+            db.rollback()
+            failed.append({"subject_id": subject_id, "error": str(e)})
+        except ProviderError as e:
+            # About the model: the next subject would meet the same failure.
+            db.rollback()
+            failed.append({"subject_id": subject_id, "error": str(e)})
+            stopped = "the model stopped answering"
+            break
+    return {
+        "created": created,
+        "failed": failed,
+        "eligible": len(eligible),
+        "remaining": len(eligible) - len(created),
+        "stopped": stopped,
+    }
+
+
+# ── what the layer has done ────────────────────────────────────────────────────
+
+_ACCEPTED = (ProposalStatus.APPLIED, ProposalStatus.APPROVED)
+
+
+def minutes_for(agent: Agent, settings: Settings) -> int:
+    """Minutes of a person's work one accepted proposal of this agent stands in
+    for: the installation's own figure when it set one, else the agent's."""
+    own = settings.ai_minutes_saved.get(agent.kind.value)
+    return (
+        own
+        if isinstance(own, int) and not isinstance(own, bool) and own >= 0
+        else (agent.minutes_saved)
+    )
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def _minutes_between(start: datetime, end: datetime | None) -> float | None:
+    if end is None:
+        return None
+    return max(0.0, (end - start).total_seconds() / 60)
+
+
+def stats(db: Session, *, days: int, settings: Settings | None = None) -> dict:
+    """What the AI layer did with the proposals made in the last ``days`` days.
+
+    Everything but ``minutes_saved`` is counted from stored proposals. That one
+    is an estimate — accepted proposals times ``minutes_for`` their agent — and
+    the response carries the minutes it assumed, so the figure can be checked.
+    """
+    s = settings or get_settings()
+    since = datetime.now(UTC) - timedelta(days=days)
+    rows = db.execute(
+        select(
+            AiProposal.agent,
+            AiProposal.status,
+            AiProposal.mode,
+            AiProposal.redaction,
+            AiProposal.usage,
+            AiProposal.created_at,
+            AiProposal.reviewed_at,
+        ).where(AiProposal.created_at >= since)
+    ).all()
+
+    per_agent: dict[AgentKind, Counter[str]] = {kind: Counter() for kind in AgentKind}
+    decision_minutes: list[float] = []
+    masked = hosted = tokens_in = tokens_out = 0
+    for agent, status_, mode, redaction, usage, created_at, reviewed_at in rows:
+        c = per_agent[AgentKind(agent)]
+        c["proposed"] += 1
+        if status_ in _ACCEPTED:
+            c["accepted"] += 1
+        elif status_ == ProposalStatus.REJECTED:
+            c["rejected"] += 1
+        else:
+            c["pending"] += 1
+        if status_ != ProposalStatus.PENDING:
+            took = _minutes_between(created_at, reviewed_at)
+            if took is not None:
+                decision_minutes.append(took)
+        masked += sum(_count(v) for v in (redaction or {}).values())
+        hosted += mode == AiMode.ANTHROPIC.value
+        tokens_in += _count((usage or {}).get("input_tokens"))
+        tokens_out += _count((usage or {}).get("output_tokens"))
+
+    def rate(c: Counter[str]) -> float | None:
+        decided = c["accepted"] + c["rejected"]
+        return round(c["accepted"] / decided, 4) if decided else None
+
+    agents = []
+    total: Counter[str] = Counter()
+    minutes_saved = 0
+    for kind, c in per_agent.items():
+        each = minutes_for(get_agent(kind), s)
+        saved = c["accepted"] * each
+        minutes_saved += saved
+        total.update(c)
+        agents.append(
+            {
+                "kind": kind,
+                "proposed": c["proposed"],
+                "pending": c["pending"],
+                "accepted": c["accepted"],
+                "rejected": c["rejected"],
+                "acceptance_rate": rate(c),
+                "minutes_each": each,
+                "minutes_saved": saved,
+            }
+        )
+    return {
+        "days": days,
+        "since": since,
+        "proposed": total["proposed"],
+        "pending": total["pending"],
+        "accepted": total["accepted"],
+        "rejected": total["rejected"],
+        "acceptance_rate": rate(total),
+        "median_decision_minutes": (
+            round(statistics.median(decision_minutes), 1) if decision_minutes else None
+        ),
+        "masked": masked,
+        "kept_local": total["proposed"] - hosted,
+        "sent_hosted": hosted,
+        "input_tokens": tokens_in,
+        "output_tokens": tokens_out,
+        "minutes_saved": minutes_saved,
+        "agents": agents,
+    }
+
+
+# The most rows one oversight export holds (newest first).
+OVERSIGHT_MAX = 5000
+
+
+def oversight(db: Session, *, days: int) -> list[dict]:
+    """One row per proposal made in the last ``days`` days, newest first: who
+    asked, which model answered and where it ran, how much was masked before
+    it, and who decided what, when. The record of human oversight an auditor
+    asks for; it holds no proposal content beyond the title."""
+    since = datetime.now(UTC) - timedelta(days=days)
+    rows = db.execute(
+        select(AiProposal, Project.name)
+        .outerjoin(Project, Project.id == AiProposal.project_id)
+        .where(AiProposal.created_at >= since)
+        .order_by(AiProposal.created_at.desc(), AiProposal.id)
+        .limit(OVERSIGHT_MAX)
+    ).all()
+    out = []
+    for p, project_name in rows:
+        redaction = {k: _count(v) for k, v in (p.redaction or {}).items()}
+        took = (
+            _minutes_between(p.created_at, p.reviewed_at)
+            if p.status != ProposalStatus.PENDING
+            else None
+        )
+        out.append(
+            {
+                "id": p.id,
+                "created_at": p.created_at,
+                "agent": p.agent,
+                "subject_type": p.subject_type,
+                "subject_id": p.subject_id,
+                "project": project_name or "",
+                "title": p.title,
+                "mode": p.mode,
+                "model": p.model,
+                "left_installation": p.mode == AiMode.ANTHROPIC.value,
+                "masked": sum(redaction.values()),
+                "masked_kinds": ", ".join(f"{k}: {v}" for k, v in sorted(redaction.items()) if v),
+                "requested_by": _person(p.creator),
+                "status": p.status,
+                "decided_by": _person(p.reviewer),
+                "decided_at": p.reviewed_at,
+                "minutes_to_decision": None if took is None else round(took, 1),
+                "decision_note": p.decision_note,
+                "applied_as": p.apply_ref,
+            }
+        )
+    return out
+
+
+def _person(user: User | None) -> str:
+    return (user.name or user.email) if user is not None else ""
 
 
 def get(db: Session, proposal_id: uuid.UUID) -> AiProposal | None:

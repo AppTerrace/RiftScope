@@ -68,6 +68,7 @@ class SpecAgent(Agent):
     apply_permission = Permission.SCANS_RUN
     output_model = SpecOut
     max_output_tokens = 2500
+    minutes_saved = 30
     task_instructions = (
         "You are triaging the function catalog parsed from an API specification for an "
         "authorized penetration test. For EACH pending function, decide whether it "

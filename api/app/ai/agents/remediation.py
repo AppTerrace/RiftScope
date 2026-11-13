@@ -21,7 +21,7 @@ from app.ai.agents.base import Agent, AgentError, AgentInput, lock_row
 from app.ai.redaction import redact
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import get_settings
-from app.enums import ResolutionStack
+from app.enums import OPEN_FINDING_STATUSES, ResolutionStack
 from app.models import Finding, ResolutionGuide, Target
 from app.rbac import Permission
 
@@ -52,6 +52,8 @@ class RemediationAgent(Agent):
     apply_permission = Permission.FINDINGS_WRITE
     output_model = RemediationOut
     max_output_tokens = 2000
+    minutes_saved = 20
+    batchable = True
     task_instructions = (
         "Propose remediation for one finding in an authorized penetration test. Give a "
         "short-term mitigation that reduces risk quickly, a permanent fix, and a minimal "
@@ -110,6 +112,24 @@ class RemediationAgent(Agent):
             data_blocks=blocks,
             context=context,
             redaction=dict(counts),
+        )
+
+    def candidates(self, db: Session, project_id: uuid.UUID) -> list[uuid.UUID]:
+        """Findings still being worked that name a weakness and have no fix
+        note yet."""
+        from app.ai.agents.triage import severity_rank
+
+        return list(
+            db.scalars(
+                select(Finding.id)
+                .where(
+                    Finding.project_id == project_id,
+                    Finding.status.in_(OPEN_FINDING_STATUSES),
+                    Finding.cwe != "",
+                    Finding.fix_note == "",
+                )
+                .order_by(severity_rank(), Finding.created_at, Finding.id)
+            )
         )
 
     def heuristic(self, inp: AgentInput) -> dict:
