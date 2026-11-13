@@ -116,6 +116,31 @@ def test_invalid_rule_rejected(client, make_user, login) -> None:
     assert bad_header.status_code == 422
 
 
+def test_a_rules_cvss_vector_must_be_one_the_scorer_accepts(client, make_user, login) -> None:
+    """A vector checked by its shape alone ("CVSS:3.1/AV:X/…") was saved, and
+    every finding of that rule was then filed with a score of 0.0."""
+    login(make_user(Role.ADMIN))
+    url = "/api/system/scan-header-rules/x-frame-options"
+    for vector in (
+        "CVSS:3.1/AV:X/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N",  # no such attack vector
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/C:N/I:L/A:N",  # scope missing
+        "CVSS:3.1/AV:N/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N",  # a metric twice
+        "CVSS:3.1/AV:N",
+        "CVSS:9.9/AV:N/AC:L",
+        "AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N",
+    ):
+        r = client.put(url, json={"severity": "low", "cvss": vector})
+        assert r.status_code == 422, vector
+        assert "CVSS vector must be a valid one" in r.text
+    for vector in (
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N",
+        "CVSS:3.0/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N",
+        "CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:P/VC:N/VI:L/VA:N/SC:N/SI:N/SA:N",
+    ):
+        r = client.put(url, json={"severity": "low", "cvss": vector})
+        assert r.status_code == 200 and r.json()["cvss"] == vector, r.text
+
+
 def test_disabled_header_rule_changes_scan_findings(
     client, db, make_user, login, make_project, vuln_server
 ) -> None:

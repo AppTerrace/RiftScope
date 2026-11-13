@@ -3,8 +3,9 @@
 Responsibilities:
   - compute a stable fingerprint = sha256(target + endpoint + param + CWE),
     so the same issue dedupes across scans and engines;
-  - compute a CVSS 3.1 base score from the vector;
+  - compute the CVSS base score from the vector, by the version it states;
   - redact secrets from evidence before it is stored;
+  - take out of every text what the database cannot hold;
   - canonicalize CVE identifiers.
 """
 
@@ -13,6 +14,8 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field
+
+from cvss import CVSS2, CVSS3, CVSS4
 
 from app import redaction as shared_redaction
 from app.enums import Confidence, ScanEngine, Severity
@@ -106,70 +109,113 @@ def redact(text: str) -> str:
     return text
 
 
-# ── CVSS 3.1 base score ──────────────────────────────────────────────────────
+# ── Text the database can hold ───────────────────────────────────────────────
 
-_METRICS = {
-    "AV": {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2},
-    "AC": {"L": 0.77, "H": 0.44},
-    "PR_U": {"N": 0.85, "L": 0.62, "H": 0.27},
-    "PR_C": {"N": 0.85, "L": 0.68, "H": 0.5},
-    "UI": {"N": 0.85, "R": 0.62},
-    "C": {"H": 0.56, "L": 0.22, "N": 0.0},
-    "I": {"H": 0.56, "L": 0.22, "N": 0.0},
-    "A": {"H": 0.56, "L": 0.22, "N": 0.0},
-}
+# PostgreSQL's text (and a string inside its JSON) cannot hold a NUL, and a
+# lone surrogate cannot be written as UTF-8 at all. Either one, anywhere in a
+# finding, fails the INSERT — and with it the store of everything else the
+# scan found.
+_UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
 
 
-def _roundup(x: float) -> float:
-    # CVSS 3.1 Appendix A roundup.
-    i = int(round(x * 100000))
-    if i % 10000 == 0:
-        return i / 100000
-    return (i // 10000 + 1) / 10
+def storable(text: object) -> str:
+    """``text`` without the characters PostgreSQL cannot store (NUL, lone
+    surrogates). What a target answers reaches findings as evidence, titles
+    and paths; it decides those bytes, so they are taken out, not trusted.
+    ``None`` is the empty string; anything else that is not text is written
+    out as text first."""
+    if not isinstance(text, str):
+        text = "" if text is None else str(text)
+    return _UNSTORABLE.sub("", text)
 
 
-def cvss_base_score(vector: str) -> float:
-    """Compute the CVSS 3.1 base score from a vector string. Returns 0.0 if unparseable."""
+# ── CVSS base score ──────────────────────────────────────────────────────────
+
+
+def cvss_score(vector: object) -> float | None:
+    """The base score of a CVSS vector, by the version the vector states, or
+    None when it is not a vector that version's specification accepts.
+
+    - ``CVSS:3.1/…`` and ``CVSS:3.0/…`` are scored by the 3.x equations,
+      ``CVSS:4.0/…`` (as Nuclei templates and newer advisories write them) by
+      the 4.0 ones.
+    - A 2.0 vector is scored by the 2.0 equations, not passed over as 0.0: an
+      old advisory's ``AV:N/AC:L/Au:N/C:P/I:P/A:P`` says 7.5, and that is more
+      use to a reader than nothing. Version 2 vectors carry no prefix by their
+      own specification; the ``CVSS:2.0/`` some tools put in front is accepted.
+      The number is on that version's scale (it tops out at High).
+    - Anything the specification rejects is rejected here, exactly as the
+      ``cvss`` library does it: no version prefix on a 3.x or 4.0 vector, a
+      base metric missing, a metric given twice, a value the metric does not
+      have, lower-case names, a trailing slash. A vector that scored by
+      accident ("S:X" read as unchanged scope) was a number nobody could
+      reproduce.
+
+    Surrounding white space is not part of a vector (a trailing line break
+    from a YAML template). Something that is not text is no vector."""
+    if not isinstance(vector, str):
+        return None
+    vector = vector.strip()
     try:
-        parts = dict(p.split(":") for p in vector.split("/") if ":" in p)
-        scope = parts.get("S", "U")
-        av = _METRICS["AV"][parts["AV"]]
-        ac = _METRICS["AC"][parts["AC"]]
-        pr = _METRICS["PR_C" if scope == "C" else "PR_U"][parts["PR"]]
-        ui = _METRICS["UI"][parts["UI"]]
-        c, i, a = _METRICS["C"][parts["C"]], _METRICS["I"][parts["I"]], _METRICS["A"][parts["A"]]
-    except (KeyError, ValueError):
-        return 0.0
+        if vector.startswith("CVSS:4.0/"):
+            return float(CVSS4(vector).base_score)
+        if vector.startswith(("CVSS:3.0/", "CVSS:3.1/")):
+            return float(CVSS3(vector).base_score)
+        if vector.startswith("CVSS:2.0/"):
+            vector = vector.removeprefix("CVSS:2.0/")
+        elif vector.startswith("CVSS:"):
+            return None  # a version there are no equations for here
+        return float(CVSS2(vector).base_score)
+    except Exception:  # noqa: BLE001 — however the library says "not a vector"
+        return None
 
-    iss = 1 - (1 - c) * (1 - i) * (1 - a)
-    impact = 7.52 * (iss - 0.029) - 3.25 * (iss - 0.02) ** 15 if scope == "C" else 6.42 * iss
-    exploitability = 8.22 * av * ac * pr * ui
-    if impact <= 0:
-        return 0.0
-    if scope == "C":
-        base = min(1.08 * (impact + exploitability), 10.0)
-    else:
-        base = min(impact + exploitability, 10.0)
-    return _roundup(base)
+
+def cvss_base_score(vector: object) -> float:
+    """The base score of a CVSS vector (:func:`cvss_score`), or 0.0 when it is
+    not one."""
+    return cvss_score(vector) or 0.0
+
+
+def severity_band(score: float) -> Severity:
+    """The qualitative rating CVSS gives a base score (3.x and 4.0 use the
+    same bands)."""
+    if score <= 0:
+        return Severity.INFO
+    if score < 4.0:
+        return Severity.LOW
+    if score < 7.0:
+        return Severity.MEDIUM
+    if score < 9.0:
+        return Severity.HIGH
+    return Severity.CRITICAL
 
 
 def normalize(raw: RawFinding, target_id: str) -> NormalizedFinding:
+    # Every text field is made storable first: one NUL in one finding's
+    # evidence must not cost the scan all its findings. Before redaction, so
+    # that a NUL cannot stand inside a credential and hide it from the rules.
+    endpoint, param, cwe = storable(raw.endpoint), storable(raw.param), storable(raw.cwe)
+    vector = storable(raw.cvss_vector).strip()
     return NormalizedFinding(
-        fingerprint=fingerprint(target_id, raw.endpoint, raw.param, raw.cwe),
-        title=raw.title,
-        description=raw.description,
+        fingerprint=fingerprint(target_id, endpoint, param, cwe),
+        title=storable(raw.title),
+        description=storable(raw.description),
         severity=raw.severity,
         confidence=raw.confidence,
-        cwe=raw.cwe,
-        owasp_category=raw.owasp_category,
-        cvss_vector=raw.cvss_vector,
-        cvss_score=cvss_base_score(raw.cvss_vector),
-        endpoint=raw.endpoint,
-        param=raw.param,
-        evidence=redact(raw.evidence),
+        cwe=cwe,
+        owasp_category=storable(raw.owasp_category),
+        cvss_vector=vector,
+        cvss_score=cvss_base_score(vector),
+        endpoint=endpoint,
+        param=param,
+        evidence=redact(storable(raw.evidence)),
         engine=raw.engine,
-        test_class=raw.test_class,
+        test_class=storable(raw.test_class),
         cve=canonical_cves(raw.cve),
-        remediation=raw.remediation.strip()[:MAX_REMEDIATION],
-        references=[r for r in raw.references if r.startswith(("http://", "https://"))][:10],
+        remediation=storable(raw.remediation).strip()[:MAX_REMEDIATION],
+        references=[
+            ref
+            for ref in (storable(r) for r in raw.references if isinstance(r, str))
+            if ref.startswith(("http://", "https://"))
+        ][:10],
     )
