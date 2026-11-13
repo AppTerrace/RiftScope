@@ -33,6 +33,7 @@ logged, and connects only to the vetted address.
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import ipaddress
 import posixpath
@@ -409,6 +410,26 @@ def _deadline_transport(
     return transport
 
 
+def _holds_leftover_bytes(pool: Any) -> bool:
+    """Whether a connection of ``pool`` has received bytes beyond the end of
+    the response it last carried — an answer sent in advance, a body sent
+    with the answer to a HEAD.
+
+    The HTTP library keeps such bytes and reads them as the start of the next
+    response on that connection; it offers no way to ask for them, so they are
+    read off the parser each of its connections holds. (Pinned by
+    tests/test_review_net.py: if a new version keeps them elsewhere, the
+    tests of this say so.)"""
+    try:
+        for connection in pool.connections:
+            parser = getattr(getattr(connection, "_connection", None), "_h11_state", None)
+            if parser is not None and parser.trailing_data[0]:
+                return True
+    except Exception:  # noqa: BLE001 — never a reason to fail the request that was answered
+        return False
+    return False
+
+
 @dataclass
 class _HostConnections:
     """One hostname's kept connections: the client that holds them, the slot
@@ -417,6 +438,7 @@ class _HostConnections:
     slot: _DeadlineSlot
     client: Any = None
     opened: int = 0
+    pool: Any = None  # the client's connection pool, to see what a connection still holds
 
 
 class KeptConnections:
@@ -451,6 +473,7 @@ class KeptConnections:
         self._lock = threading.Lock()
         self._hosts: dict[tuple[str, bool], _HostConnections] = {}
         self.reused = 0  # requests answered over a connection that was already open
+        self.discarded = 0  # connections closed because the target had sent more than was asked
 
     def _for(self, key: tuple[str, bool], timeout: float) -> _HostConnections:
         kept = self._hosts.get(key)
@@ -462,12 +485,14 @@ class KeptConnections:
             def opened(kept: _HostConnections = kept) -> None:
                 kept.opened += 1
 
+            transport = _deadline_transport(
+                key[1], kept.slot, keepalive=KEEPALIVE_SECONDS, on_connect=opened
+            )
+            kept.pool = transport._pool
             kept.client = httpx.Client(
                 timeout=timeout,
                 follow_redirects=False,
-                transport=_deadline_transport(
-                    key[1], kept.slot, keepalive=KEEPALIVE_SECONDS, on_connect=opened
-                ),
+                transport=transport,
                 # Only used where no outbound proxy applies: keep it that way.
                 trust_env=False,
             )
@@ -513,6 +538,13 @@ class KeptConnections:
                     kept.slot.current = None
                 if kept.opened == opened_before:
                     self.reused += 1
+                if _holds_leftover_bytes(kept.pool):
+                    # The target sent more than the response it was asked
+                    # for. Read as the answer to the next request, those bytes
+                    # would put one path's evidence under another's name; the
+                    # next request gets a connection that holds nothing.
+                    self._drop(key)
+                    self.discarded += 1
                 return result
         raise AssertionError("unreachable")  # pragma: no cover
 
@@ -523,15 +555,122 @@ class KeptConnections:
                 self._drop(key)
 
 
-def _body_decoder(encoding: str):
-    """A bounded decompressor for a ``Content-Encoding`` we asked for, or None
-    (no encoding, or one we cannot undo: the bytes are kept as they came)."""
-    encoding = encoding.strip().lower()
-    if encoding in ("gzip", "x-gzip"):
-        return zlib.decompressobj(16 + zlib.MAX_WBITS)
-    if encoding == "deflate":
-        return zlib.decompressobj()
-    return None
+def _is_zlib_header(head: bytes) -> bool:
+    """Whether a body begins as a zlib stream does (RFC 1950)."""
+    return (head[0] & 0x0F) == 8 and (head[0] >> 4) <= 7 and ((head[0] << 8) | head[1]) % 31 == 0
+
+
+class _BodyDecoder:
+    """Undoes a ``Content-Encoding`` we asked for, piece by piece and bounded.
+
+    Servers do not always send what the header says. ``deflate`` is, by the
+    standard, a zlib stream, and from some servers the bare deflate data
+    inside one; a gzip body can be several gzip members one after another; and
+    a header can claim an encoding the body never had. So the body's first
+    bytes say how it is read: as what the header named when it begins that
+    way; a ``deflate`` body that does not, as bare deflate; and one that is
+    neither (or not gzip, under a gzip header), as the bytes that came. Every
+    member of a gzip body is read. A stream that breaks after it has begun
+    ends the body there: what was read so far is kept."""
+
+    def __init__(self, encoding: str) -> None:
+        encoding = encoding.strip().lower()
+        self._gzip = encoding in ("gzip", "x-gzip")
+        self._plain = not self._gzip and encoding != "deflate"
+        self._inflate: Any = None  # chosen once the body's first two bytes are in
+        self._bare = False  # reading bare deflate, which nothing announces
+        self._held = b""  # what came before the reading was settled
+        self.ended = False  # nothing more of the body can be read
+
+    def _begin(self, head: bytes) -> None:
+        if self._gzip:
+            if head.startswith(b"\x1f\x8b"):
+                self._inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            else:
+                self._plain = True
+        elif _is_zlib_header(head):
+            self._inflate = zlib.decompressobj()
+        else:
+            self._bare = True
+            self._inflate = zlib.decompressobj(-zlib.MAX_WBITS)
+
+    def feed(self, chunk: bytes, room: int) -> bytes:
+        """At most ``room`` (> 0) bytes of body from the next piece off the wire."""
+        if self._plain:
+            return chunk
+        if self._inflate is None:
+            self._held += chunk
+            if len(self._held) < 2:
+                return b""
+            chunk, self._held = self._held, b""
+            self._begin(chunk)
+            if self._plain:
+                return chunk
+        out = bytearray()
+        data = chunk
+        while data and len(out) < room:
+            if self._inflate.eof:
+                # What follows the end of a gzip member is the next member, or
+                # nothing that belongs to the body.
+                if not (self._gzip and data.startswith(b"\x1f\x8b")):
+                    self.ended = True
+                    break
+                self._inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            try:
+                out += self._inflate.decompress(data, room - len(out))
+            except zlib.error:
+                if self._bare:
+                    # Not deflate data either: the bytes are kept as they
+                    # came, these and the ones that follow.
+                    self._plain = True
+                    return self._held + data
+                self.ended = True  # broke part-way: keep what was read so far
+                break
+            if self._bare:
+                if out or self._inflate.eof:
+                    self._bare = False  # it has yielded something: it is deflate
+                    self._held = b""
+                elif len(self._held) < MAX_BODY_BYTES:
+                    self._held += data
+            # More after the end of a member is looked at above; anything left
+            # for another reason is beyond what the caller has room for.
+            data = self._inflate.unused_data if self._inflate.eof else b""
+        return bytes(out)
+
+    def rest(self) -> bytes:
+        """What is still held when the body ends: a body too short to tell
+        what it is (it is then what came)."""
+        return self._held if self._inflate is None and not self._plain else b""
+
+
+# The charsets a body is decoded as when it names one: text encodings in use
+# on the web, by their Python codec names. Python knows many more "encodings"
+# that a server may name and that are not text at all: ``punycode`` takes time
+# quadratic in the body (a megabyte: half a minute, outside any deadline),
+# ``idna`` and ``undefined`` raise instead of decoding. Anything not listed
+# here is read as UTF-8.
+_TEXT_ENCODINGS = frozenset(
+    {
+        "utf-8", "utf-8-sig", "ascii", "utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le",
+        "utf-32-be", "iso8859-1", "iso8859-2", "iso8859-3", "iso8859-4", "iso8859-5", "iso8859-6",
+        "iso8859-7", "iso8859-8", "iso8859-9", "iso8859-10", "iso8859-11", "iso8859-13",
+        "iso8859-14", "iso8859-15", "iso8859-16", "cp1250", "cp1251", "cp1252", "cp1253",
+        "cp1254", "cp1255", "cp1256", "cp1257", "cp1258", "cp437", "cp850", "cp852", "cp866",
+        "cp874", "cp932", "cp936", "cp949", "cp950", "koi8-r", "koi8-u", "mac-roman", "tis-620",
+        "shift_jis", "shift_jisx0213", "euc_jp", "iso2022_jp", "gbk", "gb2312", "gb18030", "big5",
+        "big5hkscs", "euc_kr", "hz", "johab",
+    }
+)  # fmt: skip
+
+
+def _text_encoding(declared: str | None) -> str:
+    """The codec to decode a body with: the charset it declares if that is a
+    text encoding, else UTF-8."""
+    try:
+        name = codecs.lookup(declared or "utf-8").name
+    except (LookupError, ValueError, TypeError):  # unknown, or not a name at all
+        return "utf-8"
+    return name if name in _TEXT_ENCODINGS else "utf-8"
 
 
 def _read_capped(resp, deadline: _Deadline | None = None, cap: int = MAX_BODY_BYTES) -> str:
@@ -542,23 +681,19 @@ def _read_capped(resp, deadline: _Deadline | None = None, cap: int = MAX_BODY_BY
     The cap is applied to the bytes as decompressed here, piece by piece: left
     to the HTTP library, one small compressed piece is inflated in full before
     anyone can count it (64 kB of gzip is 67 MB of zeros)."""
-    decoder = _body_decoder(resp.headers.get("content-encoding", ""))
+    decoder = _BodyDecoder(resp.headers.get("content-encoding", ""))
     raw = bytearray()
     for chunk in resp.iter_raw():
-        if decoder is not None:
-            try:
-                chunk = decoder.decompress(chunk, cap - len(raw))
-            except zlib.error:
-                break  # not what it said it was: keep what was read so far
-        raw += chunk
-        if len(raw) >= cap:
+        raw += decoder.feed(chunk, cap - len(raw))
+        if len(raw) >= cap or decoder.ended:
             break
         if deadline is not None and deadline.remaining() <= 0:
             break  # a body dripped past the limit: what arrived is kept
+    raw += decoder.rest()
     data = bytes(raw[:cap])
     try:
-        return data.decode(resp.encoding or "utf-8", errors="replace")
-    except LookupError:  # a charset Python doesn't know
+        return data.decode(_text_encoding(resp.charset_encoding), errors="replace")
+    except (LookupError, ValueError):  # a codec that would not decode after all
         return data.decode("utf-8", errors="replace")
 
 

@@ -5,6 +5,7 @@ what a hostile target can do to the client, and what the crawl follows."""
 
 import contextlib
 import gc
+import gzip
 import http.server
 import itertools
 import json
@@ -12,6 +13,7 @@ import socket
 import threading
 import time
 import warnings
+import zlib
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -1378,3 +1380,229 @@ def test_a_stop_during_the_login_ends_the_scan_as_stopped_not_as_a_failed_login(
     assert scan["status"] == "cancelled", scan
     assert "authentication failed" not in (scan["error"] or "")
     assert scan["partial_reason"] == "stopped by a user"
+
+
+# ── What a target can do to the client ───────────────────────────────────────
+
+
+class _RawTarget:
+    """A target that answers each request with the bytes ``answer(request
+    line)`` returns, on connections it keeps open. Counts its connections."""
+
+    def __init__(self, answer) -> None:
+        self.answer = answer
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.port = self.sock.getsockname()[1]
+        self.connections = 0
+        self.requests: list[str] = []
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            self.connections += 1
+            threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
+
+    def _serve(self, conn: socket.socket) -> None:
+        buf = b""
+        with contextlib.suppress(OSError), conn:
+            while True:
+                while b"\r\n\r\n" not in buf:
+                    piece = conn.recv(65536)
+                    if not piece:
+                        return
+                    buf += piece
+                head, _, buf = buf.partition(b"\r\n\r\n")
+                line = head.decode("latin-1").split("\r\n")[0]
+                self.requests.append(line)
+                conn.sendall(self.answer(line))
+
+    def url(self, path: str = "/") -> str:
+        return f"http://localhost:{self.port}{path}"
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+def _http(body: bytes | str = b"ok", *headers: str, status: str = "200 OK") -> bytes:
+    body = body.encode() if isinstance(body, str) else body
+    head = [f"HTTP/1.1 {status}", f"Content-Length: {len(body)}", *headers]
+    return ("\r\n".join(head) + "\r\n\r\n").encode("latin-1") + body
+
+
+def _live_client(target: _RawTarget, **kw) -> ScopedHttpClient:
+    return ScopedHttpClient(
+        _live_ctx(target.port),
+        rate_limiter=RateLimiter(0),
+        resolver=lambda host: ["127.0.0.1"],
+        keep_connections=True,
+        **kw,
+    )
+
+
+@pytest.fixture
+def no_outbound_proxy(monkeypatch):
+    for name in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_an_answer_sent_in_advance_is_not_read_as_the_next_response(no_outbound_proxy) -> None:
+    """Two responses in one write: the second was kept and handed to whichever
+    request came next, so one path's evidence landed under another's name."""
+
+    def answer(line: str) -> bytes:
+        if "/first" in line:
+            planted = _http("<title>Index of /</title>", "Server: Apache/2.2.3")
+            return _http("answer to first") + planted
+        return _http("real answer to " + line.split()[1])
+
+    target = _RawTarget(answer)
+    try:
+        with _live_client(target) as client:
+            assert client.get(target.url("/first")).text == "answer to first"
+            second = client.get(target.url("/.git/config"))
+            assert second.text == "real answer to /.git/config"
+            assert "server" not in second.headers
+            # An ordinary answer leaves the connection in use, as before.
+            assert client.get(target.url("/third")).text == "real answer to /third"
+            assert client._connections is not None and client._connections.discarded == 1
+            assert target.connections == 2 and client.connections_reused == 1
+            assert len(target.requests) == 3  # nothing was sent twice
+    finally:
+        target.close()
+
+
+def test_bytes_after_a_response_or_a_body_on_a_head_drop_the_connection(
+    no_outbound_proxy,
+) -> None:
+    def answer(line: str) -> bytes:
+        if line.startswith("HEAD"):
+            # A body where there can be none: it is the next "response".
+            return b"HTTP/1.1 200 OK\r\nContent-Length: 38\r\n\r\n" + _http("BAD")
+        if "/short" in line:
+            return b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhelloEXTRA-BYTES"
+        return _http("real answer to " + line.split()[1])
+
+    target = _RawTarget(answer)
+    try:
+        with _live_client(target) as client:
+            assert client.request("HEAD", target.url("/h")).status == 200
+            assert client.get(target.url("/after-head")).text == "real answer to /after-head"
+            assert client.get(target.url("/short")).text == "hello"
+            assert client.get(target.url("/after-short")).text == "real answer to /after-short"
+            assert client._connections is not None and client._connections.discarded == 2
+            assert len(target.requests) == 4 and target.connections == 3
+            assert all(r.status == 200 for r in client.records)
+    finally:
+        target.close()
+
+
+@pytest.mark.parametrize("charset", ["punycode", "idna", "undefined", "rot13", "unicode_escape"])
+def test_a_charset_that_is_not_a_text_encoding_is_read_as_utf8(
+    no_outbound_proxy, charset: str
+) -> None:
+    """``charset=punycode`` took half a minute for a megabyte (the decoder is
+    quadratic and cannot be interrupted); ``idna`` and ``undefined`` turned an
+    answered request into a failed one."""
+    body = b"<html>" + b"a" * 300_000 + b"</html>"
+    target = _RawTarget(lambda line: _http(body, f"Content-Type: text/html; charset={charset}"))
+    try:
+        with _live_client(target) as client:
+            started = time.monotonic()
+            resp = client.get(target.url("/"), max_body=2 * 1024 * 1024)
+            assert time.monotonic() - started < 2.0
+            assert resp.status == 200 and resp.text == body.decode()
+    finally:
+        target.close()
+
+
+def test_a_declared_text_encoding_is_still_honoured(no_outbound_proxy) -> None:
+    cases = {
+        "iso-8859-1": "café".encode("latin-1"),
+        "windows-1251": "привет".encode("cp1251"),
+        "Shift_JIS": "こんにちは".encode("shift_jis"),
+        "UTF-16": "héllo".encode("utf-16"),
+        "no-such-charset": "héllo".encode(),
+        '"; drop': "héllo".encode(),
+    }
+    wanted = ["café", "привет", "こんにちは", "héllo", "héllo", "héllo"]
+    answers = iter(cases.items())
+
+    def answer(line: str) -> bytes:
+        charset, body = next(answers)
+        return _http(body, f"Content-Type: text/plain; charset={charset}")
+
+    target = _RawTarget(answer)
+    try:
+        with _live_client(target) as client:
+            assert [client.get(target.url(f"/{n}")).text for n in range(len(cases))] == wanted
+    finally:
+        target.close()
+
+
+def test_compressed_bodies_are_read_as_servers_really_send_them(no_outbound_proxy) -> None:
+    """A bare-deflate body came back as 200 with empty text; only the first
+    member of a gzip body was read; a plain body under a gzip header was lost."""
+    page = b"<html><title>hello</title>" + b"A" * 500 + b"</html>"
+    bare = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    bodies = {
+        "/zlib": ("deflate", zlib.compress(page)),
+        "/bare": ("deflate", bare.compress(page) + bare.flush()),
+        "/members": ("gzip", gzip.compress(page[:200]) + gzip.compress(page[200:])),
+        "/plain-as-gzip": ("gzip", page),
+        "/plain-as-deflate": ("deflate", page),
+        "/gzip": ("gzip", gzip.compress(page)),
+        "/gzip-then-padding": ("gzip", gzip.compress(page) + b"\0" * 64),
+        "/tiny": ("gzip", b"k"),
+    }
+
+    def answer(line: str) -> bytes:
+        encoding, body = bodies[line.split()[1]]
+        return _http(body, f"Content-Encoding: {encoding}", "Content-Type: text/html")
+
+    target = _RawTarget(answer)
+    try:
+        with _live_client(target) as client:
+            for path in list(bodies)[:-1]:
+                assert client.get(target.url(path)).text == page.decode(), path
+            assert client.get(target.url("/tiny")).text == "k"
+    finally:
+        target.close()
+
+
+def test_a_compressed_stream_that_breaks_part_way_keeps_what_was_read() -> None:
+    from app.scanning.transport import _BodyDecoder
+
+    page = bytes(range(256)) * 400
+    whole = gzip.compress(page)
+    decoder = _BodyDecoder("gzip")
+    first = decoder.feed(whole[:2000], 10**6)
+    assert first and page.startswith(first) and not decoder.ended
+    assert decoder.feed(b"\xff" * 500, 10**6) == b"" and decoder.ended
+    # Broken from its first piece on, it is still not handed over as text.
+    broken = _BodyDecoder("gzip")
+    assert broken.feed(whole[:10] + b"\xff" * 500, 10**6) == b"" and broken.ended
+
+
+def test_many_gzip_members_are_still_held_to_the_cap(no_outbound_proxy) -> None:
+    member = gzip.compress(b"\0" * 1_000_000)  # about a kilobyte each
+    target = _RawTarget(lambda line: _http(member * 200, "Content-Encoding: gzip"))
+    try:
+        with _live_client(target) as client:
+            assert len(client.get(target.url("/")).text) == 64 * 1024
+            assert len(client.get(target.url("/"), max_body=10**9).text) == 2 * 1024 * 1024
+    finally:
+        target.close()

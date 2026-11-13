@@ -140,6 +140,9 @@ def test_a_compressed_body_is_capped_as_it_is_inflated(monkeypatch) -> None:
             biggest = max(biggest, len(out))
             return out
 
+        eof = property(lambda self: self._d.eof)
+        unused_data = property(lambda self: self._d.unused_data)
+
     monkeypatch.setattr(transport.zlib, "decompressobj", Watched)
     status, _headers, text = pinned_send("GET", _url(port), 3.0, ips=["127.0.0.1"])
     assert status == 200
@@ -174,8 +177,9 @@ def test_ordinary_compressed_and_plain_bodies_read_as_before() -> None:
     assert status == 200 and text == page.decode() and headers["content-encoding"] == "gzip"
     status, headers, text = pinned_send("GET", _url(_serve(plain)), 3.0, ips=["127.0.0.1"])
     assert status == 404 and text == page.decode() and headers["set-cookie"] == "a=1\nb=2"
+    # A header that claims an encoding the body never had: the body is what came.
     status, _headers, text = pinned_send("GET", _url(_serve(lying)), 3.0, ips=["127.0.0.1"])
-    assert status == 200 and text == ""
+    assert status == 200 and text == "hello"
 
 
 def test_the_total_limit_follows_the_request_timeout() -> None:
