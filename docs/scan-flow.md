@@ -80,9 +80,10 @@ flowchart TD
     crawl --> checks["Stages: built-in checks, one by one<br/>base URL, Focus endpoints, crawled pages"]
     checks --> answered{"Did the target<br/>answer anything?"}
     answered -- no --> failed
-    answered -- yes --> engines["Stages: Nuclei, ZAP<br/>through the scope proxy"]
+    answered -- yes --> engines["Stage: ZAP<br/>through the scope proxy"]
     engines --> destructive["Stages: destructive classes<br/>only with both keys"]
-    destructive --> store["Stage: store<br/>severity floor, de-duplicate by fingerprint,<br/>insert new, refresh seen, reopen fixed"]
+    destructive --> nuclei["Stage: Nuclei, always last<br/>through the scope proxy"]
+    nuclei --> store["Stage: store<br/>severity floor, de-duplicate by fingerprint,<br/>insert new, refresh seen, reopen fixed"]
     store --> report["Coverage per check, timeline,<br/>change summary"]
     report --> done["completed<br/>(partial_reason says what is missing)"]
     done --> after["Audit entry, notifications,<br/>next queued scan starts"]

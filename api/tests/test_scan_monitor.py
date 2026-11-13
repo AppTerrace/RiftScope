@@ -215,6 +215,81 @@ def test_an_engine_that_raises_does_not_cost_the_run_its_findings(
     assert by_key["nuclei"]["state"] == "failed" and by_key["store"]["state"] == "done"
 
 
+# ── Nuclei runs last ─────────────────────────────────────────────────────────
+
+
+class _QuietEngine:
+    """An engine that finds nothing, and says when it ran."""
+
+    def __init__(self, engine: ScanEngine, ran: list[str]) -> None:
+        self.engine, self.ran = engine, ran
+
+    def is_available(self) -> bool:
+        return True
+
+    def run(self, *args, **kwargs):
+        from app.scanning.engines import EngineResult
+
+        self.ran.append(self.engine.value)
+        return EngineResult(self.engine, True, [])
+
+
+def test_nuclei_is_the_last_thing_to_test_the_target(
+    db, make_project, vuln_server, monkeypatch
+) -> None:
+    """Nuclei ran between the built-in checks and everything else. It closes
+    the run now: after ZAP and after the destructive classes — and a plan that
+    still lists it first (made before this) runs in the same order."""
+    from app.enums import DESTRUCTIVE_TEST_CLASSES
+    from tests.test_destructive import _destructive_target
+
+    ran: list[str] = []
+    for engine in (ScanEngine.NUCLEI, ScanEngine.ZAP):
+        monkeypatch.setitem(runner.ENGINES, engine, _QuietEngine(engine, ran))
+    real = runner.destructive.run_destructive_check
+
+    def destructive_check(dc, *args, **kwargs):
+        ran.append(dc.value)
+        return real(dc, *args, **kwargs)
+
+    monkeypatch.setattr(runner.destructive, "run_destructive_check", destructive_check)
+    target = _destructive_target(db, make_project, vuln_server, granted=True)
+    planned = build_plan(
+        ScanProfile.FULL,
+        ScanIntensity.PASSIVE,
+        target,
+        destructive=True,
+        use_nuclei=True,
+        nuclei_available=True,
+        use_zap=True,
+        zap_available=True,
+        settings=scan_settings.ScanSettings(rate_passive=50),
+    )
+    # The plan lists the engines in the order they run.
+    assert [t.value for t in planned.test_classes][-2:] == ["zap", "nuclei"]
+    destructive = [d.value for d in DESTRUCTIVE_TEST_CLASSES]
+    builtin = [t.value for t in planned.test_classes][:-2]
+
+    for listed in (["zap", "nuclei"], ["nuclei", "zap"]):
+        ran.clear()
+        scan = _approved_scan(db, target, planned)
+        scan.test_classes = [*builtin, *listed]
+        scan.destructive = True
+        db.commit()
+        runner.execute(db, scan)
+        db.commit()
+
+        assert scan.status == ScanStatus.COMPLETED, scan.error
+        assert ran == ["zap", *destructive, "nuclei"]
+        assert [s["key"] for s in scan.timeline] == [
+            *builtin,
+            "zap",
+            *destructive,
+            "nuclei",
+            "store",
+        ]
+
+
 # ── The rate limiter gives way ───────────────────────────────────────────────
 
 

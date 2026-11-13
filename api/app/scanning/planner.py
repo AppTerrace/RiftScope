@@ -332,10 +332,11 @@ def build_plan(
         urls=1 + len(scoped),
         crawl_pages=cfg.crawl_max_pages if run_crawl else 0,
     )
-    if run_nuclei:
-        checks.append(TestClass.NUCLEI)
+    # In the order they run: Nuclei is the last thing to test the target.
     if run_zap:
         checks.append(TestClass.ZAP)
+    if run_nuclei:
+        checks.append(TestClass.NUCLEI)
     rate = rate_per_second if rate_per_second is not None else cfg.rate_for(intensity)
     # The target's own scan settings. Its rate ceiling caps whatever the
     # intensity or the requester asked for, and the external engine with it.

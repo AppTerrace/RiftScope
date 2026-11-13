@@ -652,8 +652,11 @@ def _planned_stages(
     if scan.plan.get("crawl"):
         planned.append((stage.CRAWL_KEY, stage.CRAWL))
     planned += [(tc.value, stage.CHECK) for tc in baseline]
-    planned += [(tc.value, stage.ENGINE) for tc in engines]
+    # Nuclei is the last thing to test the target: after the other engines and
+    # after the destructive classes.
+    planned += [(tc.value, stage.ENGINE) for tc in engines if tc != TestClass.NUCLEI]
     planned += [(dc.value, stage.DESTRUCTIVE) for dc in destructive]
+    planned += [(tc.value, stage.ENGINE) for tc in engines if tc == TestClass.NUCLEI]
     planned.append((stage.STORE_KEY, stage.STORE))
     return planned
 
@@ -1006,48 +1009,57 @@ def _run_scan(
                 message = f"The target did not answer any request ({why}). Nothing was tested."
             raise ScanAborted(message, client.request_count, len(refused))
 
-        # The engines send through the scope proxy, not this client, and can
-        # take an hour: nothing of the client's is left open on the target
-        # meanwhile. (What follows them opens a connection again.)
-        client.close()
-        engine_raw, engines_report = _run_engines(
-            engine_classes,
-            target.base_url,
-            ctx,
-            nuclei_templates_dir,
-            scan.id,
-            # The target's extra headers reach the external engines too; the
-            # session's credentials win over a header of the same name.
-            auth_headers=_merge_headers(
-                tsettings.extra_headers,
-                auth_session.engine_headers() if auth_session is not None else None,
+        def run_engines(classes: list[TestClass]) -> None:
+            if not classes:
+                return
+            # The engines send through the scope proxy, not this client, and
+            # can take an hour: nothing of the client's is left open on the
+            # target meanwhile. (What follows them opens a connection again.)
+            client.close()
+            engine_raw, report = _run_engines(
+                classes,
+                target.base_url,
+                ctx,
+                nuclei_templates_dir,
+                scan.id,
+                # The target's extra headers reach the external engines too; the
+                # session's credentials win over a header of the same name.
+                auth_headers=_merge_headers(
+                    tsettings.extra_headers,
+                    auth_session.engine_headers() if auth_session is not None else None,
+                )
+                or None,
+                rate_limit=nuclei_rate,
+                halt_check=halted_now,
+                timeout=nuclei_timeout,
+                # A scan scoped to approved functions gives their addresses to the
+                # external engines as well as to the built-in checks.
+                urls=engine_urls(target.base_url, scoped),
+                zap_timeout=int(
+                    scan.plan.get("zap_timeout_seconds", scan_settings.DEFAULTS.zap_timeout_seconds)
+                ),
+                zap_rate=zap_rate_for(rate),
+                # ZAP is told which paths to leave alone and how to name itself.
+                excluded_paths=tsettings.excluded_paths,
+                user_agent=user_agent,
+                stages=stages,
             )
-            or None,
-            rate_limit=nuclei_rate,
-            halt_check=halted_now,
-            timeout=nuclei_timeout,
-            # A scan scoped to approved functions gives their addresses to the
-            # external engines as well as to the built-in checks.
-            urls=engine_urls(target.base_url, scoped),
-            zap_timeout=int(
-                scan.plan.get("zap_timeout_seconds", scan_settings.DEFAULTS.zap_timeout_seconds)
-            ),
-            zap_rate=zap_rate_for(rate),
-            # ZAP is told which paths to leave alone and how to name itself.
-            excluded_paths=tsettings.excluded_paths,
-            user_agent=user_agent,
-            stages=stages,
-        )
-        for rf in engine_raw:
-            raw_pairs.append((rf, None))
-        if engine_classes and halted_now():
-            # An engine stops itself when halted and returns what it had.
-            raise ScanHalted("Scanning halted")
-        # An engine cut short on its own (time limit, a crash) leaves the plan
-        # unfinished just as a spent request budget does, so the scan says so.
-        for name, entry in engines_report.items():
-            if why := _engine_partial_reason(name, entry):
-                partial.append(why)
+            engines_report.update(report)
+            for rf in engine_raw:
+                raw_pairs.append((rf, None))
+            if halted_now():
+                # An engine stops itself when halted and returns what it had.
+                raise ScanHalted("Scanning halted")
+            # An engine cut short on its own (time limit, a crash) leaves the plan
+            # unfinished just as a spent request budget does, so the scan says so.
+            for name, entry in report.items():
+                if why := _engine_partial_reason(name, entry):
+                    partial.append(why)
+
+        # Nuclei is the last thing to test the target, whatever order the plan
+        # lists it in: the other engines run here, it runs after the
+        # destructive classes.
+        run_engines([t for t in engine_classes if t != TestClass.NUCLEI])
 
         # Destructive classes run only when the two-key authorization held above.
         if allow_destructive:
@@ -1083,6 +1095,8 @@ def _run_scan(
                         requests=client.request_count - before,
                         detail=dc_detail,
                     )
+
+        run_engines([t for t in engine_classes if t == TestClass.NUCLEI])
     except ScanHalted:
         halted = True
         # The kill switch outranks the rest: if it is set, the scan was killed.
