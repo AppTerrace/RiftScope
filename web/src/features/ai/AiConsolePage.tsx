@@ -3,6 +3,7 @@ import {
   Bot,
   Check,
   ChevronDown,
+  ClipboardCheck,
   Cpu,
   EyeOff,
   FileSearch,
@@ -65,6 +66,7 @@ import { dateTime } from "@/lib/format";
 import { CATALOG_STATUS, DATA_SENSITIVITY } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import { useDebounced } from "@/lib/useDebounced";
+import { byFramework } from "@/features/findings/compliance";
 import type {
   AgentKind,
   AiAgent,
@@ -85,6 +87,7 @@ const AGENT_ICON: Record<AgentKind, typeof Bot> = {
   reporter: FileText,
   remediation: Wrench,
   apk_review: Smartphone,
+  compliance: ClipboardCheck,
 };
 
 const STATUS_META: Record<
@@ -362,6 +365,63 @@ function ProposedCodeFindings({ proposed }: { proposed: Record<string, unknown> 
   );
 }
 
+interface ProposedControl {
+  framework?: string;
+  framework_label?: string;
+  control?: string;
+  title?: string;
+  reason?: string;
+}
+
+/** What a compliance mapping proposes, control by control: approving writes
+ *  exactly these to the finding, in place of any mapping it has. Each comes
+ *  from the built-in catalog; what a model named outside it was dropped before
+ *  the proposal was stored, and the count of those is shown. */
+function ProposedControls({ proposed }: { proposed: Record<string, unknown> }) {
+  const controls = (Array.isArray(proposed.controls) ? proposed.controls : []) as ProposedControl[];
+  const dropped = typeof proposed.not_in_catalog === "number" ? proposed.not_in_catalog : 0;
+  // The built-in catalog gives one reason for the whole mapping: say it once.
+  const reasons = new Set(controls.map((c) => c.reason ?? ""));
+  const shared = controls.length > 1 && reasons.size === 1 ? (controls[0]?.reason ?? "") : "";
+  return (
+    <div className="space-y-2">
+      {shared && <p className="text-sm text-fg-muted">{shared}</p>}
+      {controls.length === 0 ? (
+        <p className="text-sm text-fg-muted">The mapping proposes no control: there is nothing to approve.</p>
+      ) : (
+        byFramework(controls).map(([framework, items]) => (
+          <div key={framework} className="rounded-[var(--radius-md)] border border-border">
+            <div className="border-b border-border px-3 py-1.5 text-xs font-medium text-fg">{framework}</div>
+            <ul aria-label={framework} className="divide-y divide-border">
+              {items.map((c) => (
+                <li key={c.control} className="flex flex-wrap gap-x-3 gap-y-0.5 px-3 py-1.5 text-xs">
+                  <span className="w-32 shrink-0 font-mono text-fg">{c.control}</span>
+                  <span className="min-w-0 flex-1 basis-56">
+                    <span className="text-fg">{c.title}</span>
+                    {c.reason && !shared && <span className="block text-fg-muted">{c.reason}</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      )}
+      {dropped > 0 && (
+        <p className="text-xs text-fg-muted">
+          {dropped} control{dropped === 1 ? "" : "s"} the model named {dropped === 1 ? "is" : "are"} not in the
+          catalog and {dropped === 1 ? "was" : "were"} left out.
+        </p>
+      )}
+      {controls.length > 0 && (
+        <p className="text-xs text-fg-subtle">
+          Approving replaces the finding's compliance mapping with these. Whether a requirement applies depends on
+          the system's scope.
+        </p>
+      )}
+    </div>
+  );
+}
+
 interface ProposedDisposition {
   function_id?: string;
   disposition?: string;
@@ -572,13 +632,15 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
           {p.rationale && <p className="text-sm text-fg-muted italic">{p.rationale}</p>}
           {p.agent === "apk_review" && <ProposedCodeFindings proposed={p.proposed} />}
           {p.agent === "spec" && <ProposedDispositions proposal={p} />}
+          {p.agent === "compliance" && <ProposedControls proposed={p.proposed} />}
           <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
             {Object.entries(p.proposed)
               .filter(
                 ([k]) =>
                   k !== "rationale" &&
                   !(p.agent === "apk_review" && k === "findings") &&
-                  !(p.agent === "spec" && k === "dispositions"),
+                  !(p.agent === "spec" && k === "dispositions") &&
+                  !(p.agent === "compliance" && (k === "controls" || k === "not_in_catalog")),
               )
               .map(([k, v]) => (
                 <div key={k} className={`min-w-0 ${isLongValue(v) ? "sm:col-span-2" : ""}`}>

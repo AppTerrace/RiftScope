@@ -300,6 +300,8 @@ _FINDINGS = """
 .lgi{display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:10px;font-size:9.6px;line-height:1.2}
 .lgi span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.lgi b{font:600 9.8px/1 var(--mono)}
 .defs{margin-bottom:10px;padding-bottom:12px}
+/* compliance appendix: one card per framework; a long table may run over a page */
+.cmp{margin-bottom:10px;break-inside:auto}
 .defs-g{display:grid;grid-template-columns:repeat(5,1fr)}
 .defs-g > div{padding:0 11px;border-left:1px solid var(--line2);min-width:0}.defs-g > div:first-child{padding-left:0;border-left:0}.defs-g > div:last-child{padding-right:0}
 .defs-g p{font-size:9.6px;line-height:1.42;color:var(--text2);margin-top:6px}

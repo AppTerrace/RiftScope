@@ -423,6 +423,17 @@ export interface SystemState {
   halt_reason: string;
 }
 
+/** One compliance control a finding is mapped to, resolved against the catalog. */
+export interface ComplianceControl {
+  framework: string;
+  /** As a report names it, with its version: "PCI DSS v4.0.1". */
+  framework_label: string;
+  framework_short: string;
+  control: string;
+  /** Empty when the catalog no longer holds the control. */
+  title: string;
+}
+
 export interface Finding {
   id: string;
   project_id: string;
@@ -466,6 +477,8 @@ export interface Finding {
   /** Set while a false-positive rule (not a person) holds this as false positive. */
   suppressed_by_rule_id?: string | null;
   allowed_transitions: FindingStatus[];
+  /** The compliance controls a person mapped it to. Absent from older servers. */
+  compliance?: ComplianceControl[];
 }
 
 export interface Assignee {

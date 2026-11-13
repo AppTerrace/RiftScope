@@ -116,6 +116,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "fld.owasp": {"en": "OWASP", "id": "OWASP"},
     "fld.evidence": {"en": "Evidence (redacted)", "id": "Bukti (disunting)"},
     "fld.assignee": {"en": "Assignee", "id": "Penanggung jawab"},
+    "fld.compliance": {"en": "Compliance", "id": "Kepatuhan"},
     "fld.trace": {"en": "Traced to spec function", "id": "Ditelusuri ke fungsi spesifikasi"},
     "fld.risk_until": {"en": "Risk accepted until", "id": "Risiko diterima hingga"},
     "fld.target": {"en": "Target", "id": "Target"},
@@ -224,6 +225,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "col.endpoint": {"en": "Endpoint", "id": "Endpoint"},
     "col.assignee": {"en": "Assignee", "id": "Penanggung jawab"},
     "col.confidence": {"en": "Confidence", "id": "Keyakinan"},
+    "col.compliance": {"en": "Compliance", "id": "Kepatuhan"},
     # ── Report redesign ──────────────────────────────────────────────────────
     "common.footer": {
         "en": "RiftScope · Confidential — prepared for the named recipient only",
@@ -278,6 +280,26 @@ _STRINGS: dict[str, dict[str, str]] = {
         "id": "Tidak dilaporkan oleh pemindaian terakhir",
     },
     "sec.definitions": {"en": "Rating definitions", "id": "Definisi penilaian"},
+    "sec.compliance": {"en": "Compliance mapping", "id": "Pemetaan kepatuhan"},
+    "compliance.text": {
+        "en": (
+            "The controls the findings in this report bear on, as the assessment team "
+            "mapped them. Whether a requirement applies to a system depends on its scope; "
+            "a control that is not listed is not thereby met."
+        ),
+        "id": (
+            "Kontrol yang terkait dengan temuan dalam laporan ini, sebagaimana dipetakan "
+            "oleh tim penilai. Berlaku atau tidaknya suatu persyaratan bagi sebuah sistem "
+            "bergantung pada ruang lingkupnya; kontrol yang tidak tercantum tidak berarti "
+            "telah terpenuhi."
+        ),
+    },
+    "compliance.control": {"en": "Control", "id": "Kontrol"},
+    "compliance.requirement": {"en": "What it requires", "id": "Yang dipersyaratkan"},
+    "compliance.findings": {"en": "Findings", "id": "Temuan"},
+    "compliance.worst": {"en": "Worst", "id": "Terparah"},
+    "n.control.one": {"en": "{n} control", "id": "{n} kontrol"},
+    "n.control.many": {"en": "{n} controls", "id": "{n} kontrol"},
     "sec.contents": {"en": "Contents", "id": "Daftar isi"},
     "sec.changes": {"en": "What changed", "id": "Apa yang berubah"},
     # Executive narrative

@@ -1045,6 +1045,8 @@ def _ticket_facts(ctx: _Ctx, f: dict) -> None:
     if f.get("assignee"):
         facts.append((t(lang, "fld.assignee"), f["assignee"], False))
     wide: list[tuple[str, str, bool]] = []
+    if f.get("compliance_text"):
+        wide.append((t(lang, "fld.compliance"), f["compliance_text"], True))
     if f.get("cvss4_vector"):
         wide.append((t(lang, "fld.cvss"), f["cvss4_vector"], True))
     if f["trace"]:

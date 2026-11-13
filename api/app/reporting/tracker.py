@@ -51,6 +51,7 @@ _COLS = [
     ("col.endpoint", "endpoint"),
     ("col.assignee", "assignee"),
     ("col.confidence", "confidence"),
+    ("col.compliance", "compliance_text"),
 ]
 
 # RiftScope priority -> Jira priority name.
@@ -93,9 +94,9 @@ def csv_bytes(dataset: dict, lang: str) -> bytes:
 _SANS = "Calibri"  # a workbook cannot embed the brand typeface
 _MONO = "Consolas"
 _MONO_KEYS = {"id", "cwe", "cve", "target_hostname", "endpoint"}
-_WRAP_KEYS = {"title", "owasp_category"}
+_WRAP_KEYS = {"title", "owasp_category", "compliance_text"}
 _BADGE_KEYS = {"severity", "priority"}
-_WIDTHS = [14, 46, 14, 11, 18, 11, 11, 16, 24, 24, 28, 18, 12]
+_WIDTHS = [14, 46, 14, 11, 18, 11, 11, 16, 24, 24, 28, 18, 12, 36]
 _LINE_PT = 13.0  # one line of Calibri 10
 _TEXT_FORMAT = "@"
 # Old Excel shows a Text-format cell longer than this as "####".
@@ -234,12 +235,17 @@ def _findings_sheet(ws: Any, findings: list[dict], lang: str) -> None:
 
     keys = [key for _, key in _COLS]
     title_w, owasp_w = _WIDTHS[keys.index("title")], _WIDTHS[keys.index("owasp_category")]
+    compliance_w = _WIDTHS[keys.index("compliance_text")]
     for row, f in enumerate(findings, start=2):
         values = {key: _cell(f, key, lang) for key in keys}
         for col, key in enumerate(keys, start=1):
             _style_finding_cell(_put(ws, row, col, values[key]), key, f)
         # Room for two lines of title; more (up to six) when the text needs it.
-        lines = max(_lines(values["title"], title_w), _lines(values["owasp_category"], owasp_w))
+        lines = max(
+            _lines(values["title"], title_w),
+            _lines(values["owasp_category"], owasp_w),
+            _lines(values["compliance_text"], compliance_w),
+        )
         ws.row_dimensions[row].height = min(max(lines, 2), 6) * _LINE_PT + 4
 
     for i, width in enumerate(_WIDTHS, start=1):

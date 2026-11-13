@@ -27,6 +27,7 @@ import type { Assignee, Finding, FindingStatus, Priority } from "@/lib/types";
 import { Cvss4Builder } from "./Cvss4Builder";
 import { FalsePositiveMemory } from "./FalsePositiveMemory";
 import { IssueTrackerCard } from "./IssueTrackerCard";
+import { ComplianceCard } from "./ComplianceCard";
 import { RemediationCard } from "./RemediationCard";
 
 const cveList = (cve: string) => (cve ? cve.split(", ") : []);
@@ -149,6 +150,7 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
       <FalsePositiveMemory finding={f} />
       <IssueTrackerCard finding={f} />
       <RemediationCard finding={f} />
+      <ComplianceCard finding={f} />
 
       <dl className="divide-y divide-border rounded-[var(--radius-md)] border border-border text-xs">
         <Meta label="Location">

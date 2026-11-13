@@ -571,6 +571,12 @@ class Finding(TimestampMixin, Base):
     reference_links: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
+    # The compliance controls this finding bears on, as a person approved them:
+    # ``{"framework", "control"}`` references into app/compliance.py. Empty
+    # until someone has.
+    compliance: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     engine: Mapped[ScanEngine] = mapped_column(pg_enum(ScanEngine, "scan_engine"), nullable=False)
     status: Mapped[FindingStatus] = mapped_column(
         pg_enum(FindingStatus, "finding_status"), nullable=False, default=FindingStatus.OPEN

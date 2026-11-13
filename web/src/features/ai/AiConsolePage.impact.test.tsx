@@ -314,3 +314,44 @@ describe("AiConsolePage · proposing", () => {
     expect(calls).not.toContain("POST /ai/proposals");
   });
 });
+
+describe("AiConsolePage · a compliance mapping", () => {
+  const mapping: AiProposal = {
+    ...pending,
+    id: "c1",
+    agent: "compliance",
+    title: "2 controls · PCI DSS, ASVS",
+    proposed: {
+      controls: [
+        { framework: "pci_dss", framework_label: "PCI DSS v4.0.1", control: "6.2.4", title: "Software is engineered to prevent common attacks", reason: "Injection is named there." },
+        { framework: "owasp_asvs", framework_label: "OWASP ASVS 4.0.3", control: "V5.3", title: "Output encoding and injection prevention", reason: "" },
+      ],
+      not_in_catalog: 2,
+      rationale: "SQL injection in a login form.",
+    },
+  };
+
+  it("names every control it would write, and what was left out", async () => {
+    consoleApi((_m, path) => (path.startsWith("/ai/proposals") ? [mapping] : undefined));
+    renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
+
+    const pci = await screen.findByRole("list", { name: "PCI DSS v4.0.1" });
+    expect(within(pci).getByText("6.2.4")).toBeInTheDocument();
+    expect(within(pci).getByText("Injection is named there.")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "OWASP ASVS 4.0.3" })).getByText("V5.3")).toBeInTheDocument();
+    expect(screen.getByText(/2 controls the model named are not in the catalog and were left out/)).toBeInTheDocument();
+    expect(screen.getByText(/Approving replaces the finding's compliance mapping/)).toBeInTheDocument();
+    // Shown as a list, not also as raw JSON under it.
+    expect(screen.queryByText("not in catalog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  });
+
+  it("says so when there is nothing to approve", async () => {
+    consoleApi((_m, path) =>
+      path.startsWith("/ai/proposals") ? [{ ...mapping, proposed: { controls: [], not_in_catalog: 1 } }] : undefined,
+    );
+    renderApp(<AiConsolePage />, { permissions: ["ai:propose"] });
+    expect(await screen.findByText(/proposes no control/)).toBeInTheDocument();
+    expect(screen.getByText(/1 control the model named is not in the catalog and was left out/)).toBeInTheDocument();
+  });
+});

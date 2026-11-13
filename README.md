@@ -719,13 +719,14 @@ approved scan, a schedule) is checked again when it starts.
     were masked before any model; and how many proposals were answered on the
     installation rather than by a hosted model. These are counted from stored
     proposals. *Time saved* is an estimate and says so: accepted proposals
-    times the minutes each agent's card shows. The defaults (triage and
-    planner 10, remediation 20, spec 30, reporter 45, APK review 60) are a
-    starting point; an installation sets what its own team measures with
+    times the minutes each agent's card shows. The defaults (triage, planner
+    and compliance 10, remediation 20, spec 30, reporter 45, APK review 60)
+    are a starting point; an installation sets what its own team measures with
     `RS_AI_MINUTES_SAVED='{"triage": 6, "reporter": 60}'`.
   - **A whole project at once** (`POST /ai/batch`): triage proposes for every
     open finding whose severity nobody has confirmed, remediation for every
-    open finding that names a CWE and has no fix note, most severe first, 25
+    open finding that names a CWE and has no fix note, compliance for every
+    open finding that has a classification and no mapping, most severe first, 25
     per request (50 over the API). A finding with a proposal waiting is not
     proposed for twice. Each proposal is stored, audited and decided on its
     own: nothing here approves anything. The request shares one time budget
@@ -744,6 +745,36 @@ approved scan, a schedule) is checked again when it starts.
     left the installation, how much was masked, who decided what and when,
     and the reason given. For whoever reads the audit log (Admin, Lead); it
     is the evidence of human review that an AI-governance audit asks for.
+- **Compliance mapping** *(done)*: a finding can carry the controls of the
+  standards it bears on — PCI DSS v4.0.1, ISO/IEC 27001:2022 Annex A and OWASP
+  ASVS 4.0.3, with OWASP MASVS 2.1 in ASVS's place for a mobile app.
+  - **The catalog** (`api/app/compliance.py`) holds the controls a finding can
+    be mapped to and, per weakness class (its CWEs), the controls that class
+    bears on; an unknown CWE falls back to the OWASP Top 10:2021 category, and
+    a finding with a CVE also bears on patching. Titles are our own short
+    descriptions, not the standards' text. The ASVS and MASVS entries were
+    checked against OWASP's published files, the PCI DSS and ISO entries
+    against published reproductions of the standards; have someone who holds
+    the standards read the catalog before relying on it for an assessment.
+  - **The Compliance agent** (`ai/agents/compliance.py`) proposes a mapping for
+    one finding, or for every open, classified, unmapped finding of a project.
+    It chooses from the catalog and nothing else: a model is shown the catalog
+    and asked to pick, an identifier that is not in it is dropped before the
+    proposal is stored, and the proposal says how many were. It is given the
+    finding's classification and its redacted title and description, never its
+    evidence. With the built-in proposer the mapping is the catalog lookup.
+  - **Approving** writes the mapping to the finding (`findings.compliance`,
+    references into the catalog) through an audited change
+    (`finding.compliance_map`), replacing what was there. It takes
+    `ai:approve` and `findings:triage`. Whether a requirement applies to a
+    system is a matter of scope — is it in the cardholder data environment? —
+    which is why this is a proposal for a person and not a rule.
+  - **Where it shows**: on the finding (with *Propose a mapping*), on each
+    finding in the technical report and the DOCX, in an appendix of the
+    technical report that lists every mapped control with the findings behind
+    it and the worst of them, as a column of the CSV and XLSX tracker, and in
+    the JSON and SARIF exports. A control that is not listed is not thereby
+    met: the appendix counts what was mapped.
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes

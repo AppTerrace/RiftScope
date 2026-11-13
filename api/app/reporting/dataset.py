@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import triage
+from app import compliance, triage
 from app.apk.scope import ApkScope
 from app.enums import (
     FindingStatus,
@@ -173,11 +173,33 @@ def _finding_dict(
         # What the remediation advice is tailored with: which check found it,
         # where the target lives, and the stack its code examples are written for.
         "test_class": f.test_class,
+        # The compliance controls a person mapped it to, and the same on one line.
+        "compliance": compliance.resolve(f.compliance),
+        "compliance_text": compliance.short_text(f.compliance),
         "base_url": base_url,
         "stack": stack.value,
         "trace": trace,
         "guide": _resolution_for(idx, f.cwe, stack) if f.cwe else None,
     }
+
+
+def _compliance_summary(findings: list[dict]) -> list[dict]:
+    """The controls the report's findings are mapped to, in the catalog's
+    order, each with the findings that bear on it and the worst of them.
+
+    Counts what was mapped, not what applies: a finding nobody mapped is in
+    none of the rows, and a control with no row is not thereby met."""
+    rows: dict[tuple[str, str], dict] = {}
+    for f in findings:
+        for c in f["compliance"]:
+            row = rows.setdefault(
+                (c["framework"], c["control"]), {**c, "refs": [], "worst": "info"}
+            )
+            row["refs"].append(f["ref"])
+            if _SEV_RANK[Severity(f["severity"])] < _SEV_RANK[Severity(row["worst"])]:
+                row["worst"] = f["severity"]
+    # (A reference the catalog no longer holds still counts; it sorts last.)
+    return [rows[key] for key in sorted(rows, key=compliance.position)]
 
 
 def finding_advice(db: Session, finding: Finding, lang: str, stack: ResolutionStack) -> dict:
@@ -489,6 +511,7 @@ def build_dataset(
         "findings": current,
         "not_observed": not_observed,
         "categories": _categories(current),
+        "compliance_summary": _compliance_summary(current),
         "matrix": _matrix(current),
         "coverage": _coverage(db, targets, latest),
     }

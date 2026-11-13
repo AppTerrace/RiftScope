@@ -15,6 +15,7 @@ class AgentKind(StrEnum):
     REPORTER = "reporter"
     REMEDIATION = "remediation"
     APK_REVIEW = "apk_review"  # decompiled Android code, reviewed for vulnerabilities
+    COMPLIANCE = "compliance"  # a finding, mapped to the controls it bears on
 
 
 class ProposalStatus(StrEnum):

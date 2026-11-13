@@ -757,6 +757,41 @@ def _definitions(lang: str, num: str) -> str:
     )
 
 
+def _compliance(dataset: dict, lang: str, num: str) -> str:
+    """The controls the report's findings were mapped to, by framework. Absent
+    when no finding in the report has a mapping."""
+    rows = dataset["compliance_summary"]
+    if not rows:
+        return ""
+    head = (
+        f"<th>{_e(t(lang, 'compliance.control'))}</th>"
+        f"<th>{_e(t(lang, 'compliance.requirement'))}</th>"
+        f"<th>{_e(t(lang, 'compliance.worst'))}</th>"
+        f"<th>{_e(t(lang, 'compliance.findings'))}</th>"
+    )
+    # One table per framework, in the order the rows come.
+    by_framework: dict[str, str] = {}
+    for row in rows:
+        by_framework[row["framework_label"]] = by_framework.get(row["framework_label"], "") + (
+            f'<tr><td class="edge ref" style="border-left-color:{SEV_COLOR[row["worst"]]}">'
+            f"{_e(row['control'])}</td><td>{_e(row['title'] or '—')}</td>"
+            f"<td>{_chip(lang, row['worst'])}</td>"
+            f'<td class="loc">{_e(", ".join(row["refs"]))}</td></tr>'
+        )
+    tables = "".join(
+        f'<div class="card cmp"><div class="card-h"><h3>{_e(framework)}</h3></div>'
+        f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div></div>"
+        for framework, body in by_framework.items()
+    )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.compliance"), _plural(lang, len(rows), "n.control"))
+        + f'<p class="note">{_e(t(lang, "compliance.text"))}</p>'
+        + tables
+    )
+
+
 # ── finding detail (technical): the "ticket" ─────────────────────────────────
 
 _METHOD_LINE = re.compile(r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) ")
@@ -894,6 +929,8 @@ def _finding_detail(f: dict, lang: str) -> str:
         facts.insert(4, ("CVE", f["cve"], True))
     if f["risk_accepted_until"]:
         facts.append((t(lang, "fld.risk_until"), _fmt_dt(f["risk_accepted_until"]), False))
+    if f["compliance_text"]:
+        facts.append((t(lang, "fld.compliance"), f["compliance_text"], True))
     facts_html = "".join(
         f'<div><div class="eb">{_e(k)}</div><div class="v{" mono" if mono else ""}">{_e(v)}</div></div>'
         for k, v, mono in facts
@@ -1064,6 +1101,14 @@ def _technical(dataset: dict, lang: str) -> str:
             )
         )
     toc.append(("B", t(lang, "sec.definitions"), ""))
+    if dataset["compliance_summary"]:
+        toc.append(
+            (
+                "C",
+                t(lang, "sec.compliance"),
+                _plural(lang, len(dataset["compliance_summary"]), "n.control"),
+            )
+        )
     details = "".join(_finding_detail(f, lang) for f in dataset["findings"]) or (
         f'<p class="muted">{_e(t(lang, "exec.clean"))}</p>'
     )
@@ -1084,6 +1129,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + details
         + _not_observed(dataset, lang, "A")
         + _definitions(lang, "B")
+        + _compliance(dataset, lang, "C")
         + "</section></main>"
     )
 

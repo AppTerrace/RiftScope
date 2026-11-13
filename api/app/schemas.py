@@ -810,6 +810,17 @@ class AssigneeOut(BaseModel):
     role: Role | None
 
 
+class ComplianceControlOut(BaseModel):
+    """One control a finding is mapped to, with what a reader needs beside the
+    identifier (app/compliance.py)."""
+
+    framework: str
+    framework_label: str
+    framework_short: str
+    control: str
+    title: str
+
+
 class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -856,6 +867,16 @@ class FindingOut(BaseModel):
     # false positive; see app/suppressions.py.
     suppressed_by_rule_id: _uuid.UUID | None = None
     allowed_transitions: list[FindingStatus] = Field(default_factory=list)
+    # The compliance controls a person mapped this finding to (empty until
+    # someone has), resolved against the catalog.
+    compliance: list[ComplianceControlOut] = Field(default_factory=list)
+
+    @field_validator("compliance", mode="before")
+    @classmethod
+    def _resolve_compliance(cls, value: object) -> object:
+        from app import compliance
+
+        return compliance.resolve(value)
 
 
 class FindingSummaryOut(BaseModel):
