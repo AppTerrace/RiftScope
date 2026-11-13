@@ -426,8 +426,10 @@ def run(args) -> int:
         call(admin, "DELETE", "/api/system/scan-presets/{preset_id}", pp={"preset_id": pre})
 
         # ── findings ────────────────────────────────────────────────────────
-        call(admin, "GET", "/api/findings",
-             note=f"unfiltered and unpaginated: all {len(fx['findings'])} seeded findings")
+        call(admin, "GET", "/api/findings", params={"sort": "severity", "limit": 25, "offset": 25},
+             note="one page of 25; the total is in X-Total-Count")
+        call(admin, "GET", "/api/findings/summary", params={"unresolved": "true"},
+             note="counts by severity and status")
         call(admin, "GET", "/api/findings", params={"severity": "critical", "status": "open"},
              note="filtered")
         call(admin, "GET", "/api/projects/{project_id}/findings", pp={"project_id": fx_project})

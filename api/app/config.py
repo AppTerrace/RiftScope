@@ -200,6 +200,18 @@ class Settings(BaseSettings):
     # them (e.g. a second replica).
     background_jobs: bool = True
 
+    # Capacity of one API process (app/admission.py). At most this many
+    # requests are served at once; the rest wait their turn, for up to
+    # request_queue_seconds, and are then answered 503. The limit must stay
+    # below the database connections the process may open (pool + overflow),
+    # and below the 40 threads requests run on: that is what keeps a busy
+    # server answering. Each process has a pool of its own, the scan worker
+    # too, so PostgreSQL's max_connections has to cover all of them.
+    db_pool_size: int = Field(default=10, ge=1, le=500)
+    db_max_overflow: int = Field(default=20, ge=0, le=500)
+    max_concurrent_requests: int = Field(default=16, ge=1, le=32)
+    request_queue_seconds: float = Field(default=10.0, ge=0.05, le=120.0)
+
     @field_validator("cookie_secure", mode="before")
     @classmethod
     def _blank_is_unset(cls, v: object) -> object:
@@ -233,6 +245,20 @@ class Settings(BaseSettings):
             return "RS_SECRET_KEY must be set outside development"
         if len(key) < MIN_SECRET_KEY_LENGTH:
             return f"RS_SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters"
+        return None
+
+    @property
+    def capacity_problem(self) -> str | None:
+        """Why the request limit and the connection pool do not fit together
+        (None = they do). A request holds a connection for as long as it is
+        being served, so the requests let in at once must be fewer than the
+        connections there are; the spare ones are for the background jobs."""
+        connections = self.db_pool_size + self.db_max_overflow
+        if self.max_concurrent_requests >= connections:
+            return (
+                f"RS_MAX_CONCURRENT_REQUESTS ({self.max_concurrent_requests}) must be smaller "
+                f"than RS_DB_POOL_SIZE + RS_DB_MAX_OVERFLOW ({connections})"
+            )
         return None
 
     @property

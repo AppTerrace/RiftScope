@@ -11,8 +11,8 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import String, case, cast, func, or_, select
 
 from app import audit, entitlements, notify, triage
 from app.apk.scope import ApkScope
@@ -31,6 +31,7 @@ from app.schemas import (
     FindingOut,
     FindingRemediationOut,
     FindingRowOut,
+    FindingSummaryOut,
     FindingTriageIn,
     ManualFindingIn,
     ResolutionGuideOut,
@@ -56,21 +57,40 @@ _SEVERITY_RANK = {
 _PRIORITY_RANK = {Priority.P1: 0, Priority.P2: 1, Priority.P3: 2, Priority.P4: 3}
 
 
-def _rows(db: DbSession, findings: list[Finding]) -> list[FindingRowOut]:
-    hosts = {t.id: t.hostname for t in db.scalars(select(Target))}
+# The statuses that still need work: what "unresolved" means in the triage
+# queue and on the Overview (web/src/lib/labels.ts, UNRESOLVED_STATUSES).
+UNRESOLVED = (
+    FindingStatus.OPEN,
+    FindingStatus.CONFIRMED,
+    FindingStatus.ASSIGNED,
+    FindingStatus.IN_PROGRESS,
+    FindingStatus.FIX_CLAIMED,
+    FindingStatus.RETEST,
+    FindingStatus.REOPENED,
+)
+
+
+def _rows(db: DbSession, findings: list[Finding], *, ordered: bool = False) -> list[FindingRowOut]:
+    """``ordered``: the query already put the findings in the order asked for."""
     target_ids = {f.target_id for f in findings}
+    hosts = (
+        dict(db.execute(select(Target.id, Target.hostname).where(Target.id.in_(target_ids))).all())
+        if target_ids
+        else {}
+    )
     latest = latest_scans(db, target_ids)
     apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})
     out = [
         finding_row_out(f, hosts.get(f.target_id, ""), latest_run(f, latest, apk)) for f in findings
     ]
-    out.sort(
-        key=lambda f: (
-            _PRIORITY_RANK.get(f.priority, 9),
-            _SEVERITY_RANK.get(f.severity, 9),
-            -f.cvss4_score,
+    if not ordered:
+        out.sort(
+            key=lambda f: (
+                _PRIORITY_RANK.get(f.priority, 9),
+                _SEVERITY_RANK.get(f.severity, 9),
+                -f.cvss4_score,
+            )
         )
-    )
     return out
 
 
@@ -84,25 +104,142 @@ def _apply_filters(stmt, severity, status_filter, priority):
     return stmt
 
 
+# ── The triage queue, one page at a time ─────────────────────────────────────
+#
+# Every finding the user can see is more than a browser should be sent: the
+# list is filtered, searched, sorted and cut into pages here. As with scans,
+# the body stays a plain list and the number of matches is in X-Total-Count.
+
+PageLimit = Annotated[int, Query(ge=1, le=1000)]
+PageOffset = Annotated[int, Query(ge=0)]
+FindingSort = Literal["priority", "severity", "title", "target", "cvss", "status", "last_seen"]
+SortDir = Literal["asc", "desc"]
+
+# Critical first is "descending": the rank grows with the severity.
+_SEVERITY_ORDER = case(
+    {s: len(_SEVERITY_RANK) - rank for s, rank in _SEVERITY_RANK.items()}, value=Finding.severity
+)
+_PRIORITY_ORDER = case(_PRIORITY_RANK, value=Finding.priority, else_=None)
+
+
+def _like(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _queue(user: User, severity, status_filter, priority, unresolved: bool, q: str):
+    """The findings ``user`` can see that pass the filters, joined to their target."""
+    from app.models import Project
+
+    eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
+    stmt = _apply_filters(
+        select(Finding)
+        .join(Target, Target.id == Finding.target_id)
+        .where(Finding.project_id.in_(eng_ids)),
+        severity,
+        status_filter,
+        priority,
+    )
+    if unresolved:
+        stmt = stmt.where(Finding.status.in_(UNRESOLVED))
+    if q.strip():
+        pattern = _like(q.strip())
+        stmt = stmt.where(
+            or_(
+                *(
+                    column.ilike(pattern, escape="\\")
+                    for column in (
+                        Finding.title,
+                        Finding.cwe,
+                        Finding.cve,
+                        Finding.endpoint,
+                        Finding.param,
+                        Finding.owasp_category,
+                        Target.hostname,
+                    )
+                )
+            )
+        )
+    return stmt
+
+
+def _order(sort: FindingSort | None, direction: SortDir | None):
+    """ORDER BY for the queue. Without a sort: most urgent first, as the list
+    has always come. A finding with nothing in the sorted column (no priority
+    yet, no CVSS score) goes last whichever way the column is sorted."""
+    if sort is None:
+        return (
+            _PRIORITY_ORDER.asc().nulls_last(),
+            _SEVERITY_ORDER.desc(),
+            Finding.cvss4_score.desc(),
+            Finding.id,
+        )
+    column = {
+        "priority": _PRIORITY_ORDER,
+        "severity": _SEVERITY_ORDER,
+        "title": func.lower(Finding.title),
+        "target": func.lower(Target.hostname),
+        "cvss": func.nullif(Finding.cvss4_score, 0),
+        "status": cast(Finding.status, String),
+        "last_seen": Finding.last_seen_at,
+    }[sort]
+    # A column that starts with its largest value (severity, score, newest).
+    descending = {"severity", "cvss", "last_seen"}
+    way = direction or ("desc" if sort in descending else "asc")
+    ordered = column.desc() if way == "desc" else column.asc()
+    return (ordered.nulls_last(), Finding.id)
+
+
 @router.get("/findings", response_model=list[FindingRowOut])
 def list_all_findings(
+    user: Reader,
+    db: DbSession,
+    response: Response,
+    severity: Severity | None = None,
+    status_filter: FindingStatus | None = Query(default=None, alias="status"),
+    priority: Priority | None = None,
+    unresolved: bool = False,
+    q: Annotated[str, Query(max_length=200)] = "",
+    sort: FindingSort | None = None,
+    direction: SortDir | None = Query(default=None, alias="dir"),
+    limit: PageLimit = 200,
+    offset: PageOffset = 0,
+) -> list[FindingRowOut]:
+    """Findings across the projects the user can see — the triage queue.
+
+    ``unresolved`` keeps the statuses that still need work; ``q`` searches the
+    title, CWE, CVE, endpoint, parameter, OWASP category and target host."""
+    stmt = _queue(user, severity, status_filter, priority, unresolved, q)
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    response.headers["X-Total-Count"] = str(total)
+    page = db.scalars(stmt.order_by(*_order(sort, direction)).limit(limit).offset(offset))
+    return _rows(db, list(page), ordered=True)
+
+
+@router.get("/findings/summary", response_model=FindingSummaryOut)
+def summarize_findings(
     user: Reader,
     db: DbSession,
     severity: Severity | None = None,
     status_filter: FindingStatus | None = Query(default=None, alias="status"),
     priority: Priority | None = None,
-) -> list[FindingRowOut]:
-    """Every finding across projects the user can see — the triage queue."""
-    from app.models import Project
-
-    eng_ids = select(visible_projects(select(Project.id), user).subquery().c.id)
-    stmt = _apply_filters(
-        select(Finding).where(Finding.project_id.in_(eng_ids)),
-        severity,
-        status_filter,
-        priority,
+    unresolved: bool = False,
+    q: Annotated[str, Query(max_length=200)] = "",
+) -> FindingSummaryOut:
+    """How many findings pass the same filters as the list, by severity and by
+    status: the numbers a page shows without loading the findings themselves."""
+    matching = _queue(user, severity, status_filter, priority, unresolved, q).order_by(None)
+    counts = matching.with_only_columns(Finding.severity, Finding.status, func.count()).group_by(
+        Finding.severity, Finding.status
     )
-    return _rows(db, list(db.scalars(stmt)))
+    by_severity = dict.fromkeys(Severity, 0)
+    by_status = dict.fromkeys(FindingStatus, 0)
+    for sev, state, n in db.execute(counts):
+        by_severity[sev] += n
+        by_status[state] += n
+    return FindingSummaryOut(
+        total=sum(by_severity.values()), by_severity=by_severity, by_status=by_status
+    )
 
 
 @router.get("/projects/{project_id}/findings", response_model=list[FindingRowOut])

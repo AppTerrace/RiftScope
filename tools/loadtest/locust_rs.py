@@ -6,8 +6,8 @@ LoginUser    sign-in in a loop (argon2)
 ReportUser   generating reports (REPORT_FORMATS, default "technical:pdf,technical:docx")
 TokenUser    a CI pipeline reading through an API token
 
-FINDINGS=asis   the Overview and Findings pages fetch GET /api/findings unfiltered, as the UI does
-FINDINGS=light  those two calls ask for one project's findings instead (what a paged list would cost)
+The Overview asks for the counts of unresolved findings (GET /api/findings/summary) and the
+Findings page for one page of 25 with the tab counts, as the web app does since the list is paged.
 """
 import itertools, json, os, random, time, uuid
 import jwt
@@ -18,7 +18,6 @@ from lt_common import StepShape, think  # noqa: F401
 FX = json.load(open("/home/user/loadtest/riftscope/fixture.json"))
 SECRET = next(l.split("=", 1)[1].strip() for l in open("/home/user/loadtest/rs.env") if l.startswith("export RS_SECRET_KEY="))
 CSRF = {"X-RiftScope-CSRF": "1"}
-ASIS = os.environ.get("FINDINGS", "asis") == "asis"
 _rnd = random.Random(11)
 USERS = FX["users"][:]
 _rnd.shuffle(USERS)
@@ -79,12 +78,6 @@ class AppUser(_Base):
         if self.views % 6 == 1 and self.p:
             self.g("/api/system/entitlements", "GET /api/system/entitlements")
 
-    def all_findings(self):
-        if ASIS:
-            self.g("/api/findings", "GET /api/findings (all)")
-        else:
-            self.g(f"/api/projects/{random.choice(self.projects)}/findings", "GET /api/projects/{id}/findings")
-
     @task(10)
     def status_bar(self):  # every 15 s while the app is open
         self.g("/api/health", "GET /api/health")
@@ -95,7 +88,7 @@ class AppUser(_Base):
         self.g("/api/projects", "GET /api/projects")
         if "targets" in self.p:
             self.g("/api/targets", "GET /api/targets")
-        self.all_findings()
+        self.g("/api/findings/summary?unresolved=true", "GET /api/findings/summary")
         if "targets" in self.p:
             self.g("/api/scans", "GET /api/scans")
             self.g("/api/system/scan-state", "GET /api/system/scan-state")
@@ -147,7 +140,10 @@ class AppUser(_Base):
     @task(8)
     def findings_page(self):
         self.shell()
-        self.all_findings()
+        flt = random.choice(["", "", "unresolved=true&", "severity=high&", "q=inject&"])
+        page = random.choice([0, 0, 0, 1, 2]) * 25
+        self.g(f"/api/findings?{flt}sort=priority&dir=asc&limit=25&offset={page}", "GET /api/findings (page)")
+        self.g(f"/api/findings/summary?{flt.replace('severity=high&', '')}".rstrip("?&"), "GET /api/findings/summary")
 
     @task(16)
     def finding_dialog(self):

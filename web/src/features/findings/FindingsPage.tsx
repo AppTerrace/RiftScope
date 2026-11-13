@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
-import { useMemo } from "react";
+import { useState } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
@@ -16,17 +16,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, type ApiError } from "@/lib/api";
 import { downloadText, toCsv } from "@/lib/csv";
-import { CONFIDENCE, FINDING_STATUS, PRIORITY, SEVERITY_ORDER, UNRESOLVED_STATUSES } from "@/lib/labels";
+import { CONFIDENCE, FINDING_STATUS, PRIORITY, SEVERITY_ORDER } from "@/lib/labels";
 import { toast } from "@/lib/toast";
-import type { FindingRow, FindingStatus, Priority, Severity } from "@/lib/types";
-import { usePagination } from "@/lib/usePagination";
+import type { FindingRow, FindingStatus, FindingSummary, Priority, Severity } from "@/lib/types";
 import { oneOf, useQueryState, useUrlText } from "@/lib/useQueryState";
-import { useSort } from "@/lib/useSort";
+import type { SortState } from "@/lib/useSort";
 import { FindingDetailDialog } from "./FindingDetailDialog";
 import { FindingsTable } from "./FindingsTable";
-import { FINDING_SORT } from "./findingSort";
+import { FINDING_SORT_DESC_FIRST, FINDING_SORT_PARAM, type FindingSortKey } from "./findingSort";
 import { ManualFindingDialog } from "./ManualFindingDialog";
 
 type SevFilter = Severity | "all";
@@ -40,6 +39,46 @@ const STATUS_FILTERS: FindingStatus[] = [
 ];
 const PRIORITIES: Priority[] = ["p1", "p2", "p3", "p4"];
 const PAGE_SIZES = [25, 50, 100] as const;
+
+/** The most rows GET /findings returns at once. */
+const EXPORT_PAGE = 1000;
+
+interface Filters {
+  q: string;
+  sev: SevFilter;
+  status: StatusFilter;
+  priority: PriorityFilter;
+}
+
+/** The filters as GET /findings and /findings/summary take them. */
+function filterParams({ q, sev, status, priority }: Filters): URLSearchParams {
+  const p = new URLSearchParams();
+  if (q.trim()) p.set("q", q.trim());
+  if (sev !== "all") p.set("severity", sev);
+  if (status === "unresolved") p.set("unresolved", "true");
+  else if (status !== "all") p.set("status", status);
+  if (priority !== "all") p.set("priority", priority);
+  return p;
+}
+
+function sortParams(p: URLSearchParams, sort: SortState<FindingSortKey>): URLSearchParams {
+  p.set("sort", FINDING_SORT_PARAM[sort.key]);
+  p.set("dir", sort.dir);
+  return p;
+}
+
+/** Every finding that matches, not only the page on screen. */
+async function fetchAll(filters: Filters, sort: SortState<FindingSortKey>): Promise<FindingRow[]> {
+  const rows: FindingRow[] = [];
+  for (;;) {
+    const p = sortParams(filterParams(filters), sort);
+    p.set("limit", String(EXPORT_PAGE));
+    p.set("offset", String(rows.length));
+    const page = await api.getPage<FindingRow>(`/findings?${p}`);
+    rows.push(...page.items);
+    if (page.items.length === 0 || rows.length >= page.total) return rows;
+  }
+}
 
 function exportCsv(rows: FindingRow[]) {
   const csv = toCsv(
@@ -76,40 +115,65 @@ export function FindingsPage() {
   const priority = oneOf<PriorityFilter>(params.priority, ["all", ...PRIORITIES], "all");
   const pageSize = Number(oneOf(params.size, PAGE_SIZES.map(String), "25"));
   const [search, setSearch] = useUrlText(params.q, (q) => setParams({ q }));
+  const [sort, setSort] = useState<SortState<FindingSortKey>>({ key: "prio", dir: "asc" });
+  const [requested, setPage] = useState(1);
+  const [exporting, setExporting] = useState(false);
 
-  const query = useQuery({ queryKey: ["findings"], queryFn: () => api.get<FindingRow[]>("/findings") });
-  const all = useMemo(() => query.data ?? [], [query.data]);
-
+  // The server filters, sorts and pages (there can be tens of thousands of
+  // findings). The search it runs is the one in the URL, which follows the
+  // field a beat later, so typing does not send a request per keystroke.
+  const filters: Filters = { q: params.q, sev, status, priority };
+  const query = useQuery({
+    queryKey: ["findings", "page", filters, sort, requested, pageSize],
+    queryFn: () => {
+      const p = sortParams(filterParams(filters), sort);
+      p.set("limit", String(pageSize));
+      p.set("offset", String((requested - 1) * pageSize));
+      return api.getPage<FindingRow>(`/findings?${p}`);
+    },
+    // The rows on screen stay until the next page or filter has arrived.
+    placeholderData: keepPreviousData,
+  });
   // Everything except severity, so the severity tabs count what each would show.
-  const base = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return all.filter(
-      (f) =>
-        (status === "all" ||
-          (status === "unresolved" ? UNRESOLVED_STATUSES.includes(f.status) : f.status === status)) &&
-        (priority === "all" || f.priority === priority) &&
-        (!q ||
-          [f.title, f.cwe, f.cve, f.endpoint, f.param, f.target_hostname, f.owasp_category].some((v) =>
-            v.toLowerCase().includes(q),
-          )),
+  const summary = useQuery({
+    queryKey: ["findings", "summary", { ...filters, sev: "all" }],
+    queryFn: () => api.get<FindingSummary>(`/findings/summary?${filterParams({ ...filters, sev: "all" })}`),
+    placeholderData: keepPreviousData,
+  });
+  const counts = summary.data;
+
+  const total = query.data?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  // The list shrank under the page being shown (a finding closed elsewhere):
+  // fall back to the last page there is.
+  if (query.data && !query.isPlaceholderData && requested > pageCount) setPage(pageCount);
+  const page = Math.min(requested, pageCount);
+
+  const toggle = (key: FindingSortKey) => {
+    setSort((s) =>
+      s.key === key
+        ? { key, dir: s.dir === "asc" ? "desc" : "asc" }
+        : { key, dir: FINDING_SORT_DESC_FIRST.has(key) ? "desc" : "asc" },
     );
-  }, [all, search, status, priority]);
+    setPage(1);
+  };
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = { all: base.length };
-    for (const f of base) c[f.severity] = (c[f.severity] ?? 0) + 1;
-    return c;
-  }, [base]);
-
-  const filtered = useMemo(() => base.filter((f) => sev === "all" || f.severity === sev), [base, sev]);
-  const { sort, toggle, sorted } = useSort(filtered, FINDING_SORT, { key: "prio", dir: "asc" });
-  const paging = usePagination(sorted, pageSize);
+  const runExport = async () => {
+    setExporting(true);
+    try {
+      exportCsv(await fetchAll(filters, sort));
+    } catch (e) {
+      toast("Couldn't export the findings", { tone: "error", description: (e as ApiError).message });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const narrowed = search !== "" || sev !== "all" || status !== "all" || priority !== "all";
   // A filter change starts from the first page.
   const filter = (patch: Parameters<typeof setParams>[0]) => {
     setParams(patch);
-    paging.setPage(1);
+    setPage(1);
   };
 
   return (
@@ -120,7 +184,7 @@ export function FindingsPage() {
         description="Triage, rate and drive findings to closed. Severity is CVSS 4.0 — the engine proposes a vector, a human confirms it. The AI never produces findings."
         actions={
           <>
-            <Button size="sm" disabled={sorted.length === 0} onClick={() => exportCsv(sorted)}>
+            <Button size="sm" disabled={total === 0} loading={exporting} onClick={() => void runExport()}>
               <Download /> Export CSV
             </Button>
             <ManualFindingDialog />
@@ -136,7 +200,7 @@ export function FindingsPage() {
               value={search}
               onChange={(q) => {
                 setSearch(q);
-                paging.setPage(1);
+                setPage(1);
               }}
             />
           </div>
@@ -145,11 +209,11 @@ export function FindingsPage() {
             value={sev}
             onChange={(v) => filter({ sev: v })}
             options={[
-              { value: "all", label: "All", count: counts.all ?? 0 },
+              { value: "all", label: "All", count: counts?.total ?? 0 },
               ...SEVERITY_ORDER.map((s) => ({
                 value: s as SevFilter,
                 label: s.charAt(0).toUpperCase() + s.slice(1),
-                count: counts[s] ?? 0,
+                count: counts?.by_severity[s] ?? 0,
               })),
             ]}
           />
@@ -182,7 +246,7 @@ export function FindingsPage() {
         </div>
         <Panel className="overflow-hidden">
           <FindingsTable
-            rows={paging.pageItems}
+            rows={query.data?.items}
             isPending={query.isPending}
             isError={query.isError}
             error={query.error}
@@ -190,19 +254,19 @@ export function FindingsPage() {
             sort={sort}
             onSort={toggle}
             onOpen={(id) => setParams({ finding: id })}
-            emptyTitle={all.length > 0 ? "No findings match" : "No findings yet"}
+            emptyTitle={narrowed ? "No findings match" : "No findings yet"}
             emptyDescription={
-              all.length > 0
+              narrowed
                 ? "Try a different search or filter."
                 : "Run a scan on a verified, ready target, or add a finding by hand."
             }
             emptyAction={
-              all.length > 0 && narrowed ? (
+              narrowed ? (
                 <Button
                   size="sm"
                   onClick={() => {
                     setSearch("");
-                    filter({ sev: "all", status: "all", priority: "all" });
+                    filter({ q: "", sev: "all", status: "all", priority: "all" });
                   }}
                 >
                   Clear filters
@@ -211,8 +275,12 @@ export function FindingsPage() {
             }
           />
           <Pagination
-            {...paging}
-            pageSizeOptions={all.length > PAGE_SIZES[0] ? PAGE_SIZES : undefined}
+            page={page}
+            pageCount={pageCount}
+            total={total}
+            pageSize={pageSize}
+            setPage={setPage}
+            pageSizeOptions={total > PAGE_SIZES[0] ? PAGE_SIZES : undefined}
             onPageSizeChange={(n) => filter({ size: String(n) })}
           />
         </Panel>

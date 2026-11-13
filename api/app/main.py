@@ -9,6 +9,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app import APP_VERSION
 from app import api_tokens as token_auth
+from app.admission import AdmissionMiddleware
 from app.body_limit import BodyLimitMiddleware
 from app.config import get_settings
 from app.offline import online, trust
@@ -53,6 +54,8 @@ def create_app() -> FastAPI:
     if problem := trust.problem(settings):
         raise RuntimeError(problem)
     if problem := online.problem(settings):
+        raise RuntimeError(problem)
+    if problem := settings.capacity_problem:
         raise RuntimeError(problem)
 
     app = FastAPI(
@@ -120,6 +123,12 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         # Paged lists carry their total here; a cross-origin UI must be able to read it.
         expose_headers=["X-Total-Count"],
+    )
+    # Requests take their turn (app/admission.py) before any of the above runs.
+    app.add_middleware(
+        AdmissionMiddleware,
+        limit=settings.max_concurrent_requests,
+        queue_seconds=settings.request_queue_seconds,
     )
     # Outermost: what a request may carry is settled before anything reads it.
     app.add_middleware(BodyLimitMiddleware)
