@@ -3,7 +3,11 @@
 Run next to an API started with ``RS_SCAN_WORKER=external``. The API then only
 queues approved scans; this process claims them from the database, runs them,
 fires due schedules, and runs the deep analysis of uploaded APKs (MobSF,
-decompiling, AI review — app/apk/pipeline.py). It shares nothing with the API but the database:
+decompiling, AI review — app/apk/pipeline.py). Once an administrator has
+switched automatic updates on, it also makes the scheduled check for
+definitions (app/offline/agent.py), so it needs the API's
+``RS_UPDATE_SERVER_URL`` and a way to that server. It shares nothing with the
+API but the database:
 
   - the queue is claimed with ``SELECT … FOR UPDATE SKIP LOCKED``;
   - the kill switch and per-scan stop requests are read from the database

@@ -446,7 +446,7 @@ def _unsupported(name: str) -> str:
 
 def _install_one(
     db: Session,
-    actor: User,
+    actor: User | None,
     entry: dict,
     path: str,
     updates_until: date | None,
@@ -526,7 +526,7 @@ def _install_one(
                 sha256=_sha256_file(path),
                 counts=m.get("counts") or {},
                 notes=str(m.get("notes") or "")[:5000],
-                installed_by=actor.id,
+                installed_by=actor.id if actor else None,
             )
             db.add(existing)
         existing.active = True
@@ -593,14 +593,15 @@ def withdraw(db: Session, revocations: list[dict]) -> list[Withdrawn]:
 
 def apply(
     db: Session,
-    actor: User,
+    actor: User | None,
     revocations: list[dict],
     items: list[tuple[dict, str]],
     updates_until: date | None,
 ) -> tuple[list[Result], list[Withdrawn]]:
     """Apply a signed revocation list, then install each package file on its
     own. ``items`` holds what the vendor's signed list says of a package
-    (``package``, ``version``, ``sequence``) and the path of its ``.riftdef``."""
+    (``package``, ``version``, ``sequence``) and the path of its ``.riftdef``.
+    ``actor`` is the administrator who asked; None for an automatic check."""
     # One at a time: two would race on which release is in use.
     db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK_KEY})
     withdrawn = _withdraw(db, revocations)

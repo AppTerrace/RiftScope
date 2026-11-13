@@ -633,8 +633,9 @@ class ExecutorLoop:
     """The background loop of whichever process executes scans.
 
     Every ``poll_seconds``: sync the kill switch and stop requests from the
-    database, then dispatch. Every ``tick_seconds``: fire due schedules. Each
-    step is also a plain method, so tests drive them without sleeping."""
+    database, then dispatch. Every ``tick_seconds``: fire due schedules, and
+    start the automatic check for definitions when one is due. Each step is
+    also a plain method, so tests drive them without sleeping."""
 
     def __init__(
         self,
@@ -724,6 +725,15 @@ class ExecutorLoop:
             dispatch(self.sm, self.owner)
         return results
 
+    def tick_updates(self) -> threading.Thread | None:
+        """Start the automatic check for definitions when one is due and no
+        other process has taken it (app/offline/agent.py). It runs in a thread
+        of its own: a check may download for minutes, and this loop is what
+        carries the kill switch and Stop to the running scans."""
+        from app.offline import agent
+
+        return agent.tick_in_background(self.sm)
+
     def signal_grace(self) -> float:
         """How long the signals may go unread before running scans end
         themselves: the configured grace, and never so short that a couple of
@@ -746,6 +756,10 @@ class ExecutorLoop:
                         self.tick_schedules()
                     except Exception:
                         log.exception("schedule tick failed")
+                    try:
+                        self.tick_updates()
+                    except Exception:
+                        log.exception("definition update tick failed")
                 if time.monotonic() >= next_watch:
                     next_watch = time.monotonic() + WATCH_SECONDS
                     self.watch()

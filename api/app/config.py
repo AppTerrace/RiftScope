@@ -70,9 +70,10 @@ class Settings(BaseSettings):
     trust_dev_vendor_key: bool = False
     # The vendor's Update Server, for activating a license online and checking
     # for definition updates when an administrator asks for it
-    # (app/offline/online.py, app/offline/updates.py). Unset: activation is by
-    # exchanging a request and a key, and definitions arrive as bundle files.
-    # Ignored when air-gapped.
+    # (app/offline/online.py, app/offline/updates.py), and on a schedule once an
+    # administrator has switched automatic updates on (app/offline/agent.py).
+    # Unset: activation is by exchanging a request and a key, and definitions
+    # arrive as bundle files. Ignored when air-gapped.
     update_server_url: str | None = None
     # Where verified offline bundle content is written on import.
     offline_data_dir: str = "offline-data"
@@ -101,7 +102,8 @@ class Settings(BaseSettings):
     # How often the executor looks for queued scans, per-scan stop requests and
     # the kill switch in the database.
     scan_poll_seconds: float = Field(default=2.0, ge=0.2, le=60.0)
-    # How often the executor checks for due scan schedules.
+    # How often the executor checks for due scan schedules, and for a due
+    # automatic check for definitions (app/offline/agent.py).
     schedule_tick_seconds: float = Field(default=30.0, ge=1.0, le=3600.0)
     # The kill switch, a Stop and a withdrawn authorization reach a running
     # scan through the executor's poll of the database. When that poll has not

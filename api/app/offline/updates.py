@@ -1,7 +1,9 @@
-"""Checking the vendor's Update Server for definitions, when an administrator asks.
+"""Checking the vendor's Update Server for definitions: one check.
 
-The online way in for what a v2 bundle brings by file. One check, on an install
-that is not air-gapped and has ``RS_UPDATE_SERVER_URL`` set:
+The online way in for what a v2 bundle brings by file. When a check is made
+(an administrator asks, or automatic mode's schedule), that one runs at a
+time, and what is remembered of it are ``offline/agent.py``'s. One check, on an
+install that is not air-gapped and has ``RS_UPDATE_SERVER_URL`` set:
 
 1. registers this installation if it holds no instance token yet (the same
    registration **Activate online** makes, ``offline/online.py``);
@@ -21,8 +23,8 @@ The server is believed about nothing. The catalog must verify against a trusted
 vendor key and name this license and this installation; every package carries
 its own signature; the license it sends is verified like any license. A request
 carries the license ID, the installation ID and its token, the RiftScope
-version, the installed package versions and refusal codes — never targets,
-hosts, scans, findings or users.
+version, the installed package versions, refusal codes and whether the check
+was automatic — never targets, hosts, scans, findings or users.
 """
 
 from __future__ import annotations
@@ -235,7 +237,7 @@ def _authorized(http: httpx.Client, db: Session, url: str, path: str, token: str
     return r, token
 
 
-def _refresh_license(db: Session, actor: User, document: bytes) -> tuple[bool, str]:
+def _refresh_license(db: Session, actor: User | None, document: bytes) -> tuple[bool, str]:
     """Install the license the server sent when it is not the one installed.
     (installed, why not): a document that does not install changes nothing."""
     rec = service.active_license(db)
@@ -252,10 +254,13 @@ def _refresh_license(db: Session, actor: User, document: bytes) -> tuple[bool, s
     return True, ""
 
 
-def check(db: Session, actor: User) -> Checked:
+def check(db: Session, actor: User | None, *, budget: float = DOWNLOAD_BUDGET_SECONDS) -> Checked:
     """Ask the Update Server what is new and install it. Raises UpdateError
     when the check could not be made at all, service.LicenseBlock when the
-    license includes no definition updates."""
+    license includes no definition updates.
+
+    ``actor`` is the administrator who asked; None for an automatic check
+    (app/offline/agent.py), which also has longer to download: ``budget``."""
     url = online.base_url()
     if url is None:
         raise UpdateError(
@@ -266,7 +271,7 @@ def check(db: Session, actor: User) -> Checked:
         raise UpdateError(why)
     ent = _entitled(db)
     installation = service.installation_id(db)
-    deadline = time.monotonic() + DOWNLOAD_BUDGET_SECONDS
+    deadline = time.monotonic() + budget
     refreshed, note = False, ""
     with tempfile.TemporaryDirectory(prefix="riftupdate-") as tmp:
         try:
@@ -283,12 +288,12 @@ def check(db: Session, actor: User) -> Checked:
                         "What is installed stays in use."
                     )
                 else:
-                    raise UpdateError(online._refusal(r))
+                    raise online.refused(r)
                 r, token = _authorized(
                     http, db, url, "/v1/catalog", token, **{"X-RiftScope-Engine": APP_VERSION}
                 )
                 if r.status_code != 200:
-                    raise UpdateError(online._refusal(r))
+                    raise online.refused(r)
                 if len(r.content) > MAX_CATALOG_BYTES:
                     raise UpdateError("The vendor's catalog is larger than expected")
                 try:
@@ -369,9 +374,11 @@ def definition_set_id(installed: dict[str, int]) -> str:
     return hashlib.sha256(listing.encode("utf-8")).hexdigest()[:32]
 
 
-def report(db: Session, checked: Checked) -> bool:
+def report(db: Session, checked: Checked, mode: str = "manual") -> bool:
     """Tell the Update Server which releases are in use after a check, and what
-    was refused. Best effort: a report that does not arrive changes nothing."""
+    was refused. Best effort: a report that does not arrive changes nothing.
+    ``mode`` says whether an administrator asked (``manual``) or the check was
+    scheduled (``automatic``)."""
     url = online.base_url()
     token = online._stored_token(db)
     if url is None or token is None:
@@ -386,7 +393,7 @@ def report(db: Session, checked: Checked) -> bool:
                     "installed": installed,
                     "definition_set_id": definition_set_id(installed),
                     "errors": checked.errors[:200],
-                    "mode": "manual",
+                    "mode": mode,
                 },
             )
     except httpx.HTTPError:

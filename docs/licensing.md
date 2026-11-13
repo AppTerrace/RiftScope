@@ -301,6 +301,21 @@ updates** on the same page (`deploy/README.md` §6): it uses the same registrati
 token, asks for the license again before it asks for definitions, and installs a newer
 document the same way.
 
+**Automatic updates.** Until an administrator chooses otherwise, RiftScope asks the Update
+Server for definitions only when one presses **Check for updates** (mode `manual`). The
+mode is a setting on the same page: `off` (bundle files only), `manual`, or `automatic`,
+which makes the same check every 6 hours by default with nobody asking. Automatic is never
+the default, switching it on needs `system:manage` and `content.updates` and is audited
+(`updates.settings`), and an install that is air-gapped or has no `RS_UPDATE_SERVER_URL`
+is `off` whatever was chosen. A renewed license arrives with an automatic check as it does
+with a manual one; installed that way it names no user, and its audit entry says
+`trigger: automatic` and who switched the mode on. The schedule, the back-off after a
+failure, which process makes the check and what is kept of it are in `deploy/README.md` §6.
+
+What a check sends, in any mode: the license (when registering), the installation ID and
+its token, the RiftScope version, the installed package versions, refusal codes, and
+whether the check was manual or automatic. Never targets, hosts, scans, findings or users.
+
 ### 8.3 Which key a license is checked against
 
 A license or bundle verifies against a **trusted vendor key**
@@ -326,6 +341,9 @@ tried against each trusted key, the one its `key_id` names first.
 | `POST /api/system/license` | Admin | Install a license: `file` (multipart) or `key` (form field), exactly one. |
 | `POST /api/system/license/activate-online` | Admin | Register with the Update Server and install the bound license. `409` when online activation is off, `502` with the reason when the server refuses or cannot be reached. |
 | `GET /api/system/license/activation` | Admin | `{status, days_left, request, installation_id, license_id, online}`; `online` says whether **Activate online** is available. `status` is `none` (no license), `not_required`, `pending`, `overdue` or `activated`. `request` is the `RSR1-…` text when the license needs activating here. |
+| `POST /api/system/definitions/check` | Admin, `content.updates` | Check the Update Server for definitions now. `409` when online updates are not set up, the mode is `off`, or a check is already running; `502` with the reason when the check could not be made. |
+| `GET /api/system/definitions/updates` | Admin | The update mode in force (`off`, `manual`, `automatic`), the configured one and why they differ (`forced_off`: `air_gapped` or `no_server`), the interval, when the next automatic check is due, and the last check: time, trigger, outcome (`ok`, `partial`, `failed`), error, last success, and the same per package. |
+| `PUT /api/system/definitions/updates` | Admin | `{mode, interval_hours}` (1 to 168). `automatic` needs `content.updates` (`403`) and an install that can reach the Update Server (`409`). Audited as `updates.settings`. |
 
 `LicenseStatusOut` gains `activation` and `activation_days_left`. When activation is
 overdue, the entitlements' `state` is `unactivated` and the edition is Community.

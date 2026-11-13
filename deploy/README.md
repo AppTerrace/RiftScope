@@ -11,7 +11,10 @@ at the egress proxy (and should be pinned by a host firewall — see
 
 Everything here uses the same Ed25519 trust root: a **vendor private key** (in a
 KMS/HSM) signs bundles and licenses; the running RiftScope holds only the
-**vendor public key** and verifies. It never signs, and never phones home.
+**vendor public key** and verifies. It never signs, and it contacts the vendor
+only when an administrator asked for that: to activate a license online (§5), to
+check for definitions, or by switching automatic updates on (§6). Air-gapped, or
+with no Update Server configured, it contacts nobody.
 
 > **Just want it running on a server?** For a connected, self-hosted install,
 > [deploy on Coolify](#deploy-on-coolify) — it builds the images, provisions the
@@ -159,10 +162,9 @@ curl -u "$ADMIN" -X POST http://localhost:8080/api/system/license \
 **Activation, online.** With `RS_UPDATE_SERVER_URL` set to the vendor's Update
 Server (https) and `RS_AIR_GAPPED` not set, the same page has **Activate
 online**: RiftScope registers this installation and installs the bound license
-the server answers with, verified locally like any license. It is the only call
-RiftScope makes to the vendor, it happens only when an administrator presses
-the button, and it sends the license, the installation ID and the RiftScope
-version.
+the server answers with, verified locally like any license. It happens only
+when an administrator presses the button, and it sends the license, the
+installation ID and the RiftScope version.
 
 **Activation, offline.** A license issued with activation required works for 30
 days on an installation before it must be bound to it. On **System → Licensing &
@@ -229,8 +231,10 @@ install with the same checks:
 
 - **By file**: a bundle from the vendor's Update Server, imported here. Works
   air-gapped. The rest of this section is about it.
-- **Online**: **Check for updates** under **System → Licensing & Offline**, on
-  an install that is not air-gapped and has `RS_UPDATE_SERVER_URL` set (below).
+- **Online**: from the vendor's Update Server, on an install that is not
+  air-gapped and has `RS_UPDATE_SERVER_URL` set: when an administrator presses
+  **Check for updates** under **System → Licensing & Offline**, or by itself
+  once an administrator has switched **automatic** updates on (both below).
 
 A bundle is a dated, Ed25519-signed `tar.gz` from the vendor's Update Server.
 There are two formats, and the same import takes either:
@@ -296,11 +300,78 @@ does, without the file (`api/app/offline/updates.py`):
 The server is believed about nothing: the catalog must verify against a trusted
 vendor key and name this license and installation, and every package carries
 its own signature. A request carries the license ID, the installation ID and
-its token, the RiftScope version, installed package versions and refusal codes.
-It never carries targets, hosts, scans, findings or users. There is no
-scheduled check: it runs when an administrator presses the button.
+its token, the RiftScope version, installed package versions, refusal codes
+and whether the check was automatic. It never carries targets, hosts, scans,
+findings or users.
 An installation that was activated offline holds no token; the vendor releases
 that activation before it can register online.
+
+**Update modes.** How definitions are checked for is a setting on the same
+page, under **Definition packages** (`GET`, `PUT /api/system/definitions/updates`;
+`api/app/offline/agent.py`). Changing it needs `system:manage` and is audited
+as `updates.settings`.
+
+| Mode | What RiftScope asks of the Update Server for definitions |
+|---|---|
+| **Off** | Nothing. Definitions arrive as bundle files. **Check for updates** is not offered. |
+| **Manual** | A check when an administrator presses **Check for updates**. What a new install does. |
+| **Automatic** | That, and the same check every 6 hours (1 to 168, chosen with the mode) with nobody asking. |
+
+An install that is air-gapped (`RS_AIR_GAPPED=true`) or has no
+`RS_UPDATE_SERVER_URL` is **off** whatever was chosen: it makes no request, and
+automatic cannot be switched on there. Automatic is never the default. An
+administrator switches it on, after the page has said what will be sent and
+when, and it needs a license that includes definition updates (Standard or
+above). The page's opening text follows the mode: it says "only when an
+administrator asks" only while that is true.
+
+**Automatic updates.** With the mode on automatic, a release the vendor
+promotes installs here within one interval, with every check a manual one
+makes.
+
+- **When.** The first check starts at the next tick after switching it on
+  (`RS_SCHEDULE_TICK_SECONDS`, 30 seconds by default). After a
+  check that worked, the next is one interval later, give or take a tenth, so
+  installs do not all ask at the same minute. A check by hand counts: the
+  interval starts again from it.
+- **After a failure** (the server cannot be reached, it refuses, the catalog
+  does not verify), the next automatic check is 5 minutes later, then 10, 20,
+  40 and so on up to a day, give or take a fifth, and never sooner than the
+  server's `Retry-After`. Nothing is retried in a loop. The first check that
+  works ends the back-off. **Check for updates** is not held back by it.
+- **Who.** Nobody: no user pressed anything. The releases and any renewed
+  license an automatic check installs name no user, and its audit entries
+  (`definitions.check`, `definitions.install`, `definitions.reject`,
+  `definitions.revoked`, `license.install`) have no actor. Their details say
+  `trigger: automatic` and `enabled_by`: the administrator who last changed the
+  update settings. A check by hand is the administrator who pressed the button,
+  as before.
+- **Which process.** The one that executes scans, on the tick that fires scan
+  schedules (`RS_SCHEDULE_TICK_SECONDS`): the **api** when
+  `RS_SCAN_WORKER=embedded`, the **worker** when `external`. That process needs
+  what the api needs for a check by hand: `RS_UPDATE_SERVER_URL` (and the same
+  `RS_AIR_GAPPED`), the vendor key, the content volume, and a way out to the
+  Update Server over HTTPS (see [Network posture](#network-posture)). The check
+  runs in a thread of its own, so the kill switch and **Stop** reach running
+  scans while it downloads.
+- **One at a time.** However many api replicas and workers run, one check runs
+  per deployment. The due check is claimed in the database (its row is locked
+  and its next time moved on before the check starts, the way a scan schedule
+  fires), and every check, manual or automatic, holds a PostgreSQL advisory
+  lock from its first request to its report. A second **Check for updates**
+  while one runs is answered `409`. Installing still takes the import lock, so
+  a bundle import and a check do not race either.
+- **What is kept.** The time, trigger, outcome and error of the last check,
+  when a check last worked, and per package the last check, last success and
+  last refusal. The page shows them under **Definition packages**: "Last
+  checked … automatically · 1 package installed", or "Update failed: …" with
+  the last successful check and when the next one is due. A check by hand is
+  kept the same way. If the due check has not been taken for 15 minutes the
+  page says it is overdue: the process that should make it is not running, or
+  is not set up to reach the vendor.
+
+A failed or refused update changes nothing in use: scans keep the definitions
+they have.
 
 What the packages change, and where it shows:
 
@@ -469,6 +540,10 @@ To keep scans running across api restarts, run them in a second process:
    `RS_SECRET_KEY` (it decrypts stored target credentials) and the same network
    reach to the authorized targets as the api had; the egress rules in
    [Network posture](#network-posture) now apply to the worker's container.
+4. If you switch **automatic updates** on (§6), the worker is the process that
+   makes the scheduled check: give it the api's `RS_UPDATE_SERVER_URL` and
+   `RS_AIR_GAPPED`, and a way out to the Update Server. With several workers,
+   one of them makes each check.
 
 The two processes share only the database:
 
@@ -634,9 +709,14 @@ Defense in depth on the host:
   on the host that drops forwarded traffic from that container to anything else.
 - Terminate TLS in front of `web` (reverse proxy or the host) and set
   `RS_COOKIE_SECURE=true`.
-- Content and entitlement never require egress, with two exceptions an
-  administrator starts by hand, both to `RS_UPDATE_SERVER_URL` when it is set
-  and the install is not air-gapped: **Activate online** and **Check for
-  updates**. Otherwise, if the host sees RiftScope attempting any connection
+- Content and entitlement never require egress, with these exceptions, all to
+  `RS_UPDATE_SERVER_URL` over HTTPS when it is set and the install is not
+  air-gapped: **Activate online** and **Check for updates**, which an
+  administrator starts by hand and the **api** makes; and, only once an
+  administrator has switched **automatic updates** on (§6), the same check on
+  a schedule, made by the process that executes scans (the `worker`, or the
+  `api` without one). If you hold the worker to its targets with a firewall
+  and want automatic updates, allow it that one host as well, or leave the mode
+  on manual. Otherwise, if the host sees RiftScope attempting any connection
   other than to a declared target, treat it as a signal worth investigating.
 ```
