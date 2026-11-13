@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Badge, Dialog, DialogContent, Pagination, SeverityBadge, Spinner, StatusDot } from "@/components/ui";
 import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
@@ -13,6 +13,7 @@ import { usePagination } from "@/lib/usePagination";
 import { isInFlight, scanStatusLabel } from "./queue";
 import { PlanAgainButton, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
+import { RequestLog } from "./ScanRequestLog";
 import { ScanStages } from "./ScanStages";
 import { engineAtWork, progressTitle, stageLabel } from "./stages";
 
@@ -191,133 +192,14 @@ function Coverage({
   );
 }
 
-/** A TLS handshake the TLS check made: logged like a request, without an HTTP status. */
-const isTlsProbe = (r: ScanRequest) => r.method.startsWith("TLS");
-
-function statusText(r: ScanRequest): string | number {
-  if (!r.allowed) return "blocked";
-  if (isTlsProbe(r)) return r.status === null ? "refused" : "ok";
-  return r.status ?? "error";
-}
-
-function statusTone(r: ScanRequest): string {
-  // A server refusing a legacy protocol version is the good outcome, not an error.
-  if (isTlsProbe(r) && r.allowed) return r.status === null ? "text-fg-muted" : "text-fg";
-  if (!r.allowed || r.status === null || r.status >= 500) return "text-danger";
-  if (r.status >= 400) return "text-fg-subtle";
-  if (r.status >= 300) return "text-fg-muted";
-  return "text-fg";
-}
-
-// Probes are percent-encoded on the wire; show them the way a person would type them.
-const readable = (s: string) => {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-};
-
-// On narrow screens the check moves under the request so the URL keeps the width.
-const LOG_COLS =
-  "grid grid-cols-[1.75rem_minmax(0,1fr)_3.25rem_2.5rem] gap-2 px-2 py-1 sm:grid-cols-[2rem_7.5rem_minmax(0,1fr)_3.5rem_2.5rem]";
-
 // The server's largest page of the request log (api/app/routers/scans.py).
 const LOG_PAGE = 2000;
-// Rows on screen at once; a longer log shows its newest.
-const LOG_ROWS = 2000;
 
 /** The request log as far as it has been read: `more` while the last read
  *  came back full, so there is more on the server already. */
 interface RequestLogData {
   rows: ScanRequest[];
   more: boolean;
-}
-
-/** Every request the scan sent, in order — follows along live while it runs. */
-function RequestLog({
-  requests,
-  live,
-  filter,
-  onClearFilter,
-}: {
-  requests: ScanRequest[] | undefined;
-  live: boolean;
-  filter: string | null;
-  onClearFilter: () => void;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  const matching = (requests ?? []).filter((r) => !filter || r.check === filter);
-  const rows = matching.length > LOG_ROWS ? matching.slice(-LOG_ROWS) : matching;
-  // Keep the newest request in view while the scan is running.
-  useEffect(() => {
-    if (live && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [live, matching.length]);
-
-  return (
-    <div>
-      <div className="mb-1.5 flex items-center justify-between">
-        <div className="label-mono flex items-center gap-1.5">
-          Requests · {matching.length}
-          {live && <Spinner />}
-          {rows.length < matching.length && (
-            <span className="font-sans tracking-normal normal-case">
-              · showing the last {rows.length.toLocaleString()} of {matching.length.toLocaleString()}
-            </span>
-          )}
-        </div>
-        {filter && (
-          <button type="button" className="text-xs text-fg-muted hover:text-fg" onClick={onClearFilter}>
-            {checkLabel(filter)} only · show all
-          </button>
-        )}
-      </div>
-      {requests === undefined ? (
-        <div className="flex items-center gap-2 py-2 text-xs text-fg-muted">
-          <Spinner /> Loading requests…
-        </div>
-      ) : rows.length === 0 ? (
-        <p className="text-xs text-fg-muted">
-          {live ? "Waiting for the first request…" : "No requests were recorded for this run."}
-        </p>
-      ) : (
-        <div className="overflow-hidden rounded-[var(--radius-md)] border border-border text-xs">
-          <div className={cn(LOG_COLS, "border-b border-border bg-bg-subtle text-fg-subtle")}>
-            <span>#</span>
-            <span className="hidden sm:block">Check</span>
-            <span>Request</span>
-            <span className="text-right">Status</span>
-            <span className="text-right">ms</span>
-          </div>
-          <div ref={box} className="max-h-80 divide-y divide-border overflow-auto overscroll-contain">
-            {rows.map((r) => {
-              const u = new URL(r.url);
-              return (
-                <div key={r.seq} className={LOG_COLS}>
-                  <span className="font-mono tabular-nums text-fg-subtle">{r.seq}</span>
-                  <span className="hidden truncate text-fg-muted sm:block">{checkLabel(r.check)}</span>
-                  <span className="min-w-0 font-mono break-all text-fg" title={r.url}>
-                    <span className="block font-sans text-fg-muted sm:hidden">{checkLabel(r.check)}</span>
-                    <span className="text-fg-subtle">{r.method} </span>
-                    {readable(u.pathname + u.search)}
-                    {r.reasons.length > 0 && (
-                      <span className={cn("block", isTlsProbe(r) && r.allowed ? "text-fg-subtle" : "text-danger")}>
-                        {r.reasons.join("; ")}
-                      </span>
-                    )}
-                  </span>
-                  <span className={cn("text-right font-mono tabular-nums", statusTone(r))}>
-                    {statusText(r)}
-                  </span>
-                  <span className="text-right font-mono tabular-nums text-fg-subtle">{r.elapsed_ms ?? "—"}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  );
 }
 
 const FINDINGS_PAGE_SIZE = 10;
@@ -574,6 +456,8 @@ export function ScanDetailDialog({
           )}
           {sent && (
             <RequestLog
+              // What the reader opened belongs to one scan.
+              key={`requests-${scan.id}`}
               requests={requests.data?.rows}
               live={running}
               filter={checkFilter}
