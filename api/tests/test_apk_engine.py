@@ -12,7 +12,7 @@ import zipfile
 
 import pytest
 
-from app.apk import ApkError, Limits, analyze
+from app.apk import ApkError, Limits, analyze, rules
 from app.apk import checks as apk_checks
 from app.enums import Confidence, ScanEngine, Severity
 from tests import apk_builder as b
@@ -43,12 +43,23 @@ def clean_app(**kw) -> bytes:
     return b.apk(b.manifest(**kw), **apk_kw)
 
 
+def _key(param: str) -> str:
+    # A credential is one finding per value (secret:<kind>:<hash of it>). The
+    # tests that ask which kinds were found go by the kind.
+    return rules.rule_id(param) if param.startswith("secret:") else param
+
+
 def by_key(report) -> dict:
-    return {f.param: f for f in report.findings}
+    return {_key(f.param): f for f in report.findings}
 
 
 def keys(report) -> set[str]:
     return set(by_key(report))
+
+
+def secrets_of(report, kind: str) -> list:
+    """The findings for credentials of one kind: one per distinct value."""
+    return [f for f in report.findings if rules.rule_id(f.param) == f"secret:{kind}"]
 
 
 # ── A clean app ──────────────────────────────────────────────────────────────
@@ -65,7 +76,7 @@ def test_a_clean_app_has_no_findings_and_every_check_is_complete(run):
         "1.0.0",
         "1",
     )
-    assert (report.min_sdk, report.target_sdk) == (26, 34)
+    assert (report.min_sdk, report.target_sdk) == (26, 35)
     assert report.metadata["signing"]["schemes"] == ["v1", "v2"]
     assert report.metadata["components"][0]["launcher"] is True
 
@@ -194,7 +205,7 @@ def test_a_permission_on_the_application_guards_its_components(run):
 
 def test_a_provider_is_exported_by_default_only_below_api_17(run):
     provider = [b.el("provider", name=".P", authorities="com.example.app.p")]
-    assert not keys(run(clean_app(components=provider, target_sdk=34)))
+    assert not keys(run(clean_app(components=provider, target_sdk=35)))
     old = keys(run(clean_app(components=provider, min_sdk=14, target_sdk=16)))
     assert "exported:provider:com.example.app.P" in old
 
@@ -215,7 +226,14 @@ def test_old_sdk_levels_are_reported(run):
     assert "cleartext HTTP is allowed" in found["target_sdk"].description
     assert "minSdkVersion 19" in found["min_sdk"].title
     assert {"target_sdk", "min_sdk"} <= set(found)
-    assert not {"target_sdk", "min_sdk"} & keys(run(clean_app(min_sdk=24, target_sdk=31)))
+    current = apk_checks.TARGET_SDK_REQUIRED
+    assert not {"target_sdk", "min_sdk"} & keys(run(clean_app(min_sdk=24, target_sdk=current)))
+    # Behind the store's requirement, and not so old that the network defaults
+    # are gone: reported, lower.
+    behind = by_key(run(clean_app(min_sdk=24, target_sdk=current - 1)))["target_sdk"]
+    assert behind.severity == Severity.LOW
+    assert f"API {current}" in behind.description
+    assert by_key(run(clean_app(min_sdk=24, target_sdk=31)))["target_sdk"].severity == Severity.LOW
 
 
 def test_sensitive_permissions_and_custom_schemes(run):
@@ -650,7 +668,9 @@ def test_weak_ciphers_need_a_cipher_call_and_a_whole_string(run):
     cipher = [("Ljavax/crypto/Cipher;", "getInstance")]
     f = by_key(run(clean_app(dex_files=[b.dex(strings=names, method_refs=cipher)])))["weak_cipher"]
     assert "DES/CBC/PKCS5Padding" in f.evidence and "AES/ECB/PKCS5Padding" in f.evidence
-    assert "RC4" in f.evidence
+    # A bare "RC4" is a word, not a transformation: it is reported only where
+    # it is what Cipher.getInstance is called with (the tests further down).
+    assert "RC4" not in f.evidence
     assert "GCM" not in f.evidence and "DESCRIPTION" not in f.evidence
     # The same strings in code that never asks for a cipher are just strings.
     assert run(clean_app(dex_files=[b.dex(strings=names)])).findings == []
@@ -1265,7 +1285,10 @@ def test_a_credential_in_a_url_is_masked_on_both_sides_and_samples_are_told_apar
             ]
         )
     )
-    evidence = by_key(report)["secret:url_credentials"].evidence
+    # Three logins: three findings, each with its own masked value.
+    found = secrets_of(report, "url_credentials")
+    assert len(found) == 3 and len({f.param for f in found}) == 3
+    evidence = "\n".join(f.evidence for f in found)
     assert token not in evidence and "S3cr3tPw" not in evidence and "hunter22" not in evidence
     assert "https://9f8e…(32 characters):••••@acme.freshdesk.com" in evidence
     assert "deploy:••••@registry.myexampleshop.com" in evidence

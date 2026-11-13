@@ -7,7 +7,8 @@ with the security-header rules. What is stored is only what differs from the
 defaults below (``ScanSettings.apk_rules``).
 
 A finding's ``param`` starts with its rule's id (``exported:service:com.x.Sync``
-is rule ``exported``; ``secret:aws_access_key`` is itself a rule).
+is rule ``exported``; ``secret:aws_access_key:3f9a…``, one AWS key told from
+another by a short hash, is rule ``secret:aws_access_key``).
 """
 
 from __future__ import annotations
@@ -56,6 +57,13 @@ DEFAULT_RULES: tuple[ApkRule, ...] = (
         "sensitive_permissions", MANIFEST, "Sensitive permissions requested", "CWE-250", "M6:2024"
     ),
     ApkRule(
+        "privileged_components",
+        MANIFEST,
+        "Accessibility, notification-listener or device-admin components",
+        "CWE-250",
+        "M6:2024",
+    ),
+    ApkRule(
         "custom_schemes", MANIFEST, "Custom URL scheme another app can claim", "CWE-939", "M4:2024"
     ),
     ApkRule(
@@ -93,6 +101,13 @@ DEFAULT_RULES: tuple[ApkRule, ...] = (
     ),
     ApkRule("unsigned", SIGNING, "APK is not signed", "CWE-347", "M7:2024"),
     ApkRule("v1_only", SIGNING, "Signed with the v1 (JAR) scheme only", "CWE-347", "M7:2024"),
+    ApkRule(
+        "janus",
+        SIGNING,
+        "v1 signature alone is verified on Android 5.0–6.0 (Janus)",
+        "CWE-347",
+        "M7:2024",
+    ),
     ApkRule(
         "known_key", SIGNING, "Signed with a debug or published test key", "CWE-321", "M7:2024"
     ),

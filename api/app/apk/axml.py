@@ -13,6 +13,7 @@ against.
 
 from __future__ import annotations
 
+import codecs
 import re
 import struct
 from collections.abc import Iterator
@@ -42,6 +43,10 @@ MAX_STRING_BYTES = 256 * 1024
 MAX_POOL_TEXT = 48 * 1024 * 1024
 # The character data of one document, all elements together.
 MAX_DOCUMENT_TEXT = 8 * 1024 * 1024
+# How much of a pool's string data is handed to a pattern scan at a time, and
+# how much of a string longer than that is repeated in the next piece.
+TEXT_WINDOW = 4 * 1024 * 1024
+_WINDOW_OVERLAP = 8 * 1024
 
 # Framework attribute ids for the attributes the checks read. The framework
 # identifies an attribute by this id, not by its name, and some build tools
@@ -76,6 +81,14 @@ ATTR_NAMES = {
     0x0101063E: "dataExtractionRules",
 }
 _FRAMEWORK_NAMES = frozenset(ATTR_NAMES.values())
+# Whether an app is installed in parts is read by the installer's first, light
+# pass over the manifest, which goes by the attribute's name. So these two are
+# taken by name where there is one, and by id only where the names were
+# stripped — and are never dropped for lacking an id.
+_SPLIT_ATTR_NAMES = {
+    0x01010591: "isSplitRequired",
+    0x0101064E: "requiredSplitTypes",
+}
 
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -159,13 +172,42 @@ class StringPool:
         except (IndexError, struct.error):
             return ""
 
-    def raw_text(self) -> bytes:
-        """Every string of the pool in one buffer, for pattern scans: the string
-        data as stored (UTF-8), or transcoded when the pool is UTF-16."""
-        blob = self._data[self._base : self._end]
-        if self.utf8:
-            return blob
-        return blob[: len(blob) & ~1].decode("utf-16-le", "replace").encode("utf-8", "replace")
+    def text_windows(self, window: int = TEXT_WINDOW) -> Iterator[bytes]:
+        """Every string of the pool as UTF-8, for pattern scans, a window of
+        the string data at a time: as stored, or transcoded when the pool is
+        UTF-16.
+
+        Never the whole pool in one buffer. A pool of a hundred megabytes of
+        UTF-16 — a few hundred kilobytes, compressed — was sliced, decoded and
+        encoded again in one piece, and held five times its size in memory
+        while that went on. A window ends after a string's terminator where it
+        holds one, so no string is cut in two; a single string longer than a
+        window is cut, and its last characters stand again at the start of the
+        next window."""
+        data, pos, end = self._data, self._base, self._end
+        decoder = None
+        if not self.utf8:
+            end -= (end - pos) & 1
+            decoder = codecs.getincrementaldecoder("utf-16-le")("replace")
+        carry = b""
+        while pos < end:
+            chunk = data[pos : min(end, pos + window)]
+            pos += len(chunk)
+            if decoder is not None:
+                chunk = decoder.decode(chunk).encode("utf-8", "replace")
+            chunk = carry + chunk
+            if pos >= end:
+                carry = b""
+                if chunk:
+                    yield chunk
+                break
+            cut = chunk.rfind(b"\x00") + 1
+            if cut > 0:
+                carry = chunk[cut:]
+                yield chunk[:cut]
+            else:
+                carry = chunk[-_WINDOW_OVERLAP:]
+                yield chunk
 
 
 @dataclass
@@ -227,18 +269,23 @@ def is_binary_xml(data: bytes) -> bool:
     return len(data) >= 8 and struct.unpack_from("<H", data, 0)[0] == RES_XML
 
 
-def parse(data: bytes) -> Element:
+def parse(data: bytes, *, manifest: bool = False) -> Element:
     """The root element of a binary XML document. Whatever is wrong with the
-    bytes, the only exception is :class:`AxmlError`."""
+    bytes, the only exception is :class:`AxmlError`.
+
+    ``manifest`` says the document is AndroidManifest.xml, whose attributes
+    the platform reads by their framework id: there, an attribute that has a
+    framework attribute's name and no id is not read (see ``_start_element``).
+    The files under res/xml are read by name, and are parsed without it."""
     if not is_binary_xml(data):
         raise AxmlError("not Android binary XML")
     try:
-        return _parse(data)
+        return _parse(data, manifest)
     except (struct.error, IndexError, OverflowError) as e:
         raise AxmlError(f"the document is damaged ({type(e).__name__})") from e
 
 
-def _parse(data: bytes) -> Element:
+def _parse(data: bytes, manifest: bool = False) -> Element:
     (header_size,) = struct.unpack_from("<H", data, 2)
     pos = max(header_size, 8)
     pool: StringPool | None = None
@@ -266,7 +313,7 @@ def _parse(data: bytes) -> Element:
             elements += 1
             if elements > MAX_ELEMENTS:
                 raise AxmlError("the document has too many elements")
-            el = _start_element(data, pos, chunk_header, size, pool, resource_map)
+            el = _start_element(data, pos, chunk_header, size, pool, resource_map, manifest)
             if stack:
                 stack[-1].children.append(el)
             elif root is None:
@@ -305,6 +352,7 @@ def _start_element(
     size: int,
     pool: StringPool,
     resource_map: tuple[int, ...],
+    manifest: bool = False,
 ) -> Element:
     base = pos + chunk_header
     if base + 20 > pos + size:
@@ -324,10 +372,16 @@ def _start_element(
         known = ATTR_NAMES.get(res_id)
         # The platform reads a framework attribute by its id and nothing else.
         # So an attribute is what its id says, whatever it is called; and one
-        # that only carries the name of android:debuggable — with no id, or
-        # with another attribute's — does not stand in for the real one.
-        attr_name = known or pool.get(aname)
-        if not attr_name or (res_id and not known and attr_name in _FRAMEWORK_NAMES):
+        # that only carries the name of android:debuggable — with another
+        # attribute's id, or in the manifest with none at all — does not stand
+        # in for the real one. With no id, exported="false" would hide a
+        # service Android exports, and debuggable="true" would accuse an app
+        # Android does not debug. (Outside the manifest a name with no id is
+        # how every attribute is written: <domain-config>, <files-path name=…>.)
+        attr_name = known or pool.get(aname) or _SPLIT_ATTR_NAMES.get(res_id, "")
+        if not attr_name:
+            continue
+        if not known and attr_name in _FRAMEWORK_NAMES and (res_id or manifest):
             continue
         text = pool.get(vdata) if vtype == TYPE_STRING else pool.get(raw)
         attr = Attr(attr_name, res_id, vtype, vdata, text)

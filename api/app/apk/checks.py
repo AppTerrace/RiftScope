@@ -32,7 +32,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 
 from app import secret_patterns
-from app.apk import axml
+from app.apk import axml, permissions
 from app.apk import rules as apk_rules
 from app.apk.container import ApkArchive, Incomplete
 from app.apk.content import Corpus
@@ -50,6 +50,20 @@ MAX_COMPONENT_FINDINGS = 25
 # Known CVEs in bundled libraries reported one by one; the rest are counted.
 MAX_CVE_FINDINGS = 60
 MAX_NSC_BYTES = 1024 * 1024
+# Distinct credentials of one kind reported one by one; the rest are counted
+# in one finding.
+MAX_SECRET_FINDINGS = 20
+
+# The API level a new release must target to be accepted by Google Play (its
+# "target API level requirement", which moves up by one level every year). An
+# app that targets a lower level is reported: it opts out of the protections
+# Android switches on only for apps that target a recent level. Update this
+# when the policy moves: https://developer.android.com/google/play/requirements/target-sdk
+TARGET_SDK_REQUIRED = 35
+# Below this the app opts out of protections that matter on every network it
+# joins (cleartext allowed by default, below 24 user-installed CAs trusted):
+# rated higher than merely being behind the store's requirement.
+TARGET_SDK_OLD = 28
 
 _DOCS = "https://developer.android.com"
 _MANIFEST_APP = f"{_DOCS}/guide/topics/manifest/application-element"
@@ -80,6 +94,10 @@ class NetworkConfig:
     # Where cleartextTrafficPermitted is given as a reference to a resource
     # (@bool/…) rather than a value: what it says was not read.
     unread_flags: list[str] = field(default_factory=list)
+    # Where it is stored as text ("false" as a string, not as a boolean). The
+    # platform reads only a typed value there and falls back to its default
+    # for anything else, so what the text says is not what applies.
+    untyped_flags: list[str] = field(default_factory=list)
     # Pin sets whose expiration date has passed, as "domains (expired DATE)".
     # Past that date the platform stops enforcing the pins, silently.
     expired_pins: list[str] = field(default_factory=list)
@@ -177,38 +195,6 @@ def _short(class_name: str) -> str:
 
 # ── apk_manifest ─────────────────────────────────────────────────────────────
 
-_SENSITIVE_PERMISSIONS = {
-    "READ_SMS": "read text messages",
-    "RECEIVE_SMS": "receive text messages",
-    "SEND_SMS": "send text messages",
-    "READ_CALL_LOG": "read the call log",
-    "WRITE_CALL_LOG": "change the call log",
-    "PROCESS_OUTGOING_CALLS": "see and redirect outgoing calls",
-    "CALL_PHONE": "place calls",
-    "READ_PHONE_STATE": "read the phone's identity and call state",
-    "READ_PHONE_NUMBERS": "read the device's phone numbers",
-    "READ_CONTACTS": "read contacts",
-    "WRITE_CONTACTS": "change contacts",
-    "GET_ACCOUNTS": "list the accounts on the device",
-    "READ_CALENDAR": "read the calendar",
-    "WRITE_CALENDAR": "change the calendar",
-    "RECORD_AUDIO": "record audio",
-    "CAMERA": "use the camera",
-    "ACCESS_FINE_LOCATION": "read the precise location",
-    "ACCESS_BACKGROUND_LOCATION": "read the location in the background",
-    "BODY_SENSORS": "read body sensors",
-    "READ_EXTERNAL_STORAGE": "read shared storage",
-    "WRITE_EXTERNAL_STORAGE": "write shared storage",
-    "MANAGE_EXTERNAL_STORAGE": "manage all files on shared storage",
-    "SYSTEM_ALERT_WINDOW": "draw over other apps",
-    "REQUEST_INSTALL_PACKAGES": "install other apps",
-    "QUERY_ALL_PACKAGES": "list every installed app",
-    "PACKAGE_USAGE_STATS": "read which apps are used",
-    "WRITE_SETTINGS": "change system settings",
-    "BIND_ACCESSIBILITY_SERVICE": "act as an accessibility service",
-    "BIND_DEVICE_ADMIN": "act as a device administrator",
-}
-
 _COMPONENT_SEVERITY = {
     "provider": Severity.HIGH,
     "service": Severity.MEDIUM,
@@ -229,61 +215,90 @@ _COMPONENT_RISK = {
 }
 
 
-def _guard(permission: str, m: Manifest) -> str:
-    """How well ``permission`` keeps other apps out: "none", "weak" (any app
-    can be granted it) or "ok"."""
+def _guard(permission: str, m: Manifest) -> tuple[str, str]:
+    """How well ``permission`` keeps other apps out, and why:
+
+    "none"        there is no permission;
+    "weak"        any app can be granted it (protection level normal or
+                  dangerous — this app's own, or the platform's);
+    "undeclared"  no app is known to declare it: it is not this app's, and
+                  not the platform's. Until some app declares it nobody
+                  holds it; the first app that does chooses its protection
+                  level, and can make it one every app is granted;
+    "unjudged"    the platform's, with a protection level not known here;
+    "ok"          signature level, or one that could not be read (the check
+                  is then incomplete; nobody is accused on a guess)."""
     if not permission:
-        return "none"
+        return "none", ""
     level = m.declared_permissions.get(permission)
-    if level is None:
-        return "ok"  # the platform's or another app's permission: not ours to judge
-    # "unknown": the level is a resource that could not be read. The check is
-    # marked incomplete for it; nobody is accused on a guess.
-    return "ok" if level.startswith(("signature", "internal", "unknown")) else "weak"
+    if level is not None:
+        if level.startswith(("signature", "internal", "unknown")):
+            return "ok", level
+        return "weak", f"this app declares it with protection level “{level}”"
+    if permissions.is_platform(permission):
+        verdict, name = permissions.platform_level(permission)
+        if verdict == permissions.OPEN:
+            return "weak", f"a platform permission of protection level “{name}”"
+        return ("ok", name) if verdict == permissions.RESTRICTED else ("unjudged", "")
+    return "undeclared", "neither this app nor the platform declares it"
 
 
-def _exposure(c: Component, m: Manifest) -> tuple[str, str] | None:
-    """(what is wrong, the evidence line) for an exported component that other
-    apps can reach, or None when it is guarded."""
+# From the most open to the least: what an exported component is reported as.
+_GUARD_ORDER = ("none", "weak", "undeclared")
+
+
+def _exposure(c: Component, m: Manifest) -> tuple[str, str, list[str]] | None:
+    """(what is wrong, the evidence line, permissions that were not judged)
+    for an exported component — what is wrong being "" when nothing is known
+    to be — or None when it is guarded."""
+    sides = [("", c.permission)]
     if c.kind == "provider":
-        read = _guard(c.read_permission or c.permission, m)
-        write = _guard(c.write_permission or c.permission, m)
-        if read == "ok" and write == "ok":
-            return None
-        if read == "none" and write == "none":
-            return "none", "no permission, readPermission or writePermission"
-        sides = [n for n, g in (("reading", read), ("writing", write)) if g != "ok"]
-        weak = [g for g in (read, write) if g == "weak"]
-        return (
-            "weak" if weak and "none" not in (read, write) else "none",
-            f"{' and '.join(sides)} is open to other apps "
+        sides = [
+            ("reading", c.read_permission or c.permission),
+            ("writing", c.write_permission or c.permission),
+        ]
+    guards = [(side, name, *_guard(name, m)) for side, name in sides]
+    unjudged = sorted({name for _side, name, guard, _why in guards if guard == "unjudged"})
+    open_sides = [g for g in guards if g[2] in _GUARD_ORDER]
+    if not open_sides:
+        return ("", "", unjudged) if unjudged else None
+    problem = min((g[2] for g in open_sides), key=_GUARD_ORDER.index)
+    if c.kind == "provider":
+        if all(g[2] == "none" for g in guards):
+            return "none", "no permission, readPermission or writePermission", unjudged
+        detail = (
+            f"{' and '.join(g[0] for g in open_sides)} is open to other apps "
             f"(read: {c.read_permission or c.permission or 'none'}, "
-            f"write: {c.write_permission or c.permission or 'none'})",
+            f"write: {c.write_permission or c.permission or 'none'})"
         )
-    guard = _guard(c.permission, m)
-    if guard == "ok":
-        return None
-    if guard == "weak":
-        level = m.declared_permissions.get(c.permission, "normal")
-        return "weak", f"permission {c.permission} has protection level “{level}”"
-    return "none", "no permission"
+        reasons = sorted({f"{g[1]}: {g[3]}" for g in open_sides if g[3]})
+        return problem, detail + ("; " + "; ".join(reasons) if reasons else ""), unjudged
+    _side, name, guard, why = guards[0]
+    if guard == "none":
+        return "none", "no permission", unjudged
+    return problem, f"permission {name} — {why}", unjudged
 
 
 def _exported(ctx: Context) -> Iterator[RawFinding]:
     m = ctx.manifest
     reported: dict[str, int] = {}
     left_out: dict[str, int] = {}
+    not_judged: dict[str, int] = {}
     for c in sorted(m.components, key=lambda c: (c.kind, c.name)):
         if not (c.exported and c.enabled) or c.launcher:
             continue
         exposure = _exposure(c, m)
         if exposure is None:
             continue
+        problem, detail, unjudged = exposure
+        for name in unjudged:
+            not_judged[name] = not_judged.get(name, 0) + 1
+        if not problem:
+            continue
         if reported.get(c.kind, 0) >= MAX_COMPONENT_FINDINGS:
             left_out[c.kind] = left_out.get(c.kind, 0) + 1
             continue
         reported[c.kind] = reported.get(c.kind, 0) + 1
-        problem, detail = exposure
         how = (
             'android:exported="true"'
             if c.exported_explicit
@@ -300,11 +315,11 @@ def _exported(ctx: Context) -> Iterator[RawFinding]:
             lines.append("Authorities: " + c.authorities)
         if c.grant_uri_permissions:
             lines.append('android:grantUriPermissions="true"')
-        guarded = (
-            "guarded only by a permission any app can hold"
-            if problem == "weak"
-            else ("without a permission")
-        )
+        guarded = {
+            "weak": "guarded only by a permission any app can hold",
+            "undeclared": "guarded by a permission no app is known to declare",
+            "none": "without a permission",
+        }[problem]
         yield _finding(
             ctx,
             MANIFEST,
@@ -313,17 +328,25 @@ def _exported(ctx: Context) -> Iterator[RawFinding]:
             description=(
                 f"The {c.kind} {c.name} is exported, so any other app on the device can "
                 f"{_COMPONENT_RISK[c.kind]}. "
-                + (
-                    "The permission that guards it is declared by this app with a protection "
-                    "level every app can be granted, so it keeps nobody out. "
-                    if problem == "weak"
-                    else "Nothing restricts who the caller is. "
-                )
+                + {
+                    "weak": "The permission that guards it has a protection level every app "
+                    "can be granted — by asking for it, or by the user tapping “allow” — so it "
+                    "keeps nobody out. ",
+                    "undeclared": "The permission that guards it is declared neither by this "
+                    "app nor by the platform. If another app the user has installed declares "
+                    "it, that app decided who may hold it; if none does, the first app to "
+                    "declare it — with a protection level of its choosing — holds it, and "
+                    "reaches the component. Find out which app is meant to declare it, and "
+                    "with what protection level. ",
+                    "none": "Nothing restricts who the caller is. ",
+                }[problem]
                 + "Whether that matters depends on what the component does with its input: "
                 "read its code before rating this."
             ),
             severity=_COMPONENT_SEVERITY[c.kind],
-            confidence=Confidence.MEDIUM,
+            # A permission declared elsewhere may well be a signature one: less
+            # is known than when this app's own manifest gives the level.
+            confidence=Confidence.LOW if problem == "undeclared" else Confidence.MEDIUM,
             cvss=_COMPONENT_CVSS[c.kind],
             evidence="\n".join(lines),
             remediation=(
@@ -338,6 +361,13 @@ def _exported(ctx: Context) -> Iterator[RawFinding]:
                 _SECURITY_TIPS,
                 _cwe(926),
             ],
+        )
+    if not_judged:
+        ctx.note(
+            MANIFEST,
+            "exported components guarded by a platform permission whose protection level is "
+            "not known here were not judged: "
+            + _listed([f"{name} ({n})" for name, n in sorted(not_judged.items())], 6),
         )
     for kind, count in left_out.items():
         ctx.capped.setdefault(MANIFEST, []).append(f"exported:{kind}:")
@@ -373,6 +403,12 @@ _MANIFEST_VERDICT_ATTRS = frozenset(
 )
 
 
+_SDK_AMBIGUOUS = (
+    "the manifest has more than one <uses-sdk>, and Android versions differ in which one "
+    "they read: the lowest levels named were judged"
+)
+
+
 def check_manifest(ctx: Context) -> Iterator[RawFinding]:
     m = ctx.manifest
     target = m.effective_target_sdk()
@@ -382,6 +418,16 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             ctx.unfinished(MANIFEST, f"android:{name} points at a resource that could not be read")
     for why in m.unread:
         ctx.unfinished(MANIFEST, why)
+    for name in m.varying:
+        if name in _MANIFEST_VERDICT_ATTRS:
+            ctx.note(
+                MANIFEST,
+                f"android:{name} is taken from a resource whose value is not the same in "
+                "every configuration (a locale, a screen size): the value that exposes the "
+                "app is the one judged",
+            )
+    if m.sdk_ambiguous:
+        ctx.unfinished(MANIFEST, _SDK_AMBIGUOUS)
     # An SDK level that could not be read is not API 1: nothing is said of it.
     sdk_known = not ({"minSdkVersion", "targetSdkVersion"} & set(m.unresolved))
 
@@ -410,8 +456,11 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             references=[f"{_MANIFEST_APP}#debug", _SECURITY_TIPS, _cwe(489)],
         )
 
-    if m.has_application and m.allow_backup is not False:
+    # Given as a resource that could not be read, it is neither "true" nor
+    # absent: nothing is said of it, and the check is incomplete (above).
+    if m.has_application and m.allow_backup is not False and "allowBackup" not in m.unresolved:
         explicit = m.allow_backup is True
+        exposed = target < 31 and not m.backup_rules
         yield _finding(
             ctx,
             MANIFEST,
@@ -434,9 +483,15 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
                     else ""
                 )
             ),
-            severity=Severity.MEDIUM if target < 31 and not m.backup_rules else Severity.LOW,
+            severity=Severity.MEDIUM if exposed else Severity.LOW,
             confidence=Confidence.HIGH,
-            cvss="CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            # With adb backup closed, or rules that say what is left out, less
+            # of the app's data is within reach of whoever holds the device.
+            cvss=(
+                "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+                if exposed
+                else "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+            ),
             evidence=(
                 '<application android:allowBackup="true">'
                 if explicit
@@ -480,7 +535,7 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
 
     yield from _exported(ctx)
 
-    if sdk_known and target < 31:
+    if sdk_known and target < TARGET_SDK_REQUIRED:
         missing = [
             text
             for level, text in (
@@ -488,9 +543,17 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
                 (28, "cleartext HTTP is allowed unless the app says otherwise"),
                 (29, "the app can use the whole of shared storage (no scoped storage)"),
                 (31, "components with an intent filter are exported without saying so"),
+                (33, "the app reads all shared media with one storage permission"),
+                (
+                    34,
+                    "receivers registered at run time need not say whether other apps may "
+                    "reach them, and implicit intents still reach its internal components",
+                ),
+                (35, "TLS 1.0 and 1.1 are still accepted for its connections"),
             )
             if target < level
         ]
+        old = target < TARGET_SDK_OLD
         yield _finding(
             ctx,
             MANIFEST,
@@ -501,11 +564,18 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
                 "recent API level. By targeting "
                 f"API {target} this app opts out of them on every device: "
                 + "; ".join(missing)
-                + "."
+                + f". Google Play's target API level requirement for new releases was API "
+                f"{TARGET_SDK_REQUIRED} when this check was last updated."
             ),
-            severity=Severity.MEDIUM if target < 28 else Severity.LOW,
+            severity=Severity.MEDIUM if old else Severity.LOW,
             confidence=Confidence.HIGH,
-            cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+            # Below 28 the defaults given up are the network ones: whoever
+            # shares a network with the device gains by them.
+            cvss=(
+                "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+                if old
+                else "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N"
+            ),
             evidence=(
                 f"targetSdkVersion: {m.target_sdk if m.target_sdk is not None else 'not set'}"
                 f"\nminSdkVersion: {m.min_sdk if m.min_sdk is not None else 'not set'}"
@@ -543,7 +613,7 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             references=[f"{_DOCS}/guide/topics/manifest/uses-sdk-element", _cwe(1104)],
         )
 
-    sensitive = [p for p in m.uses_permissions if p.rsplit(".", 1)[-1] in _SENSITIVE_PERMISSIONS]
+    sensitive = [p for p in m.uses_permissions if p in permissions.SENSITIVE]
     if sensitive:
         yield _finding(
             ctx,
@@ -559,15 +629,54 @@ def check_manifest(ctx: Context) -> Iterator[RawFinding]:
             severity=Severity.INFO,
             confidence=Confidence.HIGH,
             cvss="",
-            evidence="\n".join(
-                f"{p} — {_SENSITIVE_PERMISSIONS[p.rsplit('.', 1)[-1]]}" for p in sensitive[:40]
-            ),
+            evidence="\n".join(f"{p} — {permissions.SENSITIVE[p]}" for p in sensitive[:40]),
             remediation=(
                 "Remove every permission the app does not need (libraries add them too: check "
                 "the merged manifest). For those it needs, request them at the moment of use and "
                 "keep working when the user says no."
             ),
             references=[f"{_DOCS}/guide/topics/permissions/overview", _cwe(250)],
+        )
+
+    # What a service or receiver is by the permission it names for the system
+    # to bind it with: nothing an app requests, so not in the list above.
+    privileged = [
+        f'<{c.kind} android:name="{c.name}"> — {permissions.PRIVILEGED_BINDINGS[c.permission]}'
+        for c in sorted(m.components, key=lambda c: (c.kind, c.name))
+        if c.enabled
+        and c.kind in ("service", "receiver")
+        and c.permission in permissions.PRIVILEGED_BINDINGS
+    ]
+    if privileged:
+        yield _finding(
+            ctx,
+            MANIFEST,
+            "privileged_components",
+            title=f"App declares {len(privileged)} component(s) with far-reaching access",
+            description=(
+                "The app declares components the system binds to once the user switches them "
+                "on in Settings: an accessibility service, a notification listener, a device "
+                "administrator. Each then sees or controls far more than an app's own "
+                "permissions allow — the content of other apps' screens, every notification, "
+                "the device's lock. That is how some apps must work and how most mobile "
+                "malware works: check each against what the app is for. This is a list to "
+                "review, not a defect in itself."
+            ),
+            severity=Severity.INFO,
+            confidence=Confidence.HIGH,
+            cvss="",
+            evidence="\n".join(privileged[:20])
+            + (f"\n… and {len(privileged) - 20} more" if len(privileged) > 20 else ""),
+            remediation=(
+                "Remove the components the app does not need. For those it needs, do in them "
+                "only what the feature requires, say in the app what they are for before "
+                "sending the user to Settings, and keep what they read on the device."
+            ),
+            references=[
+                f"{_DOCS}/guide/topics/ui/accessibility/service",
+                f"{_DOCS}/privacy-and-security/risks",
+                _cwe(250),
+            ],
         )
 
     schemes = custom_schemes(m)
@@ -768,16 +877,6 @@ def _provider_paths(ctx: Context) -> Iterator[RawFinding]:
 # ── apk_network ──────────────────────────────────────────────────────────────
 
 
-def _flag(el: axml.Element, name: str) -> bool | None:
-    attr = el.attrs.get(name)
-    if attr is None:
-        return None
-    value = attr.plain()
-    if isinstance(value, str):
-        return value.strip().lower() == "true"
-    return bool(value) if value is not None else None
-
-
 def _text(el: axml.Element, name: str) -> str:
     attr = el.attrs.get(name)
     value = attr.plain() if attr is not None else None
@@ -804,10 +903,20 @@ def read_network_config(data: bytes, path: str, today: date | None = None) -> Ne
 
     def cleartext(el: axml.Element, where: str) -> bool | None:
         attr = el.attrs.get("cleartextTrafficPermitted")
-        if attr is not None and attr.is_reference and where not in cfg.unread_flags:
+        if attr is None:
+            return None
+        if attr.is_reference:
             # Present, and not a value: neither "true" nor absent.
-            cfg.unread_flags.append(where)
-        return _flag(el, "cleartextTrafficPermitted")
+            if where not in cfg.unread_flags:
+                cfg.unread_flags.append(where)
+            return None
+        if not 0x10 <= attr.type <= 0x1F:
+            # Text, where the platform takes a boolean or a number and nothing
+            # else: "false" written as a string does not forbid anything.
+            if where not in cfg.untyped_flags:
+                cfg.untyped_flags.append(where)
+            return None
+        return attr.data != 0
 
     base = root.first("base-config")
     if base is not None:
@@ -877,6 +986,14 @@ def load_network_config(ctx: Context) -> None:
                     f"{name} sets cleartextTrafficPermitted from a resource ({where}): "
                     "its value was not read",
                 )
+            if ctx.network_config.untyped_flags:
+                where = ", ".join(ctx.network_config.untyped_flags)
+                ctx.unfinished(
+                    NETWORK,
+                    f"{name} stores cleartextTrafficPermitted as text, not as a boolean "
+                    f"({where}): Android does not read such a value as written, and the "
+                    "platform's default applies instead",
+                )
             return
         except (Incomplete, axml.AxmlError) as e:
             ctx.unfinished(NETWORK, f"the network security configuration could not be read ({e})")
@@ -890,13 +1007,24 @@ def _related(host: str, targets: tuple[str, ...]) -> bool:
     return any(host == t or host.endswith("." + t) for t in targets)
 
 
+_USER_CA_BY_DEFAULT = "CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N"
+
+
 def check_network(ctx: Context) -> Iterator[RawFinding]:
     m = ctx.manifest
     target = m.effective_target_sdk()
     cfg = ctx.network_config
     declares_config = m.network_security_config != ""
-    for why in ctx.corpus.skipped_code + ctx.corpus.skipped_content:
+    for why in ctx.corpus.skipped_code + ctx.corpus.skipped_content + ctx.corpus.skipped_urls:
         ctx.unfinished(NETWORK, why)
+    if m.sdk_ambiguous:
+        ctx.unfinished(NETWORK, _SDK_AMBIGUOUS)
+    if "usesCleartextTraffic" in m.varying:
+        ctx.note(
+            NETWORK,
+            "android:usesCleartextTraffic is taken from a resource whose value is not the "
+            "same in every configuration: the value that exposes the app is the one judged",
+        )
 
     # What a check here says about a default rests on the SDK levels, and what
     # it says about the manifest's own switch rests on reading it.
@@ -980,7 +1108,8 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.LOW,
             confidence=Confidence.HIGH,
-            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N",
+            # Only what the app sends to the hosts listed, when it does.
+            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
             evidence=f'{cfg.path}: cleartextTrafficPermitted="true" for '
             + _listed(cfg.cleartext_domains),
             where=cfg.path,
@@ -1010,7 +1139,9 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.LOW,
             confidence=Confidence.HIGH,
-            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
+            # A default the app did not ask for, on the devices old enough to
+            # have it: rated below a configuration that asks for user CAs.
+            cvss=_USER_CA_BY_DEFAULT,
             evidence=(
                 f"targetSdkVersion: {target}; {cfg.path} has no <trust-anchors> in a <base-config>"
             ),
@@ -1059,7 +1190,9 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             ),
             severity=Severity.LOW,
             confidence=Confidence.HIGH,
-            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
+            # A default the app did not ask for, on the devices old enough to
+            # have it: rated below a configuration that asks for user CAs.
+            cvss=_USER_CA_BY_DEFAULT,
             evidence=f"targetSdkVersion: {target}; no android:networkSecurityConfig",
             remediation=(
                 "Target API 24 or later, where only system CAs are trusted by default, or add a "
@@ -1107,20 +1240,31 @@ def check_network(ctx: Context) -> Iterator[RawFinding]:
             title="Cleartext http:// URLs embedded in the app",
             description=(
                 (
-                    "The app contains http:// URLs for this project's own targets "
+                    "The app contains cleartext (http:// or ws://) URLs for this project's "
+                    "own targets "
                     f"({_listed(own, 4)}). If the app requests them, that traffic — and any "
                     "session it carries — crosses the network unencrypted. "
                     if own
                     else ""
                 )
-                + f"{len(hosts)} host(s) appear in the app with an http:// URL. Some are never "
-                "fetched (a library's documentation link, an XML namespace); the ones the app "
-                "does request are sent in the clear. Check each against what the app does."
+                + f"{len(hosts)} host(s) appear in the app with an http:// or ws:// URL. Some "
+                "are never fetched (a library's documentation link, an XML namespace); the "
+                "ones the app does request are sent in the clear. Check each against what the "
+                "app does."
             ),
             severity=Severity.MEDIUM if own else Severity.LOW,
             confidence=Confidence.MEDIUM if own else Confidence.LOW,
-            cvss="CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N",
-            evidence="\n".join(f"http://{h}  (in {hosts[h]})" for h in ordered[:20])
+            # For the project's own servers the traffic is the app's own; for
+            # the rest, whether the app ever requests the URL is not known.
+            cvss=(
+                "CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+                if own
+                else "CVSS:3.1/AV:A/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N"
+            ),
+            evidence="\n".join(
+                f"{'ws' if h in ctx.corpus.ws_only_hosts else 'http'}://{h}  (in {hosts[h]})"
+                for h in ordered[:20]
+            )
             + (f"\n… and {len(ordered) - 20} more" if len(ordered) > 20 else ""),
             where="code",
             remediation=(
@@ -1193,6 +1337,7 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
         return
 
     if s.v1 and not (s.v2 or s.v3) and not s.block_unreadable:
+        exposed = minimum < 27
         yield _finding(
             ctx,
             SIGNING,
@@ -1206,14 +1351,20 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
                 "Schemes v2 and later sign the whole file."
                 + (
                     f" With minSdkVersion {minimum} the app installs on affected versions."
-                    if minimum < 27
-                    else ""
+                    if exposed
+                    else f" With minSdkVersion {minimum} the app does not install on the "
+                    "affected versions; what is left is a signature that does not cover the "
+                    "whole file."
                 )
             ),
-            severity=Severity.MEDIUM if minimum < 27 else Severity.LOW,
+            severity=Severity.MEDIUM if exposed else Severity.LOW,
             confidence=Confidence.HIGH,
-            cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
-            evidence="Signature schemes present: v1 only",
+            cvss=(
+                "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N"
+                if exposed
+                else "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:N/I:L/A:N"
+            ),
+            evidence=f"Signature schemes present: v1 only\nminSdkVersion: {minimum}",
             where="signature",
             cve="CVE-2017-13156",
             remediation=(
@@ -1221,6 +1372,50 @@ def check_signing(ctx: Context) -> Iterator[RawFinding]:
                 "apksigner do this by default; check that v2 signing was not switched off "
                 "(v2SigningEnabled false) and that no later step re-signs or re-zips the APK. "
                 "Verify with: apksigner verify --verbose app.apk"
+            ),
+            references=[
+                f"{_SIGNING_DOC}/v2",
+                "https://nvd.nist.gov/vuln/detail/CVE-2017-13156",
+                _cwe(347),
+            ],
+        )
+    elif (
+        s.v1
+        and minimum < 24
+        and not s.block_unreadable
+        # A level that could not be read is not API 1.
+        and "minSdkVersion" not in ctx.manifest.unresolved
+    ):
+        # A v2 or v3 signature covers the whole file — on the Android versions
+        # that know it. Android 5.0 to 6.0 check the v1 signature alone.
+        newer = " and ".join(name for name in s.schemes if name != "v1")
+        yield _finding(
+            ctx,
+            SIGNING,
+            "janus",
+            title="APK can be altered without breaking its signature on Android 5.0–6.0 (Janus)",
+            description=(
+                f"The APK carries a v1 (JAR) signature beside {newer}, "
+                f"and with minSdkVersion {minimum} it installs on Android 5.0 to 6.0 (API 21 "
+                "to 23). Those versions do not know the newer schemes and verify the v1 "
+                "signature alone, which covers the files inside the archive and not the "
+                "archive itself: an attacker can prepend code to the APK without breaking it "
+                "(the Janus flaw, CVE-2017-13156), so a tampered update installs over the "
+                "real app there. Android 7.0 and later verify the v2 or v3 signature, which "
+                "covers the whole file, and are not affected."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.HIGH,
+            cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+            evidence=f"Signature schemes present: {', '.join(s.schemes)}\n"
+            f"minSdkVersion: {minimum} — Android 5.0–6.0 (API 21–23) verify v1 only",
+            where="signature",
+            cve="CVE-2017-13156",
+            remediation=(
+                "Raise minSdkVersion to 24 or later, so that every device the app installs on "
+                "verifies the v2 or v3 signature. While older versions must stay supported, "
+                "distribute only through a store that checks uploads, and tell users of those "
+                "devices to update Android: the flaw was patched in December 2017."
             ),
             references=[
                 f"{_SIGNING_DOC}/v2",
@@ -1330,38 +1525,78 @@ _C_MED = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N"
 
 def check_secrets(ctx: Context) -> Iterator[RawFinding]:
     corpus = ctx.corpus
-    for why in corpus.skipped_code + corpus.skipped_content:
+    for why in corpus.skipped_code + corpus.skipped_content + corpus.skipped_secrets:
         ctx.unfinished(SECRETS, why)
 
-    for kind, hits in sorted(corpus.secrets.items()):
+    for kind, values in sorted(corpus.secrets.items()):
         rule = secret_patterns.RULES.get(kind)
-        if rule is None or not hits:
+        if rule is None or not values:
             continue
-        total = corpus.secret_totals.get(kind, len(hits))
-        yield _finding(
-            ctx,
-            SECRETS,
-            f"secret:{kind}",
-            title=f"Hardcoded {rule.label} in the app",
-            description=(
-                f"A {rule.label} is stored in the app's files. An APK is a public archive: "
-                "everything in it can be read by anyone who downloads the app, however the code "
-                f"was obfuscated. {rule.risk}"
-            ),
-            severity=rule.severity,
-            confidence=rule.confidence,
-            cvss=rule.cvss,
-            # Values are masked: the evidence says where to look, it is not
-            # another copy of the credential.
-            evidence="\n".join(f"{h.masked}  (in {h.source})" for h in hits[:15])
-            + (f"\n{total} occurrence(s) in all" if total > len(hits[:15]) else ""),
-            where="files",
-            remediation=(
-                f"{rule.fix} Removing it from the next build is not enough on its own: the "
-                "builds already published still contain it."
-            ),
-            references=[_RISKS, _MASVS, _cwe(798)],
-        )
+        # One finding per credential, not per kind: a decision about one key
+        # ("the vendor SDK's sample") must not cover another key of the same
+        # kind, in this build or the next. By digest, so the same keys are the
+        # ones reported whatever order the files were read in.
+        hits = sorted(values.values(), key=lambda h: h.digest)
+        for hit in hits[:MAX_SECRET_FINDINGS]:
+            yield _finding(
+                ctx,
+                SECRETS,
+                f"secret:{kind}:{hit.digest}",
+                title=f"Hardcoded {rule.label} in the app",
+                description=(
+                    f"A {rule.label} is stored in the app's files. An APK is a public archive: "
+                    "everything in it can be read by anyone who downloads the app, however the "
+                    f"code was obfuscated. {rule.risk}"
+                ),
+                severity=rule.severity,
+                confidence=rule.confidence,
+                cvss=rule.cvss,
+                # The value is masked: the evidence says where to look, it is
+                # not another copy of the credential.
+                evidence=f"{hit.masked}\n"
+                + "\n".join(f"in {source}" for source in hit.sources)
+                + (f"\n{hit.count} occurrence(s) in all" if hit.count > len(hit.sources) else ""),
+                where="files",
+                remediation=(
+                    f"{rule.fix} Removing it from the next build is not enough on its own: the "
+                    "builds already published still contain it."
+                ),
+                references=[_RISKS, _MASVS, _cwe(798)],
+            )
+        rest = hits[MAX_SECRET_FINDINGS:]
+        untracked = corpus.secret_untracked.get(kind, 0)
+        if rest or untracked:
+            # Which ones fall inside the cap can change with the build.
+            ctx.capped.setdefault(SECRETS, []).append(f"secret:{kind}:")
+            yield _finding(
+                ctx,
+                SECRETS,
+                f"secret:{kind}:more",
+                title=f"More values shaped like a {rule.label} in the app",
+                description=(
+                    f"The app's files hold more distinct values shaped like a {rule.label} "
+                    f"than are reported one by one (the first {MAX_SECRET_FINDINGS} are). "
+                    "That many usually means test data or a list shipped with a library "
+                    "rather than the app's own credentials — but each is a value to look "
+                    f"at. {rule.risk}"
+                ),
+                severity=rule.severity,
+                confidence=Confidence.LOW,
+                cvss=rule.cvss,
+                evidence="\n".join(f"{h.masked}  (in {_listed(h.sources, 2)})" for h in rest[:15])
+                + (f"\n… and {len(rest) - 15} more" if len(rest) > 15 else "")
+                + (
+                    f"\n{untracked} further occurrence(s) of values that were not told apart"
+                    if untracked
+                    else ""
+                ),
+                where="files",
+                remediation=(
+                    f"{rule.fix} Removing it from the next build is not enough on its own: the "
+                    "builds already published still contain it."
+                ),
+                references=[_RISKS, _MASVS, _cwe(798)],
+            )
 
     if corpus.keystore_files:
         files = corpus.keystore_files
@@ -1515,7 +1750,8 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
             cvss=(
                 "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:H"
                 if old
-                else "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N"
+                # A bridge is there; what a page can do through it is not known.
+                else "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
             ),
             evidence="addJavascriptInterface() is called on: "
             + _listed(corpus.js_interface_receivers, 10),
@@ -1559,7 +1795,7 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
 
     if corpus.weak_ciphers:
         ciphers = corpus.weak_ciphers
-        broken = [c for c in ciphers if c.split("/")[0] in ("DES", "RC2", "RC4", "ARCFOUR")]
+        at_call = corpus.cipher_calls
         yield _finding(
             ctx,
             CODE,
@@ -1568,15 +1804,28 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
             description=(
                 "The code names cipher transformations that do not protect data well: "
                 + _listed(sorted(ciphers), 8)
-                + ". DES, RC2 and RC4 are broken, Triple DES is deprecated, and ECB mode "
-                "encrypts equal blocks to equal output, which leaks the structure of the data "
-                "and lets blocks be reordered. What each is used for decides how much this "
-                "matters: a library's legacy fallback is not the app's token storage."
+                + ". DES, RC2 and RC4 are broken, and Triple DES is deprecated. ECB mode — "
+                "which is what a bare “AES” means, since it is the default when no mode is "
+                "named — encrypts equal blocks to equal output, which leaks the structure of "
+                "the data and lets blocks be reordered. RSA without padding is malleable, and "
+                "password-based encryption on MD5 and DES is weak twice over. What each is "
+                "used for decides how much this matters: a library's legacy fallback is not "
+                "the app's token storage."
             ),
             severity=Severity.MEDIUM,
-            confidence=Confidence.MEDIUM if broken else Confidence.LOW,
+            # Read at the call that asks for the cipher, or only found among
+            # the strings of a file that makes such a call somewhere.
+            confidence=Confidence.MEDIUM if at_call else Confidence.LOW,
             cvss="CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-            evidence="\n".join(f"{c}  (in {src})" for c, src in sorted(ciphers.items())[:20]),
+            evidence="\n".join(
+                f"{c}  (in {src}: "
+                + (
+                    "passed to Cipher.getInstance)"
+                    if c in at_call
+                    else "a string of the file; the call that uses it was not found)"
+                )
+                for c, src in sorted(ciphers.items())[:20]
+            ),
             where="code",
             remediation=(
                 "Encrypt with AES-256 in GCM mode (AES/GCM/NoPadding) with a fresh random nonce "
