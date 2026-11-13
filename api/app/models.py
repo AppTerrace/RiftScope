@@ -604,6 +604,13 @@ class Finding(TimestampMixin, Base):
     cvss4_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     cvss4_proposed_vector: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     severity_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The severity the engine gave it the last time it reported it. ``severity``
+    # is a person's once confirmed; a scan's severity floor is applied to this
+    # one. Null on a manual finding, and on one no scan has seen since the
+    # column was added (its ``severity`` is then the best guess).
+    engine_severity: Mapped[Severity | None] = mapped_column(
+        pg_enum(Severity, "finding_severity"), nullable=True
+    )
     severity_confirmed_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )
@@ -627,6 +634,10 @@ class Finding(TimestampMixin, Base):
     # The acceptance date the "expiring soon" notice was last sent for, so the
     # hourly sweep announces each acceptance once (app/risk_acceptance.py).
     risk_expiry_notified_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # True while only scans that carried a session have reported it: a scan
+    # without one cannot say it is gone. False once an anonymous scan has seen
+    # it; null when no scan has said (an APK finding, a manual one, an old row).
+    seen_authenticated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Set when a false-positive rule (app/suppressions.py) marked this finding.
     suppressed_by_rule_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("suppression_rules.id", ondelete="SET NULL"), nullable=True, index=True
@@ -1183,14 +1194,38 @@ class ScanConfigVersion(Base):
 
 
 class SuppressionRule(TimestampMixin, Base):
-    """False-positive memory: findings in one organization that match on check,
-    CWE, parameter and title are marked false positive. See app/suppressions.py."""
+    """False-positive memory: findings within the rule's scope (one target, one
+    project or the whole organization) that match on check, CWE, parameter and
+    title are marked false positive. See app/suppressions.py."""
 
     __tablename__ = "suppression_rules"
+    __table_args__ = (
+        CheckConstraint(
+            "scope IN ('target', 'project', 'organization')", name="ck_suppression_rule_scope"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     organization_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # How far the rule reaches: "target" (``target_id``), "project"
+    # (``project_id``) or "organization". A rule from before scopes existed
+    # reaches the organization, as it always did.
+    scope: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="organization", server_default="organization"
+    )
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE", name="fk_suppression_rules_project"),
+        nullable=True,
+    )
+    target_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE", name="fk_suppression_rules_target"),
+        nullable=True,
+    )
+    # Only findings whose endpoint starts with this ("" = any endpoint).
+    endpoint_prefix: Mapped[str] = mapped_column(
+        String(2048), nullable=False, default="", server_default=""
     )
     test_class: Mapped[str] = mapped_column(String(50), nullable=False, default="")
     cwe: Mapped[str] = mapped_column(String(32), nullable=False, default="")
