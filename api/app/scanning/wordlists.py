@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.enums import Severity
+
 # Categories an operator can edit. Kept in sync with ScanWordlistEntry.category.
 DIR = "dir"
 SENSITIVE_FILE = "sensitive_file"
@@ -57,7 +59,10 @@ DEFAULT_DIRS: tuple[str, ...] = (
 
 # Static paths that should never be publicly served. Each entry is
 # (path, signature | None): with a signature we require it in the body; with None
-# we accept any non-HTML 200, so an app's catch-all HTML page doesn't false-positive.
+# the body must look like such a file (a KEY=value line for .env, user:hash for
+# .htpasswd, JSON for a .json …; anything that is not HTML for a name the check
+# knows nothing about). Either way the answer must differ from what the server
+# gives for a made-up name of the same shape.
 DEFAULT_SENSITIVE_FILES: tuple[tuple[str, str | None], ...] = (
     ("/.env", None),
     ("/.env.local", None),
@@ -85,6 +90,19 @@ DEFAULT_SENSITIVE_FILES: tuple[tuple[str, str | None], ...] = (
     ("/secrets.yml", None),
     ("/database.yml", None),
 )
+
+# How serious it is that one of them is served, where that is less than High:
+# a file that tells of the site's layout or configuration, not one that holds
+# credentials or source. (By path, lower-cased; anything not listed is High,
+# an operator's own entries included.)
+SENSITIVE_FILE_SEVERITY: dict[str, Severity] = {
+    "/.ds_store": Severity.LOW,  # the names of the files in one directory
+    "/.vscode/settings.json": Severity.LOW,  # an editor's preferences
+    "/.htaccess": Severity.MEDIUM,  # rewrite rules and access rules
+    "/server-status": Severity.MEDIUM,  # the requests being served
+    "/phpinfo.php": Severity.MEDIUM,  # the runtime's configuration
+    "/web-inf/web.xml": Severity.MEDIUM,  # the application's servlet map
+}
 
 # Where API descriptions and their interactive consoles are commonly served.
 # Each entry is (path, signature | None): with a signature the body must contain
@@ -164,8 +182,9 @@ DEFAULT_REFLECTION_PARAMS: tuple[str, ...] = (
 
 # Body substrings that mark a verbose error page (CWE-209): stack traces and
 # framework/database error output. Matched case-sensitively against the response
-# to a request for a path that does not exist. Deliberately specific — a bare
-# server name or the word "Warning" appears on ordinary pages too.
+# to a request for a path that does not exist, and against the answers to the
+# parameter probes. Deliberately specific — a bare server name or the word
+# "Warning" appears on ordinary pages too.
 DEFAULT_ERROR_SIGNATURES: tuple[str, ...] = (
     "Traceback (most recent call last)",
     "Exception in thread",
@@ -221,7 +240,8 @@ HINTS: dict[str, str] = {
     DIR: "Directories probed for an automatic file index (Thorough scans).",
     SENSITIVE_FILE: (
         "Paths that should never be served. With a body signature the response must "
-        "contain it; without one any non-HTML 200 is flagged (Thorough scans)."
+        "contain it; without one it must look like the file it is named for and differ "
+        "from what the server gives for a made-up name of the same kind (Thorough scans)."
     ),
     API_DOC: (
         "Paths probed for an exposed API description or console (Swagger / OpenAPI). With "
@@ -232,7 +252,7 @@ HINTS: dict[str, str] = {
     REFLECTION_PARAM: "Parameter names tested for unescaped reflection (Active scans and up).",
     ERROR_SIGNATURE: (
         "Text that marks a stack trace or framework error in the response to a "
-        "non-existent path (Active scans and up). Case-sensitive."
+        "non-existent path or to a probed parameter (Active scans and up). Case-sensitive."
     ),
 }
 

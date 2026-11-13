@@ -98,12 +98,18 @@ def test_cors_reflected_origin_with_credentials_is_high() -> None:
     assert client.request_count == 1
 
 
-def test_cors_reflected_origin_without_credentials_is_medium() -> None:
-    found, _ = _run(
+def test_cors_reflected_origin_without_credentials_is_rated_as_the_wildcard_is() -> None:
+    # Echoing every origin, with no credentials allowed, grants exactly what
+    # "*" grants: an anonymous visitor's view. One exposure, one rating.
+    reflected, _ = _run(
         TestClass.CORS_MISCONFIG,
         lambda m, u, h: (200, {"Access-Control-Allow-Origin": h.get("Origin", "")}, ""),
     )
-    assert found[0].severity == Severity.MEDIUM
+    wildcard, _ = _run(
+        TestClass.CORS_MISCONFIG, lambda m, u, h: (200, {"Access-Control-Allow-Origin": "*"}, "")
+    )
+    assert reflected[0].severity == wildcard[0].severity == Severity.LOW
+    assert reflected[0].cvss_vector == wildcard[0].cvss_vector
 
 
 def test_cors_null_origin_is_reported() -> None:
@@ -435,12 +441,12 @@ def test_a_page_that_is_down_is_not_a_parameter_that_breaks_it() -> None:
     assert found == []
 
     def breaks_on_quote(method, url, headers):
-        if "%22" in url or '"' in url:
+        if "id=" in url and ("%22" in url or '"' in url):
             return 500, {"Content-Type": "text/html"}, "<html>error</html>"
         return 200, {"Content-Type": "text/html"}, "<html>ok</html>"
 
     found, _ = _run(TestClass.INPUT_REFLECTION, breaks_on_quote)
-    assert found and found[0].title.endswith("triggers a server error")
+    assert [f.title for f in found] == ["Parameter 'id' triggers a server error"]
 
 
 def test_a_cookie_removed_with_a_past_expiry_is_not_a_cookie_being_set() -> None:

@@ -80,8 +80,10 @@ CWE_NAMES = {
     "CWE-693": "Missing protection mechanism",
     "CWE-798": "Hard-coded credentials",
     "CWE-942": "Permissive CORS policy",
+    "CWE-1004": "Cookie readable by script (no HttpOnly)",
     "CWE-1021": "Missing browser hardening header",
     "CWE-1104": "Unmaintained third-party component",
+    "CWE-1275": "Cookie sent with cross-site requests (no SameSite)",
     "CWE-1395": "Vulnerable third-party component",
 }
 

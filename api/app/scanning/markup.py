@@ -11,7 +11,11 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
 # Bodies are already capped by the transport; this bounds the work on one page.
-MAX_TAGS = 5000
+# A page is read to about a megabyte (checks.MAX_PAGE_BYTES), and ordinary
+# markup has a tag every dozen bytes or so: enough for all of such a page, so
+# that the scripts and links at its end are seen.
+MAX_TAGS = 80_000
+_PIECE = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,11 @@ class _Reader(HTMLParser):
         self._form: Form | None = None
         self._seen = 0
 
+    @property
+    def full(self) -> bool:
+        """Whether the tag allowance is spent: nothing further is taken in."""
+        return self._seen > MAX_TAGS
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self._seen += 1
         if self._seen > MAX_TAGS:
@@ -108,8 +117,14 @@ def parse(html: str) -> Document:
     page that cannot be parsed to the end yields what was read before the break."""
     reader = _Reader()
     try:
-        reader.feed(html)
-        reader.close()
+        # In pieces, so that reading stops where the tag allowance does: a
+        # megabyte of nothing but tags is not read to its end to be ignored.
+        for start in range(0, len(html), _PIECE):
+            reader.feed(html[start : start + _PIECE])
+            if reader.full:
+                break
+        else:
+            reader.close()
     except Exception:  # noqa: BLE001, S110 — hostile or broken markup is expected input
         pass
     return reader.doc

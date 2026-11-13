@@ -21,6 +21,7 @@ from app.enums import (
     ScanIntensity,
     ScanProfile,
     Severity,
+    TargetAuthKind,
     TestClass,
 )
 from app.models import Target
@@ -28,18 +29,22 @@ from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
 from app.scanning import settings as scan_settings
 from app.scanning import target_settings
+from app.scanning.auth import MAX_LOGIN_REDIRECTS
 from app.scanning.checks import (
     CORS_LOOKALIKE_REQUESTS,
     GRAPHQL_PATHS,
     MAX_PAGE_ATTEMPTS,
+    MAX_PAGE_PARAMS,
     MAX_REDIRECT_BYPASS_PARAMS,
     MAX_REDIRECT_HOPS,
     MAX_SCRIPT_FETCHES,
+    MAX_SENSITIVE_CATCH_ALLS,
     MAX_SOURCE_MAP_PROBES,
     WELL_KNOWN_REQUESTS,
 )
 from app.scanning.settings import ScanSettings, format_duration
 from app.scanning.tls_check import MAX_PROBES as TLS_MAX_PROBES
+from app.scanning.transport import MAX_RELOGINS
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
 
@@ -113,10 +118,47 @@ _PAGE_CHECKS = frozenset(
         TestClass.CLIENT_SCRIPTS,
     }
 )
+# Those of them that judge the page a visitor ends up on, and so follow the
+# page's own redirects (once per run between them).
+_LANDING_CHECKS = frozenset(
+    {
+        TestClass.SECURITY_HEADERS,
+        TestClass.INSECURE_COOKIES,
+        TestClass.PAGE_CONTENT,
+        TestClass.CLIENT_SCRIPTS,
+    }
+)
+# The checks that read the page as it is without a probe, to see what a probe
+# changed (an error, a database message, a redirect) or what the page itself
+# already says (its parameter names, the words of an error message).
+_PLAIN_PAGE_CHECKS = frozenset(
+    {TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT, TestClass.VERBOSE_ERRORS}
+)
+
+
+def login_requests(target: Target) -> int:
+    """An upper bound on the requests one form login takes (0 for a target
+    that does not log in through a form): the login page read for its hidden
+    fields, the credentials sent, the logged-in check — each with the
+    redirects it may be answered with. Read from the target's stored login
+    settings; the secret is not needed for it."""
+    if getattr(target, "auth_kind", TargetAuthKind.NONE) != TargetAuthKind.FORM:
+        return 0
+    config = getattr(target, "auth_config", None) or {}
+    legs = 1  # the credentials
+    if config.get("prefetch_login", True) and (config.get("login_format") or "form") != "json":
+        legs += 1  # the login page, read first
+    if (config.get("logged_in_url") or "").strip():
+        legs += 1  # the logged-in check
+    return legs * (MAX_LOGIN_REDIRECTS + 1)
 
 
 def estimate_requests(
-    checks: list[TestClass], wordlists: Wordlists, urls: int, crawl_pages: int = 0
+    checks: list[TestClass],
+    wordlists: Wordlists,
+    urls: int,
+    crawl_pages: int = 0,
+    login: int = 0,
 ) -> int:
     """An upper bound on the requests the built-in checks send.
 
@@ -127,21 +169,28 @@ def estimate_requests(
     ``crawl_pages`` is the page cap of an opted-in crawl (0 = no crawl). The
     crawl fetches at most that many pages plus its seed files; each page then
     gets the per-page checks, and the parameter names found on it (a bounded
-    number) join its reflection and redirect probes."""
+    number) join its reflection and redirect probes.
+
+    ``login`` is what one form login may take (:func:`login_requests`; 0 for
+    a scan that does not log in through a form). The scan logs in once before
+    it starts, and again each time the target answers as logged out — up to
+    MAX_RELOGINS times, each followed by the request that was answered so."""
     present = set(checks)
     per_url = 0
     if present & _PAGE_CHECKS:
         per_url += MAX_PAGE_ATTEMPTS  # one shared GET, asked again once if unanswered
-    if TestClass.SECURITY_HEADERS in present:
+    if present & _LANDING_CHECKS:
         per_url += MAX_REDIRECT_HOPS  # a page that redirects is followed, on its site
     if TestClass.CORS_MISCONFIG in present:
         per_url += 2  # a foreign Origin, then a null one
     if TestClass.HTTP_METHODS in present:
         per_url += 1  # one OPTIONS
     if TestClass.INPUT_REFLECTION in present:
-        per_url += len(wordlists.reflection_params)
+        # Each listed name and each the page itself shows, and one request
+        # with a made-up name when a probe is answered with an error.
+        per_url += len(wordlists.reflection_params) + MAX_PAGE_PARAMS + 1
     if TestClass.OPEN_REDIRECT in present:
-        per_url += len(wordlists.redirect_params)
+        per_url += len(wordlists.redirect_params) + MAX_PAGE_PARAMS
         # A parameter that steers a redirect is asked again, in two more forms.
         per_url += 2 * MAX_REDIRECT_BYPASS_PARAMS
     if present & {TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT} and not (
@@ -158,11 +207,15 @@ def estimate_requests(
         # run, however many pages name them.
         host += MAX_SCRIPT_FETCHES + MAX_SOURCE_MAP_PROBES
     if TestClass.HOST_HEADER in present:
-        host += 1
+        host += 2  # a plain request (is the page cached?), then the probe
     if TestClass.VERBOSE_ERRORS in present:
-        host += 1
+        host += 2  # the probe, and a made-up path when the probe was answered 200
+        if not present & (_PAGE_CHECKS | _PLAIN_PAGE_CHECKS - {TestClass.VERBOSE_ERRORS}):
+            host += MAX_PAGE_ATTEMPTS  # the site's own page, to compare with
     if TestClass.TRANSPORT_SECURITY in present:
-        host += 1  # the same host over the other scheme
+        # The same host over the other scheme, and where that sends the
+        # visitor when it is still cleartext (host -> www.host).
+        host += 2
     if TestClass.TLS_CERTIFICATE in present:
         host += TLS_MAX_PROBES  # handshakes: the certificate, then each legacy version
     if TestClass.WELL_KNOWN_FILES in present:
@@ -173,13 +226,21 @@ def estimate_requests(
     if TestClass.DIRECTORY_LISTING in present:
         host += len(wordlists.dirs)
     if TestClass.SENSITIVE_FILES in present:
-        host += len(wordlists.sensitive_files) + 1  # plus one catch-all probe
+        # Each path, and a made-up name of the same shape for those that
+        # answered with what looks like the file (a bounded number).
+        host += len(wordlists.sensitive_files) + min(
+            len(wordlists.sensitive_files), MAX_SENSITIVE_CATCH_ALLS
+        )
     total = per_url * max(urls, 1) + host
     if crawl_pages > 0:
         total += crawl_pages + crawling.SEED_REQUESTS  # the crawl's own fetches
         total += per_url * crawl_pages  # the per-page checks on what it found
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
         total += probes * crawling.MAX_PARAMS_PER_PAGE * crawl_pages  # discovered parameters
+    if login > 0:
+        # The login before the first probe, then each login again and the
+        # request that is repeated after it.
+        total += login + MAX_RELOGINS * (login + 1)
     return total
 
 
@@ -329,11 +390,13 @@ def build_plan(
     scoped = scoped_endpoints or []
     # A Focus scan stays on the functions a human approved; a crawl would widen it.
     run_crawl = crawl and profile != ScanProfile.FOCUS
+    login = login_requests(target)
     est = estimate_requests(
         checks,
         wl,
         urls=1 + len(scoped),
         crawl_pages=cfg.crawl_max_pages if run_crawl else 0,
+        login=login,
     )
     if run_nuclei:
         checks.append(TestClass.NUCLEI)
@@ -401,6 +464,11 @@ def build_plan(
         )
     elif crawl:
         notes.append("Crawl not included: a Focus scan stays on its approved functions")
+    if login:
+        notes.append(
+            f"Form login: the estimate allows for logging in (up to {login} request(s)) and "
+            f"for logging in again up to {MAX_RELOGINS} times if the session is lost"
+        )
     if destructive_classes:
         # Only what this build can do is presented as something the scan does.
         runnable = [d for d in destructive_classes if destructive_checks.is_implemented(d)]

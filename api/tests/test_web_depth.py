@@ -9,17 +9,27 @@ that must NOT be.
 
 import html
 import json
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from app.enums import BASELINE_TEST_CLASSES, Confidence, ScanIntensity, Severity, TestClass
+from app.enums import (
+    BASELINE_TEST_CLASSES,
+    Confidence,
+    ScanIntensity,
+    Severity,
+    TargetAuthKind,
+    TestClass,
+)
 from app.scanning import checks as c
 from app.scanning import jslibs, reflection, wordlists
+from app.scanning.auth import AuthSession, AuthSpec
 from app.scanning.checks import CheckContext, run_check
 from app.scanning.cve_feed import CveFeed
 from app.scanning.normalize import cvss_base_score
-from app.scanning.planner import _INTENSITY_CHECKS, estimate_requests
+from app.scanning.planner import _INTENSITY_CHECKS, estimate_requests, login_requests
+from app.scanning.transport import MAX_RELOGINS
 
 from .test_scan_checks import HOST, _client, _page, _run
 from .test_scan_engine import echo_server as _echo_server  # noqa: F401
@@ -134,7 +144,9 @@ def test_every_reflecting_parameter_is_reported_not_only_the_first() -> None:
 
     found, client = _run(TestClass.INPUT_REFLECTION, handler)
     assert [f.param for f in found] == ["q", "name", "title"]
-    assert client.request_count == len(wordlists.DEFAULT_REFLECTION_PARAMS)
+    # One probe per listed name, and the page itself, read once for the
+    # parameter names it shows.
+    assert client.request_count == len(wordlists.DEFAULT_REFLECTION_PARAMS) + 1
 
 
 # ── Database errors ──────────────────────────────────────────────────────────
@@ -615,8 +627,11 @@ def test_links_built_from_a_forwarded_host_are_reported() -> None:
     assert (f.param, f.cwe, f.severity) == ("x-forwarded-host", "CWE-644", Severity.MEDIUM)
     assert f"https://{MARKER}/" in f.evidence
     _agrees(f)
-    # One request, to an address of its own: a cache keeps it away from visitors.
-    assert client.request_count == 1 and "rs-cb=" in client.records[0].url
+    # A plain request first (is the page cached?), then the probe — each to an
+    # address of its own: a cache keeps the probe's answer away from visitors.
+    assert client.request_count == 2
+    first, second = (r.url for r in client.records)
+    assert "rs-cb=" in first and "rs-cb=" in second and first != second
 
     redirecting = lambda m, u, h: (302, {"Location": f"https://{h.get('X-Host', HOST)}/login"}, "")  # noqa: E731
     assert "Location:" in _only(_run(TestClass.HOST_HEADER, redirecting)[0]).evidence
@@ -696,17 +711,29 @@ def test_a_cookie_that_breaks_the_promise_of_its_prefix() -> None:
 # ── The plan's estimate still bounds what is sent ────────────────────────────
 
 
+@pytest.mark.parametrize("form_login", [False, True])
 @pytest.mark.parametrize(
     "intensity", [ScanIntensity.PASSIVE, ScanIntensity.ACTIVE, ScanIntensity.THOROUGH]
 )
-def test_the_estimate_is_an_upper_bound_on_a_site_that_makes_every_check_work(intensity) -> None:
+def test_the_estimate_is_an_upper_bound_on_a_site_that_makes_every_check_work(
+    intensity, form_login
+) -> None:
     """A target built to draw the most requests out of each check: scripts with
-    maps, a redirect parameter that steers, CORS that refuses everything."""
+    maps, a redirect parameter that steers, CORS that refuses everything — and,
+    with a form login, an application that answers "logged out" for every
+    path it does not serve, so that the scan logs in again as often as it may."""
     scripts = "".join(f'<script src="/js/{i}.js"></script>' for i in range(30))
 
     def site(m, u, h):
         parts = urlsplit(u)
         qs = parse_qs(parts.query)
+        if form_login and parts.path == "/login":
+            if m == "POST":
+                return 302, {"Location": "/", "Set-Cookie": "sid=0123456789abcdef; Path=/"}, ""
+            return _html(
+                '<html><form method="post" action="/login"><input name="u">'
+                '<input type="password" name="p"></form></html>'
+            )
         if parts.path.endswith(".js"):
             return _js("var a;\n//# sourceMappingURL=" + parts.path.rsplit("/", 1)[-1] + ".map")
         if parts.path.endswith(".map"):
@@ -716,20 +743,35 @@ def test_the_estimate_is_an_upper_bound_on_a_site_that_makes_every_check_work(in
                 '{"version":3,"sources":[],"mappings":""}',
             )
         if parts.path != "/":
-            return 404, {"Content-Type": "text/html"}, "<html>no</html>"
+            return (401 if form_login else 404), {"Content-Type": "text/html"}, "<html>no</html>"
         if any(k in qs for k in wordlists.DEFAULT_REDIRECT_PARAMS):
             return 302, {"Location": "/"}, ""
         return _html(f"<html>{scripts}</html>")
 
     client = _client(site)
-    ctx = CheckContext()
+    login = 0
+    if form_login:
+        spec = AuthSpec(
+            kind=TargetAuthKind.FORM, login_url=BASE + "login", login_fields={"u": "a", "p": "b"}
+        )
+        client.auth = AuthSession(spec, BASE)
+        client.prepare()
+        # What the planner allows for the login this target is set up with.
+        login = login_requests(SimpleNamespace(auth_kind=TargetAuthKind.FORM, auth_config={}))
+    ctx = CheckContext(authenticated=form_login)
     selected = _INTENSITY_CHECKS[intensity]
     for tc in selected:
         if tc == TestClass.TLS_CERTIFICATE:
             continue  # handshakes, not requests through this sender
         run_check(tc, client, BASE, ctx)
     counted = [tc for tc in selected if tc != TestClass.TLS_CERTIFICATE]
-    assert client.request_count <= estimate_requests(counted, wordlists.DEFAULTS, urls=1)
+    # (The passive checks ask for three paths the application does not serve;
+    # the others for more than the scan logs in again for.)
+    lost = 3 if intensity == ScanIntensity.PASSIVE else MAX_RELOGINS
+    assert client.relogins == (lost if form_login else 0)
+    assert client.request_count <= estimate_requests(
+        counted, wordlists.DEFAULTS, urls=1, login=login
+    )
 
 
 def test_the_new_checks_sit_where_the_intensities_say() -> None:
@@ -934,7 +976,10 @@ def test_a_database_error_that_is_not_a_syntax_error_is_not_sql_injection() -> N
             return _html(f"<html>{text}</html>" if _q(u, "id") else "<html>product</html>")
 
         found, _ = _run(TestClass.INPUT_REFLECTION, handler)
-        assert [f.cwe for f in found] == [], text
+        # Not an injection. (Where the text is a driver's error message it is
+        # reported as that: an error with internals shown for this parameter.)
+        assert [f.cwe for f in found if f.cwe != "CWE-209"] == [], text
+        assert all(f.param == "id" for f in found), text
     # The line quoted as evidence is a line, also when the page has no line ends.
     hit = reflection.database_error(
         "<html><h1>QueryException</h1><p>SQLSTATE[42601]: Syntax error: 7 ERROR: unterminated "
