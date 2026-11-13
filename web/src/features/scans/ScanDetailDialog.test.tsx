@@ -218,3 +218,39 @@ describe("scan detail · the findings of a run", () => {
     expect(within(dialog).queryByRole("navigation", { name: "Pagination" })).not.toBeInTheDocument();
   });
 });
+
+describe("scan detail · the plan", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const PLAN = { test_classes: ["security_headers", "cors_misconfig"], rate_per_second: 8, estimated_requests: 2562 };
+
+  function open(status: Scan["status"]) {
+    const scan = { ...SCAN, status, plan: PLAN } as unknown as Scan;
+    stubApi((_method, path) => {
+      if (path === "/scans/s1") return scan;
+      if (path.startsWith("/scans/s1/requests")) return [];
+      return undefined;
+    });
+    renderApp(<ScanDetailDialog scan={scan} open onOpenChange={() => {}} />, { permissions: ["targets:read"] });
+    return screen.findByRole("dialog");
+  }
+
+  it("is open while the scan waits for approval, and can be hidden", async () => {
+    const dialog = within(await open("awaiting_approval"));
+    expect(dialog.getByText("Estimated requests")).toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("button", { name: "Hide plan" }));
+    expect(dialog.queryByText("Estimated requests")).not.toBeInTheDocument();
+    expect(dialog.getByText(/2 checks · 8 req\/s/)).toBeInTheDocument();
+  });
+
+  it("is one line once the scan runs, and opens on request", async () => {
+    const dialog = within(await open("running"));
+    expect(dialog.queryByText("Estimated requests")).not.toBeInTheDocument();
+    const show = dialog.getByRole("button", { name: "Show plan" });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(show);
+    expect(dialog.getByText("Estimated requests")).toBeInTheDocument();
+    expect(dialog.getByText("CORS policy")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Hide plan" })).toHaveAttribute("aria-expanded", "true");
+  });
+});
