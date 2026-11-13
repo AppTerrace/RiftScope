@@ -36,6 +36,7 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import posixpath
+import re
 import socket
 import ssl
 import threading
@@ -748,27 +749,48 @@ def pinned_tls_handshake(
     raise last
 
 
+_SLASHES_RE = re.compile(r"/{2,}")
+
+
 def url_port(url: str) -> int:
     """The TCP port a URL connects to (its explicit port, or the scheme's)."""
     parts = urlsplit(url)
     return parts.port or (443 if parts.scheme.lower() == "https" else 80)
 
 
+def _path_as_served(path: str) -> str:
+    """``path`` as the laxest common server would read it: a backslash taken
+    for a slash, ``;parameters`` dropped from each segment, repeated slashes
+    merged, ``.`` and ``..`` resolved."""
+    segments = [segment.split(";", 1)[0] for segment in path.replace("\\", "/").split("/")]
+    # Merged before the dots are resolved: normpath keeps a leading "//".
+    merged = _SLASHES_RE.sub("/", "/".join(segments))
+    resolved = posixpath.normpath(merged) if merged.startswith("/") else merged
+    if merged.endswith("/") and not resolved.endswith("/"):
+        resolved += "/"
+    return resolved
+
+
 def path_is_excluded(url: str, prefixes: tuple[str, ...]) -> str | None:
     """The excluded prefix ``url``'s path falls under, or None.
 
-    The path is compared as written and as the server would read it (percent-
-    decoded, ``.`` and ``..`` resolved), so ``/a/../admin/`` and ``/%61dmin/``
-    do not slip past an ``/admin`` exclusion."""
+    The path is compared as written and as a server may read it: percent-
+    decoded (an encoded slash included), ``.`` and ``..`` resolved, repeated
+    slashes merged, a backslash taken for a slash, ``;parameters`` dropped
+    from each segment — and without regard to letter case, since many servers
+    have none. So ``/a/../admin/``, ``/%61dmin/``, ``//admin/``, ``/Admin/``
+    and ``/;x/admin/`` do not slip past an ``/admin`` exclusion. A path a
+    strict server would serve as something else is refused too: leaving a
+    page alone that was not excluded costs little, requesting one that was
+    is what the setting exists to prevent."""
     if not prefixes:
         return None
     raw = urlsplit(url).path or "/"
     decoded = unquote(raw)
-    resolved = posixpath.normpath(decoded) if decoded.startswith("/") else decoded
-    if decoded.endswith("/") and not resolved.endswith("/"):
-        resolved += "/"
+    forms = {raw, decoded, _path_as_served(raw), _path_as_served(decoded)}
+    forms |= {form.casefold() for form in forms}
     for prefix in prefixes:
-        if any(p.startswith(prefix) for p in (raw, decoded, resolved)):
+        if any(form.startswith((prefix, prefix.casefold())) for form in forms):
             return prefix
     return None
 
