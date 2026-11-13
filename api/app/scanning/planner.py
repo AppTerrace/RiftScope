@@ -25,6 +25,7 @@ from app.enums import (
 )
 from app.models import Target
 from app.scanning import crawl as crawling
+from app.scanning import destructive as destructive_checks
 from app.scanning import settings as scan_settings
 from app.scanning import target_settings
 from app.scanning.checks import (
@@ -42,7 +43,9 @@ from app.scanning.tls_check import MAX_PROBES as TLS_MAX_PROBES
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
 
-# Destructive checks are stubs; this is only a per-reviewer traffic estimate.
+# A nominal figure per destructive class a deployment has filled in (what it
+# sends is the deployment's to say). A class that is still a stub sends
+# nothing and is left out of the estimate.
 _DESTRUCTIVE_REQUESTS: dict[DestructiveClass, int] = {
     DestructiveClass.ACTIVE_SQL_INJECTION: 10,
     DestructiveClass.BRUTE_FORCE: 25,
@@ -399,8 +402,22 @@ def build_plan(
     elif crawl:
         notes.append("Crawl not included: a Focus scan stays on its approved functions")
     if destructive_classes:
-        notes.append(f"Destructive: {len(destructive_classes)} authorized attack class(es)")
-        est += sum(_DESTRUCTIVE_REQUESTS.get(d, 1) for d in destructive_classes)
+        # Only what this build can do is presented as something the scan does.
+        runnable = [d for d in destructive_classes if destructive_checks.is_implemented(d)]
+        stubs = [d for d in destructive_classes if d not in runnable]
+        if runnable:
+            notes.append(
+                f"Destructive: {len(runnable)} authorized attack class(es) — "
+                + ", ".join(d.value.replace("_", " ") for d in runnable)
+            )
+            est += sum(_DESTRUCTIVE_REQUESTS.get(d, 1) for d in runnable)
+        if stubs:
+            notes.append(
+                f"Destructive: {len(stubs)} authorized attack class(es) are not implemented "
+                "in this build — "
+                + ", ".join(d.value.replace("_", " ") for d in stubs)
+                + ". Nothing is sent for them and they are not in the estimate"
+            )
     if cfg.max_requests_per_scan and est > cfg.max_requests_per_scan:
         notes.append(
             f"The estimate exceeds the request budget of {cfg.max_requests_per_scan} — "
