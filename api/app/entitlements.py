@@ -590,6 +590,9 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/notifications/channels/{channel_id}"),
         ("POST", "/system/license"),
         ("POST", "/system/license/activate-online"),
+        # Off and manual are always allowed; automatic asks for content.updates
+        # itself (app/offline/agent.py).
+        ("PUT", "/system/definitions/updates"),
         ("PATCH", "/organizations/{org_id}"),
         ("POST", "/projects"),
         ("PATCH", "/projects/{project_id}"),

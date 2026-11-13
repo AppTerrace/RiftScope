@@ -16,14 +16,15 @@ from app.config import get_settings
 from app.deps import DbSession, client_ip, require
 from app.entitlements import Feature, Limit, require_feature
 from app.models import DefinitionPackage, OfflineBundle, User
+from app.offline import agent, licensekey, online, packages, service, trust, updates
 from app.offline import bundle as bundle_mod
 from app.offline import license as lic_mod
-from app.offline import licensekey, online, packages, service, trust
 from app.offline import package as package_mod
 from app.rbac import Permission
 from app.schemas import (
     ActivationOut,
     DefinitionPackageOut,
+    DefinitionsCheckOut,
     DefinitionsImportOut,
     EntitlementsOut,
     LicenseStatusOut,
@@ -31,7 +32,10 @@ from app.schemas import (
     OfflineBundleOut,
     OfflineStatusOut,
     PackageResultOut,
+    PackageUpdateStatusOut,
     PackageWithdrawnOut,
+    UpdateSettingsIn,
+    UpdateStatusOut,
     VendorKeyOut,
 )
 from app.uploads import read_bounded
@@ -122,6 +126,7 @@ def offline_status(user: Admin, db: DbSession) -> OfflineStatusOut:
     s = get_settings()
     keys = trust.trusted(s)
     ab = service.active_bundle(db)
+    update_state = agent.state(db)
     return OfflineStatusOut(
         air_gapped=s.air_gapped,
         vendor_key_id=keys[0].key_id if keys else "",
@@ -130,6 +135,11 @@ def offline_status(user: Admin, db: DbSession) -> OfflineStatusOut:
         installation_id=service.installation_id(db),
         license=_license_status_out(db),
         active_bundle=OfflineBundleOut.model_validate(ab) if ab else None,
+        online_updates=online.base_url(s) is not None,
+        update_mode=agent.mode(db, s),
+        update_interval_hours=update_state.interval_hours
+        if update_state is not None
+        else agent.DEFAULT_INTERVAL_HOURS,
     )
 
 
@@ -203,8 +213,8 @@ def license_activation(user: Admin, db: DbSession) -> ActivationOut:
 @router.post("/license/activate-online", response_model=LicenseStatusOut)
 def activate_license_online(actor: Admin, db: DbSession, request: Request) -> LicenseStatusOut:
     """Register this installation with the vendor's Update Server and install
-    the license it answers with, bound to this installation. The only call
-    RiftScope makes to the vendor, and only when an administrator asks."""
+    the license it answers with, bound to this installation. Made only when
+    an administrator asks."""
     if online.base_url() is None:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -252,6 +262,120 @@ def list_definitions(user: Admin, db: DbSession) -> list[DefinitionPackageOut]:
     bundle), packages in their usual order, newest release first. The one in
     use is ``active``."""
     return [_package_out(r) for r in packages.installed(db)]
+
+
+def _update_status_out(db: DbSession) -> UpdateStatusOut:
+    row = agent.state(db)
+    in_force = agent.mode(db)
+    in_use = {name: r.sequence for name, r in packages.active(db).items()}
+    changed_by = db.get(User, row.changed_by) if row is not None and row.changed_by else None
+    return UpdateStatusOut(
+        mode=in_force,
+        configured_mode=row.mode if row is not None else agent.MANUAL,
+        forced_off=agent.forced_off(),
+        interval_hours=row.interval_hours if row is not None else agent.DEFAULT_INTERVAL_HOURS,
+        changed_by=changed_by.email if changed_by is not None else "",
+        changed_at=row.changed_at if row is not None else None,
+        next_check_at=row.next_check_at
+        if row is not None and in_force == agent.AUTOMATIC
+        else None,
+        overdue=agent.overdue(row),
+        failures=row.failures if row is not None else 0,
+        last_check_at=row.last_check_at if row is not None else None,
+        last_trigger=row.last_trigger if row is not None else "",
+        last_outcome=row.last_outcome if row is not None else "",
+        last_error=row.last_error if row is not None else "",
+        last_success_at=row.last_success_at if row is not None else None,
+        last_summary=row.last_summary if row is not None else {},
+        packages=[
+            PackageUpdateStatusOut(
+                package=p.package,
+                title=packages.TITLES.get(p.package, p.package),
+                last_check_at=p.last_check_at,
+                last_success_at=p.last_success_at,
+                last_error_at=p.last_error_at,
+                last_error_code=p.last_error_code,
+                last_error=p.last_error,
+                offered_version=p.offered_version,
+                update_available=p.offered_sequence is not None
+                and p.offered_sequence > in_use.get(p.package, 0),
+            )
+            for p in agent.package_status(db)
+        ],
+    )
+
+
+@router.get("/definitions/updates", response_model=UpdateStatusOut)
+def update_status(user: Admin, db: DbSession) -> UpdateStatusOut:
+    """How this install checks the Update Server for definitions (off, manual
+    or automatic), and what the last check did, manual or automatic: when, how
+    it ended, why it failed, and the same per package."""
+    return _update_status_out(db)
+
+
+@router.put("/definitions/updates", response_model=UpdateStatusOut)
+def set_update_settings(
+    body: UpdateSettingsIn, actor: Admin, db: DbSession, request: Request
+) -> UpdateStatusOut:
+    """Choose how definitions are checked for. RiftScope contacts the vendor
+    only when an administrator asked: ``automatic`` is never the default, an
+    administrator switches it on here, and the change is audited. Refused on
+    an install that is air-gapped or has no Update Server, where the mode is
+    ``off`` whatever is stored."""
+    try:
+        agent.configure(db, actor, body.mode, body.interval_hours, ip=client_ip(request))
+    except agent.SettingsRefused as e:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    db.commit()
+    return _update_status_out(db)
+
+
+@router.post(
+    "/definitions/check",
+    response_model=DefinitionsCheckOut,
+    dependencies=[require_feature(Feature.CONTENT_UPDATES)],
+)
+def check_for_updates(actor: Admin, db: DbSession, request: Request) -> DefinitionsCheckOut:
+    """Ask the vendor's Update Server what is new and install it, each package
+    on its own, as a bundle import does (app/offline/updates.py). Made because
+    an administrator asked, on an install that is not air-gapped, has an
+    Update Server configured, and has not switched checking off. In automatic
+    mode the same check is also made on a schedule (app/offline/agent.py);
+    either way one runs at a time, and what it did is kept
+    (``GET /system/definitions/updates``)."""
+    if online.base_url() is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Online updates are not set up on this install. Import a bundle instead.",
+        )
+    if agent.mode(db) == agent.OFF:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Checking for updates is switched off on this install. Switch it to manual or "
+            "automatic under Definition packages, or import a bundle.",
+        )
+    try:
+        checked, reported = agent.check(db, actor, agent.MANUAL, ip=client_ip(request))
+    except agent.Busy as e:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A check for updates is already running. Its result will be shown here when it ends.",
+        ) from e
+    except updates.UpdateError as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+    out = _definitions_out(
+        packages.Imported(checked.license_id, checked.issued_at, checked.results, checked.withdrawn)
+    )
+    return DefinitionsCheckOut(
+        **out.model_dump(exclude={"format"}),
+        channel=checked.channel,
+        updates_state=checked.updates_state,
+        updates_until=checked.updates_until,
+        license_refreshed=checked.license_refreshed,
+        license_note=checked.license_note,
+        reported=reported,
+    )
 
 
 def _import_any(db: DbSession, path: str, actor: User) -> OfflineBundle | packages.Imported:
@@ -318,36 +442,12 @@ def _definitions_imported(
     db: DbSession, actor: User, request: Request, rec: packages.Imported
 ) -> DefinitionsImportOut:
     """Audit a v2 import, one entry per package, and answer with what happened."""
-    ip = client_ip(request)
-    for w in rec.withdrawn:
-        audit.record(
-            db,
-            actor=actor,
-            action="definitions.revoked",
-            entity_type="definitions",
-            entity_id=w.package,
-            ip=ip,
-            details={"version": w.version, "reason": w.reason, "now": w.now or "built in"},
-        )
-    for r in rec.results:
-        if r.outcome == "unchanged":
-            continue
-        installed = r.outcome == "installed"
-        audit.record(
-            db,
-            actor=actor,
-            action="definitions.install" if installed else "definitions.reject",
-            entity_type="definitions",
-            entity_id=r.package,
-            ip=ip,
-            details={
-                "version": r.version,
-                "sequence": r.sequence,
-                "license_id": rec.license_id,
-                **({} if installed else {"reason": r.code, "message": r.message[:300]}),
-            },
-        )
+    agent.audit_results(db, actor, client_ip(request), rec)
     db.commit()
+    return _definitions_out(rec)
+
+
+def _definitions_out(rec: packages.Imported) -> DefinitionsImportOut:
     return DefinitionsImportOut(
         license_id=rec.license_id,
         created_at=rec.created_at,

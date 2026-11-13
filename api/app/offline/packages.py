@@ -1,21 +1,23 @@
-"""Installed definition packages: taking them from a v2 bundle, and telling the
-engine which release of each is in use.
+"""Installed definition packages: taking them from a v2 bundle or from the
+Update Server itself, and telling the engine which release of each is in use.
 
 A v2 bundle (``offline/package.py``) is built by the Update Server for one
 license. Importing it goes package by package: each is verified, checked
 against the license and this engine, validated the way a scan would read it,
 and then installed or refused on its own, with the reason. A package that is
-refused changes nothing: the release in use stays in use.
+refused changes nothing: the release in use stays in use. Packages downloaded
+from the Update Server (``offline/updates.py``) go through the same steps.
 
 What decides whether a package installs, in order:
 
     unsupported   this engine does not read that package yet
     signature     the package does not verify against a trusted vendor key
     hash          it is not the file the bundle's index lists
-    revoked       the vendor withdrew that release
+    revoked       the vendor withdrew that release (now, or in a list seen before)
     engine        it needs a newer (or older) RiftScope
     entitlement   it was released after the license's update subscription ended
-    downgrade     a newer release of the package was installed before
+    downgrade     a newer release of the package was installed before, and the
+                  vendor has not withdrawn it
     schema        its definitions were written for a newer engine
     validation    its content cannot be read
 
@@ -41,7 +43,7 @@ from sqlalchemy.orm import Session
 
 from app import APP_VERSION
 from app.config import get_settings
-from app.models import DefinitionPackage, User
+from app.models import DefinitionPackage, DefinitionRevocation, User
 from app.offline import bundle as bundle_mod
 from app.offline import defs, trust
 from app.offline import package as package_mod
@@ -319,12 +321,38 @@ def _prune(db: Session, package: str) -> None:
             shutil.rmtree(path_of(row), ignore_errors=True)
 
 
+def is_withdrawn(db: Session, package: str, sequence: int) -> bool:
+    """Whether a signed revocation list seen here withdrew that release."""
+    return (
+        db.scalar(
+            select(DefinitionRevocation.id).where(
+                DefinitionRevocation.package == package,
+                DefinitionRevocation.sequence == sequence,
+            )
+        )
+        is not None
+    )
+
+
 def _withdraw(db: Session, revocations: list[dict]) -> list[Withdrawn]:
     """Apply the vendor's signed revocation list: a withdrawn release is never
     used again, and if it was in use, the newest release still on disk that
-    was not withdrawn takes over (else what is built into the code)."""
+    was not withdrawn takes over (else what is built into the code).
+
+    Every revocation is remembered, also of a release that was never installed
+    here: it must not install later from a file made before it was withdrawn,
+    and a v1 bundle made from it stops being used (``service.active_content_path``)."""
     out: list[Withdrawn] = []
     for r in revocations:
+        if not is_withdrawn(db, r["package"], r["sequence"]):
+            db.add(
+                DefinitionRevocation(
+                    package=r["package"],
+                    sequence=r["sequence"],
+                    reason=str(r.get("reason") or "")[:2000],
+                )
+            )
+            db.flush()
         row = db.scalar(
             select(DefinitionPackage).where(
                 DefinitionPackage.package == r["package"],
@@ -368,9 +396,57 @@ def _withdraw(db: Session, revocations: list[dict]) -> list[Withdrawn]:
     return out
 
 
+def _standing(db: Session, name: str, version: str, sequence: int) -> Result | None:
+    """What this install already knows about a release, whatever its file
+    holds: withdrawn, older than what was installed, or the one in use. None
+    when it is none of these, and so is to be installed.
+
+    "Older" is held against the newest release installed here that the vendor
+    has not withdrawn. A withdrawn release does not count: when the vendor
+    withdraws #4, the newest release left is #3, and it must install."""
+    existing = db.scalar(
+        select(DefinitionPackage).where(
+            DefinitionPackage.package == name, DefinitionPackage.sequence == sequence
+        )
+    )
+    if (existing is not None and existing.revoked) or is_withdrawn(db, name, sequence):
+        return Result(
+            name, version, sequence, "refused", "revoked", "The vendor withdrew this release"
+        )
+    highest = db.scalar(
+        select(func.max(DefinitionPackage.sequence)).where(
+            DefinitionPackage.package == name, DefinitionPackage.revoked.is_(False)
+        )
+    )
+    if highest is not None and sequence < highest:
+        return Result(
+            name,
+            version,
+            sequence,
+            "refused",
+            "downgrade",
+            f"Release #{sequence} is older than #{highest}, which was installed before",
+        )
+    if existing is not None and existing.active and _on_disk(existing):
+        return Result(name, version, sequence, "unchanged", message="Already installed")
+    return None
+
+
+def standing(db: Session, name: str, version: str, sequence: int) -> Result | None:
+    """As ``_standing``, for a release that is only offered so far (the Update
+    Server's catalog lists it): a Result when there is nothing to fetch."""
+    if name not in SUPPORTED:
+        return Result(name, version, sequence, "refused", "unsupported", _unsupported(name))
+    return _standing(db, name, version, sequence)
+
+
+def _unsupported(name: str) -> str:
+    return f"This RiftScope does not read the {name} package yet; what it covers is built in"
+
+
 def _install_one(
     db: Session,
-    actor: User,
+    actor: User | None,
     entry: dict,
     path: str,
     updates_until: date | None,
@@ -382,10 +458,7 @@ def _install_one(
         return Result(name, version, sequence, "refused", code, message)
 
     if name not in SUPPORTED:
-        return refused(
-            "unsupported",
-            f"This RiftScope does not read the {name} package yet; what it covers is built in",
-        )
+        return refused("unsupported", _unsupported(name))
     try:
         verified = _with_keys(package_mod.verify_package, path)
     except bundle_mod.BundleError as e:
@@ -394,7 +467,7 @@ def _install_one(
         m = verified.document
         if (m["package"], m["version"], m["sequence"]) != (name, version, sequence):
             return refused("hash", "The package is not the release the bundle's index lists")
-        if (name, sequence) in revoked:
+        if (name, sequence) in revoked or is_withdrawn(db, name, sequence):
             return refused("revoked", "The vendor withdrew this release")
         if not package_mod.engine_supports(APP_VERSION, m["min_engine"], m.get("max_engine")):
             newer = package_mod.version_key(m["min_engine"]) > package_mod.version_key(APP_VERSION)
@@ -418,23 +491,14 @@ def _install_one(
                 f"Released on {released.isoformat()}, after the license's update subscription "
                 f"ended ({updates_until.isoformat()}); renew it to install newer definitions",
             )
-        highest = db.scalar(
-            select(func.max(DefinitionPackage.sequence)).where(DefinitionPackage.package == name)
-        )
+        known = _standing(db, name, version, sequence)
+        if known is not None:
+            return known
         existing = db.scalar(
             select(DefinitionPackage).where(
                 DefinitionPackage.package == name, DefinitionPackage.sequence == sequence
             )
         )
-        if existing is not None and existing.revoked:
-            return refused("revoked", "The vendor withdrew this release")
-        if highest is not None and sequence < highest:
-            return refused(
-                "downgrade",
-                f"Release #{sequence} is older than #{highest}, which was installed before",
-            )
-        if existing is not None and existing.active and _on_disk(existing):
-            return Result(name, version, sequence, "unchanged", message="Already installed")
         try:
             parsed, extra = _validate(name, verified.content_dir)
         except defs.DefinitionError as e:
@@ -462,7 +526,7 @@ def _install_one(
                 sha256=_sha256_file(path),
                 counts=m.get("counts") or {},
                 notes=str(m.get("notes") or "")[:5000],
-                installed_by=actor.id,
+                installed_by=actor.id if actor else None,
             )
             db.add(existing)
         existing.active = True
@@ -510,16 +574,42 @@ def import_file(db: Session, path: str, actor: User) -> Imported:
                 f"This bundle was built for license {index['license_id']}; {mine}. A package "
                 "bundle installs only under the license it was built for"
             )
-        # One import at a time: two would race on which release is in use.
-        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK_KEY})
-        revocations = index.get("revocations", [])
-        withdrawn = _withdraw(db, revocations)
-        revoked = {(r["package"], r["sequence"]) for r in revocations}
-        results: list[Result] = []
-        for entry in index["packages"]:
-            file = os.path.join(verified.content_dir, entry["file"])
-            results.append(_install_one(db, actor, entry, file, ent.updates_until, revoked))
+        results, withdrawn = apply(
+            db,
+            actor,
+            index.get("revocations", []),
+            [(e, os.path.join(verified.content_dir, e["file"])) for e in index["packages"]],
+            ent.updates_until,
+        )
         return Imported(index["license_id"], index["created_at"], results, withdrawn)
+
+
+def withdraw(db: Session, revocations: list[dict]) -> list[Withdrawn]:
+    """Apply a signed revocation list on its own, before anything is fetched:
+    which release is the newest left decides what is worth downloading."""
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK_KEY})
+    return _withdraw(db, revocations)
+
+
+def apply(
+    db: Session,
+    actor: User | None,
+    revocations: list[dict],
+    items: list[tuple[dict, str]],
+    updates_until: date | None,
+) -> tuple[list[Result], list[Withdrawn]]:
+    """Apply a signed revocation list, then install each package file on its
+    own. ``items`` holds what the vendor's signed list says of a package
+    (``package``, ``version``, ``sequence``) and the path of its ``.riftdef``.
+    ``actor`` is the administrator who asked; None for an automatic check."""
+    # One at a time: two would race on which release is in use.
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK_KEY})
+    withdrawn = _withdraw(db, revocations)
+    revoked = {(r["package"], r["sequence"]) for r in revocations}
+    results = [
+        _install_one(db, actor, entry, path, updates_until, revoked) for entry, path in items
+    ]
+    return results, withdrawn
 
 
 def forget_parsed() -> None:

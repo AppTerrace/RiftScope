@@ -212,9 +212,11 @@ def license_status(db: Session, today: date | None = None) -> lic_mod.LicenseSta
     return status
 
 
-def install_license(db: Session, raw: bytes, actor: User) -> lic_mod.LicenseStatus:
+def install_license(db: Session, raw: bytes, actor: User | None) -> lic_mod.LicenseStatus:
     """Verify and install a license. Raises OfflineError when it is invalid,
-    already expired, or older than the one in force."""
+    already expired, or older than the one in force. ``actor`` is the
+    administrator installing it; None when it arrived with an automatic check
+    for definitions (app/offline/agent.py)."""
     status, verified_by = verify_license(raw, observe_date(db), installation_id(db))
     if status.state == lic_mod.LicenseState.INVALID or status.license is None:
         raise OfflineError(status.message)
@@ -238,7 +240,7 @@ def install_license(db: Session, raw: bytes, actor: User) -> lic_mod.LicenseStat
         grace_days=lic.grace_days,
         key_id=verified_by,
         raw=raw.decode("utf-8"),
-        installed_by=actor.id,
+        installed_by=actor.id if actor else None,
     )
     db.add(rec)
     db.flush()
@@ -340,9 +342,28 @@ def active_content_path(db: Session, kind: str) -> str | None:
         return None
     for content in manifest.get("contents", []):
         if content.get("kind") == kind:
+            if _source_withdrawn(db, content.get("source")):
+                return None
             path = os.path.join(base, content.get("path", ""))
             return path if os.path.exists(path) else None
     return None
+
+
+def _source_withdrawn(db: Session, source: object) -> bool:
+    """Whether a v1 bundle's content was made from a release the vendor has
+    since withdrawn. The Update Server names the release each content file
+    comes from (``source``: package and sequence), and a v1 bundle carries no
+    revocation list of its own, so the lists a v2 bundle or the catalog brought
+    decide. Content that names no release (a bundle from before, or one packed
+    by hand) is used as it is."""
+    if not isinstance(source, dict):
+        return False
+    package, sequence = source.get("package"), source.get("sequence")
+    if not isinstance(package, str) or not isinstance(sequence, int) or isinstance(sequence, bool):
+        return False
+    from app.offline import packages
+
+    return packages.is_withdrawn(db, package, sequence)
 
 
 def _file_sha256(path: str) -> str:

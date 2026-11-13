@@ -1,10 +1,12 @@
-"""Activating the installed license online, when an administrator asks for it.
+"""Talking to the vendor's Update Server, when an administrator asked for it.
 
-RiftScope does not phone home. This is the one call it makes to the vendor, and
-only when a signed-in administrator presses **Activate online**, on an install
-that is not air-gapped and has ``RS_UPDATE_SERVER_URL`` set. It does what the
-offline exchange of an activation request and key does (docs/licensing.md §8),
-in two requests to the Update Server:
+RiftScope does not phone home. It calls the vendor only on an install that is
+not air-gapped and has ``RS_UPDATE_SERVER_URL`` set, and only because an
+administrator asked: by pressing **Activate online** (here) or **Check for
+updates** (``offline/updates.py``), or by switching automatic updates on,
+after which that check is also made on a schedule (``offline/agent.py``).
+Activating does what the offline exchange
+of an activation request and key does (docs/licensing.md §8), in two requests:
 
 1. ``POST /v1/registrations`` with the installed license, this installation's
    id and the RiftScope version. The server takes a seat against the license's
@@ -17,12 +19,14 @@ vendor key, here, offline. The server is believed about nothing — a document i
 sends that does not verify, or is bound elsewhere, is refused. Nothing about
 targets, scans, findings or users is sent.
 
-The instance token is kept encrypted (app/crypto.py): registering again, for a
-renewed license, needs it.
+The instance token is kept encrypted (app/crypto.py): every later call, and
+registering again for a renewed license, needs it.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -39,7 +43,15 @@ MAX_ANSWER_BYTES = lic_mod.MAX_LICENSE_BYTES
 
 
 class OnlineError(Exception):
-    """Online activation could not be done; the message says why, plainly."""
+    """Online activation could not be done; the message says why, plainly.
+
+    ``retry_after`` is how many seconds the server asked to be left alone for
+    (its ``Retry-After`` header), when it said so: an automatic check waits at
+    least that long before it asks again (app/offline/agent.py)."""
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 def base_url(settings: Settings | None = None) -> str | None:
@@ -117,6 +129,64 @@ def _refusal(response: httpx.Response) -> str:
     )
 
 
+def retry_after(response: httpx.Response, now: datetime | None = None) -> float | None:
+    """The response's ``Retry-After`` in seconds, from either form the header
+    takes (a number of seconds, or a date). None when it has none that reads."""
+    value = response.headers.get("retry-after", "").strip()
+    if not value:
+        return None
+    if value.isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, (when - (now or datetime.now(UTC))).total_seconds())
+
+
+def refused(response: httpx.Response) -> OnlineError:
+    """The server's refusal as an error, with how long it asked to be left alone."""
+    return OnlineError(_refusal(response), retry_after(response))
+
+
+def register(http: httpx.Client, db: Session, url: str) -> str:
+    """Register this installation for the installed license (or again, with
+    the token held, which renews it) and keep the instance token the server
+    answers with. Raises OnlineError."""
+    rec = service.active_license(db)
+    if rec is None:
+        raise OnlineError("Install the license first")
+    token = _stored_token(db)
+    r = http.post(
+        f"{url}/v1/registrations",
+        json={
+            "license": service.license_raw(db, rec).decode("utf-8"),
+            "instance_id": service.installation_id(db),
+            "engine_version": APP_VERSION,
+        },
+        headers={"Authorization": f"Bearer {token}"} if token else {},
+    )
+    if r.status_code != 201:
+        raise refused(r)
+    try:
+        token = str(r.json()["instance_token"])
+    except (ValueError, KeyError, TypeError) as e:
+        raise OnlineError("The vendor's server answered in a form not understood") from e
+    _store_token(db, token)
+    db.commit()  # the seat is taken: keep its token whatever follows
+    return token
+
+
+def unreachable(e: httpx.HTTPError) -> OnlineError:
+    return OnlineError(
+        f"The vendor's server could not be reached ({type(e).__name__}). Check the "
+        "address and the network, or work from files: the activation request and key, "
+        "and bundles."
+    )
+
+
 def activate(db: Session, actor: User) -> lic_mod.LicenseStatus:
     """Register this installation with the Update Server and install the bound
     license it answers with. Raises OnlineError, or service.OfflineError when
@@ -134,36 +204,15 @@ def activate(db: Session, actor: User) -> lic_mod.LicenseStatus:
     if rec is None:
         raise OnlineError("Install the license first, then activate it")
     raw = service.license_raw(db, rec)
-    installation = service.installation_id(db)
-    token = _stored_token(db)
     try:
         with _client() as http:
-            r = http.post(
-                f"{url}/v1/registrations",
-                json={
-                    "license": raw.decode("utf-8"),
-                    "instance_id": installation,
-                    "engine_version": APP_VERSION,
-                },
-                headers={"Authorization": f"Bearer {token}"} if token else {},
-            )
-            if r.status_code != 201:
-                raise OnlineError(_refusal(r))
-            try:
-                token = str(r.json()["instance_token"])
-            except (ValueError, KeyError, TypeError) as e:
-                raise OnlineError("The vendor's server answered in a form not understood") from e
-            _store_token(db, token)
-            db.commit()  # the seat is taken: keep its token whatever follows
+            token = register(http, db, url)
             r = http.get(f"{url}/v1/license", headers={"Authorization": f"Bearer {token}"})
             if r.status_code != 200:
-                raise OnlineError(_refusal(r))
+                raise refused(r)
             document = r.content
     except httpx.HTTPError as e:
-        raise OnlineError(
-            f"The vendor's server could not be reached ({type(e).__name__}). Check the "
-            "address and the network, or use the activation request and key."
-        ) from e
+        raise unreachable(e) from e
     if len(document) > MAX_ANSWER_BYTES:
         raise OnlineError("The vendor's server answered with something that is not a license")
     if document.strip() == raw.strip():

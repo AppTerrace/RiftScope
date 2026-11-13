@@ -119,7 +119,8 @@ def _vtuple_lettered(v: str) -> tuple:
         # Before the release (0, 0): the stage, then its number.
         return (tuple(core), letter_rank, (stage - 10, int(pre.group(2) or 0)), 0)
     # 1.8.0_292: a numeric qualifier is one more step of the same version.
-    extra = int(qualifier) if qualifier.isdigit() and len(qualifier) < 10 else 0
+    # isdecimal, not isdigit: "²" is a digit to isdigit and no number to int.
+    extra = int(qualifier) if qualifier.isdecimal() and len(qualifier) < 10 else 0
     return (tuple(core), letter_rank, (0, 0), extra)
 
 

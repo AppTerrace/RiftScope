@@ -8,21 +8,26 @@ import {
   InfinityIcon,
   KeyRound,
   Package,
+  RefreshCw,
   ShieldCheck,
   Upload,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
   Badge,
   Button,
   CopyField,
+  Dialog,
+  DialogClose,
+  DialogContent,
   EmptyState,
   ErrorState,
   Panel,
   PanelBody,
   PanelHeader,
+  Segmented,
   StatusDot,
   Table,
   TableSkeleton,
@@ -46,12 +51,15 @@ import { calendarDate, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type {
   DefinitionPackage,
+  DefinitionsCheck,
   DefinitionsImport,
   EntitlementState,
   Entitlements,
   LicenseStatus,
   OfflineBundle,
   OfflineStatus,
+  UpdateMode,
+  UpdateStatus,
 } from "@/lib/types_ext";
 import { uploadInPieces, uploadProgressLabel, type UploadProgress } from "@/lib/upload";
 
@@ -81,6 +89,32 @@ const KIND_LABEL: Record<string, string> = {
   nuclei_templates: "Nuclei templates",
   cwe_owasp: "CWE / OWASP mappings",
 };
+
+/** What RiftScope tells the vendor's Update Server, in every mode that asks it
+ *  anything (docs/licensing.md §10). */
+const SENT =
+  "the license and the installation ID, the RiftScope version, the installed definition versions, the codes of any refusals and whether the check was scheduled; never targets, scans or findings";
+
+/** The page's opening statement: when the vendor is contacted and what is
+ *  sent, true for the mode in force. */
+function vendorContact(online: boolean, mode: UpdateMode, hours: number): string {
+  if (!online) {
+    return "The edition this install runs and the vulnerability content it uses, both verified offline against the vendor's signature. RiftScope never phones home: definitions arrive as signed bundles, and the license is a signed file or key.";
+  }
+  const verified =
+    "The edition this install runs and the vulnerability content it uses, both verified here against the vendor's signature.";
+  if (mode === "automatic") {
+    return `${verified} An administrator switched on automatic updates: RiftScope asks the vendor's Update Server for new definitions about every ${hoursLabel(hours)} with nobody asking, and whenever an administrator checks for updates or activates the license. It sends ${SENT}. Bundles and license files work without it.`;
+  }
+  if (mode === "off") {
+    return `${verified} Checking the vendor's Update Server for definitions is switched off: they arrive as signed bundles. RiftScope contacts that server only when an administrator asks to activate the license online, and then sends the license, the installation ID and the RiftScope version; never targets, scans or findings.`;
+  }
+  return `${verified} RiftScope contacts the vendor's Update Server only when an administrator asks, to activate the license or check for definitions; it sends ${SENT}. Bundles and license files work without it.`;
+}
+
+function hoursLabel(hours: number): string {
+  return hours === 1 ? "hour" : `${hours} hours`;
+}
 
 /** The edition tile's second line: how long the license runs. */
 function termLine(l: LicenseStatus): string {
@@ -115,11 +149,37 @@ export function OfflinePage() {
     queryFn: () => api.get<DefinitionPackage[]>("/system/definitions"),
   });
   const inUse = (definitions.data ?? []).filter((r) => r.active);
-  // What the last package bundle imported here did, package by package.
-  const [imported, setImported] = useState<DefinitionsImport | null>(null);
+  // What the last package bundle imported here, or the last check of the
+  // Update Server, did, package by package.
+  const [imported, setImported] = useState<DefinitionsImport | DefinitionsCheck | null>(null);
   const activation = useActivation({ enabled: canManage });
+  const updates = useQuery({
+    queryKey: ["definition-updates"],
+    queryFn: () => api.get<UpdateStatus>("/system/definitions/updates"),
+    enabled: canManage,
+    // An automatic check happens with nobody on the page: look again each minute.
+    refetchInterval: (q) => (q.state.data?.mode === "automatic" ? 60_000 : false),
+  });
 
   const data = status.data;
+  const online = data?.online_updates ?? false;
+  // A server from before the update settings checks only when asked.
+  const mode: UpdateMode = !online ? "off" : (updates.data?.mode ?? data?.update_mode ?? "manual");
+  const intervalHours = updates.data?.interval_hours ?? data?.update_interval_hours ?? 6;
+
+  // A check that ran while the page was open (an automatic one, or another
+  // administrator's) may have installed something: read the packages again.
+  const qc = useQueryClient();
+  const lastCheck = updates.data?.last_check_at;
+  const seenCheck = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (lastCheck === undefined) return;
+    if (seenCheck.current !== undefined && seenCheck.current !== lastCheck) {
+      for (const key of DEFINITION_QUERIES) qc.invalidateQueries({ queryKey: key });
+    }
+    seenCheck.current = lastCheck;
+  }, [lastCheck, qc]);
+
   const license = data?.license;
   const activationState = activation.data?.status ?? license?.activation;
   const shown = license ? STATE[shownState(license)] : null;
@@ -133,7 +193,7 @@ export function OfflinePage() {
       <PageHeader
         eyebrow="System"
         title="Licensing & Offline"
-        description="The edition this install runs and the vulnerability content it uses, both verified offline against the vendor's signature. RiftScope never phones home: definitions arrive as signed bundles, and the license is a signed file or key."
+        description={vendorContact(online, mode, intervalHours)}
         actions={
           data?.air_gapped ? (
             <Badge tone="outline" mono>
@@ -248,9 +308,23 @@ export function OfflinePage() {
               </Panel>
             )}
 
-            {/* Definition packages: what a package bundle (v2) installed */}
-            {((definitions.data?.length ?? 0) > 0 || imported) && (
-              <DefinitionPackages rows={definitions.data ?? []} imported={imported} />
+            {/* Definition packages: what a package bundle (v2) or the Update Server installed */}
+            {((definitions.data?.length ?? 0) > 0 || imported || (canManage && online)) && (
+              <DefinitionPackages
+                rows={definitions.data ?? []}
+                imported={imported}
+                canCheck={canManage && mode !== "off"}
+                settings={canManage && online && updates.data && <UpdateSettings status={updates.data} />}
+                actions={
+                  canManage &&
+                  mode !== "off" && (
+                    <>
+                      <EditionBadge feature="content.updates" />
+                      <CheckForUpdatesButton disabled={!ent.has("content.updates")} onChecked={setImported} />
+                    </>
+                  )
+                }
+              />
             )}
 
             {/* Content bundles */}
@@ -281,7 +355,7 @@ export function OfflinePage() {
                     title="No bundles imported"
                     description={
                       (definitions.data?.length ?? 0) > 0
-                        ? "No v1 bundle has been imported. Definition packages, above, came from a package bundle."
+                        ? "No v1 bundle has been imported. Definition packages, above, came from a package bundle or from the vendor's Update Server."
                         : "A bundle is a dated, Ed25519-signed archive from the vendor. A package bundle carries definition packages (the CVE database, Nuclei templates, header rules, probe lists and APK rules), each installed on its own. A v1 bundle carries the CVE feed and Nuclei templates under one version. Import verifies the signature, rejects downgrades and re-hashes every file."
                     }
                   />
@@ -645,30 +719,86 @@ const OUTCOME: Record<string, { label: string; tone: "accent" | "outline" | "dan
   refused: { label: "refused", tone: "danger" },
 };
 
+const NOT_READ = { label: "not read yet", tone: "outline" } as const;
+
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 /** The definition packages this install has taken from the vendor, release by
- *  release, and what the last package bundle imported here did. Scan
- *  configuration shows which rules come from which release. */
-function DefinitionPackages({ rows, imported }: { rows: DefinitionPackage[]; imported: DefinitionsImport | null }) {
+ *  release, and what the last package bundle imported here, or the last check
+ *  of the Update Server, did. Scan configuration shows which rules come from
+ *  which release. */
+function DefinitionPackages({
+  rows,
+  imported,
+  canCheck,
+  settings,
+  actions,
+}: {
+  rows: DefinitionPackage[];
+  imported: DefinitionsImport | DefinitionsCheck | null;
+  /** Check for updates is offered: the empty panel may point at it. */
+  canCheck?: boolean;
+  /** How definitions are checked for, and what the last check did. */
+  settings?: ReactNode;
+  actions?: ReactNode;
+}) {
+  const check = imported && "source" in imported ? imported : null;
   return (
     <Panel>
       <PanelHeader
-        eyebrow="Offline content"
+        eyebrow="Vendor content"
         title="Definition packages"
         actions={
-          <Badge tone="outline" mono>
-            {rows.filter((r) => r.active).length} in use
-          </Badge>
+          <>
+            <Badge tone="outline" mono>
+              {rows.filter((r) => r.active).length} in use
+            </Badge>
+            {actions}
+          </>
         }
       />
+      {settings}
+      {!imported && rows.length === 0 && (
+        <PanelBody>
+          <p className="text-xs text-fg-muted">
+            No definition package is installed: scans use what is built in.{" "}
+            {canCheck
+              ? "Check for updates to fetch what the vendor has released for this license, or import a bundle below."
+              : "Import a bundle below to install what the vendor has released for this license."}
+          </p>
+        </PanelBody>
+      )}
       {imported && (
         <PanelBody className="space-y-2 border-b border-border">
           <div className="text-xs font-medium text-fg-muted">
-            Last import · built for <span className="font-mono">{imported.license_id}</span>
+            {check ? (
+              <>
+                Last check · <span className="font-mono">{check.channel || "stable"}</span> channel of{" "}
+                <span className="font-mono">{check.license_id}</span>
+              </>
+            ) : (
+              <>
+                Last import · built for <span className="font-mono">{imported.license_id}</span>
+              </>
+            )}
           </div>
+          {check?.license_refreshed && (
+            <p className="text-xs text-fg">The vendor's current license for this installation arrived with the check and was installed.</p>
+          )}
+          {check?.license_note && (
+            <p className="text-xs text-fg-muted">The license the vendor's server sent was not installed: {check.license_note}</p>
+          )}
+          {check?.updates_state === "ended" && (
+            <p className="text-xs text-fg-muted">
+              The update subscription ended{check.updates_until ? ` on ${calendarDate(check.updates_until)}` : ""}:
+              only releases from before then are offered. Renew it to receive newer definitions.
+            </p>
+          )}
+          {check && check.packages.length === 0 && check.withdrawn.length === 0 && (
+            <p className="text-xs text-fg-muted">The vendor has released nothing to this license on that channel yet.</p>
+          )}
           <ul className="space-y-1.5">
             {imported.withdrawn.map((w) => (
               <li key={`w-${w.package}-${w.version}`} className="flex flex-wrap items-baseline gap-x-2 text-xs text-fg">
@@ -681,7 +811,9 @@ function DefinitionPackages({ rows, imported }: { rows: DefinitionPackage[]; imp
               </li>
             ))}
             {imported.packages.map((p) => {
-              const o = OUTCOME[p.outcome] ?? OUTCOME.refused!;
+              // A package this RiftScope does not read yet is not a failure:
+              // what it covers is built in.
+              const o = p.code === "unsupported" ? NOT_READ : (OUTCOME[p.outcome] ?? OUTCOME.refused!);
               return (
                 <li key={p.package} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
                   <Badge tone={o.tone} mono>{o.label}</Badge>
@@ -752,6 +884,272 @@ function DefinitionPackages({ rows, imported }: { rows: DefinitionPackage[]; imp
   );
 }
 
+const MODES: { value: UpdateMode; label: string }[] = [
+  { value: "off", label: "Off" },
+  { value: "manual", label: "Manual" },
+  { value: "automatic", label: "Automatic" },
+];
+
+const INTERVALS = [1, 3, 6, 12, 24];
+
+function modeHelp(mode: UpdateMode, hours: number): string {
+  if (mode === "off") {
+    return "Nothing is asked of the vendor's server for definitions. They arrive as signed bundles, imported below.";
+  }
+  if (mode === "manual") {
+    return "RiftScope asks the vendor's server for definitions only when an administrator presses Check for updates.";
+  }
+  return `RiftScope asks the vendor's server for definitions about every ${hoursLabel(hours)} with nobody asking, and installs what verifies against the vendor's key. Check for updates still checks at once.`;
+}
+
+/** How definitions are checked for (off, manual or automatic), chosen by an
+ *  administrator, and what the last check did: one nobody watched still says
+ *  when it ran and why it failed. Switching automatic on is asked twice,
+ *  because from then on RiftScope contacts the vendor by itself. */
+function UpdateSettings({ status }: { status: UpdateStatus }) {
+  const qc = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const save = useMutation({
+    mutationFn: (body: { mode: UpdateMode; interval_hours: number }) =>
+      api.putJson<UpdateStatus>("/system/definitions/updates", body),
+    onSuccess: (out, asked) => {
+      qc.setQueryData(["definition-updates"], out);
+      qc.invalidateQueries({ queryKey: ["offline"] });
+      setConfirming(false);
+      toast(
+        out.mode !== status.mode
+          ? out.mode === "automatic"
+            ? "Automatic updates are on"
+            : out.mode === "manual"
+              ? "Updates are checked for when you ask"
+              : "Checking for updates is off"
+          : `Checking every ${hoursLabel(asked.interval_hours)}`,
+        {
+          tone: "success",
+          description: out.mode === "automatic" && out.mode !== status.mode ? "The first check starts within a minute." : undefined,
+        },
+      );
+    },
+    onError: (e) => toast("Not changed", { tone: "error", description: (e as ApiError).message }),
+  });
+  const hours = status.interval_hours;
+  const intervals = [...new Set([...INTERVALS, hours])].sort((a, b) => a - b);
+
+  return (
+    <PanelBody className="space-y-2.5 border-b border-border">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="label-mono">Updates</span>
+        <Segmented
+          label="How definitions are checked for"
+          value={status.mode}
+          options={MODES}
+          onChange={(v) => {
+            if (v === status.mode || save.isPending) return;
+            if (v === "automatic") setConfirming(true);
+            else save.mutate({ mode: v, interval_hours: hours });
+          }}
+        />
+        {status.mode === "automatic" && (
+          <>
+            <span className="text-xs text-fg-muted">every</span>
+            <Segmented
+              label="Hours between automatic checks"
+              value={String(hours)}
+              options={intervals.map((h) => ({ value: String(h), label: `${h} h` }))}
+              onChange={(v) => {
+                if (Number(v) !== hours && !save.isPending) save.mutate({ mode: "automatic", interval_hours: Number(v) });
+              }}
+            />
+          </>
+        )}
+      </div>
+      <p className="text-xs text-fg-muted">{modeHelp(status.mode, hours)}</p>
+      <LastCheck status={status} />
+
+      <Dialog open={confirming} onOpenChange={(o) => !save.isPending && setConfirming(o)}>
+        <DialogContent
+          title="Switch on automatic updates?"
+          description={`RiftScope will ask the vendor's Update Server for new definitions about every ${hoursLabel(hours)} without anyone pressing a button, starting within a minute.`}
+          footer={
+            <>
+              <DialogClose asChild>
+                <Button size="sm">Cancel</Button>
+              </DialogClose>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={save.isPending}
+                onClick={() => save.mutate({ mode: "automatic", interval_hours: hours })}
+              >
+                Switch on
+              </Button>
+            </>
+          }
+        >
+          <ul className="list-disc space-y-1.5 pl-4 text-sm text-fg-muted">
+            <li>Each check sends {SENT}.</li>
+            <li>What arrives is verified against the vendor&rsquo;s key here before it is installed, as a bundle is.</li>
+            <li>The change is recorded in the audit log under your name. You can switch it back at any time.</li>
+          </ul>
+        </DialogContent>
+      </Dialog>
+    </PanelBody>
+  );
+}
+
+/** When definitions were last checked for, by whom or what, and how it ended;
+ *  when the next automatic check is due; and the same per package. */
+function LastCheck({ status }: { status: UpdateStatus }) {
+  const s = status.last_summary;
+  const failed = status.last_outcome === "failed";
+  return (
+    <div className="space-y-1.5 text-xs">
+      {status.last_check_at ? (
+        <p className={failed ? "flex items-start gap-1.5 text-fg" : "text-fg-muted"}>
+          {failed && <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-danger" aria-hidden />}
+          <span>
+            Last checked {dateTime(status.last_check_at)}{" "}
+            {status.last_trigger === "automatic" ? "automatically" : "by an administrator"}
+            {" · "}
+            {failed ? (
+              <>
+                <strong className="font-medium">Update failed:</strong> {status.last_error}
+              </>
+            ) : status.last_outcome === "partial" ? (
+              <>
+                {(s.installed ?? 0) > 0 && `${plural(s.installed ?? 0, "package")} installed, `}
+                {plural(s.refused ?? 0, "package")} refused
+              </>
+            ) : (s.installed ?? 0) > 0 ? (
+              `${plural(s.installed ?? 0, "package")} installed`
+            ) : (
+              "definitions are up to date"
+            )}
+          </span>
+        </p>
+      ) : (
+        <p className="text-fg-muted">No check has been made yet.</p>
+      )}
+      {failed && (
+        <p className="text-fg-muted">
+          Last successful check: {dateTime(status.last_success_at, "never")}. What is installed stays in use.
+        </p>
+      )}
+      {status.mode === "automatic" && status.next_check_at && (
+        <p className="text-fg-muted">
+          Next check {dateTime(status.next_check_at)}
+          {status.failures > 0 &&
+            ` · ${plural(status.failures, "automatic check")} failed in a row, so the next one waits longer`}
+        </p>
+      )}
+      {status.overdue && (
+        <p className="flex items-start gap-1.5 text-fg">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-danger" aria-hidden />
+          <span>
+            That check is overdue: no process has made it. The process that runs scans makes it (the worker, when
+            there is one), so it must be running, with <code className="font-mono">RS_UPDATE_SERVER_URL</code> set
+            and a way to the vendor&rsquo;s server.
+          </span>
+        </p>
+      )}
+      {status.packages.length > 0 && (
+        <ul className="space-y-1 pt-0.5">
+          {status.packages.map((p) => {
+            // The last refusal counts until a later check goes well.
+            const refused = p.last_error_at !== null && (p.last_success_at === null || p.last_error_at > p.last_success_at);
+            return (
+              <li key={p.package} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span className="text-fg">{p.title}</span>
+                <span className="text-fg-subtle">
+                  checked {dateTime(p.last_check_at)} · last success {dateTime(p.last_success_at, "never")}
+                </span>
+                {refused && (
+                  <span className="text-fg-muted">
+                    <Badge tone="danger" mono>
+                      refused
+                    </Badge>{" "}
+                    {p.last_error}
+                  </span>
+                )}
+                {p.update_available && (
+                  <span className="text-fg-muted">
+                    <span className="font-mono">{p.offered_version}</span> is offered and not installed
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** What changes once definitions are installed: scan configuration reads its
+ *  rules from them. */
+const DEFINITION_QUERIES: readonly (readonly string[])[] = [
+  ["offline"],
+  ["offline-bundles"],
+  ["definitions"],
+  ["scan-engines"],
+  ["scan-header-rules"],
+  ["scan-wordlists"],
+  ["scan-apk-rules"],
+];
+
+/** Check for updates: a check of the vendor's Update Server for definitions
+ *  made now, because an administrator pressed this (in automatic mode the
+ *  same check is also made on a schedule). It answers per package, as a
+ *  package bundle does. */
+function CheckForUpdatesButton({
+  disabled,
+  onChecked,
+}: {
+  disabled?: boolean;
+  onChecked: (result: DefinitionsCheck) => void;
+}) {
+  const qc = useQueryClient();
+  const check = useMutation({
+    mutationFn: () => api.post<DefinitionsCheck>("/system/definitions/check"),
+    onSuccess: (c) => {
+      for (const key of [...DEFINITION_QUERIES, ["entitlements"], ["license-activation"], ["definition-updates"]]) {
+        qc.invalidateQueries({ queryKey: key });
+      }
+      onChecked(c);
+      const installed = c.packages.filter((p) => p.outcome === "installed").length;
+      const refused = c.packages.filter((p) => p.outcome === "refused" && p.code !== "unsupported").length;
+      toast(
+        installed > 0
+          ? `${plural(installed, "package")} installed`
+          : refused > 0
+            ? "No package installed"
+            : c.withdrawn.length > 0
+              ? `${plural(c.withdrawn.length, "release")} withdrawn by the vendor`
+              : "Definitions are up to date",
+        {
+          tone: installed > 0 ? "success" : refused > 0 ? "error" : undefined,
+          description:
+            refused > 0
+              ? `${plural(refused, "package")} refused; the reasons are listed under Definition packages.`
+              : installed > 0
+                ? "Each package was downloaded and verified on its own."
+                : undefined,
+        },
+      );
+    },
+    onError: (e) => {
+      // A check that failed is kept too: the panel says when, and why.
+      qc.invalidateQueries({ queryKey: ["definition-updates"] });
+      toast("Check failed", { tone: "error", description: (e as ApiError).message });
+    },
+  });
+  return (
+    <Button variant="secondary" size="sm" loading={check.isPending} disabled={disabled} onClick={() => check.mutate()}>
+      <RefreshCw /> {check.isPending ? "Checking…" : "Check for updates"}
+    </Button>
+  );
+}
+
 /** Import bundle. A license is a few kilobytes (see InstallLicense); a bundle
  *  can be gigabytes, so it goes in pieces: no single request is big or slow
  *  enough for a proxy to end it. A package bundle answers per package. */
@@ -772,21 +1170,13 @@ function ImportBundleButton({
     onSettled: () => setProgress(null),
     onSuccess: (b) => {
       // Scan configuration reads its rules from what was just installed.
-      for (const key of [
-        ["offline"],
-        ["offline-bundles"],
-        ["definitions"],
-        ["scan-engines"],
-        ["scan-header-rules"],
-        ["scan-wordlists"],
-        ["scan-apk-rules"],
-      ]) {
+      for (const key of DEFINITION_QUERIES) {
         qc.invalidateQueries({ queryKey: key });
       }
       if ("format" in b) {
         onPackages?.(b);
         const installed = b.packages.filter((p) => p.outcome === "installed").length;
-        const refused = b.packages.filter((p) => p.outcome === "refused").length;
+        const refused = b.packages.filter((p) => p.outcome === "refused" && p.code !== "unsupported").length;
         toast(
           installed > 0
             ? `${plural(installed, "package")} installed`
