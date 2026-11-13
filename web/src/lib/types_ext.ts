@@ -210,9 +210,60 @@ export interface OfflineStatus {
   installation_id: string;
   license: LicenseStatus;
   active_bundle: OfflineBundle | null;
-  /** Check for updates is available: an Update Server is configured and this
-   *  install is not air-gapped. Absent from older servers. */
+  /** The vendor's Update Server can be reached from here: one is configured
+   *  and this install is not air-gapped. Absent from older servers. */
   online_updates?: boolean;
+  /** How definitions are checked for. "off" whenever online_updates is false.
+   *  Absent from older servers, which check only when asked. */
+  update_mode?: UpdateMode;
+  /** Hours between automatic checks. */
+  update_interval_hours?: number;
+}
+
+/** off: bundle files only. manual: a check when an administrator asks.
+ *  automatic: that, and a check on a schedule. */
+export type UpdateMode = "off" | "manual" | "automatic";
+
+/** What the checks of the Update Server last said of one package. */
+export interface PackageUpdateStatus {
+  package: string;
+  title: string;
+  last_check_at: string;
+  last_success_at: string | null;
+  last_error_at: string | null;
+  last_error_code: string;
+  last_error: string;
+  /** The release the catalog last listed for this license. */
+  offered_version: string;
+  /** That release is newer than the one in use: it was refused, or not fetched. */
+  update_available: boolean;
+}
+
+/** GET, PUT /system/definitions/updates (Admin): the update settings and what
+ *  the last check did, whoever or whatever started it. */
+export interface UpdateStatus {
+  /** The mode in force: "off" on an install that is air-gapped or has no Update Server. */
+  mode: UpdateMode;
+  configured_mode: UpdateMode;
+  forced_off: "" | "air_gapped" | "no_server";
+  interval_hours: number;
+  /** The administrator who last changed the settings. */
+  changed_by: string;
+  changed_at: string | null;
+  /** When the next automatic check is due; null unless the mode is automatic. */
+  next_check_at: string | null;
+  /** That time passed a while ago and no process made the check. */
+  overdue?: boolean;
+  /** Automatic checks that failed in a row. */
+  failures: number;
+  last_check_at: string | null;
+  last_trigger: "" | "manual" | "automatic";
+  /** partial: a package was refused. failed: the check could not be made. */
+  last_outcome: "" | "ok" | "partial" | "failed";
+  last_error: string;
+  last_success_at: string | null;
+  last_summary: { offered?: number; installed?: number; refused?: number; withdrawn?: number; channel?: string };
+  packages: PackageUpdateStatus[];
 }
 
 /** GET /system/license/activation (Admin): whether the installed license must

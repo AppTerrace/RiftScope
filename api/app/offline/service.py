@@ -212,9 +212,11 @@ def license_status(db: Session, today: date | None = None) -> lic_mod.LicenseSta
     return status
 
 
-def install_license(db: Session, raw: bytes, actor: User) -> lic_mod.LicenseStatus:
+def install_license(db: Session, raw: bytes, actor: User | None) -> lic_mod.LicenseStatus:
     """Verify and install a license. Raises OfflineError when it is invalid,
-    already expired, or older than the one in force."""
+    already expired, or older than the one in force. ``actor`` is the
+    administrator installing it; None when it arrived with an automatic check
+    for definitions (app/offline/agent.py)."""
     status, verified_by = verify_license(raw, observe_date(db), installation_id(db))
     if status.state == lic_mod.LicenseState.INVALID or status.license is None:
         raise OfflineError(status.message)
@@ -238,7 +240,7 @@ def install_license(db: Session, raw: bytes, actor: User) -> lic_mod.LicenseStat
         grace_days=lic.grace_days,
         key_id=verified_by,
         raw=raw.decode("utf-8"),
-        installed_by=actor.id,
+        installed_by=actor.id if actor else None,
     )
     db.add(rec)
     db.flush()

@@ -51,7 +51,10 @@ _ALL_TABLES = (
     "verification_attempts, targets, projects, documents, audit_log, organizations, users, "
     # Hang off nothing: an executor's heartbeat outlives the scans it ran, and
     # a revocation is kept whether or not the release was installed.
-    "scan_executors, definition_revocations"
+    "scan_executors, definition_revocations, "
+    # The update settings go with the users (their changed_by); what the
+    # checks said of each package hangs off nothing either.
+    "definition_package_status"
 )
 
 
@@ -66,6 +69,9 @@ def _clean() -> Iterator[None]:
     from app.apk import pipeline
 
     pipeline.wait_idle(30)
+    from app.offline import agent
+
+    agent.wait_idle(30)
     dispatch._ON_DONE.clear()
     # What a test about shutdown, lost executors or the dead-man's switch set
     # in this process must not reach the next test.

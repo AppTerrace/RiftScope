@@ -1372,6 +1372,60 @@ class VendorKeyOut(BaseModel):
     source: str  # built_in | configured | development (app/offline/trust.py)
 
 
+class UpdateSettingsIn(BaseModel):
+    """How this install checks the Update Server for definitions."""
+
+    mode: Literal["off", "manual", "automatic"]
+    # Hours between automatic checks.
+    interval_hours: int = Field(default=6, ge=1, le=168)
+
+
+class PackageUpdateStatusOut(BaseModel):
+    """What the checks of the Update Server last said of one package."""
+
+    package: str
+    title: str = ""
+    last_check_at: datetime
+    last_success_at: datetime | None = None
+    last_error_at: datetime | None = None
+    last_error_code: str = ""
+    last_error: str = ""
+    # The release the catalog last listed, and whether it is newer than the
+    # one in use (it was refused, or could not be downloaded).
+    offered_version: str = ""
+    update_available: bool = False
+
+
+class UpdateStatusOut(BaseModel):
+    """The update settings, and what the last check for definitions did."""
+
+    # The mode in force. "off" whatever was chosen when this install is
+    # air-gapped or has no Update Server: ``forced_off`` says which.
+    mode: Literal["off", "manual", "automatic"]
+    configured_mode: Literal["off", "manual", "automatic"]
+    forced_off: Literal["", "air_gapped", "no_server"] = ""
+    interval_hours: int
+    changed_by: str = ""  # the administrator who last changed the settings
+    changed_at: datetime | None = None
+    # When the next automatic check is due (automatic mode only).
+    next_check_at: datetime | None = None
+    # That time passed a while ago and no process made the check: the one
+    # that executes scans is not running, or is not set up to reach the vendor.
+    overdue: bool = False
+    # Automatic checks that failed in a row; each one pushes the next further away.
+    failures: int = 0
+    last_check_at: datetime | None = None
+    last_trigger: Literal["", "manual", "automatic"] = ""
+    # ok | partial (a package was refused) | failed (the check could not be made)
+    last_outcome: Literal["", "ok", "partial", "failed"] = ""
+    last_error: str = ""
+    last_success_at: datetime | None = None
+    # Of the last check that reached the catalog: offered, installed, refused,
+    # withdrawn, channel, updates_state.
+    last_summary: dict = Field(default_factory=dict)
+    packages: list[PackageUpdateStatusOut] = Field(default_factory=list)
+
+
 class OfflineStatusOut(BaseModel):
     air_gapped: bool
     vendor_key_id: str  # the first trusted key; "" when none is trusted
@@ -1380,9 +1434,14 @@ class OfflineStatusOut(BaseModel):
     installation_id: str  # quote it to the vendor to bind an offline license
     license: LicenseStatusOut
     active_bundle: OfflineBundleOut | None = None
-    # Check for updates is available: an Update Server is configured and this
-    # install is not air-gapped.
+    # The vendor's Update Server can be reached from here: one is configured
+    # and this install is not air-gapped. Activate online depends on it.
     online_updates: bool = False
+    # How definitions are checked for: off | manual | automatic
+    # (app/offline/agent.py). "off" whenever online_updates is false.
+    update_mode: Literal["off", "manual", "automatic"] = "off"
+    # Hours between automatic checks.
+    update_interval_hours: int = 6
 
 
 # ── Phase 8: AI layer (propose-only) ─────────────────────────────────────────

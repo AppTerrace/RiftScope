@@ -818,7 +818,68 @@ class DefinitionPackage(TimestampMixin, Base):
     # Withdrawn by the vendor (a signed revocation in a later bundle).
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     revoked_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    installed_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    # The administrator who imported the bundle or pressed Check for updates.
+    # Empty: the release arrived with an automatic check (app/offline/agent.py).
+    installed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class DefinitionUpdateState(Base):
+    """How this install checks the vendor's Update Server for definitions, and
+    what the last check did (app/offline/agent.py). One row.
+
+    ``mode`` is what an administrator chose: ``off`` (bundle files only),
+    ``manual`` (a check when an administrator asks; what a new install does) or
+    ``automatic`` (also a check every ``interval_hours``). An install that is
+    air-gapped or has no Update Server configured is ``off`` whatever is
+    stored here."""
+
+    __tablename__ = "definition_update_state"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_definition_update_state_single"),
+        CheckConstraint(
+            "mode IN ('off', 'manual', 'automatic')", name="ck_definition_update_state_mode"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1, autoincrement=False)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
+    interval_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=6)
+    # Who last changed the mode or the interval. An automatic check has no
+    # user of its own: its audit entries name this administrator as the one
+    # who switched it on.
+    changed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When the next automatic check is due. Moved on before a check starts, so
+    # a check that takes its process down with it is not started again at once.
+    next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Automatic checks that failed in a row: what the back-off grows with.
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_trigger: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    # ok | partial (a package was refused) | failed (the check could not be made)
+    last_outcome: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    last_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Counts of the last check that reached the catalog: offered, installed,
+    # refused, withdrawn; its channel and the state of the update subscription.
+    last_summary: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+class DefinitionPackageStatus(Base):
+    """What the checks of the Update Server last said of one package: when it
+    was last looked at, when that last went well, and the last refusal."""
+
+    __tablename__ = "definition_package_status"
+
+    package: Mapped[str] = mapped_column(String(41), primary_key=True)
+    last_check_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    last_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # The release the catalog last listed for this license and engine.
+    offered_version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    offered_sequence: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class DefinitionRevocation(TimestampMixin, Base):
@@ -853,7 +914,8 @@ class LicenseRecord(TimestampMixin, Base):
     grace_days: Mapped[int] = mapped_column(Integer, nullable=False, default=14)
     key_id: Mapped[str] = mapped_column(String(32), nullable=False)
     raw: Mapped[str] = deferred(mapped_column(Text, nullable=False))
-    installed_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    # Empty: a renewal that arrived with an automatic check for definitions.
+    installed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
 class AiProposal(TimestampMixin, Base):

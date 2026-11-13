@@ -177,7 +177,10 @@ Server (`RS_UPDATE_SERVER_URL`) can do the same with **Activate online**
 (`docs/licensing.md` §8), and fetch the vendor's definitions (the CVE database,
 Nuclei templates, header rules, probe lists and APK rules) with **Check for
 updates** in place of importing a bundle file (`deploy/README.md` §6). Both
-happen only when an administrator presses the button.
+happen only when an administrator presses the button, unless an administrator
+has switched **automatic updates** on: then RiftScope also checks for
+definitions by itself, every 6 hours by default. That mode is off until
+someone chooses it, and an air-gapped install never contacts the vendor.
 
 Which vendor key signs them is settled by the build, not the configuration: a
 key under `api/vendor-keys/` travels into the image and cannot be replaced by an

@@ -6,9 +6,9 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { calendarDate } from "@/lib/format";
+import { calendarDate, dateTime } from "@/lib/format";
 import { toastStore } from "@/lib/toast";
-import type { ActivationStatus, Entitlements, LicenseStatus } from "@/lib/types_ext";
+import type { ActivationStatus, Entitlements, LicenseStatus, UpdateStatus } from "@/lib/types_ext";
 import { entitlements } from "@/test/entitlements";
 import { apiError, renderApp, stubApi, uploadStub } from "@/test/harness";
 import { OfflinePage } from "./OfflinePage";
@@ -118,6 +118,27 @@ const BUNDLE = {
   kinds: ["nvd_cve"],
   active: true,
   created_at: "2026-11-01T00:00:00Z",
+};
+
+/** An install that can reach the vendor's Update Server. */
+const ONLINE = { ...STATUS, air_gapped: false, online_updates: true, update_mode: "manual", license: STANDARD };
+/** GET /system/definitions/updates on a new install: manual, never checked. */
+const UPDATES: UpdateStatus = {
+  mode: "manual",
+  configured_mode: "manual",
+  forced_off: "",
+  interval_hours: 6,
+  changed_by: "",
+  changed_at: null,
+  next_check_at: null,
+  failures: 0,
+  last_check_at: null,
+  last_trigger: "",
+  last_outcome: "",
+  last_error: "",
+  last_success_at: null,
+  last_summary: {},
+  packages: [],
 };
 
 /** The value next to a label in the license's details. */
@@ -684,6 +705,163 @@ describe("OfflinePage package bundles", () => {
     expect(calls.filter((c) => c === "POST /system/definitions/check")).toHaveLength(2);
   });
 
+  it("says what the last check did, and switches automatic on only after saying what it sends", async () => {
+    let updates: UpdateStatus = {
+      ...UPDATES,
+      last_check_at: "2026-11-13T02:00:00Z",
+      last_trigger: "manual",
+      last_outcome: "failed",
+      last_error: "The vendor's server could not be reached (ConnectError).",
+      last_success_at: "2026-11-12T20:00:00Z",
+    };
+    const sent: unknown[] = [];
+    const calls = stubApi((method, path, body) => {
+      if (path === "/system/offline") return { ...ONLINE, update_mode: updates.mode };
+      if (path === "/system/bundles" || path === "/system/definitions") return [];
+      if (path === "/system/entitlements") return entitlements("standard");
+      if (path === "/system/definitions/updates" && method === "GET") return updates;
+      if (path === "/system/definitions/updates" && method === "PUT") {
+        sent.push(body);
+        const asked = body as { mode: UpdateStatus["mode"]; interval_hours: number };
+        updates = {
+          ...updates,
+          mode: asked.mode,
+          configured_mode: asked.mode,
+          interval_hours: asked.interval_hours,
+          changed_by: "admin@example.test",
+          next_check_at: asked.mode === "automatic" ? "2026-11-13T08:00:00Z" : null,
+        };
+        return updates;
+      }
+      return undefined;
+    });
+    renderApp(<OfflinePage />, { permissions: ["system:manage"] });
+
+    const packages = await panel("Definition packages");
+    // Manual is what a new install does, and the page says so.
+    expect(await packages.findByRole("radio", { name: "Manual" })).toBeChecked();
+    expect(screen.getByText(/only when an administrator asks, to activate the license or check/)).toBeInTheDocument();
+    // A check nobody is looking at any more still says how it ended.
+    expect(packages.getByText(/Last checked/)).toHaveTextContent(
+      `Last checked ${dateTime("2026-11-13T02:00:00Z")} by an administrator · Update failed: The vendor's server could not be reached`,
+    );
+    expect(packages.getByText(/Last successful check/)).toHaveTextContent(dateTime("2026-11-12T20:00:00Z"));
+    expect(packages.queryByText(/Next check/)).not.toBeInTheDocument();
+
+    // Automatic is not switched on by one click: the dialog says what will be sent, and when.
+    await userEvent.click(packages.getByRole("radio", { name: "Automatic" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Switch on automatic updates?" }));
+    expect(dialog.getByText(/about every 6 hours without anyone pressing a button/)).toBeInTheDocument();
+    expect(dialog.getByText(/the installed definition versions/)).toHaveTextContent(/never targets, scans or findings/);
+    expect(sent).toEqual([]);
+    await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(sent).toEqual([]);
+    expect(packages.getByRole("radio", { name: "Manual" })).toBeChecked();
+
+    await userEvent.click(packages.getByRole("radio", { name: "Automatic" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Switch on" }));
+    await waitFor(() => expect(packages.getByRole("radio", { name: "Automatic" })).toBeChecked());
+    expect(sent).toEqual([{ mode: "automatic", interval_hours: 6 }]);
+    expect(toastStore.getSnapshot().at(-1)).toEqual(
+      expect.objectContaining({ title: "Automatic updates are on", tone: "success" }),
+    );
+    // The page no longer says "only when an administrator asks": that would not be true.
+    expect(await screen.findByText(/An administrator switched on automatic updates/)).toHaveTextContent(
+      /about every 6 hours with nobody asking/,
+    );
+    expect(screen.queryByText(/only when an administrator asks, to activate the license or check/)).not.toBeInTheDocument();
+    expect(packages.getByText(/Next check/)).toHaveTextContent(dateTime("2026-11-13T08:00:00Z"));
+
+    // The interval is a second choice, there once the mode is automatic.
+    await userEvent.click(packages.getByRole("radio", { name: "12 h" }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ mode: "automatic", interval_hours: 12 });
+    await waitFor(() =>
+      expect(screen.getByText(/An administrator switched on automatic updates/)).toHaveTextContent(
+        /about every 12 hours with nobody asking/,
+      ),
+    );
+
+    // Switching it off takes one click, and takes the button with it.
+    expect(packages.getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
+    await userEvent.click(packages.getByRole("radio", { name: "Off" }));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]).toEqual({ mode: "off", interval_hours: 12 });
+    await waitFor(() => expect(packages.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument());
+    expect(screen.getByText(/Checking the vendor's Update Server for definitions is switched off/)).toBeInTheDocument();
+    expect(packages.queryByText(/Next check/)).not.toBeInTheDocument();
+    expect(calls).not.toContain("POST /system/definitions/check");
+  });
+
+  it("shows an automatic check's result per package, and that failures space the checks out", async () => {
+    stubApi((_method, path) => {
+      if (path === "/system/offline") return { ...ONLINE, update_mode: "automatic" };
+      if (path === "/system/bundles" || path === "/system/definitions") return [];
+      if (path === "/system/entitlements") return entitlements("standard");
+      if (path === "/system/definitions/updates") {
+        return {
+          ...UPDATES,
+          mode: "automatic",
+          configured_mode: "automatic",
+          next_check_at: "2026-11-13T10:20:00Z",
+          overdue: true,
+          failures: 2,
+          last_check_at: "2026-11-13T10:00:00Z",
+          last_trigger: "automatic",
+          last_outcome: "partial",
+          last_success_at: "2026-11-13T10:00:00Z",
+          last_summary: { offered: 2, installed: 1, refused: 1, withdrawn: 0, channel: "stable" },
+          packages: [
+            {
+              package: "cve-db",
+              title: "CVE database",
+              last_check_at: "2026-11-13T10:00:00Z",
+              last_success_at: "2026-11-13T10:00:00Z",
+              last_error_at: null,
+              last_error_code: "",
+              last_error: "",
+              offered_version: "2026.11.13.1",
+              update_available: false,
+            },
+            {
+              package: "web-rules",
+              title: "Web rules",
+              last_check_at: "2026-11-13T10:00:00Z",
+              last_success_at: "2026-11-12T04:00:00Z",
+              last_error_at: "2026-11-13T10:00:00Z",
+              last_error_code: "hash",
+              last_error: "The download is not the file the catalog lists",
+              offered_version: "2026.11.13.2",
+              update_available: true,
+            },
+          ],
+        } satisfies UpdateStatus;
+      }
+      return undefined;
+    });
+    renderApp(<OfflinePage />, { permissions: ["system:manage"] });
+
+    const packages = await panel("Definition packages");
+    expect(await packages.findByText(/Last checked/)).toHaveTextContent(
+      `Last checked ${dateTime("2026-11-13T10:00:00Z")} automatically · 1 package installed, 1 package refused`,
+    );
+    expect(packages.getByText(/Next check/)).toHaveTextContent(
+      `Next check ${dateTime("2026-11-13T10:20:00Z")} · 2 automatic checks failed in a row, so the next one waits longer`,
+    );
+    // Nobody took the due check: the page says which process should have.
+    expect(packages.getByText(/That check is overdue/)).toHaveTextContent(/The process that runs scans makes it/);
+    const cve = within(packages.getByText("CVE database").closest("li")!);
+    expect(cve.getByText(/last success/)).toHaveTextContent(`last success ${dateTime("2026-11-13T10:00:00Z")}`);
+    expect(cve.queryByText("refused")).not.toBeInTheDocument();
+    const web = within(packages.getByText("Web rules").closest("li")!);
+    expect(web.getByText(/last success/)).toHaveTextContent(`last success ${dateTime("2026-11-12T04:00:00Z")}`);
+    expect(web.getByText(/The download is not the file the catalog lists/)).toBeInTheDocument();
+    expect(web.getByText(/is offered and not installed/)).toHaveTextContent("2026.11.13.2");
+    expect(packages.getByRole("radio", { name: "6 h" })).toBeChecked();
+    expect(packages.getByRole("button", { name: "Check for updates" })).toBeEnabled();
+  });
+
   it("does not offer a check on an air-gapped install", async () => {
     stubApi((_method, path) => {
       if (path === "/system/offline") return { ...STATUS, license: STANDARD };
@@ -695,5 +873,7 @@ describe("OfflinePage package bundles", () => {
     await screen.findByRole("button", { name: "Import bundle" });
     expect(screen.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument();
     expect(screen.getByText(/RiftScope never phones home/)).toBeInTheDocument();
+    // Nor a way to switch one on: there is nothing to choose.
+    expect(screen.queryByRole("radio", { name: "Automatic" })).not.toBeInTheDocument();
   });
 });

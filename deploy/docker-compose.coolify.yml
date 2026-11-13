@@ -52,7 +52,8 @@ services:
       # Operator-provided (see header). Production rejects the bundled dev key.
       RS_VENDOR_PUBLIC_KEY: "${RS_VENDOR_PUBLIC_KEY}"
       # Optional: the vendor's Update Server (https), for Activate online and
-      # Check for updates on the Licensing page. Unset: files only.
+      # Check for updates on the Licensing page, and for automatic updates once
+      # an administrator switches them on there. Unset: files only.
       RS_UPDATE_SERVER_URL: "${RS_UPDATE_SERVER_URL:-}"
       RS_ADMIN_EMAIL: "${RS_ADMIN_EMAIL:-admin@riftscope.local}"
       RS_ADMIN_PASSWORD: "${SERVICE_PASSWORD_ADMIN}"
