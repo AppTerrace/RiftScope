@@ -302,6 +302,111 @@ def test_an_older_release_is_refused_and_a_withdrawn_one_falls_back(admin, db) -
     assert header_rules.load(db) == header_rules.DEFAULT_HEADER_RULES
 
 
+def test_the_newest_release_left_installs_after_a_later_one_is_withdrawn(admin, db) -> None:
+    """The install went from release 2 straight to 4. The vendor withdraws 4:
+    the newest release left is 3, and it is not a downgrade."""
+    for n in (2, 4):
+        rules = _web_rules({"header": CSP, "description": f"r{n}"}, sequence=n)
+        assert _results(_import(admin, rules))["web-rules"]["outcome"] == "installed"
+    three = _web_rules({"header": CSP, "description": "r3"}, sequence=3)
+    older = _results(_import(admin, three))["web-rules"]
+    assert (older["outcome"], older["code"]) == ("refused", "downgrade")  # 4 is in use
+
+    revoked = [{"package": "web-rules", "sequence": 4, "reason": "bad"}]
+    r = _import(admin, three, revocations=revoked)
+    assert r.json()["withdrawn"][0]["now"] == "2026.11.01.2"  # what was on disk
+    assert _results(r)["web-rules"]["outcome"] == "installed"
+    db.expire_all()
+    assert header_rules.load(db)[0].description == "r3"
+    # Release 2 is now the older one, and 4 stays withdrawn.
+    two = _web_rules({"header": CSP, "description": "r2"}, sequence=2)
+    assert _results(_import(admin, two))["web-rules"]["code"] == "downgrade"
+    four = _web_rules({"header": CSP, "description": "r4"}, sequence=4)
+    assert _results(_import(admin, four))["web-rules"]["code"] == "revoked"
+
+
+def test_a_withdrawn_release_never_installed_here_does_not_install_from_an_older_file(
+    admin, db
+) -> None:
+    """Bundles are files, and files are imported out of order. A bundle from
+    after the vendor withdrew release 2 is imported first; the one from
+    before, which still carries release 2, must not install it."""
+    one = _web_rules({"header": CSP, "description": "one"}, sequence=1)
+    two = _web_rules({"header": CSP, "description": "two"}, sequence=2)
+    revoked = [{"package": "web-rules", "sequence": 2, "reason": "Wrong CVSS vector"}]
+    r = _import(admin, one, revocations=revoked)
+    assert _results(r)["web-rules"]["outcome"] == "installed" and r.json()["withdrawn"] == []
+    late = _results(_import(admin, two))["web-rules"]  # built before the revocation
+    assert (late["outcome"], late["code"]) == ("refused", "revoked")
+    db.expire_all()
+    assert header_rules.load(db)[0].description == "one"
+
+
+def test_a_bundle_may_carry_revocations_and_no_package(admin, db) -> None:
+    """The vendor's one release of a package is withdrawn: there is nothing to
+    send in its place, and the revocation still has to arrive."""
+    _import(admin, _web_rules({"header": CSP, "description": "one"}))
+    revoked = [{"package": "web-rules", "sequence": 1, "reason": "bad"}]
+    r = admin.post(
+        "/api/system/bundles",
+        files={
+            "file": ("d.riftbundle", defpack.bundle([], revocations=revoked), "application/gzip")
+        },
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["packages"] == [] and r.json()["withdrawn"][0]["now"] is None
+    db.expire_all()
+    assert header_rules.load(db) == header_rules.DEFAULT_HEADER_RULES
+    # A bundle with neither is not one.
+    r = admin.post(
+        "/api/system/bundles",
+        files={"file": ("d.riftbundle", defpack.bundle([]), "application/gzip")},
+    )
+    assert r.status_code == 422
+
+
+def test_v1_content_made_from_a_withdrawn_release_is_no_longer_used(admin, db) -> None:
+    """A v1 bundle carries no revocation list. The Update Server names the
+    release each of its files was made from, so when that release is withdrawn
+    (a v2 bundle says so), the copy a v1 bundle brought stops being used too."""
+    records = [{"cve": "CVE-2099-0001", "product": "nginx", "affected": ["1.0"]}]
+    line = json.dumps(records[0]) + "\n"
+    released = "2026-11-01"
+    _import(admin, defpack.package("cve-db", {"cve-db.jsonl": line}, released=released))
+    v1 = defpack.v1_bundle(
+        [
+            (
+                "nvd_cve",
+                "nvd-cve.json",
+                json.dumps(records).encode(),
+                {"package": "cve-db", "version": "2026.11.01.1", "sequence": 1},
+            )
+        ],
+        version="2026.11.01.090000",
+        created=released,
+    )
+    r = admin.post("/api/system/bundles", files={"file": ("b", v1, "application/gzip")})
+    assert r.status_code == 201, r.text
+    db.expire_all()
+    assert cve_feed.active_path(db).endswith("cve-db.jsonl")
+
+    other = defpack.package("probe-lists", {"d.yaml": defpack.probe_list("dir", "/vendor/")})
+    revoked = [{"package": "cve-db", "sequence": 1, "reason": "bad records"}]
+    assert _import(admin, other, revocations=revoked).json()["withdrawn"][0]["now"] is None
+    db.expire_all()
+    assert cve_feed.active_path(db) is None  # not the v1 bundle's copy of it
+    # Content that names no release (packed by hand, or before) is used as it is.
+    plain = defpack.v1_bundle(
+        [("nvd_cve", "nvd-cve.json", json.dumps(records).encode(), None)],
+        version="2026.11.02.090000",
+        created="2026-11-02",
+    )
+    r = admin.post("/api/system/bundles", files={"file": ("b", plain, "application/gzip")})
+    assert r.status_code == 201, r.text
+    db.expire_all()
+    assert cve_feed.active_path(db).endswith("nvd-cve.json")
+
+
 def test_only_an_admin_with_a_license_for_updates_imports(
     client, make_user, login, community
 ) -> None:

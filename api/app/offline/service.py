@@ -340,9 +340,28 @@ def active_content_path(db: Session, kind: str) -> str | None:
         return None
     for content in manifest.get("contents", []):
         if content.get("kind") == kind:
+            if _source_withdrawn(db, content.get("source")):
+                return None
             path = os.path.join(base, content.get("path", ""))
             return path if os.path.exists(path) else None
     return None
+
+
+def _source_withdrawn(db: Session, source: object) -> bool:
+    """Whether a v1 bundle's content was made from a release the vendor has
+    since withdrawn. The Update Server names the release each content file
+    comes from (``source``: package and sequence), and a v1 bundle carries no
+    revocation list of its own, so the lists a v2 bundle or the catalog brought
+    decide. Content that names no release (a bundle from before, or one packed
+    by hand) is used as it is."""
+    if not isinstance(source, dict):
+        return False
+    package, sequence = source.get("package"), source.get("sequence")
+    if not isinstance(package, str) or not isinstance(sequence, int) or isinstance(sequence, bool):
+        return False
+    from app.offline import packages
+
+    return packages.is_withdrawn(db, package, sequence)
 
 
 def _file_sha256(path: str) -> str:

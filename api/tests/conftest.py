@@ -49,8 +49,9 @@ def _database() -> Iterator[None]:
 
 _ALL_TABLES = (
     "verification_attempts, targets, projects, documents, audit_log, organizations, users, "
-    # Hangs off nothing: an executor's heartbeat outlives the scans it ran.
-    "scan_executors"
+    # Hang off nothing: an executor's heartbeat outlives the scans it ran, and
+    # a revocation is kept whether or not the release was installed.
+    "scan_executors, definition_revocations"
 )
 
 

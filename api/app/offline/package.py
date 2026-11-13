@@ -193,7 +193,10 @@ def check_index(index: object) -> dict[str, dict]:
     if not isinstance(key_id, str) or not key_id or len(key_id) > 32:
         raise InvalidBundle("Bundle index has no valid key_id")
     packages = index.get("packages")
-    if not isinstance(packages, list) or not packages or len(packages) > MAX_PACKAGES:
+    # No package at all is a bundle that only withdraws releases: when the
+    # vendor's one release of a package is withdrawn, there is nothing to send
+    # in its place, and the revocation still has to arrive.
+    if not isinstance(packages, list) or len(packages) > MAX_PACKAGES:
         raise InvalidBundle("Bundle index has no valid package list")
     listed: dict[str, dict] = {}
     names: set[str] = set()
@@ -229,6 +232,8 @@ def check_index(index: object) -> dict[str, dict]:
             or not isinstance(r.get("reason", ""), str)
         ):
             raise InvalidBundle("Bundle index lists a malformed revocation")
+    if not packages and not revocations:
+        raise InvalidBundle("Bundle index lists no package and no revocation")
     return listed
 
 
