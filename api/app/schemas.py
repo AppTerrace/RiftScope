@@ -858,6 +858,14 @@ class FindingOut(BaseModel):
     allowed_transitions: list[FindingStatus] = Field(default_factory=list)
 
 
+class FindingSummaryOut(BaseModel):
+    """Counts of the findings that pass a filter (GET /findings/summary)."""
+
+    total: int
+    by_severity: dict[Severity, int]
+    by_status: dict[FindingStatus, int]
+
+
 class FindingRowOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

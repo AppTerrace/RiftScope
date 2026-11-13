@@ -1,0 +1,212 @@
+[
+ {
+  "users": 1,
+  "secs": 14,
+  "requests": 98,
+  "rps": 7.0,
+  "err_pct": 0.0,
+  "p50": 8,
+  "p95": 183,
+  "p99": 210,
+  "max": 11276,
+  "api_cpu": 60,
+  "api_cpu_max": 98,
+  "pg_cpu": 2,
+  "nginx_cpu": 0,
+  "locust_cpu": 0,
+  "api_rss": 222,
+  "pg_mem": 199,
+  "pg_backends": 15,
+  "api_threads": 56,
+  "errors": {},
+  "by_name": {
+   "GET /api/auth/me": {
+    "n": 49,
+    "p50": 4,
+    "p95": 5,
+    "err": 0
+   },
+   "POST /api/auth/login": {
+    "n": 49,
+    "p50": 174,
+    "p95": 187,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 2,
+  "secs": 14,
+  "requests": 148,
+  "rps": 10.6,
+  "err_pct": 0.0,
+  "p50": 306,
+  "p95": 389,
+  "p99": 393,
+  "max": 399,
+  "api_cpu": 99,
+  "api_cpu_max": 100,
+  "pg_cpu": 2,
+  "nginx_cpu": 0,
+  "locust_cpu": 1,
+  "api_rss": 288,
+  "pg_mem": 183,
+  "pg_backends": 5,
+  "api_threads": 18,
+  "errors": {},
+  "by_name": {
+   "GET /api/auth/me": {
+    "n": 74,
+    "p50": 5,
+    "p95": 20,
+    "err": 0
+   },
+   "POST /api/auth/login": {
+    "n": 74,
+    "p50": 369,
+    "p95": 390,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 4,
+  "secs": 14,
+  "requests": 142,
+  "rps": 10.1,
+  "err_pct": 0.0,
+  "p50": 64,
+  "p95": 806,
+  "p99": 874,
+  "max": 894,
+  "api_cpu": 100,
+  "api_cpu_max": 101,
+  "pg_cpu": 1,
+  "nginx_cpu": 0,
+  "locust_cpu": 1,
+  "api_rss": 423,
+  "pg_mem": 183,
+  "pg_backends": 5,
+  "api_threads": 29,
+  "errors": {},
+  "by_name": {
+   "GET /api/auth/me": {
+    "n": 71,
+    "p50": 30,
+    "p95": 55,
+    "err": 0
+   },
+   "POST /api/auth/login": {
+    "n": 71,
+    "p50": 754,
+    "p95": 822,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 8,
+  "secs": 19,
+  "requests": 177,
+  "rps": 9.3,
+  "err_pct": 0.0,
+  "p50": 129,
+  "p95": 1737,
+  "p99": 1945,
+  "max": 1988,
+  "api_cpu": 100,
+  "api_cpu_max": 101,
+  "pg_cpu": 2,
+  "nginx_cpu": 0,
+  "locust_cpu": 1,
+  "api_rss": 692,
+  "pg_mem": 191,
+  "pg_backends": 9,
+  "api_threads": 45,
+  "errors": {},
+  "by_name": {
+   "GET /api/auth/me": {
+    "n": 89,
+    "p50": 64,
+    "p95": 114,
+    "err": 0
+   },
+   "POST /api/auth/login": {
+    "n": 88,
+    "p50": 1592,
+    "p95": 1818,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 16,
+  "secs": 24,
+  "requests": 228,
+  "rps": 9.5,
+  "err_pct": 0.0,
+  "p50": 2342,
+  "p95": 3503,
+  "p99": 3773,
+  "max": 4273,
+  "api_cpu": 99,
+  "api_cpu_max": 101,
+  "pg_cpu": 2,
+  "nginx_cpu": 0,
+  "locust_cpu": 1,
+  "api_rss": 994,
+  "pg_mem": 203,
+  "pg_backends": 15,
+  "api_threads": 71,
+  "errors": {},
+  "by_name": {
+   "GET /api/auth/me": {
+    "n": 114,
+    "p50": 172,
+    "p95": 476,
+    "err": 0
+   },
+   "POST /api/auth/login": {
+    "n": 114,
+    "p50": 3123,
+    "p95": 3614,
+    "err": 0
+   }
+  }
+ },
+ {
+  "users": 32,
+  "secs": 34,
+  "requests": 325,
+  "rps": 9.6,
+  "err_pct": 0.0,
+  "p50": 3217,
+  "p95": 6191,
+  "p99": 7149,
+  "max": 7472,
+  "api_cpu": 100,
+  "api_cpu_max": 101,
+  "pg_cpu": 2,
+  "nginx_cpu": 0,
+  "locust_cpu": 1,
+  "api_rss": 1036,
+  "pg_mem": 204,
+  "pg_backends": 15,
+  "api_threads": 85,
+  "errors": {},
+  "by_name": {
+   "GET /api/auth/me": {
+    "n": 162,
+    "p50": 1736,
+    "p95": 3258,
+    "err": 0
+   },
+   "POST /api/auth/login": {
+    "n": 163,
+    "p50": 4625,
+    "p95": 6491,
+    "err": 0
+   }
+  }
+ }
+]
