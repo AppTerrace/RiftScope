@@ -271,6 +271,8 @@ HUMAN_ONLY = {
     ("PATCH", "/api/users/{user_id}"),
     ("POST", "/api/tokens"),
     ("POST", "/api/schedules/{schedule_id}/approve"),
+    # Starting a run under a standing approval is using that approval.
+    ("POST", "/api/schedules/{schedule_id}/run"),
     ("POST", "/api/specs/{spec_id}/approve"),
     ("POST", "/api/ai/proposals/{proposal_id}/promote"),
     # Not an approval, but it answers with a session: a token must not be able

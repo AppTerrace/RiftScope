@@ -207,6 +207,7 @@ def update_schedule(
         sched.changed_by = actor.id
         sched.approved_by = None
         sched.approved_at = None
+        sched.approved_basis = None
     if sched.enabled and (changed or not was_enabled or sched.next_run_at is None):
         _refuse_if_window_closed(sched, now)
         sched.next_run_at = schedules.schedule_next(sched, now)
@@ -252,6 +253,9 @@ def approve_schedule(
     now = datetime.now(UTC)
     sched.approved_by = actor.id
     sched.approved_at = now
+    # What is being approved is the plan a run would get now: kept with the
+    # approval, so a run whose plan has since become another one is noticed.
+    schedules.record_approval_basis(db, sched)
     if sched.enabled:
         _refuse_if_window_closed(sched, now)
         # Counted from the approval, so a time that passed while it waited for
@@ -316,10 +320,13 @@ def delete_schedule(schedule_id: uuid.UUID, actor: Runner, db: DbSession, reques
     db.commit()
 
 
+# Starting a run under somebody's standing approval is using that approval:
+# a person does it, like the approval itself — never an API token, which
+# could otherwise send traffic in a reviewer's name at any hour it liked.
 @router.post(
     "/schedules/{schedule_id}/run",
     response_model=ScanScheduleOut,
-    dependencies=[require_feature(Feature.SCAN_SCHEDULES)],
+    dependencies=[HumanOnly, require_feature(Feature.SCAN_SCHEDULES)],
 )
 def run_schedule_now(
     schedule_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
