@@ -157,12 +157,12 @@ def test_scan_reports_per_check_coverage_and_its_findings(
 
 
 def test_project_findings_flag_what_the_latest_scan_reported(
-    client, make_user, login, make_project, db, vuln_server
+    client, make_user, login, make_project, db, vuln_server, monkeypatch
 ) -> None:
     """Findings a newer run of the target looked for and no longer reports are
     flagged, so the Results panel can follow the latest scan instead of
     accumulating — but only when that run could have seen them."""
-    from app.models import SecurityHeaderRule, User
+    from .conftest import _VulnHandler
 
     target = _ready_scannable_target(db, make_project, vuln_server)
     login(make_user(Role.TESTER))
@@ -187,14 +187,17 @@ def test_project_findings_flag_what_the_latest_scan_reported(
     _run_full_scan(client, target.id, profile="full", intensity="passive")
     assert all(r["in_latest_scan"] for r in client.get(url).json())
 
-    # Now a full run that does look, and no longer reports one issue (its rule
-    # was switched off): that finding, and only that one, is flagged.
-    db.add(
-        SecurityHeaderRule(
-            header="x-frame-options", enabled=False, created_by=db.query(User).first().id
-        )
-    )
-    db.commit()
+    # Now a full run that does look, and no longer reports one issue (the site
+    # was fixed: it sends the header now): that finding, and only that one, is
+    # flagged. (Switching the header's rule off is not a fix, and no longer
+    # reads as one: see tests/test_review_store.py.)
+    send = _VulnHandler.end_headers
+
+    def with_the_header(self) -> None:
+        self.send_header("X-Frame-Options", "DENY")
+        send(self)
+
+    monkeypatch.setattr(_VulnHandler, "end_headers", with_the_header)
     latest = _run_full_scan(client, target.id, profile="full")
     reported = {f["id"] for f in client.get(f"/api/scans/{latest['id']}/findings").json()}
     rows = client.get(url).json()
