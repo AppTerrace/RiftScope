@@ -42,40 +42,59 @@ function Running({ progress, sent }: { progress: ScanProgress | null | undefined
   const title = progressTitle(progress);
   // The built-in checks count against the plan's request budget, when it has one.
   const budget = progress?.budget ? ` of at most ${progress.budget.toLocaleString()}` : "";
+  // An engine's total is its own estimate, made before the run: templates that
+  // build requests from earlier answers send more. Once it has sent as many as
+  // it estimated and is still running, "N of total" and a full bar would say it
+  // is done; from then on only the count is known.
+  const estimate = engine?.total || undefined;
+  const past = engine?.requests !== undefined && estimate !== undefined && engine.requests >= estimate;
+  const percent = past || engine?.percent === undefined ? undefined : Math.min(99, engine.percent);
   return (
-    <div className="rounded-[var(--radius-md)] border border-border px-4 py-5">
-      <div className="flex items-center justify-center gap-2 text-sm text-fg">
-        <Spinner /> {title}
+    // One line while it runs: what it is doing on the left, how far on the
+    // right. The stages below it are what a reader scrolls for.
+    <div className="rounded-[var(--radius-md)] border border-border px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <div className="flex items-center gap-2 text-sm text-fg">
+          <Spinner /> {title}
+        </div>
+        {engine ? (
+          <p className="font-mono text-xs text-fg-muted tabular-nums">
+            {engine.requests !== undefined
+              ? `${engine.requests.toLocaleString()}${estimate && !past ? ` of about ${estimate.toLocaleString()}` : ""} requests`
+              : "Starting"}
+            {engine.templates !== undefined && ` · ${engine.templates.toLocaleString()} templates`}
+            {percent !== undefined && ` · ${percent}%`}
+            {engine.started_at && ` · ${elapsed(engine.started_at, now)}`}
+          </p>
+        ) : (
+          <p className="text-xs text-fg-muted tabular-nums">
+            {sent} request{sent === 1 ? "" : "s"} so far{budget}
+          </p>
+        )}
       </div>
-      {engine ? (
-        <div className="mx-auto mt-3 max-w-md">
-          <div aria-hidden className="h-1 overflow-hidden rounded-full bg-surface-active">
-            {engine.percent !== undefined ? (
+      {engine && (
+        <>
+          <div aria-hidden className="mt-2 h-1 overflow-hidden rounded-full bg-surface-active">
+            {percent !== undefined ? (
               <div
                 className="h-full bg-accent-line transition-[width] duration-[var(--dur-page)]"
-                style={{ width: `${Math.min(100, engine.percent)}%` }}
+                style={{ width: `${percent}%` }}
               />
             ) : (
               <div className="h-full w-full animate-[rs-shimmer_1.4s_linear_infinite] bg-[linear-gradient(90deg,transparent,var(--accent-line),transparent)] bg-[length:200%_100%]" />
             )}
           </div>
-          <p className="mt-2 text-center font-mono text-xs text-fg-muted tabular-nums">
-            {engine.requests !== undefined
-              ? `${engine.requests.toLocaleString()}${engine.total ? ` of ${engine.total.toLocaleString()}` : ""} requests`
-              : "Starting"}
-            {engine.templates !== undefined && ` · ${engine.templates.toLocaleString()} templates`}
-            {engine.percent !== undefined && ` · ${engine.percent}%`}
-            {engine.started_at && ` · ${elapsed(engine.started_at, now)}`}
-          </p>
-          <p className="mt-1 text-center text-xs text-fg-subtle">
+          <p className="mt-1.5 text-xs text-fg-subtle">
             Built-in checks done ({sent} requests). {checkLabel(engine.phase)} can take several minutes; Stop
             ends this scan at its next request.
           </p>
-        </div>
-      ) : (
-        <p className="mt-1 text-center text-xs text-fg-muted tabular-nums">
-          {sent} request{sent === 1 ? "" : "s"} so far{budget}
-        </p>
+          {past && estimate !== undefined && (
+            <p className="mt-1 text-xs text-fg-subtle">
+              {checkLabel(engine.phase)} estimated {estimate.toLocaleString()} requests before it started and has
+              sent more, so it can no longer say how far along it is. It is still running.
+            </p>
+          )}
+        </>
       )}
     </div>
   );
@@ -537,9 +556,12 @@ export function ScanDetailDialog({
           {/* The run itself: every stage, how it stands, how long it took. */}
           {stages.length > 0 && (
             <ScanStages
-              key={scan.id}
+              // Its own key: the findings below are keyed by the scan too, and
+              // two siblings with one key are drawn twice when the scan is re-read.
+              key={`stages-${scan.id}`}
               stages={stages}
               live={running}
+              engineRequests={running ? scan.progress?.requests : undefined}
               sent={running ? Math.max(scan.progress?.sent ?? 0, requests.data?.rows.length ?? 0) : undefined}
               selected={checkFilter}
               onSelect={setCheckFilter}
