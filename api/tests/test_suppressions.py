@@ -93,9 +93,16 @@ def _other_org_target(db) -> Target:
 
 
 def _remember(client, finding_id, **body):
+    # These tests are about a rule for the whole organization. That is no
+    # longer what a rule is unless asked for (the default is the finding's own
+    # target, see tests/test_review_store.py), so they ask.
     return client.post(
         f"/api/findings/{finding_id}/false-positive-rule",
-        json={"reason": "Framing is blocked by the CDN for every site", **body},
+        json={
+            "reason": "Framing is blocked by the CDN for every site",
+            "scope": "organization",
+            **body,
+        },
     )
 
 

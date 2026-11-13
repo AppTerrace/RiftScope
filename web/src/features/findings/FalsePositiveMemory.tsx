@@ -3,30 +3,41 @@ import { BrainCircuit } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { Badge, Button, Checkbox, Input, Label } from "@/components/ui";
+import { Badge, Button, Checkbox, Input, Label, Segmented } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { Finding } from "@/lib/types";
-import type { FalsePositiveRuleResult } from "@/lib/types_platform";
+import type { FalsePositiveRuleResult, SuppressionScope } from "@/lib/types_platform";
+
+/** How far a rule reaches, narrowest first: the narrowest is what is offered. */
+const SCOPES: { value: SuppressionScope; label: string; where: string }[] = [
+  { value: "target", label: "This target", where: "on this target" },
+  { value: "project", label: "This project", where: "on any target of this project" },
+  { value: "organization", label: "Whole organization", where: "on any of the organization's targets" },
+];
 
 /** False-positive memory, on a finding.
  *
  *  - A finding a rule marked says so, and links to the rules.
- *  - A triager rejecting a finding can tick "also apply to matching findings in
- *    this organization" and give the reason; that creates the rule. */
+ *  - A triager rejecting a finding can tick "also apply to matching findings",
+ *    say how far (this target unless they choose more) and give the reason;
+ *    that creates the rule. */
 export function FalsePositiveMemory({ finding: f }: { finding: Finding }) {
   const { can } = useAuth();
   const qc = useQueryClient();
   const [remember, setRemember] = useState(false);
   const [reason, setReason] = useState("");
   const [expires, setExpires] = useState("");
+  const [scope, setScope] = useState<SuppressionScope>("target");
+  const where = SCOPES.find((s) => s.value === scope)?.where ?? "";
 
   const create = useMutation({
     mutationFn: () =>
       api.post<FalsePositiveRuleResult>(`/findings/${f.id}/false-positive-rule`, {
         reason: reason.trim(),
         expires_on: expires || null,
+        scope,
       }),
     onSuccess: (r) => {
       for (const key of ["finding", "findings", "target", "project-targets", "suppression-rules"]) {
@@ -37,8 +48,8 @@ export function FalsePositiveMemory({ finding: f }: { finding: Finding }) {
         tone: "success",
         description:
           r.also_marked > 0
-            ? `${r.also_marked} other open finding${r.also_marked === 1 ? "" : "s"} in ${r.rule.organization_name} marked too. New ones will be as scans find them.`
-            : `Matching findings in ${r.rule.organization_name} will be marked as scans find them.`,
+            ? `${r.also_marked} other open finding${r.also_marked === 1 ? "" : "s"} ${where} marked too. New ones will be as scans find them.`
+            : `Matching findings ${where} will be marked as scans find them.`,
       });
     },
     onError: (e) => toast("Not saved", { tone: "error", description: (e as ApiError).message }),
@@ -65,7 +76,7 @@ export function FalsePositiveMemory({ finding: f }: { finding: Finding }) {
 
       {suppressed ? (
         <p className="mt-2 text-xs text-fg-muted">
-          A false-positive rule for this organization marked this finding — nobody triaged it by hand. {f.triage_note}{" "}
+          A false-positive rule marked this finding — nobody triaged it by hand. {f.triage_note}{" "}
           {can("findings:triage") && (
             <Link to="/suppressions" className="text-fg underline underline-offset-2">
               View rules
@@ -83,16 +94,22 @@ export function FalsePositiveMemory({ finding: f }: { finding: Finding }) {
             />
             <div>
               <Label htmlFor="fp-remember" className="text-sm text-fg">
-                Also apply to matching findings in this organization
+                Also apply to matching findings
               </Label>
               <p className="text-xs text-fg-subtle">
-                Same check, CWE, parameter and title, on any of the organization's targets: the open ones now, and new
-                ones as scans find them.
+                Same check, CWE, parameter and title, {where}: the open ones now, and new ones as scans find them.
+                High and Critical findings are never marked by a rule; they stay open with a note.
               </p>
             </div>
           </div>
           {remember && (
             <div className="mt-2.5 space-y-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-2.5">
+              <Segmented<SuppressionScope>
+                label="How far the rule reaches"
+                value={scope}
+                onChange={setScope}
+                options={SCOPES.map(({ value, label }) => ({ value, label }))}
+              />
               <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-2">
                 <div>
                   <Label htmlFor="fp-reason" className="mb-1 block">
@@ -100,7 +117,7 @@ export function FalsePositiveMemory({ finding: f }: { finding: Finding }) {
                   </Label>
                   <Input
                     id="fp-reason"
-                    placeholder="Why this is a false positive everywhere"
+                    placeholder="Why this is a false positive there"
                     maxLength={2000}
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}

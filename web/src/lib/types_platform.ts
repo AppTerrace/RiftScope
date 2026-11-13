@@ -97,10 +97,22 @@ export interface NotificationMeta {
 
 // ── False-positive memory ────────────────────────────────────────────────
 
+/** How far a false-positive rule reaches. */
+export type SuppressionScope = "target" | "project" | "organization";
+
 export interface SuppressionRule {
   id: string;
   organization_id: string;
   organization_name: string;
+  scope: SuppressionScope;
+  /** Set for a rule limited to one project, with its name. */
+  project_id: string | null;
+  project_name: string | null;
+  /** Set for a rule limited to one target, with its label. */
+  target_id: string | null;
+  target_label: string | null;
+  /** Only endpoints that start with this ("" = any). */
+  endpoint_prefix: string;
   test_class: string;
   cwe: string;
   param: string;
@@ -120,7 +132,7 @@ export interface SuppressionRule {
 export interface FalsePositiveRuleResult {
   finding: Finding;
   rule: SuppressionRule;
-  /** Other open findings in the organization the new rule marked. */
+  /** Other open findings within the rule's scope that it marked. */
   also_marked: number;
 }
 
