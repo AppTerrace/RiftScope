@@ -139,8 +139,18 @@ jobs:
           # The real ZAP, as the image's service user, against the stack's own
           # web service and through a scope proxy that allows nothing else
           # (.github/smoke-zap): its plan and options are accepted, its report
-          # is read, nothing goes around the proxy, and the rate is kept.
+          # is read, nothing goes around the proxy, and the rate is kept. Then a
+          # scoped run with an address that fails: the report is still written.
           docker compose exec -T worker python - < .github/smoke-zap/check_zap.py
+      - name: The worker runs Nuclei through the scope proxy
+        run: |
+          # The real Nuclei, as the image's service user, started by RiftScope's
+          # own adapter against a server in the same container and through a
+          # scope proxy that allows nothing else (.github/smoke-nuclei): every
+          # option is accepted, its stats arrive, a GET template is filed, the
+          # templates the screen holds back send nothing, and the header and
+          # User-Agent it is given in a file arrive.
+          docker compose exec -T worker python - < .github/smoke-nuclei/check_nuclei.py
       - name: Tear down
         if: always()
         run: docker compose down -v

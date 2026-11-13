@@ -1,0 +1,28 @@
+# The Nuclei smoke test
+
+`check_nuclei.py` runs Nuclei inside the `worker` container, as the image's
+service user, against a small web server it starts in the same container
+(`.github/workflows/ci.yml`, "The worker runs Nuclei through the scope proxy").
+
+The API tests (`api/tests/test_nuclei.py`, `api/tests/test_review_engines.py`)
+put a program in Nuclei's place, so they show what Nuclei is given and how its
+output is read, not that the options are ones the real Nuclei accepts or that
+it does with them what RiftScope counts on. This does. It starts Nuclei with
+RiftScope's own `NucleiEngine.run`, a library of six small templates and a
+scope proxy that allows the server and nothing else, and fails unless:
+
+- every option was accepted and the run ended by itself;
+- the stats lines arrived, and say Nuclei loaded both templates it was handed
+  (two that send the same request, which Nuclei clusters into one);
+- the GET template matched and was filed at both addresses of the targets file;
+- the server saw no request of the templates that are held back — one that
+  also has a tcp block, one that sends a POST, one that reads a payload file —
+  nor of the one below the scan's severity;
+- the header given in a file (`-H <file>`, which is how a scan's session is
+  kept off the command line) arrived with every request, and the User-Agent
+  was the one the plan names;
+- every request came through the scope proxy, and it refused none.
+
+A failure here is about Nuclei's behaviour, not about the screen: the options
+in `NucleiEngine.command` were written from Nuclei's help text and could not
+be tried when they were added.
