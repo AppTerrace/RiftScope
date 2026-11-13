@@ -276,6 +276,7 @@ class ApkReviewAgent(Agent):
     apply_permission = Permission.FINDINGS_WRITE
     output_model = ApkReviewOut
     max_output_tokens = 3000
+    minutes_saved = 60
     task_instructions = (
         "You are reviewing decompiled code of one Android app for an authorized penetration "
         "test. Each data block is one source file (jadx output) or one decoded configuration "

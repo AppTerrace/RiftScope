@@ -810,6 +810,17 @@ class AssigneeOut(BaseModel):
     role: Role | None
 
 
+class ComplianceControlOut(BaseModel):
+    """One control a finding is mapped to, with what a reader needs beside the
+    identifier (app/compliance.py)."""
+
+    framework: str
+    framework_label: str
+    framework_short: str
+    control: str
+    title: str
+
+
 class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -856,6 +867,16 @@ class FindingOut(BaseModel):
     # false positive; see app/suppressions.py.
     suppressed_by_rule_id: _uuid.UUID | None = None
     allowed_transitions: list[FindingStatus] = Field(default_factory=list)
+    # The compliance controls a person mapped this finding to (empty until
+    # someone has), resolved against the catalog.
+    compliance: list[ComplianceControlOut] = Field(default_factory=list)
+
+    @field_validator("compliance", mode="before")
+    @classmethod
+    def _resolve_compliance(cls, value: object) -> object:
+        from app import compliance
+
+        return compliance.resolve(value)
 
 
 class FindingSummaryOut(BaseModel):
@@ -1467,6 +1488,10 @@ class AiAgentOut(BaseModel):
     title: str
     description: str
     subject_type: str
+    # Whether it can propose for every eligible subject of a project at once.
+    batchable: bool = False
+    # Minutes of a person's work one accepted proposal is taken to stand in for.
+    minutes_saved: int = 0
 
 
 class AiProposeIn(BaseModel):
@@ -1506,6 +1531,102 @@ class AiProposalOut(BaseModel):
     reviewed_at: datetime | None = None
     decision_note: str
     created_at: datetime
+
+
+class AiPreviewOut(BaseModel):
+    """What a proposal would hand a model — redacted and fenced, as it would be
+    sent. Nothing was sent and nothing was stored to produce it."""
+
+    agent: AgentKind
+    mode: str
+    # False with the built-in proposer: it computes on this installation.
+    model_called: bool
+    # True only for a hosted model.
+    leaves_installation: bool
+    system: str
+    user: str
+    # Model calls the proposal would take; ``system``/``user`` are the first.
+    calls: int
+    redaction: dict[str, int]
+
+
+class AiBatchIn(BaseModel):
+    agent: AgentKind
+    project_id: _uuid.UUID
+    limit: int = Field(default=25, ge=1, le=50)
+
+
+class AiBatchEligibleOut(BaseModel):
+    eligible: int
+
+
+class AiBatchFailureOut(BaseModel):
+    subject_id: _uuid.UUID
+    error: str
+
+
+class AiBatchOut(BaseModel):
+    created: list[AiProposalOut]
+    failed: list[AiBatchFailureOut]
+    # Eligible when the batch started, and still without a proposal after it.
+    eligible: int
+    remaining: int
+    # Why the batch ended early ("" when it did not).
+    stopped: str = ""
+
+
+class AiAgentStatsOut(BaseModel):
+    kind: AgentKind
+    proposed: int
+    pending: int
+    accepted: int
+    rejected: int
+    acceptance_rate: float | None = None  # accepted / decided; None before any decision
+    minutes_each: int
+    minutes_saved: int
+
+
+class AiStatsOut(BaseModel):
+    days: int
+    since: datetime
+    proposed: int
+    pending: int
+    accepted: int
+    rejected: int
+    acceptance_rate: float | None = None
+    median_decision_minutes: float | None = None
+    # Secrets, credentials and personal data masked before any model saw them.
+    masked: int
+    # Proposals answered on this installation, and by a hosted model.
+    kept_local: int
+    sent_hosted: int
+    input_tokens: int
+    output_tokens: int
+    # An estimate: accepted proposals x each agent's ``minutes_each``.
+    minutes_saved: int
+    agents: list[AiAgentStatsOut]
+
+
+class AiOversightRowOut(BaseModel):
+    id: _uuid.UUID
+    created_at: datetime
+    agent: AgentKind
+    subject_type: str
+    subject_id: _uuid.UUID
+    project: str
+    title: str
+    mode: str
+    model: str
+    left_installation: bool
+    masked: int
+    masked_kinds: str
+    requested_by: str
+    status: ProposalStatus
+    decided_by: str
+    decided_at: datetime | None = None
+    minutes_to_decision: float | None = None
+    decision_note: str
+    applied_as: str
 
 
 class TargetSummaryOut(TargetRowOut):

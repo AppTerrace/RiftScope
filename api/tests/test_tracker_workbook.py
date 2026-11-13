@@ -128,6 +128,7 @@ def test_header_row_is_styled_frozen_and_filtered() -> None:
         "Endpoint",
         "Assignee",
         "Confidence",
+        "Compliance",
     ]
     for c in ws[1]:
         assert c.fill.fill_type == "solid" and _fill(c) == hex_argb(INK)
@@ -137,7 +138,7 @@ def test_header_row_is_styled_frozen_and_filtered() -> None:
         assert c.border.bottom.color.rgb == hex_argb(LIME)
     assert ws.row_dimensions[1].height > ws.sheet_format.defaultRowHeight
     assert ws.freeze_panes == "A2"
-    assert ws.auto_filter.ref == "A1:M3"
+    assert ws.auto_filter.ref == "A1:N3"
     assert ws.print_title_rows == "$1:$1"
 
 
@@ -245,7 +246,7 @@ def test_empty_and_findings_only_datasets_work() -> None:
     assert wb.sheetnames == ["Findings"]
     ws = wb.active
     assert ws.max_row == 1 and ws.cell(row=1, column=2).value == "Title"
-    assert ws.freeze_panes == "A2" and ws.auto_filter.ref == "A1:M1"
+    assert ws.freeze_panes == "A2" and ws.auto_filter.ref == "A1:N1"
     assert not list(ws.conditional_formatting)
 
     wb = _load({"findings": [_finding(title="Only a finding")]})

@@ -121,6 +121,10 @@ def sarif_bytes(dataset: dict) -> bytes:
                     "cwe": f["cwe"],
                     "cve": _cves(f),
                     "severity_confirmed": f["severity_confirmed"],
+                    "compliance": [
+                        {"framework": c["framework_label"], "control": c["control"]}
+                        for c in f.get("compliance", [])
+                    ],
                 },
             }
         )

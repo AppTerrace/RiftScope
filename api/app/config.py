@@ -181,6 +181,11 @@ class Settings(BaseSettings):
     ai_total_timeout_s: int = 240
     ai_max_evidence_chars: int = 6000  # evidence is truncated to this before redaction
     ai_redact_pii: bool = True  # redact emails/PII in addition to secrets
+    # Minutes of a person's work an accepted proposal stands in for, by agent
+    # kind — the console's "time saved" estimate is accepted proposals times
+    # these. Agents carry defaults; set what your own team measures, as JSON:
+    # RS_AI_MINUTES_SAVED='{"triage": 6, "reporter": 60}'.
+    ai_minutes_saved: dict[str, int] = Field(default_factory=dict)
 
     # ── Notifications (app/notify.py) ───────────────────────────────────────
     # Webhooks are outbound requests to an admin-supplied URL, so they are

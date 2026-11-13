@@ -19,15 +19,22 @@ from app.ai.agents import REGISTRY, AgentError
 from app.ai.agents.remediation import GuideExists
 from app.ai.providers import AiConfigError, AiDisabled, ProviderError
 from app.ai.types import AgentKind, ProposalStatus
+from app.config import get_settings
 from app.deps import DbSession, HumanOnly, require
 from app.models import AiProposal, User
 from app.rbac import Permission, has_permission
 from app.schemas import (
     AiAgentOut,
+    AiBatchEligibleOut,
+    AiBatchIn,
+    AiBatchOut,
+    AiOversightRowOut,
+    AiPreviewOut,
     AiPromoteIn,
     AiProposalOut,
     AiProposeIn,
     AiRejectIn,
+    AiStatsOut,
     AiStatusOut,
 )
 
@@ -37,6 +44,12 @@ Proposer = Annotated[User, Depends(require(Permission.AI_PROPOSE))]
 Approver = Annotated[User, Depends(require(Permission.AI_APPROVE))]
 # The resolution library is shared by every project: changing it is system management.
 LibraryManager = Annotated[User, Depends(require(Permission.SYSTEM_MANAGE))]
+# The oversight record names who asked and who decided, across every project:
+# it is read by whoever reads the audit log.
+OversightReader = Annotated[User, Depends(require(Permission.AUDIT_READ))]
+
+# The window the impact figures and the oversight record look back over.
+Days = Annotated[int, Query(ge=1, le=366)]
 
 
 def _name(u: User | None) -> str | None:
@@ -78,12 +91,82 @@ def ai_status(user: Proposer, db: DbSession) -> AiStatusOut:
 
 @router.get("/agents", response_model=list[AiAgentOut])
 def list_agents(user: Proposer) -> list[AiAgentOut]:
+    settings = get_settings()
     return [
         AiAgentOut(
-            kind=a.kind, title=a.title, description=a.description, subject_type=a.subject_type
+            kind=a.kind,
+            title=a.title,
+            description=a.description,
+            subject_type=a.subject_type,
+            batchable=a.batchable,
+            minutes_saved=service.minutes_for(a, settings),
         )
         for a in REGISTRY.values()
     ]
+
+
+@router.get("/stats", response_model=AiStatsOut)
+def ai_stats(user: Proposer, db: DbSession, days: Days = 30) -> AiStatsOut:
+    """What became of the proposals made in the last ``days`` days: how many a
+    person accepted, how long a decision took, how much was masked before a
+    model, and an estimate of the time the accepted ones saved."""
+    return AiStatsOut(**service.stats(db, days=days))
+
+
+@router.get("/oversight", response_model=list[AiOversightRowOut])
+def ai_oversight(user: OversightReader, db: DbSession, days: Days = 90) -> list[AiOversightRowOut]:
+    """The record of human oversight: one row per proposal, with who asked,
+    what answered and where, and who decided. Newest first."""
+    return [AiOversightRowOut(**row) for row in service.oversight(db, days=days)]
+
+
+@router.get("/preview", response_model=AiPreviewOut)
+def preview_proposal(
+    agent: AgentKind, subject_id: uuid.UUID, user: Proposer, db: DbSession
+) -> AiPreviewOut:
+    """Exactly what a proposal for this subject would hand a model — redacted,
+    stored credentials masked, fenced as data. Asks no model, stores nothing."""
+    try:
+        return AiPreviewOut(**service.preview(db, agent, subject_id))
+    except AiDisabled as e:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(e)) from e
+    except AiConfigError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    except AgentError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+
+
+@router.get("/batch", response_model=AiBatchEligibleOut)
+def batch_eligible(
+    agent: AgentKind, project_id: uuid.UUID, user: Proposer, db: DbSession
+) -> AiBatchEligibleOut:
+    """How many subjects in the project a batch would propose for."""
+    try:
+        return AiBatchEligibleOut(eligible=len(service.batch_eligible(db, agent, project_id)))
+    except AgentError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+
+
+@router.post("/batch", response_model=AiBatchOut, status_code=status.HTTP_201_CREATED)
+def create_batch(body: AiBatchIn, actor: Proposer, db: DbSession) -> AiBatchOut:
+    """Propose for every eligible subject in a project, most urgent first, up
+    to ``limit``. Each proposal waits for its own decision: nothing here
+    approves anything."""
+    try:
+        result = service.propose_batch(db, body.agent, body.project_id, actor, limit=body.limit)
+    except AiDisabled as e:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(e)) from e
+    except AiConfigError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    except AgentError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+    return AiBatchOut(
+        created=[_out(p) for p in result["created"]],
+        failed=result["failed"],
+        eligible=result["eligible"],
+        remaining=result["remaining"],
+        stopped=result["stopped"],
+    )
 
 
 @router.get("/proposals", response_model=list[AiProposalOut])

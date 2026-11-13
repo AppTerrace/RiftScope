@@ -60,6 +60,7 @@ function renderConsole(
       }
       if (url.startsWith("/api/ai/proposals")) return json(proposals);
       if (url === "/api/ai/agents") return json([]);
+      if (url.startsWith("/api/ai/stats")) return json({ detail: "Not found" }, 404);
       return json({
         enabled: true,
         mode: "heuristic",

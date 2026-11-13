@@ -649,6 +649,7 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
 HANDLER_GATED: frozenset[tuple[str, str]] = frozenset(
     {
         ("POST", "/ai/proposals"),  # model-backed only with ai.models
+        ("POST", "/ai/batch"),  # the same proposals, several at once
         ("POST", "/ai/proposals/{proposal_id}/approve"),  # a planned scan's features
         ("POST", "/targets/{target_id}/scans"),
         ("POST", "/scans/{scan_id}/approve"),

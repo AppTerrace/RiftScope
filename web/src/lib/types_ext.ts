@@ -283,7 +283,14 @@ export interface ActivationStatus {
 
 /* ── Phase 8: AI layer (propose-only) ──────────────────────────────────── */
 
-export type AgentKind = "spec" | "planner" | "triage" | "reporter" | "remediation" | "apk_review";
+export type AgentKind =
+  | "spec"
+  | "planner"
+  | "triage"
+  | "reporter"
+  | "remediation"
+  | "apk_review"
+  | "compliance";
 export type ProposalStatus = "pending" | "applied" | "approved" | "rejected";
 
 export interface AiStatus {
@@ -306,6 +313,90 @@ export interface AiAgent {
   title: string;
   description: string;
   subject_type: string;
+  /** Whether it can propose for every eligible subject of a project at once.
+   *  Absent from older servers. */
+  batchable?: boolean;
+  /** Minutes of a person's work one accepted proposal is taken to stand in
+   *  for: what the "time saved" estimate multiplies. Absent from older servers. */
+  minutes_saved?: number;
+}
+
+export interface AiAgentStats {
+  kind: AgentKind;
+  proposed: number;
+  pending: number;
+  accepted: number;
+  rejected: number;
+  /** accepted / decided, 0 to 1; null before anything was decided. */
+  acceptance_rate: number | null;
+  minutes_each: number;
+  minutes_saved: number;
+}
+
+/** What became of the proposals made in the last `days` days. Everything is
+ *  counted from stored proposals except `minutes_saved`, an estimate. */
+export interface AiStats {
+  days: number;
+  since: string;
+  proposed: number;
+  pending: number;
+  accepted: number;
+  rejected: number;
+  acceptance_rate: number | null;
+  median_decision_minutes: number | null;
+  /** Secrets, credentials and personal data masked before any model. */
+  masked: number;
+  kept_local: number;
+  sent_hosted: number;
+  input_tokens: number;
+  output_tokens: number;
+  minutes_saved: number;
+  agents: AiAgentStats[];
+}
+
+/** What a proposal would hand a model, as it would be sent. */
+export interface AiPreview {
+  agent: AgentKind;
+  mode: string;
+  model_called: boolean;
+  leaves_installation: boolean;
+  system: string;
+  user: string;
+  /** Model calls the proposal would take; `system` and `user` are the first. */
+  calls: number;
+  redaction: Record<string, number>;
+}
+
+export interface AiBatchResult {
+  created: AiProposal[];
+  failed: { subject_id: string; error: string }[];
+  eligible: number;
+  remaining: number;
+  /** Why the batch ended early; empty when it did not. */
+  stopped: string;
+}
+
+/** One proposal in the record of human oversight. */
+export interface AiOversightRow {
+  id: string;
+  created_at: string;
+  agent: AgentKind;
+  subject_type: string;
+  subject_id: string;
+  project: string;
+  title: string;
+  mode: string;
+  model: string;
+  left_installation: boolean;
+  masked: number;
+  masked_kinds: string;
+  requested_by: string;
+  status: ProposalStatus;
+  decided_by: string;
+  decided_at: string | null;
+  minutes_to_decision: number | null;
+  decision_note: string;
+  applied_as: string;
 }
 
 export interface AiProposal {
