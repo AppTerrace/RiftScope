@@ -311,6 +311,8 @@ class FakeMobsf:
         self.queued = queued  # report_json answers "not yet" this many times
         self.key = key
         self.report = REPORT if report is None else report
+        # Hashes MobSF holds a report for: none, until it is asked to scan.
+        self.scanned: set[str] = set()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -335,10 +337,13 @@ class FakeMobsf:
             )
         form = dict(pair.split("=") for pair in request.read().decode().split("&"))
         if path == "/api/v1/scan":
+            self.scanned.add(form["hash"])
             if self.queued:
                 return httpx.Response(200, json={"task_id": "t1", "message": "Scan queued"})
             return httpx.Response(200, json=self.report)
         if path == "/api/v1/report_json":
+            if form["hash"] not in self.scanned:
+                return httpx.Response(404, json={"report": "Report not Found"})
             if self.queued > 0:
                 self.queued -= 1
                 return httpx.Response(404, json={"report": "Report not Found"})
@@ -364,7 +369,12 @@ def test_the_apk_is_uploaded_scanned_read_and_removed_from_mobsf(tmp_path, mobsf
     result = mobsf.run(
         str(apk), "shop release.apk", "com.example.app", transport=httpx.MockTransport(fake)
     )
-    assert fake.calls == ["POST /api/v1/upload", "POST /api/v1/scan", "POST /api/v1/delete_scan"]
+    assert fake.calls == [
+        "POST /api/v1/upload",
+        "POST /api/v1/report_json",  # was it there before? No: the scan is this run's
+        "POST /api/v1/scan",
+        "POST /api/v1/delete_scan",
+    ]
     # The file went as an APK by name, whatever it is called on disk here.
     assert b'filename="shop_release.apk"' in fake.uploaded["0" * 32]
     assert b"PK\x03\x04 the app" in fake.uploaded["0" * 32]
@@ -382,6 +392,7 @@ def test_a_queued_scan_is_waited_for_and_kept_when_asked(
     fake = FakeMobsf(queued=2)
     result = mobsf.run(str(apk), "a.apk", "com.example.app", transport=httpx.MockTransport(fake))
     assert fake.calls.count("POST /api/v1/report_json") == 3  # not yet, not yet, there
+    assert fake.calls[1] == "POST /api/v1/scan"  # kept anyway: nothing is asked first
     assert fake.deleted == [] and "deleted_from_mobsf" not in result.summary
     assert len(result.findings) == 8
 
@@ -799,7 +810,10 @@ def test_approving_a_review_files_its_findings_with_the_app(
     assert {f.test_class for f in findings} == {"apk_ai_review"}
     assert {f.engine.value for f in findings} == {"apk"}
     trust = next(f for f in findings if f.cwe == "CWE-295")
-    assert trust.endpoint == "apk://com.example.app/com/example/app/net/Login.java"
+    # Where it is — the file, the line — is in the evidence and the text, not
+    # in what identifies the finding: both change with every build.
+    assert trust.endpoint == "apk://com.example.app/code"
+    assert trust.evidence.startswith("com/example/app/net/Login.java:")
     assert "approved by" in trust.description and "checkServerTrusted" in trust.evidence
     fresh = db.get(ApkAnalysis, analysis.id)
     assert fresh.findings_total == 3 and len(fresh.finding_ids) == 3
@@ -893,9 +907,9 @@ def test_a_job_runs_every_stage_and_the_apk_is_gone_after_it(
     backend = make_target(ready=True)
     seen: dict = {}
 
-    def fake_run(path, filename, package):
+    def fake_run(path, filename, package, reported=()):
         seen.update(path=path, bytes=open(path, "rb").read()[:2], filename=filename)  # noqa: SIM115
-        return mobsf.parse_report(REPORT, package)
+        return mobsf.parse_report(REPORT, package, reported)
 
     monkeypatch.setattr(mobsf, "run", fake_run)
     data = _app()
@@ -927,12 +941,16 @@ def test_a_job_runs_every_stage_and_the_apk_is_gone_after_it(
     assert "3 chosen for review" in stages["decompile"]["detail"]
     assert "waiting for a person to approve" in stages["ai_review"]["detail"]
     # MobSF's findings joined the built-in ones; the review's wait for approval.
-    assert detail["findings_total"] == builtin + 8
+    # (All but the one the built-in check had reported already: debuggable.)
+    assert detail["findings_total"] == builtin + 7
     assert detail["checks"]["apk_mobsf"] == {
-        "findings": 8,
+        "findings": 7,
         "complete": True,
         "detail": "",
-        "notes": ["MobSF v4.6.4, security score 39/100"],
+        "notes": [
+            "MobSF v4.6.4, security score 39/100",
+            "What MobSF reports that a built-in check reports too is not filed twice: debuggable",
+        ],
     }
     assert "apk_ai_review" not in detail["checks"]
     proposal = db.scalar(select(AiProposal).where(AiProposal.subject_id == analysis_id))
@@ -946,7 +964,7 @@ def test_a_job_runs_every_stage_and_the_apk_is_gone_after_it(
         "/v1/orders/{id}",
         "/v1/users/{id}",
     ]
-    assert len(lead.get(f"/api/apk/{analysis_id}/findings").json()) == builtin + 8
+    assert len(lead.get(f"/api/apk/{analysis_id}/findings").json()) == builtin + 7
     filed = db.scalars(select(Finding.test_class).where(Finding.target_id == detail["target_id"]))
     assert set(filed) >= {"apk_mobsf", "apk_manifest"}
     audit = db.scalar(select(AuditLog).where(AuditLog.action == "apk.deep_analysis"))
@@ -961,7 +979,7 @@ def test_a_stage_that_fails_is_recorded_and_the_others_still_run(
     tester = login(make_user(Role.TESTER))
     target = make_app()
 
-    def down(path, filename, package):
+    def down(path, filename, package, reported=()):
         raise mobsf.MobsfError("MobSF could not be reached (ConnectError)")
 
     monkeypatch.setattr(mobsf, "run", down)
@@ -984,31 +1002,35 @@ def test_what_mobsf_no_longer_reports_is_listed_only_when_it_looked(
     tester = login(make_user(Role.TESTER))
     target = make_app()
     sm = get_sessionmaker()
-    monkeypatch.setattr(mobsf, "run", lambda p, f, pkg: mobsf.parse_report(REPORT, pkg))
+    monkeypatch.setattr(
+        mobsf, "run", lambda p, f, pkg, reported=(): mobsf.parse_report(REPORT, pkg, reported)
+    )
     first = tester.post(f"/api/targets/{target.id}/apk", files=_file(_app(version_code=1))).json()
     pipeline.run_job(sm, uuid.UUID(first["id"]), "api")
 
     # The next build: MobSF looked, and reports one thing fewer.
     fixed = {**REPORT, "firebase_urls": []}
-    monkeypatch.setattr(mobsf, "run", lambda p, f, pkg: mobsf.parse_report(fixed, pkg))
+    monkeypatch.setattr(
+        mobsf, "run", lambda p, f, pkg, reported=(): mobsf.parse_report(fixed, pkg, reported)
+    )
     second = tester.post(f"/api/targets/{target.id}/apk", files=_file(_app(version_code=2))).json()
     # Until its job has run, what MobSF found before is "not checked", not gone.
-    assert second["summary"]["counts"]["not_checked"] == 8
+    assert second["summary"]["counts"]["not_checked"] == 7
     assert second["summary"]["counts"]["no_longer_observed"] == 0
     pipeline.run_job(sm, uuid.UUID(second["id"]), "api")
     summary = tester.get(f"/api/apk/{second['id']}").json()["summary"]
     assert (summary["counts"]["no_longer_observed"], summary["counts"]["not_checked"]) == (1, 0)
     assert summary["no_longer_observed"][0]["title"] == "Firebase DB is open"
 
-    # The build after: MobSF is down. Its seven findings stay "not checked".
-    def down(path, filename, package):
+    # The build after: MobSF is down. Its six findings stay "not checked".
+    def down(path, filename, package, reported=()):
         raise mobsf.MobsfError("down")
 
     monkeypatch.setattr(mobsf, "run", down)
     third = tester.post(f"/api/targets/{target.id}/apk", files=_file(_app(version_code=3))).json()
     pipeline.run_job(sm, uuid.UUID(third["id"]), "api")
     counts = tester.get(f"/api/apk/{third['id']}").json()["summary"]["counts"]
-    assert (counts["no_longer_observed"], counts["not_checked"]) == (0, 7)
+    assert (counts["no_longer_observed"], counts["not_checked"]) == (0, 6)
 
 
 def test_code_is_not_sent_to_a_hosted_model_unasked(jobs, fake_tools, monkeypatch) -> None:

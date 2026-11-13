@@ -21,6 +21,7 @@ the model's quotation of it.
 from __future__ import annotations
 
 import bisect
+import hashlib
 import re
 import uuid
 from collections import Counter
@@ -232,6 +233,44 @@ _RULES: tuple[tuple[str, str, Severity, str, re.Pattern[str], str, str], ...] = 
         ),
     )
 )
+
+
+# What changes in a line of decompiled code from one build to the next without
+# the code changing: the names an obfuscator hands out (one or two characters,
+# or jadx's stand-ins for them — C0007g, f12a), and the spacing.
+_RENAMED = re.compile(r"\b(?:[A-Za-z_$][A-Za-z0-9_$]?|[A-Za-z]{1,2}\d+[A-Za-z]*)\b")
+_SPACE = re.compile(r"\s+")
+
+
+def _flagged_line(f: dict) -> str:
+    """The code of the line a finding points at, from its evidence (rows of
+    "number: code" written by :meth:`ApkReviewAgent.finalize` from our own
+    copy of the file). "" when the finding could not be placed on a line."""
+    line = f.get("line")
+    if not isinstance(line, int):
+        return ""
+    for row in str(f.get("evidence", "")).split("\n"):
+        m = _ROW.match(row)
+        if m and int(m.group(1)) == line:
+            return m.group(2)
+    return ""
+
+
+def finding_key(f: dict) -> str:
+    """What makes an approved finding the same finding in the next build: its
+    weakness, and the code it was found in with what an obfuscator changes
+    taken out. Not the file's path — R8 renames a2/b.java to a2/c.java between
+    two builds of the same code — and not the title alone, which two places in
+    one file can share. A finding that could not be placed on a line has only
+    its title to go by."""
+    cwe = f.get("cwe") or "cwe"
+    code = _flagged_line(f)
+    if code:
+        text = _SPACE.sub(" ", _RENAMED.sub("_", code)).strip()
+    else:
+        text = "title:" + re.sub(r"[^a-z0-9]+", "-", str(f.get("title", "")).lower()).strip("-")
+    digest = hashlib.sha256(f"{cwe}\x00{text}".encode()).hexdigest()[:16]
+    return f"ai-review:{cwe}:{digest}"[:200]
 
 
 def _path(label: str) -> str:
@@ -476,25 +515,25 @@ class ApkReviewAgent(Agent):
         raw: list[RawFinding] = []
         for f in proposal.proposed.get("findings") or []:
             where = f"{f['file']}:{f['line']}" if f.get("line") else f["file"]
-            slug = re.sub(r"[^a-z0-9]+", "-", str(f["title"]).lower()).strip("-")[:60]
             raw.append(
                 RawFinding(
                     title=str(f["title"])[:300],
                     description=(
                         f"{f.get('description', '')}\n\n"
                         f"From a review of the app's decompiled code by {by}, approved by "
-                        f"{actor.name or actor.email}. In {where}."
+                        f"{actor.name or actor.email}."
                     ).strip(),
                     severity=Severity(f["severity"]),
                     confidence=Confidence(f.get("confidence") or Confidence.MEDIUM.value),
                     cwe=f.get("cwe") or "CWE-0",
                     owasp_category="",
                     cvss_vector="",
-                    endpoint=f"apk://{analysis.package}/{f['file']}"[:2048],
-                    # The weakness in the file, not the line it is on today:
-                    # the next build's review finds the same finding again.
-                    param=f"ai-review:{f.get('cwe') or 'cwe'}:{slug}"[:200],
-                    evidence=str(f.get("evidence", ""))[:4000],
+                    # Where it is (the file, the line) is evidence, not identity:
+                    # both change with every build of unchanged code. It heads
+                    # the evidence, which is refreshed each time it is seen.
+                    endpoint=f"apk://{analysis.package}/code"[:2048],
+                    param=finding_key(f),
+                    evidence=f"{where}\n{f.get('evidence', '')}".strip()[:4000],
                     engine=ScanEngine.APK,
                     test_class=TEST_CLASS,
                     remediation=str(f.get("remediation", "")),
