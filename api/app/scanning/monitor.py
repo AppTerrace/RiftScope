@@ -165,6 +165,29 @@ def executors(db: Session, timeout: float) -> list[ExecutorView]:
     ]
 
 
+def held_by_another(db: Session, owner: str, timeout: float) -> ExecutorView | None:
+    """The executor that reported under ``owner`` a moment ago from another
+    process (another host, or another pid on this one) — or None when the
+    name is free, was given up in order, or was last used by this very
+    process. Somebody who reported lately may still be dead; see
+    :func:`still_reporting`."""
+    for view in executors(db, timeout):
+        if view.owner != owner:
+            continue
+        if view.state != ALIVE:
+            return None
+        if view.hostname == socket.gethostname()[:255] and view.pid == os.getpid():
+            return None
+        return view
+    return None
+
+
+def still_reporting(db: Session, seen: ExecutorView) -> bool:
+    """Whether the executor in ``seen`` has reported again since it was read."""
+    last = db.scalar(select(ScanExecutor.last_seen_at).where(ScanExecutor.owner == seen.owner))
+    return last is not None and last > seen.last_seen_at
+
+
 def is_gone(db: Session, owner: str | None, timeout: float) -> bool:
     """Whether the executor a scan is claimed by has stopped or been lost.
     False for one that never reported: that is unknown, not gone."""
@@ -306,7 +329,17 @@ def _running_view(db: Session, scan: Scan, now: datetime, states: dict[str, str]
         live = runner.stored_progress(db, scan.id)
     live = dict(live or {})
     phase = str(live.get("phase") or "")
-    silent = _seconds_since(live.get("active_at"), now)
+    # Progress read back from the database says how long the run had been
+    # quiet in seconds, counted on clocks that agree with themselves (see
+    # runner.publish_progress). Its timestamp is the worker's: against this
+    # process's clock it would call a busy scan stalled, or a stalled one
+    # busy, by however far the two hosts' clocks are apart.
+    idle = live.get("idle_seconds")
+    silent = (
+        max(0.0, float(idle))
+        if isinstance(idle, int | float)
+        else _seconds_since(live.get("active_at"), now)
+    )
     stalled = silent is not None and silent > STALL_SECONDS and phase not in _QUIET_ENGINES
     current = next((s for s in live.get("stages") or [] if s.get("state") == stage.RUNNING), None)
     return {
