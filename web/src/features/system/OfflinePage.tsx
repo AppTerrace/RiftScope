@@ -8,6 +8,7 @@ import {
   InfinityIcon,
   KeyRound,
   Package,
+  RefreshCw,
   ShieldCheck,
   Upload,
 } from "lucide-react";
@@ -46,6 +47,7 @@ import { calendarDate, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type {
   DefinitionPackage,
+  DefinitionsCheck,
   DefinitionsImport,
   EntitlementState,
   Entitlements,
@@ -115,8 +117,9 @@ export function OfflinePage() {
     queryFn: () => api.get<DefinitionPackage[]>("/system/definitions"),
   });
   const inUse = (definitions.data ?? []).filter((r) => r.active);
-  // What the last package bundle imported here did, package by package.
-  const [imported, setImported] = useState<DefinitionsImport | null>(null);
+  // What the last package bundle imported here, or the last check of the
+  // Update Server, did, package by package.
+  const [imported, setImported] = useState<DefinitionsImport | DefinitionsCheck | null>(null);
   const activation = useActivation({ enabled: canManage });
 
   const data = status.data;
@@ -133,7 +136,11 @@ export function OfflinePage() {
       <PageHeader
         eyebrow="System"
         title="Licensing & Offline"
-        description="The edition this install runs and the vulnerability content it uses, both verified offline against the vendor's signature. RiftScope never phones home: definitions arrive as signed bundles, and the license is a signed file or key."
+        description={
+          data?.online_updates
+            ? "The edition this install runs and the vulnerability content it uses, both verified here against the vendor's signature. RiftScope contacts the vendor's Update Server only when an administrator asks, to activate the license or check for definitions; it sends the license and installation IDs, the RiftScope version and the installed definition versions, never targets, scans or findings. Bundles and license files work without it."
+            : "The edition this install runs and the vulnerability content it uses, both verified offline against the vendor's signature. RiftScope never phones home: definitions arrive as signed bundles, and the license is a signed file or key."
+        }
         actions={
           data?.air_gapped ? (
             <Badge tone="outline" mono>
@@ -248,9 +255,21 @@ export function OfflinePage() {
               </Panel>
             )}
 
-            {/* Definition packages: what a package bundle (v2) installed */}
-            {((definitions.data?.length ?? 0) > 0 || imported) && (
-              <DefinitionPackages rows={definitions.data ?? []} imported={imported} />
+            {/* Definition packages: what a package bundle (v2) or the Update Server installed */}
+            {((definitions.data?.length ?? 0) > 0 || imported || (canManage && data?.online_updates)) && (
+              <DefinitionPackages
+                rows={definitions.data ?? []}
+                imported={imported}
+                actions={
+                  canManage &&
+                  data?.online_updates && (
+                    <>
+                      <EditionBadge feature="content.updates" />
+                      <CheckForUpdatesButton disabled={!ent.has("content.updates")} onChecked={setImported} />
+                    </>
+                  )
+                }
+              />
             )}
 
             {/* Content bundles */}
@@ -645,30 +664,77 @@ const OUTCOME: Record<string, { label: string; tone: "accent" | "outline" | "dan
   refused: { label: "refused", tone: "danger" },
 };
 
+const NOT_READ = { label: "not read yet", tone: "outline" } as const;
+
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 /** The definition packages this install has taken from the vendor, release by
- *  release, and what the last package bundle imported here did. Scan
- *  configuration shows which rules come from which release. */
-function DefinitionPackages({ rows, imported }: { rows: DefinitionPackage[]; imported: DefinitionsImport | null }) {
+ *  release, and what the last package bundle imported here, or the last check
+ *  of the Update Server, did. Scan configuration shows which rules come from
+ *  which release. */
+function DefinitionPackages({
+  rows,
+  imported,
+  actions,
+}: {
+  rows: DefinitionPackage[];
+  imported: DefinitionsImport | DefinitionsCheck | null;
+  actions?: ReactNode;
+}) {
+  const check = imported && "source" in imported ? imported : null;
   return (
     <Panel>
       <PanelHeader
-        eyebrow="Offline content"
+        eyebrow="Vendor content"
         title="Definition packages"
         actions={
-          <Badge tone="outline" mono>
-            {rows.filter((r) => r.active).length} in use
-          </Badge>
+          <>
+            <Badge tone="outline" mono>
+              {rows.filter((r) => r.active).length} in use
+            </Badge>
+            {actions}
+          </>
         }
       />
+      {!imported && rows.length === 0 && (
+        <PanelBody>
+          <p className="text-xs text-fg-muted">
+            No definition package is installed: scans use what is built in. Check for updates to fetch what the
+            vendor has released for this license, or import a bundle below.
+          </p>
+        </PanelBody>
+      )}
       {imported && (
         <PanelBody className="space-y-2 border-b border-border">
           <div className="text-xs font-medium text-fg-muted">
-            Last import · built for <span className="font-mono">{imported.license_id}</span>
+            {check ? (
+              <>
+                Last check · <span className="font-mono">{check.channel || "stable"}</span> channel of{" "}
+                <span className="font-mono">{check.license_id}</span>
+              </>
+            ) : (
+              <>
+                Last import · built for <span className="font-mono">{imported.license_id}</span>
+              </>
+            )}
           </div>
+          {check?.license_refreshed && (
+            <p className="text-xs text-fg">The vendor's current license for this installation arrived with the check and was installed.</p>
+          )}
+          {check?.license_note && (
+            <p className="text-xs text-fg-muted">The license the vendor's server sent was not installed: {check.license_note}</p>
+          )}
+          {check?.updates_state === "ended" && (
+            <p className="text-xs text-fg-muted">
+              The update subscription ended{check.updates_until ? ` on ${calendarDate(check.updates_until)}` : ""}:
+              only releases from before then are offered. Renew it to receive newer definitions.
+            </p>
+          )}
+          {check && check.packages.length === 0 && check.withdrawn.length === 0 && (
+            <p className="text-xs text-fg-muted">The vendor has released nothing to this license on that channel yet.</p>
+          )}
           <ul className="space-y-1.5">
             {imported.withdrawn.map((w) => (
               <li key={`w-${w.package}-${w.version}`} className="flex flex-wrap items-baseline gap-x-2 text-xs text-fg">
@@ -681,7 +747,9 @@ function DefinitionPackages({ rows, imported }: { rows: DefinitionPackage[]; imp
               </li>
             ))}
             {imported.packages.map((p) => {
-              const o = OUTCOME[p.outcome] ?? OUTCOME.refused!;
+              // A package this RiftScope does not read yet is not a failure:
+              // what it covers is built in.
+              const o = p.code === "unsupported" ? NOT_READ : (OUTCOME[p.outcome] ?? OUTCOME.refused!);
               return (
                 <li key={p.package} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
                   <Badge tone={o.tone} mono>{o.label}</Badge>
@@ -752,6 +820,66 @@ function DefinitionPackages({ rows, imported }: { rows: DefinitionPackage[]; imp
   );
 }
 
+/** What changes once definitions are installed: scan configuration reads its
+ *  rules from them. */
+const DEFINITION_QUERIES: readonly (readonly string[])[] = [
+  ["offline"],
+  ["offline-bundles"],
+  ["definitions"],
+  ["scan-engines"],
+  ["scan-header-rules"],
+  ["scan-wordlists"],
+  ["scan-apk-rules"],
+];
+
+/** Check for updates: the one call to the vendor's Update Server for
+ *  definitions, made when an administrator presses this. It answers per
+ *  package, as a package bundle does. */
+function CheckForUpdatesButton({
+  disabled,
+  onChecked,
+}: {
+  disabled?: boolean;
+  onChecked: (result: DefinitionsCheck) => void;
+}) {
+  const qc = useQueryClient();
+  const check = useMutation({
+    mutationFn: () => api.post<DefinitionsCheck>("/system/definitions/check"),
+    onSuccess: (c) => {
+      for (const key of [...DEFINITION_QUERIES, ["entitlements"], ["license-activation"]]) {
+        qc.invalidateQueries({ queryKey: key });
+      }
+      onChecked(c);
+      const installed = c.packages.filter((p) => p.outcome === "installed").length;
+      const refused = c.packages.filter((p) => p.outcome === "refused" && p.code !== "unsupported").length;
+      toast(
+        installed > 0
+          ? `${plural(installed, "package")} installed`
+          : refused > 0
+            ? "No package installed"
+            : c.withdrawn.length > 0
+              ? `${plural(c.withdrawn.length, "release")} withdrawn by the vendor`
+              : "Definitions are up to date",
+        {
+          tone: installed > 0 ? "success" : refused > 0 ? "error" : undefined,
+          description:
+            refused > 0
+              ? `${plural(refused, "package")} refused; the reasons are listed under Definition packages.`
+              : installed > 0
+                ? "Each package was downloaded and verified on its own."
+                : undefined,
+        },
+      );
+    },
+    onError: (e) => toast("Check failed", { tone: "error", description: (e as ApiError).message }),
+  });
+  return (
+    <Button variant="secondary" size="sm" loading={check.isPending} disabled={disabled} onClick={() => check.mutate()}>
+      <RefreshCw /> {check.isPending ? "Checking…" : "Check for updates"}
+    </Button>
+  );
+}
+
 /** Import bundle. A license is a few kilobytes (see InstallLicense); a bundle
  *  can be gigabytes, so it goes in pieces: no single request is big or slow
  *  enough for a proxy to end it. A package bundle answers per package. */
@@ -772,21 +900,13 @@ function ImportBundleButton({
     onSettled: () => setProgress(null),
     onSuccess: (b) => {
       // Scan configuration reads its rules from what was just installed.
-      for (const key of [
-        ["offline"],
-        ["offline-bundles"],
-        ["definitions"],
-        ["scan-engines"],
-        ["scan-header-rules"],
-        ["scan-wordlists"],
-        ["scan-apk-rules"],
-      ]) {
+      for (const key of DEFINITION_QUERIES) {
         qc.invalidateQueries({ queryKey: key });
       }
       if ("format" in b) {
         onPackages?.(b);
         const installed = b.packages.filter((p) => p.outcome === "installed").length;
-        const refused = b.packages.filter((p) => p.outcome === "refused").length;
+        const refused = b.packages.filter((p) => p.outcome === "refused" && p.code !== "unsupported").length;
         toast(
           installed > 0
             ? `${plural(installed, "package")} installed`

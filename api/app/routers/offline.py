@@ -18,12 +18,13 @@ from app.entitlements import Feature, Limit, require_feature
 from app.models import DefinitionPackage, OfflineBundle, User
 from app.offline import bundle as bundle_mod
 from app.offline import license as lic_mod
-from app.offline import licensekey, online, packages, service, trust
+from app.offline import licensekey, online, packages, service, trust, updates
 from app.offline import package as package_mod
 from app.rbac import Permission
 from app.schemas import (
     ActivationOut,
     DefinitionPackageOut,
+    DefinitionsCheckOut,
     DefinitionsImportOut,
     EntitlementsOut,
     LicenseStatusOut,
@@ -130,6 +131,7 @@ def offline_status(user: Admin, db: DbSession) -> OfflineStatusOut:
         installation_id=service.installation_id(db),
         license=_license_status_out(db),
         active_bundle=OfflineBundleOut.model_validate(ab) if ab else None,
+        online_updates=online.base_url(s) is not None,
     )
 
 
@@ -252,6 +254,82 @@ def list_definitions(user: Admin, db: DbSession) -> list[DefinitionPackageOut]:
     bundle), packages in their usual order, newest release first. The one in
     use is ``active``."""
     return [_package_out(r) for r in packages.installed(db)]
+
+
+@router.post(
+    "/definitions/check",
+    response_model=DefinitionsCheckOut,
+    dependencies=[require_feature(Feature.CONTENT_UPDATES)],
+)
+def check_for_updates(actor: Admin, db: DbSession, request: Request) -> DefinitionsCheckOut:
+    """Ask the vendor's Update Server what is new and install it, each package
+    on its own, as a bundle import does (app/offline/updates.py). Made only
+    when an administrator asks, on an install that is not air-gapped and has
+    an Update Server configured."""
+    if online.base_url() is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Online updates are not set up on this install. Import a bundle instead.",
+        )
+    try:
+        checked = updates.check(db, actor)
+    except updates.UpdateError as e:
+        db.rollback()
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+    if checked.license_refreshed:
+        refreshed = service.license_status(db)
+        current = refreshed.license if refreshed is not None else None
+        audit.record(
+            db,
+            actor=actor,
+            action="license.install",
+            entity_type="license",
+            entity_id=checked.license_id,
+            ip=client_ip(request),
+            details={
+                "via": "update_check",
+                "expires_at": current.expires_at if current else "",
+                "updates_until": (current.updates_until or "") if current else "",
+                "bound": bool(current and current.instance),
+            },
+        )
+    installed = sum(1 for r in checked.results if r.outcome == "installed")
+    refused = sum(1 for r in checked.results if r.outcome == "refused" and r.code != "unsupported")
+    audit.record(
+        db,
+        actor=actor,
+        action="definitions.check",
+        entity_type="definitions",
+        entity_id=checked.license_id,
+        ip=client_ip(request),
+        details={
+            "channel": checked.channel,
+            "offered": len(checked.results),
+            "installed": installed,
+            "refused": refused,
+            "withdrawn": len(checked.withdrawn),
+            "updates_state": checked.updates_state,
+        },
+    )
+    out = _definitions_imported(
+        db,
+        actor,
+        request,
+        packages.Imported(
+            checked.license_id, checked.issued_at, checked.results, checked.withdrawn
+        ),
+    )
+    # After the commit: the report says what is in use now.
+    reported = updates.report(db, checked)
+    return DefinitionsCheckOut(
+        **out.model_dump(exclude={"format"}),
+        channel=checked.channel,
+        updates_state=checked.updates_state,
+        updates_until=checked.updates_until,
+        license_refreshed=checked.license_refreshed,
+        license_note=checked.license_note,
+        reported=reported,
+    )
 
 
 def _import_any(db: DbSession, path: str, actor: User) -> OfflineBundle | packages.Imported:

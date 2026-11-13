@@ -68,13 +68,16 @@ class Settings(BaseSettings):
     # Trust DEV_VENDOR_PUBLIC_KEY too. Development only: its private half is in
     # the repository (deploy/dev-keys), so anyone can sign a license with it.
     trust_dev_vendor_key: bool = False
-    # The vendor's Update Server, for activating a license online when an
-    # administrator asks for it (app/offline/online.py). Unset: activation is
-    # by exchanging a request and a key. Ignored when air-gapped.
+    # The vendor's Update Server, for activating a license online and checking
+    # for definition updates when an administrator asks for it
+    # (app/offline/online.py, app/offline/updates.py). Unset: activation is by
+    # exchanging a request and a key, and definitions arrive as bundle files.
+    # Ignored when air-gapped.
     update_server_url: str | None = None
     # Where verified offline bundle content is written on import.
     offline_data_dir: str = "offline-data"
-    # Marks an air-gapped deployment (purely informational for the UI).
+    # Marks an air-gapped deployment: shown in the UI, and no call is made to
+    # the Update Server whatever update_server_url says.
     air_gapped: bool = False
     # Optional path to a Nuclei templates directory mounted into the container.
     # Takes precedence over a nuclei_templates bundle. Empty => use the bundle (if any).
