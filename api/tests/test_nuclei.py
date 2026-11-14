@@ -658,3 +658,50 @@ def test_an_address_with_a_line_break_is_never_a_second_target(monkeypatch) -> N
         urls=["http://t/a", "http://t/x\nhttp://169.254.169.254/"],
     )
     assert seen["targets"] == "http://t/\nhttp://t/a\n"
+
+
+# ── A template that names a port outside the scope is not run ────────────────
+
+OTHER_PORT_TEMPLATE = HTTP_TEMPLATE.replace('"{{BaseURL}}/"', '"http://{{Host}}:43800/static"')
+
+
+@pytest.mark.parametrize(
+    "text, ports, why",
+    [
+        (OTHER_PORT_TEMPLATE, frozenset({443, 80}), nuclei_screen.OTHER_PORT),
+        # The target is on that port itself: the template is about the target.
+        (OTHER_PORT_TEMPLATE, frozenset({43800, 80, 443}), None),
+        (
+            OTHER_PORT_TEMPLATE.replace("{{Host}}", "{{ BaseURL }}"),
+            frozenset({443}),
+            nuclei_screen.OTHER_PORT,
+        ),
+        # The target's own port, whatever it is, and a port in scope.
+        (OTHER_PORT_TEMPLATE.replace("43800", "{{Port}}"), frozenset({443, 80}), None),
+        (OTHER_PORT_TEMPLATE.replace("43800", "443"), frozenset({443, 80}), None),
+        (HTTP_TEMPLATE, frozenset({443, 80}), None),
+        # A caller that names no ports asks for no such check.
+        (OTHER_PORT_TEMPLATE, None, None),
+    ],
+)
+def test_a_template_for_a_port_out_of_scope_is_left_out(text, ports, why) -> None:
+    assert nuclei_screen.judge(text, ports=ports)[0] == why
+
+
+def test_a_template_for_another_port_is_skipped_without_a_word(tmp_path) -> None:
+    """It is not run, so the scope proxy has nothing to refuse; and it is not
+    among the templates held back, so the run is whole without it."""
+    library = tmp_path / "ports"
+    library.mkdir()
+    (library / "a.yaml").write_text(HTTP_TEMPLATE)
+    (library / "b.yaml").write_text(OTHER_PORT_TEMPLATE.replace("example-http", "other-port"))
+    screened = nuclei_screen.screen(str(library), ports=frozenset({443, 80}))
+    assert screened.allowed_ids == ["example-http"]
+    assert screened.held_back == 0 and screened.note() == "" and not screened.held_ids
+
+
+def test_the_engine_screens_by_the_ports_the_scope_allows() -> None:
+    from app.scanning.policy import scope_ports
+
+    assert scope_ports("https://app.example") == frozenset({443, 80})
+    assert scope_ports("http://app.example:43800/x") == frozenset({43800, 80, 443})
