@@ -114,8 +114,13 @@ class EgressProxy:
         self.excluded_paths = tuple(excluded_paths)
         self._server: asyncio.AbstractServer | None = None
         self.port = 0
+        # Connections opened to the target, connections refused (with why, in
+        # ``denials``), and requests that were permitted but met no vetted
+        # address that accepts a connection (answered 502). An engine whose
+        # every request was the last kind has tested nothing.
         self.allowed = 0
         self.denied = 0
+        self.unreachable = 0
         self.denials: list[str] = []
         # host -> (when the answer goes stale, its addresses), and the lookups
         # in flight, so a burst of connections to a new host waits on one.
@@ -282,6 +287,7 @@ class EgressProxy:
             raise _Refused(431, "Request Header Fields Too Large")
         upstream = await self._open(ips, port)
         if upstream is None:
+            self.unreachable += 1
             await self._refuse(writer, 502, "Bad Gateway")
             return
         upstream_r, upstream_w = upstream
@@ -387,12 +393,13 @@ class EgressProxy:
         except _Refused as e:
             self._deny(f"{host}:{port}", f"the request could not be relayed as sent ({e.message})")
             raise
-        self.allowed += 1
         # Minimal forwarding: establish upstream (pinned to the vetted IP), relay.
         upstream = await self._open(ips, port)
         if upstream is None:
+            self.unreachable += 1
             await self._refuse(writer, 502, "Bad Gateway")
             return
+        self.allowed += 1
         upstream_r, upstream_w = upstream
         self._writers.add(upstream_w)
         try:

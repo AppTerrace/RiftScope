@@ -423,6 +423,20 @@ def test_a_request_the_engine_gave_up_on_does_not_keep_its_upstream_socket(tarpi
         assert proxy._writers == set()
 
 
+def test_a_target_that_cannot_be_reached_is_counted_as_such() -> None:
+    """Permitted, but nothing accepts the connection: neither relayed nor
+    refused. Counted apart, an engine run that reached nothing can be told
+    from one that found nothing."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed_port = probe.getsockname()[1]
+    with ProxyThread(_live_ctx(closed_port)) as proxy:
+        plain = _raw(proxy.port, f"GET http://localhost:{closed_port}/ HTTP/1.1\r\n\r\n".encode())
+        tunnel = _raw(proxy.port, f"CONNECT localhost:{closed_port} HTTP/1.1\r\n\r\n".encode())
+        assert plain.startswith(b"HTTP/1.1 502 ") and tunnel.startswith(b"HTTP/1.1 502 ")
+        assert (proxy.allowed, proxy.denied, proxy.unreachable) == (0, 0, 2)
+
+
 def test_a_silent_target_is_given_up_on_after_the_idle_time(tarpit, monkeypatch) -> None:
     monkeypatch.setattr(egress_proxy, "IDLE_TIMEOUT", 0.3)
     with ProxyThread(_live_ctx(tarpit.port)) as proxy:
