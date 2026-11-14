@@ -23,6 +23,13 @@ scan carries the destructive authorization. So is one that is not about the
 target at all (``self-contained``), one marked intrusive, dos or fuzz, and one
 that reads a payload or helper file, which is not handed over with it.
 
+Last, what Nuclei itself would not run. It does not load a template without a
+name, an author, a severity it knows or an id of the form it takes, and of two
+templates with one id it loads one — in both cases without a word when it runs
+silent. Such templates are left out here, and said, so that the templates
+handed over are the ones Nuclei loads and their number can be held against the
+number it reports.
+
 What is handed to Nuclei is a copy of the bytes that were screened, under a
 name made here (:func:`screen`, ``copy_to``): a file changed after it was read,
 or one whose own name says something to whatever reads a list of names, is not
@@ -93,9 +100,18 @@ UNSAFE_METHOD = (
 SELF_CONTAINED = "are self-contained (they do not test the target)"
 HELPER_FILE = "read a payload or helper file (it is not handed to Nuclei)"
 MARKED = "are marked intrusive, dos or fuzz"
+NOT_LOADABLE = (
+    "lack what Nuclei requires of a template (a name, an author, a severity it knows, a plain id)"
+)
+DUPLICATE = "have the id of another template that runs (Nuclei runs one template for an id)"
 BELOW_FLOOR = "are below the severity this scan reports"
 # Left out, and no news: the scan never asked for what these would report.
 _NOT_ASKED_FOR = frozenset({NOT_HTTP, BELOW_FLOOR})
+
+# An id as Nuclei takes one: letters and digits, joined by single hyphens or
+# underscores. It does not load a template with any other (3.11.1), and says
+# nothing about it when it runs silent.
+_NUCLEI_ID = re.compile(r"(?:[A-Za-z0-9]+[-_])*[A-Za-z0-9]+")
 
 _KEY = re.compile(
     r"""^(?:([A-Za-z][A-Za-z0-9_-]*)|"([A-Za-z][A-Za-z0-9_-]*)"|'([A-Za-z][A-Za-z0-9_-]*)')\s*:(?:\s|$)"""
@@ -243,6 +259,25 @@ def _severity(info: Any) -> str:
     return name if name in SEVERITIES else "unknown"
 
 
+def _loadable(template: str, info: Any) -> bool:
+    """Whether Nuclei will load a template with this id and ``info``. One it
+    will not load is left out here and said: handed over, it would silently
+    not run, and the run would look as if it had loaded less than it was given.
+    (Checked against Nuclei 3.11.1: each of these keeps a template from
+    loading; a severity may be left out altogether.)"""
+    if not _NUCLEI_ID.fullmatch(template) or not isinstance(info, dict):
+        return False
+    name, author, severity = info.get("name"), info.get("author"), info.get("severity")
+    authors = author if isinstance(author, list) else [author]
+    if not isinstance(name, str) or not name.strip():
+        return False
+    if not authors or not all(isinstance(a, str) and a.strip() for a in authors):
+        return False
+    return severity is None or (
+        isinstance(severity, str) and severity.strip().lower() in (*SEVERITIES, "unknown")
+    )
+
+
 def _tags(info: Any) -> set[str]:
     value = info.get("tags") if isinstance(info, dict) else None
     items = value if isinstance(value, list) else str(value or "").split(",")
@@ -276,6 +311,8 @@ def judge(
         return UNSURE, template_id(text)
     found = doc["id"].strip()
     info = doc.get("info")
+    if not _loadable(found, info):
+        return NOT_LOADABLE, found
     if severities is not None and _severity(info) not in severities:
         return BELOW_FLOOR, found
     if doc.get("self-contained") not in (None, False):
@@ -329,6 +366,7 @@ def screen(
     written there as it was read, under a generated name: that directory is
     then what Nuclei is given, not the library."""
     out = Screened()
+    taken: set[str] = set()  # the ids of the templates that may run
     for root, dirs, files in os.walk(templates_dir):
         dirs.sort()
         for name in sorted(files):
@@ -348,6 +386,11 @@ def screen(
                     )
             except (OSError, UnicodeDecodeError):
                 why = UNSURE
+            if why is None and found in taken:
+                # Nuclei loads one template for an id and does not say which.
+                # The first in the library's order is the one handed over;
+                # the id itself runs, so it is not among those held back.
+                why, found = DUPLICATE, ""
             if why is not None or data is None:
                 why = why or UNSURE
                 out.refused[why] = out.refused.get(why, 0) + 1
@@ -361,4 +404,5 @@ def screen(
                 out.copies[copy] = path
             out.allowed.append(path)
             out.allowed_ids.append(found)
+            taken.add(found)
     return out
