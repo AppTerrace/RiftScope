@@ -85,3 +85,55 @@ def test_last_admin_is_protected(client: TestClient, make_user, login) -> None:
     assert client.patch(f"/api/users/{a2.id}", json={"is_active": False}).status_code == 200
     # a1 is now the only active admin; nobody may remove them.
     assert client.patch(f"/api/users/{a1.id}", json={"role": "Lead"}).status_code == 409
+
+
+def test_admin_deletes_a_user_with_no_history(client: TestClient, make_user, login) -> None:
+    admin = make_user(Role.ADMIN)
+    login(admin)
+    created = client.post(
+        "/api/users", json={"email": "invited@example.test", "role": "Tester"}
+    ).json()
+    assert client.delete(f"/api/users/{created['id']}").status_code == 204
+    emails = [u["email"] for u in client.get("/api/users").json()]
+    assert "invited@example.test" not in emails
+    # The deletion is on the record.
+    items = client.get("/api/audit", params={"action": "user.delete"}).json()["items"]
+    assert any(e["entity_id"] == created["id"] for e in items)
+    # The email is free again.
+    again = client.post("/api/users", json={"email": "invited@example.test", "role": "Tester"})
+    assert again.status_code == 201
+
+
+def test_user_with_history_cannot_be_deleted(
+    client: TestClient, make_user, make_project, login
+) -> None:
+    lead = make_user(Role.LEAD)
+    make_project()  # created by the first user: the lead
+    admin = make_user(Role.ADMIN)
+    login(admin)
+    r = client.delete(f"/api/users/{lead.id}")
+    assert r.status_code == 409
+    assert "Disable it instead" in r.json()["detail"]
+    assert any(u["id"] == str(lead.id) for u in client.get("/api/users").json())
+
+
+def test_signing_in_alone_does_not_block_deletion(client: TestClient, make_user, login) -> None:
+    # The audit log names its actors by email and has no key to users, so
+    # sign-ins stay readable after the account is gone.
+    admin = make_user(Role.ADMIN)
+    tester = make_user(Role.TESTER)
+    login(tester)
+    login(admin)
+    assert client.delete(f"/api/users/{tester.id}").status_code == 204
+    logins = client.get("/api/audit", params={"action": "auth.login"}).json()["items"]
+    assert any(e["actor_email"] == tester.email for e in logins)
+
+
+def test_delete_user_guards(client: TestClient, make_user, login) -> None:
+    admin = make_user(Role.ADMIN)
+    tester = make_user(Role.TESTER)
+    login(tester)
+    assert client.delete(f"/api/users/{admin.id}").status_code == 403
+    login(admin)
+    assert client.delete(f"/api/users/{admin.id}").status_code == 409
+    assert client.delete("/api/users/00000000-0000-0000-0000-000000000000").status_code == 404
