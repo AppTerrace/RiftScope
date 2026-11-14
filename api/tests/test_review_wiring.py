@@ -201,3 +201,15 @@ def test_a_plan_the_ai_planner_drafts_carries_what_it_was_made_from(
 
     scan = db.query(Scan).filter(Scan.target_id == target.id).one()
     assert scan.plan.get(plan_basis.KEY), "the plan has no fingerprint to compare at approval"
+
+
+def test_a_link_left_alone_because_it_changes_something_is_not_a_lost_request() -> None:
+    """The client declines a link such as /cart/delete by design. A check that
+    met one has not been refused anything: it is complete."""
+    from app.scanning.transport import ACTION_LINK_SKIPPED, RequestRecord
+
+    declined = RequestRecord("http://t/cart/delete", "GET", False, None, [ACTION_LINK_SKIPPED])
+    answered = RequestRecord("http://t/", "GET", True, 200)
+    assert runner._unseen([answered, declined]) == ""
+    lost = RequestRecord("http://t/x", "GET", False, None, ["outside the authorization window"])
+    assert "refused" in runner._unseen([answered, lost])

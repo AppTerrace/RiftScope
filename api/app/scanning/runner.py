@@ -83,6 +83,7 @@ from app.scanning.proxy_thread import ProxyThread
 from app.scanning.stages import RunStages
 from app.scanning.target_rate import limiter as target_limiter
 from app.scanning.transport import (
+    ACTION_LINK_SKIPPED,
     TLS_LEGACY_VERSIONS,
     RequestBudgetExhausted,
     RequestRecord,
@@ -647,7 +648,7 @@ def live_request_writer(sessionmaker) -> tuple[Callable[[ScanRequest], None], Ca
 
 
 # A request the client declined by design, not one the check lost.
-_BY_DESIGN = ("logout link skipped", "excluded path skipped")
+_BY_DESIGN = ("logout link skipped", "excluded path skipped", ACTION_LINK_SKIPPED)
 # Answers that are about the scanner, or about the moment, rather than about
 # what was asked for.
 _RATE_LIMITED = 429
