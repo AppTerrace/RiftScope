@@ -664,7 +664,7 @@ def check_tls_certificate(
                     _finding(
                         "No modern cipher suite is accepted",
                         f"The server refuses the handshake a current client offers ({refused}) "
-                        f"and completes one only with {shake.cipher}"
+                        f"and, offered every suite there is, completes one with {shake.cipher}"
                         + (
                             ", which gives no real protection: anyone on the network path "
                             "can read or alter the session."
