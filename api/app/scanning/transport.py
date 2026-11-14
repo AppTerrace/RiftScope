@@ -51,6 +51,7 @@ from datetime import UTC, datetime
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from app.scanning.actions import action_word
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.policy import EgressContext, evaluate
 from app.scanning.ratelimit import RateLimiter
@@ -93,6 +94,12 @@ RESOLVE_TTL = 30.0
 # carry (one request in ten seconds); short enough to hold nothing open on a
 # target the scan has finished with.
 KEEPALIVE_SECONDS = 30.0
+
+
+# How a request to a state-changing link, declined by design, is recorded in
+# the request log.
+ACTION_LINK_SKIPPED = "state-changing link skipped"
+_ACTION_LINK = "state-changing link"
 
 
 class EgressDenied(Exception):
@@ -1103,12 +1110,23 @@ class ScopedHttpClient:
         body than a page needs — never more than MAX_LARGE_BODY_BYTES."""
         method = method.upper()
         self._halt_guard()
-        if self.would_skip(url) == "logout link":
+        skip = self.would_skip(url)
+        if skip == "logout link":
             # Never follow a logout/session-ending link during a scan.
             self._record(
                 RequestRecord(self._scrub(url), method, False, None, ["logout link skipped"])
             )
             raise EgressDenied(url, ["authentication: logout link skipped to keep the session"])
+        if skip is not None and skip.startswith(_ACTION_LINK):
+            # A link that does something each time it is asked for is left
+            # alone by the crawl and by every probe alike: a check sends the
+            # same URL some forty times over.
+            self._record(
+                RequestRecord(self._scrub(url), method, False, None, [ACTION_LINK_SKIPPED])
+            )
+            raise EgressDenied(
+                url, [f"{skip}: not requested without the destructive authorization"]
+            )
         # A state-changing method is allowed only for an explicitly authorized
         # destructive scan; everything else stays non-destructive by default.
         authorized_destructive = method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
@@ -1272,12 +1290,22 @@ class ScopedHttpClient:
 
     def would_skip(self, url: str) -> str | None:
         """Why the client would refuse ``url`` before any policy check — "excluded
-        path" or "logout link" — or None. The crawl asks first, so it does not
-        queue (or log a refusal for) links it will never be allowed to follow."""
+        path", "logout link" or "state-changing link (word)" — or None. The
+        crawl asks first, so it does not queue (or log a refusal for) links it
+        will never be allowed to follow."""
         if path_is_excluded(url, self.excluded_paths) is not None:
             return "excluded path"
         if self.auth is not None and self.auth.should_skip(url):
             return "logout link"
+        if not self.ctx.allow_destructive:
+            # A scan asks with GET and takes GET for reading. A link named for
+            # what it does (/cart/add, ?delete=1) is not read by asking.
+            try:
+                word = action_word(url)
+            except ValueError:  # not a URL that can be taken apart
+                word = None
+            if word is not None:
+                return f"{_ACTION_LINK} ({word})"
         return None
 
     def _decorate(self, url: str, own: dict[str, str] | None) -> tuple[str, dict[str, str]]:

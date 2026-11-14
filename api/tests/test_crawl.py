@@ -120,13 +120,14 @@ def test_crawl_follows_links_and_get_forms_within_the_origin() -> None:
     # GET only, the page as linked, nothing off the origin, no static files,
     # nothing behind a POST form, nothing deeper than two links.
     assert {r.method for r in client.records} == {"GET"}
+    # Pages that take parameters are fetched before those that do not.
     assert _requested(client) == [
         "/",
         "/robots.txt",
         "/sitemap.xml",
-        "/about",
         "/products?page=2&sort=name",
         "/search",
+        "/about",
         "/about/team",
     ]
     assert crawler.skipped == {"off-origin": 3, "static file": 2}
@@ -138,7 +139,8 @@ def test_crawl_reads_robots_and_the_sitemap() -> None:
     robots = (
         "User-agent: *\nAllow: /public/\nAllow: /wild/*\nDisallow: /hidden/\n"
         f"Sitemap: {BASE}/maps/main.xml\nSitemap: https://cdn.example.net/sitemap.xml\n"
-        f"Sitemap: {BASE}/maps/third.xml\n"
+        f"Sitemap: {BASE}/maps/third.xml\nSitemap: {BASE}/maps/fourth.xml\n"
+        f"Sitemap: {BASE}/maps/fifth.xml\n"
     )
     pages = {
         "": page("<p>home, no links</p>"),
@@ -162,11 +164,13 @@ def test_crawl_reads_robots_and_the_sitemap() -> None:
     crawler, client = _crawl(pages)
     assert list(crawler.pages) == ["/", "/public/", "/from-default", "/from-map"]
     assert crawler.params_for("/from-default") == ("a", "b")
-    # robots.txt, /sitemap.xml and ONE sitemap robots.txt names: the seed cap.
+    # robots.txt and four sitemaps (/sitemap.xml, then the ones robots.txt
+    # names, in its order): the seed cap.
     assert crawler.seed_requests == SEED_REQUESTS
     requested = _requested(client)
+    assert "/maps/fourth.xml" in requested
     assert (
-        "/maps/third.xml" not in requested and "/hidden/" not in requested
+        "/maps/fifth.xml" not in requested and "/hidden/" not in requested
     )  # Disallow is not a map
     assert "/wild/*" not in requested
 

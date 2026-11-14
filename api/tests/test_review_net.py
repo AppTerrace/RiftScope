@@ -37,11 +37,14 @@ from app.scanning.auth import (
     find_bearer_token,
     login_form_action,
 )
+from app.scanning.crawl import SEED_REQUESTS, Crawler, path_template
 from app.scanning.policy import EgressContext, evaluate, ip_category
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import (
+    ACTION_LINK_SKIPPED,
     MAX_RELOGINS,
+    EgressDenied,
     RequestBudgetExhausted,
     ScanHalted,
     ScopedHttpClient,
@@ -1606,3 +1609,176 @@ def test_many_gzip_members_are_still_held_to_the_cap(no_outbound_proxy) -> None:
             assert len(client.get(target.url("/"), max_body=10**9).text) == 2 * 1024 * 1024
     finally:
         target.close()
+
+
+# ── The crawl ────────────────────────────────────────────────────────────────
+
+_HTML = {"content-type": "text/html"}
+_XML = {"content-type": "application/xml"}
+
+
+def _crawl(site: dict, *, max_pages: int = 30, max_depth: int = 2, **client_kw):
+    """Crawl ``site`` (path-and-query -> (status, headers, body)) through a
+    scoped client; returns the crawler and what was requested, in order."""
+    requested: list[str] = []
+
+    def sender(method, url, timeout, headers, body):
+        key = url.removeprefix(BASE) or "/"
+        requested.append(key)
+        return site.get(key, (404, _HTML, "not found"))
+
+    client = _client(sender, **client_kw)
+
+    def fetch(url: str):
+        try:
+            return client.get(url)
+        except Exception:  # noqa: BLE001 — a refusal is "no answer" to the crawl
+            return None
+
+    crawler = Crawler(
+        BASE + "/", fetch, max_pages=max_pages, max_depth=max_depth, skip=client.would_skip
+    )
+    crawler.run()
+    return crawler, requested, client
+
+
+def _links(*hrefs: str) -> tuple[int, dict[str, str], str]:
+    return 200, _HTML, "<html>" + "".join(f'<a href="{h}">x</a>' for h in hrefs) + "</html>"
+
+
+def test_a_page_that_redirects_to_itself_with_a_query_is_still_read() -> None:
+    """``/`` answered with a redirect to ``/?lang=en``: the path was already
+    known, so nothing more was fetched than ``/``, robots.txt and the sitemap."""
+    site = {
+        "/": (302, {"location": "/?lang=en"}, ""),
+        "/?lang=en": _links("/products", "/shop"),
+        "/shop": (301, {"location": "/shop?session=new"}, ""),
+        "/shop?session=new": _links("/shop/item"),
+        "/products": _links(),
+        "/shop/item": _links(),
+    }
+    crawler, requested, _client_ = _crawl(site)
+    assert requested[:2] == ["/", "/?lang=en"]
+    assert {"/products", "/shop", "/shop?session=new", "/shop/item"} <= set(requested)
+    # The address it was redirected to is the page's from then on.
+    assert crawler.pages["/shop"].url == BASE + "/shop?session=new"
+    assert crawler.pages["/shop"].params == ["session"] and crawler.pages["/shop"].answered_ok
+    assert [p.path for p in crawler.checkable()] == ["/products", "/shop", "/shop/item"]
+
+
+def test_a_page_that_keeps_redirecting_to_itself_is_followed_once() -> None:
+    hops = itertools.count()
+
+    def sender(method, url, timeout, headers, body):
+        if "robots" in url or "sitemap" in url:
+            return 404, _HTML, ""
+        return 302, {"location": f"/?hop={next(hops)}"}, ""
+
+    client = _client(sender)
+    crawler = Crawler(BASE + "/", client.get, max_pages=30, max_depth=2, skip=client.would_skip)
+    crawler.run()
+    assert crawler.fetched == 2 and crawler.finished
+    # And the follow-up is a page fetch like any other: the cap holds.
+    capped = Crawler(BASE + "/", _client(sender).get, max_pages=1, max_depth=2)
+    capped.run()
+    assert capped.fetched == 1
+
+
+def test_a_sitemap_index_is_read_as_sitemaps_not_as_pages() -> None:
+    index = "".join(
+        f"<sitemap><loc>{BASE}/sitemap-{n}.xml</loc></sitemap>" for n in ("posts", "pages", "tags")
+    )
+    site = {
+        "/": _links(),
+        "/robots.txt": (200, {"content-type": "text/plain"}, "Sitemap: /sitemap_index.xml\n"),
+        "/sitemap_index.xml": (
+            200,
+            _XML,
+            f"<sitemapindex>{index}<sitemap><loc>https://cdn.example.net/s.xml</loc></sitemap>"
+            "</sitemapindex>",
+        ),
+        "/sitemap-posts.xml": (
+            200,
+            _XML,
+            f"<urlset><url><loc>{BASE}/post/first</loc></url></urlset>",
+        ),
+        "/sitemap-pages.xml": (200, _XML, f"<urlset><url><loc>{BASE}/about</loc></url></urlset>"),
+        "/sitemap-tags.xml": (200, _XML, f"<urlset><url><loc>{BASE}/tag/x</loc></url></urlset>"),
+        "/post/first": _links(),
+        "/about": _links(),
+    }
+    crawler, requested, _client_ = _crawl(site)
+    assert [p.path for p in crawler.checkable()] == ["/post/first", "/about"]
+    assert not any(path.endswith(".xml") for path in crawler.pages)
+    # Bounded: robots.txt and four sitemap documents, the index among them.
+    assert crawler.seed_requests == SEED_REQUESTS == 5
+    assert "/sitemap-tags.xml" not in requested and "/tag/x" not in crawler.pages
+    assert not any("cdn.example.net" in url for url in requested)
+
+
+def test_links_named_for_what_they_do_are_not_followed_or_probed() -> None:
+    """``/cart/add?item=5`` and ``/users/5/delete`` change something each time
+    they are asked for; a crawl asked once and the probes forty times more."""
+    home = (
+        200,
+        _HTML,
+        '<a href="/cart/add?item=5">add</a><a href="/users/5/delete">delete</a>'
+        '<a href="/news?unsubscribe=1">u</a><a href="/items?action=remove&id=3">r</a>'
+        '<a href="/address">address</a><a href="/docs/delete-account.html">doc</a>'
+        '<a href="/items?page=2">items</a>'
+        '<form action="/items"><input name="q"><input name="delete"></form>',
+    )
+    site = {"/": home, "/address": _links(), "/items?page=2": _links(), "/news": _links()}
+    crawler, requested, client = _crawl(site)
+    assert sorted(crawler.pages) == ["/", "/address", "/docs/delete-account.html", "/items"]
+    acting = ("/cart/add?item=5", "/users/5/delete", "/news?unsubscribe=1")
+    assert not any(r in acting or "action=remove" in r for r in requested)
+    # Neither queued nor logged as a refusal ...
+    assert all(r.allowed for r in client.records)
+    assert crawler.skipped == {
+        "state-changing link (add)": 1,
+        "state-changing link (delete)": 1,
+        "state-changing link (unsubscribe)": 1,
+        "state-changing link (remove)": 1,
+    }
+    # ... and a parameter whose name is the action is not handed to the probes.
+    assert crawler.params_for("/items") == ("page", "q")
+    # A check that asks for such a link all the same is refused, and the
+    # refusal is recorded as one made by design.
+    with pytest.raises(EgressDenied, match=r"state-changing link \(delete\)"):
+        client.get(BASE + "/users/5/delete")
+    assert client.records[-1].reasons == [ACTION_LINK_SKIPPED] == ["state-changing link skipped"]
+    assert not client.records[-1].allowed and len(requested) == len(client.records) - 1
+
+
+def test_a_scan_with_the_destructive_authorization_follows_them() -> None:
+    site = {"/": _links("/cart/add?item=5"), "/cart/add?item=5": _links()}
+    crawler, requested, client = _crawl(site, ctx=_ctx(allow_destructive=True))
+    assert "/cart/add?item=5" in requested and crawler.skipped == {}
+    assert client.would_skip(BASE + "/users/5/delete") is None
+
+
+def test_a_listing_does_not_take_the_whole_page_cap() -> None:
+    """Two hundred ``/product/N`` links took all thirty pages; ``/search``,
+    ``/account/settings`` and ``/admin/login`` were never fetched."""
+    listing = [f"/product/{n}" for n in range(200)]
+    listing += [f"/order/{n:08x}-aaaa-4bbb-8ccc-0123456789ab/items" for n in range(50)]
+    home = (
+        200,
+        _HTML,
+        "".join(f'<a href="{href}">x</a>' for href in listing)
+        + '<a href="/account/settings">s</a><a href="/admin/login">a</a>'
+        '<form action="/search"><input name="q"></form>',
+    )
+    crawler, requested, _client_ = _crawl({"/": home}, max_pages=30)
+    pages = [r for r in requested if r not in ("/", "/robots.txt", "/sitemap.xml")]
+    # The page that takes input first; then a few of each kind, and the rest.
+    assert pages[0] == "/search"
+    assert sorted(pages[1:]) == sorted(
+        ["/product/0", "/product/1", "/product/2", "/account/settings", "/admin/login"]
+        + listing[200:203]
+    )
+    assert crawler.skipped == {"more of the same kind of page": 197 + 47}
+    assert crawler.finished and not crawler.truncated
+    assert path_template("/product/17/reviews/3") == "/product/{n}/reviews/{n}"
+    assert path_template("/v2/about") == "/v2/about"
