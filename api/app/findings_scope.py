@@ -17,7 +17,6 @@ among the current findings, or a narrower scan would silently empty them.
 from __future__ import annotations
 
 import uuid
-from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -26,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.apk.scope import ApkScope
 from app.enums import LatestRun, ScanEngine, ScanStatus, Severity, TestClass
 from app.models import Finding, Scan
+from app.urls import endpoint_identity
 
 _SEVERITY_RANK = {
     s: i
@@ -63,7 +63,82 @@ def latest_scans(db: Session, target_ids: set[uuid.UUID]) -> dict[uuid.UUID, Sca
 
 
 def _path(url_or_path: str) -> str:
-    return (urlsplit(url_or_path).path or "/").rstrip("/") or "/"
+    """The page an address or a finding's endpoint names, written one way
+    (:func:`app.urls.endpoint_identity`, the same rule a finding is matched by)."""
+    return endpoint_identity(url_or_path, keep_query=False)
+
+
+# Checks whose findings are each about one entry of an editable probe list: the
+# path probed is the finding's endpoint.
+_PROBED_PATHS = frozenset({TestClass.DIRECTORY_LISTING.value, TestClass.SENSITIVE_FILES.value})
+# …and those that try each name of an editable list of parameters on a page.
+_PROBED_PARAMS = frozenset({TestClass.INPUT_REFLECTION.value, TestClass.OPEN_REDIRECT.value})
+_WEAK_VALUE = " (weak value)"
+
+
+def _asked_about(scan: Scan, entry: dict, f: Finding) -> bool:
+    """Was the rule or probe that reports ``f`` part of the run? A check's
+    coverage entry names what it ran with (the header rules in force, the
+    paths or parameter names of its probe list). A header rule switched off,
+    or a path taken out of a list, reported nothing whatever the site does:
+    its earlier findings were not asked about, which is not "gone". An entry
+    from before this was recorded says nothing, and is read as before."""
+    tc = f.test_class
+    rules = entry.get("rules")
+    if tc == TestClass.SECURITY_HEADERS.value and rules is not None:
+        return (f.param or "").removesuffix(_WEAK_VALUE) in rules
+    paths = entry.get("paths")
+    if paths is not None and (
+        tc in _PROBED_PATHS or (tc == TestClass.API_EXPOSURE.value and f.param == "api-docs")
+    ):
+        return _path(f.endpoint or "/") in {_path(str(p)) for p in paths}
+    params = entry.get("params")
+    if params is not None and tc in _PROBED_PARAMS:
+        if f.param in params:
+            return True
+        # A name the crawl read off that page was tried there as well.
+        seen = ((scan.engines or {}).get("crawl") or {}).get("params") or {}
+        here = _path(f.endpoint or "/")
+        return any(f.param in names for page, names in seen.items() if _path(str(page)) == here)
+    return True
+
+
+def _addresses(scan: Scan, entry: dict) -> list[str]:
+    """The addresses an engine was given beside the base URL: the approved
+    functions of a scoped scan. The run records them; for a scan from before
+    it did, they are read off the plan (a path is taken up to its first
+    placeholder, as the engines are given it)."""
+    given = entry.get("addresses")
+    if given is None:
+        given = []
+        for ep in (scan.plan or {}).get("scoped_endpoints", []) or []:
+            path = str(ep.get("path", "") if isinstance(ep, dict) else ep)
+            if "{" in path:
+                path = path[: path.index("{")].rsplit("/", 1)[0]
+            if path.strip("/"):
+                given.append("/" + path.lstrip("/"))
+    return [_path(str(a)) for a in given]
+
+
+def _engine_looked_there(scan: Scan, entry: dict, f: Finding) -> bool:
+    """Did an external engine look where ``f`` was found? Given only the base
+    URL it takes the site from there (ZAP's spider, a template's own paths),
+    as it always did. A scan scoped to approved functions gives it those
+    addresses and nothing is followed from them, so a finding anywhere else
+    was not looked for. A template appends its own path to the address it is
+    given, so for Nuclei "there" includes what lies under a function's
+    address; what lies under the base URL alone is not counted, because it may
+    as well have come from a function an earlier scan was scoped to."""
+    given = _addresses(scan, entry)
+    if not given:
+        return True
+    where = _path(f.endpoint or "/")
+    base = _path(scan.target.base_url) if scan.target is not None else "/"
+    if where == base or where in given:
+        return True
+    return f.test_class == TestClass.NUCLEI.value and any(
+        where.startswith(a.rstrip("/") + "/") for a in given
+    )
 
 
 def could_reobserve(scan: Scan, f: Finding) -> bool:
@@ -76,21 +151,41 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
     entry = (scan.engines or {}).get(tc) or {}
     if entry.get("available") is False or entry.get("complete") is False:
         return False  # the check (or engine) did not run to the end
-    # A template the run held back (it speaks more than HTTP) was not run, so
-    # what it reported before was not looked for this time.
-    held_back = entry.get("held_back_templates") or ()
-    if tc == TestClass.NUCLEI.value and f.param and f.param.split(":", 1)[0] in held_back:
-        return False
+    # A template the run held back (it speaks more than HTTP), or one that is
+    # no longer in the library (removed or renamed by an update), was not run,
+    # so what it reported before was not looked for this time.
+    if tc == TestClass.NUCLEI.value and f.param:
+        template = f.param.split(":", 1)[0]
+        not_run = (
+            *(entry.get("held_back_templates") or ()),
+            *(entry.get("absent_templates") or ()),
+        )
+        if template in not_run:
+            return False
+    # The profile's severity floor is applied to what the engine says, before
+    # anything is stored. A person may since have rated the finding higher:
+    # the engine's Low was still dropped by a High-and-up scan.
     floor = _SEVERITY_RANK.get(scan.severity_floor, 0)
-    if _SEVERITY_RANK.get(f.severity, 0) < floor:
+    if _SEVERITY_RANK.get(getattr(f, "engine_severity", None) or f.severity, 0) < floor:
         return False  # the profile's severity floor would have dropped it
-    if tc in _HOST_LEVEL or tc in _ENGINES:
+    # Seen only with a session so far: a run that had none, or lost it, was
+    # shown another site.
+    if getattr(f, "seen_authenticated", None) and (
+        entry.get("authenticated") is False or entry.get("session_state") == "lost"
+    ):
+        return False
+    if not _asked_about(scan, entry, f):
+        return False
+    if tc in _HOST_LEVEL:
         return True
+    if tc in _ENGINES:
+        return _engine_looked_there(scan, entry, f)
     # Per-page checks only see the URLs the run visited: the base URL, any
     # Focus-scoped endpoints, and any pages a crawl discovered.
     visited = {_path(scan.target.base_url)} if scan.target is not None else {"/"}
     for ep in (scan.plan or {}).get("scoped_endpoints", []) or []:
-        if isinstance(ep, dict) and ep.get("path"):
+        # A path with a placeholder is not an address: the checks leave it out.
+        if isinstance(ep, dict) and ep.get("path") and "{" not in str(ep["path"]):
             visited.add(_path("/" + str(ep["path"]).lstrip("/")))
     # …and the pages an opted-in crawl found and handed to the per-page checks.
     crawled = ((scan.engines or {}).get("crawl") or {}).get("pages") or []

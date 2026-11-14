@@ -47,7 +47,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import ColumnElement, and_, delete, or_, select
 from sqlalchemy.orm import Session
 
-from app import suppressions, triage
+from app import audit, suppressions, triage
 from app.enums import (
     BASELINE_TEST_CLASSES,
     DestructiveClass,
@@ -89,6 +89,7 @@ from app.scanning.transport import (
     ScopedHttpClient,
     _merge_headers,
 )
+from app.urls import endpoint_identity
 
 log = logging.getLogger("riftscope.scan")
 
@@ -331,6 +332,14 @@ class ScanOutcome:
     partial_reason: str = ""
     # The stages the run went through (app/scanning/stages.py).
     timeline: list[dict] = field(default_factory=list)
+    # New findings a false-positive rule marked, and new High or Critical ones
+    # a rule matched but left open for a person (app/suppressions.py).
+    findings_suppressed: int = 0
+    findings_rule_suggested: int = 0
+    # Audit entries the store owes (the arguments of ``audit.record``): written
+    # once the scan's own row has been written, so that the audit log's lock is
+    # the last one this transaction takes.
+    audit_events: list[dict] = field(default_factory=list)
 
 
 def build_context(
@@ -537,15 +546,19 @@ def live_request_writer(sessionmaker) -> tuple[Callable[[ScanRequest], None], Ca
 
 # A request the client declined by design, not one the check lost.
 _BY_DESIGN = ("logout link skipped", "excluded path skipped")
+# Answers that are about the scanner, or about the moment, rather than about
+# what was asked for.
+_RATE_LIMITED = 429
+_UNAVAILABLE = frozenset({502, 503, 504})
+_LOGGED_OUT = 401
+_NO_SESSION = frozenset({401, 403})
 
 
-def _unseen(records: list[RequestRecord], silence_is_an_answer: bool = False) -> str:
-    """Why a check that ran to its end still did not see everything it asked
-    for ("" = every request was answered). A request refused by the egress
+def _not_answered(records: list[RequestRecord], silence_is_an_answer: bool = False) -> list[str]:
+    """Requests of a check that looked at nothing: refused by the egress
     policy (the window closed under the run, an address stopped resolving to
     somewhere allowed) or left unanswered (a timeout, a reset, a WAF that
-    started dropping the scanner) looked at nothing: the check then reports
-    less than is there, and what it reported before must not read as gone."""
+    started dropping the scanner)."""
     refused = [r for r in records if not r.allowed and not any(m in r.reasons for m in _BY_DESIGN)]
     unanswered = [
         r
@@ -565,7 +578,143 @@ def _unseen(records: list[RequestRecord], silence_is_an_answer: bool = False) ->
     if unanswered:
         why = (unanswered[0].reasons[0] if unanswered[0].reasons else "no response")[:160]
         parts.append(f"{len(unanswered)} of {len(records)} request(s) got no answer ({why})")
-    return "; ".join(parts)
+    return parts
+
+
+def _turned_away(
+    records: list[RequestRecord],
+    authenticated: bool = False,
+    pages: frozenset[str] | set[str] = frozenset(),
+) -> list[str]:
+    """Answers of a check that were not a look at what it asked for:
+
+    - 429 is the target declining to answer this client. Each one is a request
+      that did not look.
+    - 502, 503 and 504 are a gateway speaking for an application that is not
+      there. A few of them to a probe are the application's own doing, and
+      some checks report exactly that; when they are at least half of what the
+      check was answered, the target was down (or a WAF had closed the door)
+      and the check saw the outage, not the site.
+    - On a scan that carries a session, being treated as someone without one:
+      401 for at least half of the answers, or 401 or 403 for at least half
+      of the pages the check was run on (``pages``: the base URL, the scoped
+      endpoints, what the crawl found). The run was approved to test those
+      pages as a signed-in user and was not shown them. A 403 to a probe is
+      not that: a dotfile the server denies to everyone, or a foreign Origin
+      it refuses, is the answer the probe was after, with a session or
+      without. And on a scan without a session a 401 or 403 is simply what
+      an anonymous visitor gets, and stays an answer."""
+    # Answers that carry an HTTP status (a TLS probe logs 0).
+    answered = [r for r in records if r.allowed and r.got_answer and r.status]
+    limited = [r for r in answered if r.status == _RATE_LIMITED]
+    down = [r for r in answered if r.status in _UNAVAILABLE]
+    parts: list[str] = []
+    if limited:
+        parts.append(f"{len(limited)} of {len(records)} request(s) were rate-limited (429)")
+    if down and 2 * len(down) >= len(answered):
+        codes = ", ".join(str(c) for c in sorted({r.status for r in down if r.status}))
+        parts.append(
+            f"{len(down)} of {len(records)} request(s) were answered {codes}: "
+            "the target was unavailable"
+        )
+    if authenticated:
+        logged_out = [r for r in answered if r.status == _LOGGED_OUT]
+        shown = [r for r in answered if r.url in pages]
+        refused = [r for r in shown if r.status in _NO_SESSION]
+        if (logged_out and 2 * len(logged_out) >= len(answered)) or (
+            refused and 2 * len(refused) >= len(shown)
+        ):
+            shut_out = len({id(r) for r in (*logged_out, *refused)})
+            parts.append(
+                f"{shut_out} of {len(records)} request(s) were answered as logged out "
+                "or forbidden (401 or 403)"
+            )
+    return parts
+
+
+def _unseen(
+    records: list[RequestRecord],
+    silence_is_an_answer: bool = False,
+    authenticated: bool = False,
+    pages: frozenset[str] | set[str] = frozenset(),
+) -> str:
+    """Why a check that ran to its end still did not see everything it asked
+    for ("" = every request was answered, and with the site). The check then
+    reports less than is there, and what it reported before must not read as
+    gone. See :func:`_not_answered` and :func:`_turned_away`."""
+    return "; ".join(
+        (
+            *_not_answered(records, silence_is_an_answer),
+            *_turned_away(records, authenticated, pages),
+        )
+    )
+
+
+def _templated_note(paths: list[str]) -> str:
+    """The coverage note for scoped paths the built-in checks did not request."""
+    if not paths:
+        return ""
+    shown = ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+    return (
+        f"{len(paths)} scoped path(s) with a placeholder were not requested "
+        f"(nothing says what to put in it): {shown}"
+    )
+
+
+# Characters PostgreSQL stores in neither text nor JSON: NUL, and half of a
+# surrogate pair. A target can put either in a page.
+_UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
+
+
+def _storable(value):
+    """``value`` — text, or JSON made of dicts, lists and text — without the
+    characters the database refuses. The same rule the finding's own text gets
+    when it is normalized; this is for what the run writes beside the findings
+    (coverage, the timeline, reference links, its error)."""
+    if isinstance(value, str):
+        return _UNSTORABLE.sub("", value)
+    if isinstance(value, dict):
+        return {_storable(k): _storable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_storable(v) for v in value]
+    return value
+
+
+# A probe list longer than this is not written into the scan's coverage (it is
+# returned with every scan); the check's findings are then read as before.
+MAX_RECORDED_KEYS = 2000
+
+
+def _keys_in_force(tc: TestClass, ctx: checks.CheckContext) -> dict[str, list[str]]:
+    """What an editable check ran with, for its coverage entry: the header
+    rules in force, the paths or the parameter names of its probe list. A rule
+    switched off or an entry removed reports nothing whatever the site does —
+    with this on record, its earlier findings read "not checked", not "no
+    longer observed" (app/findings_scope.py)."""
+    wl = ctx.wordlists
+    keys: dict[str, list[str]] = {}
+    if tc == TestClass.SECURITY_HEADERS:
+        keys["rules"] = [r.header for r in ctx.header_rules]
+    elif tc == TestClass.DIRECTORY_LISTING:
+        keys["paths"] = list(wl.dirs)
+    elif tc == TestClass.SENSITIVE_FILES:
+        keys["paths"] = [path for path, _ in wl.sensitive_files]
+    elif tc == TestClass.API_EXPOSURE:
+        keys["paths"] = [path for path, _ in wl.api_docs]
+    elif tc == TestClass.INPUT_REFLECTION:
+        keys["params"] = list(wl.reflection_params)
+    elif tc == TestClass.OPEN_REDIRECT:
+        keys["params"] = list(wl.redirect_params)
+    return {k: v for k, v in keys.items() if len(v) <= MAX_RECORDED_KEYS}
+
+
+# What a failed run had sent, kept for the scan row: (requests made, requests
+# blocked). Written when the run ends, however it ends.
+_TRAFFIC: dict[uuid.UUID, tuple[int, int]] = {}
+
+
+def _note_traffic(scan_id: uuid.UUID, client: ScopedHttpClient) -> None:
+    _TRAFFIC[scan_id] = (client.request_count, sum(1 for r in client.records if not r.allowed))
 
 
 # How an engine's own report says it did not get through its whole run.
@@ -818,6 +967,8 @@ def _run_scan(
         **tsettings.client_options(),
     )
     cleanup.callback(client.close)
+    # However the run ends, what it had sent is on record for the scan row.
+    cleanup.callback(_note_traffic, scan_id, client)
     if auth_session is not None:
         request_log.check = stage.LOGIN_KEY
         stages.begin(stage.LOGIN_KEY, stage.AUTH)
@@ -846,6 +997,21 @@ def _run_scan(
     partial: list[str] = []
     # Checks that ran to the end without seeing everything they asked for.
     unseen: list[str] = []
+    # …and those that were answered, but not with the site: turned away by a
+    # rate limit, an outage, or as someone who is not signed in.
+    turned_away: list[str] = []
+    # Scoped paths with a placeholder (``/users/{id}``), which the built-in
+    # checks do not request: asked for as written, the braces are a page that
+    # does not exist, and what its 404 lacks would be filed under the function.
+    templated = list(
+        dict.fromkeys(
+            str(ep.get("path", "")) if isinstance(ep, dict) else str(ep)
+            for ep in scoped
+            if "{" in (str(ep.get("path", "")) if isinstance(ep, dict) else str(ep))
+        )
+    )
+    # Per check: the addresses it was run on, beyond its own requests.
+    pages_given: dict[str, list[str]] = {}
 
     # An opted-in crawl (never on a Focus scan — the planner leaves it out).
     # Every fetch is the shared page fetch through the scan's client, so the
@@ -895,23 +1061,43 @@ def _run_scan(
         return page_contexts[path]
 
     def run_baseline(tc: TestClass) -> None:
+        given = pages_given.setdefault(tc.value, [])
         base_ctx = context_for(urlsplit(target.base_url).path or "/")
         for rf in checks.iter_check(tc, client, target.base_url, base_ctx):
             raw_pairs.append((rf, None))
         if tc in checks.HOST_LEVEL_CHECKS:
             return  # host-wide probes: nothing new to ask per endpoint
+        given.append(target.base_url)
         for ep in scoped:
             path = ep.get("path", "") if isinstance(ep, dict) else str(ep)
+            if "{" in path:
+                continue  # a placeholder is not an address (see ``templated``)
             fid = ep.get("function_id") if isinstance(ep, dict) else None
             url = target.base_url.rstrip("/") + "/" + path.lstrip("/")
             func_id = uuid.UUID(fid) if fid else None
+            given.append(url)
             for rf in checks.iter_check(tc, client, url, check_ctx):
                 raw_pairs.append((rf, func_id))
         # Pages the crawl discovered: checked like scoped endpoints, with no
         # function to trace to.
         for page in crawler.checkable() if crawler is not None else ():
+            given.append(page.url)
             for rf in checks.iter_check(tc, client, page.url, context_for(page.path)):
                 raw_pairs.append((rf, None))
+
+    def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
+        """Every answer the check went by: the requests it sent, and the pages
+        it was run on that an earlier check or the crawl had already fetched —
+        the header-reading checks share one fetch of a page, and the one that
+        read a 503 from the cache has looked at as little as the one that was
+        sent it."""
+        sent = list(client.records[before:])
+        asked = {r.url for r in sent}
+        for url in pages_given.get(tc.value, ()):
+            page = check_ctx.pages.get(url)
+            if page is not None and url not in asked:
+                sent.append(RequestRecord(url, "GET", True, page.status))
+        return sent
 
     try:
         budget_spent = False
@@ -957,11 +1143,22 @@ def _run_scan(
                 run_baseline(tc)
                 finished.add(tc.value)
                 # Ran to its end — but did it see what it asked for?
-                lost = _unseen(client.records[before:], tc in checks.SILENCE_IS_AN_ANSWER)
-                missed = "; ".join(x for x in (lost, *check_ctx.gaps[gaps_before:]) if x)
-                if missed:
-                    check_detail[tc.value] = f"Incomplete — {missed}"
-                    unseen.append(tc.value)
+                lost = [
+                    *_not_answered(client.records[before:], tc in checks.SILENCE_IS_AN_ANSWER),
+                    *(x for x in check_ctx.gaps[gaps_before:] if x),
+                ]
+                # …and was what it saw the site?
+                away = _turned_away(
+                    answers_for(tc, before),
+                    auth_session is not None,
+                    set(pages_given.get(tc.value, ())),
+                )
+                if lost or away:
+                    check_detail[tc.value] = "Incomplete — " + "; ".join((*lost, *away))
+                    if lost:
+                        unseen.append(tc.value)
+                    if away:
+                        turned_away.append(tc.value)
             except RequestBudgetExhausted as e:
                 budget_spent = True
                 check_detail[tc.value] = f"stopped — the request budget of {e.limit} was reached"
@@ -984,12 +1181,18 @@ def _run_scan(
                         failed=tc.value in check_failed, detail=check_detail.get(tc.value, "")
                     ),
                     requests=check_requests[tc.value],
-                    detail=check_detail.get(tc.value, ""),
+                    detail=check_detail.get(tc.value, "")
+                    or ("" if tc in checks.HOST_LEVEL_CHECKS else _templated_note(templated)),
                 )
 
         if unseen:
             partial.append(
                 "requests were refused or went unanswered in: " + ", ".join(sorted(unseen))
+            )
+        if turned_away:
+            partial.append(
+                "the target turned requests away (rate limit, outage or no session) in: "
+                + ", ".join(sorted(turned_away))
             )
         if client.session_unstable:
             partial.append(
@@ -1141,18 +1344,52 @@ def _run_scan(
     by_fp: dict[str, NormalizedFinding] = {}
     for n in normalized:
         by_fp.setdefault(n.fingerprint, n)
+    # One finding per place: a page the run reached under two spellings
+    # (``/docs`` and ``/docs/``, two session ids in the path) is one page.
+    by_place: dict[tuple, NormalizedFinding] = {}
+    for n in by_fp.values():
+        by_place.setdefault(_same_finding_key(n), n)
+    found = list(by_place.values())
 
-    new_count, reopened, finding_ids = _persist(db, scan, list(by_fp.values()))
+    # Whether the run carried a session, and how that session stood at the end
+    # (none, verified, unverified or lost — as far as the client says).
+    authenticated = auth_session is not None
+    session_state = getattr(client, "session_state", None)
+    if session_state is None and authenticated and client.session_unstable:
+        session_state = "lost"
+
+    stored = _persist(db, scan, found, authenticated=authenticated)
+    new_count, reopened, finding_ids = stored.new, stored.reopened, stored.finding_ids
+    if stored.skipped:
+        first, why = stored.skipped[0]
+        partial.append(
+            _storable(
+                f"{len(stored.skipped)} finding(s) could not be stored: "
+                f"“{first.title[:120]}” at {first.endpoint[:120]} ({why})"
+            )
+        )
     stages.end(
         stage.STORE_KEY,
-        stage.DONE,
-        detail=f"{len(by_fp)} finding(s) stored, {new_count} new"
-        + (f", {reopened} reopened" if reopened else ""),
+        stage.PARTIAL if stored.skipped else stage.DONE,
+        detail=f"{len(finding_ids)} finding(s) stored, {new_count} new"
+        + (f", {reopened} reopened" if reopened else "")
+        + (f", {stored.suppressed} marked false positive by a rule" if stored.suppressed else "")
+        + (
+            f", {stored.suggested} left open that a rule suggests are false positives"
+            if stored.suggested
+            else ""
+        )
+        + (f", {len(stored.skipped)} could not be stored" if stored.skipped else ""),
     )
 
+    not_stored = {id(n) for n, _ in stored.skipped}
     kept: dict[str, int] = {}
-    for n in by_fp.values():
-        kept[n.test_class] = kept.get(n.test_class, 0) + 1
+    for n in found:
+        if id(n) not in not_stored:
+            kept[n.test_class] = kept.get(n.test_class, 0) + 1
+    session: dict = {"authenticated": authenticated}
+    if session_state is not None:
+        session["session_state"] = str(session_state)
     coverage: dict = {}
     for tc in baseline_classes:
         detail = check_detail.get(tc.value, "")
@@ -1165,13 +1402,27 @@ def _run_scan(
             # False when the check did not run to the end, so "not seen by this
             # scan" is never read as "fixed" for the findings it would report.
             "complete": not detail,
+            # What the check ran as and with, which is what "it would have
+            # reported this again" rests on (app/findings_scope.py).
+            **session,
+            **_keys_in_force(tc, check_ctx),
         }
         if tc.value in check_failed:
             coverage[tc.value]["failed"] = True
+        if templated and tc not in checks.HOST_LEVEL_CHECKS:
+            # Left out on purpose, and said so: not a check cut short.
+            coverage[tc.value]["skipped_paths"] = templated
+            coverage[tc.value]["held_back"] = _templated_note(templated)
+    addresses = [urlsplit(u).path or "/" for u in engine_urls(target.base_url, scoped)]
     for name, entry in engines_report.items():
         coverage[name] = {**entry, "findings": kept.get(name, 0)}
         coverage[name]["below_floor"] = below_floor.get(name, 0)
         coverage[name]["complete"] = _engine_ran_fully(entry)
+        coverage[name].update(session)
+        if addresses:
+            # A scoped scan: the engine was given these beside the base URL,
+            # and looked nowhere else.
+            coverage[name]["addresses"] = addresses
     if crawler is not None:
         if halted and not crawler.finished and not crawl_detail:
             crawl_detail = "not run — " + partial[0]
@@ -1185,6 +1436,9 @@ def _run_scan(
             "detail": crawl_detail,
             "complete": crawler.finished,
             "pages": [p.path for p in crawler.checkable()],
+            # The parameter names it read off each page, which joined that
+            # page's reflection and redirect probes.
+            "params": {p.path: list(p.params) for p in crawler.pages.values() if p.params},
             "discovered": len(crawler.pages),
             "fetched": crawler.fetched,
             # The page cap was reached with links still unvisited.
@@ -1197,65 +1451,283 @@ def _run_scan(
         requests_made=client.request_count,
         requests_blocked=requests_blocked,
         findings_new=new_count,
-        findings_total=len(by_fp),
-        engines=coverage,
-        raw=list(by_fp.values()),
+        findings_total=len(finding_ids),
+        # A page can put a character the database refuses into anything the
+        # run quotes from it; one of those must not cost the scan its results.
+        engines=_storable(coverage),
+        raw=found,
         finding_ids=finding_ids,
         findings_reopened=reopened,
         halted=halted,
         stopped=halted and stopped,
         withdrawn=withdrawn if halted else [],
         interrupted=interrupted if halted else "",
-        timeline=stages.as_list(),
+        timeline=_storable(stages.as_list()),
         # De-duplicated, in the order they happened.
-        partial_reason="; ".join(dict.fromkeys(partial)),
+        partial_reason=_storable("; ".join(dict.fromkeys(partial))),
+        findings_suppressed=stored.suppressed,
+        findings_rule_suggested=stored.suggested,
+        audit_events=stored.audit_events,
     )
 
 
 # A human closed these as fixed; seeing the issue again is a regression.
 _RESOLVED = (FindingStatus.CLOSED, FindingStatus.REMEDIATED)
 
+# Sources whose ``param`` names the rule that made the finding (a header, a
+# template, an alert rule, an APK rule): rule and place are the whole identity.
+# Everywhere else ``param`` may be a request parameter, which several different
+# findings can share at one place — there the title tells them apart.
+_RULE_KEYED_ENGINES = frozenset({ScanEngine.NUCLEI, ScanEngine.ZAP, ScanEngine.APK})
 
-def _find_existing(db: Session, target_id: uuid.UUID, n: NormalizedFinding) -> Finding | None:
+
+def _place(n_engine: ScanEngine, endpoint: str) -> str:
+    """Where a finding is, for telling whether two are at the same place. A
+    file inside an app is named as it is; an address is compared in one
+    spelling (:func:`app.urls.endpoint_identity`)."""
+    return endpoint if n_engine == ScanEngine.APK else endpoint_identity(endpoint)
+
+
+def _rule_keyed(engine: ScanEngine, test_class: str) -> bool:
+    return engine in _RULE_KEYED_ENGINES or test_class == TestClass.SECURITY_HEADERS.value
+
+
+def _same_finding_key(n: NormalizedFinding) -> tuple:
+    """What makes two results of one run the same finding, whatever their
+    fingerprints say: the check, the rule or parameter, and the place."""
+    return (n.test_class, n.engine, n.param, _place(n.engine, n.endpoint), n.title)
+
+
+def _find_existing(
+    db: Session,
+    target_id: uuid.UUID,
+    n: NormalizedFinding,
+    taken: set[uuid.UUID] | frozenset[uuid.UUID] = frozenset(),
+    known: dict[tuple, list[tuple[uuid.UUID, str]]] | None = None,
+) -> tuple[Finding | None, bool]:
+    """The stored finding that ``n`` is, and whether it has to be re-keyed to
+    ``n``'s fingerprint (``moved``).
+
+    The fingerprint covers the endpoint as it was written and the CWE, and
+    neither is what the finding *is*. A header rule's CWE is operator-editable,
+    an APK rule's too; a feed or a template update adds a CWE where there was
+    none; a link gains a slash or a session id. Each of those would file the
+    same issue again under a new fingerprint and leave the old one — with its
+    triage, its risk acceptance, its false-positive mark — behind. So when the
+    fingerprint is not on file, the finding of the same check and engine with
+    the same rule or parameter at the same place is the one (for checks whose
+    ``param`` is a request parameter, with the same title as well: one
+    parameter on one page can carry several different findings).
+
+    Never across checks, and never by guessing: with more than one candidate
+    (or one that another result of this run already is — ``taken``) the
+    result is filed as new.
+
+    ``known`` remembers, for one store, the stored findings of each check and
+    rule (id and endpoint), so that a crawl's worth of new findings asks once
+    per rule rather than once each."""
     existing = db.scalar(
         select(Finding).where(Finding.target_id == target_id, Finding.fingerprint == n.fingerprint)
     )
-    editable_cwe = n.test_class == TestClass.SECURITY_HEADERS.value or n.engine == ScanEngine.APK
-    if existing is not None or not editable_cwe:
-        return existing
-    # A header rule's CWE is operator-editable and part of the fingerprint, and
-    # so is an APK rule's. When it was changed, the same missing header (or the
-    # same issue in the app) must stay the same finding, with its triage
-    # history, not become a duplicate under a new fingerprint. Endpoint and
-    # param name one header on one page, or one rule's finding in one app.
-    moved = db.scalar(
-        select(Finding).where(
+    if existing is not None:
+        return existing, False
+    title = None if _rule_keyed(n.engine, n.test_class) else n.title[:300]
+    key = (n.test_class, n.engine, n.param[:200], title)
+    rows = known.get(key) if known is not None else None
+    if rows is None:
+        where = [
             Finding.target_id == target_id,
             Finding.test_class == n.test_class,
-            Finding.endpoint == n.endpoint,
-            Finding.param == n.param,
+            Finding.engine == n.engine,
+            Finding.param == n.param[:200],
             Finding.is_manual.is_(False),
-        )
-    )
-    if moved is not None:
-        moved.fingerprint = n.fingerprint
-        moved.cwe = n.cwe
-    return moved
+        ]
+        if title is not None:
+            where.append(Finding.title == title)
+        rows = [
+            (fid, ep) for fid, ep in db.execute(select(Finding.id, Finding.endpoint).where(*where))
+        ]
+        if known is not None:
+            known[key] = rows
+    place = _place(n.engine, n.endpoint[:2048])
+    candidates = [fid for fid, ep in rows if fid not in taken and _place(n.engine, ep) == place]
+    if len(candidates) != 1:
+        return None, False
+    return db.get(Finding, candidates[0]), True
+
+
+@dataclass
+class StoreReport:
+    """What storing a run's findings did, beyond the rows themselves."""
+
+    new: int = 0
+    reopened: int = 0
+    # Ids of the findings the run produced or re-observed.
+    finding_ids: list[str] = field(default_factory=list)
+    # Findings the database refused, each with why: left out, the rest kept.
+    skipped: list[tuple[NormalizedFinding, str]] = field(default_factory=list)
+    # New findings a false-positive rule marked, and new ones a rule matched
+    # but left open because of their severity.
+    suppressed: int = 0
+    suggested: int = 0
+    # Audit entries owed (the arguments of ``audit.record``), for the caller to
+    # write after the last row it locks.
+    audit_events: list[dict] = field(default_factory=list)
 
 
 def _persist(
-    db: Session, scan: Scan, findings: list[NormalizedFinding]
-) -> tuple[int, int, list[str]]:
-    """Insert new findings, refresh re-seen ones; return (new count, reopened
-    count, ids this run hit)."""
+    db: Session,
+    scan: Scan,
+    findings: list[NormalizedFinding],
+    *,
+    authenticated: bool | None = None,
+) -> StoreReport:
+    """Insert new findings, refresh re-seen ones; say what that came to."""
+    report = StoreReport()
     new, reopened, hit = upsert_findings(
         db,
         project_id=scan.project_id,
         target_id=scan.target_id,
         findings=findings,
         scan_id=scan.id,
+        authenticated=authenticated,
+        report=report,
     )
-    return len(new), len(reopened), [str(f.id) for f in hit]
+    report.new, report.reopened = len(new), len(reopened)
+    report.finding_ids = [str(f.id) for f in hit]
+    return report
+
+
+def _why_not_stored(e: Exception) -> str:
+    cause = getattr(e, "orig", None) or e
+    text = str(cause).strip().splitlines()[0] if str(cause).strip() else ""
+    return f"{type(cause).__name__}: {text}"[:200]
+
+
+def _end_acceptance(f: Finding, old: Severity, new: Severity, scan_id: uuid.UUID | None) -> dict:
+    """A risk was accepted at one severity and the engine now rates the
+    finding higher: what was accepted is not what is there. The acceptance
+    ends as it does on its expiry date — the finding is open again, for the
+    decision to be made about the finding as it now stands — and says why.
+    Returns the audit entry."""
+    until, accepted_by = f.risk_accepted_until, f.risk_accepted_by
+    f.status = FindingStatus.OPEN
+    f.risk_accepted_until = None
+    f.risk_accepted_by = None
+    f.risk_expiry_notified_until = None
+    note = (
+        f"Open again: the risk was accepted when this was rated {old.value}; "
+        f"a scan now rates it {new.value}. Decide again."
+    )
+    f.triage_note = f"{f.triage_note}\n{note}".strip() if f.triage_note else note
+    return {
+        "action": "finding.risk_acceptance_ended",
+        "entity_type": "finding",
+        "entity_id": f.id,
+        "project_id": f.project_id,
+        "target_id": f.target_id,
+        "details": {
+            "reason": "severity_raised",
+            "severity_from": old.value,
+            "severity_to": new.value,
+            "until": until.isoformat() if until else None,
+            "accepted_by": str(accepted_by) if accepted_by else None,
+            "from": FindingStatus.RISK_ACCEPTED.value,
+            "to": FindingStatus.OPEN.value,
+            "scan_id": str(scan_id) if scan_id else None,
+        },
+    }
+
+
+def _refresh(
+    existing: Finding,
+    n: NormalizedFinding,
+    *,
+    moved: bool,
+    scan_id: uuid.UUID | None,
+    authenticated: bool | None,
+    now: datetime,
+    events: list[dict],
+) -> bool:
+    """Bring a finding seen before up to date with what the engine reports
+    now. Returns whether that reopened it."""
+    if moved:
+        # The same finding under a new fingerprint. The endpoint goes with it:
+        # the two are read together when the finding is retested.
+        existing.fingerprint = n.fingerprint
+        existing.cwe = n.cwe[:32]
+        existing.endpoint = n.endpoint[:2048]
+    if scan_id is not None:
+        existing.last_scan_id = scan_id
+    existing.times_seen += 1
+    existing.last_seen_at = now
+    if authenticated is False:
+        existing.seen_authenticated = False  # visible without a session
+    elif authenticated and existing.seen_authenticated is None:
+        existing.seen_authenticated = True
+    existing.engine_severity = n.severity
+    # The engine's rating follows the engine (a tuned rule, a new feed) —
+    # unless a human confirmed the severity, which then stands.
+    if not existing.severity_confirmed:
+        old = existing.severity
+        rerated = old != n.severity or existing.cvss_vector != n.cvss_vector[:100]
+        if old != n.severity:
+            # What was proposed from the old severity is proposed again from
+            # the new one — a High at the bottom of the queue as P4 is the
+            # rating of a finding that no longer exists. A priority a person
+            # chose differs from the proposal, and stays.
+            if existing.priority == triage.propose_priority(old, existing.confidence):
+                existing.priority = triage.propose_priority(n.severity, n.confidence)
+            if (
+                existing.status == FindingStatus.RISK_ACCEPTED
+                and _SEVERITY_RANK[n.severity] > _SEVERITY_RANK[old]
+            ):
+                events.append(_end_acceptance(existing, old, n.severity, scan_id))
+            existing.severity = n.severity
+        if rerated:
+            # Unconfirmed, the CVSS 4.0 rating is the proposal; it is made
+            # again from what it was made from.
+            proposed4 = cvss4.propose_from_cvss31(n.cvss_vector, n.severity)
+            existing.cvss4_vector = proposed4
+            existing.cvss4_proposed_vector = proposed4
+            existing.cvss4_score = cvss4.score(proposed4)[0]
+    if n.engine == ScanEngine.APK:
+        # An APK rule's OWASP category is editable too, and follows the rule.
+        existing.owasp_category = n.owasp_category[:32]
+    existing.cvss_vector = n.cvss_vector[:100]
+    existing.cvss_score = n.cvss_score
+    existing.evidence = n.evidence
+    if n.description:
+        # Nobody can edit an engine's description, so it follows the engine
+        # like the evidence: one that names what was seen (which cookies lack
+        # which flag) is otherwise the first scan's, under today's evidence.
+        existing.description = n.description
+    if n.cve:
+        existing.cve = n.cve
+    if n.remediation:
+        existing.remediation = n.remediation
+        existing.reference_links = _storable(n.references)
+    if existing.status not in _RESOLVED:
+        return False
+    # Verified fixed, and here it is again.
+    before = existing.status
+    existing.status = FindingStatus.REOPENED
+    events.append(
+        {
+            "action": "finding.reopened",
+            "entity_type": "finding",
+            "entity_id": existing.id,
+            "project_id": existing.project_id,
+            "target_id": existing.target_id,
+            "details": {
+                "from": before.value,
+                "to": FindingStatus.REOPENED.value,
+                "scan_id": str(scan_id) if scan_id else None,
+                "reason": "observed again",
+            },
+        }
+    )
+    return True
 
 
 def upsert_findings(
@@ -1265,85 +1737,147 @@ def upsert_findings(
     target_id: uuid.UUID,
     findings: list[NormalizedFinding],
     scan_id: uuid.UUID | None = None,
+    authenticated: bool | None = None,
+    report: StoreReport | None = None,
 ) -> tuple[list[Finding], list[Finding], list[Finding]]:
     """Store what an engine reported for a target: insert the findings that are
     new, refresh the ones seen before, and reopen the ones a human had closed
     as fixed. Returns (new, reopened, every finding hit).
 
     ``scan_id`` is the scan that reported them; an engine that is not a scan
-    (the APK analysis) passes none, and its findings carry no scan."""
+    (the APK analysis) passes none, and its findings carry no scan.
+    ``authenticated`` says whether that scan carried a session (None: not a
+    scan, nothing to say).
+
+    Each finding is written in a savepoint of its own. With ``report``, one
+    the database refuses is left out and named there, and the rest are kept —
+    one row must not cost a run everything else it found; without it the
+    refusal is raised, as it always was. ``report`` also takes the audit
+    entries the store owes (a finding a rule marked, one reopened, an
+    acceptance ended) for the caller to write after the last row *it* locks;
+    without it they are written here, after the last finding.
+
+    Lock order: the rows first — the findings seen before in id order, then
+    each as it is written — and the audit log's lock last, as everywhere
+    (app/scanning/dispatch.py). A triage request holds its finding's row while
+    it waits to write its audit entry; a store that held the audit lock while
+    it waited for that row would have each waiting for the other."""
     new: list[Finding] = []
     reopened: list[Finding] = []
     hit: list[Finding] = []
+    events: list[dict] = []
     now = datetime.now(UTC)
+
+    resolved: list[tuple[NormalizedFinding, Finding | None, bool]] = []
+    taken: set[uuid.UUID] = set()
+    known: dict[tuple, list[tuple[uuid.UUID, str]]] = {}
     for n in findings:
-        existing = _find_existing(db, target_id, n)
-        if existing is None:
-            # AI/engine proposes a CVSS 4.0 vector and a priority; a human confirms.
-            proposed4 = cvss4.propose_from_cvss31(n.cvss_vector, n.severity)
-            score4, _ = cvss4.score(proposed4)
-            priority = triage.propose_priority(n.severity, n.confidence)
-            finding = Finding(
-                project_id=project_id,
-                target_id=target_id,
-                fingerprint=n.fingerprint,
-                title=n.title[:300],
-                description=n.description,
-                severity=n.severity,
-                confidence=n.confidence,
-                cvss_vector=n.cvss_vector[:100],
-                cvss_score=n.cvss_score,
-                cvss4_vector=proposed4,
-                cvss4_proposed_vector=proposed4,
-                cvss4_score=score4,
-                priority=priority,
-                owasp_category=n.owasp_category[:32],
-                cwe=n.cwe[:32],
-                cve=n.cve,
-                remediation=n.remediation,
-                reference_links=n.references,
-                endpoint=n.endpoint[:2048],
-                param=n.param[:200],
-                evidence=n.evidence,
-                engine=n.engine,
-                test_class=n.test_class,
-                first_scan_id=scan_id,
-                last_scan_id=scan_id,
-                last_seen_at=now,
-                **n.extra,
+        existing, moved = _find_existing(db, target_id, n, taken, known)
+        if existing is not None:
+            taken.add(existing.id)
+        resolved.append((n, existing, moved))
+    if taken:
+        # Locked in one order, and read again under the lock: a status a person
+        # set since the row was loaded is the one that counts.
+        db.execute(
+            select(Finding)
+            .where(Finding.id.in_(list(taken)))
+            .order_by(Finding.id)
+            .with_for_update(of=Finding)
+            .execution_options(populate_existing=True)
+        ).all()
+
+    for n, existing, moved in resolved:
+        owed: list[dict] = []
+        suppressed = suggested = was_reopened = False
+        try:
+            with db.begin_nested():
+                if existing is None:
+                    # AI/engine proposes a CVSS 4.0 vector and a priority; a human confirms.
+                    proposed4 = cvss4.propose_from_cvss31(n.cvss_vector, n.severity)
+                    score4, _ = cvss4.score(proposed4)
+                    priority = triage.propose_priority(n.severity, n.confidence)
+                    finding = Finding(
+                        project_id=project_id,
+                        target_id=target_id,
+                        fingerprint=n.fingerprint,
+                        title=n.title[:300],
+                        description=n.description,
+                        severity=n.severity,
+                        engine_severity=n.severity,
+                        confidence=n.confidence,
+                        cvss_vector=n.cvss_vector[:100],
+                        cvss_score=n.cvss_score,
+                        cvss4_vector=proposed4,
+                        cvss4_proposed_vector=proposed4,
+                        cvss4_score=score4,
+                        priority=priority,
+                        owasp_category=n.owasp_category[:32],
+                        cwe=n.cwe[:32],
+                        cve=n.cve,
+                        remediation=n.remediation,
+                        reference_links=_storable(n.references),
+                        endpoint=n.endpoint[:2048],
+                        param=n.param[:200],
+                        evidence=n.evidence,
+                        engine=n.engine,
+                        test_class=n.test_class,
+                        first_scan_id=scan_id,
+                        last_scan_id=scan_id,
+                        last_seen_at=now,
+                        seen_authenticated=authenticated,
+                        **n.extra,
+                    )
+                    db.add(finding)
+                    # False-positive memory: a matching rule in whose scope the
+                    # finding lies marks it false positive, or — for a High or
+                    # Critical one — leaves it open with its suggestion
+                    # (app/suppressions.py).
+                    rule, applied = suppressions.judge_created(
+                        db, finding, scan_id=scan_id, audit_events=owed
+                    )
+                    suppressed = rule is not None and applied
+                    suggested = rule is not None and not applied
+                else:
+                    finding = existing
+                    was_reopened = _refresh(
+                        existing,
+                        n,
+                        moved=moved,
+                        scan_id=scan_id,
+                        authenticated=authenticated,
+                        now=now,
+                        events=owed,
+                    )
+                db.flush()
+        except Exception as e:
+            if report is None:
+                raise
+            # The savepoint took the row back out; the transaction, and
+            # everything stored before, stands.
+            log.warning(
+                "finding %r at %r could not be stored (scan %s): %s",
+                n.title[:120],
+                n.endpoint[:120],
+                scan_id,
+                _why_not_stored(e),
             )
-            db.add(finding)
-            # False-positive memory: a matching rule of this organization marks
-            # the new finding false positive (app/suppressions.py).
-            suppressions.apply_to_created(db, finding, scan_id=scan_id)
-            hit.append(finding)
+            report.skipped.append((n, _why_not_stored(e)))
+            continue
+        events.extend(owed)
+        hit.append(finding)
+        if existing is None:
             new.append(finding)
-        else:
-            if scan_id is not None:
-                existing.last_scan_id = scan_id
-            existing.times_seen += 1
-            existing.last_seen_at = now
-            # The engine's rating follows the engine (a tuned rule, a new feed) —
-            # unless a human confirmed the severity, which then stands.
-            if not existing.severity_confirmed:
-                existing.severity = n.severity
-            if n.engine == ScanEngine.APK:
-                # An APK rule's OWASP category is editable too, and follows the rule.
-                existing.owasp_category = n.owasp_category[:32]
-            existing.cvss_vector = n.cvss_vector[:100]
-            existing.cvss_score = n.cvss_score
-            existing.evidence = n.evidence
-            if n.cve:
-                existing.cve = n.cve
-            if n.remediation:
-                existing.remediation = n.remediation
-                existing.reference_links = n.references
-            if existing.status in _RESOLVED:
-                # Verified fixed, and here it is again.
-                existing.status = FindingStatus.REOPENED
-                reopened.append(existing)
-            hit.append(existing)
-    db.flush()
+        if was_reopened:
+            reopened.append(finding)
+        if report is not None:
+            report.suppressed += suppressed
+            report.suggested += suggested
+    if report is not None:
+        report.audit_events.extend(events)
+    else:
+        for event in events:
+            audit.record(db, **event)
     return new, reopened, hit
 
 
@@ -1365,7 +1899,7 @@ def _close_out(scan: Scan, state: str = stage.FAILED, detail: str = "") -> None:
     if stages is None:
         return
     stages.close(state, detail)
-    scan.timeline = stages.as_list()
+    scan.timeline = _storable(stages.as_list())
 
 
 def _log_end(scan: Scan) -> None:
@@ -1402,6 +1936,7 @@ def execute(
     scan.status = ScanStatus.RUNNING
     scan.started_at = scan.started_at or datetime.now(UTC)
     db.flush()
+    scan_id, started_at = scan.id, scan.started_at
     # Finding statuses before the run, to tell afterwards what it reopened.
     before = scan_changes.snapshot(db, scan)
     _ACTIVE.add(scan.id)
@@ -1453,21 +1988,30 @@ def execute(
         _log_end(scan)
         return scan
     except Exception as e:  # defensive: a scan must never crash the worker
-        log.exception("scan %s failed", scan.id)
+        log.exception("scan %s failed", scan_id)
+        # The failure may be the database's own (the store): the transaction is
+        # then over, and nothing more can be written into it — not even that
+        # the scan failed. Start a new one; what the failed one held is gone
+        # either way.
+        db.rollback()
         scan.status = ScanStatus.FAILED
-        scan.error = str(e)[:1000]
+        scan.error = _storable(str(e)[:1000])
+        scan.started_at = scan.started_at or started_at
         scan.finished_at = datetime.now(UTC)
-        _close_out(scan, stage.FAILED, str(e)[:200])
+        # What it sent, it sent: a failed scan is not one that made no requests.
+        scan.requests_made, scan.requests_blocked = _TRAFFIC.get(scan_id, (0, 0))
+        _close_out(scan, stage.FAILED, _storable(str(e)[:200]))
         db.flush()
         _log_end(scan)
         return scan
     finally:
-        _PROGRESS.pop(scan.id, None)
-        _STAGES.pop(scan.id, None)
-        _ACTIVE.discard(scan.id)
-        _STOP_REQUESTED.discard(scan.id)
-        _WITHDRAWN.pop(scan.id, None)
-        _INTERRUPTED.pop(scan.id, None)
+        _PROGRESS.pop(scan_id, None)
+        _STAGES.pop(scan_id, None)
+        _ACTIVE.discard(scan_id)
+        _STOP_REQUESTED.discard(scan_id)
+        _WITHDRAWN.pop(scan_id, None)
+        _INTERRUPTED.pop(scan_id, None)
+        _TRAFFIC.pop(scan_id, None)
     # The row as it stands now. While the run was out, something else may have
     # written to it — the reaper, taking this executor for lost. The run did
     # end, and its own account is what stands: read the row again so that
@@ -1508,11 +2052,22 @@ def execute(
             # What changed against the target's previous completed scan. In a
             # savepoint: a summary must never cost the scan its results.
             with db.begin_nested():
-                scan.summary = scan_changes.summarize(db, scan, before)
+                scan.summary = scan_changes.summarize(
+                    db,
+                    scan,
+                    before,
+                    suppressed=outcome.findings_suppressed,
+                    rule_suggested=outcome.findings_rule_suggested,
+                )
         except Exception:
             log.exception("could not summarise the changes of scan %s", scan.id)
     scan.finished_at = datetime.now(UTC)
     db.flush()
+    # The audit entries the store owes — a finding a rule marked, one reopened,
+    # an acceptance ended — now that every row this run writes is written: the
+    # audit log's lock is the last one taken (see ``upsert_findings``).
+    for event in outcome.audit_events:
+        audit.record(db, **event)
     _log_end(scan)
     return scan
 

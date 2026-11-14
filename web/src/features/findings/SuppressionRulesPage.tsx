@@ -27,8 +27,15 @@ import { absoluteTime, dateTime } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import type { SuppressionRule } from "@/lib/types_platform";
 
-/** The organization's false-positive rules: what each matches, why, how many
- *  findings it holds, and the controls to switch it off, date it or delete it. */
+/** Where a rule applies: its target, its project, or the whole organization. */
+function reach(r: SuppressionRule): string {
+  if (r.scope === "target") return `Target · ${r.target_label ?? "removed"}`;
+  if (r.scope === "project") return `Project · ${r.project_name ?? "removed"}`;
+  return "Whole organization";
+}
+
+/** The organization's false-positive rules: what each matches, where, why, how
+ *  many findings it holds, and the controls to switch it off, date it or delete it. */
 export function SuppressionRulesPage() {
   const qc = useQueryClient();
   const [deleting, setDeleting] = useState<SuppressionRule | null>(null);
@@ -72,7 +79,7 @@ export function SuppressionRulesPage() {
       <PageHeader
         eyebrow="Assess"
         title="False-positive rules"
-        description="What the team has already judged to be a false alarm for an organization. A rule matches findings by check, CWE, parameter and title on any of that organization's targets; new matches are created as false positive, each with its own audit entry. Create one from a finding's detail."
+        description="What the team has already judged to be a false alarm. A rule matches findings by check, CWE, parameter and title within its scope — one target, one project or the whole organization; new matches are created as false positive, each with its own audit entry (High and Critical ones stay open, with a note). When a rule expires, the findings it marked are open again. Create one from a finding's detail."
       />
       <PageBody>
         <Panel className="overflow-hidden">
@@ -84,14 +91,14 @@ export function SuppressionRulesPage() {
             <EmptyState
               icon={BrainCircuit}
               title="No false-positive rules"
-              description="Open a finding, tick “Also apply to matching findings in this organization” and give the reason."
+              description="Open a finding, tick “Also apply to matching findings” and give the reason."
             />
           ) : (
             <Table framed={false}>
               <Thead>
                 <Tr>
                   <Th>Matches</Th>
-                  <Th>Organization</Th>
+                  <Th>Applies to</Th>
                   <Th>Reason</Th>
                   <Th className="w-20 text-right">Holding</Th>
                   <Th className="w-40">Expires</Th>
@@ -129,7 +136,13 @@ export function SuppressionRulesPage() {
                         )}
                       </div>
                     </Td>
-                    <Td className="text-sm">{r.organization_name}</Td>
+                    <Td className="text-sm">
+                      <div>{reach(r)}</div>
+                      <div className="text-2xs text-fg-subtle">
+                        {r.organization_name}
+                        {r.endpoint_prefix ? ` · under ${r.endpoint_prefix}` : ""}
+                      </div>
+                    </Td>
                     <Td>
                       <p className="text-sm break-words">{r.reason}</p>
                       <p className="mt-0.5 font-mono text-2xs text-fg-subtle" title={absoluteTime(r.created_at)}>
@@ -176,7 +189,7 @@ export function SuppressionRulesPage() {
         {deleting && (
           <DialogContent
             title="Delete this false-positive rule?"
-            description={`New findings like “${deleting.title}” in ${deleting.organization_name} will be open again. The ${deleting.suppressed_findings} finding${deleting.suppressed_findings === 1 ? "" : "s"} it already marked stay false positive — reopen those yourself if the rule was wrong.`}
+            description={`New findings like “${deleting.title}” (${reach(deleting)}, ${deleting.organization_name}) will be open again. The ${deleting.suppressed_findings} finding${deleting.suppressed_findings === 1 ? "" : "s"} it already marked stay false positive — reopen those yourself if the rule was wrong.`}
             footer={
               <>
                 <DialogClose asChild>

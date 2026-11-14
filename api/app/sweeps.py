@@ -4,6 +4,8 @@ is looking.
 Once an hour (``JOBS``):
   - risk acceptances past their date return to ``open``, and the ones about to
     expire are announced (``app/risk_acceptance.py``);
+  - findings a false-positive rule marked return to ``open`` once the rule has
+    expired (``app/suppressions.py``);
   - findings linked to an external issue are synced with their tracker
     (``app/trackers/service.py``).
 
@@ -42,6 +44,12 @@ def _risk_acceptance(db: Session) -> dict[str, int]:
     return risk_acceptance.sweep(db)
 
 
+def _suppression_expiry(db: Session) -> dict[str, int]:
+    from app import suppressions
+
+    return suppressions.sweep(db)
+
+
 def _tracker_sync(db: Session) -> dict[str, int]:
     from app.trackers import service
 
@@ -65,6 +73,7 @@ def _scan_watch(db: Session) -> int:
 Job = Callable[[Session], Any]
 JOBS: dict[str, Job] = {
     "risk_acceptance": _risk_acceptance,
+    "suppression_expiry": _suppression_expiry,
     "tracker_sync": _tracker_sync,
 }
 MINUTE_JOBS: dict[str, Job] = {

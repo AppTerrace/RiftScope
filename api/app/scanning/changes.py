@@ -87,11 +87,19 @@ def _load(db: Session, ids: set[str]) -> dict[str, Finding]:
     return {str(f.id): f for f in db.scalars(select(Finding).where(Finding.id.in_(wanted)))}
 
 
-def summarize(db: Session, scan: Scan, before: dict[str, str] | None = None) -> dict[str, Any]:
+def summarize(
+    db: Session,
+    scan: Scan,
+    before: dict[str, str] | None = None,
+    *,
+    suppressed: int = 0,
+    rule_suggested: int = 0,
+) -> dict[str, Any]:
     """The change summary stored on a completed scan (``Scan.summary``).
 
     ``before`` is :func:`snapshot` taken before the run; without it nothing is
-    counted as reopened."""
+    counted as reopened. ``suppressed`` and ``rule_suggested`` are what the
+    store says the false-positive rules did with the run's new findings."""
     previous = previous_completed(db, scan)
     now_ids = {str(i) for i in (scan.finding_ids or [])}
     prev_ids = {str(i) for i in (previous.finding_ids or [])} if previous is not None else set()
@@ -124,6 +132,11 @@ def summarize(db: Session, scan: Scan, before: dict[str, str] | None = None) -> 
             # Reported by the previous run, absent from this one, but this run
             # could not have seen them: neither gone nor confirmed.
             "not_checked": len(missing) - len(gone),
+            # New findings a false-positive rule marked as it filed them: part
+            # of "new", and never in anyone's queue. And new High or Critical
+            # ones a rule matched but left open, with its suggestion.
+            "suppressed_by_rule": suppressed,
+            "rule_suggested": rule_suggested,
         },
         "new": listed(new),
         "reopened": listed(reopened),
@@ -147,3 +160,10 @@ def compare(db: Session, a: Scan, b: Scan) -> dict[str, list[dict[str, Any]]]:
         "only_b": pick(b_ids - a_ids),
         "both": pick(a_ids & b_ids),
     }
+
+
+def suppressed_by_rule(scan: Scan) -> int:
+    """How many of the scan's new findings a false-positive rule marked (0
+    for a scan with no summary: one that did not complete, or an old one)."""
+    counts = (scan.summary or {}).get("counts") or {}
+    return int(counts.get("suppressed_by_rule") or 0)

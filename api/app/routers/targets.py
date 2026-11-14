@@ -63,7 +63,7 @@ from app.schemas import (
 )
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import attempt_out, target_out, target_row_out
-from app.urls import InvalidTargetUrl, normalize_base_url, parse_target_entry
+from app.urls import InvalidTargetUrl, normalize_base_url, parse_target_entry, same_target_url
 
 router = APIRouter(tags=["targets"])
 
@@ -154,6 +154,10 @@ def create_target(
         base_url, hostname = normalize_base_url(body.base_url)
     except InvalidTargetUrl as e:
         raise HTTPException(422, str(e)) from e
+    # A target saved with its scheme's own port spelled out is this one too.
+    stored = db.scalars(select(Target.base_url).where(Target.project_id == project_id))
+    if any(same_target_url(u) == base_url for u in stored):
+        raise HTTPException(status.HTTP_409_CONFLICT, "That base URL is already a target here")
     target = Target(
         project_id=project_id,
         type=body.type,
@@ -245,7 +249,10 @@ def bulk_create_targets(
     if len(entries) > MAX_BULK_TARGETS:
         raise HTTPException(422, f"At most {MAX_BULK_TARGETS} targets per paste")
 
-    existing = set(db.scalars(select(Target.base_url).where(Target.project_id == project_id)))
+    existing = {
+        same_target_url(u)
+        for u in db.scalars(select(Target.base_url).where(Target.project_id == project_id))
+    }
     seen: dict[str, int] = {}
     rows: list[TargetBulkRowOut] = []
     to_add: list[tuple[TargetBulkRowOut, str, str]] = []  # (row, base_url, hostname)
