@@ -342,6 +342,7 @@ def approve_scan(
                     "findings_total": done.findings_total,
                     "findings_new": done.findings_new,
                     "findings_reopened": done.findings_reopened,
+                    "findings_suppressed": scan_changes.suppressed_by_rule(done),
                     "partial_reason": done.partial_reason,
                     "requests_made": done.requests_made,
                     "requests_blocked": done.requests_blocked,

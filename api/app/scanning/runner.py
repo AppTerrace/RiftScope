@@ -65,6 +65,7 @@ from app.scanning import (
     cve_feed,
     cvss4,
     destructive,
+    engines,
     header_rules,
     killswitch,
     nuclei,
@@ -76,7 +77,7 @@ from app.scanning import stages as stage
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.crawl import Crawler
 from app.scanning.engines import ENGINES
-from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
+from app.scanning.normalize import NormalizedFinding, RawFinding, normalize, storable
 from app.scanning.policy import EgressContext, normalize_host
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.stages import RunStages
@@ -762,18 +763,13 @@ def _templated_note(paths: list[str]) -> str:
     )
 
 
-# Characters PostgreSQL stores in neither text nor JSON: NUL, and half of a
-# surrogate pair. A target can put either in a page.
-_UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
-
-
 def _storable(value):
     """``value`` — text, or JSON made of dicts, lists and text — without the
     characters the database refuses. The same rule the finding's own text gets
     when it is normalized; this is for what the run writes beside the findings
     (coverage, the timeline, reference links, its error)."""
     if isinstance(value, str):
-        return _UNSTORABLE.sub("", value)
+        return storable(value)
     if isinstance(value, dict):
         return {_storable(k): _storable(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
@@ -1079,6 +1075,10 @@ def _run_scan(
         cve_matcher=feed.match if feed is not None else None,
         authenticated=auth_session is not None,
         cve_feed=feed,
+        # What every page of a site shows alike is filed for the first page
+        # only. A retest builds its own context without this: it asks about
+        # one page, and "the same as the base page" must not read as fixed.
+        site_wide_once=True,
     )
     nuclei_templates_dir: str | None = None
     if any(t == TestClass.NUCLEI for t in engine_classes):
@@ -1144,6 +1144,9 @@ def _run_scan(
     # Per check: why it did not run to the end ("" = it did).
     check_detail: dict[str, str] = {}
     engines_report: dict = {}
+    # Each engine's own result, beside its coverage entry: what the entry does
+    # not carry (the ids of the templates Nuclei was allowed to use).
+    engine_results: dict = {}
     stopped = False
     withdrawn: list[str] = []
     interrupted = ""
@@ -1398,7 +1401,7 @@ def _run_scan(
             timeout=nuclei_timeout,
             # A scan scoped to approved functions gives their addresses to the
             # external engines as well as to the built-in checks.
-            urls=engine_urls(target.base_url, scoped),
+            urls=engine_urls(target.base_url, scoped, tsettings.excluded_paths),
             zap_timeout=int(
                 scan.plan.get("zap_timeout_seconds", scan_settings.DEFAULTS.zap_timeout_seconds)
             ),
@@ -1407,6 +1410,12 @@ def _run_scan(
             excluded_paths=tsettings.excluded_paths,
             user_agent=user_agent,
             stages=stages,
+            # The plan's request timeout and the profile's floor bind the
+            # engines as they bind the built-in checks.
+            request_timeout=timeout,
+            severity_floor=Severity(scan.severity_floor),
+            auth=auth_session,
+            results=engine_results,
         )
         for rf in engine_raw:
             raw_pairs.append((rf, None))
@@ -1589,6 +1598,12 @@ def _run_scan(
             # A scoped scan: the engine was given these beside the base URL,
             # and looked nowhere else.
             coverage[name]["addresses"] = addresses
+        if name == TestClass.NUCLEI.value and (
+            absent := _absent_templates(db, scan, engine_results)
+        ):
+            # Templates behind this target's earlier findings that this run
+            # did not have: their silence is not "no longer observed".
+            coverage[name]["absent_templates"] = absent
     if crawler is not None:
         if halted and not crawler.finished and not crawl_detail:
             crawl_detail = "not run — " + partial[0]
@@ -1762,6 +1777,23 @@ def _persist(
     report.new, report.reopened = len(new), len(reopened)
     report.finding_ids = [str(f.id) for f in hit]
     return report
+
+
+def _absent_templates(db: Session, scan: Scan, engine_results: dict) -> list[str]:
+    """The Nuclei templates this target has findings from that were not among
+    those the run could use — taken out of the library, renamed by an update,
+    held back by the screen, or below the scan's severity. Only the ids the
+    target's own findings name are kept: the run's whole set can be tens of
+    thousands."""
+    result = engine_results.get(TestClass.NUCLEI.value)
+    if result is None or not getattr(result, "available", False):
+        return []
+    params = db.scalars(
+        select(Finding.param)
+        .where(Finding.target_id == scan.target_id, Finding.test_class == TestClass.NUCLEI.value)
+        .distinct()
+    ).all()
+    return engines.absent_template_ids(params, result.template_ids)
 
 
 def _why_not_stored(e: Exception) -> str:

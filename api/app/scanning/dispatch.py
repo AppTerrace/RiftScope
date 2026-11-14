@@ -58,6 +58,7 @@ from app.config import SIGNAL_GRACE_POLLS, get_settings
 from app.enums import ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
+from app.scanning import changes as scan_changes
 from app.scanning import killswitch, monitor, plan_basis, retest, runner
 from app.scanning import settings as scan_settings
 from app.scanning import stages as stage
@@ -674,6 +675,7 @@ def record_executed(db: Session, scan: Scan, owner: str) -> None:
         "findings_total": scan.findings_total,
         "findings_new": scan.findings_new,
         "findings_reopened": scan.findings_reopened,
+        "findings_suppressed": scan_changes.suppressed_by_rule(scan),
         "partial_reason": scan.partial_reason,
         "requests_made": scan.requests_made,
         "requests_blocked": scan.requests_blocked,
