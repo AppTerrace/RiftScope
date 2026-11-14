@@ -12,10 +12,22 @@ Exits non-zero unless:
     (no check for updates, no telemetry: the proxy would have refused them and
     said so);
   - it kept to the request rate it was given.
+
+Then a second, scoped run against a small server this script starts in the
+container, with one address whose request fails. Exits non-zero unless:
+
+  - the report was written all the same, with what the other addresses showed
+    (a failing job must not end the plan before its report);
+  - the run does not read as a whole one: the failed request is known;
+  - the header a scan's session is given in arrived at the target (the rule
+    that sets it names the target's origin).
 """
 
+import http.server
 import logging
+import socket
 import sys
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -90,6 +102,97 @@ if len(seen) < 4:
 elif busiest > RATE + 1:
     problems.append(f"{busiest} requests in one second, with a rate of {RATE}/s")
 
-for problem in problems:
+# ── A scoped run, one of whose requests fails ────────────────────────────────
+
+HEADER = "X-RiftScope-Smoke"
+HEADER_VALUE = "session-of-the-smoke-test"
+PAGE = b"<html><head><title>Smoke</title></head><body><a href='/ok'>ok</a></body></html>"
+
+# The container's own name and address rather than 127.0.0.1, so that nothing
+# rests on how ZAP treats a proxy for a loopback target.
+host = socket.gethostname()
+try:
+    address = socket.gethostbyname(host)
+except OSError:
+    address = "127.0.0.1"
+if address.startswith("127."):
+    host = address = "127.0.0.1"
+
+received: list[tuple[str, dict[str, str]]] = []  # (path, headers)
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        received.append((self.path, {k.lower(): v for k, v in self.headers.items()}))
+        if self.path.startswith("/drop"):
+            # No answer at all: the request fails, as one to a function that
+            # resets the connection does.
+            self.close_connection = True
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")  # and no security header
+        self.send_header("Content-Length", str(len(PAGE)))
+        self.end_headers()
+        self.wfile.write(PAGE)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+site = http.server.ThreadingHTTPServer((address, 0), Site)
+site_port = site.server_address[1]
+threading.Thread(target=site.serve_forever, daemon=True).start()
+site_url = f"http://{host}:{site_port}"
+site_ctx = EgressContext(
+    allowed_hosts=frozenset({host}),
+    allowed_ports=frozenset({site_port}),
+    window_start=now - timedelta(hours=1),
+    window_end=now + timedelta(hours=1),
+    allow_private_ips=True,  # the container's own address
+)
+with ProxyThread(site_ctx) as proxy:
+    scoped = engines.ENGINES[ScanEngine.ZAP].run(
+        site_url,
+        proxy.proxy_url,
+        timeout=LIMIT,
+        rate_limit=RATE,
+        user_agent="RiftScope-CI/1.0",
+        # The failing address first: what comes after it must still be read.
+        urls=[f"{site_url}/drop", f"{site_url}/ok"],
+        auth_headers={HEADER: HEADER_VALUE},
+    )
+    scoped_denials = list(proxy.denials)
+site.shutdown()
+
+print(f"scoped run: detail {scoped.detail!r}; incomplete {scoped.incomplete!r}")
+for path, headers in received:
+    print(f"  the server saw GET {path}  {HEADER}={headers.get(HEADER.lower())!r}")
+for f in scoped.findings:
+    print(f"scoped finding: [{f.severity.value}] {f.title} — {f.endpoint} ({f.cwe})")
+
+if scoped.timed_out:
+    problems.append("the scoped run was stopped at its time limit")
+if not scoped.findings:
+    problems.append(
+        "one failing request cost the scoped run its report: nothing was read of the "
+        f"addresses that answered ({scoped.detail})"
+    )
+if not any(path.startswith("/ok") for path, _ in received):
+    problems.append("the address after the failing one was not requested")
+if not scoped.incomplete and "exited with code 1" not in scoped.detail:
+    problems.append(
+        f"a request failed and the run reads as a whole one: {scoped.detail!r} — ZAP "
+        "neither exited with 1 nor said so in a way zap.requests_failed reads"
+    )
+for path, headers in received:
+    if headers.get(HEADER.lower()) != HEADER_VALUE:
+        problems.append(
+            f"GET {path} came without the session header ({headers.get(HEADER.lower())!r}): "
+            "the replacer rule's url pattern does not match the target's own origin"
+        )
+if scoped_denials:
+    problems.append(f"the scoped run asked for something out of scope: {scoped_denials[:5]}")
+
+for problem in dict.fromkeys(problems):
     print(f"FAILED: {problem}", file=sys.stderr)
 sys.exit(1 if problems else 0)

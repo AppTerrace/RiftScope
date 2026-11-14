@@ -14,6 +14,9 @@ DEV_VENDOR_PUBLIC_KEY = (
 )
 
 _DEVELOPMENT_ENVS = frozenset({"development", "dev", "local", "test", "testing", "ci"})
+# The dead-man's switch never trips on fewer than this many missed polls, so a
+# couple of slow ones do not end every running scan (app/scanning/dispatch.py).
+SIGNAL_GRACE_POLLS = 5
 # openssl rand -hex 32 gives 64; anything much shorter was typed, not generated.
 MIN_SECRET_KEY_LENGTH = 32
 
@@ -120,6 +123,15 @@ class Settings(BaseSettings):
     # rather than left "running" until the next start. Give the container at
     # least this much to stop (compose: stop_grace_period).
     scan_shutdown_grace_seconds: float = Field(default=20.0, ge=0.0, le=600.0)
+    # An approval is for about now. A scan that has waited longer than this for
+    # an executor or a free slot is not started: it is blocked as "approved too
+    # long ago" and must be planned and approved again. 0 = wait for ever.
+    scan_approval_max_age_hours: float = Field(default=24.0, ge=0.0, le=8760.0)
+    # A scheduled run that is found overdue by more than this — the executor
+    # was not running at its hour — is recorded as missed and not started; the
+    # schedule moves on to its next time. A schedule that runs more often than
+    # this uses its own interval instead. 0 = start it however late.
+    schedule_misfire_grace_hours: float = Field(default=6.0, ge=0.0, le=168.0)
 
     # ── APK static analysis (app/apk/) ──────────────────────────────────────
     # The largest APK accepted for analysis. The reverse proxy caps a request
@@ -255,6 +267,48 @@ class Settings(BaseSettings):
             return "RS_SECRET_KEY must be set outside development"
         if len(key) < MIN_SECRET_KEY_LENGTH:
             return f"RS_SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters"
+        return None
+
+    @property
+    def scan_signal_grace_effective(self) -> float:
+        """The dead-man's grace an executor really runs with (0 = off)."""
+        if self.scan_signal_grace_seconds <= 0:
+            return 0.0
+        return max(self.scan_signal_grace_seconds, SIGNAL_GRACE_POLLS * self.scan_poll_seconds)
+
+    @property
+    def scan_executor_problem(self) -> str | None:
+        """Why an executor must not start with these settings (None = it may).
+
+        Two clocks decide what becomes of a scan whose executor has lost the
+        database: after the dead-man's grace the scan ends itself, and after
+        the executor timeout everybody else takes the executor for lost and
+        closes its scans out. In that order nothing is sent for a scan that
+        reads "interrupted". The other way round — or with the grace switched
+        off while the scans run in a process of their own — a scan goes on
+        sending traffic after its row was closed and its slot given away."""
+        grace = self.scan_signal_grace_effective
+        if grace <= 0:
+            if self.scan_worker == "external":
+                return (
+                    "RS_SCAN_SIGNAL_GRACE_SECONDS is 0 with RS_SCAN_WORKER=external: a worker "
+                    "that loses the database would go on scanning with nobody able to stop "
+                    "it. Set a grace smaller than RS_SCAN_EXECUTOR_TIMEOUT_SECONDS "
+                    f"({self.scan_executor_timeout_seconds:g})"
+                )
+            return None
+        if grace >= self.scan_executor_timeout_seconds:
+            how = (
+                f"RS_SCAN_SIGNAL_GRACE_SECONDS ({self.scan_signal_grace_seconds:g})"
+                if grace == self.scan_signal_grace_seconds
+                else f"{SIGNAL_GRACE_POLLS} polls of RS_SCAN_POLL_SECONDS "
+                f"({self.scan_poll_seconds:g}), {grace:g} seconds,"
+            )
+            return (
+                f"{how} must be smaller than RS_SCAN_EXECUTOR_TIMEOUT_SECONDS "
+                f"({self.scan_executor_timeout_seconds:g}): a scan has to end itself before "
+                "its executor is taken for lost, not after"
+            )
         return None
 
     @property

@@ -127,9 +127,21 @@ def _root(f: dict) -> str:
     return f"https://{f.get('target_hostname') or 'TARGET'}"
 
 
+def _served_path(f: dict) -> str:
+    """The finding's endpoint — or, where that stands for a file whose name
+    changes with each build (``/assets/vendor.*.js``), the file as the
+    evidence names it: that is the one a command can ask for."""
+    endpoint = f.get("endpoint") or ""
+    if "*" not in endpoint:
+        return endpoint
+    pattern = re.escape(endpoint).replace(r"\*", r"[^/\s*]+")
+    named = re.search(pattern, f.get("evidence") or "")
+    return named.group() if named else endpoint
+
+
 def _page(f: dict) -> str:
     """The URL the finding was observed at (the site root when it has no path)."""
-    endpoint = f.get("endpoint") or ""
+    endpoint = _served_path(f)
     return _root(f) + (endpoint if endpoint.startswith("/") else "/")
 
 
@@ -268,7 +280,9 @@ def _component(f: dict, lang: str) -> dict:
 
 # ── 3. Playbooks: one per thing a built-in check reports ─────────────────────
 
-_COOKIE_NAME_RE = re.compile(r"^Set-Cookie (\S+): missing", re.M)
+# The cookie's name in a line of the cookie check's evidence, as the check
+# writes it now (cookie "sid" lacks …) and as it used to (Set-Cookie sid: missing …).
+_COOKIE_NAME_RE = re.compile(r'^(?:cookie "([^"\n]+)" |Set-Cookie (\S+): missing)', re.M)
 _OWASP_CS = "https://cheatsheetseries.owasp.org/cheatsheets"
 _WSTG = "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing"
 
@@ -290,7 +304,7 @@ def _banner(f: dict, lang: str, stack: str) -> dict:
 
 
 def _cookie(f: dict, lang: str, stack: str) -> dict:
-    found = _COOKIE_NAME_RE.findall(f.get("evidence") or "")
+    found = [new or old for new, old in _COOKIE_NAME_RE.findall(f.get("evidence") or "")]
     names = ", ".join(found[:5]) or ("cookie sesi" if lang == "id" else "session cookies")
     return _advice(
         "cookie",
@@ -852,7 +866,9 @@ def _graphql(f: dict, lang: str, stack: str) -> dict:
     )
 
 
-_SECRET_TITLE_RE = re.compile(r"^(.+?) exposed in (?:the page source|a script the site serves)$")
+_SECRET_TITLE_RE = re.compile(
+    r"^(.+?) exposed in (?:the page source|a (?:script|source map) the site serves)$"
+)
 
 
 def _client_secret(f: dict, lang: str, stack: str) -> dict:
@@ -872,7 +888,7 @@ def _client_secret(f: dict, lang: str, stack: str) -> dict:
         ],
         verify=[
             _step(
-                f"curl -s {shlex.quote(_root(f) + path)} | grep -cF {shlex.quote(needle)}",
+                f"curl -s {shlex.quote(_page(f))} | grep -cF {shlex.quote(needle)}",
                 t(lang, "mit.clientsecret.expect", path=path),
             )
         ],
@@ -901,7 +917,7 @@ def _source_map(f: dict, lang: str, stack: str) -> dict:
         ],
         verify=[
             _step(
-                f"curl -s -o /dev/null -w '%{{http_code}}\\n' {shlex.quote(_root(f) + path)}",
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' {shlex.quote(_page(f))}",
                 t(lang, "mit.sourcemap.expect"),
             )
         ],

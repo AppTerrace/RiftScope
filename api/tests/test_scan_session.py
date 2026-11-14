@@ -9,7 +9,7 @@ from app.enums import TargetAuthKind
 from app.scanning.auth import AuthError, AuthSession, Scrubber, build_auth_spec
 from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
-from app.scanning.transport import MAX_RELOGINS, ScopedHttpClient
+from app.scanning.transport import MAX_NEEDLESS_RELOGINS, ScopedHttpClient
 
 BASE = "https://app.test"
 PUBLIC_IP = "93.184.216.34"
@@ -140,20 +140,34 @@ def test_a_login_answered_with_the_form_again_is_a_refusal() -> None:
 
 
 def test_a_login_that_changes_the_session_or_leaves_the_form_is_accepted() -> None:
+    signed_in = False
+
     def rotates(method, url, headers, body):
+        nonlocal signed_in
         if method == "GET":
-            return 200, {"set-cookie": "PHPSESSID=before-login-1"}, _LOGIN_PAGE
+            # Once signed in, the login page no longer asks.
+            page = "<html>You are signed in.</html>" if signed_in else _LOGIN_PAGE
+            return 200, {} if signed_in else {"set-cookie": "PHPSESSID=before-login-1"}, page
+        signed_in = True
         return 200, {"set-cookie": "PHPSESSID=after-login-22"}, _LOGIN_PAGE
 
     def welcomes(method, url, headers, body):
+        nonlocal signed_in
         if method == "GET":
-            return 200, {"set-cookie": "PHPSESSID=before-login-1"}, _LOGIN_PAGE
+            page = "<html>You are signed in.</html>" if signed_in else _LOGIN_PAGE
+            return 200, {"set-cookie": "PHPSESSID=before-login-1"}, page
+        signed_in = True
         return 200, {}, "<html>Welcome back, operator</html>"
 
-    for send in (rotates, welcomes):
+    for send, verified in ((rotates, True), (welcomes, False)):
+        signed_in = False
         session = AuthSession(_form(), BASE)
         session.login(send)
         assert session.login_detail.startswith("logged in")
+        # A new session cookie says the login was accepted; a page that merely
+        # stopped asking does not prove it.
+        assert session.verified is verified
+        assert bool(session.unverified_reason) is not verified
 
 
 def test_logout_links_are_recognised_in_the_query_too() -> None:
@@ -218,7 +232,12 @@ def test_a_path_that_answers_401_to_everyone_does_not_cost_a_login_each_time() -
     assert logins == 2  # once, to find out; then that path is known
     for i in range(30):
         client.get(f"{BASE}/private/{i}")
-    assert logins == 1 + MAX_RELOGINS and client.session_unstable
+    # Each new such path is asked about once, and not without limit. None of
+    # these logins was needed, so the session is not called unstable for them.
+    assert logins == 1 + MAX_NEEDLESS_RELOGINS
+    assert client.relogins == 0 and not client.session_unstable
+    assert client.session_state == "unverified"
+    assert "were not followed up" in client.session_note
     # Everything else is still requested, with the session.
     assert client.get(f"{BASE}/ok").status == 200
 

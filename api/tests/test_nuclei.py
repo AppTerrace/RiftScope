@@ -23,6 +23,7 @@ HTTP_TEMPLATE = """\
 id: example-http
 info:
   name: Example
+  author: someone
   severity: info
 http:
   - method: GET
@@ -40,7 +41,9 @@ def _a_template_library(monkeypatch, tmp_path) -> None:
     library.mkdir()
     (library / "example.yaml").write_text(HTTP_TEMPLATE)
     real = nuclei_screen.screen
-    monkeypatch.setattr(nuclei_screen, "screen", lambda d: real(str(library) if d == "/tpl" else d))
+    monkeypatch.setattr(
+        nuclei_screen, "screen", lambda d, **kw: real(str(library) if d == "/tpl" else d, **kw)
+    )
 
 
 def test_command_is_airgapped_and_proxied() -> None:
@@ -205,7 +208,7 @@ def test_the_time_limit_defaults_to_scan_configuration(monkeypatch) -> None:
 
     seen: list[float] = []
 
-    def fake_wait(proc, limit, halt_check, on_line=None):
+    def fake_wait(proc, limit, halt_check, on_line=None, **options):
         seen.append(limit)
         return "", "", ""
 
@@ -574,13 +577,21 @@ def test_nuclei_is_given_only_the_screened_templates(monkeypatch, tmp_path) -> N
     fake = _FakePopen(stderr=json.dumps({"requests": "3", "templates": "1"}) + "\n")
 
     def popen(argv, **kwargs):
-        with open(argv[argv.index("-templates") + 1]) as fh:
-            seen["templates"] = fh.read().split()
+        given = argv[argv.index("-templates") + 1]
+        seen["directory"] = given
+        seen["templates"] = {}
+        for name in os.listdir(given):
+            with open(os.path.join(given, name)) as fh:
+                seen["templates"][name] = fh.read()
         return fake(argv, **kwargs)
 
     monkeypatch.setattr(engines.subprocess, "Popen", popen)
     result = NucleiEngine().run("http://t/", "http://127.0.0.1:9", templates_dir=str(library))
-    assert seen["templates"] == [str(library / "http" / "ok.yaml")]
+    # Nuclei is given a directory of the run's own, holding a copy of the one
+    # template that may run and nothing else of the library.
+    assert not seen["directory"].startswith(str(library))
+    assert seen["templates"] == {"t000001.yaml": HTTP_TEMPLATE}
+    assert not os.path.exists(seen["directory"])  # gone with the run
     # The run says what it held back; templates that never were HTTP are no news.
     assert "2 HTTP template(s) were not run" in result.held_back
     assert "1 also use another protocol" in result.held_back

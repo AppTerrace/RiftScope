@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from app.apk.axml import Attr, Element
 
 Resolver = Callable[[int], "str | bool | int | None"]
+# Every distinct value the resource table's configurations give an id.
+Variants = Callable[[int], "list[str | bool | int | None]"]
 
 COMPONENT_TAGS = {
     "activity": "activity",
@@ -97,6 +99,16 @@ class Manifest:
     # Why not all of the manifest was read, as sentences: it stops before its
     # end, or holds more of something than is read.
     unread: list[str] = field(default_factory=list)
+    # Flags and SDK levels given as a resource whose value is not the same in
+    # every configuration (a locale, a screen size), by attribute name. Which
+    # one a device sees depends on the device; the worst case was taken.
+    varying: list[str] = field(default_factory=list)
+    # <manifest split="…">: this file is one split of an app, not the app.
+    split: str = ""
+    # The base APK says the app is installed together with split APKs.
+    splits_required: bool = False
+    # More than one <uses-sdk>: Android versions differ in which one they read.
+    sdk_ambiguous: bool = False
 
     def effective_target_sdk(self) -> int:
         """The platform treats a missing targetSdkVersion as minSdkVersion, and
@@ -130,9 +142,32 @@ def _protection_level(value: str | bool | int | None) -> str:
 
 
 class _Reader:
-    def __init__(self, resolve: Resolver | None, unresolved: list[str]) -> None:
+    def __init__(
+        self,
+        resolve: Resolver | None,
+        unresolved: list[str],
+        variants: Variants | None = None,
+        varying: list[str] | None = None,
+    ) -> None:
         self._resolve = resolve
         self._unresolved = unresolved
+        self._variants = variants
+        self._varying = varying if varying is not None else []
+
+    def _every(self, el: Element, name: str) -> list[str | bool | int | None] | None:
+        """Each distinct value a reference has across the configurations of the
+        resource table — when there is more than one. None when the attribute
+        is not a reference, or says the same everywhere."""
+        attr: Attr | None = el.attrs.get(name)
+        if attr is None or not attr.is_reference or self._variants is None:
+            return None
+        values = self._variants(attr.data)
+        return values if len(values) > 1 else None
+
+    def _differs(self, name: str, unreadable: bool) -> None:
+        bucket = self._unresolved if unreadable else self._varying
+        if name not in bucket:
+            bucket.append(name)
 
     def value(self, el: Element, name: str) -> str | bool | int | None:
         attr: Attr | None = el.attrs.get(name)
@@ -151,8 +186,8 @@ class _Reader:
             return ""
         return str(v).strip()
 
-    def flag(self, el: Element, name: str) -> bool | None:
-        v = self.value(el, name)
+    @staticmethod
+    def _as_flag(v: str | bool | int | None) -> bool | None:
         if v is None:
             return None
         if isinstance(v, str):
@@ -160,8 +195,8 @@ class _Reader:
             return v.strip().lower() in ("true", "1")
         return bool(v)
 
-    def number(self, el: Element, name: str) -> int | None:
-        v = self.value(el, name)
+    @staticmethod
+    def _as_number(v: str | bool | int | None) -> int | None:
         if isinstance(v, bool) or v is None:
             return None
         if isinstance(v, int):
@@ -170,6 +205,34 @@ class _Reader:
             return int(str(v).strip())
         except ValueError:
             return None  # a preview codename ("S", "Tiramisu")
+
+    def flag(self, el: Element, name: str, worst: bool = True) -> bool | None:
+        """``worst`` is the value that exposes the app, taken when the flag is
+        a resource (@bool/…) that is not the same in every configuration:
+        false by default and true under values-en is true on a phone set to
+        English, and a check that read the default alone would call it false."""
+        every = self._every(el, name)
+        if every is not None:
+            flags = {self._as_flag(v) for v in every}
+            if len(flags) > 1:
+                if worst in flags:
+                    self._differs(name, unreadable=False)
+                    return worst
+                self._differs(name, unreadable=True)
+                return None
+        return self._as_flag(self.value(el, name))
+
+    def number(self, el: Element, name: str) -> int | None:
+        every = self._every(el, name)
+        if every is not None:
+            numbers = {self._as_number(v) for v in every}
+            if len(numbers) > 1:
+                if None in numbers:
+                    self._differs(name, unreadable=True)
+                    return None
+                self._differs(name, unreadable=False)
+                return min(n for n in numbers if n is not None)
+        return self._as_number(self.value(el, name))
 
 
 def _class_name(package: str, name: str) -> str:
@@ -180,22 +243,36 @@ def _class_name(package: str, name: str) -> str:
     return name
 
 
-def read(root: Element, resolve: Resolver | None = None) -> Manifest:
+def read(
+    root: Element, resolve: Resolver | None = None, variants: Variants | None = None
+) -> Manifest:
     """Build the model from the manifest's root element. ``resolve`` turns a
-    resource id into its value (see app/apk/arsc.py)."""
+    resource id into its value, ``variants`` into every value its
+    configurations give it (see app/apk/arsc.py)."""
     m = Manifest()
     if root.truncated:
         m.unread.append("AndroidManifest.xml stops before its end: what follows was not read")
-    r = _Reader(resolve, m.unresolved)
+    r = _Reader(resolve, m.unresolved, variants, m.varying)
     m.package = r.text(root, "package")
     m.version_name = r.text(root, "versionName")[:100]
     m.version_code = r.text(root, "versionCode")[:32]
     m.shared_user_id = r.text(root, "sharedUserId")
+    m.split = r.text(root, "split")[:200]
+    m.splits_required = _splits_required(root, r)
 
-    sdk = root.first("uses-sdk")
-    if sdk is not None:
-        m.min_sdk = r.number(sdk, "minSdkVersion")
-        m.target_sdk = r.number(sdk, "targetSdkVersion")
+    sdks = root.all("uses-sdk")
+    if sdks:
+        # One element is what every build tool writes. With more, which one is
+        # read depends on the Android version (the last, up to Android 13), so
+        # the levels judged are the lowest any of them names — and the checks
+        # that rest on them say they could not be sure.
+        mins = [n for n in (r.number(sdk, "minSdkVersion") for sdk in sdks[:8]) if n is not None]
+        targets = [
+            n for n in (r.number(sdk, "targetSdkVersion") for sdk in sdks[:8]) if n is not None
+        ]
+        m.min_sdk = min(mins) if mins else None
+        m.target_sdk = min(targets) if targets else None
+        m.sdk_ambiguous = len(sdks) > 1
 
     requested: set[str] = set()
     for el in root.children:
@@ -221,6 +298,7 @@ def read(root: Element, resolve: Resolver | None = None) -> Manifest:
     if app is None:
         return m
     m.has_application = True
+    m.splits_required = m.splits_required or _splits_required(app, r)
     m.label = r.text(app, "label")[:200]
     m.debuggable = bool(r.flag(app, "debuggable"))
     m.allow_backup = r.flag(app, "allowBackup")
@@ -244,6 +322,16 @@ def read(root: Element, resolve: Resolver | None = None) -> Manifest:
     return m
 
 
+def _splits_required(el: Element, r: _Reader) -> bool:
+    """Does this element say the app is installed with split APKs? Written but
+    unreadable counts as yes: what is not in this file was then not seen."""
+    if "isSplitRequired" in el.attrs and r.flag(el, "isSplitRequired") is not False:
+        return True
+    return bool(r.text(el, "requiredSplitTypes")) or (
+        "requiredSplitTypes" in el.attrs and el.attrs["requiredSplitTypes"].is_reference
+    )
+
+
 def _note(m: Manifest, why: str) -> None:
     why = f"{why}: the rest were not read"
     if why not in m.unread:
@@ -255,6 +343,8 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
     actions: list[str] = []
     seen_actions: set[str] = set()
     schemes: list[str] = []
+    # A manifest can name tens of thousands of schemes: looked up in a set.
+    seen_schemes: set[str] = set()
     launcher = False
     # Insertion-ordered sets: a manifest can list tens of thousands of hosts.
     unverified: dict[str, None] = {}
@@ -277,7 +367,8 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
                 scheme = r.text(child, "scheme").lower()
                 if scheme:
                     own_schemes.add(scheme)
-                    if scheme not in schemes:
+                    if scheme not in seen_schemes:
+                        seen_schemes.add(scheme)
                         schemes.append(scheme)
                 host = r.text(child, "host").lower()
                 if host and len(own_hosts) < MAX_LINK_HOSTS:
@@ -295,7 +386,8 @@ def _component(el: Element, kind: str, m: Manifest, r: _Reader) -> Component:
             and own_schemes & _WEB_SCHEMES
             and own_hosts
         ):
-            verified = r.flag(f, "autoVerify")
+            # Differing between configurations: unverified on some devices.
+            verified = r.flag(f, "autoVerify", worst=False)
             # Given as a resource that could not be read: unknown, which is
             # not "no" (the check is left incomplete for it).
             unknown = verified is None and "autoVerify" in f.attrs

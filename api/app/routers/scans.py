@@ -16,7 +16,16 @@ from app.models import Scan, ScanRequest, User
 from app.rbac import Permission
 from app.scan_schemas import ScanCompareOut
 from app.scanning import changes as scan_changes
-from app.scanning import dispatch, engines, killswitch, monitor, nuclei, runner, wordlists
+from app.scanning import (
+    dispatch,
+    engines,
+    killswitch,
+    monitor,
+    nuclei,
+    plan_basis,
+    runner,
+    wordlists,
+)
 from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
@@ -131,7 +140,10 @@ def plan_scan(
         severity_floor=plan.severity_floor,
         test_classes=[t.value for t in plan.test_classes],
         destructive=body.destructive,
-        plan=plan.as_dict(),
+        # With the fingerprint of what the plan does not freeze (the probe
+        # lists, the target's settings and credentials, ...): asked again at
+        # approval and at start.
+        plan=plan_basis.stamp(plan.as_dict(), db, target),
     )
     db.add(scan)
     db.flush()
@@ -237,6 +249,31 @@ def approve_scan(
             status.HTTP_409_CONFLICT,
             {"message": "Target is no longer actionable", "reasons": e.reasons},
         ) from e
+    # Is it still the plan on the screen? What a plan does not freeze — the
+    # probe lists, the target's settings and credentials, the functions a Focus
+    # plan is scoped to — may have changed since it was made. Then nobody has
+    # seen what would run: the plan is made again, not approved.
+    stale, changed = plan_basis.refusal(db, scan)
+    if stale:
+        scan.status = ScanStatus.BLOCKED
+        scan.blocked_reasons = stale
+        scan.finished_at = datetime.now(UTC)
+        audit.record(
+            db,
+            actor=actor,
+            action="scan.blocked",
+            entity_type="scan",
+            entity_id=scan.id,
+            project_id=scan.project_id,
+            target_id=scan.target_id,
+            ip=client_ip(request),
+            details={"reasons": stale, "at": "approval", **changed},
+        )
+        db.commit()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"message": "This plan no longer says what would run", "reasons": stale},
+        )
     # Re-check the license at approval: it may have expired or changed since planning.
     entitlements.assert_feature(entitlements.current(db), *entitlements.scan_features(scan))
     # Re-check the destructive grant at approval: it may have been revoked since
@@ -260,6 +297,12 @@ def approve_scan(
             "The approval policy requires a second person: a plan cannot be approved "
             "by the user who requested it",
         )
+    if plan_basis.KEY not in scan.plan:
+        # A plan that carries no fingerprint (made before they were taken, or
+        # by something that does not take one) gets it now: there is nothing
+        # to compare the approval with, but what starts is then at least what
+        # stood when it was approved.
+        scan.plan = plan_basis.stamp(dict(scan.plan), db, scan.target)
     scan.status = ScanStatus.APPROVED
     scan.approved_by = actor.id
     scan.approved_at = datetime.now(UTC)
@@ -299,6 +342,7 @@ def approve_scan(
                     "findings_total": done.findings_total,
                     "findings_new": done.findings_new,
                     "findings_reopened": done.findings_reopened,
+                    "findings_suppressed": scan_changes.suppressed_by_rule(done),
                     "partial_reason": done.partial_reason,
                     "requests_made": done.requests_made,
                     "requests_blocked": done.requests_blocked,

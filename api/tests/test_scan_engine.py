@@ -120,7 +120,13 @@ def test_page_cache_is_not_shared_between_runs() -> None:
 def test_verbose_error_signatures_are_specific_and_editable() -> None:
     # A stock nginx 404 names the server; that is a banner, not a stack trace.
     page = "<html><center>nginx/1.24.0</center> Warning: cookies are required</html>"
-    client = _client(lambda m, u, t, h=None, b=None: (404, {}, page))
+
+    def site(m, u, t, h=None, b=None):
+        # (The site's own page does not say it: what the home page says too is
+        # not an error message — see test_review_checks.)
+        return (200, {}, "<html>home</html>") if u.endswith(".test/") else (404, {}, page)
+
+    client = _client(site)
     assert checks.run_check(TestClass.VERBOSE_ERRORS, client, "http://app.example.test/") == []
 
     custom = checks.CheckContext(
@@ -292,15 +298,23 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     per_url = page + 3 + len(wl.reflection_params) + len(wl.redirect_params)
     # a parameter that steers a redirect is asked again in two more forms
     per_url += 2 * checks.MAX_REDIRECT_BYPASS_PARAMS
-    # error page + transport + directories + files (and their catch-all probe),
-    # the TLS check's four handshakes, security.txt (two places) and robots.txt,
-    # and the API documentation paths (with their catch-all probe) and GraphQL endpoints
-    host = 2 + len(wl.dirs) + len(wl.sensitive_files) + 1 + 4 + 3
+    # the names the page itself shows, for both parameter probes, and the
+    # reflection check's one request with a made-up parameter
+    per_url += 2 * checks.MAX_PAGE_PARAMS + 1
+    # error page (and its catch-all probe) + transport (and where a cleartext
+    # redirect leads) + directories + files (and a bounded number of catch-all
+    # probes shaped like them), the most handshakes the TLS check makes,
+    # security.txt (two places) and robots.txt, and the API documentation paths
+    # (with their catch-all probe) and GraphQL endpoints
+    from app.scanning.tls_check import MAX_PROBES
+
+    host = 2 + 2 + len(wl.dirs) + len(wl.sensitive_files) + checks.MAX_SENSITIVE_CATCH_ALLS
+    host += MAX_PROBES + 3
     host += len(wl.api_docs) + 1 + len(checks.GRAPHQL_PATHS)
     # once per run: the CORS look-alike origins, the target's own script files
-    # and their source maps, and the forwarded-host probe
+    # and their source maps, and the forwarded-host probe after a plain request
     host += checks.CORS_LOOKALIKE_REQUESTS + checks.MAX_SCRIPT_FETCHES
-    host += checks.MAX_SOURCE_MAP_PROBES + 1
+    host += checks.MAX_SOURCE_MAP_PROBES + 2
     assert base.estimated_requests == per_url + host
     # Three more URLs for the per-page checks; the host-wide probes are not repeated.
     assert focus.estimated_requests == per_url * 4 + host
@@ -673,8 +687,42 @@ def test_an_engine_that_breaks_off_makes_the_scan_partial() -> None:
     # Templates held back on purpose are told apart from the run's own account.
     held = {"available": True, "detail": "80 templates run", "held_back": "2 were not run"}
     assert _engine_partial_reason("nuclei", held) == ""
-    # Not installed is its own state, already shown as unavailable.
-    assert _engine_partial_reason("nuclei", {"available": False, "detail": "not installed"}) == ""
+    # An engine the approved plan names and the run could not start: the scan
+    # that ran is not the one that was approved, and says so.
+    assert _engine_partial_reason("nuclei", {"available": False, "detail": "not installed"}) == (
+        "the nuclei engine could not run: not installed"
+    )
+
+
+def test_a_scan_whose_plan_names_an_engine_that_is_not_there_is_partial(
+    db, make_project, vuln_server
+) -> None:
+    """The plan was approved with Nuclei in it; at run time there is no Nuclei
+    (the image was rebuilt without it, or its templates were removed). The
+    scan once finished as a whole one, with the engine's stage "skipped"."""
+    from app.scanning import runner
+
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    plan = build_plan(
+        ScanProfile.FULL,
+        ScanIntensity.PASSIVE,
+        target,
+        use_nuclei=True,
+        nuclei_available=True,
+        settings=scan_settings.ScanSettings(rate_passive=50),
+    )
+    scan = _approved_scan(db, target, plan)
+    runner.execute(db, scan)
+    db.commit()
+
+    assert scan.status == ScanStatus.COMPLETED, scan.error
+    assert scan.partial_reason == (
+        "the nuclei engine could not run: nuclei is not installed on this host"
+    )
+    nuclei = scan.engines["nuclei"]
+    assert nuclei["available"] is False and nuclei["complete"] is False
+    # What the built-in checks found is kept all the same.
+    assert scan.findings_total > 0
 
 
 def test_kill_switch_mid_run_keeps_what_was_found(

@@ -21,28 +21,40 @@ from app.enums import (
     ScanIntensity,
     ScanProfile,
     Severity,
+    TargetAuthKind,
     TestClass,
 )
 from app.models import Target
 from app.scanning import crawl as crawling
+from app.scanning import destructive as destructive_checks
 from app.scanning import settings as scan_settings
 from app.scanning import target_settings
+from app.scanning.auth import MAX_LOGIN_REDIRECTS
 from app.scanning.checks import (
     CORS_LOOKALIKE_REQUESTS,
     GRAPHQL_PATHS,
     MAX_PAGE_ATTEMPTS,
+    MAX_PAGE_PARAMS,
     MAX_REDIRECT_BYPASS_PARAMS,
     MAX_REDIRECT_HOPS,
     MAX_SCRIPT_FETCHES,
+    MAX_SENSITIVE_CATCH_ALLS,
     MAX_SOURCE_MAP_PROBES,
     WELL_KNOWN_REQUESTS,
 )
 from app.scanning.settings import ScanSettings, format_duration
 from app.scanning.tls_check import MAX_PROBES as TLS_MAX_PROBES
+from app.scanning.transport import (
+    MAX_LOGIN_PAGE_LOOKUPS,
+    MAX_NEEDLESS_RELOGINS,
+    MAX_RELOGINS,
+)
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
 
-# Destructive checks are stubs; this is only a per-reviewer traffic estimate.
+# A nominal figure per destructive class a deployment has filled in (what it
+# sends is the deployment's to say). A class that is still a stub sends
+# nothing and is left out of the estimate.
 _DESTRUCTIVE_REQUESTS: dict[DestructiveClass, int] = {
     DestructiveClass.ACTIVE_SQL_INJECTION: 10,
     DestructiveClass.BRUTE_FORCE: 25,
@@ -110,10 +122,53 @@ _PAGE_CHECKS = frozenset(
         TestClass.CLIENT_SCRIPTS,
     }
 )
+# Those of them that judge the page a visitor ends up on, and so follow the
+# page's own redirects (once per run between them).
+_LANDING_CHECKS = frozenset(
+    {
+        TestClass.SECURITY_HEADERS,
+        TestClass.INSECURE_COOKIES,
+        TestClass.PAGE_CONTENT,
+        TestClass.CLIENT_SCRIPTS,
+    }
+)
+# The checks that read the page as it is without a probe, to see what a probe
+# changed (an error, a database message, a redirect) or what the page itself
+# already says (its parameter names, the words of an error message).
+_PLAIN_PAGE_CHECKS = frozenset(
+    {TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT, TestClass.VERBOSE_ERRORS}
+)
+
+
+def login_requests(target: Target) -> int:
+    """An upper bound on the requests one login takes (0 for a target whose
+    session is never asked about): for a form login the login page read for
+    its hidden fields, the credentials sent and the logged-in check; for a
+    pasted header, cookie or key the logged-in check alone, when one is set —
+    each with the redirects it may be answered with. Read from the target's
+    stored login settings; the secret is not needed for it."""
+    kind = getattr(target, "auth_kind", TargetAuthKind.NONE)
+    config = getattr(target, "auth_config", None) or {}
+    if kind in (None, TargetAuthKind.NONE):
+        return 0
+    if kind != TargetAuthKind.FORM:
+        # Nothing is sent to log in; only a session with a check is watched.
+        checked = (config.get("logged_in_url") or "").strip()
+        return MAX_LOGIN_REDIRECTS + 1 if checked else 0
+    legs = 1  # the credentials
+    if config.get("prefetch_login", True) and (config.get("login_format") or "form") != "json":
+        legs += 1  # the login page, read first
+    if (config.get("logged_in_url") or "").strip():
+        legs += 1  # the logged-in check
+    return legs * (MAX_LOGIN_REDIRECTS + 1)
 
 
 def estimate_requests(
-    checks: list[TestClass], wordlists: Wordlists, urls: int, crawl_pages: int = 0
+    checks: list[TestClass],
+    wordlists: Wordlists,
+    urls: int,
+    crawl_pages: int = 0,
+    login: int = 0,
 ) -> int:
     """An upper bound on the requests the built-in checks send.
 
@@ -124,21 +179,28 @@ def estimate_requests(
     ``crawl_pages`` is the page cap of an opted-in crawl (0 = no crawl). The
     crawl fetches at most that many pages plus its seed files; each page then
     gets the per-page checks, and the parameter names found on it (a bounded
-    number) join its reflection and redirect probes."""
+    number) join its reflection and redirect probes.
+
+    ``login`` is what one form login may take (:func:`login_requests`; 0 for
+    a scan that does not log in through a form). The scan logs in once before
+    it starts, and again each time the target answers as logged out — up to
+    MAX_RELOGINS times, each followed by the request that was answered so."""
     present = set(checks)
     per_url = 0
     if present & _PAGE_CHECKS:
         per_url += MAX_PAGE_ATTEMPTS  # one shared GET, asked again once if unanswered
-    if TestClass.SECURITY_HEADERS in present:
+    if present & _LANDING_CHECKS:
         per_url += MAX_REDIRECT_HOPS  # a page that redirects is followed, on its site
     if TestClass.CORS_MISCONFIG in present:
         per_url += 2  # a foreign Origin, then a null one
     if TestClass.HTTP_METHODS in present:
         per_url += 1  # one OPTIONS
     if TestClass.INPUT_REFLECTION in present:
-        per_url += len(wordlists.reflection_params)
+        # Each listed name and each the page itself shows, and one request
+        # with a made-up name when a probe is answered with an error.
+        per_url += len(wordlists.reflection_params) + MAX_PAGE_PARAMS + 1
     if TestClass.OPEN_REDIRECT in present:
-        per_url += len(wordlists.redirect_params)
+        per_url += len(wordlists.redirect_params) + MAX_PAGE_PARAMS
         # A parameter that steers a redirect is asked again, in two more forms.
         per_url += 2 * MAX_REDIRECT_BYPASS_PARAMS
     if present & {TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT} and not (
@@ -155,11 +217,15 @@ def estimate_requests(
         # run, however many pages name them.
         host += MAX_SCRIPT_FETCHES + MAX_SOURCE_MAP_PROBES
     if TestClass.HOST_HEADER in present:
-        host += 1
+        host += 2  # a plain request (is the page cached?), then the probe
     if TestClass.VERBOSE_ERRORS in present:
-        host += 1
+        host += 2  # the probe, and a made-up path when the probe was answered 200
+        if not present & (_PAGE_CHECKS | _PLAIN_PAGE_CHECKS - {TestClass.VERBOSE_ERRORS}):
+            host += MAX_PAGE_ATTEMPTS  # the site's own page, to compare with
     if TestClass.TRANSPORT_SECURITY in present:
-        host += 1  # the same host over the other scheme
+        # The same host over the other scheme, and where that sends the
+        # visitor when it is still cleartext (host -> www.host).
+        host += 2
     if TestClass.TLS_CERTIFICATE in present:
         host += TLS_MAX_PROBES  # handshakes: the certificate, then each legacy version
     if TestClass.WELL_KNOWN_FILES in present:
@@ -170,20 +236,32 @@ def estimate_requests(
     if TestClass.DIRECTORY_LISTING in present:
         host += len(wordlists.dirs)
     if TestClass.SENSITIVE_FILES in present:
-        host += len(wordlists.sensitive_files) + 1  # plus one catch-all probe
+        # Each path, and a made-up name of the same shape for those that
+        # answered with what looks like the file (a bounded number).
+        host += len(wordlists.sensitive_files) + min(
+            len(wordlists.sensitive_files), MAX_SENSITIVE_CATCH_ALLS
+        )
     total = per_url * max(urls, 1) + host
     if crawl_pages > 0:
         total += crawl_pages + crawling.SEED_REQUESTS  # the crawl's own fetches
         total += per_url * crawl_pages  # the per-page checks on what it found
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
         total += probes * crawling.MAX_PARAMS_PER_PAGE * crawl_pages  # discovered parameters
+    if login > 0:
+        # The login before the first probe; then each login again and the
+        # request that is repeated after it — for a session that was lost, and
+        # for a path that turns out to answer a fresh session the same way;
+        # and the pages a redirect leads to, read once each to see whether
+        # they are the login.
+        total += login + (MAX_RELOGINS + MAX_NEEDLESS_RELOGINS) * (login + 1)
+        total += MAX_LOGIN_PAGE_LOOKUPS
     return total
 
 
-# Nuclei is template-driven; its real request count can't be known ahead of time.
-# A nominal figure keeps the reviewer's estimate sane and above a baseline scan.
-_NUCLEI_NOMINAL_REQUESTS = 150
-# ZAP's spider sends what the site's links lead it to; the same kind of figure.
+# ZAP's spider sends what the site's links lead it to: its real request count
+# can't be known ahead of time. A nominal figure keeps the reviewer's estimate
+# above a baseline scan's. (Nuclei's part of the estimate is the most it can
+# send — its rate times its time limit — which is what a full library needs.)
 _ZAP_NOMINAL_REQUESTS = 200
 
 
@@ -326,11 +404,13 @@ def build_plan(
     scoped = scoped_endpoints or []
     # A Focus scan stays on the functions a human approved; a crawl would widen it.
     run_crawl = crawl and profile != ScanProfile.FOCUS
+    login = login_requests(target)
     est = estimate_requests(
         checks,
         wl,
         urls=1 + len(scoped),
         crawl_pages=cfg.crawl_max_pages if run_crawl else 0,
+        login=login,
     )
     if run_nuclei:
         checks.append(TestClass.NUCLEI)
@@ -346,12 +426,22 @@ def build_plan(
     # Destructive classes ride on top of the baseline plan and are only ever added
     # here when the caller has already verified the two-key authorization.
     destructive_classes = list(DESTRUCTIVE_TEST_CLASSES) if destructive else []
-    method_note = (
-        "DESTRUCTIVE: state-changing methods permitted — requires explicit "
-        "project + scan authorization; still scope- and window-enforced"
-        if destructive
-        else "Non-destructive: GET/HEAD/OPTIONS only, all traffic scope-enforced"
-    )
+    if destructive:
+        method_note = (
+            "DESTRUCTIVE: state-changing methods permitted — requires explicit "
+            "project + scan authorization; still scope- and window-enforced"
+        )
+    elif run_nuclei or run_zap:
+        # The built-in checks' transport refuses any other method. Nothing
+        # refuses one inside an engine's HTTPS connection, so what holds an
+        # engine to it is said in that engine's own note, not promised here.
+        method_note = (
+            "Non-destructive: the built-in checks send GET/HEAD/OPTIONS only and all "
+            "traffic is scope-enforced; what holds an external engine to those methods "
+            "is said in its own note"
+        )
+    else:
+        method_note = "Non-destructive: GET/HEAD/OPTIONS only, all traffic scope-enforced"
     selection = "custom selection" if only_checks is not None else "intensity"
     notes = [
         f"{profile.value.title()} profile — "
@@ -398,9 +488,29 @@ def build_plan(
         )
     elif crawl:
         notes.append("Crawl not included: a Focus scan stays on its approved functions")
+    if login:
+        notes.append(
+            f"Login: the estimate allows for logging in (up to {login} request(s)) and "
+            f"for logging in again up to {MAX_RELOGINS + MAX_NEEDLESS_RELOGINS} times when "
+            "the target answers as logged out"
+        )
     if destructive_classes:
-        notes.append(f"Destructive: {len(destructive_classes)} authorized attack class(es)")
-        est += sum(_DESTRUCTIVE_REQUESTS.get(d, 1) for d in destructive_classes)
+        # Only what this build can do is presented as something the scan does.
+        runnable = [d for d in destructive_classes if destructive_checks.is_implemented(d)]
+        stubs = [d for d in destructive_classes if d not in runnable]
+        if runnable:
+            notes.append(
+                f"Destructive: {len(runnable)} authorized attack class(es) — "
+                + ", ".join(d.value.replace("_", " ") for d in runnable)
+            )
+            est += sum(_DESTRUCTIVE_REQUESTS.get(d, 1) for d in runnable)
+        if stubs:
+            notes.append(
+                f"Destructive: {len(stubs)} authorized attack class(es) are not implemented "
+                "in this build — "
+                + ", ".join(d.value.replace("_", " ") for d in stubs)
+                + ". Nothing is sent for them and they are not in the estimate"
+            )
     if cfg.max_requests_per_scan and est > cfg.max_requests_per_scan:
         notes.append(
             f"The estimate exceeds the request budget of {cfg.max_requests_per_scan} — "
@@ -408,14 +518,43 @@ def build_plan(
         )
     if run_nuclei:
         # Rate x time limit is the most Nuclei can send. A reviewer who sees it
-        # here can tell before approving whether a full template run fits.
+        # here can tell before approving whether a full template run fits —
+        # and that it is far more than the request budget, which binds the
+        # built-in checks only.
         limit = cfg.nuclei_timeout_seconds
+        budget = (
+            f"this plan's request budget of {cfg.max_requests_per_scan:,}"
+            if cfg.max_requests_per_scan
+            else "a request budget"
+        )
         notes.append(
             "Nuclei: template-driven CVE checks — request volume varies with templates. "
             f"It runs for at most {format_duration(limit)} at {nuclei_rate} requests/second "
             f"(about {nuclei_rate * limit:,} requests); a template set that needs more "
-            "ends as a partial result"
+            f"ends as a partial result. Its requests are not counted against {budget}: "
+            "the estimate includes all it may send"
         )
+        if destructive:
+            notes.append(
+                "Nuclei: this scan is authorized for state-changing requests, so templates "
+                "that send POST, PUT, PATCH or DELETE run too; templates marked intrusive, "
+                "dos or fuzz are still left out"
+            )
+        else:
+            # Said plainly: over HTTPS the scope proxy sees a host and a port,
+            # not the method of the request inside.
+            notes.append(
+                "Nuclei: only templates whose requests are GET, HEAD or OPTIONS are run — "
+                "one that sends anything else is held back and counted in the scan's "
+                "coverage. This rests on reading each template before the run: over "
+                "HTTPS nothing below Nuclei can see a request's method"
+            )
+        if tsettings.max_rate_per_second is not None and tsettings.max_rate_per_second < 1:
+            notes.append(
+                "Nuclei cannot send fewer than 1 request/second: it runs at 1, above this "
+                f"target's ceiling of {tsettings.max_rate_per_second:g} — leave Nuclei out "
+                "if that is too fast for this target"
+            )
         if scoped:
             notes.append(
                 "Nuclei also runs against the approved function paths this scan is scoped "
@@ -431,10 +570,11 @@ def build_plan(
             # scope proxy tunnels Nuclei's HTTPS and sees host and port, not paths.
             notes.append(
                 "Nuclei does NOT honour this target's excluded paths (they bind the built-in "
-                "checks, the crawl, retests and test logins) — leave Nuclei out if those "
-                "paths must not be requested"
+                "checks, the crawl, retests and test logins): an approved function under one "
+                "is not handed to it, but its templates request paths of their own — leave "
+                "Nuclei out if those paths must not be requested"
             )
-        est += _NUCLEI_NOMINAL_REQUESTS
+        est += nuclei_rate * limit
     if run_zap:
         notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
         est += _ZAP_NOMINAL_REQUESTS

@@ -16,14 +16,20 @@ It is deliberately small and polite:
   - **Bounded.** At most ``max_pages`` pages are fetched and links are followed
     at most ``max_depth`` steps from the base URL, plus a fixed number of seed
     files (:data:`SEED_REQUESTS`). The page cap is what keeps the plan's request
-    estimate an upper bound.
-  - **Leaves alone what it is told to.** The target's excluded paths and logout
-    links are never queued (``skip``), and neither are static files.
+    estimate an upper bound. Of pages that differ only by a number or an
+    identifier in the path, a few are fetched (:data:`MAX_PAGES_PER_TEMPLATE`),
+    and pages that take parameters are fetched before those that do not.
+  - **Leaves alone what it is told to.** The target's excluded paths, logout
+    links and — without the destructive authorization — links named for what
+    they do (``/cart/add``, ``?delete=1``) are never queued (``skip``), and
+    neither are static files.
 
 Sources of links: ``<a href>`` and ``<area href>``, ``<form>`` actions whose
 method is GET (their field names become parameter names), ``Sitemap:`` and
-``Allow:`` lines of robots.txt, and ``<loc>`` entries of sitemap.xml. A redirect
-to the same origin is followed as a link. ``Disallow:`` lines are not followed.
+``Allow:`` lines of robots.txt, and ``<loc>`` entries of sitemap.xml (a sitemap
+index's entries are read as sitemaps). A redirect to the same origin is followed
+as a link; one to the page's own path under another query is followed at once.
+``Disallow:`` lines are not followed.
 """
 
 from __future__ import annotations
@@ -38,8 +44,13 @@ from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 from app.scanning import markup
 from app.scanning.transport import ScopedResponse, url_port
 
-# robots.txt, /sitemap.xml, and one more sitemap named in robots.txt.
-SEED_REQUESTS = 3
+# robots.txt, and at most four sitemap documents: /sitemap.xml, the ones
+# robots.txt names and the ones a sitemap index lists, in that order.
+SEED_REQUESTS = 5
+# Pages fetched of one kind — the same path but for a number or an identifier
+# in it (/product/1, /product/2 …). The first few show what such a page is;
+# the rest would spend the page cap on more of the same.
+MAX_PAGES_PER_TEMPLATE = 3
 # Parameter names kept per page; each one adds a reflection and a redirect probe.
 MAX_PARAMS_PER_PAGE = 10
 # Links remembered beyond the page cap, so a link-heavy page cannot grow the
@@ -61,6 +72,11 @@ _STATIC_EXTENSIONS = frozenset(
 _LOGOUT_MARKERS = ("logout", "signout", "sign-out", "log-out", "/logoff")
 _PARAM_OK = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.[]")
 _LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.IGNORECASE)
+_SITEMAP_INDEX_RE = re.compile(r"<sitemapindex[\s>]", re.IGNORECASE)
+_NUMBER_RE = re.compile(r"^\d+$")
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^[0-9a-f]{24,64}$", re.I
+)
 _ROBOTS_LINE_RE = re.compile(r"^\s*(sitemap|allow)\s*:\s*(\S+)", re.IGNORECASE)
 
 Fetch = Callable[[str], ScopedResponse | None]
@@ -120,6 +136,8 @@ class Crawler:
         # True when the page cap was reached with links still unvisited.
         self.truncated = False
         self.finished = False
+        # Pages queued per kind of page (see :func:`path_template`).
+        self._per_template: dict[str, int] = {}
 
     # ── results ──────────────────────────────────────────────────────────────
 
@@ -147,27 +165,67 @@ class Crawler:
             if self.fetched >= self.max_pages:
                 self.truncated = True
                 break
-            self._visit(self._queue.popleft())
+            self._visit(self._next())
             if not seeded:
                 seeded = True
                 self._seed()
         self.finished = True
 
-    def _visit(self, page: DiscoveredPage) -> None:
-        """Fetch one page and queue what it links to."""
+    def _next(self) -> DiscoveredPage:
+        """The page to fetch next: the first in the queue that takes input (a
+        query, a form's fields), else the first. Under a page cap, a page
+        with parameters gives the checks more to look at than one without."""
+        for i, page in enumerate(self._queue):
+            if page.params:
+                del self._queue[i]
+                return page
+        return self._queue.popleft()
+
+    def _fetch_page(self, page: DiscoveredPage) -> ScopedResponse | None:
         self.fetched += 1
         resp = self._fetch(page.url)
         page.fetched = True
         page.status = resp.status if resp is not None else None
         if self._on_page is not None:
             self._on_page(self.fetched)
-        if resp is None:
-            return
-        if 300 <= resp.status < 400:
+        return resp
+
+    def _same_page_elsewhere(self, page: DiscoveredPage, location: str) -> str | None:
+        """The URL a redirect names when it is this same page under another
+        query (``/`` to ``/?lang=en``), or None."""
+        target = _join(page.url, location)
+        try:
+            parts = urlsplit(target or "")
+        except ValueError:
+            return None
+        if not target or not self._same_origin(target) or (parts.path or "/") != page.path:
+            return None
+        clean = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
+        if clean == page.url or (self._skip is not None and self._skip(clean)):
+            return None
+        return clean
+
+    def _visit(self, page: DiscoveredPage) -> None:
+        """Fetch one page and queue what it links to."""
+        resp = self._fetch_page(page)
+        if resp is not None and 300 <= resp.status < 400:
             location = resp.headers.get("location", "")
-            if location:
-                # Followed as a link (same origin only), at this page's depth.
-                self._consider(_join(page.url, location), page.depth)
+            # Followed as a link (same origin only), at this page's depth.
+            self._consider(_join(page.url, location) if location else None, page.depth)
+            # A redirect to the page's own path is no new page to queue — and
+            # left at that, the page is never read: a site that sends "/" to
+            # "/?lang=en" was crawled no further than its first answer. It is
+            # followed, once, and is this page's address from then on.
+            again = self._same_page_elsewhere(page, location) if location else None
+            if again is None or self.fetched >= self.max_pages:
+                return
+            page.url = again
+            resp = self._fetch_page(page)
+            if resp is not None and 300 <= resp.status < 400:
+                location = resp.headers.get("location", "")
+                self._consider(_join(page.url, location) if location else None, page.depth)
+                return
+        if resp is None:
             return
         if (
             resp.status != 200
@@ -205,15 +263,26 @@ class Crawler:
                         sitemaps.append(url)
                 elif value.startswith("/") and "*" not in value and "$" not in value:
                     self._consider(self._root + value, 1)
-        for sitemap in sitemaps[: SEED_REQUESTS - 1]:
+        # (The list grows as it is read: an index names more sitemaps.)
+        for sitemap in sitemaps:
+            if self.seed_requests >= SEED_REQUESTS:
+                break
             if self._skip is not None and self._skip(sitemap):
                 continue
             self.seed_requests += 1
             resp = self._fetch(sitemap)
             if resp is None or resp.status != 200:
                 continue
-            for loc in _LOC_RE.findall(resp.text)[:_MAX_SITEMAP_URLS]:
-                self._consider(html.unescape(loc), 1)
+            locs = [html.unescape(loc) for loc in _LOC_RE.findall(resp.text)[:_MAX_SITEMAP_URLS]]
+            if _SITEMAP_INDEX_RE.search(resp.text):
+                # A sitemap index lists sitemaps, not pages: they are read as
+                # such, as far as the seed requests go.
+                for loc in locs:
+                    if self._same_origin(loc) and loc not in sitemaps:
+                        sitemaps.append(loc)
+                continue
+            for loc in locs:
+                self._consider(loc, 1)
 
     def _same_origin(self, url: str) -> bool:
         try:
@@ -253,18 +322,28 @@ class Crawler:
             if "." in leaf and leaf.rsplit(".", 1)[-1].lower() in _STATIC_EXTENSIONS:
                 self._note("static file")
                 return
-            reason = self._skip(clean) if self._skip is not None else None
-            if reason is None and any(m in path.lower() for m in _LOGOUT_MARKERS):
-                reason = "logout link"
-            if reason is not None:
-                self._note(reason)
-                return
+        # Asked of every link, also one to a page already known: a link the
+        # scan leaves alone (a logout, something that acts when asked for)
+        # does not lend that page its parameters either.
+        reason = self._skip(clean) if self._skip is not None else None
+        if reason is None and page is None and any(m in path.lower() for m in _LOGOUT_MARKERS):
+            reason = "logout link"
+        if reason is not None:
+            self._note(reason)
+            return
+        if page is None:
             if depth > self.max_depth:
                 self._note("too deep")
                 return
             if len(self.pages) >= self.max_pages * _QUEUE_FACTOR:
                 self.truncated = True
                 return
+            template = path_template(path)
+            if template != path:
+                if self._per_template.get(template, 0) >= MAX_PAGES_PER_TEMPLATE:
+                    self._note("more of the same kind of page")
+                    return
+                self._per_template[template] = self._per_template.get(template, 0) + 1
             page = DiscoveredPage(url=clean, path=path, depth=depth)
             self.pages[path] = page
             self._queue.append(page)
@@ -275,8 +354,21 @@ class Crawler:
                 and set(name) <= _PARAM_OK
                 and name not in page.params
                 and len(page.params) < MAX_PARAMS_PER_PAGE
+                # Not a parameter whose name alone makes the request one the
+                # scan will not send (a GET form's "delete" field).
+                and (self._skip is None or not self._skip(f"{self._root}{path}?{name}=1"))
             ):
                 page.params.append(name)
+
+
+def path_template(path: str) -> str:
+    """``path`` with the segments that are a number or an identifier (a UUID,
+    a long hex string) folded to ``{n}``: what the pages of one kind share.
+    A path with no such segment is its own template."""
+    return "/".join(
+        "{n}" if _NUMBER_RE.match(segment) or _UUID_RE.match(segment) else segment
+        for segment in path.split("/")
+    )
 
 
 def _join(base: str, ref: str) -> str | None:

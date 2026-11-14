@@ -27,13 +27,15 @@ def make_cert(
     ca: bool = False,
     algorithm: hashes.HashAlgorithm | None = None,
     use_rsa: bool = False,
+    rsa_bits: int = 2048,
+    curve: ec.EllipticCurve | None = None,
 ) -> tuple[x509.Certificate, object]:
     """A certificate for ``names`` (DNS names, or IP addresses), self-signed unless
     ``issuer`` (certificate, key) signs it. Returns (certificate, private key)."""
     key: object = (
-        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        rsa.generate_private_key(public_exponent=65537, key_size=rsa_bits)
         if use_rsa
-        else ec.generate_private_key(ec.SECP256R1())
+        else ec.generate_private_key(curve or ec.SECP256R1())
     )
     now = datetime.now(UTC)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, names[0])])
@@ -121,13 +123,34 @@ class _QuietServer(http.server.ThreadingHTTPServer):
 
 @contextmanager
 def https_server(
-    cert_file: Path, *, legacy: bool = False, handler: type = _Handler
+    cert_file: Path,
+    *,
+    legacy: bool = False,
+    handler: type = _Handler,
+    address: str = "127.0.0.1",
+    port: int = 0,
+    only: ssl.TLSVersion | None = None,
+    ciphers: str | None = None,
+    chain: Path | None = None,
 ) -> Iterator[int]:
-    """Serve HTTPS on 127.0.0.1 with the certificate at ``cert_file`` (its key
-    beside it). ``legacy`` also accepts TLS 1.0 and 1.1."""
-    server = _QuietServer(("127.0.0.1", 0), handler)
+    """Serve HTTPS on ``address`` with the certificate at ``cert_file`` (its key
+    beside it). ``legacy`` also accepts TLS 1.0 and 1.1; ``only`` accepts that
+    one protocol version and no other; ``ciphers`` are the only cipher suites
+    it has (an OpenSSL cipher string, TLS 1.2 at most); ``chain`` is a file of
+    the certificates it sends, its own first."""
+    server = _QuietServer((address, port), handler)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(cert_file, cert_file.with_suffix(".key"))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        if only is not None or ciphers is not None:
+            # Before the certificate is loaded: a weak key or an old version
+            # is refused at OpenSSL's default security level.
+            tls.set_ciphers(f"{ciphers or 'DEFAULT'}:@SECLEVEL=0")
+        if only is not None:
+            tls.minimum_version = tls.maximum_version = only
+        elif ciphers is not None:
+            tls.maximum_version = ssl.TLSVersion.TLSv1_2
+    tls.load_cert_chain(chain or cert_file, cert_file.with_suffix(".key"))
     if legacy:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)

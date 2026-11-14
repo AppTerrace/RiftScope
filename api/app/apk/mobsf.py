@@ -28,7 +28,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -76,6 +76,34 @@ _BINARY_PROBLEM = {
 }
 
 
+# What MobSF reports that a built-in check reports as well, by MobSF's rule id
+# in its manifest analysis: the built-in rule it is the same finding as
+# (app/apk/rules.py). Filed twice, the same fact was two findings to triage,
+# with nothing to say they were one.
+_MANIFEST_TWINS = {
+    "app_is_debuggable": "debuggable",
+    "app_allowbackup": "allow_backup",
+    "allowbackup_not_set": "allow_backup",
+    "app_allowbackup_not_set": "allow_backup",
+    "app_in_test_mode": "test_only",
+    "clear_text_traffic": "cleartext_allowed",
+    "explicitly_exported": "exported",
+    "exported_intent_filter_exists": "exported",
+    "exported_provider": "exported",
+}
+
+
+def _network_twin(description: str) -> str:
+    """The built-in rule a finding of MobSF's network-security section is the
+    same as, by its wording ("" when none)."""
+    text = description.lower()
+    if "clear text traffic" not in text:
+        return ""
+    if "base config" in text:
+        return "cleartext_allowed"
+    return "cleartext_domains" if "domain config" in text else ""
+
+
 class MobsfError(Exception):
     """MobSF could not be reached, refused the request, or did not answer in
     the shape its API documents. The message is shown on the stage."""
@@ -90,6 +118,10 @@ class MobsfResult:
     summary: dict[str, Any] = field(default_factory=dict)
     # Sections of the report that were not in the expected shape.
     unread: list[str] = field(default_factory=list)
+    # What MobSF reported that a built-in check had already reported for this
+    # build, and so was not filed again: built-in rule id -> what MobSF said
+    # (and, for a component, which one).
+    corroborated: dict[str, list[str]] = field(default_factory=dict)
 
 
 def configured() -> bool:
@@ -184,6 +216,19 @@ class MobsfClient:
         if r.status_code >= 500:
             raise MobsfError(f"MobSF answered {r.status_code}")
 
+    def known(self, scan_hash: str) -> bool | None:
+        """Does MobSF hold a report for this file already? Asked after the
+        upload and before the scan, so a yes means a scan this run did not
+        make: someone else's, on a MobSF that is shared. None when MobSF's
+        answer does not say."""
+        try:
+            r = self._post("/api/v1/report_json", 30.0, data={"hash": scan_hash})
+        except MobsfError:
+            return None
+        if r.status_code == 200:
+            return True
+        return False if r.status_code == 404 else None
+
     def upload(self, path: str, filename: str, timeout: float) -> str:
         """Send the APK. Returns the hash MobSF knows it by."""
         # MobSF takes an APK by its name and content type as well as its bytes.
@@ -236,10 +281,25 @@ class MobsfClient:
 
 
 class _Reader:
-    def __init__(self, report: dict[str, Any], package: str) -> None:
+    def __init__(
+        self, report: dict[str, Any], package: str, reported: Collection[str] = ()
+    ) -> None:
         self.report = report
         self.package = package or "unknown"
+        # The built-in rules that reported something for this build.
+        self.reported = frozenset(reported)
         self.result = MobsfResult()
+
+    def _same_as_builtin(self, twin: str, said: list[str]) -> bool:
+        """Is this what the built-in rule ``twin`` already reported for this
+        build? Then it is noted as agreeing, and not filed a second time."""
+        if not twin or twin not in self.reported:
+            return False
+        kept = self.result.corroborated.setdefault(twin, [])
+        for line in said:
+            if line and line not in kept and len(kept) < MAX_GROUPED:
+                kept.append(line)
+        return True
 
     def _add(
         self,
@@ -312,6 +372,10 @@ class _Reader:
                     names.append(" ".join(_text(str(c), 300) for c in comp[:2]))
                 elif len(group) > 1:
                     names.append(_text(item.get("name"), 300) or _text(item.get("title"), 300))
+            if self._same_as_builtin(
+                _MANIFEST_TWINS.get(rule, ""), names or [_text(first.get("title"), 300)]
+            ):
+                continue
             self._add(
                 "manifest",
                 rule,
@@ -419,6 +483,8 @@ class _Reader:
             scope_text = ", ".join(_text(s, 253) for s in scope[:20]) + (
                 f" … and {len(scope) - 20} more" if len(scope) > 20 else ""
             )
+            if self._same_as_builtin(_network_twin(description), [description[:300]]):
+                continue
             self._add(
                 "network",
                 re.sub(r"[^a-z0-9]+", "-", description.lower())[:80],
@@ -536,14 +602,22 @@ class _Reader:
             "trackers": detected if isinstance(detected, int) else None,
             "findings": len(self.result.findings),
             "urls": len(self.result.urls),
+            # Reported by MobSF and by a built-in rule: filed once, under the rule.
+            "corroborated": sorted(self.result.corroborated),
         }
 
 
-def parse_report(report: dict[str, Any], package: str) -> MobsfResult:
+def parse_report(
+    report: dict[str, Any], package: str, reported: Collection[str] = ()
+) -> MobsfResult:
     """What a MobSF report says, as findings and URLs. Never raises on a
     report of an unexpected shape: the sections it could not read are listed in
-    ``unread``."""
-    reader = _Reader(report, package)
+    ``unread``.
+
+    ``reported`` are the ids of the built-in rules that reported something for
+    this build. What MobSF says that one of them already said is not made a
+    second finding: it is listed in ``corroborated``."""
+    reader = _Reader(report, package, reported)
     for read in (
         reader.manifest,
         reader.code,
@@ -569,10 +643,12 @@ def run(
     package: str,
     *,
     transport: httpx.BaseTransport | None = None,
+    reported: Collection[str] = (),
 ) -> MobsfResult:
     """Send the APK at ``path`` through MobSF and return what it reported.
     Raises :class:`MobsfError` when MobSF is not configured, not reachable, or
-    did not finish within ``RS_MOBSF_TIMEOUT_SECONDS``."""
+    did not finish within ``RS_MOBSF_TIMEOUT_SECONDS``. ``reported`` is passed
+    to :func:`parse_report`."""
     settings = get_settings()
     if not configured():
         raise MobsfError("MobSF is not configured (RS_MOBSF_URL)")
@@ -580,15 +656,27 @@ def run(
     deleted: bool | None = None
     with MobsfClient(settings.mobsf_url, settings.mobsf_api_key, transport=transport) as client:
         scan_hash = client.upload(path, filename, min(600.0, settings.mobsf_timeout_seconds))
+        # MobSF knows a scan by the MD5 of its file, so deleting "ours" deletes
+        # whoever else's scan of the same file is there. Only a scan this run
+        # made is removed: one MobSF already held is left where it was.
+        existed = None if settings.mobsf_keep_scans else client.known(scan_hash)
         try:
             report = client.scan(scan_hash, deadline)
         finally:
-            if not settings.mobsf_keep_scans:
+            if not settings.mobsf_keep_scans and existed is False:
                 # Whatever came of the scan, the APK does not stay there.
                 deleted = client.delete(scan_hash)
-    result = parse_report(report, package)
+    result = parse_report(report, package, reported)
     if deleted is not None:
         result.summary["deleted_from_mobsf"] = deleted
+    elif not settings.mobsf_keep_scans:
+        result.summary["left_in_mobsf"] = (
+            "MobSF already held a scan of this file, which was not made by this analysis: "
+            "it was left there"
+            if existed
+            else "MobSF did not say whether it already held a scan of this file: "
+            "nothing was deleted from it"
+        )
     if report.get("package_name") and package and report.get("package_name") != package:
         result.summary["package_mismatch"] = _text(str(report.get("package_name")), 200)
     return result

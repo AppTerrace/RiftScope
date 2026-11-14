@@ -30,6 +30,7 @@ from app.routers import scan_presets
 from app.scanning import dispatch, header_rules, killswitch, monitor, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.header_rules import HeaderRule
+from app.scanning.normalize import cvss_score
 from app.scanning.settings import ScanSettings
 from app.schemas import (
     DefinitionSourceOut,
@@ -527,11 +528,16 @@ def _validate_rule(header: str, body: HeaderRuleIn) -> None:
         raise HTTPException(
             http_status.HTTP_422_UNPROCESSABLE_ENTITY, "CWE must look like 'CWE-1021'"
         )
-    if body.cvss and (len(body.cvss) > 100 or not _CVSS_RE.match(body.cvss)):
-        # Finding.cvss_vector is 100 wide; a longer vector would fail every scan.
+    # Finding.cvss_vector is 100 wide; a longer vector would fail every scan.
+    # And the vector has to be one the scorer accepts, not merely shaped like
+    # one: "CVSS:3.1/AV:X/…" would file every finding of this rule at 0.0.
+    if body.cvss and (
+        len(body.cvss) > 100 or not _CVSS_RE.match(body.cvss) or cvss_score(body.cvss) is None
+    ):
         raise HTTPException(
             http_status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "CVSS vector must look like CVSS:3.1/AV:N/AC:L/… (at most 100 characters)",
+            "CVSS vector must be a valid one, like "
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N (at most 100 characters)",
         )
 
 

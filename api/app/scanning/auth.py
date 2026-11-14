@@ -13,6 +13,11 @@ shapes are supported, from simplest to most involved:
     JavaScript sign-in page calls — capture the session (``Set-Cookie``, or a
     bearer token in the response), and re-login mid-scan if it is dropped.
 
+Whatever the shape, a target may name a logged-in check — a URL only a
+signed-in user is served, and text that page then holds. It is asked before a
+scan and by *Test login*; a session nothing has confirmed is reported as
+unverified, and one that is dropped and cannot be established again as lost.
+
 Everything here runs *through* the scoped transport, so a login request is
 scope-, window- and address-checked exactly like a probe. Credentials never
 leave the egress boundary and are scrubbed from evidence and request logs
@@ -26,7 +31,9 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from html import unescape
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 from urllib.parse import quote, quote_plus, urlencode, urljoin, urlsplit
 
 from app.enums import TargetAuthKind
@@ -96,9 +103,15 @@ class AuthSpec:
     login_url: str = ""
     login_method: str = "POST"
     login_fields: dict[str, str] = field(default_factory=dict)
+    # The names of the two fields that carry the credentials, to tell the
+    # login form from any other form on its page (a sign-up form, a search).
+    username_field: str = ""
+    password_field: str = ""
     # How the credentials are sent: "form" (an HTML form's urlencoded body) or
     # "json" (the API a JavaScript sign-in page calls).
     login_format: str = "form"
+    # The logged-in check, for every kind of credential: a URL that only a
+    # signed-in user is served, and (optionally) text that page then holds.
     logged_in_url: str = ""
     logged_in_contains: str = ""
     # GET the login page before posting, to pick up hidden form fields (CSRF
@@ -184,10 +197,31 @@ class AuthSession:
         places = (base_url, spec.login_url, spec.logged_in_url) if base_url else ()
         self._origins = frozenset(o for o in map(_origin, places) if o is not None)
         self._cookies: dict[str, str] = {}
+        # The cookies of a pasted Cookie header, by name, so that one the
+        # target renews mid-scan replaces the pasted value instead of riding
+        # beside it.
+        self._static_cookies = _cookie_pairs(spec.static_cookie)
         # A bearer token a login answered with in its body (API logins).
         self._token = ""
         self._logged_in = not spec.is_form  # static kinds are "ready" immediately
+        # Whether the session has stood once: only then can it be lost.
+        self._established = False
+        # Whether something showed the session is accepted — the logged-in
+        # check passed, or a form login was answered with a session of its
+        # own — and, when nothing did, why (one sentence).
+        self.verified = False
+        self.unverified_reason = ""
+        # Where the login form was found and where it posts, to know both when
+        # a later page shows that form again.
+        self._login_paths: set[str] = {urlsplit(spec.login_url).path} if spec.login_url else set()
         self.login_detail = ""
+        # Every Set-Cookie header value the last login (its page, the login
+        # itself, its redirects and the logged-in check) was answered with, as
+        # sent. For judging the cookies' flags; the values are credentials.
+        self.login_set_cookies: list[str] = []
+        # Cookies a response set that were not kept, by name (a value that
+        # cannot be put in a request header).
+        self._dropped_cookies: list[str] = []
 
     # ── request decoration ────────────────────────────────────────────────
     def decorate(self, url: str, headers: dict[str, str]) -> tuple[str, dict[str, str]]:
@@ -210,7 +244,12 @@ class AuthSession:
     def _cookie_header(self) -> str:
         parts = []
         if self.spec.static_cookie:
-            parts.append(self.spec.static_cookie)
+            if not any(name in self._cookies for name in self._static_cookies):
+                parts.append(self.spec.static_cookie)  # as pasted
+            else:
+                parts += [
+                    f"{k}={v}" for k, v in self._static_cookies.items() if k not in self._cookies
+                ]
         parts += [f"{k}={v}" for k, v in self._cookies.items()]
         return "; ".join(parts)
 
@@ -228,14 +267,33 @@ class AuthSession:
         where = f"{parts.path}?{parts.query}".lower()
         return any(m in where for m in self.spec.logout_markers if m)
 
-    # ── form login ─────────────────────────────────────────────────────────
+    # ── logging in ─────────────────────────────────────────────────────────
     def ensure_logged_in(self, send: LoginSender) -> None:
-        """For a form login, authenticate if not already; no-op otherwise."""
-        if not self.spec.is_form or self._logged_in:
+        """Before the first probe: log in (a form login), or run the logged-in
+        check on credentials that are sent as they are. Raises
+        :class:`AuthError` when the login or the check fails; without a check
+        configured, static credentials stand unverified."""
+        if self._logged_in and (self.verified or self.unverified_reason):
             return
         self.login(send)
 
     def login(self, send: LoginSender) -> None:
+        """Establish the session — again, when it was lost.
+
+        A form login is replayed and its session captured; credentials that
+        are sent as they are (a header, a cookie, a key) have nothing to
+        replay, so for them this is the logged-in check alone."""
+        self.login_set_cookies = []
+        if self.spec.is_form:
+            self._form_login(send)
+        else:
+            self._verify(send)
+            self._logged_in = True
+            if self.verified:
+                self.login_detail = "credentials applied; the logged-in check passed"
+        self._established = True
+
+    def _form_login(self, send: LoginSender) -> None:
         """Replay the form login and capture the session cookie(s).
 
         When ``prefetch_login`` is set (the default) the login page is fetched
@@ -250,11 +308,22 @@ class AuthSession:
         page_has_form: bool | None = None  # None: the login page was not looked at
         # An API endpoint has no page to read: a JSON login is sent as configured.
         if spec.prefetch_login and not as_json:
-            hidden, action_url, page_has_form = self._prefetch_login_form(send)
+            hidden, action_url, page_has_form, page_url = self._prefetch_login_form(send)
             prefetched = len(hidden)
             fields = {**hidden, **fields}  # operator-supplied values take precedence
             post_url = action_url or post_url
-        if as_json:
+            # The page that showed the form and the address the form posts to
+            # are "the login" as much as the configured URL is.
+            known = (page_url if page_has_form else "", action_url)
+            self._login_paths |= {urlsplit(u).path for u in known if u}
+        body: bytes | None
+        if spec.login_method == "GET":
+            # A GET has no body a server reads: the fields go where a browser
+            # puts a GET form's, in the query. (The password is masked in the
+            # request log like any secret in a URL.)
+            post_url = _append_query(post_url, fields)
+            body, headers = None, {}
+        elif as_json:
             body = json.dumps(fields).encode("utf-8")
             headers = {"Content-Type": "application/json", "Accept": "application/json"}
         else:
@@ -262,6 +331,7 @@ class AuthSession:
             headers = {"Content-Type": "application/x-www-form-urlencoded"}
         # A token from an earlier login must not ride on the login itself.
         self._token = ""
+        self.verified, self.unverified_reason = False, ""
         held_before = dict(self._cookies)
         status, resp_headers, text, final_url, hops = self._send_following(
             send, spec.login_method, post_url, headers, body
@@ -284,28 +354,16 @@ class AuthSession:
                 _login_error_detail(status, spec.login_method, final_url, as_json, page_has_form)
             )
         # An API login usually answers with a token in its body, not a cookie.
-        self._token = find_bearer_token(resp_headers, text)
-        if not self._cookies and not self._token and not spec.logged_in_url:
-            raise AuthError(_no_session_detail(status, as_json, page_has_form))
-        # A form that answers its own POST by showing the login form again, and
-        # gives no new cookie, has refused the credentials: a site that does
-        # this answers 200, and the cookie held is the one its login page set
-        # before anything was typed. With a logged-in check configured, that
-        # check decides instead.
-        if (
-            not as_json
-            and hops == 0
-            and not spec.logged_in_url
-            and not self._token
-            and self._cookies == held_before
-            and _login_form_block(text, urlsplit(spec.login_url).path)
-        ):
-            raise AuthError(
-                f"login answered HTTP {status} with the login form again and no new session "
-                "cookie — the credentials were not accepted. Check the username and password "
-                "and their field names; to be sure of a session, set a logged-in check URL."
+        # A body that reports a failure holds no session, whatever else is in it.
+        refused_in_body = _json_reports_failure(resp_headers, text)
+        self._token = "" if refused_in_body else find_bearer_token(resp_headers, text)
+        if spec.logged_in_url:
+            # The logged-in check decides.
+            self._verify(send)
+        else:
+            self._weigh_login(
+                send, status, text, hops, as_json, page_has_form, held_before, refused_in_body
             )
-        self._verify(send)
         self._logged_in = True
         held = [f"{len(self._cookies)} cookie(s)"]
         if self._token:
@@ -313,11 +371,108 @@ class AuthSession:
         if prefetched:
             held.append(f"{prefetched} prefetched field(s)")
         self.login_detail = f"logged in (HTTP {status}, {', '.join(held)})"
+        if self._dropped_cookies:
+            self.login_detail += (
+                f"; not kept: cookie(s) {', '.join(sorted(set(self._dropped_cookies))[:5])}, "
+                "whose value cannot be sent in a request header"
+            )
 
-    def _prefetch_login_form(self, send: LoginSender) -> tuple[dict[str, str], str, bool | None]:
+    def _weigh_login(
+        self,
+        send: LoginSender,
+        status: int,
+        text: str,
+        hops: int,
+        as_json: bool,
+        page_has_form: bool | None,
+        held_before: dict[str, str],
+        refused_in_body: bool,
+    ) -> None:
+        """Without a logged-in check, was the login accepted? It takes
+        something that says so: a session cookie that is new or changed since
+        the login page was fetched (one the answer deleted does not count), or
+        a token in a body that reports no failure. A server that refuses a
+        login often answers 200 all the same — with the form again, with an
+        error page, with ``{"success": false}`` — and whatever cookie is held
+        then is the one its login page or its load balancer set.
+
+        Raises :class:`AuthError` when the answer is a refusal; sets
+        ``verified`` when it is a session; and leaves the session standing but
+        unverified when nothing says either."""
+        to_be_sure = " To be sure of a session, set a logged-in check URL."
+        if refused_in_body:
+            raise AuthError(
+                f"login answered HTTP {status}, but its body reports a failure — the credentials "
+                "were not accepted. Check the field names the API expects and the values."
+            )
+        gained = bool(self._token) or any(
+            held_before.get(name) != value for name, value in self._cookies.items()
+        )
+        shows_form = not as_json and self._shows_login_form(text)
+        if shows_form and hops > 0:
+            raise AuthError(
+                "login redirected to a page that shows the login form again — the credentials "
+                "were not accepted. Check the username and password and their field names."
+            )
+        if shows_form and not gained:
+            raise AuthError(
+                f"login answered HTTP {status} with the login form again and no new session "
+                "cookie — the credentials were not accepted. Check the username and password "
+                "and their field names; to be sure of a session, set a logged-in check URL."
+            )
+        if shows_form:
+            # A cookie changed — as a load balancer's does with every answer.
+            # The login page, asked again with what is held, settles it.
+            if self._login_page_still_asks(send):
+                raise AuthError(
+                    f"login answered HTTP {status} with the login form again, and the login "
+                    "page still asks for the credentials afterwards — they were not accepted. "
+                    "Check the username and password and their field names." + to_be_sure
+                )
+            self.verified = True
+            return
+        if gained:
+            self.verified = True
+            return
+        if not self._cookies:
+            raise AuthError(_no_session_detail(status, as_json, page_has_form))
+        if not as_json and hops == 0 and self._login_page_still_asks(send):
+            raise AuthError(
+                f"login answered HTTP {status} without a new session cookie or a token, and the "
+                "login page still asks for the credentials afterwards — they were not accepted. "
+                "Check the username and password and their field names." + to_be_sure
+            )
+        self.unverified_reason = (
+            "the login was answered without a new session cookie or a token, and no logged-in "
+            "check is configured for this target: nothing shows that the credentials were accepted"
+        )
+
+    def _login_page_still_asks(self, send: LoginSender) -> bool:
+        """Fetch the login page with the cookies now held: does it still show
+        the login form? (False when it cannot be fetched: that says nothing.)"""
+        try:
+            _status, _headers, text, _final_url, _hops = self._send_following(
+                send, "GET", self.spec.login_url, {}, None
+            )
+        except AuthError:
+            return False
+        return self._shows_login_form(text)
+
+    @staticmethod
+    def _shows_login_form(text: str) -> bool:
+        """Whether a page asks for a password the way a login form does (one
+        password field; a form to change or choose one has more)."""
+        return "password" in text.lower() and any(
+            form.passwords == 1 for form in _read_forms(text).forms
+        )
+
+    def _prefetch_login_form(
+        self, send: LoginSender
+    ) -> tuple[dict[str, str], str, bool | None, str]:
         """GET the login page; return its hidden form fields, the URL its login
-        form submits to ("" to keep the configured one) and whether the page
-        holds a login form at all (None when the page could not be fetched).
+        form submits to ("" to keep the configured one), whether the page
+        holds a login form at all (None when the page could not be fetched)
+        and the address the page was served from.
 
         Cookies the page sets are captured along the way. A failure here is not
         fatal — the POST still runs and surfaces the real error."""
@@ -327,20 +482,31 @@ class AuthSession:
                 send, "GET", login_url, {}, None
             )
         except AuthError:
-            return {}, "", None
-        login_path = urlsplit(login_url).path
+            return {}, "", None, ""
+        spec = self.spec
+        names = (spec.username_field, spec.password_field)
         return (
-            extract_hidden_fields(text, login_path),
-            login_form_action(text, final_url, login_url),
-            bool(_login_form_block(text, login_path)),
+            extract_hidden_fields(text, login_url, final_url, *names),
+            login_form_action(text, final_url, login_url, *names),
+            any(form.passwords for form in _read_forms(text).forms),
+            final_url,
         )
 
     def _verify(self, send: LoginSender) -> None:
         """Confirm the session works by fetching the logged-in check URL (following
-        redirects, so a dashboard reached via 302 is seen, not the redirect itself)."""
+        redirects, so a dashboard reached via 302 is seen, not the redirect itself).
+        Without one configured nothing is asked, and static credentials stand
+        unverified."""
         if not self.spec.logged_in_url:
+            if not self.spec.is_form:
+                self.verified = False
+                self.unverified_reason = (
+                    "no logged-in check is configured for this target: nothing shows that "
+                    "the credentials were accepted"
+                )
             return
-        status, _resp_headers, text, final_url, _hops = self._send_following(
+        self.verified = False
+        status, _resp_headers, text, final_url, hops = self._send_following(
             send, "GET", self.spec.logged_in_url, {}, None
         )
         if status in self.spec.logged_out_statuses:
@@ -358,6 +524,20 @@ class AuthSession:
                 "marker text that appear only once signed in, or clear the marker to accept "
                 "any non-redirect page."
             )
+        if not self.spec.logged_in_contains:
+            # With no marker to look for, the page must at least not be an
+            # error, and not be one that asks to sign in.
+            if status >= 400:
+                raise AuthError(
+                    f"the logged-in check answered HTTP {status} "
+                    f"(checked {urlsplit(final_url).path or '/'})"
+                )
+            if hops > 0 and self._shows_login_form(text):
+                raise AuthError(
+                    "the logged-in check redirected to a page with a login form "
+                    f"({urlsplit(final_url).path or '/'}) — the credentials were not accepted"
+                )
+        self.verified, self.unverified_reason = True, ""
 
     def _send_following(
         self, send: LoginSender, method: str, url: str, extra_headers: dict[str, str], body
@@ -374,6 +554,8 @@ class AuthSession:
                 send_url, headers = self.decorate(cur_url, cur_extra)
                 status, resp_headers, text = send(cur_method, send_url, headers, cur_body)
                 self._store_cookies(resp_headers)
+                if len(self.login_set_cookies) < _MAX_LOGIN_SET_COOKIES:
+                    self.login_set_cookies.extend(_set_cookie_values(resp_headers))
                 if status not in (301, 302, 303, 307, 308):
                     return status, resp_headers, text, cur_url, hops
                 location = resp_headers.get("location", "")
@@ -401,6 +583,13 @@ class AuthSession:
         except AuthError:
             raise
         except Exception as e:  # network / egress failure
+            # (Imported here: the transport imports this module.)
+            from app.scanning.transport import RequestBudgetExhausted, ScanHalted
+
+            if isinstance(e, ScanHalted | RequestBudgetExhausted):
+                # Not a failed login: the scan was halted, or has sent all it
+                # may. Whoever runs the scan handles that as it does anywhere.
+                raise
             raise AuthError(f"login request failed: {str(e)[:200]}") from e
         # Too many redirects: treat the last hop's target as the result.
         return status, resp_headers, text, cur_url, hops
@@ -410,30 +599,111 @@ class AuthSession:
         login_path = urlsplit(self.spec.login_url).path
         return bool(login_path) and urlsplit(url).path == login_path
 
-    def is_logged_out(self, status: int, resp_headers: dict[str, str], url: str = "") -> bool:
-        """Does this response say the session has been lost? (form login only).
-        ``url`` is what was requested, to resolve a relative ``Location``."""
-        if not self.spec.is_form or not self._logged_in:
+    def is_logged_out(
+        self, status: int, resp_headers: dict[str, str], url: str = "", text: str = ""
+    ) -> bool:
+        """Does this response say the session has been lost? ``url`` is what
+        was requested, to resolve a relative ``Location``; ``text`` its body.
+
+        Only a session that has stood can be lost, and only one that can be
+        established again is watched: a form login, or static credentials
+        with a logged-in check to ask."""
+        if not self._established or not (self.spec.is_form or self.spec.logged_in_url):
             return False
         if status in self.spec.logged_out_statuses:
             return True
+        if not self.spec.is_form:
+            return False
         # A redirect to the login page is a logout. The path must *be* the login
         # path: one that merely contains it (every redirect does, when the login
         # is at "/") says nothing about the session.
         if status in (301, 302, 303, 307, 308):
-            loc = resp_headers.get("location", "")
-            login_path = urlsplit(self.spec.login_url).path
-            if loc and login_path:
-                target = urlsplit(urljoin(url or self.spec.login_url, loc))
-                return target.path == login_path
+            target = self.redirect_target(status, resp_headers, url)
+            return target is not None and urlsplit(target).path in self._login_paths
+        # So is the login form served in place of the page that was asked for
+        # (many applications answer an expired session 200, with the form) —
+        # unless what was asked for is the login page itself.
+        if 200 <= status < 300 and url and urlsplit(url).path not in self._login_paths:
+            return self.is_login_page(text, url)
         return False
+
+    def redirect_target(self, status: int, resp_headers: dict[str, str], url: str) -> str | None:
+        """Where a redirect answer leads, or None (not a redirect, or a
+        ``Location`` that is no address at all)."""
+        if status not in (301, 302, 303, 307, 308):
+            return None
+        loc = resp_headers.get("location", "")
+        if not loc:
+            return None
+        try:
+            target = urljoin(url or self.spec.login_url, loc)
+            urlsplit(target)
+        except ValueError:
+            return None
+        return target
+
+    def is_login_page(self, text: str, url: str, *, any_login_form: bool = False) -> bool:
+        """Whether ``text`` (served at ``url``) asks the visitor to sign in:
+        it holds a form with one password field that posts to the login, or
+        that carries the configured credential fields. ``any_login_form``
+        accepts any form with one password field (for a page a redirect led
+        to, which is not somewhere a signed-in visitor is sent)."""
+        if "password" not in text.lower():
+            return False
+        for form in _read_forms(text).forms:
+            if form.passwords != 1:
+                continue
+            if (
+                any_login_form
+                or _action_path(form, url) in self._login_paths
+                or _has_credential_fields(form, self.spec)
+            ):
+                return True
+        return False
+
+    @property
+    def established(self) -> bool:
+        """Whether the session has stood at least once in this run."""
+        return self._established
 
     def invalidate(self) -> None:
         self._logged_in = False
 
     def _store_cookies(self, resp_headers: dict[str, str]) -> None:
-        for name, value in _parse_set_cookies(resp_headers):
-            self._cookies[name] = value
+        for name, value, deleted in _parse_set_cookies(resp_headers):
+            if deleted:
+                # What a browser does with it: the cookie is gone, not held
+                # under the value the server sent along ("deleteMe").
+                self._cookies.pop(name, None)
+            elif _header_safe(value):
+                self._cookies[name] = value
+            else:
+                # Sent back, it would fail every later request before it left.
+                self._cookies.pop(name, None)
+                self._dropped_cookies.append(name)
+
+    def absorb(self, resp_headers: dict[str, str]) -> bool:
+        """Take the session cookies an ordinary response renewed — only ones
+        already held, by name: a sliding session hands out a new value with
+        every answer, and the old one stops working. True when one changed."""
+        changed = False
+        for name, value, deleted in _parse_set_cookies(resp_headers):
+            if name in self._cookies:
+                if deleted:
+                    del self._cookies[name]
+                    changed = True
+                elif _header_safe(value) and self._cookies[name] != value:
+                    self._cookies[name] = value
+                    changed = True
+            elif (
+                name in self._static_cookies
+                and not deleted
+                and _header_safe(value)
+                and self._static_cookies[name] != value
+            ):
+                self._cookies[name] = value
+                changed = True
+        return changed
 
     # ── outputs ──────────────────────────────────────────────────────────
     def cookie_header(self) -> str:
@@ -449,6 +719,23 @@ class AuthSession:
         if cookie:
             h["Cookie"] = cookie
         return h
+
+    def engine_credentials_note(self) -> str:
+        """ "" when the external engines can be given this session, else one
+        sentence saying that they run without credentials, and why."""
+        if not self.spec.active or self.engine_headers():
+            return ""
+        if self.spec.static_query:
+            name = next(iter(self.spec.static_query))
+            return (
+                "The engines run without credentials: this target's API key is sent as a query "
+                f"parameter ({name}), and the engines can only be given request headers. What "
+                "they report is what an anonymous visitor reaches."
+            )
+        return (
+            "The engines run without credentials: the session holds neither a cookie, a token "
+            "nor a header to give them."
+        )
 
     def secret_values(self) -> tuple[str, ...]:
         """Every secret string to scrub, including captured session cookies and
@@ -565,24 +852,68 @@ _TOKEN_KEYS = (
 )
 
 
+# The objects of a login answer a session token is looked for in, by the name
+# they go under. Anything else that holds a "token" is something else's.
+_TOKEN_HOLDERS = frozenset(
+    {
+        "data",
+        "result",
+        "response",
+        "payload",
+        "user",
+        "auth",
+        "authentication",
+        "session",
+        "tokens",
+    }
+)
+
 # One printable word: what may be put after "Bearer " in a request header.
 _TOKEN_VALUE_RE = re.compile(r"^[\x21-\x7e]{8,8192}$")
+
+
+def _json_object(resp_headers: dict[str, str], text: str) -> dict | None:
+    """The JSON object a response carries as its body, or None."""
+    ctype = (resp_headers.get("content-type") or resp_headers.get("Content-Type") or "").lower()
+    if "json" not in ctype:
+        return None
+    try:
+        doc = json.loads(text or "")
+    except ValueError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _json_reports_failure(resp_headers: dict[str, str], text: str) -> bool:
+    """Whether a JSON body says the request did not succeed, in one of the
+    usual ways: ``success``/``ok`` false, an ``error``/``errors`` that is not
+    empty, or a ``status`` of error or failure. Many APIs answer a refused
+    login this way, with HTTP 200."""
+    doc = _json_object(resp_headers, text)
+    if doc is None:
+        return False
+    named = {str(k).lower(): v for k, v in doc.items()}
+    if named.get("success") is False or named.get("ok") is False:
+        return True
+    if named.get("error") or named.get("errors"):
+        return True
+    status = named.get("status")
+    return isinstance(status, str) and status.lower() in ("error", "fail", "failed", "failure")
 
 
 def find_bearer_token(resp_headers: dict[str, str], text: str) -> str:
     """The bearer token a login response carries in a JSON body, or "".
 
-    Looked for under the usual names, at the top level first and then up to two
-    objects down (``{"data": {"token": …}}``). Only a single printable word is
-    taken: it goes into a request header."""
-    ctype = (resp_headers.get("content-type") or resp_headers.get("Content-Type") or "").lower()
-    if "json" not in ctype:
+    Looked for under the usual names, at the top level first and then up to
+    two objects down — but only inside objects that are named as holding the
+    session (``data``, ``user``, ``result`` …), and not in a body that
+    reports a failure: ``{"csrf": {"token": …}}`` in an error answer is not a
+    session. Only a single printable word is taken: it goes into a request
+    header."""
+    doc = _json_object(resp_headers, text)
+    if doc is None or _json_reports_failure(resp_headers, text):
         return ""
-    try:
-        doc = json.loads(text or "")
-    except ValueError:
-        return ""
-    level = [doc] if isinstance(doc, dict) else []
+    level = [doc]
     for _depth in range(3):
         for obj in level:
             named = {str(k).lower(): v for k, v in obj.items()}
@@ -590,7 +921,12 @@ def find_bearer_token(resp_headers: dict[str, str], text: str) -> str:
                 value = named.get(key)
                 if isinstance(value, str) and _TOKEN_VALUE_RE.match(value):
                     return value
-        level = [v for obj in level for v in obj.values() if isinstance(v, dict)]
+        level = [
+            v
+            for obj in level
+            for k, v in obj.items()
+            if isinstance(v, dict) and str(k).lower() in _TOKEN_HOLDERS
+        ]
     return ""
 
 
@@ -599,24 +935,77 @@ def _append_query(url: str, params: dict[str, str]) -> str:
     return f"{url}{sep}{urlencode(params)}"
 
 
-def _parse_set_cookies(resp_headers: dict[str, str]) -> list[tuple[str, str]]:
-    """Pull ``name=value`` pairs out of a response's Set-Cookie header(s).
+# Set-Cookie values kept from one login (a page that sets hundreds is not a
+# login page).
+_MAX_LOGIN_SET_COOKIES = 100
+
+
+def _header_safe(value: str) -> bool:
+    """Whether ``value`` can be put in a request header as it is: printable
+    ASCII. Anything else either cannot be encoded at all or would not arrive
+    as the bytes the server sent."""
+    return all(32 <= ord(c) < 127 for c in value)
+
+
+def _cookie_pairs(header: str) -> dict[str, str]:
+    """The ``name=value`` pairs of a Cookie header value, by name."""
+    pairs: dict[str, str] = {}
+    for crumb in header.split(";"):
+        name, eq, value = crumb.strip().partition("=")
+        if eq and name:
+            pairs[name.strip()] = value.strip()
+    return pairs
+
+
+_DASHED_DATE_RE = re.compile(r"(\d{1,2})-([A-Za-z]{3})-(\d{2,4})")
+
+
+def _is_past(http_date: str) -> bool:
+    """Whether a cookie's ``Expires`` names a moment that has passed. A date
+    that cannot be read says nothing (False)."""
+    try:
+        # Cookies still write the date the old way, "01-Jan-1970".
+        when = parsedate_to_datetime(_DASHED_DATE_RE.sub(r"\1 \2 \3", http_date))
+    except (TypeError, ValueError):
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return when <= datetime.now(UTC)
+
+
+def _set_cookie_values(resp_headers: dict[str, str]) -> list[str]:
+    """A response's Set-Cookie header values, one per cookie, as sent."""
+    raw = resp_headers.get("set-cookie") or resp_headers.get("Set-Cookie")
+    return split_set_cookie(raw) if raw else []
+
+
+def _parse_set_cookies(resp_headers: dict[str, str]) -> list[tuple[str, str, bool]]:
+    """Pull ``(name, value, deleted)`` out of a response's Set-Cookie header(s).
 
     ``dict(response.headers)`` folds repeated Set-Cookie headers into one comma-
     joined value; we split carefully so a cookie whose value or attributes
-    contain a comma (e.g. an Expires date) is not mangled.
+    contain a comma (e.g. an Expires date) is not mangled. ``deleted`` is how
+    a server takes a cookie away: no value, ``Max-Age`` of zero or less, or
+    an ``Expires`` in the past.
     """
-    raw = resp_headers.get("set-cookie") or resp_headers.get("Set-Cookie")
-    if not raw:
-        return []
-    out: list[tuple[str, str]] = []
-    for chunk in split_set_cookie(raw):
-        crumb = chunk.split(";", 1)[0].strip()
-        if "=" in crumb:
-            name, _, value = crumb.partition("=")
-            name = name.strip()
-            if name:
-                out.append((name, value.strip()))
+    out: list[tuple[str, str, bool]] = []
+    for chunk in _set_cookie_values(resp_headers):
+        crumb, _, attributes = chunk.partition(";")
+        name, eq, value = crumb.strip().partition("=")
+        name, value = name.strip(), value.strip()
+        if not eq or not name or not _header_safe(name):
+            continue
+        deleted = not value
+        for attribute in attributes.split(";"):
+            key, _, setting = attribute.strip().partition("=")
+            key, setting = key.strip().lower(), setting.strip()
+            if key == "max-age":
+                with_sign = setting.lstrip("-")
+                if with_sign.isdigit() and (setting.startswith("-") or int(with_sign) == 0):
+                    deleted = True
+            elif key == "expires" and _is_past(setting):
+                deleted = True
+        out.append((name, value, deleted))
     return out
 
 
@@ -634,47 +1023,158 @@ def split_set_cookie(raw: str) -> list[str]:
     return out
 
 
-# ── Login-page scraping (hidden fields / CSRF token) ─────────────────────────
+# ── Login-page reading (which form, where it posts, its hidden fields) ───────
 
-_INPUT_RE = re.compile(r"<input\b[^>]*>", re.IGNORECASE)
-_ATTR_RE = re.compile(r"""([\w:-]+)\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+))""")
-_FORM_BLOCK_RE = re.compile(r"<form\b[^>]*>.*?</form>", re.IGNORECASE | re.DOTALL)
-_PASSWORD_RE = re.compile(r"""type\s*=\s*['"]?password""", re.IGNORECASE)
+# Bodies are already capped by the transport; this bounds the work on one page.
+_MAX_FORM_TAGS = 5000
 
 
-def _tag_attrs(tag: str) -> dict[str, str]:
-    attrs: dict[str, str] = {}
-    for m in _ATTR_RE.finditer(tag):
-        name = m.group(1).lower()
-        value = m.group(3) if m.group(3) is not None else (m.group(4) or m.group(5) or "")
-        attrs[name] = value
-    return attrs
+@dataclass
+class _PageForm:
+    """One ``<form>`` of a page: where it posts and the inputs it holds, as
+    (name, type, value)."""
+
+    action: str = ""
+    inputs: list[tuple[str, str, str]] = field(default_factory=list)
+    passwords: int = 0  # how many <input type="password"> it has
+
+    @property
+    def names(self) -> set[str]:
+        return {name for name, _type, _value in self.inputs if name}
 
 
-def _login_form_block(html: str, login_path: str) -> str:
-    """The <form> block that is the login form: the one with a password field
-    (preferring one whose action matches the login path), or "" when none has."""
-    best = ""
-    for block in _FORM_BLOCK_RE.findall(html):
-        if not _PASSWORD_RE.search(block):
-            continue
-        if login_path and login_path in block:
-            return block  # action points at the login URL: the strongest match
-        if not best:
-            best = block
-    return best
+class _FormReader(HTMLParser):
+    """Reads a page's forms tag by tag. (A pattern over the whole page — "a
+    form, anything, its end" — took seconds on a page built to make it.)"""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.forms: list[_PageForm] = []
+        # Every input of the page, in a form or not.
+        self.inputs: list[tuple[str, str, str]] = []
+        self._form: _PageForm | None = None
+        self._seen = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._seen += 1
+        if self._seen > _MAX_FORM_TAGS:
+            return
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if tag == "form":
+            self._form = _PageForm(action=a.get("action", ""))
+            self.forms.append(self._form)
+        elif tag == "input":
+            entry = (a.get("name", ""), a.get("type", "").strip().lower(), a.get("value", ""))
+            self.inputs.append(entry)
+            if self._form is not None:
+                self._form.inputs.append(entry)
+                if entry[1] == "password":
+                    self._form.passwords += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self._form = None
 
 
-def _login_form_html(html: str, login_path: str) -> str:
-    """The login form's HTML, falling back to the whole document when no form
-    with a password field is found."""
-    return _login_form_block(html, login_path) or html
+def _read_forms(html: str) -> _FormReader:
+    """The forms and inputs of an HTML body. Never raises: a page that cannot
+    be read to the end yields what was read before the break."""
+    reader = _FormReader()
+    try:
+        reader.feed(html or "")
+        reader.close()
+    except Exception:  # noqa: BLE001, S110 — hostile or broken markup is expected input
+        pass
+    return reader
 
 
-def login_form_action(html: str, page_url: str, login_url: str) -> str:
+def _action_path(form: _PageForm, page_url: str) -> str:
+    """The path ``form`` posts to, as a browser resolves it ("" if it cannot)."""
+    try:
+        return urlsplit(urljoin(page_url, form.action.strip())).path
+    except ValueError:
+        return ""
+
+
+def _choose_login_form(
+    page: _FormReader,
+    login_url: str,
+    page_url: str,
+    username_field: str = "",
+    password_field: str = "",
+) -> _PageForm | None:
+    """The form on a login page that is the login form, or None when the page
+    has none — or has several and nothing tells them apart.
+
+    A login form asks for one password. A page often holds another form that
+    does too, or that asks for two (a sign-up form above the sign-in one): the
+    credentials must not be posted to that. So the form is the one that
+    carries the configured username and password fields; failing that, the
+    only one with a single password field; and between equals, the one that
+    posts to the configured login URL. Otherwise none is chosen, and the
+    login goes to the URL the operator named, as configured."""
+    candidates = [form for form in page.forms if form.passwords == 1]
+    if password_field:
+        named = [
+            form
+            for form in candidates
+            if password_field in form.names and (not username_field or username_field in form.names)
+        ]
+        candidates = named or candidates
+    if len(candidates) <= 1:
+        return candidates[0] if candidates else None
+    login_path = urlsplit(login_url).path
+    at_login_url = [form for form in candidates if _action_path(form, page_url) == login_path]
+    if len(at_login_url) == 1:
+        return at_login_url[0]
+    return None
+
+
+def _has_credential_fields(form: _PageForm, spec: AuthSpec) -> bool:
+    """Whether ``form`` carries both of the configured credential fields."""
+    return bool(
+        spec.username_field
+        and spec.password_field
+        and spec.username_field in form.names
+        and spec.password_field in form.names
+    )
+
+
+def _form_action(form: _PageForm | None, page_url: str, login_url: str) -> str:
+    """Where the chosen login form submits, or "" to keep the configured URL."""
+    if form is None:
+        return ""
+    # A fragment is never sent; an action that is only one means "this page".
+    try:
+        target = urljoin(page_url, form.action.strip()).split("#", 1)[0]
+        want, got = urlsplit(login_url), urlsplit(target)
+    except ValueError:
+        return ""
+    if got.scheme not in ("http", "https") or got.netloc.lower() != want.netloc.lower():
+        return ""
+    if want.scheme == "https" and got.scheme != "https":
+        return ""
+    return target
+
+
+def _submitted_fields(inputs: list[tuple[str, str, str]]) -> dict[str, str]:
+    """What a browser sends along with the credentials: hidden fields always;
+    the submit button because the browser sends the control that submitted the
+    form. Credential and text inputs are left to the operator-supplied fields."""
+    return {name: value for name, kind, value in inputs if name and kind in ("hidden", "submit")}
+
+
+def login_form_action(
+    html: str,
+    page_url: str,
+    login_url: str,
+    username_field: str = "",
+    password_field: str = "",
+) -> str:
     """The URL the login form on ``page_url`` submits to, as a browser resolves
     it — its ``action`` relative to the page, or the page itself when it has
-    none. "" when the page holds no login form (the configured URL is used).
+    none. "" when the page holds no login form, or several that cannot be
+    told apart (the configured URL is used).
 
     Operators often enter the address of the page that *shows* the form; the
     form may post somewhere else, and a POST to the page then just renders the
@@ -683,43 +1183,38 @@ def login_form_action(html: str, page_url: str, login_url: str) -> str:
     the URL the operator typed. Scope is still checked at send time."""
     if not html:
         return ""
-    block = _login_form_block(html, urlsplit(login_url).path)
-    if not block:
-        return ""
-    form_tag = re.match(r"<form\b[^>]*>", block, re.IGNORECASE)
-    action = unescape(_tag_attrs(form_tag.group(0)).get("action", "")) if form_tag else ""
-    # A fragment is never sent; an action that is only one means "this page".
-    target = urljoin(page_url, action.strip()).split("#", 1)[0]
-    want, got = urlsplit(login_url), urlsplit(target)
-    if got.scheme not in ("http", "https") or got.netloc.lower() != want.netloc.lower():
-        return ""
-    if want.scheme == "https" and got.scheme != "https":
-        return ""
-    return target
+    page = _read_forms(html)
+    form = _choose_login_form(page, login_url, page_url, username_field, password_field)
+    return _form_action(form, page_url, login_url)
 
 
-def extract_hidden_fields(html: str, login_path: str = "") -> dict[str, str]:
+def extract_hidden_fields(
+    html: str,
+    login_url: str = "",
+    page_url: str = "",
+    username_field: str = "",
+    password_field: str = "",
+) -> dict[str, str]:
     """Named ``<input>`` fields from the login form that a browser would submit
     along with the credentials: hidden fields (CSRF tokens and the like) and the
     submit button. Many login handlers require the submit control to be present —
     e.g. DVWA only logs in when ``$_POST['Login']`` is set — so a POST that omits
-    it just re-renders the form."""
+    it just re-renders the form.
+
+    From the login form alone; from the whole page when it has no form that
+    asks for a password; and none when it has several such forms and nothing
+    tells which is the login (another form's token is no use, and its fields
+    are not the operator's to send)."""
     if not html:
         return {}
-    scope = _login_form_html(html, login_path)
-    fields: dict[str, str] = {}
-    for tag in _INPUT_RE.findall(scope):
-        attrs = _tag_attrs(tag)
-        name = attrs.get("name")
-        if not name:
-            continue
-        itype = attrs.get("type", "").lower()
-        # Hidden fields always; the submit button because the browser sends the
-        # control that submitted the form. Credential/text inputs are left to the
-        # operator-supplied fields.
-        if itype in ("hidden", "submit"):
-            fields[name] = unescape(attrs.get("value", ""))
-    return fields
+    page = _read_forms(html)
+    where = page_url or login_url
+    form = _choose_login_form(page, login_url, where, username_field, password_field)
+    if form is not None:
+        return _submitted_fields(form.inputs)
+    if any(f.passwords for f in page.forms):
+        return {}
+    return _submitted_fields(page.inputs)
 
 
 def normalize_cookie(value: str) -> str:
@@ -730,6 +1225,15 @@ def normalize_cookie(value: str) -> str:
     if value[:7].lower() == "cookie:":
         value = value[7:].strip()
     return value.rstrip(";").strip()
+
+
+def _secret_header_value(value: str, what: str) -> str:
+    """``value`` if it can be sent in a request header; ``ValueError`` if not.
+    A value with anything but printable ASCII in it would fail every request
+    of the scan before it left."""
+    if not _header_safe(value):
+        raise ValueError(f"{what} is printable ASCII, with no line breaks")
+    return value
 
 
 def build_auth_spec(
@@ -747,35 +1251,33 @@ def build_auth_spec(
         tuple(m.lower() for m in config.get("logout_markers", _DEFAULT_LOGOUT_MARKERS) if m)
         or _DEFAULT_LOGOUT_MARKERS
     )
+    # The logged-in check and what counts as "logged out" are the same
+    # question for every kind of credential.
+    common: dict = {
+        "logged_in_url": (config.get("logged_in_url") or "").strip(),
+        "logged_in_contains": config.get("logged_in_contains") or "",
+        "logged_out_statuses": frozenset(
+            int(s) for s in (config.get("logged_out_statuses") or [401])
+        ),
+        "logout_markers": logout_markers,
+    }
 
     if kind == TargetAuthKind.HEADER:
         name = validate_header_name((config.get("header_name") or "Authorization").strip())
         value = secret.get("header_value", "")
         if not value:
             raise ValueError("a header value is required")
-        if "\r" in value or "\n" in value:
-            raise ValueError("a header value cannot contain line breaks")
-        return AuthSpec(
-            kind=kind,
-            static_headers={name: value},
-            logout_markers=logout_markers,
-            secrets=(value,),
-        )
+        _secret_header_value(value, "a header value")
+        return AuthSpec(kind=kind, static_headers={name: value}, secrets=(value,), **common)
 
     if kind == TargetAuthKind.COOKIE:
         value = normalize_cookie(secret.get("cookie", ""))
         if not value:
             raise ValueError("a cookie value is required")
-        if "\r" in value or "\n" in value:
-            raise ValueError("a cookie value cannot contain line breaks")
+        _secret_header_value(value, "a cookie value")
         if "=" not in value:
             raise ValueError("a cookie must be written as name=value (e.g. sessionid=abc123)")
-        return AuthSpec(
-            kind=kind,
-            static_cookie=value,
-            logout_markers=logout_markers,
-            secrets=(value,),
-        )
+        return AuthSpec(kind=kind, static_cookie=value, secrets=(value,), **common)
 
     if kind == TargetAuthKind.API_KEY:
         name = (config.get("name") or "").strip()
@@ -785,23 +1287,11 @@ def build_auth_spec(
             raise ValueError("an API key parameter name is required")
         if not key:
             raise ValueError("an API key value is required")
-        if location != "query":
-            validate_header_name(name)
-            if "\r" in key or "\n" in key:
-                raise ValueError("an API key sent as a header cannot contain line breaks")
         if location == "query":
-            return AuthSpec(
-                kind=kind,
-                static_query={name: key},
-                logout_markers=logout_markers,
-                secrets=(key,),
-            )
-        return AuthSpec(
-            kind=kind,
-            static_headers={name: key},
-            logout_markers=logout_markers,
-            secrets=(key,),
-        )
+            return AuthSpec(kind=kind, static_query={name: key}, secrets=(key,), **common)
+        validate_header_name(name)
+        _secret_header_value(key, "an API key sent as a header")
+        return AuthSpec(kind=kind, static_headers={name: key}, secrets=(key,), **common)
 
     if kind == TargetAuthKind.FORM:
         login_url = (config.get("login_url") or "").strip()
@@ -817,7 +1307,6 @@ def build_auth_spec(
         extra = config.get("extra_fields") or {}
         if isinstance(extra, dict):
             fields.update({str(k): str(v) for k, v in extra.items()})
-        statuses = config.get("logged_out_statuses") or [401]
         login_format = config.get("login_format") or "form"
         if login_format not in ("form", "json"):
             raise ValueError("the login must be sent as 'form' or 'json'")
@@ -829,14 +1318,15 @@ def build_auth_spec(
             login_url=login_url,
             login_method=method,
             login_fields=fields,
+            username_field=username_field,
+            password_field=password_field,
             login_format=login_format,
-            logged_in_url=(config.get("logged_in_url") or "").strip(),
-            logged_in_contains=config.get("logged_in_contains", ""),
             prefetch_login=bool(config.get("prefetch_login", True)),
-            logged_out_statuses=frozenset(int(s) for s in statuses),
-            logout_markers=logout_markers,
-            # username can be sensitive; password certainly is.
-            secrets=tuple(v for v in (password, username) if v),
+            # The password is the secret. The username is not: masked wherever
+            # it appears, "admin" took every /admin path and "wp-admin" cookie
+            # out of the evidence with it.
+            secrets=(password,),
+            **common,
         )
 
     raise ValueError(f"unsupported auth kind: {kind}")

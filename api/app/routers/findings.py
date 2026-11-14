@@ -602,6 +602,10 @@ def retest_finding_endpoint(
             status.HTTP_409_CONFLICT,
             {"message": "Target is not actionable; retest refused", "reasons": e.reasons},
         ) from e
+    # One activity per target: said now, not after the finding has been to
+    # "retest" and back.
+    if busy := retest_mod.busy_reason(db, target.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, busy)
 
     prior = finding.status
     finding.status = FindingStatus.RETEST

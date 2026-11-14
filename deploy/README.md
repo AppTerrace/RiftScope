@@ -565,9 +565,18 @@ The two processes share only the database:
 | `RS_SCAN_SIGNAL_GRACE_SECONDS` | `60` | When the executor has not managed to read the kill switch and stop requests for this long (the database is unreachable, its loop is stuck), it ends the scans it is running itself; what they found is kept. `0` switches this off. |
 | `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` | `180` | An executor that has not reported for this long is taken for lost: the scans it had claimed are closed out as *failed — interrupted* and their slots and targets are free again. |
 | `RS_SCAN_SHUTDOWN_GRACE_SECONDS` | `20` | On `SIGTERM` the executor asks its running scans to end and waits this long for them to store what they found. Give the container at least this much to stop (`stop_grace_period`). |
+| `RS_SCAN_APPROVAL_MAX_AGE_HOURS` | `24` | An approved scan that has waited in the queue longer than this is not started: it is *blocked* as approved too long ago, and is planned again. `0` switches this off. |
+| `RS_SCHEDULE_MISFIRE_GRACE_HOURS` | `6` | A scheduled run found later than this (the executor was down) is recorded as missed and not started; the schedule moves to its next time. A schedule with a shorter interval uses its interval. `0` switches this off. |
 
 Things to know:
 
+- The executor refuses to start with settings under which a scan could
+  outlive its row: `RS_SCAN_SIGNAL_GRACE_SECONDS=0` with an external worker, or
+  a grace (or five polls) that is not shorter than
+  `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS`. A worker also refuses to start while
+  another live worker reports under its `RS_SCAN_WORKER_ID`.
+- A worker whose loop breaks drains its scans and exits with status 1: give it
+  a restart policy (the compose file does).
 - With `RS_SCAN_WORKER=external` and **no worker running**, approved scans stay
   *queued* and nothing runs. The Scans dashboard shows them with their place in
   line and says, above the list, that no scan worker is reporting; a queued

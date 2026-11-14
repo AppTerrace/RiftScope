@@ -135,8 +135,6 @@ def test_destructive_scan_refused_without_project_grant(
 def test_destructive_scan_plans_and_runs_when_authorized(
     client, make_user, login, make_project, db, vuln_server
 ) -> None:
-    import time
-
     target = _destructive_target(db, make_project, vuln_server, granted=True)
     login(make_user(Role.TESTER))
     r = client.post(
@@ -146,20 +144,115 @@ def test_destructive_scan_plans_and_runs_when_authorized(
     assert r.status_code == 201, r.text
     scan = r.json()
     assert scan["destructive"] is True
-    # The plan records the authorized destructive classes.
+    # The plan records the authorized destructive classes…
     planned = set(scan["plan"]["destructive_classes"])
     assert planned == {d.value for d in DestructiveClass}
+    # …and says that this build implements none of them: they are not
+    # announced as attacks, and not counted as traffic.
+    notes = [n for n in scan["plan"]["notes"] if n.startswith("Destructive:")]
+    assert len(notes) == 1 and "not implemented in this build" in notes[0]
+    plain = client.post(
+        f"/api/targets/{target.id}/scans", json={"profile": "full", "intensity": "active"}
+    ).json()
+    assert scan["plan"]["estimated_requests"] == plain["plan"]["estimated_requests"]
 
     # Approve and run: the stubs do nothing, so the scan completes cleanly.
     assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
+    s = _wait(client, scan["id"])
+    assert s["status"] == "completed"
+    assert s["error"] == ""
+    # The timeline shows each class as what it is — not run — and not as a
+    # stage that ended "done" having found the target clean.
+    stages = {st["key"]: st for st in s["timeline"] if st["key"] in planned}
+    assert set(stages) == planned
+    assert {st["state"] for st in stages.values()} == {"skipped"}
+    assert all("not implemented in this build" in st["detail"] for st in stages.values())
+
+
+def _wait(client, scan_id: str) -> dict:
+    import time
+
     deadline = time.time() + 20
     while time.time() < deadline:
-        s = client.get(f"/api/scans/{scan['id']}").json()
+        s = client.get(f"/api/scans/{scan_id}").json()
         if s["status"] in ("completed", "failed", "killed"):
             break
         time.sleep(0.2)
-    assert s["status"] == "completed"
-    assert s["error"] == ""
+    return s
+
+
+def test_a_destructive_class_a_deployment_filled_in_is_planned_and_run(
+    client, make_user, login, make_project, db, vuln_server, monkeypatch
+) -> None:
+    from app.enums import Confidence, Severity
+    from app.scanning import destructive
+    from app.scanning.normalize import RawFinding
+
+    def filled(scoped_client, base_url):
+        yield RawFinding(
+            "Login accepts a guessed password",
+            "",
+            Severity.HIGH,
+            Confidence.HIGH,
+            "CWE-307",
+            "A07:2021",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "/login",
+        )
+
+    monkeypatch.setitem(destructive.DESTRUCTIVE_CHECKS, DestructiveClass.BRUTE_FORCE, filled)
+    target = _destructive_target(db, make_project, vuln_server, granted=True)
+    login(make_user(Role.TESTER))
+    scan = client.post(
+        f"/api/targets/{target.id}/scans",
+        json={"profile": "full", "intensity": "active", "destructive": True},
+    ).json()
+    notes = [n for n in scan["plan"]["notes"] if n.startswith("Destructive:")]
+    assert notes[0].startswith("Destructive: 1 authorized attack class(es) — brute force")
+    assert "3 authorized attack class(es) are not implemented" in notes[1]
+
+    assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
+    s = _wait(client, scan["id"])
+    assert s["status"] == "completed", s["error"]
+    states = {st["key"]: st["state"] for st in s["timeline"]}
+    assert states[DestructiveClass.BRUTE_FORCE.value] == "done"
+    assert states[DestructiveClass.COMMAND_INJECTION.value] == "skipped"
+    findings = client.get(f"/api/targets/{target.id}/findings").json()
+    assert "Login accepts a guessed password" in [f["title"] for f in findings]
+
+
+def test_run_destructive_check_hands_over_findings_as_they_come(monkeypatch) -> None:
+    from app.enums import Confidence, Severity
+    from app.scanning import destructive
+    from app.scanning.normalize import RawFinding
+    from app.scanning.transport import RequestBudgetExhausted
+
+    assert (
+        list(
+            destructive.run_destructive_check(
+                DestructiveClass.BRUTE_FORCE, _client(_ctx(True)), "https://app.example.test/"
+            )
+        )
+        == []
+    )
+
+    def cut_short(scoped_client, base_url):
+        yield RawFinding("found one", "", Severity.HIGH, Confidence.HIGH, "CWE-89", "", "", "/")
+        raise RequestBudgetExhausted(10)
+
+    monkeypatch.setitem(
+        destructive.DESTRUCTIVE_CHECKS, DestructiveClass.ACTIVE_SQL_INJECTION, cut_short
+    )
+    kept = []
+    try:
+        for rf in destructive.run_destructive_check(
+            DestructiveClass.ACTIVE_SQL_INJECTION, _client(_ctx(True)), "https://app.example.test/"
+        ):
+            kept.append(rf)
+    except RequestBudgetExhausted:
+        pass
+    # What it had found before it was cut short is kept.
+    assert [(rf.title, rf.test_class) for rf in kept] == [("found one", "active_sql_injection")]
 
 
 def test_destructive_scan_refused_at_approval_after_revoke(
@@ -182,3 +275,40 @@ def test_destructive_scan_refused_at_approval_after_revoke(
     r = client.post(f"/api/scans/{scan['id']}/approve", json={})
     assert r.status_code == 409
     assert "no longer authorized" in r.json()["detail"].lower()
+
+
+def test_every_destructive_class_of_this_build_is_a_stub() -> None:
+    from app.scanning import destructive
+
+    assert not any(destructive.is_implemented(d) for d in DestructiveClass)
+
+
+def test_the_plan_does_not_present_a_stub_as_an_attack_it_will_run(
+    make_target, monkeypatch
+) -> None:
+    from app.enums import ScanIntensity, ScanProfile
+    from app.scanning import destructive
+    from app.scanning.planner import build_plan
+
+    t = make_target(ready=True)
+    plain = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t)
+    plan = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t, destructive=True)
+    # Authorized, and recorded as such — but nothing is counted or announced
+    # as traffic for a class that sends none.
+    assert plan.destructive_classes == list(DestructiveClass)
+    assert plan.estimated_requests == plain.estimated_requests
+    notes = [n for n in plan.notes if n.startswith("Destructive:")]
+    assert len(notes) == 1
+    assert "not implemented in this build" in notes[0] and "brute force" in notes[0]
+
+    # A deployment that fills one in gets it planned and counted.
+    def filled(client, base_url):
+        yield from ()
+
+    monkeypatch.setitem(destructive.DESTRUCTIVE_CHECKS, DestructiveClass.BRUTE_FORCE, filled)
+    assert destructive.is_implemented(DestructiveClass.BRUTE_FORCE)
+    plan = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t, destructive=True)
+    assert plan.estimated_requests > plain.estimated_requests
+    notes = [n for n in plan.notes if n.startswith("Destructive:")]
+    assert len(notes) == 2 and notes[0].startswith("Destructive: 1 authorized attack class(es)")
+    assert "brute force" in notes[0] and "brute force" not in notes[1]

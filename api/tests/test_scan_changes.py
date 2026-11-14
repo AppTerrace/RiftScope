@@ -86,6 +86,9 @@ def test_summary_tells_new_reopened_and_gone_apart(db, make_target) -> None:
         "no_longer_observed": 1,
         "unchanged": 1,
         "not_checked": 1,  # the manual finding: a scan never re-observes those
+        # What the false-positive rules did with the new findings: nothing here.
+        "suppressed_by_rule": 0,
+        "rule_suggested": 0,
     }
     assert [f["title"] for f in summary["new"]] == ["Verbose error"]
     assert [f["title"] for f in summary["reopened"]] == ["Cookie flag"]

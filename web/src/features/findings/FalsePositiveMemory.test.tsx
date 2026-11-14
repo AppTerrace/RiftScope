@@ -56,7 +56,7 @@ describe("FalsePositiveMemory", () => {
     const calls = renderCard(OPEN);
     // Nothing to submit until the box is ticked.
     expect(screen.queryByRole("button", { name: "Reject and remember" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: "Also apply to matching findings in this organization" }));
+    await user.click(screen.getByRole("checkbox", { name: "Also apply to matching findings" }));
     const submit = screen.getByRole("button", { name: "Reject and remember" });
     expect(submit).toBeDisabled(); // the reason is required
     await user.type(screen.getByLabelText("Reason (required)"), "Blocked at the CDN");
@@ -66,8 +66,22 @@ describe("FalsePositiveMemory", () => {
     expect(calls[0]).toEqual({
       method: "POST",
       url: "/api/findings/f1/false-positive-rule",
-      body: { reason: "Blocked at the CDN", expires_on: null },
+      // The rule reaches the finding's own target unless more is asked for.
+      body: { reason: "Blocked at the CDN", expires_on: null, scope: "target" },
     });
+  });
+
+  it("makes a wider rule only when that is chosen", async () => {
+    const user = userEvent.setup();
+    const calls = renderCard(OPEN);
+    await user.click(screen.getByRole("checkbox", { name: "Also apply to matching findings" }));
+    expect(screen.getByText(/on this target: the open ones now/)).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Whole organization" }));
+    expect(screen.getByText(/on any of the organization's targets: the open ones now/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Reason (required)"), "Blocked at the CDN");
+    await user.click(screen.getByRole("button", { name: "Reject and remember" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]?.body).toEqual({ reason: "Blocked at the CDN", expires_on: null, scope: "organization" });
   });
 
   it("says when a rule, not a person, marked the finding", () => {

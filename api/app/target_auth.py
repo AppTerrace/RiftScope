@@ -27,6 +27,13 @@ def _config_for(body: TargetAuthIn) -> dict:
     config: dict = {}
     if body.logout_markers:
         config["logout_markers"] = body.logout_markers
+    # The logged-in check is asked of every kind of credential, not only of a
+    # form login: a pasted cookie expires, a key is revoked.
+    if (body.logged_in_url or "").strip():
+        config["logged_in_url"] = (body.logged_in_url or "").strip()
+        config["logged_in_contains"] = body.logged_in_contains
+    if body.logged_out_statuses:
+        config["logged_out_statuses"] = body.logged_out_statuses
     if kind == TargetAuthKind.HEADER:
         config["header_name"] = (body.header_name or "Authorization").strip()
     elif kind == TargetAuthKind.API_KEY:
@@ -47,8 +54,6 @@ def _config_for(body: TargetAuthIn) -> dict:
                 "extra_fields": body.extra_fields,
             }
         )
-        if body.logged_out_statuses:
-            config["logged_out_statuses"] = body.logged_out_statuses
     return config
 
 

@@ -499,7 +499,14 @@ def import_apk_endpoints(
         picked = [h for h in hosts if h.get("target_id") == str(target.id)]
     paths: list[dict] = [p for h in picked for p in (h.get("paths") or [])]
     if body.include_relative:
-        paths += [p for p in (found.get("relative") or []) if isinstance(p, dict)]
+        # An API client's paths are appended to its base URL. Where the app
+        # names exactly one for this host (https://api…/mobile/v2/), they are
+        # imported below its path, as they are requested; otherwise as written.
+        of_host = picked or [h for h in hosts if h.get("target_id") == str(target.id)]
+        paths += apk_endpoints.under_base(
+            [p for p in (found.get("relative") or []) if isinstance(p, dict)],
+            apk_endpoints.base_path(of_host),
+        )
     # The bare host root says nothing a scan of the target does not already cover.
     paths = [p for p in paths if str(p.get("path", "")) not in ("", "/")]
     if not paths:

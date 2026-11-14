@@ -120,13 +120,14 @@ def test_crawl_follows_links_and_get_forms_within_the_origin() -> None:
     # GET only, the page as linked, nothing off the origin, no static files,
     # nothing behind a POST form, nothing deeper than two links.
     assert {r.method for r in client.records} == {"GET"}
+    # Pages that take parameters are fetched before those that do not.
     assert _requested(client) == [
         "/",
         "/robots.txt",
         "/sitemap.xml",
-        "/about",
         "/products?page=2&sort=name",
         "/search",
+        "/about",
         "/about/team",
     ]
     assert crawler.skipped == {"off-origin": 3, "static file": 2}
@@ -138,7 +139,8 @@ def test_crawl_reads_robots_and_the_sitemap() -> None:
     robots = (
         "User-agent: *\nAllow: /public/\nAllow: /wild/*\nDisallow: /hidden/\n"
         f"Sitemap: {BASE}/maps/main.xml\nSitemap: https://cdn.example.net/sitemap.xml\n"
-        f"Sitemap: {BASE}/maps/third.xml\n"
+        f"Sitemap: {BASE}/maps/third.xml\nSitemap: {BASE}/maps/fourth.xml\n"
+        f"Sitemap: {BASE}/maps/fifth.xml\n"
     )
     pages = {
         "": page("<p>home, no links</p>"),
@@ -162,11 +164,13 @@ def test_crawl_reads_robots_and_the_sitemap() -> None:
     crawler, client = _crawl(pages)
     assert list(crawler.pages) == ["/", "/public/", "/from-default", "/from-map"]
     assert crawler.params_for("/from-default") == ("a", "b")
-    # robots.txt, /sitemap.xml and ONE sitemap robots.txt names: the seed cap.
+    # robots.txt and four sitemaps (/sitemap.xml, then the ones robots.txt
+    # names, in its order): the seed cap.
     assert crawler.seed_requests == SEED_REQUESTS
     requested = _requested(client)
+    assert "/maps/fourth.xml" in requested
     assert (
-        "/maps/third.xml" not in requested and "/hidden/" not in requested
+        "/maps/fifth.xml" not in requested and "/hidden/" not in requested
     )  # Disallow is not a map
     assert "/wild/*" not in requested
 
@@ -308,6 +312,7 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     # the header check), 2 CORS probes, 1 OPTIONS, then the parameter probes
     from app.scanning.checks import (
         MAX_PAGE_ATTEMPTS,
+        MAX_PAGE_PARAMS,
         MAX_REDIRECT_BYPASS_PARAMS,
         MAX_REDIRECT_HOPS,
     )
@@ -315,6 +320,9 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     page = MAX_PAGE_ATTEMPTS + MAX_REDIRECT_HOPS
     per_url = page + 3 + len(wl.reflection_params) + len(wl.redirect_params)
     per_url += 2 * MAX_REDIRECT_BYPASS_PARAMS  # a steering parameter, in two more forms
+    # The names the page itself shows, for both probes, and the reflection
+    # check's one request with a made-up parameter.
+    per_url += 2 * MAX_PAGE_PARAMS + 1
     # The crawl's fetches, the per-page checks on every page it may find, and
     # up to ten discovered parameter names on each for both parameter probes.
     extra = (12 + SEED_REQUESTS) + per_url * 12 + 2 * MAX_PARAMS_PER_PAGE * 12
@@ -509,7 +517,11 @@ def test_scan_with_a_crawl_checks_the_pages_it_finds(
 
     findings = client.get(f"/api/targets/{target.id}/findings").json()
     endpoints = {f["endpoint"] for f in findings}
-    assert {"/", "/about", "/find", "/from-robots", "/deep/1"} <= endpoints
+    # The pages show the same missing headers as the base page: that is one
+    # fact about the site, filed once, under the first page. A page with
+    # something of its own (the reflecting form) is filed under itself.
+    assert endpoints == {"/", "/find"}
+    assert {"/about", "/from-robots", "/deep/1"} <= asked  # and they were read
     # The form's field name joined the reflection probes for its own page only.
     reflected = [f for f in findings if f["cwe"] == "CWE-79"]
     assert [(f["endpoint"], f["param"]) for f in reflected] == [("/find", "needle")]

@@ -27,7 +27,7 @@ from app.enums import (
 from app.gate import MOBILE_APP_REASON, TargetNotActionable, assert_actionable
 from app.models import CatalogFunction, Finding, Scan, Target
 from app.rbac import Permission
-from app.scanning import killswitch, wordlists
+from app.scanning import killswitch, plan_basis, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
@@ -185,7 +185,7 @@ class PlannerAgent(Agent):
             intensity=intensity,
             severity_floor=plan.severity_floor,
             test_classes=[t.value for t in plan.test_classes],
-            plan=plan.as_dict(),
+            plan=plan_basis.stamp(plan.as_dict(), db, target),
         )
         db.add(scan)
         db.flush()

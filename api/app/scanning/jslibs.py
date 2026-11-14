@@ -307,7 +307,9 @@ class Library:
     source: str  # how it was identified, for the evidence
 
 
-_VERSION = r"(\d+\.\d+(?:\.\d+)?(?:-(?:rc|beta|alpha)[.\d]*)?)"
+# Every run of digits has an end: a file can put five thousand of them after
+# "jQuery v", and that is no version (nor, to Python, a number it will read).
+_VERSION = r"(\d{1,9}\.\d{1,9}(?:\.\d{1,9})?(?:-(?:rc|beta|alpha)[.\d]{0,20})?)(?!\d)"
 
 
 @dataclass(frozen=True)

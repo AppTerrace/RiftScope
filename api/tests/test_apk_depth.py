@@ -43,8 +43,14 @@ def clean_app(**kw) -> bytes:
     return b.apk(b.manifest(**kw), **apk_kw)
 
 
+def _key(param: str) -> str:
+    # A credential is one finding per value (secret:<kind>:<hash of it>). The
+    # tests that ask which kinds were found go by the kind.
+    return rules.rule_id(param) if param.startswith("secret:") else param
+
+
 def by_key(report) -> dict:
-    return {f.param: f for f in report.findings}
+    return {_key(f.param): f for f in report.findings}
 
 
 def keys(report) -> set[str]:
@@ -62,20 +68,22 @@ def _jwt(claims: dict) -> str:
 
 
 # Built at run time, in pieces: none of these is a credential of anything, and
-# none should read as one to a scanner looking at this repository.
+# none should read as one to a scanner looking at this repository. Each has at
+# least six different characters in its made-up part: fewer, and it is taken
+# for a placeholder ("xxxxxxxx") and not reported.
 HEX = "0123456789abcdef"
 SAMPLES = {
-    "gitlab_token": "glpat-" + "Ab3" * 6 + "xY",
-    "openai_api_key": "sk-" + "proj-" + "aB3_" * 12,
-    "anthropic_api_key": "sk-" + "ant-" + "api03-" + "Zq7-" * 23 + "AA",
-    "telegram_bot_token": "123456789" + ":AA" + "Hk9" * 11,
-    "google_oauth_secret": "GOCSPX" + "-" + "aB3d" * 7,
+    "gitlab_token": "glpat-" + "Ab3dE7" * 3 + "xY",
+    "openai_api_key": "sk-" + "proj-" + "aB3_xY7q" * 6,
+    "anthropic_api_key": "sk-" + "ant-" + "api03-" + "Zq7-" * 22 + "Xw2k" + "AA",
+    "telegram_bot_token": "123456789" + ":AA" + "Hk9" * 9 + "xQ2mZ7",
+    "google_oauth_secret": "GOCSPX" + "-" + "aB3d" * 5 + "xY7qZ2mK",
     "azure_storage_key": "AccountKey" + "=" + "Ab1+" * 21 + "Zz==",
     "square_secret": "sq0" + "csp-" + "aB3_" * 10 + "xyz",
     "shopify_token": "shp" + "at_" + HEX * 2,
     "braintree_access_token": "access_token" + "$production$" + "abcd1234efgh5678" + "$" + HEX * 2,
     "digitalocean_token": "dop" + "_v1_" + HEX * 4,
-    "npm_token": "npm" + "_" + "aB3d" * 9,
+    "npm_token": "npm" + "_" + "aB3d" * 7 + "xY7qZ2mK",
     "mapbox_secret_token": "sk" + ".eyJ" + "aB3d" * 12 + "." + "Zq7x" * 6,
     "supabase_service_key": _jwt({"iss": "supabase", "role": "service_role", "exp": 1999999999}),
 }
@@ -143,11 +151,16 @@ def test_encrypted_and_pgp_private_keys_are_keys(run) -> None:
         "assets/pkcs8.pem": pkcs8.encode(),
         "assets/secring.asc": pgp.encode(),
     }
-    f = by_key(run(clean_app(files=files)))["secret:private_key"]
+    # Three keys: a finding each, naming its file.
+    found = [
+        f for f in run(clean_app(files=files)).findings if _key(f.param) == "secret:private_key"
+    ]
+    assert len(found) == 3
+    evidence = "\n".join(f.evidence for f in found)
     for name in files:
-        assert name in f.evidence
-    assert "ENCRYPTED PRIVATE KEY" in f.evidence and "PGP PRIVATE KEY BLOCK" in f.evidence
-    assert "MIIEvQ" not in f.evidence  # the header line only
+        assert name in evidence
+    assert "ENCRYPTED PRIVATE KEY" in evidence and "PGP PRIVATE KEY BLOCK" in evidence
+    assert "MIIEvQ" not in evidence  # the header line only
     # The header alone is how parsing code names the format, not a key.
     assert (
         keys(run(clean_app(files={"assets/a.txt": b"-----BEGIN PGP PRIVATE KEY BLOCK-----"})))
@@ -158,10 +171,9 @@ def test_encrypted_and_pgp_private_keys_are_keys(run) -> None:
 def test_newer_slack_token_forms(run) -> None:
     app_level = "xapp" + "-1-A0123456789-1234567890123-" + HEX * 4
     rotating = "xoxe" + ".xoxp-1-" + "Mi0yLTEyMzQ1Njc4OTAx" * 5
-    f = by_key(run(clean_app(dex_files=[b.dex(strings=[app_level, rotating])])))[
-        "secret:slack_token"
-    ]
-    assert f.evidence.count("classes.dex") == 2
+    report = run(clean_app(dex_files=[b.dex(strings=[app_level, rotating])]))
+    found = [f for f in report.findings if _key(f.param) == "secret:slack_token"]
+    assert len(found) == 2 and all("classes.dex" in f.evidence for f in found)
 
 
 def test_a_key_written_in_the_manifest_itself_is_found(run) -> None:

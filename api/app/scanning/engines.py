@@ -7,8 +7,9 @@ When a binary is not installed the adapter reports itself unavailable instead of
 failing the scan — the baseline engine still runs.
 
 Only non-destructive configurations are used: Nuclei runs with -etags intrusive
-and dast disabled; ZAP runs its spider (GET only) and its passive scanner, and
-no active-scan job.
+and dast disabled, and — unless the scan carries the destructive authorization
+— only the templates whose requests are GET, HEAD or OPTIONS; ZAP runs its
+spider (GET only) and its passive scanner, and no active-scan job.
 
 Nuclei is also held to its HTTP templates (``-pt http``). Its other protocols —
 dns, ssl, tcp, javascript, whois, websocket — open their own sockets and do not
@@ -20,6 +21,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
+import math
 import os
 import re
 import shutil
@@ -28,8 +31,11 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -41,11 +47,26 @@ from app.scanning import settings as scan_settings
 from app.scanning.normalize import RawFinding, canonical_cves
 from app.scanning.settings import format_duration
 
+log = logging.getLogger("riftscope.engines")
+
 DEFAULT_NUCLEI_RATE_LIMIT = 20
+# What one run may hand back. A target that matches everything, or a template
+# that extracts a page, must not be able to fill this process's memory.
+MAX_NUCLEI_FINDINGS = 5000
+# One line of an engine's output. Nuclei is asked to leave the request and the
+# response out of its results; a line longer than this is not a result this
+# reads, and its tail is not kept.
+MAX_OUTPUT_LINE = 4 * 1024 * 1024
+# How much of what an engine wrote beside its results is kept: enough to say
+# why it failed.
+KEPT_OUTPUT_LINES = 400
 
 # Characters that end a line, or that no URL holds: in a file of targets, one
 # address with any of them would read as more than one.
 _UNSAFE_IN_A_LIST = re.compile(r"[\x00-\x20\x7f\x85\u2028\u2029]")
+# The same for a header written to a file of them, a line each. A tab is
+# allowed inside a value.
+_UNSAFE_IN_A_HEADER = re.compile(r"[\x00-\x08\x0a-\x1f\x7f\x85\u2028\u2029]")
 
 _NUCLEI_SEVERITY = {
     "info": Severity.INFO,
@@ -72,6 +93,84 @@ class EngineResult:
     # a run that did everything it was allowed to has not been cut short.
     held_back: str = ""
     held_back_templates: tuple[str, ...] = ()
+    # How many of its requests failed, as the engine itself counted them.
+    errors: int | None = None
+    # The ids of the templates that were allowed to run. A finding of a
+    # template that is not among them was not looked for by this run
+    # (absent_template_ids). Not for the stored coverage: a library holds
+    # thousands.
+    template_ids: tuple[str, ...] = ()
+    # How many templates the engine was handed.
+    templates: int | None = None
+    # Why a run that ended by itself still did not look at, or report,
+    # everything it was to ("" = no sign of that).
+    incomplete: str = ""
+
+
+class Addresses(list[str]):
+    """Addresses for an engine, and how many more there were than it is given."""
+
+    cut: int = 0
+
+
+def absent_template_ids(finding_params: Iterable[str], template_ids: Iterable[str]) -> list[str]:
+    """The templates behind a target's existing Nuclei findings that were not
+    among those a run was allowed to use.
+
+    ``finding_params`` are the ``param`` of those findings — ``template-id`` or
+    ``template-id:matcher`` (_template_key) — and ``template_ids`` the run's
+    :attr:`EngineResult.template_ids`. A template taken out of the library,
+    held back by the screen or below the scan's severity is not in the run's
+    set: its silence says nothing about what it reported before."""
+    ran = set(template_ids)
+    absent: set[str] = set()
+    for param in finding_params:
+        template = str(param or "").split(":", 1)[0].strip()
+        if template and template not in ran:
+            absent.add(template)
+    return sorted(absent)
+
+
+def coverage_gap(entry: dict) -> str:
+    """Why an engine that ran to its end still saw little or nothing of the
+    target, going by the counts in its coverage entry ("" = no sign of that).
+
+    Requests that failed, or that the scope proxy refused or could not
+    deliver, looked at nothing. When they are half of what the engine sent or
+    more, "nothing found" is not a finding of the run — and neither is it when
+    templates were to run and no request went out at all."""
+    requests = entry.get("requests")
+    if not isinstance(requests, int):
+        requests = None
+    templates = entry.get("templates") or 0
+    if requests == 0 and templates:
+        return f"it sent no request, though {templates} template(s) were to run"
+    # An engine that does not count its requests: what it asked the proxy for.
+    asked = requests or int(entry.get("proxied") or 0)
+    if asked <= 0:
+        return ""
+    errors = int(entry.get("errors") or 0)
+    undelivered = int(entry.get("refused") or 0) + int(entry.get("unreachable") or 0)
+    if errors and errors * 2 >= asked:
+        return f"{errors} of its {asked} requests failed"
+    if undelivered and undelivered * 2 >= asked:
+        return f"the scope proxy refused or could not deliver {undelivered} of its {asked} requests"
+    return ""
+
+
+def child_environment(home: str, tmp: str) -> dict[str, str]:
+    """The environment an engine is started with: a PATH, a home and a
+    temporary directory of its own, and nothing else of this process's — an
+    engine reads what the target sends, and this process's environment holds
+    the database address and the secret key."""
+    return {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": home,
+        "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+        "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+        "LANG": "C.UTF-8",
+        "TMPDIR": tmp,
+    }
 
 
 class Engine:
@@ -95,10 +194,17 @@ class Engine:
         urls: list[str] | None = None,
         excluded_paths: tuple[str, ...] = (),
         user_agent: str | None = None,
+        allow_unsafe_methods: bool = False,
+        request_timeout: float | None = None,
+        severity_floor: Severity | None = None,
     ) -> EngineResult:
         """``urls`` are further addresses on the same target to test beside
         ``base_url``: the approved functions a scan is scoped to (which is how
-        the endpoints an app names reach the engines — see app/apk/endpoints.py)."""
+        the endpoints an app names reach the engines — see app/apk/endpoints.py).
+
+        ``allow_unsafe_methods`` is the scan's two-key destructive
+        authorization; ``request_timeout`` and ``severity_floor`` are the
+        plan's (None = the built-in timeout, every severity)."""
         raise NotImplementedError
 
 
@@ -110,6 +216,147 @@ def _as_list(value) -> list[str]:
     return [str(v).strip() for v in items if str(v).strip()]
 
 
+_SEVERITY_ORDER = (Severity.INFO, Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL)
+
+
+def severities_from(floor: Severity | None) -> tuple[str, ...] | None:
+    """The severities a scan with this floor reports, as Nuclei names them —
+    or None when it reports all of them, a template that names none included."""
+    if floor is None or floor == Severity.INFO:
+        return None
+    return tuple(s.value for s in _SEVERITY_ORDER[_SEVERITY_ORDER.index(floor) :])
+
+
+class _NucleiOutput:
+    """What Nuclei prints, read a line at a time as it arrives: results become
+    findings, stats lines the run's counters, and nothing else is kept."""
+
+    def __init__(self, on_progress: Callable[[dict], None] | None) -> None:
+        self.findings: list[RawFinding] = []
+        self.stats: dict[str, int] = {}
+        self.dropped = 0  # results past MAX_NUCLEI_FINDINGS
+        self.unread = 0  # result lines that could not be read
+        self._on_progress = on_progress
+
+    def line(self, line: str) -> None:
+        line = line.strip()
+        if not line.startswith("{"):
+            return
+        try:
+            item = json.loads(line)
+        except ValueError:
+            self.unread += 1  # cut off at MAX_OUTPUT_LINE, or not JSON at all
+            return
+        if not isinstance(item, dict):
+            return
+        if stats := _stats_of(item):
+            self.stats = stats
+            if self._on_progress is not None:
+                self._on_progress(stats)
+        elif "info" in item or "template-id" in item:
+            if len(self.findings) >= MAX_NUCLEI_FINDINGS:
+                self.dropped += 1
+                return
+            # One result of a shape nobody expected must not cost the run its
+            # other results.
+            try:
+                self.findings.append(_finding_of(item))
+            except Exception:
+                log.exception("a Nuclei result could not be read")
+                self.unread += 1
+
+    def gaps(self) -> list[str]:
+        out: list[str] = []
+        if self.dropped:
+            out.append(
+                f"it reported {self.dropped + MAX_NUCLEI_FINDINGS:,} results, of which the "
+                f"first {MAX_NUCLEI_FINDINGS:,} are kept"
+            )
+        if self.unread:
+            out.append(f"{self.unread} of its result lines could not be read")
+        return out
+
+
+def _stats_of(item: dict) -> dict[str, int]:
+    """A stats line's counters (they arrive as strings), or {} for another line."""
+    if "requests" not in item or "templates" not in item or "info" in item:
+        return {}
+    out: dict[str, int] = {}
+    for key in ("requests", "total", "percent", "templates", "matched", "errors"):
+        with contextlib.suppress(ValueError):
+            out[key] = int(str(item.get(key, "")).strip())
+    return out
+
+
+_CWE = re.compile(r"CWE-?(\d+)", re.IGNORECASE)
+
+
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _finding_of(item: dict) -> RawFinding:
+    """One Nuclei result as a finding. Every field is read for what it is: a
+    template is somebody's YAML, and what should be a mapping, a list or a
+    string is now and then something else."""
+    info = item.get("info")
+    if not isinstance(info, dict):
+        info = {}
+    classification = info.get("classification")
+    if not isinstance(classification, dict):
+        classification = {}
+    template = _text(item.get("template-id")) or _text(item.get("templateID"))
+    # A list in templates; a string — one id, or several with commas — in others.
+    cwe = _CWE.search(" ".join(_as_list(classification.get("cwe-id"))))
+    vector = _text(classification.get("cvss-metrics"))
+    matched = _text(item.get("matched-at")) or _text(item.get("url")) or _text(item.get("host"))
+    matcher = _text(item.get("matcher-name")) or _text(item.get("extractor-name"))
+    extracted = item.get("extracted-results")
+    evidence: list[str] = []
+    if matched:
+        # The whole address, query and all: the finding's endpoint is its path.
+        evidence.append(f"Matched at {matched}")
+    if matcher:
+        evidence.append(f"Matcher: {matcher}")
+    if isinstance(extracted, list) and extracted:
+        evidence.append("Extracted: " + "; ".join(str(v) for v in extracted))
+    if not vector and (score := _cvss_score(classification.get("cvss-score"))):
+        evidence.append(f"CVSS score {score:g}, as the template gives it (it names no vector)")
+    return RawFinding(
+        title=_text(info.get("name")) or template or "Nuclei finding",
+        description=_text(info.get("description"))
+        or (
+            f"The Nuclei template {template} matched." if template else "A Nuclei template matched."
+        ),
+        severity=_NUCLEI_SEVERITY.get(_text(info.get("severity")).lower(), Severity.INFO),
+        confidence=Confidence.MEDIUM,
+        cwe=f"CWE-{int(cwe.group(1))}" if cwe else "CWE-0",
+        owasp_category="",
+        cvss_vector=vector,
+        endpoint=_path_of(matched),
+        # The template (and matcher) is what tells two results at the
+        # same URL apart. Most templates carry no CWE, so without it
+        # every such result would share one fingerprint and all but
+        # the first would be dropped as duplicates.
+        param=_template_key(item),
+        evidence="\n".join(evidence)[:1000],
+        engine=ScanEngine.NUCLEI,
+        # A list in templates; a comma-separated string in older ones.
+        cve=canonical_cves(classification.get("cve-id")),
+        remediation=_text(info.get("remediation")),
+        references=_as_list(info.get("reference")),
+    )
+
+
+def _cvss_score(value: Any) -> float:
+    """A template's ``cvss-score`` when it is one (0–10], else 0."""
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return score if 0 < score <= 10 else 0.0
+
+
 class NucleiEngine(Engine):
     engine = ScanEngine.NUCLEI
     binary = "nuclei"
@@ -119,17 +366,20 @@ class NucleiEngine(Engine):
         base_url: str,
         proxy_url: str,
         templates_dir: str,
-        auth_headers: dict[str, str] | None = None,
+        headers_file: str | None = None,
         rate_limit: int | None = None,
         targets_file: str | None = None,
+        *,
+        request_timeout: float | None = None,
+        severities: tuple[str, ...] | None = None,
     ) -> list[str]:
-        """``templates_dir``: a directory, or — as ``run`` passes it — a file
-        listing the screened templates, one path a line (nuclei_screen.py)."""
-        # Authenticated scan: present the session on every template request so
-        # Nuclei reaches the target's authenticated surface too.
-        header_args: list[str] = []
-        for name, value in (auth_headers or {}).items():
-            header_args += ["-H", f"{name}: {value}"]
+        """``templates_dir``: a directory — as ``run`` passes it, the run's own
+        copy of the screened templates (nuclei_screen.py).
+
+        Every flag here was run against Nuclei 3.11.1, the version the images
+        pin, and does what its comment says. The CI smoke (.github/smoke-nuclei)
+        runs the real one with exactly this command and fails if a later
+        version refuses one."""
         return [
             self.binary,
             # One address, or a file of them (the base URL and the approved
@@ -140,7 +390,16 @@ class NucleiEngine(Engine):
             "-silent",
             "-proxy",
             proxy_url,  # all traffic through the scope proxy
-            *header_args,
+            # The session of an authenticated scan, the target's extra headers
+            # and the plan's User-Agent, in a file only this user can read: on
+            # the command line they would be in the process list for as long
+            # as the run lasts. `nuclei -h`: "-H, -header string[]  custom
+            # header/cookie to include in all http request in header:value
+            # format (cli, file)". A line of the file is one header, sent as
+            # it is written: commas and quotes in a value arrive untouched.
+            # Without a User-Agent of its own Nuclei sends a random browser's
+            # with every request.
+            *(["-H", headers_file] if headers_file else []),
             "-templates",
             templates_dir,  # operator-imported templates; never fetched at runtime
             "-disable-update-check",  # air-gapped: never phone home for template updates
@@ -156,14 +415,27 @@ class NucleiEngine(Engine):
             "-pt",
             "http",
             "-etags",
-            "intrusive,dos,fuzz",  # non-destructive only
+            ",".join(nuclei_screen.EXCLUDED_TAGS),  # non-destructive only
             "-dast=false",
             "-rate-limit",
             str(rate_limit or DEFAULT_NUCLEI_RATE_LIMIT),  # Scan configuration → Engine settings
+            # The plan's request timeout, in whole seconds as Nuclei takes it.
             "-timeout",
-            "8",
-            "-severity",
-            "info,low,medium,high,critical",
+            str(
+                max(1, math.ceil(request_timeout or scan_settings.DEFAULTS.request_timeout_seconds))
+            ),
+            # Only what the scan's profile reports. With no floor the flag is
+            # left out, so that a template that names no severity runs too.
+            *(["-severity", ",".join(severities)] if severities else []),
+            # A result line without the request, the response and the template
+            # itself: they are not read here, they hold the session, and a
+            # response can be megabytes. `nuclei -h`: "-or, -omit-raw  omit
+            # request/response pairs in the JSON, JSONL, Markdown, and PDF
+            # outputs (for findings only)", "-ot, -omit-template  omit encoded
+            # template in the JSON, JSONL output". (A line still carries a
+            # ``curl-command`` with the headers; it is not read either.)
+            "-omit-raw",
+            "-omit-template",
             # Periodic JSON stats lines: the request and template counts for coverage.
             "-stats",
             "-stats-json",
@@ -182,59 +454,16 @@ class NucleiEngine(Engine):
                 item = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if isinstance(item, dict) and "requests" in item and "templates" in item:
-                out: dict[str, int] = {}
-                for key in ("requests", "total", "percent", "templates", "matched", "errors"):
-                    with contextlib.suppress(ValueError):
-                        out[key] = int(str(item.get(key, "")).strip())
-                return out
+            if isinstance(item, dict) and (stats := _stats_of(item)):
+                return stats
         return {}
 
     def parse(self, stdout: str) -> list[RawFinding]:
-        findings: list[RawFinding] = []
+        """The findings in what Nuclei printed, one result a line."""
+        output = _NucleiOutput(None)
         for line in stdout.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                item = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(item, dict) or not ("info" in item or "template-id" in item):
-                continue  # a stats line, not a result
-            info = item.get("info", {})
-            classification = info.get("classification") or {}
-            cwe_ids = classification.get("cwe-id") or []
-            cwe = (cwe_ids[0] if cwe_ids else "CWE-0").upper().replace("CWE-", "CWE-")
-            cvss = classification.get("cvss-metrics", "") or ""
-            findings.append(
-                RawFinding(
-                    title=info.get("name", item.get("template-id", "Nuclei finding")),
-                    description=info.get("description", "") or info.get("template-id", ""),
-                    severity=_NUCLEI_SEVERITY.get(
-                        str(info.get("severity", "info")).lower(), Severity.INFO
-                    ),
-                    confidence=Confidence.MEDIUM,
-                    cwe=cwe,
-                    owasp_category="",
-                    cvss_vector=cvss,
-                    endpoint=_path_of(item.get("matched-at", base_url_fallback(item))),
-                    # The template (and matcher) is what tells two results at the
-                    # same URL apart. Most templates carry no CWE, so without it
-                    # every such result would share one fingerprint and all but
-                    # the first would be dropped as duplicates.
-                    param=_template_key(item),
-                    evidence=str(item.get("extracted-results") or item.get("matched-at", ""))[
-                        :1000
-                    ],
-                    engine=ScanEngine.NUCLEI,
-                    # A list in templates; a comma-separated string in older ones.
-                    cve=canonical_cves(classification.get("cve-id")),
-                    remediation=str(info.get("remediation") or ""),
-                    references=_as_list(info.get("reference")),
-                )
-            )
-        return findings
+            output.line(line)
+        return output.findings
 
     def run(
         self,
@@ -250,6 +479,9 @@ class NucleiEngine(Engine):
         urls: list[str] | None = None,
         excluded_paths: tuple[str, ...] = (),
         user_agent: str | None = None,
+        allow_unsafe_methods: bool = False,
+        request_timeout: float | None = None,
+        severity_floor: Severity | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(self.engine, False, [], "nuclei is not installed on this host")
@@ -263,17 +495,34 @@ class NucleiEngine(Engine):
             )
         # Scan configuration → Engine settings, frozen into the plan.
         limit = timeout or scan_settings.DEFAULTS.nuclei_timeout_seconds
-        with tempfile.TemporaryDirectory(prefix=workdirs.prefix("nuclei")) as home:
-            # The runtime user is a --system account without a home directory, and
-            # Nuclei exits at startup when it can't write its config under $HOME.
-            env = {
-                **os.environ,
-                "HOME": home,
-                "XDG_CONFIG_HOME": os.path.join(home, ".config"),
-                "XDG_CACHE_HOME": os.path.join(home, ".cache"),
-            }
-            screened = nuclei_screen.screen(templates_dir)
-            held = {
+        severities = severities_from(severity_floor)
+        # The run's own directory, this user's alone (0700) and removed with
+        # the run: Nuclei's home (the runtime user is a --system account
+        # without one, and Nuclei exits at startup when it can't write its
+        # config under $HOME), its templates, its targets and its headers.
+        with tempfile.TemporaryDirectory(prefix=workdirs.prefix("nuclei")) as work:
+            if "," in work:
+                # Nuclei reads a comma in -templates as the end of one entry.
+                return EngineResult(
+                    self.engine,
+                    True,
+                    [],
+                    "not run — the directory for temporary files has a comma in its "
+                    f"name ({os.path.dirname(work)}), which Nuclei reads as a separator",
+                )
+            home, tmp, library = (os.path.join(work, d) for d in ("home", "tmp", "templates"))
+            for directory in (home, tmp, library):
+                os.mkdir(directory, 0o700)
+            # Nuclei is given copies of the screened templates, not the
+            # library: what it reads is what was screened, and no file's name
+            # in the library can say anything to it.
+            screened = nuclei_screen.screen(
+                templates_dir,
+                allow_unsafe_methods=allow_unsafe_methods,
+                severities=frozenset(severities) if severities else None,
+                copy_to=library,
+            )
+            held: dict[str, Any] = {
                 "held_back": screened.note(),
                 "held_back_templates": tuple(sorted(screened.held_ids)),
             }
@@ -282,14 +531,13 @@ class NucleiEngine(Engine):
                     self.engine,
                     True,
                     [],
-                    "not run — no template in the library is an HTTP-only template",
+                    "not run — no template in the library may run in this scan",
                     **held,
                 )
-            # Only the screened templates, by path: Nuclei reads a file given
-            # to -templates as a list of them.
-            templates_list = os.path.join(home, "templates.txt")
-            with open(templates_list, "w", encoding="utf-8") as fh:
-                fh.write("\n".join(screened.allowed) + "\n")
+            ran: dict[str, Any] = {
+                "template_ids": tuple(sorted(set(screened.allowed_ids))),
+                "templates": len(screened.allowed),
+            }
             targets_file = None
             # One address a line: an address that could start a line of its own
             # would be a second target, and not one the plan named.
@@ -299,16 +547,27 @@ class NucleiEngine(Engine):
                 if u != base_url and not _UNSAFE_IN_A_LIST.search(u)
             ]
             if extra:
-                targets_file = os.path.join(home, "targets.txt")
+                targets_file = os.path.join(work, "targets.txt")
                 with open(targets_file, "w", encoding="utf-8") as fh:
                     fh.write("\n".join([base_url, *extra]) + "\n")
+            headers_file, unsendable = _write_headers(work, auth_headers, user_agent)
             try:
                 proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
                     self.command(
-                        base_url, proxy_url, templates_list, auth_headers, rate_limit, targets_file
+                        base_url,
+                        proxy_url,
+                        library,
+                        headers_file,
+                        rate_limit,
+                        targets_file,
+                        request_timeout=request_timeout,
+                        severities=severities,
                     ),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
+                    # Nothing to read: Nuclei takes targets from a standard
+                    # input that is a pipe, and would wait on this process's.
+                    stdin=subprocess.DEVNULL,
                     text=True,
                     encoding="utf-8",
                     # What Nuclei prints holds what the target sent. One byte
@@ -316,19 +575,35 @@ class NucleiEngine(Engine):
                     # then blocks on a full pipe until its time limit, and
                     # every result it had printed is lost.
                     errors="replace",
-                    env=env,
+                    env=child_environment(home, tmp),
+                    cwd=work,
+                    # Stopping the run stops whatever Nuclei started as well.
+                    start_new_session=True,
                 )
             except OSError as e:
                 return EngineResult(self.engine, True, [], f"nuclei failed to start: {e}", **held)
 
-            def on_line(line: str) -> None:
-                if on_progress is not None and (stats := self.parse_stats(line)):
-                    on_progress(stats)
+            output = _NucleiOutput(on_progress)
+            # Results are read as they are printed and only the end of the
+            # rest is kept: an hour of output is not held to be parsed after.
+            _stdout, stderr, stopped = _wait(
+                proc,
+                limit,
+                halt_check,
+                output.line,
+                group=True,
+                on_stdout_line=output.line,
+                keep_lines=KEPT_OUTPUT_LINES,
+                max_line=MAX_OUTPUT_LINE,
+            )
 
-            stdout, stderr, stopped = _wait(proc, limit, halt_check, on_line)
-
-        findings = self.parse(stdout)
-        stats = self.parse_stats(stdout + "\n" + stderr)
+        stats = output.stats
+        gaps = output.gaps()
+        if unsendable:
+            gaps.append(
+                "not given to Nuclei, because a line break in it would read as a second "
+                "header: " + ", ".join(unsendable)
+            )
         if stopped == "halted":
             detail = "stopped by the kill switch"
         elif stopped == "timeout":
@@ -338,16 +613,84 @@ class NucleiEngine(Engine):
                 f"{_full_run_advice(stats, limit, rate_limit or DEFAULT_NUCLEI_RATE_LIMIT)}"
             )
         elif proc.returncode:
-            detail = f"nuclei exited with code {proc.returncode}: {_error_line(stderr)}"
+            detail = (
+                f"nuclei exited with code {proc.returncode}: "
+                f"{_name_copies(_error_line(stderr), screened)}"
+            )
         elif "templates" in stats:
             detail = f"{stats['templates']} templates run" + (
                 f" against {len(extra) + 1} addresses" if extra else ""
             )
+            if stats["templates"] < len(screened.allowed):
+                # Nuclei's ``templates`` figure is the number it loaded, counted
+                # before it folds templates that send the same request into
+                # one. The screen hands over only templates it expects Nuclei
+                # to load, one for an id; fewer loaded means Nuclei found
+                # something wrong with one (a matcher type or an option it
+                # does not know), did not run it, and — silent — did not say.
+                gaps.insert(
+                    0,
+                    f"Nuclei loaded {stats['templates']} of the {len(screened.allowed)} "
+                    "templates it was handed",
+                )
         else:
             detail = ""
         return EngineResult(
-            self.engine, True, findings, detail, stats.get("requests"), stopped == "timeout", **held
+            self.engine,
+            True,
+            output.findings,
+            detail,
+            stats.get("requests"),
+            stopped == "timeout",
+            errors=stats.get("errors"),
+            incomplete="; ".join(gaps),
+            **ran,
+            **held,
         )
+
+
+def _write_headers(
+    work: str, headers: dict[str, str] | None, user_agent: str | None
+) -> tuple[str | None, list[str]]:
+    """Write the headers Nuclei is to send to a file in the run's directory,
+    one a line. Returns (the file, or None when there is nothing to send; the
+    names of headers left out because they could not be one line)."""
+    sent = dict(headers or {})
+    # A User-Agent among the target's own headers is the one to use.
+    if user_agent and not any(name.lower() == "user-agent" for name in sent):
+        sent["User-Agent"] = user_agent
+    lines: list[str] = []
+    unsendable: list[str] = []
+    for name, value in sent.items():
+        line = f"{name}: {value}"
+        if _UNSAFE_IN_A_HEADER.search(line) or not name.strip():
+            unsendable.append(_UNSAFE_IN_A_HEADER.sub("?", name)[:40] or "(no name)")
+        else:
+            lines.append(line)
+    if not lines:
+        return None, unsendable
+    path = os.path.join(work, "headers.txt")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return path, unsendable
+
+
+_COPY_NAME = re.compile(r"(?:\S*/)?(t\d{6}\.yaml)")
+
+
+def _name_copies(text: str, screened: nuclei_screen.Screened) -> str:
+    """``text`` with the run's own copy of a template named as the library
+    knows it: by its id and the name of its file."""
+
+    def named(m: re.Match[str]) -> str:
+        source = screened.copies.get(m.group(1))
+        if source is None:
+            return m.group(0)
+        template = screened.allowed_ids[int(m.group(1)[1:7]) - 1]
+        return f"{template} ({_UNSAFE_IN_A_LIST.sub('?', os.path.basename(source))[:80]})"
+
+    return _COPY_NAME.sub(named, text)
 
 
 def _progress(stats: dict[str, int]) -> str:
@@ -394,6 +737,20 @@ def _signal(proc: subprocess.Popen, sig: int, group: bool) -> None:
         proc.terminate()
 
 
+def _lines(stream: Any, max_line: int | None) -> Iterator[str]:
+    """The lines of a process's output. One longer than ``max_line`` is given
+    as its first ``max_line`` characters and the rest of it is read and
+    dropped: a reader that waits for the end of a line holds all of it."""
+    readline = getattr(stream, "readline", None)
+    if max_line is None or readline is None:
+        yield from stream
+        return
+    while line := readline(max_line):
+        yield line
+        while len(line) == max_line and not line.endswith("\n"):
+            line = readline(max_line)  # the over-long line's tail
+
+
 def _wait(
     proc: subprocess.Popen,
     limit: float,
@@ -401,22 +758,36 @@ def _wait(
     on_stderr_line: Callable[[str], None] | None = None,
     *,
     group: bool = False,
+    on_stdout_line: Callable[[str], None] | None = None,
+    keep_lines: int | None = None,
+    max_line: int | None = None,
 ) -> tuple[str, str, str]:
     """Collect a process's output as it is written (stderr lines go to
     ``on_stderr_line`` live), stopping it early on the kill switch or the time
     limit. ``group`` stops its whole process group: a launcher script and the
-    program it started. Returns (stdout, stderr, "" | "halted" | "timeout")."""
-    out: list[str] = []
-    err: list[str] = []
+    program it started. Returns (stdout, stderr, "" | "halted" | "timeout").
 
-    def pump(stream, sink: list[str], each: Callable[[str], None] | None) -> None:
-        for line in stream:
+    What is held is bounded when the caller says so: with ``on_stdout_line``
+    the standard output is handed over a line at a time and not kept (it comes
+    back as ""), ``keep_lines`` keeps only that many of the last lines, and
+    ``max_line`` cuts a line that is longer."""
+    out: deque[str] = deque(maxlen=0 if on_stdout_line is not None else keep_lines)
+    err: deque[str] = deque(maxlen=keep_lines)
+
+    def pump(stream: Any, sink: deque[str], each: Callable[[str], None] | None) -> None:
+        for line in _lines(stream, max_line):
             sink.append(line)
             if each is not None:
-                each(line)
+                # A reader that stops leaves the process blocked on a full
+                # pipe until its time limit: whatever a line does to the
+                # caller, the next one is still read.
+                try:
+                    each(line)
+                except Exception:
+                    log.exception("a line of an engine's output could not be handled")
 
     readers = [
-        threading.Thread(target=pump, args=(proc.stdout, out, None), daemon=True),
+        threading.Thread(target=pump, args=(proc.stdout, out, on_stdout_line), daemon=True),
         threading.Thread(target=pump, args=(proc.stderr, err, on_stderr_line), daemon=True),
     ]
     for t in readers:
@@ -501,6 +872,9 @@ class ZapEngine(Engine):
         urls: list[str] | None = None,
         excluded_paths: tuple[str, ...] = (),
         user_agent: str | None = None,
+        allow_unsafe_methods: bool = False,
+        request_timeout: float | None = None,
+        severity_floor: Severity | None = None,
     ) -> EngineResult:
         if not self.is_available():
             return EngineResult(
@@ -509,7 +883,11 @@ class ZapEngine(Engine):
         settings = get_settings()
         # Scan configuration → Engine settings, frozen into the plan.
         limit = timeout or scan_settings.DEFAULTS.zap_timeout_seconds
+        # A scoped scan: the addresses its plan requests, and how many it was
+        # given that are under an excluded path and so are not among them.
         scoped = [u for u in dict.fromkeys(urls or []) if u != base_url]
+        requested = zap.requested_urls(base_url, urls, excluded_paths)
+        excluded = len(scoped) + 1 - len(requested) if scoped else 0
         with tempfile.TemporaryDirectory(prefix=workdirs.prefix("zap")) as work:
             home = os.path.join(work, "home")
             tmp = os.path.join(work, "tmp")
@@ -550,35 +928,63 @@ class ZapEngine(Engine):
             }
             if os.environ.get("JAVA_HOME"):
                 env["JAVA_HOME"] = os.environ["JAVA_HOME"]
-            try:
-                proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
-                    self.command(
-                        proxy_url,
-                        home,
-                        plan_path,
-                        port=zap.free_port(),
-                        user_agent=user_agent,
-                        rate_limit=rate_limit,
-                    ),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    stdin=subprocess.DEVNULL,
-                    text=True,
-                    errors="replace",
-                    env=env,
-                    cwd=work,
-                    # zap.sh starts the JVM: stopping the run stops both.
-                    start_new_session=True,
+            # ZAP's own port is free when it is chosen, and another scan's ZAP
+            # may take it before this one asks. ZAP then stops at once and
+            # says so; it is started once more, with another port.
+            for attempt in (1, 2):
+                try:
+                    proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
+                        self.command(
+                            proxy_url,
+                            home,
+                            plan_path,
+                            port=zap.free_port(),
+                            user_agent=user_agent,
+                            rate_limit=rate_limit,
+                        ),
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        stdin=subprocess.DEVNULL,
+                        text=True,
+                        errors="replace",
+                        env=env,
+                        cwd=work,
+                        # zap.sh starts the JVM: stopping the run stops both.
+                        start_new_session=True,
+                    )
+                except OSError as e:
+                    return EngineResult(self.engine, True, [], f"zap failed to start: {e}")
+                stdout, stderr, stopped = _wait(
+                    proc,
+                    limit,
+                    halt_check,
+                    group=True,
+                    keep_lines=KEPT_OUTPUT_LINES,
+                    max_line=MAX_OUTPUT_LINE,
                 )
-            except OSError as e:
-                return EngineResult(self.engine, True, [], f"zap failed to start: {e}")
-            stdout, stderr, stopped = _wait(proc, limit, halt_check, group=True)
-            report = _read_text(os.path.join(work, f"{zap.REPORT_NAME}.json"))
+                report = _read_text(os.path.join(work, f"{zap.REPORT_NAME}.json"))
+                output = stdout + "\n" + stderr
+                if (
+                    attempt == 1
+                    and not stopped
+                    and report is None
+                    and proc.returncode
+                    and zap.port_was_taken(output)
+                ):
+                    continue
+                break
 
-        findings = zap.parse_report(report) if report else []
-        output = stdout + "\n" + stderr
+        # A report ZAP was stopped in the middle of writing is not one.
+        written = zap.is_report(report)
+        findings = zap.parse_report(report or "", base_url) if written else []
+        incomplete = ""
         if stopped == "halted":
             detail = "stopped by the kill switch"
+        elif stopped == "timeout" and written:
+            detail = (
+                f"stopped at its {format_duration(limit)} time limit after it wrote its "
+                "report: ZAP had not exited by itself — what it reported is kept"
+            )
         elif stopped == "timeout":
             detail = (
                 f"stopped at its {format_duration(limit)} time limit before it wrote its "
@@ -586,15 +992,32 @@ class ZapEngine(Engine):
             )
         elif report is None:
             detail = f"zap exited with code {proc.returncode}: {zap.error_line(output)}"
+        elif not written:
+            detail = (
+                f"zap exited with code {proc.returncode} and its report could not be read: "
+                f"{zap.error_line(output)}"
+            )
         elif proc.returncode == 1:
             # The plan reported an error, and still wrote a report.
             detail = f"zap exited with code 1: {zap.error_line(output)} — what it reported is kept"
         elif scoped:
-            detail = f"{len(scoped) + 1} addresses requested and read"
+            # Only what was asked for and answered: not an address left out
+            # for its path, and not one whose request failed.
+            failed = min(zap.requests_failed(output), len(requested))
+            read = len(requested) - failed
+            detail = f"{read} address{'' if read == 1 else 'es'} requested and read"
+            if excluded:
+                detail += f"; {excluded} under an excluded path left out"
+            if failed:
+                incomplete = f"{failed} of {len(requested)} addresses could not be requested"
+            elif not requested:
+                incomplete = "every address it was given is under an excluded path"
         else:
             found = zap.urls_found(output)
             detail = "" if found is None else f"the spider found {found} URLs"
-        return EngineResult(self.engine, True, findings, detail, None, stopped == "timeout")
+        return EngineResult(
+            self.engine, True, findings, detail, None, stopped == "timeout", incomplete=incomplete
+        )
 
 
 def _read_text(path: str) -> str | None:
@@ -615,17 +1038,16 @@ def _template_key(item: dict) -> str:
 
 
 def _path_of(url: str) -> str:
-    from urllib.parse import urlsplit
-
+    """The path of the address a result matched at, without its query: what
+    follows the "?" is often a value made up for that one request, and a
+    finding filed under it would be a new finding at every scan. A result
+    that names only a host (``app.example:8443``) is at "/"."""
+    if "://" not in url:
+        return "/"
     try:
-        p = urlsplit(url)
-        return (p.path or "/") + (f"?{p.query}" if p.query else "")
+        return urlsplit(url).path or "/"
     except ValueError:
-        return url
-
-
-def base_url_fallback(item: dict) -> str:
-    return item.get("host", "") or item.get("matched-at", "")
+        return "/"
 
 
 ENGINES: dict[ScanEngine, Engine] = {
