@@ -13,6 +13,11 @@ shapes are supported, from simplest to most involved:
     JavaScript sign-in page calls — capture the session (``Set-Cookie``, or a
     bearer token in the response), and re-login mid-scan if it is dropped.
 
+Whatever the shape, a target may name a logged-in check — a URL only a
+signed-in user is served, and text that page then holds. It is asked before a
+scan and by *Test login*; a session nothing has confirmed is reported as
+unverified, and one that is dropped and cannot be established again as lost.
+
 Everything here runs *through* the scoped transport, so a login request is
 scope-, window- and address-checked exactly like a probe. Credentials never
 leave the egress boundary and are scrubbed from evidence and request logs
