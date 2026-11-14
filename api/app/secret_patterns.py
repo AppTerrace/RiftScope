@@ -46,6 +46,10 @@ class SecretPattern:
     # A second look at a match the shape alone does not settle (a token whose
     # payload says what it grants). False drops the match.
     accept: Callable[[bytes], bool] | None = None
+    # The part of a match that differs from one credential to the next, where
+    # taking the anchors out of it does not leave just that: a key's body
+    # after its header, a webhook's last segment.
+    secret_part: re.Pattern[bytes] | None = None
 
 
 def _jwt_claims(token: bytes) -> dict:
@@ -84,6 +88,7 @@ SECRET_PATTERNS: tuple[SecretPattern, ...] = (
             + rb"{0,8}(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset): "
             rb"[^\r\n\\]{0,160}" + _PEM_BREAK + rb"{1,8}){0,4}[A-Za-z0-9+/]{40,}"
         ),
+        secret_part=re.compile(rb"[A-Za-z0-9+/]{40,}\Z"),
     ),
     SecretPattern(
         "aws_access_key",
@@ -117,6 +122,7 @@ SECRET_PATTERNS: tuple[SecretPattern, ...] = (
         re.compile(
             rb"https://hooks\.slack\.com/services/T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{20,}"
         ),
+        secret_part=re.compile(rb"[A-Za-z0-9]{20,}\Z"),
     ),
     SecretPattern(
         "stripe_secret_key",
@@ -158,12 +164,14 @@ SECRET_PATTERNS: tuple[SecretPattern, ...] = (
         (b"sk-ant-",),
         re.compile(rb"sk-ant-(?:api|admin)[0-9]{2}-[A-Za-z0-9_\-]{80,120}"),
         _TOKEN,
+        secret_part=re.compile(rb"(?<=[0-9]{2}-)[A-Za-z0-9_\-]{80,120}\Z"),
     ),
     SecretPattern(
         "telegram_bot_token",
         (b":AA",),
         re.compile(rb"[0-9]{8,10}:AA[A-Za-z0-9_\-]{33}(?![A-Za-z0-9_\-])"),
         _DIGITS,
+        secret_part=re.compile(rb"[A-Za-z0-9_\-]{33}\Z"),
     ),
     SecretPattern(
         "google_oauth_secret",
@@ -227,8 +235,12 @@ SECRET_PATTERNS: tuple[SecretPattern, ...] = (
     SecretPattern(
         "url_credentials",
         (b"://",),
+        # A web address, or the connection string of a database, a cache, a
+        # message broker or a file server; the user may be empty (Redis has
+        # none, and a token is sometimes given as the password alone).
         re.compile(
-            rb"https?://[A-Za-z0-9._%+\-]{1,64}:[^@\s/\"'<>\x00-\x1f]{1,64}@"
+            rb"(?:https?|ftps?|sftp|mongodb(?:\+srv)?|postgres(?:ql)?|mysql|mariadb|rediss?|amqps?)"
+            rb"://[A-Za-z0-9._%+\-]{0,64}:[^@\s/\"'<>\x00-\x1f]{1,64}@"
             # A name with a TLD, an IPv4 address, or a bare name on an
             # internal network.
             rb"(?:[A-Za-z0-9.\-]{1,200}\.[A-Za-z]{2,24}|\d{1,3}(?:\.\d{1,3}){3}"
@@ -238,22 +250,37 @@ SECRET_PATTERNS: tuple[SecretPattern, ...] = (
 )
 PATTERN_BY_KIND: dict[str, SecretPattern] = {p.kind: p for p in SECRET_PATTERNS}
 
-# Documentation samples that ship inside SDKs.
-_PLACEHOLDERS = (b"EXAMPLE", b"example")
+# Documentation samples that ship inside SDKs, READMEs and tutorials: words
+# written where the key goes (any letter case), long enough that no issued
+# key spells one by chance…
+_PLACEHOLDERS = (
+    b"example",
+    b"placeholder",
+    b"changeme",
+    b"replaceme",
+    b"yoursecret",
+    b"yourkey",
+    b"yourtoken",
+    b"yourapikey",
+)
+# …the keys vendors print in their own documentation…
+_DOCUMENTED_SAMPLES = (
+    b"AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe",  # Google Maps Platform's guides
+    b"xoxb-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx",  # Slack's API pages
+)
+# …and a key that is one character over and over (sk_live_xxxxxxxxxxxxxxxxxxxxxxxx,
+# AKIAXXXXXXXXXXXXXXXX, Slack's …/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX).
+# An issued key is random: the shortest of them, sixteen characters long, has
+# fewer than this many different ones about once in forty million.
+MIN_DISTINCT = 6
 # For a credential in a URL the sample is the user and password, or the host:
 # a real password for db.myexampleshop.com is not a sample.
-_PLACEHOLDER_USERINFO = frozenset(
-    {
-        b"user:pass",
-        b"user:password",
-        b"username:password",
-        b"user:passwd",
-        b"username:pass",
-        b"login:password",
-        b"name:password",
-        b"foo:bar",
-    }
+_PLACEHOLDER_USERS = frozenset({b"user", b"username", b"usr", b"login", b"name", b"foo"})
+_PLACEHOLDER_PASSWORDS = frozenset(
+    {b"pass", b"password", b"passwd", b"pwd", b"secret", b"token", b"bar"}
 )
+# "yourpassword", "your_token", "your-api-key": nobody's password, whoever the user is.
+_YOUR = re.compile(rb"your[_\-]?(?:password|passwd|pass|pwd|secret|token|api[_\-]?key|key)\Z")
 _PLACEHOLDER_HOSTS = (b"example.com", b"example.org", b"example.net", b"example", b"localhost")
 
 
@@ -276,10 +303,29 @@ def mask(value: bytes) -> str:
     return f"{text[:keep]}…{text[-2:]} ({len(text)} characters)"
 
 
+def _secret_part(kind: str, value: bytes) -> bytes:
+    """What of a match was issued, and not written by the kind: the match
+    without its prefix and markers."""
+    pattern = PATTERN_BY_KIND.get(kind)
+    if pattern is None:
+        return value
+    if pattern.secret_part is not None:
+        m = pattern.secret_part.search(value)
+        return m.group(0) if m is not None else value
+    for anchor in pattern.anchors:
+        value = value.replace(anchor, b"")
+    return value
+
+
 def is_sample(kind: str, value: bytes) -> bool:
     """A documentation sample, not a credential of this app's."""
     if kind != "url_credentials":
-        return any(p in value for p in _PLACEHOLDERS)
+        lowered = value.lower()
+        return (
+            any(p in lowered for p in _PLACEHOLDERS)
+            or any(sample in value for sample in _DOCUMENTED_SAMPLES)
+            or len(set(_secret_part(kind, value))) < MIN_DISTINCT
+        )
     head, _, host = value.rpartition(b"@")
     userinfo = head.partition(b"://")[2].lower()
     host = host.lower()
@@ -288,9 +334,11 @@ def is_sample(kind: str, value: bytes) -> bool:
         # "a:b@c" is a format, not a login. A long user with a one-letter
         # password is an API key sent as the user name, and is one.
         return True
-    return userinfo in _PLACEHOLDER_USERINFO or any(
-        host == h or host.endswith(b"." + h) for h in _PLACEHOLDER_HOSTS
-    )
+    if (len(password) >= 3 and len(set(password)) == 1) or _YOUR.match(password):
+        return True  # "xxxxxxxx", "********", "yourpassword"
+    if user in _PLACEHOLDER_USERS and password in _PLACEHOLDER_PASSWORDS:
+        return True  # "user:pass", "username:password"
+    return any(host == h or host.endswith(b"." + h) for h in _PLACEHOLDER_HOSTS)
 
 
 def word_before(data: bytes, start: int, end: int, not_after: bytes) -> bool:

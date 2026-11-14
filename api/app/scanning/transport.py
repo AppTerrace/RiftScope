@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import functools
 import ipaddress
 import posixpath
 import re
@@ -175,11 +176,19 @@ TLS_LEGACY_VERSIONS: dict[str, ssl.TLSVersion] = {
     "TLSv1.0": ssl.TLSVersion.TLSv1,
     "TLSv1.1": ssl.TLSVersion.TLSv1_1,
 }
+# Or a handshake that offers everything this host's library has — every
+# protocol version from TLS 1.0 up, every cipher suite — for a server that
+# refuses the best one: to read its certificate and see what it does accept.
+TLS_PERMISSIVE = "TLS-any"
+# Anonymous and unencrypted suites are offered last, so a server that has
+# anything better presents its certificate.
+_PERMISSIVE_CIPHERS = "ALL:COMPLEMENTOFALL:+aNULL:+eNULL:@SECLEVEL=0"
 # OpenSSL reasons that mean *this host* could not offer the handshake at all, so
-# the attempt says nothing about the server.
-_TLS_LOCAL_FAILURES = frozenset(
-    {"NO_PROTOCOLS_AVAILABLE", "NO_CIPHERS_AVAILABLE", "UNSUPPORTED_PROTOCOL"}
-)
+# the attempt says nothing about the server. ("UNSUPPORTED_PROTOCOL" is not one
+# of them: it is what the library says when a server answers with a version
+# other than the one asked for — a server that speaks only TLS 1.0, asked for
+# 1.1. That is the server's answer, and the answer is no.)
+_TLS_LOCAL_FAILURES = frozenset({"NO_PROTOCOLS_AVAILABLE", "NO_CIPHERS_AVAILABLE"})
 
 
 @dataclass
@@ -190,6 +199,13 @@ class TlsHandshake:
     protocol: str = ""  # as negotiated, e.g. "TLSv1.3"
     cipher: str = ""
     cert_der: bytes | None = None  # the server's own (leaf) certificate
+    # Every certificate the server sent, its own first, when the local Python
+    # can say (3.13); empty otherwise.
+    chain_der: tuple[bytes, ...] = ()
+    # The vetted address the handshake was made with, and all the addresses
+    # vetted for it that this host has a route to.
+    address: str = ""
+    addresses: tuple[str, ...] = ()
     error: str = ""  # why the handshake did not complete
     # Set when the handshake failed certificate verification (verify=True):
     # OpenSSL's X509 error code and its message.
@@ -817,21 +833,73 @@ def _tls_context(verify: bool, version: str | None) -> ssl.SSLContext:
         # separately (by the check, from the certificate), not by OpenSSL.
         ctx = httpx.create_ssl_context()
         ctx.check_hostname = False
-        return ctx
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    else:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     if version is not None:
-        wanted = TLS_LEGACY_VERSIONS[version]
         with warnings.catch_warnings():
             # Python warns that TLS 1.0/1.1 are deprecated — which is the point:
             # the probe asks whether the server still speaks them.
             warnings.simplefilter("ignore", DeprecationWarning)
-            # OpenSSL 3 refuses these versions at its default security level.
-            ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
-            ctx.minimum_version = wanted
-            ctx.maximum_version = wanted
+            if version == TLS_PERMISSIVE:
+                ctx.set_ciphers(_PERMISSIVE_CIPHERS)
+                ctx.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+            else:
+                wanted = TLS_LEGACY_VERSIONS[version]
+                # OpenSSL 3 refuses these versions at its default security level.
+                ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+                ctx.minimum_version = wanted
+                ctx.maximum_version = wanted
     return ctx
+
+
+@functools.lru_cache(maxsize=1)
+def modern_cipher_suites() -> frozenset[str]:
+    """The cipher suites the scanner's own requests offer (OpenSSL's names): a
+    server that completes a handshake only with a suite outside these accepts
+    nothing a current client would offer."""
+    return frozenset(c["name"] for c in _tls_context(True, None).get_ciphers())
+
+
+def _presented_chain(tls: ssl.SSLSocket) -> tuple[bytes, ...]:
+    """The certificates the server sent, as DER, its own first. Python says
+    from 3.13 on; before that there is nothing to return."""
+    read = getattr(tls, "get_unverified_chain", None)
+    if read is None:
+        return ()
+    try:
+        return tuple(c for c in (read() or ()) if isinstance(c, bytes))
+    except (ssl.SSLError, ValueError):
+        return ()
+
+
+def _cannot_offer(ctx: ssl.SSLContext) -> str:
+    """Why this host's library cannot even begin the handshake ``ctx`` asks
+    for ("" when it can) — found out in memory, by having it write its first
+    message to nowhere. A version the build or its security policy forbids
+    fails right there, and nothing need be sent to learn it."""
+    try:
+        ctx.wrap_bio(ssl.MemoryBIO(), ssl.MemoryBIO()).do_handshake()
+    except ssl.SSLWantReadError:
+        return ""  # the first message is written; it waits for the server's
+    except ssl.SSLError as e:
+        return (e.reason or str(e))[:200]
+    return ""
+
+
+def _has_route(ip: str) -> bool:
+    """Whether this host can send to ``ip`` at all — asked of the routing
+    table with an unconnected datagram socket, which sends nothing. A host
+    with no IPv6 has no route to a target's IPv6 address: no check of the scan
+    reaches it, and a handshake "to" it would only ever fail here."""
+    try:
+        family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+        with socket.socket(family, socket.SOCK_DGRAM) as probe:
+            probe.connect((ip, 9))
+    except OSError:
+        return False
+    return True
 
 
 def pinned_tls_handshake(
@@ -846,19 +914,24 @@ def pinned_tls_handshake(
 
     Nothing is sent after the handshake. ``verify=True`` asks whether the chain
     is trusted (the hostname is not checked here); ``version`` pins the
-    handshake to one legacy protocol version. Raises ``OSError`` when no vetted
-    address accepts the TCP connection."""
+    handshake to one legacy protocol version, or (``TLS_PERMISSIVE``) offers
+    every version and cipher suite the local library has. Raises ``OSError``
+    when no vetted address accepts the TCP connection."""
     if _outbound_proxy_applies(f"https://{host}:{port}/"):
         # Behind a forward proxy the connection would have to be tunnelled and
         # could not be pinned; say so instead of probing something else.
         raise TlsProbeUnsupported("a direct TLS handshake is not possible behind an outbound proxy")
-    if version is not None and not (ssl.HAS_TLSv1 if version == "TLSv1.0" else ssl.HAS_TLSv1_1):
+    if version in TLS_LEGACY_VERSIONS and not (
+        ssl.HAS_TLSv1 if version == "TLSv1.0" else ssl.HAS_TLSv1_1
+    ):
         # Compiled out of this OpenSSL build.
         return TlsHandshake(False, offered=False, error=f"{version} is not available locally")
     try:
         ctx = _tls_context(verify, version)
     except (ssl.SSLError, ValueError) as e:
         return TlsHandshake(False, offered=False, error=str(e)[:200])
+    if version is not None and (unable := _cannot_offer(ctx)):
+        return TlsHandshake(False, offered=False, error=unable)
 
     name = host.rstrip(".")
     sni = None if _is_ip_literal(name) else name
@@ -877,6 +950,8 @@ def pinned_tls_handshake(
                     protocol=tls.version() or "",
                     cipher=cipher[0] if cipher else "",
                     cert_der=tls.getpeercert(binary_form=True),
+                    chain_der=_presented_chain(tls),
+                    address=ip,
                 )
         except ssl.SSLCertVerificationError as e:
             return TlsHandshake(
@@ -884,14 +959,17 @@ def pinned_tls_handshake(
                 error=str(e)[:200],
                 verify_code=e.verify_code,
                 verify_message=e.verify_message,
+                address=ip,
             )
         except ssl.SSLError as e:
             local = (e.reason or "") in _TLS_LOCAL_FAILURES
-            return TlsHandshake(False, offered=not local, error=(e.reason or str(e))[:200])
+            return TlsHandshake(
+                False, offered=not local, error=(e.reason or str(e))[:200], address=ip
+            )
         except OSError as e:
             # The server closed or reset the connection mid-handshake: it
             # answered, and the answer was no.
-            return TlsHandshake(False, error=(str(e) or type(e).__name__)[:200])
+            return TlsHandshake(False, error=(str(e) or type(e).__name__)[:200], address=ip)
         finally:
             with contextlib.suppress(OSError):
                 sock.close()
@@ -1441,11 +1519,20 @@ class ScopedHttpClient:
         return self.request("GET", url, headers, max_body=max_body)
 
     def tls_probe(
-        self, url: str, *, verify: bool = False, version: str | None = None
+        self,
+        url: str,
+        *,
+        verify: bool = False,
+        version: str | None = None,
+        address: str | None = None,
     ) -> TlsHandshake:
         """One TLS handshake with the host and port of ``url`` — to read its
-        certificate (``verify`` asks whether the chain is trusted) or to learn
-        whether a legacy protocol ``version`` is still accepted.
+        certificate (``verify`` asks whether the chain is trusted), to learn
+        whether a legacy protocol ``version`` is still accepted, or
+        (``TLS_PERMISSIVE``) to see what a server that refuses the best
+        handshake accepts at all. ``address`` asks for one of the host's
+        vetted addresses in particular: a host answers on each of them, and
+        not always with the same certificate.
 
         Guarded exactly like a request: kill switch / stop, excluded paths,
         egress policy, request budget and rate limit come first; the handshake
@@ -1453,7 +1540,7 @@ class ScopedHttpClient:
         (method ``TLS``, or the version asked for). The target's "accept this
         certificate" setting does not reach in here: that setting is about the
         scanner's requests, and the probe exists to report the problem."""
-        if version is not None and version not in TLS_LEGACY_VERSIONS:
+        if version is not None and version not in (*TLS_LEGACY_VERSIONS, TLS_PERMISSIVE):
             raise ValueError(f"unsupported TLS version for a probe: {version}")
         host = urlsplit(url).hostname or ""
         port = url_port(url)
@@ -1468,7 +1555,17 @@ class ScopedHttpClient:
                 # A client given a stand-in HTTP sender (a test double) must not
                 # reach the real network through the side door.
                 raise RuntimeError("no TLS sender is configured for this client")
-            result = send(host, port, ips, self.timeout, verify, version)
+            if address is not None and address not in ips:
+                # Only an address vetted for this very probe is dialled.
+                raise RuntimeError(f"{address} is not one of the host's vetted addresses")
+            dial = ips if address is None else [address]
+            result = send(host, port, dial, self.timeout, verify, version)
+            result.address = result.address or (dial[0] if dial else "")
+            # With a stand-in sender nothing is dialled, so nothing is asked of
+            # this host's routing table either.
+            result.addresses = tuple(
+                ip for ip in ips if self.tls_sender is not None or _has_route(ip)
+            )
         except Exception as e:  # no TCP connection, timeout, or no direct route
             self._forget_addresses(probe_url)
             elapsed = int((time.monotonic() - t0) * 1000)

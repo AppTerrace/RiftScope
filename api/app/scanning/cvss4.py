@@ -22,12 +22,13 @@ _SEVERITY_FROM_LABEL = {
 }
 
 # Fallback 4.0 vectors by qualitative severity, used when there is no 3.1 vector
-# to translate (e.g. a manually entered finding).
+# to translate (e.g. a manually entered finding). Each one scores inside the
+# band it stands for, so the number proposed next to "Low" is a Low one.
 _TEMPLATE_BY_SEVERITY: dict[Severity, str] = {
     Severity.CRITICAL: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
     Severity.HIGH: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:L/VA:N/SC:N/SI:N/SA:N",
     Severity.MEDIUM: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N",
-    Severity.LOW: "CVSS:4.0/AV:N/AC:H/PR:N/AT:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
+    Severity.LOW: "CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:P/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
     Severity.INFO: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N",
 }
 
@@ -65,8 +66,13 @@ def propose_from_cvss31(vector_31: str, severity: Severity) -> str:
 
     AV/AC/PR carry over; UI R->P; C/I/A map to VC/VI/VA; AT and the subsequent-
     system metrics (SC/SI/SA) default to N for a human to refine. Falls back to a
-    severity template when the 3.1 vector is missing or unparseable.
+    severity template when the 3.1 vector is missing or unparseable. A vector
+    that is already a valid 4.0 one (a Nuclei template's) is its own proposal.
     """
+    if isinstance(vector_31, str) and vector_31.strip().startswith("CVSS:4.0/"):
+        given = vector_31.strip()
+        if is_valid(given):
+            return given
     m = _parse_31(vector_31) if vector_31 else {}
     needed = ("AV", "AC", "PR", "UI", "C", "I", "A")
     if not all(k in m for k in needed):
