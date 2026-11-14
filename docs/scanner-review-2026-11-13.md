@@ -145,7 +145,24 @@ handed" is not reported for them. The same script is a CI step
 
 ### Checks on this branch
 
-@@CHECKS@@
+| Check | Result |
+|---|---|
+| API: `ruff check`, `ruff format --check`, `mypy app` | pass |
+| API: `pytest`, the whole suite on the merged tree | 2326 passed, 1 skipped (the local OpenSSL refuses SHA-1 signing) |
+| API: `alembic heads` / `alembic check` | one head (`0040`); `check` reports only the three indexes that exist only in migrations, as on `main` |
+| Web: `pnpm lint`, `tsc -b`, `pnpm test`, `pnpm build` | pass (338 tests) |
+| Nuclei 3.11.1, the real binary, through the engine adapter and scope proxy | pass |
+
+The first run of the whole suite on the merged tree failed twelve tests, all
+where two of the seven fix tracks met. Two were real gaps and are fixed: the
+request estimate did not count the logins the client now repeats for a path
+that answers every session as logged out, and a retest probed the other
+parameters its page shows. The rest were tests that expected a finding per
+page for what every page shows alike.
+
+`tests/test_scope_hardening.py::test_a_slow_lookup_does_not_hold_up_the_proxy`
+is sensitive to load: it failed now and then while seven suites ran at once,
+on `main`'s code as well. It passes in the runs above.
 
 ## 1. Summary
 
