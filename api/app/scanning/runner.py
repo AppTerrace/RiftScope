@@ -430,14 +430,50 @@ def _run_engines(
     excluded_paths: tuple[str, ...] = (),
     user_agent: str | None = None,
     stages: RunStages | None = None,
+    *,
+    request_timeout: float | None = None,
+    severity_floor: Severity | None = None,
+    auth: object | None = None,
+    results: dict | None = None,
 ) -> tuple[list, dict]:
     """``timeout`` and ``rate_limit`` are Nuclei's; ZAP has its own time limit,
-    and keeps to the plan's own request rate.
+    and keeps to the plan's own request rate. ``request_timeout`` and
+    ``severity_floor`` are the plan's, for an engine that can be held to them;
+    ``auth`` is the scan's session, asked what it has to say about the
+    credentials an engine was given. ``results``, when given, receives each
+    engine's own result by name — what the coverage entry leaves out, such as
+    the ids of every template that ran.
 
     An engine that raises (its adapter, or the scope proxy it runs behind) is
     reported as failed and the run goes on: what the built-in checks found is
     not the price of an engine that could not start."""
-    from app.scanning.engines import EngineResult
+    import inspect
+
+    from app.scanning.engines import EngineResult, coverage_gap
+    from app.scanning.transport import path_is_excluded
+
+    # An approved function under an excluded path is not an address for an
+    # engine either: it is left out here whatever the caller handed over.
+    given = list(urls or [])
+    handed = [u for u in given if path_is_excluded(u, excluded_paths) is None]
+    left_out: list[str] = []
+    if len(handed) < len(given):
+        left_out.append(
+            f"{len(given) - len(handed)} approved function address(es) under an excluded "
+            "path were not handed over"
+        )
+    if cut := int(getattr(urls, "cut", 0) or 0):
+        left_out.append(
+            f"{cut} more approved function address(es) were not handed over: an engine is "
+            f"given {MAX_ENGINE_URLS} at most"
+        )
+    # The scope proxy holds an engine to the excluded paths where it can see a
+    # path at all (plain HTTP), when it has been taught to.
+    proxy_options: dict = {}
+    if excluded_paths and "excluded_paths" in inspect.signature(ProxyThread.__init__).parameters:
+        proxy_options["excluded_paths"] = excluded_paths
+    note_of = getattr(auth, "engine_credentials_note", None)
+    credentials_note = str(note_of() or "").strip() if callable(note_of) else ""
 
     raw: list = []
     report: dict = {}
@@ -455,10 +491,11 @@ def _run_engines(
             live["active_at"] = datetime.now(UTC).isoformat()
 
         refused: list[str] = []
+        unreachable = proxied = 0
         crashed = False
         try:
             if engine.is_available():
-                with ProxyThread(ctx, halt_check=halt_check) as proxy:
+                with ProxyThread(ctx, halt_check=halt_check, **proxy_options) as proxy:
                     result = engine.run(
                         base_url,
                         proxy.proxy_url,
@@ -468,11 +505,21 @@ def _run_engines(
                         on_progress=heard,
                         auth_headers=auth_headers,
                         rate_limit=zap_rate if tc == TestClass.ZAP else rate_limit,
-                        urls=urls,
+                        urls=handed,
                         excluded_paths=excluded_paths,
                         user_agent=user_agent,
+                        # The two-key destructive authorization, as the scope
+                        # proxy has it: without it an engine is held to
+                        # GET, HEAD and OPTIONS like everything else.
+                        allow_unsafe_methods=ctx.allow_destructive,
+                        request_timeout=request_timeout,
+                        severity_floor=severity_floor,
                     )
                     refused = list(proxy.denials)
+                    # Connections the proxy allowed and then could not open,
+                    # where it counts them.
+                    unreachable = int(getattr(proxy, "unreachable", 0) or 0)
+                    proxied = proxy.allowed + proxy.denied
             else:
                 result = EngineResult(
                     engine.engine, False, [], f"{tc.value} is not installed on this host"
@@ -488,39 +535,69 @@ def _run_engines(
                 [],
                 f"{tc.value} did not finish ({type(e).__name__}: {str(e)[:200]})",
             )
-        report[tc.value] = {
+        if results is not None:
+            results[tc.value] = result
+        entry: dict = {
             "available": result.available,
             "findings": len(result.findings),
             "detail": result.detail,
+            # Whether the engine's own account says it broke off. Said here,
+            # of that account alone: what is added to ``detail`` below is not
+            # the engine speaking.
+            "cut_short": any(m in result.detail for m in _ENGINE_CUT_SHORT),
         }
+        report[tc.value] = entry
         if crashed:
-            report[tc.value]["failed"] = True
+            entry["failed"] = True
         if result.timed_out:
             # Cut short at the time limit with its findings kept: partial, not failed.
-            report[tc.value]["partial"] = True
+            entry["partial"] = True
         if refused:
             # Out-of-scope traffic the engine tried; otherwise these fail silently.
             # Kept apart from ``detail``: the proxy doing its job is not an engine error.
-            report[tc.value]["refused"] = len(refused)
-            report[tc.value]["refused_example"] = refused[0]
+            entry["refused"] = len(refused)
+            entry["refused_example"] = refused[0]
+        if unreachable:
+            entry["unreachable"] = unreachable
         if result.held_back:
             # Templates left out on purpose. Kept apart from ``detail`` as well:
             # the engine ran all it was allowed to, so this is no sign of a run
             # cut short — but what those templates report was not looked for.
-            report[tc.value]["held_back"] = result.held_back
-            report[tc.value]["held_back_templates"] = list(result.held_back_templates)
+            entry["held_back"] = result.held_back
+            entry["held_back_templates"] = list(result.held_back_templates)
         if result.requests is not None:
-            report[tc.value]["requests"] = result.requests
+            entry["requests"] = result.requests
+        elif proxied:
+            # An engine that does not count its requests: what it asked the
+            # scope proxy for is the nearest figure.
+            entry["proxied"] = proxied
+        if result.errors is not None:
+            entry["errors"] = result.errors
+        if result.templates is not None:
+            entry["templates"] = result.templates
+        notes: list[str] = []
+        if result.available and not crashed:
+            # A run that ended by itself and still did not see everything: its
+            # requests failed or were refused, or it could not report it all.
+            why = "; ".join(part for part in (result.incomplete, coverage_gap(entry)) if part)
+            if why:
+                entry["incomplete"] = why
+                notes.append(why)
+                if not entry["cut_short"]:
+                    entry["partial"] = True
+            notes += left_out
+            if credentials_note and auth_headers:
+                notes.append(credentials_note)
+        entry["detail"] = "; ".join(part for part in (result.detail, *notes) if part)
         for rf in result.findings:
             rf.test_class = tc.value
         raw.extend(result.findings)
         if stages is not None:
-            entry = report[tc.value]
             stages.end(
                 tc.value,
                 stage.engine_state(entry, _engine_ran_fully(entry)),
                 requests=result.requests or 0,
-                detail="; ".join(part for part in (result.detail, result.held_back) if part),
+                detail="; ".join(part for part in (entry["detail"], result.held_back) if part),
             )
     return raw, report
 
@@ -746,20 +823,51 @@ _ENGINE_CUT_SHORT = ("not run", "stopped", "exited with code", "failed to start"
 
 
 def _engine_ran_fully(entry: dict) -> bool:
+    """Whether an engine's coverage entry is that of a run that looked at all
+    it was to. Not when it broke off, and not when it ran to its end past a
+    target it never reached: an engine whose requests failed, or were refused
+    by the scope proxy, found nothing because it saw nothing."""
+    from app.scanning.engines import coverage_gap
+
     detail = str(entry.get("detail", ""))
+    # An entry the run wrote says itself whether the engine broke off; an
+    # older one, or one made elsewhere, is read by what its detail says.
+    cut_short = (
+        bool(entry["cut_short"])
+        if "cut_short" in entry
+        else any(m in detail for m in _ENGINE_CUT_SHORT)
+    )
     return (
         bool(entry.get("available"))
         and not entry.get("partial")
         and not entry.get("failed")
-        and not any(m in detail for m in _ENGINE_CUT_SHORT)
+        and not cut_short
+        and not entry.get("incomplete")
+        and not coverage_gap(entry)
     )
 
 
 def _engine_partial_reason(name: str, entry: dict) -> str:
-    """Why an engine that ran makes the whole scan's result partial ("" = it does
-    not): it hit its time limit, or it broke off before the end."""
-    if not entry.get("available") or _engine_ran_fully(entry):
+    """Why an engine the plan names makes the whole scan's result partial
+    ("" = it does not): it could not run at all, it hit its time limit, it
+    broke off before the end, or it ran to the end and saw little of the
+    target."""
+    from app.scanning.engines import coverage_gap
+
+    if not entry.get("available"):
+        # The plan that was approved had this engine in it. A scan without it
+        # is not the scan that was approved, and must not read as whole.
+        why = str(entry.get("detail") or "it is not available")
+        return f"the {name} engine could not run: {why}"
+    if _engine_ran_fully(entry):
         return ""
+    broke_off = (
+        bool(entry["cut_short"])
+        if "cut_short" in entry
+        else any(m in str(entry.get("detail", "")) for m in _ENGINE_CUT_SHORT)
+    )
+    if not broke_off and (why := str(entry.get("incomplete") or coverage_gap(entry))):
+        return f"the {name} engine did not see everything: {why}"
     if entry.get("partial"):
         return f"the {name} engine reached its time limit"
     return f"the {name} engine did not finish"
@@ -776,11 +884,18 @@ MAX_ENGINE_URLS = 50
 _NOT_IN_A_PATH = re.compile(r"[\x00-\x20\x7f\x85\u2028\u2029]")
 
 
-def engine_urls(base_url: str, scoped: list) -> list[str]:
+def engine_urls(base_url: str, scoped: list, excluded_paths: tuple[str, ...] = ()) -> list[str]:
     """The addresses of a scan's scoped endpoints, for an external engine. A
     path with a placeholder (``/users/{id}``) is taken up to it: an engine
-    cannot fill it in, and requesting the braces tests nothing."""
-    out: list[str] = []
+    cannot fill it in, and requesting the braces tests nothing. An address
+    under one of ``excluded_paths`` is not handed over.
+
+    At most MAX_ENGINE_URLS come back; how many more there were is the
+    result's ``cut``, which the engines' coverage then says."""
+    from app.scanning.engines import Addresses
+    from app.scanning.transport import path_is_excluded
+
+    out = Addresses()
     for ep in scoped:
         path = str(ep.get("path", "") if isinstance(ep, dict) else ep)
         cut = path.find("{")
@@ -794,10 +909,12 @@ def engine_urls(base_url: str, scoped: list) -> list[str]:
             # list of targets; a path with one is not requested at all.
             continue
         url = base_url.rstrip("/") + "/" + path.lstrip("/")
-        if url not in out:
-            out.append(url)
+        if url in out or path_is_excluded(url, excluded_paths) is not None:
+            continue
         if len(out) >= MAX_ENGINE_URLS:
-            break
+            out.cut += 1
+            continue
+        out.append(url)
     return out
 
 

@@ -673,8 +673,42 @@ def test_an_engine_that_breaks_off_makes_the_scan_partial() -> None:
     # Templates held back on purpose are told apart from the run's own account.
     held = {"available": True, "detail": "80 templates run", "held_back": "2 were not run"}
     assert _engine_partial_reason("nuclei", held) == ""
-    # Not installed is its own state, already shown as unavailable.
-    assert _engine_partial_reason("nuclei", {"available": False, "detail": "not installed"}) == ""
+    # An engine the approved plan names and the run could not start: the scan
+    # that ran is not the one that was approved, and says so.
+    assert _engine_partial_reason("nuclei", {"available": False, "detail": "not installed"}) == (
+        "the nuclei engine could not run: not installed"
+    )
+
+
+def test_a_scan_whose_plan_names_an_engine_that_is_not_there_is_partial(
+    db, make_project, vuln_server
+) -> None:
+    """The plan was approved with Nuclei in it; at run time there is no Nuclei
+    (the image was rebuilt without it, or its templates were removed). The
+    scan once finished as a whole one, with the engine's stage "skipped"."""
+    from app.scanning import runner
+
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    plan = build_plan(
+        ScanProfile.FULL,
+        ScanIntensity.PASSIVE,
+        target,
+        use_nuclei=True,
+        nuclei_available=True,
+        settings=scan_settings.ScanSettings(rate_passive=50),
+    )
+    scan = _approved_scan(db, target, plan)
+    runner.execute(db, scan)
+    db.commit()
+
+    assert scan.status == ScanStatus.COMPLETED, scan.error
+    assert scan.partial_reason == (
+        "the nuclei engine could not run: nuclei is not installed on this host"
+    )
+    nuclei = scan.engines["nuclei"]
+    assert nuclei["available"] is False and nuclei["complete"] is False
+    # What the built-in checks found is kept all the same.
+    assert scan.findings_total > 0
 
 
 def test_kill_switch_mid_run_keeps_what_was_found(

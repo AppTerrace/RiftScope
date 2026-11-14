@@ -180,10 +180,10 @@ def estimate_requests(
     return total
 
 
-# Nuclei is template-driven; its real request count can't be known ahead of time.
-# A nominal figure keeps the reviewer's estimate sane and above a baseline scan.
-_NUCLEI_NOMINAL_REQUESTS = 150
-# ZAP's spider sends what the site's links lead it to; the same kind of figure.
+# ZAP's spider sends what the site's links lead it to: its real request count
+# can't be known ahead of time. A nominal figure keeps the reviewer's estimate
+# above a baseline scan's. (Nuclei's part of the estimate is the most it can
+# send — its rate times its time limit — which is what a full library needs.)
 _ZAP_NOMINAL_REQUESTS = 200
 
 
@@ -346,12 +346,22 @@ def build_plan(
     # Destructive classes ride on top of the baseline plan and are only ever added
     # here when the caller has already verified the two-key authorization.
     destructive_classes = list(DESTRUCTIVE_TEST_CLASSES) if destructive else []
-    method_note = (
-        "DESTRUCTIVE: state-changing methods permitted — requires explicit "
-        "project + scan authorization; still scope- and window-enforced"
-        if destructive
-        else "Non-destructive: GET/HEAD/OPTIONS only, all traffic scope-enforced"
-    )
+    if destructive:
+        method_note = (
+            "DESTRUCTIVE: state-changing methods permitted — requires explicit "
+            "project + scan authorization; still scope- and window-enforced"
+        )
+    elif run_nuclei or run_zap:
+        # The built-in checks' transport refuses any other method. Nothing
+        # refuses one inside an engine's HTTPS connection, so what holds an
+        # engine to it is said in that engine's own note, not promised here.
+        method_note = (
+            "Non-destructive: the built-in checks send GET/HEAD/OPTIONS only and all "
+            "traffic is scope-enforced; what holds an external engine to those methods "
+            "is said in its own note"
+        )
+    else:
+        method_note = "Non-destructive: GET/HEAD/OPTIONS only, all traffic scope-enforced"
     selection = "custom selection" if only_checks is not None else "intensity"
     notes = [
         f"{profile.value.title()} profile — "
@@ -408,14 +418,43 @@ def build_plan(
         )
     if run_nuclei:
         # Rate x time limit is the most Nuclei can send. A reviewer who sees it
-        # here can tell before approving whether a full template run fits.
+        # here can tell before approving whether a full template run fits —
+        # and that it is far more than the request budget, which binds the
+        # built-in checks only.
         limit = cfg.nuclei_timeout_seconds
+        budget = (
+            f"this plan's request budget of {cfg.max_requests_per_scan:,}"
+            if cfg.max_requests_per_scan
+            else "a request budget"
+        )
         notes.append(
             "Nuclei: template-driven CVE checks — request volume varies with templates. "
             f"It runs for at most {format_duration(limit)} at {nuclei_rate} requests/second "
             f"(about {nuclei_rate * limit:,} requests); a template set that needs more "
-            "ends as a partial result"
+            f"ends as a partial result. Its requests are not counted against {budget}: "
+            "the estimate includes all it may send"
         )
+        if destructive:
+            notes.append(
+                "Nuclei: this scan is authorized for state-changing requests, so templates "
+                "that send POST, PUT, PATCH or DELETE run too; templates marked intrusive, "
+                "dos or fuzz are still left out"
+            )
+        else:
+            # Said plainly: over HTTPS the scope proxy sees a host and a port,
+            # not the method of the request inside.
+            notes.append(
+                "Nuclei: only templates whose requests are GET, HEAD or OPTIONS are run — "
+                "one that sends anything else is held back and counted in the scan's "
+                "coverage. This rests on reading each template before the run: over "
+                "HTTPS nothing below Nuclei can see a request's method"
+            )
+        if tsettings.max_rate_per_second is not None and tsettings.max_rate_per_second < 1:
+            notes.append(
+                "Nuclei cannot send fewer than 1 request/second: it runs at 1, above this "
+                f"target's ceiling of {tsettings.max_rate_per_second:g} — leave Nuclei out "
+                "if that is too fast for this target"
+            )
         if scoped:
             notes.append(
                 "Nuclei also runs against the approved function paths this scan is scoped "
@@ -431,10 +470,11 @@ def build_plan(
             # scope proxy tunnels Nuclei's HTTPS and sees host and port, not paths.
             notes.append(
                 "Nuclei does NOT honour this target's excluded paths (they bind the built-in "
-                "checks, the crawl, retests and test logins) — leave Nuclei out if those "
-                "paths must not be requested"
+                "checks, the crawl, retests and test logins): an approved function under one "
+                "is not handed to it, but its templates request paths of their own — leave "
+                "Nuclei out if those paths must not be requested"
             )
-        est += _NUCLEI_NOMINAL_REQUESTS
+        est += nuclei_rate * limit
     if run_zap:
         notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
         est += _ZAP_NOMINAL_REQUESTS
