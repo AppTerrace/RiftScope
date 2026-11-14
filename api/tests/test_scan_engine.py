@@ -303,11 +303,13 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     per_url += 2 * checks.MAX_PAGE_PARAMS + 1
     # error page (and its catch-all probe) + transport (and where a cleartext
     # redirect leads) + directories + files (and a bounded number of catch-all
-    # probes shaped like them), the TLS check's four handshakes, security.txt
-    # (two places) and robots.txt, and the API documentation paths (with their
-    # catch-all probe) and GraphQL endpoints
+    # probes shaped like them), the most handshakes the TLS check makes,
+    # security.txt (two places) and robots.txt, and the API documentation paths
+    # (with their catch-all probe) and GraphQL endpoints
+    from app.scanning.tls_check import MAX_PROBES
+
     host = 2 + 2 + len(wl.dirs) + len(wl.sensitive_files) + checks.MAX_SENSITIVE_CATCH_ALLS
-    host += 4 + 3
+    host += MAX_PROBES + 3
     host += len(wl.api_docs) + 1 + len(checks.GRAPHQL_PATHS)
     # once per run: the CORS look-alike origins, the target's own script files
     # and their source maps, and the forwarded-host probe after a plain request
