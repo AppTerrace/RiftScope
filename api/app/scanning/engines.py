@@ -45,6 +45,7 @@ from app.enums import Confidence, ScanEngine, Severity
 from app.scanning import nuclei_screen, zap
 from app.scanning import settings as scan_settings
 from app.scanning.normalize import RawFinding, canonical_cves
+from app.scanning.policy import scope_ports
 from app.scanning.settings import format_duration
 
 log = logging.getLogger("riftscope.engines")
@@ -521,6 +522,9 @@ class NucleiEngine(Engine):
                 allow_unsafe_methods=allow_unsafe_methods,
                 severities=frozenset(severities) if severities else None,
                 copy_to=library,
+                # A template that names a port the scope proxy would refuse
+                # is not run at all.
+                ports=scope_ports(base_url),
             )
             held: dict[str, Any] = {
                 "held_back": screened.note(),

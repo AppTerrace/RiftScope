@@ -19,6 +19,7 @@ from __future__ import annotations
 import ipaddress
 from dataclasses import dataclass, field
 from datetime import datetime
+from urllib.parse import urlsplit
 
 # Addresses that answer for the cloud platform itself, not for anything the
 # customer runs there: the metadata services (the link-local address most
@@ -66,6 +67,17 @@ class EgressContext:
         object.__setattr__(
             self, "allowed_hosts", frozenset(normalize_host(h) for h in self.allowed_hosts)
         )
+
+
+def scope_ports(base_url: str) -> frozenset[int]:
+    """The ports of a target's host a scan may reach: the target's own, plus
+    80 and 443 so the transport check can ask the same host over the other
+    scheme. Nothing else on the host is reachable — by the built-in client or
+    through the scope proxy — and a Nuclei template that names another port is
+    not handed over (nuclei_screen.py)."""
+    parts = urlsplit(base_url)
+    own_port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+    return frozenset({own_port, 80, 443})
 
 
 def normalize_host(host: str) -> str:

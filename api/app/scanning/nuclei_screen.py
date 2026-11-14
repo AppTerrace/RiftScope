@@ -23,6 +23,12 @@ scan carries the destructive authorization. So is one that is not about the
 target at all (``self-contained``), one marked intrusive, dos or fuzz, and one
 that reads a payload or helper file, which is not handed over with it.
 
+A template that writes a port after the target's host (``{{Host}}:43800``) is
+about a service on that port. Where the port is not one the scan may reach,
+the scope proxy would refuse the request, so the template is left out — as
+one the scan did not ask for, like a template below its severity: no request,
+no refusal, and nothing held against the run.
+
 Last, what Nuclei itself would not run. It does not load a template without a
 name, an author, a severity it knows or an id of the form it takes, and of two
 templates with one id it loads one — in both cases without a word when it runs
@@ -105,8 +111,9 @@ NOT_LOADABLE = (
 )
 DUPLICATE = "have the id of another template that runs (Nuclei runs one template for an id)"
 BELOW_FLOOR = "are below the severity this scan reports"
+OTHER_PORT = "address a port of the host that is not in this scan's scope"
 # Left out, and no news: the scan never asked for what these would report.
-_NOT_ASKED_FOR = frozenset({NOT_HTTP, BELOW_FLOOR})
+_NOT_ASKED_FOR = frozenset({NOT_HTTP, BELOW_FLOOR, OTHER_PORT})
 
 # An id as Nuclei takes one: letters and digits, joined by single hyphens or
 # underscores. It does not load a template with any other (3.11.1), and says
@@ -120,6 +127,9 @@ _KEY = re.compile(
 _ID = re.compile(r"""^id\s*:\s*["']?([A-Za-z0-9][A-Za-z0-9_.-]*)["']?\s*(?:#.*)?$""", re.MULTILINE)
 # A helper that reads a file into a request, wherever in the template it is.
 _FILE_HELPER = re.compile(r"\{\{\s*file\b", re.IGNORECASE)
+# A port written out after the target's host or URL: ``{{Host}}:43800``.
+# (``{{Host}}:{{Port}}`` is the target's own and is not matched.)
+_OWN_PORT = re.compile(r"\{\{\s*(?:Host|Hostname|RootURL|BaseURL)\s*\}\}:(\d{1,5})(?!\d)")
 
 
 @dataclass
@@ -289,12 +299,15 @@ def judge(
     *,
     allow_unsafe_methods: bool = False,
     severities: frozenset[str] | None = None,
+    ports: frozenset[int] | None = None,
 ) -> tuple[str | None, str]:
     """(why this template may not run — None when it may —, its id or "").
 
     ``allow_unsafe_methods`` is the scan's destructive authorization: with it
     a template may state any method. ``severities`` are the ones the scan
-    reports (None = all of them); a template of another is left out."""
+    reports (None = all of them); a template of another is left out.
+    ``ports`` are the ports of the target's host in scope (None = not
+    checked); a template that names another one is left out."""
     why, keys = _top_level(text)
     if why is not None:
         return why, template_id(text)
@@ -315,6 +328,8 @@ def judge(
         return NOT_LOADABLE, found
     if severities is not None and _severity(info) not in severities:
         return BELOW_FLOOR, found
+    if ports is not None and any(int(p) not in ports for p in _OWN_PORT.findall(text)):
+        return OTHER_PORT, found
     if doc.get("self-contained") not in (None, False):
         return SELF_CONTAINED, found
     if _tags(info) & set(EXCLUDED_TAGS):
@@ -359,6 +374,7 @@ def screen(
     allow_unsafe_methods: bool = False,
     severities: frozenset[str] | None = None,
     copy_to: str | None = None,
+    ports: frozenset[int] | None = None,
 ) -> Screened:
     """Walk a template directory and sort its templates.
 
@@ -383,6 +399,7 @@ def screen(
                         data.decode("utf-8"),
                         allow_unsafe_methods=allow_unsafe_methods,
                         severities=severities,
+                        ports=ports,
                     )
             except (OSError, UnicodeDecodeError):
                 why = UNSURE

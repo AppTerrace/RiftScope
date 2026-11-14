@@ -78,7 +78,7 @@ from app.scanning.auth import AuthError, AuthSession
 from app.scanning.crawl import Crawler
 from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize, storable
-from app.scanning.policy import EgressContext, normalize_host
+from app.scanning.policy import EgressContext, normalize_host, scope_ports
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.stages import RunStages
 from app.scanning.target_rate import limiter as target_limiter
@@ -371,15 +371,10 @@ class ScanOutcome:
 def build_context(
     target: Target, project: Project, allow_destructive: bool = False
 ) -> EgressContext:
-    # The ports in scope: the target's own, plus 80 and 443 so the transport
-    # check can ask the same host over the other scheme. Nothing else on the
-    # host is reachable — by the built-in client or through the scope proxy.
-    parts = urlsplit(target.base_url)
-    own_port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
     return EgressContext(
         # The policy compares names without a trailing dot, on both sides.
         allowed_hosts=frozenset({normalize_host(target.hostname)}),
-        allowed_ports=frozenset({own_port, 80, 443}),
+        allowed_ports=scope_ports(target.base_url),
         window_start=project.window_start,
         window_end=project.window_end,
         allow_private_ips=project.allow_private_ips,
