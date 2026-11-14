@@ -23,8 +23,129 @@ open is left out; this is what is new.
   knowledge of the tools (Nuclei about v3.0–3.5; the image pins 3.11.1) and
   must be checked against the real binary. Marked "(tool)".
 
-The proof scripts are not in the repository. Nothing in the repository was
-changed besides this file.
+The proof scripts are not in the repository. When the review was written,
+nothing in the repository was changed besides this file; §0 says what has
+been fixed since.
+
+## 0. Status after the fixes — 14 November 2026
+
+Everything below this section is the review as it was written, against
+`3a13a52`. This section says what has since been fixed on this branch. Each
+fix has a test that fails without it; the new tests are in
+`api/tests/test_review_*.py` and in the existing test files of each area.
+
+### The twenty of §2
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | A 429/503/401 answer makes a check "complete" | Fixed. A rate-limited request, a wall of gateway errors, or logged-out answers on a scan that carries a session leave the check incomplete and the scan partial; a retest answered that way is inconclusive. |
+| 2 | Nuclei not held to safe methods | Fixed on both sides: the screen reads each template's requests and holds back anything but GET/HEAD/OPTIONS (unless the scan has both destructive keys), and the scope proxy refuses other methods on plain HTTP. Checked with Nuclei 3.11.1. Inside an HTTPS tunnel the proxy still cannot see methods; the screen is what holds there. |
+| 3 | A line break in a template's file name | Fixed. Nuclei is handed copies of the screened templates under generated names, never the library's own paths; such names are refused at upload. Checked end to end with Nuclei 3.11.1. |
+| 4 | Authenticated scans that run anonymous | Fixed. A refused login is recognised; every credential kind can have a logged-in check, run before the scan and in Test login; a session lost mid-run makes the scan partial and says at which request. |
+| 5 | What runs is not what was approved | Fixed. A plan carries a fingerprint of the probe lists, header rules, target settings, credentials (kind and date, never the secret), network flags and template set it was made from; a difference at approval or at start blocks the scan. A schedule's standing approval lapses on a changed fingerprint or more than twice the estimate. `POST /schedules/{id}/run` is held to a person. |
+| 6 | One NUL byte loses the scan | Fixed. Unstorable characters are removed; each finding is stored in its own savepoint; a failed store still records the failure, the request count and the timeline. |
+| 7 | APK: name-only manifest attributes | Fixed. |
+| 8 | APK: exported component "guarded" by `INTERNET` | Fixed, with a table of platform permissions and their protection levels (from memory of AOSP — see below). |
+| 9 | False-positive rules wider than the decision | Fixed. A rule has a scope (target by default, project, organization) and an optional endpoint prefix; High and Critical matches stay open with a note; an expired rule gives back what it marked; APK credentials are one finding per distinct credential. Existing rules keep their organization-wide reach. |
+| 10 | Retests | Fixed: the page's own query is asked for, a decision made meanwhile stands, the reason for an inconclusive result is recorded, one rate limiter per target, a request budget, no database connection held, refused while a scan runs on the target. The query is recovered from the scan's request log; where that is gone a 404 is inconclusive, not "fixed". |
+| 11 | Pages read to 64 kB | Fixed: 1 MB, and a gap when a body reaches the cap. |
+| 12 | Excluded paths bypassed | Fixed (17 spellings, case-insensitive). |
+| 13 | The Nuclei process | Fixed: minimal environment, no stdin, its own process group, session headers in a 0600 file. Checked with Nuclei 3.11.1. |
+| 14 | Engine runs that read as complete | Fixed: errors, refusals, unreachable upstreams and a missing engine or template set make the run partial. |
+| 15 | TLS: legacy-only servers, "could not ask" | Fixed, with two new findings (`legacy-only`, `weak-ciphers-only`), weak keys, the certificate at fault named, and each vetted address asked. |
+| 16 | Quadratic regexes on headers | Fixed (64 kB header: 0.1 s). |
+| 17 | Scope proxy socket leak | Fixed; tunnels are closed on a halt. |
+| 18 | APK: lone splits, files never searched | Fixed: a lone split is refused; a base that needs its splits is marked incomplete; assemblies (LZ4 included), UTF-16 strings, `res/xml`, nested archives and second-ABI libraries are searched. |
+| 19 | Executor loop, schedule starvation | Fixed; plus a misfire grace and a maximum queue age (two new settings, `deploy/README.md`). |
+| 20 | Destructive stubs presented as run | Fixed: shown as not implemented, out of the estimate. |
+
+The smaller findings of §3–§8 are fixed as well, with the exceptions below.
+
+### Checked against the real Nuclei
+
+The pinned release (3.11.1, checksum verified) was run on 127.0.0.1 inside a
+network namespace with only loopback, through RiftScope's own engine adapter
+and scope proxy. Every option the adapter passes is accepted; headers given by
+file arrive; the plan's User-Agent replaces Nuclei's random one; POST, DELETE,
+mixed-protocol, self-contained and payload-file templates are not run; the
+line-break file name runs only the harmless template. Nuclei connected to
+nothing but the proxy. One assumption was wrong and is corrected: Nuclei loads
+one template per id, and refuses templates without a name, an author or a
+valid severity — the screen now holds those back, so "loaded fewer than
+handed" is not reported for them. The same script is a CI step
+(`.github/smoke-nuclei`); the CI step itself has not run.
+
+### Not fixed, or only partly
+
+- **Checksums for jadx and apktool** in the Dockerfiles: the published values
+  could not be fetched, and none were invented. Nuclei's is in.
+- **ZAP** behaviour the fixes rely on (`failOnError: false` reaching the
+  report job, the replacer's URL pattern) is unverified here; the CI smoke
+  (`.github/smoke-zap`) has a failing address added to prove it, unrun.
+- **Retests** are not yet a queued executor job: their requests are summarised
+  in the audit entry, not written to the request log; the rate limiter is per
+  process, so the API and an external worker each have their own.
+- **Findings are still stored at the end of a run**, not per stage (a dead
+  executor still loses them), and duplicates filed before these fixes are not
+  merged.
+- **`held_back_templates`** in a Nuclei coverage entry can now be a few
+  thousand ids with a public library; `absent_templates` (only the ids the
+  target's own findings name) would do the same work.
+- **Two embedded APIs** both named `api`; a decompiler after `SIGKILL`.
+- The CVE feed's `skipped_lines` is counted but shown nowhere in a scan.
+- Remediation text has no variant yet for the new TLS findings, and the
+  resolution library has a guide for CWE-614 only (cookie findings can now be
+  CWE-1004 or CWE-1275).
+- The detection-depth items of §10 (third list) beyond those named above:
+  Focus `in: query` names, the doubled-quote confirmation, more sensitive
+  paths, library detection by content, the DEX-wide call-site pass (only
+  `Cipher.getInstance` is read at its call site), TLS cipher enumeration,
+  a rendering crawl, TLS termination in the scope proxy.
+
+### From memory, to be checked
+
+- `TARGET_SDK_REQUIRED = 35` (`apk/checks.py`) against Google Play's current
+  policy.
+- The platform-permission table (`apk/permissions.py`) against AOSP's
+  manifest; uncertain ones are left "not judged".
+
+### What an operator will notice
+
+- **Findings filed again once.** Identity changed for: hard-coded credentials
+  in an APK (one per credential), approved AI-review findings, banner CVEs
+  (one finding per product and version), cookie findings whose gap is not
+  Secure (CWE-1004/1275), script and source-map findings on hashed bundles
+  (`vendor.*.js`), Nuclei findings whose matched URL had a query. The old
+  ones read "no longer observed"; decisions made on them stay on them.
+- **More scans end partial**, each saying why: a target that rate-limits or
+  is down, a lost session, an engine that is missing or whose requests mostly
+  failed, a page over 1 MB, a base APK that needs its splits.
+- **Fewer Nuclei templates run** on a non-destructive scan; the coverage says
+  how many were held back and why. Nuclei names itself with the plan's
+  User-Agent.
+- **Plans can be blocked**: editing probe lists, header rules, a target's
+  settings or credentials, or the template set blocks waiting plans that read
+  them and lapses schedules that use them. A schedule that runs Nuclei lapses
+  on every template update.
+- **Estimates are larger**: with Nuclei, its rate times its time limit; a
+  form-login target adds its logins; a TLS check may make up to 11 handshakes.
+- **Logins that used to "pass" may be refused** (form shown again, an error
+  page, JSON `success: false`). The username is no longer masked in logs.
+- **Engines over plain HTTP** get 403 from the scope proxy for POST, PUT,
+  DELETE and PATCH unless the scan has both destructive keys.
+- **Action links** (`/cart/add`, `?delete=1`) are neither crawled nor probed
+  without the destructive authorization.
+- **Uploads**: a lone split APK and a template archive with a control
+  character in a member's name are refused.
+- **New settings**: `RS_SCAN_APPROVAL_MAX_AGE_HOURS`,
+  `RS_SCHEDULE_MISFIRE_GRACE_HOURS`; the executor refuses to start with a
+  dead-man grace that is off or not shorter than the executor timeout.
+- **Migrations** `0039` (finding and rule columns) and `0040` (a schedule's
+  approval basis).
+
+### Checks on this branch
+
+@@CHECKS@@
 
 ## 1. Summary
 
