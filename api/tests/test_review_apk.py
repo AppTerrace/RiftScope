@@ -484,6 +484,74 @@ def test_a_credential_and_a_backend_are_found_wherever_the_app_keeps_them(run, f
         assert report.checks[check]["complete"] is True
 
 
+def _lz4(data: bytes) -> bytes:
+    """``data`` as one LZ4 block: its first four bytes as literals, a match
+    that repeats them (overlapping what it writes), then the rest as
+    literals — the two kinds of sequence a block is made of."""
+
+    def literals(run: bytes, match: int = 0) -> bytes:
+        n = len(run)
+        token = bytes([(min(n, 15) << 4) | match])
+        if n >= 15:
+            n -= 15
+            token += b"\xff" * (n // 255) + bytes([n % 255])
+        return token + run
+
+    head = data[:4]
+    assert data[4:12] == head * 2, "the test data starts with one word, three times"
+    return literals(head, match=4) + b"\x04\x00" + literals(data[12:])
+
+
+def _xalz(assembly: bytes, index: int = 0) -> bytes:
+    return b"XALZ" + struct.pack("<II", index, len(assembly)) + _lz4(assembly)
+
+
+ASSEMBLY = b"MZ..MZ..MZ.." + bytes(300) + BLOB.decode().encode("utf-16-le") + bytes(40)
+
+
+@pytest.mark.parametrize(
+    ("files", "source"),
+    [
+        ({"assemblies/App.dll": _xalz(ASSEMBLY)}, "assemblies/App.dll!/assembly 1"),
+        (
+            {
+                "assemblies/assemblies.blob": b"XABA"
+                + bytes(64)
+                + _xalz(b"MZ..MZ..MZ.." + bytes(90))
+                + bytes(7)
+                + _xalz(ASSEMBLY, 1)
+            },
+            "assemblies/assemblies.blob!/assembly 2",
+        ),
+    ],
+)
+def test_compressed_dotnet_assemblies_are_opened_and_searched(run, files, source):
+    report = run(app(files=files))
+    (aws,) = of_rule(report, "secret:aws_access_key")
+    assert f"in {source}" in aws.evidence and len(of_rule(report, "secret:stripe_secret_key")) == 1
+    assert report.metadata["hosts"] == ["api.backend-corp.io"]
+    assert report.checks[apk_checks.SECRETS]["complete"] is True
+
+
+def test_a_compressed_assembly_inflates_to_what_it_says_and_no_more(run):
+    # It says sixteen bytes and holds matches for megabytes: refused, and said.
+    bomb = (
+        b"XALZ"
+        + struct.pack("<II", 0, 16)
+        + b"\x1f"
+        + b"a"
+        + b"\x01\x00"
+        + b"\xff" * 4000
+        + b"\x00"
+    )
+    with pytest.raises(ValueError):
+        content._lz4_block(bomb, 12, 16, lambda: None)
+    report = run(app(files={"assemblies/App.dll": bomb}))
+    assert "could not be opened" in report.checks[apk_checks.SECRETS]["detail"]
+    # What a whole block gives back is the assembly, byte for byte.
+    assert content._lz4_block(_lz4(ASSEMBLY), 0, len(ASSEMBLY), lambda: None)[0] == ASSEMBLY
+
+
 @pytest.mark.parametrize("utf8", [True, False])
 def test_the_strings_of_a_compiled_xml_file_under_res_are_searched(run, utf8):
     config = b.axml(
@@ -507,7 +575,10 @@ def test_a_library_built_for_two_processors_is_read_once(run):
     ("files", "why"),
     [
         ({"assets/app.js.br": b"\x1b\x00\x00"}, "assets/app.js.br is compressed (Brotli)"),
-        ({"assemblies/App.dll": b"XALZ\x00\x00\x00\x00\x10\x00\x00\x00rest"}, "compressed .NET"),
+        (
+            {"assemblies/App.dll": b"XALZ\x00\x00\x00\x00\x10\x00\x00\x00rest"},
+            "assemblies/App.dll holds 1 compressed .NET assembly that could not be opened",
+        ),
         (
             {"assets/outer.zip": _zip({"inner.zip": _zip({"a.txt": BLOB})})},
             "assets/outer.zip!/inner.zip is an archive inside an archive",

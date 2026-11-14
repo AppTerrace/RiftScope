@@ -15,8 +15,8 @@ finding (pictures, sound, fonts). An app keeps its secrets wherever its
 framework keeps its code — .NET assemblies at the root, a web bundle zipped in
 assets, a file with no extension — so nothing is chosen by directory or by
 extension. Text stored as UTF-16 (a .NET assembly's strings, an older binary
-XML file) is read as well, and an archive inside the APK is opened, one level
-deep.
+XML file) is read as well; an archive inside the APK is opened, one level
+deep, and so are the assemblies .NET for Android ships compressed.
 
 A file a limit refused is recorded in ``Corpus.skipped``; the checks that
 depend on it then report themselves as incomplete instead of clean.
@@ -691,16 +691,115 @@ def _unread_form(name: str, data: bytes) -> str:
     kind = _UNREAD_COMPRESSION.get(_ext(name))
     if kind:
         return f"{name} is compressed ({kind}) and was not opened"
-    if data[:4] == b"XALZ" or (b"XALZ" in data and "assembl" in name.lower()):
-        # .NET for Android compresses its assemblies with LZ4 by default.
-        return f"{name} holds compressed .NET assemblies (LZ4), which were not opened"
     return ""
 
 
+def _lz4_block(
+    data: bytes, start: int, size: int, check_deadline: Callable[[], None]
+) -> tuple[bytes, int]:
+    """One LZ4 block that starts at ``data[start]`` and inflates to exactly
+    ``size`` bytes: (what it holds, where it ended). ValueError when the bytes
+    are not such a block. Never more than ``size`` bytes are produced, and
+    every sequence consumes input, so the work is bounded by both."""
+    out = bytearray()
+    pos, end = start, len(data)
+    sequences = 0
+
+    def extended(length: int, at: int) -> tuple[int, int]:
+        # A length of 15 goes on in the bytes that follow, 255 at a time.
+        while True:
+            if at >= end:
+                raise ValueError("the block is cut short")
+            more = data[at]
+            at += 1
+            length += more
+            if more != 255:
+                return length, at
+
+    while len(out) < size:
+        sequences += 1
+        if sequences % _DEADLINE_EVERY == 0:
+            check_deadline()
+        if pos >= end:
+            raise ValueError("the block is cut short")
+        token = data[pos]
+        pos += 1
+        length = token >> 4
+        if length == 15:
+            length, pos = extended(length, pos)
+        if pos + length > end or len(out) + length > size:
+            raise ValueError("a literal runs past the block")
+        out += data[pos : pos + length]
+        pos += length
+        if len(out) == size:
+            break  # the last sequence is literals only
+        if pos + 2 > end:
+            raise ValueError("the block is cut short")
+        offset = data[pos] | (data[pos + 1] << 8)
+        pos += 2
+        length = token & 0x0F
+        if length == 15:
+            length, pos = extended(length, pos)
+        length += 4
+        if offset == 0 or offset > len(out) or len(out) + length > size:
+            raise ValueError("a match points outside what was written")
+        source = len(out) - offset
+        if offset >= length:
+            out += out[source : source + length]
+        else:
+            # The match overlaps what it writes: the last ``offset`` bytes repeat.
+            out += (bytes(out[source:]) * (length // offset + 1))[:length]
+    return bytes(out), pos
+
+
+def _scan_assemblies(corpus: Corpus, apk: ApkArchive, name: str, data: bytes) -> None:
+    """Open the .NET assemblies ``data`` holds compressed and search them.
+
+    .NET for Android compresses each assembly with LZ4 by default, behind a
+    twelve-byte header: "XALZ", an index, the size it inflates to. It ships
+    them one to a file (assemblies/*.dll) or all in one store
+    (assemblies.blob, libassemblies.<abi>.blob.so), so each header found in
+    the file is opened where it stands. A Xamarin or MAUI app keeps its
+    strings — keys and base URLs included — nowhere else."""
+    failed = opened = 0
+    pos = data.find(b"XALZ")
+    while pos >= 0 and pos + 12 <= len(data):
+        apk.check_deadline()
+        if opened + failed >= MAX_NESTED_FILES:
+            _add_unique(
+                corpus.skipped_content,
+                f"{name} holds more than {MAX_NESTED_FILES:,} compressed assemblies: "
+                "the rest were not opened",
+                10,
+            )
+            break
+        (size,) = struct.unpack_from("<I", data, pos + 8)
+        after = pos + 4
+        if 0 < size <= min(MAX_ASSET_BYTES, apk.budget_left()):
+            try:
+                inner, after = _lz4_block(data, pos + 12, size, apk.check_deadline)
+            except ValueError:
+                failed += 1
+            else:
+                opened += 1
+                apk.charge(len(inner))
+                _scan_bytes(corpus, apk, f"{name}!/assembly {opened}"[:400], inner)
+        else:
+            failed += 1
+        pos = data.find(b"XALZ", after)
+    if failed:
+        _add_unique(
+            corpus.skipped_content,
+            f"{name} holds {failed} compressed .NET assembl{'y' if failed == 1 else 'ies'} "
+            "that could not be opened",
+            10,
+        )
+
+
 def _scan_file(corpus: Corpus, apk: ApkArchive, name: str, data: bytes, nested: bool) -> None:
-    """Search one file that is not the app's own DEX code: its bytes as they
-    are, the text it stores as UTF-16, and — one level deep — what it holds
-    when it is an archive."""
+    """Search one file that is not the app's own DEX code: its bytes, and —
+    one level deep — what it holds when it is an archive or a compressed
+    .NET assembly."""
     is_zip = data[:4] == b"PK\x03\x04"
     is_gzip = data[:3] == b"\x1f\x8b\x08"
     if nested and (is_zip or is_gzip):
@@ -719,6 +818,14 @@ def _scan_file(corpus: Corpus, apk: ApkArchive, name: str, data: bytes, nested: 
     if is_gzip:
         _scan_gzip(corpus, apk, name, data)
         return
+    _scan_bytes(corpus, apk, name, data)
+    if data[:4] == b"XALZ" or (b"XALZ" in data and "assembl" in name.lower()):
+        _scan_assemblies(corpus, apk, name, data)
+
+
+def _scan_bytes(corpus: Corpus, apk: ApkArchive, name: str, data: bytes) -> None:
+    """Search bytes for credentials and URLs, as they are and as the UTF-16
+    text they hold."""
     base = name.rsplit("/", 1)[-1]
     # Licences, and what a library's build left under META-INF: links to
     # documentation, never an address the app calls.
