@@ -9,7 +9,7 @@ import io
 import pkgutil
 import tempfile
 import uuid
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.routing import APIRoute
@@ -410,7 +410,8 @@ def test_a_schedule_is_skipped_when_the_license_no_longer_covers_it(
     assert r.status_code == 201, r.text
     assert client.post(f"/api/schedules/{r.json()['id']}/approve").status_code == 200
     sched = db.get(ScanSchedule, uuid.UUID(r.json()["id"]))
-    sched.next_run_at = sched.next_run_at - timedelta(days=2)
+    # Due a minute ago. (Days ago would be a missed run, not a refused one.)
+    sched.next_run_at = datetime.now(UTC) - timedelta(minutes=1)
     db.commit()
     _days_pass(db, 40)
     [result] = schedules.tick(get_sessionmaker())
