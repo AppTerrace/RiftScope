@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import json
 import re
 import secrets
 from collections.abc import Callable, Iterator
@@ -22,13 +23,27 @@ from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsp
 from app import secret_patterns
 from app.enums import Confidence, Severity, TestClass
 from app.scanning import jslibs, markup, reflection
+from app.scanning.actions import action_word
 from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveFeed, CveHit
 from app.scanning.header_rules import DEFAULT_HEADER_RULES, HeaderRule
-from app.scanning.normalize import RawFinding
+from app.scanning.normalize import RawFinding, cvss_base_score
+from app.scanning.policy import normalize_host
 from app.scanning.tls_check import check_tls_certificate
-from app.scanning.transport import EgressDenied, RequestFailed, ScopedHttpClient, ScopedResponse
-from app.scanning.wordlists import API_DOC_MARKERS, DEFAULTS, Wordlists
+from app.scanning.transport import (
+    MAX_LARGE_BODY_BYTES,
+    EgressDenied,
+    RequestFailed,
+    ScopedHttpClient,
+    ScopedResponse,
+    url_port,
+)
+from app.scanning.wordlists import (
+    API_DOC_MARKERS,
+    DEFAULTS,
+    SENSITIVE_FILE_SEVERITY,
+    Wordlists,
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +51,20 @@ class _ScriptFacts:
     libraries: tuple[jslibs.Library, ...]
     credentials: tuple[tuple[str, str], ...]  # (kind, masked value)
     source_map: str  # the reference as the script gives it ("" = none)
+
+
+@dataclass(frozen=True)
+class _Landing:
+    """Where a URL leads: the page a visitor ends up on."""
+
+    first: ScopedResponse  # what the URL itself answered
+    page: ScopedResponse  # … and what its redirects (on this site) end at
+    url: str  # the address of that page
+    path: str  # its path ("" when there was no redirect to follow)
+    # Every answer on the way, the first and the last included.
+    chain: tuple[ScopedResponse, ...]
+    # A hop on the way that did not answer ("" = all did).
+    unanswered: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,6 +105,21 @@ class CheckContext:
     # Probes that are about the site, not the page: made once per run, at the
     # first page the check visits.
     once: set[str] = dc_field(default_factory=set, compare=False)
+    # Pages whose body filled the read limit: what lies past it was not seen.
+    cut_short: set[str] = dc_field(default_factory=set, compare=False)
+    # Where each URL leads once its own redirects are followed, worked out
+    # once per run for every check that judges the page a visitor gets.
+    landings: dict[str, _Landing] = dc_field(default_factory=dict, compare=False)
+    # A scan visits many pages of one site, and a site sends the same headers,
+    # banner and cookies with all of them. With this set — by whoever runs a
+    # whole scan with one context — what the first page a check visits showed
+    # is not filed again for each later page that shows the same; a page that
+    # differs is filed. Off by default: a retest asks about one page, and must
+    # hear about it whatever the base page says.
+    site_wide_once: bool = False
+    # Per check: the first page it judged, and the site-wide facts found there.
+    site_first: dict[str, str] = dc_field(default_factory=dict, compare=False)
+    site_facts: dict[str, set] = dc_field(default_factory=dict, compare=False)
 
 
 # How often a page that does not answer is asked for in one run (the planner's
@@ -104,7 +148,28 @@ HOST_LEVEL_CHECKS = frozenset(
     }
 )
 
-_VERSION_RE = re.compile(r"\d+\.\d+(\.\d+)?")
+# How much of a page is read. The transport's default suits a probe's answer;
+# a page is read far enough to reach what sits at its end — the scripts before
+# </body>, a search form's echo, the footer's links.
+MAX_PAGE_BYTES = 1024 * 1024
+
+# How much of a header value is looked at: a banner is a few words, and a
+# target must not be able to buy seconds of matching with a long one.
+MAX_BANNER_CHARS = 512
+# A version as a banner states it. The runs are bounded and must not start in
+# the middle of a number, so a long row of digits is passed over once.
+_VERSION_RE = re.compile(r"(?<![\d.])\d{1,9}\.\d{1,9}(?:\.\d{1,9})?")
+# "Jetty(9.4.43.v20210629)": the version in brackets, written the usual way
+# ("Jetty/9.4.43") for the matchers that expect a slash or a space.
+_BRACKETED_VERSION_RE = re.compile(
+    r"\b([A-Za-z][A-Za-z0-9_+-]{0,40})\((\d{1,9}(?:\.\d{1,9}){1,3})[^()]{0,40}\)"
+)
+# Numbers in a banner that are a protocol's version, not the software's:
+# "Microsoft-HTTPAPI/2.0" and "Apache-Coyote/1.1" name an HTTP connector, and
+# "1.1 varnish" is the form of a Via header.
+_PROTOCOL_VERSION_RE = re.compile(
+    r"(?i)\b(?:microsoft-httpapi|apache-coyote)/\d\.\d\b|(?<![\d.])\d\.\d\s+varnish\b"
+)
 _SEVERITY_ORDER = [Severity.INFO, Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL]
 
 # A few versions the banner check knows by heart, so that a critical one is
@@ -187,18 +252,69 @@ _BUILTIN_FEED = CveFeed(
         },
     ]
 )
-_DIRLIST_SIGNATURES = ["<title>Index of /", "<h1>Index of /", "Directory listing for"]
+# What an automatic index says of itself, lower-cased (servers differ in the
+# case of their tags): Apache and nginx, Python's http.server and Tomcat,
+# IIS, Jetty.
+_DIRLIST_SIGNATURES = (
+    "<title>index of /",
+    "<h1>index of /",
+    "directory listing for",
+    "[to parent directory]",
+    "<title>directory: /",
+    "<h1>directory: /",
+)
 # A benign off-site marker; a Location pointing here proves an open redirect.
 _REDIRECT_MARKER = "riftscope-oob.example"
 
 
 def _safe_get(
-    client: ScopedHttpClient, url: str, headers: dict[str, str] | None = None
+    client: ScopedHttpClient,
+    url: str,
+    headers: dict[str, str] | None = None,
+    max_body: int = 0,
 ) -> ScopedResponse | None:
     try:
+        if max_body:
+            return client.get(url, headers, max_body=max_body)
         return client.get(url, headers) if headers else client.get(url)
     except (RequestFailed, EgressDenied):
         return None
+
+
+def _filled(resp: ScopedResponse, limit: int) -> bool:
+    """Whether a body came back as long as the read limit allows — that is,
+    whether there was probably more of it. The limit counts bytes and the
+    body is text, so a body that is not ASCII is measured again as bytes
+    (unless it was sent in a charset where that would say nothing)."""
+    text = resp.text or ""
+    if len(text) >= limit - 4:
+        return True
+    if len(text) * 4 < limit:
+        return False
+    ctype = resp.headers.get("content-type", "").lower()
+    if "charset=" in ctype and "utf-8" not in ctype:
+        return False
+    return len(text.encode("utf-8", "replace")) >= limit - 4
+
+
+def _probe_page(client: ScopedHttpClient, url: str, cut: list[str]) -> ScopedResponse | None:
+    """A probe whose answer is a page to be read to its end, like the page
+    itself. One that filled the read limit is noted in ``cut`` (by path), for
+    the check to say once what it could not read."""
+    resp = _safe_get(client, url, max_body=MAX_PAGE_BYTES)
+    if resp is not None and _filled(resp, MAX_PAGE_BYTES):
+        path = urlsplit(url).path or "/"
+        if path not in cut:
+            cut.append(path)
+    return resp
+
+
+def _say_cut(ctx: CheckContext, paths: list[str]) -> None:
+    for path in paths:
+        ctx.gaps.append(
+            f"an answer at {path} is longer than {MAX_PAGE_BYTES // 1024} kB: what lies "
+            "past that was not read"
+        )
 
 
 def _page(client: ScopedHttpClient, url: str, ctx: CheckContext) -> ScopedResponse | None:
@@ -213,12 +329,38 @@ def _page(client: ScopedHttpClient, url: str, ctx: CheckContext) -> ScopedRespon
     if ctx.page_failures.get(url, 0) >= MAX_PAGE_ATTEMPTS:
         ctx.gaps.append(f"{urlsplit(url).path or '/'} did not answer earlier in this run")
         return None
-    page = _safe_get(client, url)
+    page = _safe_get(client, url, max_body=MAX_PAGE_BYTES)
     if page is None:
         ctx.page_failures[url] = ctx.page_failures.get(url, 0) + 1
     else:
         ctx.pages[url] = page
+        if _filled(page, MAX_PAGE_BYTES):
+            ctx.cut_short.add(url)
     return page
+
+
+def _body_not_whole(ctx: CheckContext, url: str) -> None:
+    """For a check that reads the page's body: say so when the page was longer
+    than what is read of it, so that "nothing found" is not taken for the
+    whole page."""
+    if url in ctx.cut_short:
+        ctx.gaps.append(
+            f"{urlsplit(url).path or '/'} is longer than {MAX_PAGE_BYTES // 1024} kB: what "
+            "lies past that was not read"
+        )
+
+
+def _site_fact_is_new(ctx: CheckContext, url: str, check: str, fact: tuple) -> bool:
+    """Whether a site-wide fact seen on ``url`` is to be filed: always on the
+    first page a check judges, and on a later page only when the first did not
+    show the same (see ``CheckContext.site_wide_once``)."""
+    if not ctx.site_wide_once:
+        return True
+    facts = ctx.site_facts.setdefault(check, set())
+    if ctx.site_first.setdefault(check, url) == url:
+        facts.add(fact)
+        return True
+    return fact not in facts
 
 
 def _safe_request(client: ScopedHttpClient, method: str, url: str) -> ScopedResponse | None:
@@ -259,10 +401,13 @@ class _CatchAll:
     page at every path a check probes; it is not the file that was asked for,
     whatever words it happens to contain."""
 
-    def __init__(self, client: ScopedHttpClient, base_url: str, suffix: str = "") -> None:
+    def __init__(
+        self, client: ScopedHttpClient, base_url: str, suffix: str = "", path: str = ""
+    ) -> None:
         self._client = client
         self._parts = urlsplit(base_url)
-        self._path = f"/riftscope-absent-{secrets.token_hex(4)}{suffix}"
+        # ``path``: the made-up path to ask for, when its shape matters.
+        self._path = path or f"/riftscope-absent-{secrets.token_hex(4)}{suffix}"
         self._asked = False
         self._body: str | None = None  # None: a real 404 (or no answer)
 
@@ -304,7 +449,27 @@ def _with_query(base_url: str, params: dict[str, str]) -> str:
 
 
 _HSTS_MIN_AGE = 15_552_000  # 180 days, the shortest max-age commonly recommended
-_MAX_AGE_RE = re.compile(r"max-age\s*=\s*\"?(\d+)", re.IGNORECASE)
+# (Fifteen digits at most: thousands of them are not an age, and Python
+# refuses to make a number of them.)
+_MAX_AGE_RE = re.compile(r"max-age\s*=\s*\"?(\d{1,15})", re.IGNORECASE)
+# A source that names every host of a scheme: "https://*", "http://*:8080".
+_ANY_HOST_SOURCE_RE = re.compile(r"(?:https?|wss?)://\*(?::(?:\*|\d{1,5}))?/?")
+_SCRIPT_HASHES = ("'nonce-", "'sha256-", "'sha384-", "'sha512-")
+# A vector for a weakness rated Low whose rule carries one that scores higher.
+_LOW_CVSS = "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+# The score a severity stands for (CVSS 3.1 qualitative scale).
+_SEVERITY_BAND: dict[Severity, tuple[float, float]] = {
+    Severity.INFO: (0.0, 0.0),
+    Severity.LOW: (0.1, 3.9),
+    Severity.MEDIUM: (4.0, 6.9),
+    Severity.HIGH: (7.0, 8.9),
+    Severity.CRITICAL: (9.0, 10.0),
+}
+
+
+def _in_band(severity: Severity, vector: str) -> bool:
+    low, high = _SEVERITY_BAND[severity]
+    return low <= cvss_base_score(vector) <= high
 
 
 def _csp_directives(value: str) -> dict[str, list[str]]:
@@ -316,20 +481,13 @@ def _csp_directives(value: str) -> dict[str, list[str]]:
     return out
 
 
-def _weak_csp_policy(value: str) -> str | None:
-    """Why one policy does not hold script back, or None when it does."""
-    directives = _csp_directives(value)
-    name = "script-src" if "script-src" in directives else "default-src"
-    sources = directives.get(name)
-    if sources is None:
-        return "it sets neither script-src nor default-src, so script sources are unrestricted"
+def _loose_script_sources(sources: list[str]) -> list[str]:
+    """The sources of one script directive that let injected script run."""
     # A nonce or hash makes browsers ignore 'unsafe-inline'. Only
     # 'strict-dynamic' makes them ignore host and scheme sources as well:
     # "script-src 'nonce-x' *" still loads script from anywhere.
     strict_dynamic = "'strict-dynamic'" in sources
-    pinned = strict_dynamic or any(
-        t.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-")) for t in sources
-    )
+    pinned = strict_dynamic or any(t.startswith(_SCRIPT_HASHES) for t in sources)
     problems: list[str] = []
     if "'unsafe-inline'" in sources and not pinned:
         problems.append("'unsafe-inline'")
@@ -337,9 +495,65 @@ def _weak_csp_policy(value: str) -> str | None:
         problems.append("'unsafe-eval'")
     if not strict_dynamic:
         problems += [t for t in ("*", "http:", "https:", "data:") if t in sources]
-    if not problems:
+        # Every host of a scheme is every host: "https://*" is "https:".
+        problems += [t for t in sources if _ANY_HOST_SOURCE_RE.fullmatch(t) and t not in problems]
+    return problems
+
+
+def _weak_csp_policy(value: str) -> str | None:
+    """Why one policy does not hold script back, or None when it does."""
+    directives = _csp_directives(value)
+    name = "script-src" if "script-src" in directives else "default-src"
+    sources = directives.get(name)
+    if sources is None and "script-src-elem" not in directives:
+        return "it sets neither script-src nor default-src, so script sources are unrestricted"
+    found: list[str] = []
+    if sources is not None:
+        problems = _loose_script_sources(sources)
+        if problems:
+            found.append(f"{name} allows {', '.join(problems)}")
+    # script-src-elem, where given, is what governs <script> elements: a strict
+    # script-src beside "script-src-elem *" restricts nothing a page loads.
+    if "script-src-elem" in directives:
+        problems = _loose_script_sources(directives["script-src-elem"])
+        if problems:
+            found.append(f"script-src-elem allows {', '.join(problems)}")
+    if not found:
         return None
-    return f"{name} allows {', '.join(problems)}, so injected script still runs"
+    return f"{' and '.join(found)}, so injected script still runs"
+
+
+def _restricts_framing(csp: str) -> bool:
+    """Whether a Content-Security-Policy header says who may frame the page:
+    a frame-ancestors of 'none', 'self' or named hosts. "frame-ancestors *"
+    (or a bare scheme) names everybody, and stands in for nothing."""
+    for policy in csp.split(","):
+        sources = _csp_directives(policy).get("frame-ancestors")
+        if sources is None:
+            continue
+        if not sources:
+            return True  # an empty list is 'none'
+        if not any(
+            t == "*" or t.endswith(":") or _ANY_HOST_SOURCE_RE.fullmatch(t) for t in sources
+        ):
+            return True
+    return False
+
+
+# The values a Referrer-Policy may take. Browsers use the last one they know
+# of a list, so that a newer policy can be offered with an older fallback.
+_REFERRER_POLICIES = frozenset(
+    {
+        "no-referrer",
+        "no-referrer-when-downgrade",
+        "origin",
+        "origin-when-cross-origin",
+        "same-origin",
+        "strict-origin",
+        "strict-origin-when-cross-origin",
+        "unsafe-url",
+    }
+)
 
 
 def _weak_csp(value: str) -> str | None:
@@ -381,8 +595,8 @@ def weak_header_value(header: str, value: str) -> str | None:
             return None
         return f"{v!r} is not honored by current browsers (only DENY and SAMEORIGIN are)"
     if header == "referrer-policy":
-        policies = [p.strip() for p in low.split(",")]
-        if policies and policies[-1] == "unsafe-url":
+        known = [p.strip() for p in low.split(",") if p.strip() in _REFERRER_POLICIES]
+        if known and known[-1] == "unsafe-url":
             return "'unsafe-url' sends the full URL, query string included, to every other site"
         return None
     if header == "content-security-policy":
@@ -399,41 +613,82 @@ def _is_redirect(resp: ScopedResponse) -> bool:
     return resp.status in (301, 302, 303, 307, 308) and bool(resp.headers.get("location"))
 
 
-def _landing_page(
-    client: ScopedHttpClient, url: str, ctx: CheckContext, first: ScopedResponse
-) -> tuple[ScopedResponse, str]:
-    """The page ``url`` leads to: ``first`` itself, or what its redirects end at
-    while they stay on this origin (MAX_REDIRECT_HOPS at most). Returns the response
-    and the path it was found at ("" when there was no redirect to follow). Each
-    hop is the shared page fetch, so it is scope-checked and made once."""
-    resp, here, landed = first, url, ""
-    origin = _origin(url)
+def _same_site(a: str, b: str) -> bool:
+    """Whether two URLs are on one origin, however each writes it: the scheme
+    and host in any letter case, the default port given or left out."""
+    try:
+        pa, pb = urlsplit(a), urlsplit(b)
+        return pa.scheme.lower() == pb.scheme.lower() and _host_port(pa) == _host_port(pb)
+    except ValueError:
+        return False
+
+
+def _landing(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _Landing | None:
+    """The page ``url`` leads to: its own answer, or what its redirects end at
+    while they stay on this origin (MAX_REDIRECT_HOPS at most). None when the
+    URL itself gave no answer. Each hop is the shared page fetch, so it is
+    scope-checked and made once; where the hops led is kept for the run, so
+    every check that judges "the page a visitor gets" judges the same one."""
+    known = ctx.landings.get(url)
+    if known is not None:
+        if known.unanswered:
+            ctx.gaps.append(f"{known.unanswered} did not answer earlier in this run")
+        return known
+    first = _page(client, url, ctx)
+    if first is None:
+        return None
+    resp, here, landed, unanswered = first, url, "", ""
+    chain = [first]
     for _ in range(MAX_REDIRECT_HOPS):
         if not _is_redirect(resp):
             break
-        target = urljoin(here, resp.headers["location"])
-        if _origin(target) != origin or target == here:
+        # A Location is the target's to write, and need not be an address.
+        try:
+            target = urljoin(here, resp.headers["location"]).split("#", 1)[0]
+        except ValueError:
+            break
+        if not _same_site(target, url) or target == here:
             break  # off this site: not ours to judge (or to request)
         nxt = _page(client, target, ctx)
         if nxt is None:
+            unanswered = urlsplit(target).path or "/"
             break
         resp, here, landed = nxt, target, urlsplit(target).path or "/"
-    return resp, landed
+        chain.append(nxt)
+    found = _Landing(first, resp, here, landed, tuple(chain), unanswered)
+    ctx.landings[url] = found
+    return found
+
+
+# The headers that protect a document a browser renders. On a response that
+# is not one (an API's JSON, an image, an empty 204) they do nothing, and
+# their absence is not a finding. The others — HSTS, nosniff, the resource
+# policy — are about the connection or about any response.
+_DOCUMENT_HEADERS = frozenset(
+    {
+        "content-security-policy",
+        "x-frame-options",
+        "referrer-policy",
+        "permissions-policy",
+        "cross-origin-opener-policy",
+    }
+)
 
 
 def check_security_headers(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    first = _page(client, base_url, ctx)
-    if first is None:
+    landing = _landing(client, base_url, ctx)
+    if landing is None:
         return
     # A redirect is not a page: nothing renders it, so the headers that protect
     # a document (CSP, framing, sniffing, referrer…) mean nothing on it and
     # eight "missing header" findings about a 302 to /login are noise. The page
     # it leads to, on this site, is what a visitor gets — judge that. HSTS is
     # the exception: it is about the connection and counts on any response.
-    resp, landed = _landing_page(client, base_url, ctx, first)
+    first, resp, landed = landing.first, landing.page, landing.path
     redirect_only = _is_redirect(resp)
+    is_document = markup.looks_like_html(resp.headers.get("content-type", ""), resp.text or "")
     via = f" (reached from {urlsplit(base_url).path or '/'} by redirect)" if landed else ""
     is_https = base_url.lower().startswith("https://")
     # A policy may be given in the page instead of on the response:
@@ -441,9 +696,7 @@ def check_security_headers(
     # frame-ancestors, sandbox and reporting), so a page that carries one is
     # not a page without a policy.
     meta_csp = ""
-    if "content-security-policy" not in resp.headers and markup.looks_like_html(
-        resp.headers.get("content-type", ""), resp.text or ""
-    ):
+    if "content-security-policy" not in resp.headers and is_document:
         meta_csp = markup.parse(resp.text or "").http_equiv.get("content-security-policy", "")
     for rule in ctx.header_rules:
         if rule.requires_https and not is_https:
@@ -452,30 +705,42 @@ def check_security_headers(
         headers = first.headers if on_connection and rule.header in first.headers else resp.headers
         if redirect_only and not on_connection:
             continue  # it redirects off this site (or in a loop): no page to judge
-        # CSP frame-ancestors substitutes for X-Frame-Options.
+        if rule.header in _DOCUMENT_HEADERS and not is_document:
+            continue  # nothing a browser renders: these headers have nothing to protect
+        # CSP frame-ancestors substitutes for X-Frame-Options — when it names
+        # who may frame the page.
         csp = headers.get("content-security-policy", "")
-        if rule.header == "x-frame-options" and "frame-ancestors" in csp:
+        if rule.header == "x-frame-options" and _restricts_framing(csp):
             continue
         if rule.header in headers:
             # Present is not the same as effective: a header with a value the
             # browser ignores, or one that permits what it should block, is
             # reported under the same rule (and so the same operator tuning).
             weakness = weak_header_value(rule.header, headers[rule.header])
-            if weakness is not None:
+            if weakness is not None and _site_fact_is_new(
+                ctx, base_url, "headers", ("weak", rule.header, headers[rule.header])
+            ):
+                # No stronger than the rule for the header being absent.
+                severity = (
+                    min(rule.severity, Severity.LOW, key=_SEVERITY_ORDER.index)
+                    if rule.header != "content-security-policy"
+                    else rule.severity
+                )
                 yield RawFinding(
                     title=f"Weak security header: {rule.header}",
                     description=(
                         f"The {rule.header} header is set, but {weakness}. "
                         "It gives little of the protection it is there for."
                     ),
-                    # No stronger than the rule for the header being absent.
-                    severity=min(rule.severity, Severity.LOW, key=_SEVERITY_ORDER.index)
-                    if rule.header != "content-security-policy"
-                    else rule.severity,
+                    severity=severity,
                     confidence=Confidence.HIGH,
                     cwe=rule.cwe,
                     owasp_category=rule.owasp,
-                    cvss_vector=rule.cvss,
+                    # The rule's vector says what the header's absence is rated;
+                    # a weakness rated below that carries one that scores so.
+                    cvss_vector=rule.cvss
+                    if severity != Severity.LOW or _in_band(severity, rule.cvss)
+                    else _LOW_CVSS,
                     endpoint=urlsplit(base_url).path or "/",
                     # A distinct fingerprint from the "missing" finding for this header.
                     param=f"{rule.header} (weak value)",
@@ -484,7 +749,9 @@ def check_security_headers(
             continue
         if rule.header == "content-security-policy" and meta_csp:
             weakness = _weak_csp(meta_csp)
-            if weakness is not None:
+            if weakness is not None and _site_fact_is_new(
+                ctx, base_url, "headers", ("weak-meta", rule.header, meta_csp)
+            ):
                 yield RawFinding(
                     title=f"Weak security header: {rule.header}",
                     description=(
@@ -502,7 +769,9 @@ def check_security_headers(
                     f'{meta_csp[:300]}">{via}',
                 )
             continue
-        if rule.header not in headers:
+        if rule.header not in headers and _site_fact_is_new(
+            ctx, base_url, "headers", ("missing", rule.header)
+        ):
             yield RawFinding(
                 title=rule.effective_title,
                 description=rule.description,
@@ -526,32 +795,68 @@ def check_banner_disclosure(
     resp = _page(client, base_url, ctx)
     if resp is None:
         return
+    endpoint = urlsplit(base_url).path or "/"
     for header in ("server", "x-powered-by", "x-aspnet-version", "x-generator"):
-        value = resp.headers.get(header, "")
-        seen_cves: set[str] = set()
+        # A banner is short. What is matched is its beginning, with a version
+        # written in brackets put the way the matchers read one.
+        value = resp.headers.get(header, "")[:MAX_BANNER_CHARS]
+        if not value:
+            continue
+        readable = _BRACKETED_VERSION_RE.sub(r"\1/\2", value)
         # The versions known by heart first, then the imported NVD feed: a CVE
         # both name is reported once.
-        hits = _BUILTIN_FEED.match(value)
-        if ctx.cve_matcher is not None and value:
-            hits = hits + ctx.cve_matcher(value)
+        hits = _BUILTIN_FEED.match(readable)
+        if ctx.cve_matcher is not None:
+            hits = hits + ctx.cve_matcher(readable)
+        # One finding per product and version, listing what is known of it:
+        # a feed with forty CVEs for one nginx release describes one thing to
+        # do — upgrade it — not forty.
+        by_version: dict[tuple[str, str], list[CveHit]] = {}
         for hit in hits:
-            if hit.cve in seen_cves:
+            known = by_version.setdefault((hit.product, hit.version), [])
+            if hit.cve not in {h.cve for h in known}:
+                known.append(hit)
+        for (product, version), found in by_version.items():
+            found.sort(key=lambda h: -_SEVERITY_ORDER.index(h.severity))
+            top = found[0]
+            cves = [h.cve for h in found]
+            if not _site_fact_is_new(ctx, base_url, "banner", (header, product, version, *cves)):
                 continue
-            seen_cves.add(hit.cve)
             yield RawFinding(
-                title=f"Known-vulnerable version: {hit.needle} ({hit.cve})",
-                description=hit.summary,
-                severity=hit.severity,
+                title=f"Known-vulnerable version: {top.needle} ({top.cve}"
+                + (f" and {len(cves) - 1} more)" if len(cves) > 1 else ")"),
+                description=(
+                    top.summary
+                    if len(cves) == 1
+                    else f"The {header} header names {top.needle}, which {len(cves)} known "
+                    f"vulnerabilities affect ({', '.join(cves[:6])}{'…' if len(cves) > 6 else ''}"
+                    f"). The most severe: {top.summary}"
+                ),
+                severity=top.severity,
                 confidence=Confidence.MEDIUM,
-                cwe=hit.cwe or "CWE-1395",
+                # Filed as the outdated component, not as one of its CVEs: the
+                # finding stays the same one when the feed learns of another.
+                cwe="CWE-1395",
                 owasp_category="A06:2021",
-                cvss_vector=hit.cvss,
-                endpoint=urlsplit(base_url).path or "/",
-                param=hit.cve,
-                evidence=f"{header}: {value}",
-                cve=hit.cve,
+                cvss_vector=top.cvss,
+                endpoint=endpoint,
+                param=f"banner:{product}",
+                evidence=f"{header}: {value}"
+                + (
+                    "\n"
+                    + "\n".join(
+                        f"{h.cve} ({h.severity.value}): {h.summary[:200]}" for h in found[:8]
+                    )
+                    + (f"\n… and {len(found) - 8} more" if len(found) > 8 else "")
+                    if len(cves) > 1
+                    else ""
+                ),
+                cve=", ".join(cves),
             )
-        if value and _VERSION_RE.search(value):
+        # A protocol version in a connector's name is not the software's.
+        if _VERSION_RE.search(_PROTOCOL_VERSION_RE.sub(" ", value)) and _site_fact_is_new(
+            ctx, base_url, "banner", (header, value)
+        ):
             yield RawFinding(
                 title=f"Version disclosure in {header} header",
                 description=(
@@ -563,10 +868,23 @@ def check_banner_disclosure(
                 cwe="CWE-200",
                 owasp_category="A05:2021",
                 cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
-                endpoint=urlsplit(base_url).path or "/",
+                endpoint=endpoint,
                 param=header,
                 evidence=f"{header}: {value}",
             )
+
+
+def _error_signature(body: str, ctx: CheckContext, plain: str | None) -> tuple[str, str] | None:
+    """(the signature, the text around it) for the first error signature in
+    ``body`` that ``plain`` — the page as it is without the probe — does not
+    carry as well: a page that always says "java.lang." (a link in its menu,
+    an error reporter in its inline script) is not showing an error."""
+    for sig in ctx.wordlists.error_signatures:
+        idx = body.find(sig)
+        if idx == -1 or (plain is not None and sig in plain):
+            continue
+        return sig, body[max(0, idx - 40) : idx + 160]
+    return None
 
 
 def check_verbose_errors(
@@ -578,26 +896,34 @@ def check_verbose_errors(
     resp = _safe_get(client, probe_url)
     if resp is None:
         return
-    for sig in ctx.wordlists.error_signatures:
-        if sig in resp.text:
-            idx = resp.text.find(sig)
-            snippet = resp.text[max(0, idx - 40) : idx + 160]
-            yield RawFinding(
-                title="Verbose error message exposes internals",
-                description=(
-                    "A request to a non-existent path returned a stack trace or framework "
-                    "error, leaking implementation details."
-                ),
-                severity=Severity.MEDIUM,
-                confidence=Confidence.MEDIUM,
-                cwe="CWE-209",
-                owasp_category="A05:2021",
-                cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
-                endpoint="(non-existent path)",
-                param="",
-                evidence=f"GET {probe_path} -> HTTP {resp.status}; matched {sig!r}\n{snippet}",
-            )
-            return
+    body = resp.text or ""
+    if not any(sig in body for sig in ctx.wordlists.error_signatures):
+        return
+    # What the site's own page says too is part of the site, not of an error.
+    plain = _page(client, base_url, ctx)
+    matched = _error_signature(body, ctx, plain.text or "" if plain is not None else None)
+    if matched is None:
+        return
+    # A site that answers 200 to every path with one page (a single-page
+    # app's shell) gave that page here as well: it is not an error message.
+    if resp.status == 200 and _CatchAll(client, base_url).matches(body, probe_path):
+        return
+    sig, snippet = matched
+    yield RawFinding(
+        title="Verbose error message exposes internals",
+        description=(
+            "A request to a non-existent path returned a stack trace or framework "
+            "error, leaking implementation details."
+        ),
+        severity=Severity.MEDIUM,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-209",
+        owasp_category="A05:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        endpoint="(non-existent path)",
+        param="",
+        evidence=f"GET {probe_path} -> HTTP {resp.status}; matched {sig!r}\n{snippet}",
+    )
 
 
 def check_directory_listing(
@@ -609,7 +935,8 @@ def check_directory_listing(
         resp = _safe_get(client, url)
         if resp is None or resp.status != 200:
             continue
-        if any(sig in resp.text for sig in _DIRLIST_SIGNATURES):
+        listing = (resp.text or "").lower()
+        if any(sig in listing for sig in _DIRLIST_SIGNATURES):
             yield RawFinding(
                 title=f"Directory listing enabled at {d}",
                 description=f"The server returns an automatic index of files at {d}.",
@@ -632,28 +959,59 @@ MAX_PARAM_FINDINGS = 6
 
 def _reflection_finding(base_url: str, field: str, sent: str, hit: reflection.Reflection):
     in_page_text = hit.context == "html"
+    in_script = hit.context == "script" or hit.handler
+    if in_page_text:
+        consequence = "Markup placed in the parameter would be parsed as part of the page. "
+    elif hit.context == "script" and not hit.quote and hit.bare:
+        consequence = (
+            "It is written into the script as code, not into a string: no quote is needed "
+            "to leave it, so encoding quotes and angle brackets does not help there. "
+        )
+    elif hit.address and not (hit.quote and hit.quote in hit.raw):
+        consequence = (
+            "The value is where the address begins, so the sender chooses its scheme: a "
+            "javascript: address there runs as script when the link is followed or the form "
+            "sent, with every quote and angle bracket encoded. "
+        )
+    elif hit.context == "tag" and hit.attr:
+        consequence = (
+            "With no quotes around the value, a space ends it and what follows is read as a "
+            "new attribute — an event handler, for one. HTML encoding leaves spaces alone. "
+        )
+    elif hit.handler and not (hit.quote and hit.quote in hit.raw):
+        consequence = (
+            "The browser decodes character references in an event handler before it runs "
+            "the value as script, so HTML encoding does not keep a quote inside the "
+            "script's string. "
+        )
+    elif hit.context in ("attribute", "script") and "<" not in hit.raw:
+        consequence = (
+            "Encoding < and > alone does not help there: a quote is enough to leave "
+            "the value and add an attribute or script of the sender's choosing. "
+        )
+    else:
+        consequence = "A value crafted for that context would be parsed as markup or script. "
+    # The context was read, and what ends it came back: more than "the marker
+    # is somewhere in the body". Less sure where leaving it takes characters
+    # the probe does not carry (a comment's "-->", a space).
+    unsure = hit.context in ("comment", "text-element") or (
+        hit.context == "tag" and bool(hit.attr) and not hit.raw
+    )
     return RawFinding(
         title=f"Unescaped reflection of parameter '{field}'",
         description=(
             f"The value of '{field}' is written back into the response "
-            f"{hit.describe().split(';')[0]}, with the characters that end that context left "
-            "as they were sent. "
+            f"{hit.describe().split(';')[0]}"
             + (
-                "Markup placed in the parameter would be parsed as part of the page. "
-                if in_page_text
-                else "Encoding < and > alone does not help there: a quote is enough to leave "
-                "the value and add an attribute or script of the sender's choosing. "
-                if hit.context in ("attribute", "script") and "<" not in hit.raw
-                else "A value crafted for that context would be parsed as markup or script. "
+                ", with the characters that end that context left as they were sent. "
+                if hit.raw and not (in_script and not hit.quote and hit.bare)
+                else ". "
             )
+            + consequence
             + "This may be exploitable as reflected XSS — a human must confirm."
         ),
         severity=Severity.MEDIUM,
-        # The context was read, and the characters that end it came back: more
-        # than "the marker is somewhere in the body".
-        confidence=Confidence.LOW
-        if hit.context in ("comment", "text-element")
-        else Confidence.MEDIUM,
+        confidence=Confidence.LOW if unsure else Confidence.MEDIUM,
         cwe="CWE-79",
         owasp_category="A03:2021",
         cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
@@ -663,70 +1021,208 @@ def _reflection_finding(base_url: str, field: str, sent: str, hit: reflection.Re
     )
 
 
+def _action_link(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> bool:
+    """Whether ``base_url`` is a link that changes something each time it is
+    asked for (/cart/add?item=5), on a scan that may not change anything. A
+    parameter probe keeps the page's own parameters, so each of its requests
+    would repeat that change: the page is left alone, and the check says so."""
+    if getattr(getattr(client, "ctx", None), "allow_destructive", False):
+        return False
+    word = action_word(base_url)
+    if word is None:
+        return False
+    ctx.gaps.append(
+        f"{urlsplit(base_url).path or '/'} looks like a link that changes something when it is "
+        f'requested ("{word}"): its parameters were not probed, so that the change is not '
+        "repeated with every probe"
+    )
+    return True
+
+
+_PARAM_NAME_OK = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.[]")
+# Parameter names taken from the page itself for its probes (the planner's
+# request estimate counts them): as many as the crawl keeps for a page.
+MAX_PAGE_PARAMS = 10
+
+
+def _page_params(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> list[str]:
+    """The parameter names the page itself shows for its own address: the
+    fields of its GET forms and the query names of its links, where form or
+    link leads back to this very page (a search box that submits to the page
+    it is on, "?page=2", "?lang=de"). A site's own names are likelier to be
+    read by it than any list's. Names that belong to another address are that
+    page's — the crawl, when asked for, probes them there."""
+    page = _page(client, base_url, ctx)
+    if page is None or page.status != 200:
+        return []
+    body = page.text or ""
+    if not markup.looks_like_html(page.headers.get("content-type", ""), body):
+        return []
+    doc = markup.parse(body)
+    own_path = urlsplit(base_url).path or "/"
+    found: list[str] = []
+
+    def note(ref: str, names: list[str]) -> None:
+        target = _resource_url(base_url, doc, ref or base_url)
+        if target is None or not _same_site(target, base_url):
+            return
+        try:
+            parts = urlsplit(target)
+            names = [*(n for n, _ in parse_qsl(parts.query, keep_blank_values=True)), *names]
+        except ValueError:
+            return
+        if (parts.path or "/") != own_path:
+            return
+        for name in names:
+            if (
+                name
+                and len(name) <= 100
+                and set(name) <= _PARAM_NAME_OK
+                and name not in found
+                and len(found) < MAX_PAGE_PARAMS
+            ):
+                found.append(name)
+
+    note(base_url, [])  # the names the address itself carries
+    for form in doc.forms:
+        if form.method == "GET":
+            note(form.action, list(form.fields))
+    for href in doc.links[:2000]:
+        note(href, [])
+    return found
+
+
+def _with_page_params(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext, listed: tuple[str, ...]
+) -> list[str]:
+    """The parameter names to probe on a page: the list's, then the page's own."""
+    return [*listed, *(n for n in _page_params(client, base_url, ctx) if n not in listed)]
+
+
 def check_input_reflection(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
     """One benign value per parameter — a marker and the characters that end a
-    context (no script) — and three readings of the answer: where the value
+    context (no script) — and four readings of the answer: where the value
     was written back and what of it survived; whether a database complained
-    about the quote; whether the server fell over."""
-    marker = f"rsRefl{secrets.token_hex(3)}"
+    about the quote; whether the page showed a stack trace; whether the server
+    fell over."""
+    if _action_link(client, base_url, ctx):
+        return
+    # All lower case, and looked for in any case: an application that
+    # lower-cases what it echoes (or shouts it) has changed no letter of it.
+    marker = f"rsrefl{secrets.token_hex(3)}"
     probe = reflection.probe(marker)
     endpoint = urlsplit(base_url).path or "/"
     reported = 0
-    for field in ctx.wordlists.reflection_params:
-        if reported >= MAX_PARAM_FINDINGS:
-            return
-        url = _with_query(base_url, {field: probe})
-        resp = _safe_get(client, url)
-        if resp is None:
-            continue
-        body = resp.text or ""
-        # Echoed into JSON or plain text is not script injection; keep looking.
-        if marker in body and _is_markup(resp):
-            hit = reflection.worst(reflection.find(body, marker))
-            if hit is not None:
-                reported += 1
-                yield _reflection_finding(base_url, field, probe, hit)
-        # A database error that the page does not show without the probe: the
-        # quote reached the query text.
-        db_error = reflection.database_error(body)
-        if db_error is not None:
-            plain = _page(client, base_url, ctx)
-            if plain is not None and reflection.database_error(plain.text or "") is None:
-                dbms, line = db_error
-                reported += 1
-                yield RawFinding(
-                    title=f"Parameter '{field}' causes a database error (possible SQL injection)",
-                    description=(
-                        f"A quote character in '{field}' made the page show a syntax error from "
-                        f"{dbms}, which it does not show otherwise. The value is then being "
-                        "placed into the text of a query rather than passed as a parameter — "
-                        "the condition SQL injection needs. Nothing was sent beyond the quote: "
-                        "a human must confirm what can be done with it."
-                    ),
-                    severity=Severity.HIGH,
-                    confidence=Confidence.MEDIUM,
-                    cwe="CWE-89",
-                    owasp_category="A03:2021",
-                    # AC:H: seen, not exploited.
-                    cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-                    endpoint=endpoint,
-                    param=field,
-                    evidence=(
-                        f"Sent {field}={probe!r} -> HTTP {resp.status}; the response carries a "
-                        f"syntax error from {dbms} that the page without the parameter does "
-                        f"not:\n{line}"
-                    ),
-                )
-                continue  # the error is the finding; the status adds nothing
-        if resp.status >= 500:
+    cut: list[str] = []
+    # What any request carrying the probe is answered with, whatever the
+    # parameter (a filter in front that refuses a quote): asked once, the
+    # first time a probe gets an error, with a parameter that cannot exist.
+    control_asked = control_failed = control_trace = False
+    try:
+        for field in _with_page_params(client, base_url, ctx, ctx.wordlists.reflection_params):
+            if reported >= MAX_PARAM_FINDINGS:
+                return
+            url = _with_query(base_url, {field: probe})
+            resp = _probe_page(client, url, cut)
+            if resp is None:
+                continue
+            body = resp.text or ""
+            # Echoed into JSON or plain text is not script injection; keep looking.
+            if marker in body.lower() and _is_markup(resp):
+                hit = reflection.worst(reflection.find(body, marker))
+                if hit is not None:
+                    reported += 1
+                    yield _reflection_finding(base_url, field, probe, hit)
+            # A database error that the page does not show without the probe: the
+            # quote reached the query text.
+            db_error = reflection.database_error(body)
+            if db_error is not None:
+                plain = _page(client, base_url, ctx)
+                if plain is not None and reflection.database_error(plain.text or "") is None:
+                    dbms, line = db_error
+                    reported += 1
+                    yield RawFinding(
+                        title=(
+                            f"Parameter '{field}' causes a database error (possible SQL injection)"
+                        ),
+                        description=(
+                            f"A quote character in '{field}' made the page show a syntax error "
+                            f"from {dbms}, which it does not show otherwise. The value is then "
+                            "being placed into the text of a query rather than passed as a "
+                            "parameter — the condition SQL injection needs. Nothing was sent "
+                            "beyond the quote: a human must confirm what can be done with it."
+                        ),
+                        severity=Severity.HIGH,
+                        confidence=Confidence.MEDIUM,
+                        cwe="CWE-89",
+                        owasp_category="A03:2021",
+                        # AC:H: seen, not exploited.
+                        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+                        endpoint=endpoint,
+                        param=field,
+                        evidence=(
+                            f"Sent {field}={probe!r} -> HTTP {resp.status}; the response "
+                            f"carries a syntax error from {dbms} that the page without the "
+                            f"parameter does not:\n{line}"
+                        ),
+                    )
+                    continue  # the error is the finding; the status adds nothing
+            failed = resp.status >= 500
+            shows_error = any(sig in body for sig in ctx.wordlists.error_signatures)
+            if not failed and not shows_error:
+                continue
             # Only if the page works without the probe: one that answers 503 to
             # everyone is down, not tripped up by a quote in a parameter.
             plain = _page(client, base_url, ctx)
             if plain is None or plain.status >= 500:
                 continue
+            trace = _error_signature(body, ctx, plain.text or "")
+            if not failed and trace is None:
+                continue
+            if not control_asked:
+                control_asked = True
+                absent = f"rs-absent-{secrets.token_hex(4)}"
+                control = _probe_page(client, _with_query(base_url, {absent: probe}), cut)
+                if control is not None:
+                    control_failed = control.status >= 500
+                    control_trace = (
+                        _error_signature(control.text or "", ctx, plain.text or "") is not None
+                    )
+                    if (failed and control_failed) or (trace is not None and control_trace):
+                        reported += 1
+                        yield _any_parameter_error(
+                            base_url, absent, probe, control, control_trace, ctx
+                        )
+            # Said once, for the request, when a made-up parameter is answered
+            # the same way: it is not this parameter's doing.
+            if control_trace if trace is not None else control_failed:
+                continue
             reported += 1
+            if trace is not None:
+                sig, snippet = trace
+                yield RawFinding(
+                    title=f"Verbose error message exposes internals: parameter '{field}'",
+                    description=(
+                        f"Supplying special characters in '{field}' made the page answer with "
+                        "a stack trace or framework error that it does not show otherwise. "
+                        "The message gives away implementation details, and the value "
+                        "reached code that did not expect it — a human must confirm what "
+                        "else it can be made to do."
+                    ),
+                    severity=Severity.MEDIUM,
+                    confidence=Confidence.MEDIUM,
+                    cwe="CWE-209",
+                    owasp_category="A05:2021",
+                    cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                    endpoint=endpoint,
+                    param=field,
+                    evidence=(
+                        f"Sent {field}={probe!r} -> HTTP {resp.status}; matched {sig!r}\n{snippet}"
+                    ),
+                )
+                continue
             yield RawFinding(
                 title=f"Parameter '{field}' triggers a server error",
                 description=(
@@ -742,21 +1238,80 @@ def check_input_reflection(
                 param=field,
                 evidence=f"Sent {field}={probe!r}; server returned HTTP {resp.status}.",
             )
+    finally:
+        _say_cut(ctx, cut)
+
+
+def _any_parameter_error(
+    base_url: str,
+    absent: str,
+    probe: str,
+    control: ScopedResponse,
+    with_trace: bool,
+    ctx: CheckContext,
+) -> RawFinding:
+    """The one finding for a site that answers the probe with an error in
+    whatever parameter it arrives — a parameter that does not exist included.
+    That is the request being refused or mishandled as a whole (a filter in
+    front of the application, as a rule), not a flaw in each parameter."""
+    shown = _error_signature(control.text or "", ctx, None) if with_trace else None
+    return RawFinding(
+        title="Verbose error message exposes internals: special characters in any parameter"
+        if shown is not None
+        else "Special characters in any parameter trigger a server error",
+        description=(
+            "A request carrying a quote and angle brackets is answered with "
+            + (
+                "a stack trace or framework error"
+                if shown is not None
+                else f"HTTP {control.status}"
+            )
+            + " whichever parameter carries them — one the application cannot know included. "
+            "That is usually a filter in front of the application refusing the request; where "
+            "it is the application itself, every parameter shares one unhandled error. It is "
+            "reported once, for the request, and the parameters are not each blamed for it."
+        ),
+        severity=Severity.MEDIUM if shown is not None else Severity.LOW,
+        confidence=Confidence.LOW,
+        cwe="CWE-209" if shown is not None else "CWE-20",
+        owasp_category="A05:2021" if shown is not None else "A03:2021",
+        cvss_vector=(
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+            if shown is not None
+            else "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"
+        ),
+        endpoint=urlsplit(base_url).path or "/",
+        param="(any parameter)",
+        evidence=(
+            f"Sent {absent}={probe!r} (a parameter name made up for this request) -> "
+            f"HTTP {control.status}"
+            + (f"; matched {shown[0]!r}\n{shown[1]}" if shown is not None else "")
+        ),
+    )
+
+
+def _max_age(attrs: dict[str, str]) -> int | None:
+    """A cookie's Max-Age in seconds, or None when it has none a browser
+    would read (not a number: the attribute is ignored)."""
+    value = attrs.get("max-age", "")
+    if not re.fullmatch(r"-?\d{1,18}", value):
+        return None
+    return int(value)
 
 
 def _already_expired(attrs: dict[str, str]) -> bool:
     """A cookie sent with an ``Expires`` in the past is being removed (the usual
     way: ``Expires=Thu, 01 Jan 1970 00:00:00 GMT``), unless ``Max-Age`` — which
     takes precedence — says otherwise."""
-    if "max-age" in attrs or not attrs.get("expires"):
+    if _max_age(attrs) is not None or not attrs.get("expires"):
         return False
     try:
         when = parsedate_to_datetime(attrs["expires"])
-    except (TypeError, ValueError):
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        return when < datetime.now(UTC)
+    except (TypeError, ValueError, OverflowError):
         return False
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=UTC)
-    return when < datetime.now(UTC)
 
 
 def _cookie_gaps(cookie: str, on_https: bool) -> tuple[str, list[str]] | None:
@@ -773,7 +1328,8 @@ def _cookie_gaps(cookie: str, on_https: bool) -> tuple[str, list[str]] | None:
         key, _, val = part.partition("=")
         if key.strip():
             attrs[key.strip().lower()] = val.strip().lower()
-    if not value.strip() or attrs.get("max-age") == "0" or _already_expired(attrs):
+    age = _max_age(attrs)
+    if not value.strip() or (age is not None and age <= 0) or _already_expired(attrs):
         return None  # a deletion, not a session being issued
     missing = [
         label
@@ -785,7 +1341,7 @@ def _cookie_gaps(cookie: str, on_https: bool) -> tuple[str, list[str]] | None:
     elif attrs["samesite"] == "none" and "secure" not in attrs:
         missing.append("SameSite=None requires Secure")
     # Over plain HTTP a Secure cookie could never be set; don't ask for one.
-    if not on_https and "Secure" in missing and name.startswith(("__Host-", "__Secure-")):
+    if not on_https and "Secure" in missing:
         missing.remove("Secure")
     # A name prefix is a promise the browser holds the cookie to: one that
     # breaks it is refused outright, and the protection the prefix was chosen
@@ -798,25 +1354,65 @@ def _cookie_gaps(cookie: str, on_https: bool) -> tuple[str, list[str]] | None:
     return (name, missing) if missing else None
 
 
+_COOKIE_FLAGS = ("Secure", "HttpOnly", "SameSite")
+
+
+def _cookie_line(name: str, missing: list[str]) -> str:
+    """One cookie's gaps as evidence: its name and what it lacks — never its
+    value. Worded so that a name such as "csrftoken" or "auth_token" does not
+    read as a secret being assigned, which the redactor would strike out."""
+    flags = [m for m in missing if m in _COOKIE_FLAGS]
+    other = [m for m in missing if m not in _COOKIE_FLAGS]
+    said = [f"lacks {', '.join(flags)}"] if flags else []
+    return f'cookie "{name}" ' + "; ".join([*said, *other])
+
+
+def _cookie_cwe(missing: list[str]) -> str:
+    """The weakness a cookie finding is filed under: that of the most serious
+    protection missing — Secure, then HttpOnly, then SameSite."""
+    if "HttpOnly" in missing and "Secure" not in missing:
+        return "CWE-1004"
+    if "SameSite" in missing and "Secure" not in missing:
+        return "CWE-1275"
+    return "CWE-614"
+
+
 def check_insecure_cookies(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
-    resp = _page(client, base_url, ctx)
-    if resp is None:
-        return
-    raw = resp.headers.get("set-cookie", "")
-    if not raw:
+    landing = _landing(client, base_url, ctx)
+    if landing is None:
         return
     on_https = base_url.lower().startswith("https://")
+    # (where it was set, the Set-Cookie value): the URL's own answer and every
+    # page its redirects lead through — a site whose "/" sends the visitor to
+    # /login sets its session cookie there — and, on an authenticated scan,
+    # what the login itself set: the session cookie, of all cookies the one
+    # that matters, is never set again on a page the scan reads. (Once per
+    # run, with the first page the check visits: the login is the site's.)
+    seen: list[tuple[str, str]] = []
+    for resp in landing.chain:
+        seen += [("", c) for c in split_set_cookie(resp.headers.get("set-cookie", ""))]
+    at_login = getattr(getattr(client, "auth", None), "login_set_cookies", None) or ()
+    if at_login and "login-cookies" not in ctx.once:
+        ctx.once.add("login-cookies")
+        for raw in at_login:
+            seen += [(" (set at login)", c) for c in split_set_cookie(str(raw))]
     # Each cookie is judged on its own: one well-flagged cookie must not hide a
     # bare session cookie set in the same response.
-    gaps = [g for g in (_cookie_gaps(c, on_https) for c in split_set_cookie(raw)) if g]
+    gaps: list[tuple[str, list[str], str]] = []
+    for where, cookie in seen:
+        gap = _cookie_gaps(cookie, on_https)
+        if gap is None or any(g[0] == gap[0] and g[1] == gap[1] for g in gaps):
+            continue
+        if _site_fact_is_new(ctx, base_url, "cookies", (gap[0], *gap[1])):
+            gaps.append((*gap, where))
     if not gaps:
         return
-    missing = sorted({m for _, ms in gaps for m in ms})
+    missing = sorted({m for _, ms, _ in gaps for m in ms})
     # Missing Secure on an HTTPS origin is the worst case (cleartext leak).
     sev = Severity.MEDIUM if (on_https and "Secure" in missing) else Severity.LOW
-    names = ", ".join(name for name, _ in gaps)
+    names = ", ".join(name for name, _, _ in gaps)
     yield RawFinding(
         title="Cookie set without Secure/HttpOnly/SameSite flags",
         description=(
@@ -826,7 +1422,7 @@ def check_insecure_cookies(
         ),
         severity=sev,
         confidence=Confidence.HIGH,
-        cwe="CWE-614",
+        cwe=_cookie_cwe(missing),
         owasp_category="A05:2021",
         cvss_vector=(
             "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
@@ -836,15 +1432,83 @@ def check_insecure_cookies(
         endpoint=urlsplit(base_url).path or "/",
         param="set-cookie",
         # Names and gaps only; a cookie's value is a credential and stays out.
-        evidence="\n".join(f"Set-Cookie {name}: missing {', '.join(ms)}" for name, ms in gaps[:20]),
+        evidence="\n".join(_cookie_line(name, ms) + where for name, ms, where in gaps[:20]),
     )
+
+
+# Made-up names asked for in one run to learn what the server gives for a
+# file that is not there (the planner's request estimate counts them).
+MAX_SENSITIVE_CATCH_ALLS = 8
+
+_ENV_LINE_RE = re.compile(r"(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_.]{0,80}[ \t]*=")
+_HTPASSWD_LINE_RE = re.compile(r"(?m)^[^\s:<>]{1,80}:(?:\$|\{SHA\}|[A-Za-z0-9./]{13}\s*$)")
+_INI_LINE_RE = re.compile(r"(?m)^[ \t]*[@/A-Za-z_][^\s=<>]{0,120}[ \t]*=")
+_GIT_LOG_LINE_RE = re.compile(r"(?m)^[0-9a-f]{40} [0-9a-f]{40} ")
+_YAML_LINE_RE = re.compile(r"(?m)^[ \t]*-?[ \t]*[A-Za-z_][\w.-]{0,80}:(?:[ \t]|$)")
+
+
+def _looks_like_the_file(path: str, content_type: str, body: str) -> bool:
+    """Whether a 200 for a sensitive path that has no signature of its own
+    holds what such a file holds. "Any answer that is not HTML" took a
+    firewall's one-line refusal for eight exposed files."""
+    if not body.strip() or markup.looks_like_html(content_type, body):
+        return False
+    start = body.lstrip()[:1]
+    leaf = path.rsplit("/", 1)[-1].lower()
+    if leaf == ".ds_store":
+        return "Bud1" in body[:64]  # the file's magic
+    if start == "<":
+        return False  # markup of some kind: an error fragment, not a dotfile
+    if leaf.startswith(".env"):
+        return _ENV_LINE_RE.search(body) is not None
+    if leaf == ".htpasswd":
+        return _HTPASSWD_LINE_RE.search(body) is not None
+    if leaf == ".npmrc":
+        return _INI_LINE_RE.search(body) is not None
+    if path.lower().endswith("/logs/head"):
+        return _GIT_LOG_LINE_RE.search(body) is not None
+    if leaf.endswith(".json"):
+        if start not in "{[":
+            return False
+        try:
+            json.loads(body)
+        except ValueError:
+            # Not the whole of it, perhaps: a long file is read in part.
+            return len(body) >= 32 * 1024
+        return True
+    if leaf.endswith((".yml", ".yaml")):
+        return start not in "{[" and _YAML_LINE_RE.search(body) is not None
+    return True
+
+
+def _absent_twin(path: str, token: str) -> str:
+    """A path that cannot exist, shaped like ``path``: the same directory, a
+    leading dot where it has one, the same extension. A server (or what stands
+    in front of it) may treat dot-names, or one directory, or one file type
+    differently from everything else."""
+    directory, _, leaf = path.rpartition("/")
+    dot = "." if leaf.startswith(".") else ""
+    rest = leaf[1:] if dot else leaf
+    extension = "." + rest.rsplit(".", 1)[1] if "." in rest else ""
+    return f"{directory}/{dot}riftscope-absent-{token}{extension}"
 
 
 def check_sensitive_files(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
     parts = urlsplit(base_url)
-    catch_all = _CatchAll(client, base_url, ".txt")
+    token = secrets.token_hex(4)
+    # What the server answers for a made-up name of each shape, asked on first
+    # need. Past the allowance, the first one asked for stands in for the rest.
+    catch_alls: dict[str, _CatchAll] = {}
+
+    def catch_all_for(path: str) -> _CatchAll:
+        twin = _absent_twin(path, token)
+        if twin not in catch_alls and len(catch_alls) >= MAX_SENSITIVE_CATCH_ALLS:
+            twin = next(iter(catch_alls))
+        if twin not in catch_alls:
+            catch_alls[twin] = _CatchAll(client, base_url, path=twin)
+        return catch_alls[twin]
 
     for path, signature in ctx.wordlists.sensitive_files:
         url = urlunsplit((parts.scheme, parts.netloc, path, "", ""))
@@ -855,29 +1519,32 @@ def check_sensitive_files(
         if signature is not None:
             if signature not in body:
                 continue
-        else:
-            # No signature: accept any non-empty, non-HTML 200 so an app's catch-all
-            # HTML page (which serves a 200 for every path) doesn't false-positive.
-            head = body[:256].lower()
-            if not body.strip() or "<html" in head or "<!doctype" in head:
-                continue
-        # The page this server gives for any path is not this file — signature
-        # or not: a shell that says "Our services:" is not a docker-compose.yml,
-        # and an API's "not found" JSON is not eleven exposed secrets.
-        if catch_all.matches(body, path):
+        elif not _looks_like_the_file(path, resp.headers.get("content-type", ""), body):
+            continue
+        # The page this server gives for any such path is not this file —
+        # signature or not: a shell that says "Our services:" is not a
+        # docker-compose.yml, and an API's "not found" JSON, or a firewall's
+        # refusal of every dot-name, is not eleven exposed secrets.
+        if catch_all_for(path).matches(body, path):
             continue
         matched = f"; contains {signature!r}" if signature is not None else ""
+        severity = SENSITIVE_FILE_SEVERITY.get(path.lower(), Severity.HIGH)
         yield RawFinding(
             title=f"Sensitive file exposed: {path}",
             description=(
                 f"{path} is reachable and returns its real contents. Such files routinely "
                 "leak credentials, source, or VCS history and should never be web-served."
             ),
-            severity=Severity.HIGH,
+            severity=severity,
             confidence=Confidence.MEDIUM,
             cwe="CWE-538",
             owasp_category="A05:2021",
-            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            # A vector that says what the severity says: not every file that
+            # should not be served holds a secret.
+            cvss_vector={
+                Severity.MEDIUM: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                Severity.LOW: "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+            }.get(severity, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"),
             endpoint=path,
             param="",
             # Never the contents: this file is the secret.
@@ -915,11 +1582,19 @@ _REFRESH_RE = re.compile(
     r"^\s{0,8}[\d.]{0,8}\s{0,8}[;,]?\s{0,8}(?:url\s{0,8}=\s{0,8})?['\"]?\s{0,8}" + _MARKER_URL,
     re.IGNORECASE,
 )
-_SCRIPT_REDIRECT_RE = re.compile(
+_LOCATION_SINK = (
     r"(?:location(?:\.href)?\s{0,8}=|location\.(?:replace|assign)\s{0,8}\(|window\.open\s{0,8}\()"
-    r"\s{0,8}[\"']" + _MARKER_URL,
+)
+_SCRIPT_REDIRECT_RE = re.compile(
+    _LOCATION_SINK + r"\s{0,8}[\"']" + _MARKER_URL,
     re.IGNORECASE,
 )
+# The marker address kept in a variable first: ``var dest = "https://…";``.
+# Whether the page then goes there depends on what it does with the variable.
+# (Found from the address backwards: a pattern that starts at every word of a
+# long script can be made to take seconds.)
+_QUOTED_MARKER_RE = re.compile(r"[\"']" + _MARKER_URL, re.IGNORECASE)
+_ASSIGNED_NAME_RE = re.compile(r"([A-Za-z_$][\w$]{0,40})\s{0,8}[=:]\s{0,8}$")
 # Forms of an off-site address that pass a check for "starts with /": the
 # browser reads both as another host. Tried only on a parameter that turned
 # out to steer a redirect, and on this many of them per page.
@@ -936,8 +1611,38 @@ def _client_redirect(resp: ScopedResponse) -> str:
     refresh = markup.parse(text).http_equiv.get("refresh", "")[:2000]
     if _REFRESH_RE.match(refresh):
         return f'<meta http-equiv="refresh" content="{refresh[:160]}">'
+    # A script may write the address with its slashes escaped ("https:\/\/…",
+    # as json_encode does): to the browser that is the same string.
+    text = text.replace("\\/", "/")
     m = _SCRIPT_REDIRECT_RE.search(text)
     return text[m.start() : m.end() + 20].strip()[:200] if m is not None else ""
+
+
+def _indirect_redirect(resp: ScopedResponse) -> str:
+    """The piece of a page's script that puts the marker address in a variable
+    and then sets the location from that variable ("" when it does neither).
+    Two statements read apart, not a script understood: a weaker sign than
+    the address written straight into the assignment."""
+    text = resp.text or ""
+    if not (200 <= resp.status < 300) or not _is_markup(resp) or _REDIRECT_MARKER not in text:
+        return ""
+    text = text.replace("\\/", "/")
+    for _, m in zip(range(20), _QUOTED_MARKER_RE.finditer(text), strict=False):
+        named = _ASSIGNED_NAME_RE.search(text[max(0, m.start() - 60) : m.start()])
+        if named is None:
+            continue
+        name = named.group(1)
+        if name.lower() in ("href", "location"):
+            continue  # that is the direct form, read by _client_redirect
+        sink = re.search(
+            _LOCATION_SINK + r"\s{0,8}" + re.escape(name) + r"(?![\w$])",
+            text[m.end() : m.end() + 20_000],
+            re.IGNORECASE,
+        )
+        if sink is not None:
+            assigned = f"{named.group().strip()} {text[m.start() : m.end() + 20].strip()}"
+            return f"{assigned[:120]} … {sink.group().strip()[:80]}"
+    return ""
 
 
 def check_open_redirect(
@@ -974,10 +1679,13 @@ def check_open_redirect(
             evidence=f"GET ?{field}={sent} -> {evidence}",
         )
 
-    for field in ctx.wordlists.redirect_params:
+    if _action_link(client, base_url, ctx):
+        return
+    cut: list[str] = []
+    for field in _with_page_params(client, base_url, ctx, ctx.wordlists.redirect_params):
         if reported >= MAX_PARAM_FINDINGS:
-            return
-        resp = _safe_get(client, _with_query(base_url, {field: target}))
+            break
+        resp = _probe_page(client, _with_query(base_url, {field: target}), cut)
         if resp is None:
             continue
         location = resp.headers.get("location", "")
@@ -989,6 +1697,18 @@ def check_open_redirect(
                 f"issue an HTTP {resp.status} redirect to it",
                 f"HTTP {resp.status}; Location: {location[:200]}",
                 Confidence.HIGH,
+            )
+            continue
+        # A Refresh header is the meta refresh, sent as a header.
+        refresh = resp.headers.get("refresh", "")[:2000]
+        if 200 <= resp.status < 300 and _REFRESH_RE.match(refresh):
+            reported += 1
+            yield finding(
+                field,
+                target,
+                "answer with a Refresh header that sends the browser there",
+                f"HTTP {resp.status}; Refresh: {refresh[:200]}",
+                Confidence.MEDIUM,
             )
             continue
         snippet = _client_redirect(resp)
@@ -1003,6 +1723,19 @@ def check_open_redirect(
                 Confidence.MEDIUM,
             )
             continue
+        snippet = _indirect_redirect(resp)
+        if snippet:
+            reported += 1
+            yield finding(
+                field,
+                target,
+                "answer with a page whose script keeps the address in a variable and then "
+                "sets the location from it — read from the script's text, not by running it: "
+                "a human must confirm that the page does go there",
+                f"HTTP {resp.status}; the page's script: {snippet}",
+                Confidence.LOW,
+            )
+            continue
         if _is_redirect(resp) and len(steering) < MAX_REDIRECT_BYPASS_PARAMS:
             # It redirects — somewhere on this site. Because of the parameter?
             # Only if the page does not redirect anyway (asked once).
@@ -1012,7 +1745,8 @@ def check_open_redirect(
             if not redirects_anyway:
                 steering.append(field)
 
-    for field in steering:
+    _say_cut(ctx, cut)
+    for field in steering if reported < MAX_PARAM_FINDINGS else ():
         for form in _REDIRECT_BYPASSES:
             resp = _safe_get(client, _with_query(base_url, {field: form}))
             if resp is None:
@@ -1089,7 +1823,9 @@ def check_cors_misconfig(
                 if credentialed
                 else " Without credentials this exposes only what an anonymous visitor can see."
             ),
-            Severity.HIGH if credentialed else Severity.MEDIUM,
+            # Without credentials, echoing every origin grants what "*" grants:
+            # rated as the wildcard is.
+            Severity.HIGH if credentialed else Severity.LOW,
             "origin",
             f"Sent Origin: {foreign} -> Access-Control-Allow-Origin: {acao}{with_creds}",
         )
@@ -1127,7 +1863,7 @@ def check_cors_misconfig(
         "The server allows Origin: null. Any page can send that origin from a sandboxed "
         "iframe, so it is as broad as trusting every site."
         + (" With credentials allowed, signed-in responses are readable." if credentialed else ""),
-        Severity.HIGH if credentialed else Severity.MEDIUM,
+        Severity.HIGH if credentialed else Severity.LOW,
         "origin-null",
         f"Sent Origin: null -> Access-Control-Allow-Origin: {acao}{with_creds}",
     )
@@ -1291,6 +2027,18 @@ def check_http_methods(
         )
 
 
+def _in_scope(client: ScopedHttpClient, url: str) -> bool:
+    """Whether ``url`` names a host and port this scan may ask — so that a
+    redirect leading elsewhere is not followed into a refusal. (The egress
+    policy decides every request all the same; this only saves asking.)"""
+    scope = getattr(client, "ctx", None)
+    if scope is None:
+        return True
+    if normalize_host(urlsplit(url).hostname or "") not in scope.allowed_hosts:
+        return False
+    return scope.allowed_ports is None or url_port(url) in scope.allowed_ports
+
+
 def check_transport_security(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
@@ -1337,6 +2085,35 @@ def check_transport_security(
     if resp is None:
         return  # port 80 closed or filtered: nothing is served in cleartext
     location = resp.headers.get("location", "")
+    via = ""
+    if 300 <= resp.status < 400 and location.lower().startswith("http://"):
+        # Still cleartext — to the site's canonical name first, as a rule
+        # (host -> www.host), which then goes on to HTTPS. Followed once, on a
+        # host this scan may ask; elsewhere it is not ours to follow, and
+        # where it ends is not known.
+        try:
+            onward = urljoin(plain, location)
+            onward_host = urlsplit(onward).netloc
+            in_scope = _in_scope(client, onward)
+        except ValueError:
+            onward, onward_host, in_scope = "", "", False
+        if onward and onward != plain:
+            if not in_scope:
+                ctx.gaps.append(
+                    f"{plain} redirects to {onward_host[:120]}, which is outside this scan's "
+                    "scope: whether that leads on to HTTPS was not followed"
+                )
+                return
+            nxt = _safe_get(client, onward)
+            if nxt is None:
+                ctx.gaps.append(
+                    f"{plain} redirects to {onward[:120]}, which did not answer: whether "
+                    "that leads on to HTTPS is not known"
+                )
+                return
+            via = f"GET {plain} -> HTTP {resp.status}; Location: {location[:200]}\n"
+            plain, resp = onward, nxt
+            location = resp.headers.get("location", "")
     if 300 <= resp.status < 400 and location.lower().startswith("https://"):
         return
     if resp.status >= 400:
@@ -1355,7 +2132,7 @@ def check_transport_security(
         cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N",
         endpoint=endpoint,
         param="http-redirect",
-        evidence=f"GET {plain} -> HTTP {resp.status}"
+        evidence=f"{via}GET {plain[:200]} -> HTTP {resp.status}"
         + (f"; Location: {location[:200]}" if location else "; no redirect"),
     )
 
@@ -1366,19 +2143,25 @@ def check_transport_security(
 WELL_KNOWN_REQUESTS = 3
 _NO_IMPACT_CVSS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"
 # Path words that say "not for the public". Matched against whole path segments
-# (and as the start of one), so "/latest/" is not "test" and "/blog/" is not "log".
+# and the whole words of one, so "/latest/" is not "test", "/blog/" is not "log"
+# and "/secretary-of-state/" is not "secret".
 _ROBOTS_SENSITIVE = frozenset(
     {
         "admin", "administrator", "backup", "backups", "bak", "config", "conf", "private",
         "secret", "secrets", "internal", "staging", "debug", "tmp", "temp", "old", "logs",
         "log", "db", "database", "sql", "dump", "dumps", "passwords", "credentials", ".git",
         ".svn", ".env", "phpmyadmin", "cgi-bin", "install", "setup", "console", "wp-admin",
-        "phpinfo", "server-status", "actuator", "export", "exports", "keys",
+        "phpinfo", "server-status", "actuator", "export", "exports", "keys", "admins",
+        "administration",
     }
 )  # fmt: skip
-_ROBOTS_SENSITIVE_PREFIXES = ("admin", "backup", "secret", "private", "internal")
 _ROBOTS_RULE_RE = re.compile(r"^\s*(dis)?allow\s*:\s*(\S+)", re.IGNORECASE)
 _PATH_TOKEN_RE = re.compile(r"[/?&=*$]+")
+# The words of one segment: /db_backup.sql is "db", "backup" and "sql".
+_PATH_WORD_RE = re.compile(r"[^a-z0-9]+")
+# Segments of more words than this are prose (an article's address), where
+# "setup" or "old" is a word of the title and not what the place is.
+_MAX_NAME_WORDS = 3
 
 
 def _origin(base_url: str) -> str:
@@ -1398,6 +2181,39 @@ def _is_security_txt(resp: ScopedResponse) -> bool:
     return any(line.strip().lower().startswith("contact:") for line in resp.text.splitlines())
 
 
+def _names_something_sensitive(path: str) -> bool:
+    """Whether a robots.txt path names a place that is "not for the public":
+    one of its segments whole (".git", "wp-admin"), or one of the words a
+    segment is made of (/db_backup.sql, /site.bak, /old-site/). Whole words
+    only — "secretary" is not "secret" — and only in a name: a pattern
+    ("/*.sql$") names no place."""
+    path = path.lower()
+    if any(t in _ROBOTS_SENSITIVE for t in _PATH_TOKEN_RE.split(path) if t):
+        return True
+    for segment in path.split("?", 1)[0].split("/"):
+        if not segment or "*" in segment or "$" in segment:
+            continue
+        words = [w for w in _PATH_WORD_RE.split(segment) if w]
+        if len(words) <= _MAX_NAME_WORDS and any(w in _ROBOTS_SENSITIVE for w in words):
+            return True
+    return False
+
+
+def _security_txt_expiry(body: str) -> datetime | None:
+    """When a security.txt says it stops being valid (RFC 9116 ``Expires``),
+    or None when it does not say, or not readably."""
+    for line in body.splitlines():
+        name, _, value = line.partition(":")
+        if name.strip().lower() != "expires":
+            continue
+        try:
+            when = datetime.fromisoformat(value.strip()[:40])
+        except ValueError:
+            return None
+        return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+    return None
+
+
 def sensitive_robots_paths(body: str) -> list[str]:
     """The Allow/Disallow rules of a robots.txt that point at sensitive-looking
     places, as written (``Disallow: /admin/``), without repeats."""
@@ -1407,8 +2223,7 @@ def sensitive_robots_paths(body: str) -> list[str]:
         if m is None:
             continue
         path = m.group(2)
-        tokens = [t.lower() for t in _PATH_TOKEN_RE.split(path) if t]
-        if any(t in _ROBOTS_SENSITIVE or t.startswith(_ROBOTS_SENSITIVE_PREFIXES) for t in tokens):
+        if _names_something_sensitive(path[:2000]):
             rule = f"{'Disallow' if m.group(1) else 'Allow'}: {path[:200]}"
             if rule not in hits:
                 hits.append(rule)
@@ -1431,6 +2246,26 @@ def check_well_known_files(
         answered = True
         if _is_security_txt(resp):
             published = True
+            expiry = _security_txt_expiry(resp.text or "") if resp.status == 200 else None
+            if expiry is not None and expiry < datetime.now(UTC):
+                yield RawFinding(
+                    title="security.txt has expired",
+                    description=(
+                        f"The site's security.txt says it was valid until {expiry.date()}. "
+                        "RFC 9116 tells a researcher not to rely on an expired file: the "
+                        "contact in it may no longer be read, so a report may reach nobody. "
+                        "Check the contact details and publish the file with a new Expires "
+                        "date (at most a year ahead)."
+                    ),
+                    severity=Severity.INFO,
+                    confidence=Confidence.HIGH,
+                    cwe="CWE-0",  # an out-of-date courtesy, not a weakness class
+                    owasp_category="",
+                    cvss_vector=_NO_IMPACT_CVSS,
+                    endpoint=path,
+                    param="security.txt-expires",
+                    evidence=f"GET {path} -> HTTP 200; Expires: {expiry.isoformat()}",
+                )
             break
     # No answer at all is not "missing": the target was not reachable.
     if answered and not published:
@@ -1519,18 +2354,30 @@ def check_page_content(
     - forms that post to the application with no anti-CSRF token field;
     - on an authenticated scan, a page served without ``Cache-Control:
       no-store`` or ``private``, which a shared cache or the browser may keep."""
-    resp = _page(client, base_url, ctx)
-    if resp is None or resp.status != 200:
+    # The page a visitor gets: a base URL that redirects to /login on this
+    # site is judged by its login page, as the header check judges it.
+    landing = _landing(client, base_url, ctx)
+    if landing is None or landing.page.status != 200:
         return
+    resp = landing.page
     endpoint = urlsplit(base_url).path or "/"
+    # References in the page are relative to where it was served from.
+    page_url = landing.url
     ctype = resp.headers.get("content-type", "")
     body = resp.text or ""
     is_html = markup.looks_like_html(ctype, body)
 
     if is_html:
+        _body_not_whole(ctx, page_url)
         doc = markup.parse(body)
         page = urlsplit(base_url)
-        csp = resp.headers.get("content-security-policy", "").lower()
+        # The policy may be given in the page instead of on the response;
+        # browsers honour upgrade-insecure-requests from either.
+        csp = (
+            resp.headers.get("content-security-policy", "")
+            + ";"
+            + doc.http_equiv.get("content-security-policy", "")
+        ).lower()
         upgraded = "upgrade-insecure-requests" in csp or "block-all-mixed-content" in csp
         if page.scheme.lower() == "https" and not upgraded:
             insecure: list[tuple[str, str]] = []
@@ -1577,7 +2424,7 @@ def check_page_content(
         for res in doc.resources:
             if not (res.tag == "script" or res.is_stylesheet):
                 continue
-            target = _resource_url(base_url, doc, res.url)
+            target = _resource_url(page_url, doc, res.url)
             if target is None:
                 continue
             if host_port(urlsplit(target)) == own:
@@ -1587,6 +2434,9 @@ def check_page_content(
             shown = f"<{res.tag}> {_without_query(target)[:200]}"
             if shown not in unpinned:
                 unpinned.append(shown)
+        # A site's pages load the same libraries from the same places: what
+        # the first page showed is not filed again for every other.
+        unpinned = [u for u in unpinned if _site_fact_is_new(ctx, base_url, "sri", (u,))]
         if unpinned:
             yield RawFinding(
                 title="Cross-origin scripts or styles loaded without Subresource Integrity",
@@ -1611,7 +2461,7 @@ def check_page_content(
         for form in doc.forms:
             if form.method != "POST":
                 continue  # a GET form changes nothing (or should not)
-            action = _resource_url(base_url, doc, form.action or base_url)
+            action = _resource_url(page_url, doc, form.action or page_url)
             if action is None:
                 continue  # action="javascript:…": a script sends it, not the form
             if host_port(urlsplit(action)) != own:
@@ -1687,6 +2537,20 @@ GRAPHQL_PATHS: tuple[str, ...] = (
 _INTROSPECTION_QUERY = "{__schema{queryType{name}}}"
 
 
+def _refuses_get_graphql(resp: ScopedResponse, path: str) -> bool:
+    """Whether a refusal is a GraphQL server's own: an errors list in JSON, a
+    message about the query or the method, or "POST only" at a path that is
+    named for GraphQL."""
+    body = (resp.text or "")[:4000].lower()
+    named = "graphql" in path.lower() or "gql" in path.lower()
+    speaks_of_it = any(w in body for w in ("graphql", "query", "operation"))
+    if resp.status in (400, 403, 405, 415, 422) and '"errors"' in body:
+        return named or speaks_of_it
+    if resp.status == 405:
+        return named and "post" in resp.headers.get("allow", "").lower()
+    return resp.status == 400 and ("graphql" in body or "must provide query" in body)
+
+
 def check_api_exposure(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
@@ -1736,10 +2600,22 @@ def check_api_exposure(
 
     query = urlencode({"query": _INTROSPECTION_QUERY})
     for path in GRAPHQL_PATHS:
-        resp = _safe_get(client, f"{origin}{path}?{query}")
-        if resp is None or resp.status != 200:
+        # The header tells Apollo Server that this is not a cross-site form
+        # post in disguise; without it, it refuses every GET.
+        resp = _safe_get(client, f"{origin}{path}?{query}", {"Apollo-Require-Preflight": "true"})
+        if resp is None:
             continue
         body = resp.text or ""
+        if resp.status != 200:
+            if _refuses_get_graphql(resp, path):
+                # There, and not asked: introspection goes by POST on such a
+                # server, and a POST is not sent on a non-destructive scan.
+                ctx.gaps.append(
+                    f"a GraphQL endpoint was found at {path} that does not answer a GET "
+                    f"(HTTP {resp.status}): whether it allows introspection is not testable "
+                    "by GET"
+                )
+            continue
         # The answer to the question asked — not a page that merely echoes it.
         if '"__schema"' not in body or '"queryType"' not in body or "{__schema{" in body:
             continue
@@ -1810,6 +2686,44 @@ def _script(client: ScopedHttpClient, url: str, ctx: CheckContext) -> ScopedResp
     return resp
 
 
+# Distinct credentials kept from one file. A file that holds more is not a
+# list of secrets but of things shaped like them, and reading on costs time.
+MAX_CREDENTIALS_PER_FILE = 200
+
+
+def _credentials_in(text: str) -> list[tuple[str, str]]:
+    """(kind, masked value) for the credential-shaped strings in ``text``,
+    each once, the first MAX_CREDENTIALS_PER_FILE of them."""
+    found: dict[tuple[str, str], None] = {}
+    for kind, value in secret_patterns.find(text.encode("utf-8", "replace")):
+        found.setdefault((kind, secret_patterns.mask(value)))
+        if len(found) >= MAX_CREDENTIALS_PER_FILE:
+            break
+    return list(found)
+
+
+# A content hash in a file name, as build tools write one: eight or more hex
+# digits (letters and digits both), or the eight mixed-case characters Vite
+# and esbuild use, between separators. It changes with every build.
+_HEX_HASH = r"(?=[0-9a-fA-F]*\d)(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{8,64}(?=[.\-_])"
+_MIXED_HASH = (
+    r"(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{8}"
+    r"(?=\.[A-Za-z0-9]{1,5}(?:\.map)?$)"
+)
+_CONTENT_HASH_RE = re.compile(r"(?<=[.\-_~])(?:" + _HEX_HASH + "|" + _MIXED_HASH + ")")
+
+
+def _stable_path(path: str) -> str:
+    """``path`` with the content hash in its file name replaced by "*":
+    /assets/vendor.3f9a1c2e.js and, after the next deploy,
+    /assets/vendor.b71d0e44.js are one file to a person, and a finding filed
+    under either must be the same finding."""
+    directory, _, leaf = path.rpartition("/")
+    if not leaf or len(leaf) > 300:
+        return path
+    return f"{directory}/{_CONTENT_HASH_RE.sub('*', leaf)}"
+
+
 def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptFacts | None:
     """What one script of the target's holds, worked out the first time it is
     read in a run. None when it could not be read (see :func:`_script`)."""
@@ -1820,11 +2734,7 @@ def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptF
     if script is None:
         return None
     text = script.text or ""
-    found: list[tuple[str, str]] = []
-    for kind, value in secret_patterns.find(text.encode("utf-8", "replace")):
-        item = (kind, secret_patterns.mask(value))
-        if item not in found:
-            found.append(item)
+    found = _credentials_in(text)
     ref = (
         script.headers.get("sourcemap")
         or script.headers.get("x-sourcemap")
@@ -1834,7 +2744,7 @@ def _facts_of(client: ScopedHttpClient, url: str, ctx: CheckContext) -> _ScriptF
         # Cut off before its last line, where the reference would be: ask at
         # the conventional place instead.
         ref = (urlsplit(url).path.rsplit("/", 1)[-1] or "script.js") + ".map"
-    facts = _ScriptFacts(tuple(jslibs.from_banner(text)), tuple(found[:200]), (ref or "").strip())
+    facts = _ScriptFacts(tuple(jslibs.from_banner(text)), tuple(found), (ref or "").strip())
     ctx.script_facts[url] = facts
     return facts
 
@@ -1862,22 +2772,33 @@ def check_client_scripts(
     - **Libraries with known vulnerabilities**, by the version in a script's
       URL (a CDN's too — nothing is requested from another host) or in the
       banner of a file served by the target.
-    - **Credentials** written into the page source or a script of the target.
+    - **Credentials** written into the page source, a script of the target or
+      a source map it serves.
     - **Source maps** a script points to, when the target serves them.
 
     Only files on the target's own origin are fetched: plain GETs of what the
-    page itself loads, a bounded number per run."""
+    page itself loads, a bounded number per run.
+
+    A finding about a file is filed under the file's path with the content
+    hash in its name left out (``/assets/vendor.*.js``): the name changes
+    with every build, the finding should not. The evidence names the file as
+    it was served."""
     page = urlsplit(base_url)
     endpoint = page.path or "/"
     # (library, where the finding is filed) -> (what was identified, the
     # script's address)
     libraries: dict[tuple[str, str], tuple[jslibs.Library, str]] = {}
-    # (kind, file) -> the masked values found there
+    # (kind, where the finding is filed) -> the masked values found there,
+    # and the file as it was served
     credentials: dict[tuple[str, str], list[str]] = {}
+    served_as: dict[str, str] = {}
     # (the map's URL, the script that names it — "" when asked for directly)
     maps: list[tuple[str, str]] = []
+    in_maps: set[str] = set()  # the places (as filed) that are source maps
 
-    def note_credential(kind: str, masked: str, where: str) -> None:
+    def note_credential(kind: str, masked: str, path: str) -> None:
+        where = _stable_path(path)
+        served_as.setdefault(where, path)
         found = credentials.setdefault((kind, where), [])
         if masked not in found and len(found) < 10:
             found.append(masked)
@@ -1892,12 +2813,12 @@ def check_client_scripts(
         facts = _facts_of(client, target, ctx)
         if facts is None:
             return False if target in ctx.scripts else None
-        where = urlsplit(target).path or "/"
+        path = urlsplit(target).path or "/"
         # What the file says of itself outranks what its name suggests.
         for lib in facts.libraries:
-            libraries[(lib.name, where)] = (lib, where)
+            libraries[(lib.name, _stable_path(path))] = (lib, path)
         for kind, masked in facts.credentials:
-            note_credential(kind, masked, where)
+            note_credential(kind, masked, path)
         if facts.source_map:
             try:
                 map_url = urljoin(target, facts.source_map)
@@ -1905,10 +2826,19 @@ def check_client_scripts(
             except ValueError:
                 return True
             if own_map:
-                maps.append((map_url, where))
+                maps.append((map_url, path))
         return True
 
     loaded_by = ""
+    if "*" in endpoint and endpoint.lower().endswith((".js", ".mjs", ".map")):
+        # A finding's place, not a file: the name of the file it stands for
+        # changes with each build, and is found through the page that loads
+        # it. Asked for as written, it would be "not there" — and read as gone.
+        ctx.gaps.append(
+            f"{endpoint} stands for a file whose name changes with each build: it is looked "
+            "for on the pages that load it, not asked for by this name"
+        )
+        return
     if endpoint.lower().endswith(".map"):
         # A finding filed under a source map is retested by asking for the map.
         maps.append((base_url, ""))
@@ -1918,23 +2848,26 @@ def check_client_scripts(
         # (and a retest of its finding must be able to come back clean).
         named = jslibs.from_url(base_url)
         if read_script(base_url) is True and named is not None:
-            libraries.setdefault((named.name, endpoint), (named, endpoint))
+            libraries.setdefault((named.name, _stable_path(endpoint)), (named, endpoint))
     else:
-        resp = _page(client, base_url, ctx)
-        if resp is None or resp.status != 200:
+        # The page a visitor gets: a base URL that redirects to /login on
+        # this site is read through its login page.
+        landing = _landing(client, base_url, ctx)
+        if landing is None or landing.page.status != 200:
             return
-        body = resp.text or ""
-        if not markup.looks_like_html(resp.headers.get("content-type", ""), body):
+        body = landing.page.text or ""
+        if not markup.looks_like_html(landing.page.headers.get("content-type", ""), body):
             return
+        _body_not_whole(ctx, landing.url)
         loaded_by = endpoint
         doc = markup.parse(body)
-        for kind, value in secret_patterns.find(body.encode("utf-8", "replace")):
-            note_credential(kind, secret_patterns.mask(value), endpoint)
+        for kind, masked in _credentials_in(body):
+            note_credential(kind, masked, endpoint)
         visited: list[str] = []
         for res in doc.resources:
             if res.tag != "script":
                 continue
-            target = _resource_url(base_url, doc, res.url)
+            target = _resource_url(landing.url, doc, res.url)
             if target is None:
                 continue
             target = target.split("#", 1)[0]
@@ -1953,14 +2886,21 @@ def check_client_scripts(
                 # The target's own file is one finding wherever it is loaded;
                 # another host's file is outside this scan, and is filed under
                 # the page that loads it. The banner, when read, stands.
-                where = (parts.path or "/") if own else endpoint
+                where = _stable_path(parts.path or "/") if own else endpoint
                 libraries.setdefault(
-                    (named.name, where), (named, where if own else _without_query(target))
+                    (named.name, where),
+                    (named, (parts.path or "/") if own else _without_query(target)),
                 )
 
     for (_name, where), (lib, address) in sorted(libraries.items()):
         hits = _vulnerabilities(lib, ctx.cve_feed)
         if not hits:
+            continue
+        # Filed under the page that loads it (another host's file): the same
+        # library from the same place on a later page is the same fact.
+        if where == loaded_by and not _site_fact_is_new(
+            ctx, base_url, "cdn-library", (lib.name, lib.version, address)
+        ):
             continue
         top = hits[0]
         cves = [h.cve for h in hits]
@@ -2001,18 +2941,85 @@ def check_client_scripts(
             ),
         )
 
+    # The maps are read before the credentials are reported: a map carries the
+    # original source, and what was left in that is found the same way.
+    map_findings: list[RawFinding] = []
+    for map_url, script_path in maps:
+        key = f"map:{map_url}"
+        if key in ctx.once:
+            continue
+        if ctx.spent.get("maps", 0) >= MAX_SOURCE_MAP_PROBES:
+            break
+        ctx.once.add(key)
+        ctx.spent["maps"] = ctx.spent.get("maps", 0) + 1
+        # A map is larger than its script: read as far as a file is read.
+        answer = _safe_get(client, map_url, max_body=MAX_LARGE_BODY_BYTES)
+        if answer is None or answer.status != 200:
+            continue
+        text = answer.text or ""
+        if not jslibs.looks_like_source_map(text):
+            continue
+        path = urlsplit(map_url).path or "/"
+        with_source = '"sourcesContent"' in text
+        for kind, masked in _credentials_in(text):
+            note_credential(kind, masked, path)
+            in_maps.add(_stable_path(path))
+        map_findings.append(
+            RawFinding(
+                title=f"Source map exposed: {_stable_path(path)}",
+                description=(
+                    f"{script_path or 'A script of this site'} points to a source map and the "
+                    "server hands it out. A source "
+                    "map lists the files the script was built from"
+                    + (
+                        " and, here, carries their original text: the application's "
+                        "client-side source code, with its comments, internal paths and "
+                        "whatever was left in it."
+                        if with_source
+                        else ": the names and layout of the application's source files."
+                    )
+                    + " That is the map an attacker would otherwise have to work out from the "
+                    "minified code."
+                ),
+                severity=Severity.LOW,
+                confidence=Confidence.HIGH,
+                cwe="CWE-540",
+                owasp_category="A05:2021",
+                cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                endpoint=_stable_path(path),
+                param="source-map",
+                evidence=(
+                    f"GET {path} -> HTTP 200; a source map"
+                    + (" with sourcesContent (the original source text)" if with_source else "")
+                    + (f", referenced by {script_path}" if script_path else "")
+                    + f"; {_body_facts(text)}"
+                ),
+                remediation=(
+                    "Do not deploy source maps with the production build, or serve them only to "
+                    "your own network. If they are uploaded to an error-reporting service, that "
+                    "is enough: the browser does not need them."
+                ),
+            )
+        )
+
     for (kind, where), found in sorted(credentials.items()):
         rule = secret_patterns.RULES.get(kind)
         if rule is None:
             continue
         in_page = where == loaded_by
+        file = served_as.get(where, where)
+        if in_page:
+            place, written = "the page source", "the source of this page"
+        elif where in in_maps:
+            place = "a source map the site serves"
+            written = f"{file}, a source map this site serves (the original source text)"
+        else:
+            place, written = "a script the site serves", f"{file}, a script this site serves"
         yield RawFinding(
-            title=f"{rule.label[:1].upper()}{rule.label[1:]} exposed in "
-            + ("the page source" if in_page else "a script the site serves"),
+            title=f"{rule.label[:1].upper()}{rule.label[1:]} exposed in {place}",
             description=(
-                f"A {rule.label} is written into "
-                + ("the source of this page" if in_page else f"{where}, a script this site serves")
-                + ". Everything sent to a browser is public: anyone can read it there, signed "
+                f"A {rule.label} is written into {written}"
+                ". Everything sent to a browser is public: anyone can read it there, signed "
                 f"in or not, and it stays in caches and archives. {rule.risk}"
             ),
             severity=rule.severity,
@@ -2023,7 +3030,7 @@ def check_client_scripts(
             endpoint=where,
             param=f"secret:{kind}",
             # Masked: the evidence says where to look, it is not another copy.
-            evidence="\n".join(f"{m}  (in {where})" for m in found),
+            evidence="\n".join(f"{m}  (in {file})" for m in found),
             remediation=(
                 "Treat the credential as published: revoke or rotate it first, then take it "
                 "out of everything sent to the browser and make the calls that need it from "
@@ -2032,61 +3039,47 @@ def check_client_scripts(
             ),
         )
 
-    for map_url, script_path in maps:
-        key = f"map:{map_url}"
-        if key in ctx.once:
-            continue
-        if ctx.spent.get("maps", 0) >= MAX_SOURCE_MAP_PROBES:
-            break
-        ctx.once.add(key)
-        ctx.spent["maps"] = ctx.spent.get("maps", 0) + 1
-        answer = _safe_get(client, map_url)
-        if answer is None or answer.status != 200:
-            continue
-        text = answer.text or ""
-        if not jslibs.looks_like_source_map(text):
-            continue
-        path = urlsplit(map_url).path or "/"
-        with_source = '"sourcesContent"' in text
-        yield RawFinding(
-            title=f"Source map exposed: {path}",
-            description=(
-                f"{script_path or 'A script of this site'} points to a source map and the server "
-                "hands it out. A source "
-                "map lists the files the script was built from"
-                + (
-                    " and, here, carries their original text: the application's client-side "
-                    "source code, with its comments, internal paths and whatever was left in it."
-                    if with_source
-                    else ": the names and layout of the application's source files."
-                )
-                + " That is the map an attacker would otherwise have to work out from the "
-                "minified code."
-            ),
-            severity=Severity.LOW,
-            confidence=Confidence.HIGH,
-            cwe="CWE-540",
-            owasp_category="A05:2021",
-            cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-            endpoint=path,
-            param="source-map",
-            evidence=(
-                f"GET {path} -> HTTP 200; a source map"
-                + (" with sourcesContent (the original source text)" if with_source else "")
-                + (f", referenced by {script_path}" if script_path else "")
-                + f"; {_body_facts(text)}"
-            ),
-            remediation=(
-                "Do not deploy source maps with the production build, or serve them only to "
-                "your own network. If they are uploaded to an error-reporting service, that "
-                "is enough: the browser does not need them."
-            ),
-        )
+    yield from map_findings
 
 
 # ── Forwarded host: links built from a header the client sets ────────────────
 
 _FORWARDED_URL_RE = re.compile(_MARKER_URL + r"[^\s\"'<>]{0,80}", re.IGNORECASE)
+
+
+# Response headers by which a cache says the answer came out of its store.
+_CACHE_HIT_HEADERS = (
+    "x-cache",
+    "x-cache-status",
+    "cf-cache-status",
+    "x-proxy-cache",
+    "x-cache-lookup",
+    "x-drupal-cache",
+    "x-varnish-cache",
+    "cdn-cache",
+    "x-litespeed-cache",
+    "x-nginx-cache",
+    "x-fastcgi-cache",
+)
+_CACHE_HIT_RE = re.compile(r"(?i)\bhit\b|\bstale\b|\bupdating\b|\brevalidated\b")
+
+
+def _served_from_cache(resp: ScopedResponse) -> str:
+    """The header that says a response came out of a cache ("" when none
+    does): an Age above zero, a cache's own HIT, Varnish naming two requests."""
+    age = resp.headers.get("age", "").strip()
+    if age.isdecimal() and len(age) < 12 and int(age) > 0:
+        return f"Age: {age}"
+    for name in _CACHE_HIT_HEADERS:
+        value = resp.headers.get(name, "")[:200]
+        if value and _CACHE_HIT_RE.search(value.replace("_", " ")):
+            return f"{name}: {value[:60]}"
+    hits = resp.headers.get("x-cache-hits", "").strip()
+    if hits and any(h.strip().isdecimal() and int(h.strip()[:9]) > 0 for h in hits.split(",")):
+        return f"x-cache-hits: {hits[:60]}"
+    if len(resp.headers.get("x-varnish", "").split()) >= 2:
+        return f"x-varnish: {resp.headers['x-varnish'][:60]}"
+    return ""
 
 
 def check_host_header(
@@ -2099,24 +3092,39 @@ def check_host_header(
     ours in them. If that host comes back in the redirect or in the page's
     links, the application trusts the header. The request goes to an address
     of its own (a random query parameter), so a cache in front keeps the
-    answer under a key no visitor asks for."""
-    buster = f"rs-cb={secrets.token_hex(6)}"
+    answer under a key no visitor asks for — and it is sent only after a
+    plain request to that address has shown that no cache answers for it."""
     parts = urlsplit(base_url)
-    url = urlunsplit(
-        (
-            parts.scheme,
-            parts.netloc,
-            parts.path or "/",
-            "&".join(x for x in (parts.query, buster) if x),
-            "",
-        )
-    )
+
+    def fresh() -> tuple[str, str]:
+        """The page's address with a query parameter nobody has asked for."""
+        buster = f"rs-cb={secrets.token_hex(6)}"
+        query = "&".join(x for x in (parts.query, buster) if x)
+        return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, "")), buster
+
     sent = {
         "X-Forwarded-Host": _REDIRECT_MARKER,
         "X-Host": _REDIRECT_MARKER,
         "X-Forwarded-Server": _REDIRECT_MARKER,
         "Forwarded": f"host={_REDIRECT_MARKER}",
     }
+    # First the same address with nothing added: is the answer one a cache
+    # kept? An address nobody has asked for can only come out of a cache that
+    # leaves the query out of its key — and such a cache would keep the answer
+    # to the probe under the page's own key, for every visitor after us.
+    plain = _safe_get(client, fresh()[0])
+    if plain is None:
+        return
+    cached = _served_from_cache(plain)
+    if cached:
+        ctx.gaps.append(
+            f"{parts.path or '/'} is served from a cache that does not tell addresses apart "
+            f"by their query ({cached}): the forwarded-host probe was not sent, so that its "
+            "answer could not be stored and handed to other visitors"
+        )
+        return
+    # (An address of its own again: the plain answer may now be in a cache.)
+    url, buster = fresh()
     resp = _safe_get(client, url, sent)
     if resp is None:
         return

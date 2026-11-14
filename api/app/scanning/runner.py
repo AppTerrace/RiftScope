@@ -1422,6 +1422,11 @@ def _run_scan(
         # Destructive classes run only when the two-key authorization held above.
         if allow_destructive:
             for dc in _destructive_classes(scan):
+                if not destructive.is_implemented(dc):
+                    # A stub sends nothing: shown as what it is, not as a
+                    # class that ran and found the target clean.
+                    stages.skip(dc.value, destructive.NOT_IMPLEMENTED)
+                    continue
                 if budget_spent:
                     stages.skip(dc.value, "not run — the request budget was reached")
                     continue

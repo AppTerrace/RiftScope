@@ -468,13 +468,16 @@ def test_estimate_covers_the_new_checks() -> None:
         len(wl.api_docs) + 1 + len(GRAPHQL_PATHS)
     )
     # Page content reads the shared fetch: one GET per page (two at most, when
-    # the first goes unanswered), with or without the header checks beside it —
-    # which may follow the page's own redirects.
+    # the first goes unanswered) and the page's own redirects, which it follows
+    # as the header check does — once between them.
     from app.scanning.checks import MAX_PAGE_ATTEMPTS, MAX_REDIRECT_HOPS
 
-    assert estimate_requests([TestClass.PAGE_CONTENT], wl, urls=3) == 3 * MAX_PAGE_ATTEMPTS
+    each = MAX_PAGE_ATTEMPTS + MAX_REDIRECT_HOPS
+    assert estimate_requests([TestClass.PAGE_CONTENT], wl, urls=3) == 3 * each
     both = [TestClass.PAGE_CONTENT, TestClass.SECURITY_HEADERS]
-    assert estimate_requests(both, wl, urls=3) == 3 * (MAX_PAGE_ATTEMPTS + MAX_REDIRECT_HOPS)
+    assert estimate_requests(both, wl, urls=3) == 3 * each
+    # The banner check reads the page as it answered: no redirect is followed.
+    assert estimate_requests([TestClass.BANNER_DISCLOSURE], wl, urls=3) == 3 * MAX_PAGE_ATTEMPTS
 
 
 # ── Through the API ──────────────────────────────────────────────────────────

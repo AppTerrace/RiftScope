@@ -120,7 +120,13 @@ def test_page_cache_is_not_shared_between_runs() -> None:
 def test_verbose_error_signatures_are_specific_and_editable() -> None:
     # A stock nginx 404 names the server; that is a banner, not a stack trace.
     page = "<html><center>nginx/1.24.0</center> Warning: cookies are required</html>"
-    client = _client(lambda m, u, t, h=None, b=None: (404, {}, page))
+
+    def site(m, u, t, h=None, b=None):
+        # (The site's own page does not say it: what the home page says too is
+        # not an error message — see test_review_checks.)
+        return (200, {}, "<html>home</html>") if u.endswith(".test/") else (404, {}, page)
+
+    client = _client(site)
     assert checks.run_check(TestClass.VERBOSE_ERRORS, client, "http://app.example.test/") == []
 
     custom = checks.CheckContext(
@@ -292,15 +298,21 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     per_url = page + 3 + len(wl.reflection_params) + len(wl.redirect_params)
     # a parameter that steers a redirect is asked again in two more forms
     per_url += 2 * checks.MAX_REDIRECT_BYPASS_PARAMS
-    # error page + transport + directories + files (and their catch-all probe),
-    # the TLS check's four handshakes, security.txt (two places) and robots.txt,
-    # and the API documentation paths (with their catch-all probe) and GraphQL endpoints
-    host = 2 + len(wl.dirs) + len(wl.sensitive_files) + 1 + 4 + 3
+    # the names the page itself shows, for both parameter probes, and the
+    # reflection check's one request with a made-up parameter
+    per_url += 2 * checks.MAX_PAGE_PARAMS + 1
+    # error page (and its catch-all probe) + transport (and where a cleartext
+    # redirect leads) + directories + files (and a bounded number of catch-all
+    # probes shaped like them), the TLS check's four handshakes, security.txt
+    # (two places) and robots.txt, and the API documentation paths (with their
+    # catch-all probe) and GraphQL endpoints
+    host = 2 + 2 + len(wl.dirs) + len(wl.sensitive_files) + checks.MAX_SENSITIVE_CATCH_ALLS
+    host += 4 + 3
     host += len(wl.api_docs) + 1 + len(checks.GRAPHQL_PATHS)
     # once per run: the CORS look-alike origins, the target's own script files
-    # and their source maps, and the forwarded-host probe
+    # and their source maps, and the forwarded-host probe after a plain request
     host += checks.CORS_LOOKALIKE_REQUESTS + checks.MAX_SCRIPT_FETCHES
-    host += checks.MAX_SOURCE_MAP_PROBES + 1
+    host += checks.MAX_SOURCE_MAP_PROBES + 2
     assert base.estimated_requests == per_url + host
     # Three more URLs for the per-page checks; the host-wide probes are not repeated.
     assert focus.estimated_requests == per_url * 4 + host

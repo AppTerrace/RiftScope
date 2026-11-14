@@ -125,7 +125,8 @@ def test_thorough_scan_finds_new_check_classes(
     cwes = {f["cwe"] for f in findings}
     titles = " ".join(f["title"].lower() for f in findings)
 
-    assert "CWE-614" in cwes and "cookie" in titles  # insecure cookie flags
+    # insecure cookie flags (over http:// no Secure is asked for: HttpOnly leads)
+    assert "CWE-1004" in cwes and "cookie" in titles
     assert "CWE-538" in cwes and "/.env" in titles  # sensitive file exposure
     assert "CWE-601" in cwes and "open redirect" in titles  # open redirect
     assert "CWE-942" in cwes and "cors" in titles  # wildcard CORS
@@ -235,7 +236,8 @@ def test_passive_scan_skips_active_probes(
 
     findings = client.get(f"/api/targets/{target.id}/findings").json()
     cwes = {f["cwe"] for f in findings}
-    assert "CWE-614" in cwes  # passive: cookie flags from the base response
+    # passive: cookie flags from the base response (http://: HttpOnly leads)
+    assert "CWE-1004" in cwes
     assert "CWE-538" not in cwes  # active-only: sensitive files not probed
     assert "CWE-601" not in cwes  # active-only: open redirect not probed
 
@@ -605,7 +607,7 @@ def test_a_page_that_failed_once_is_asked_for_again() -> None:
     calls = []
 
     class Client:
-        def get(self, url, headers=None):
+        def get(self, url, headers=None, max_body=0):
             calls.append(url)
             if len(calls) == 1:
                 raise RequestFailed(url, "timed out")
@@ -620,7 +622,7 @@ def test_a_page_that_failed_once_is_asked_for_again() -> None:
     # A page that stays down is asked for twice, not once per check — and every
     # check that needed it after that is told it could not look.
     class Down:
-        def get(self, url, headers=None):
+        def get(self, url, headers=None, max_body=0):
             calls.append(url)
             raise RequestFailed(url, "timed out")
 

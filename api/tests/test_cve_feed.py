@@ -81,7 +81,7 @@ class _FakeClient:
     def __init__(self, server: str) -> None:
         self._resp = _resp(server)
 
-    def get(self, url: str) -> ScopedResponse:
+    def get(self, url: str, headers=None, max_body: int = 0) -> ScopedResponse:
         return self._resp
 
 
@@ -89,15 +89,21 @@ def test_banner_check_uses_feed_and_dedupes_builtin() -> None:
     client = _FakeClient("Apache/2.4.49 (Unix)")
     ctx = CheckContext(cve_matcher=CveFeed(_FEED).match)
     out = run_check(_TC.BANNER_DISCLOSURE, client, "http://t/", ctx)
-    cves = {f.param for f in out if f.param.startswith("CVE-")}
+    # One finding for the version, listing what is known of it.
+    (known,) = [f for f in out if f.param == "banner:apache"]
+    cves = known.cve.split(", ")
     # Built-in already knows CVE-2021-41773 for Apache 2.4.49; the feed adds a new one.
     assert "CVE-2021-41773" in cves
     assert "CVE-2099-0001" in cves
-    assert all(f.cve == f.param for f in out if f.param.startswith("CVE-"))
+    assert len(cves) == len(set(cves))  # a CVE both name is listed once
 
-    # Without a matcher, only the built-in CVE is reported.
-    plain = run_check(_TC.BANNER_DISCLOSURE, client, "http://t/", CheckContext())
-    assert "CVE-2099-0001" not in {f.param for f in plain}
+    # Without a matcher, only the built-in CVEs are reported.
+    (plain,) = [
+        f
+        for f in run_check(_TC.BANNER_DISCLOSURE, client, "http://t/", CheckContext())
+        if f.param == "banner:apache"
+    ]
+    assert "CVE-2021-41773" in plain.cve and "CVE-2099-0001" not in plain.cve
 
 
 def test_imported_bundle_feed_drives_matching(db, make_user) -> None:
