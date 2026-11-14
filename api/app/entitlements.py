@@ -581,6 +581,7 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/ai/proposals/{proposal_id}/promote"),
         ("POST", "/ai/proposals/{proposal_id}/reject"),
         ("DELETE", "/tokens/{token_id}"),
+        ("DELETE", "/users/{user_id}"),  # only ever frees a seat
         ("PUT", "/system/apk-rules/{rule_id}"),
         ("DELETE", "/system/apk-rules/{rule_id}"),
         ("PATCH", "/findings/{finding_id}"),

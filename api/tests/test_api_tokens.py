@@ -269,6 +269,7 @@ HUMAN_ONLY = {
     ("POST", "/api/system/resume"),
     ("POST", "/api/users"),
     ("PATCH", "/api/users/{user_id}"),
+    ("DELETE", "/api/users/{user_id}"),
     ("POST", "/api/tokens"),
     ("POST", "/api/schedules/{schedule_id}/approve"),
     # Starting a run under a standing approval is using that approval.

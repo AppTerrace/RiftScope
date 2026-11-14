@@ -177,3 +177,49 @@ def update_user(
         user.session_version += 1
     db.commit()
     return user_out(user)
+
+
+_HAS_HISTORY = (
+    "This account is recorded on work in RiftScope (projects, targets, scans, findings, "
+    "reports or settings), so it cannot be deleted. Disable it instead."
+)
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[HumanOnly])
+def delete_user(user_id: uuid.UUID, actor: UserManager, db: DbSession, request: Request) -> None:
+    """Delete an account no work record points at — typically one invited by
+    mistake, or one that never did more than sign in.
+
+    Projects, targets, scans, findings, reports and settings name who created
+    or approved them, and that must stay true, so an account that appears on
+    any of them is disabled instead. The database decides: its foreign keys
+    refuse the delete while such a row exists. The audit log names actors by
+    email and keeps no key to users, so it reads the same afterwards. Personal
+    API tokens go with the account; a finding assigned to it becomes unassigned.
+    """
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if user.id == actor.id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "You cannot delete yourself")
+    if user.role == Role.ADMIN and user.is_active and _active_admin_count(db) <= 1:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cannot remove the last active admin")
+
+    email, role = user.email, user.role
+    try:
+        with db.begin_nested():
+            db.delete(user)
+            db.flush()
+    except IntegrityError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, _HAS_HISTORY) from e
+
+    audit.record(
+        db,
+        actor=actor,
+        action="user.delete",
+        entity_type="user",
+        entity_id=user_id,
+        ip=client_ip(request),
+        details={"email": email, "role": role.value},
+    )
+    db.commit()

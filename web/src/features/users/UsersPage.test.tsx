@@ -65,3 +65,33 @@ describe("UsersPage · edition", () => {
     expect(screen.queryByText(/All 2 tester seats are in use/)).not.toBeInTheDocument();
   });
 });
+
+describe("UsersPage · Delete user", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks first, then deletes the account", async () => {
+    const invited: User = {
+      id: "u2",
+      email: "user1@example.com",
+      name: "user1",
+      role: "Tester",
+      is_active: true,
+      has_password: false,
+      sso_linked: false,
+      last_login_at: null,
+      created_at: "",
+    } as User;
+    const calls = stubApi((method, path) => {
+      if (path === "/users" && method === "GET") return [invited];
+      if (path === "/users/u2" && method === "DELETE") return null;
+      return undefined;
+    });
+    renderApp(<UsersPage />, { permissions: ["users:read", "users:manage"] });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for user1@example.com" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Delete user/ }));
+    expect(calls).not.toContain("DELETE /users/u2");
+    await userEvent.click(screen.getByRole("button", { name: "Delete user" }));
+    await vi.waitFor(() => expect(calls).toContain("DELETE /users/u2"));
+  });
+});

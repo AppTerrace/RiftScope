@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, Copy, Eye, EyeOff, MoreHorizontal, Plus, Power, Search, UserRoundX } from "lucide-react";
+import { Building2, Copy, Eye, EyeOff, MoreHorizontal, Plus, Power, Search, Trash2, UserRoundX } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 
 import { PageBody, PageHeader } from "@/components/layout/PageHeader";
@@ -95,6 +95,7 @@ export function UsersPage() {
   const [role, setRole] = useState<RoleFilter>("all");
   const [status, setStatus] = useState<StatusFilter>("any");
   const [confirmDisable, setConfirmDisable] = useState<User | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<User | null>(null);
   // The user being given an organization, and the role they take with it (when
   // the dialog was opened by switching their role to Client viewer).
   const [assignOrg, setAssignOrg] = useState<{ user: User; role?: Role } | null>(null);
@@ -123,6 +124,16 @@ export function UsersPage() {
       }
     },
     onError: (e) => toast("Change not saved", { tone: "error", description: (e as ApiError).message }),
+  });
+
+  const remove = useMutation({
+    mutationFn: (u: User) => api.del<void>(`/users/${u.id}`),
+    onSuccess: (_, u) => {
+      qc.invalidateQueries({ queryKey: ["users"] });
+      qc.invalidateQueries({ queryKey: ENTITLEMENTS_KEY }); // seats in use
+      toast(`${u.email} deleted`, { tone: "success" });
+    },
+    onError: (e) => toast("User not deleted", { tone: "error", description: (e as ApiError).message }),
   });
 
   const all = useMemo(() => query.data ?? [], [query.data]);
@@ -224,7 +235,9 @@ export function UsersPage() {
               <Tbody>
                 {rows.map((u) => {
                   const isSelf = u.id === me?.id;
-                  const busy = update.isPending && update.variables?.user.id === u.id;
+                  const busy =
+                    (update.isPending && update.variables?.user.id === u.id) ||
+                    (remove.isPending && remove.variables?.id === u.id);
                   return (
                     <Tr key={u.id} className={u.is_active ? undefined : "[&>td]:text-fg-subtle"} aria-busy={busy || undefined}>
                       <Td>
@@ -326,6 +339,9 @@ export function UsersPage() {
                                   <Power /> Re-enable account
                                 </DropdownMenuItem>
                               )}
+                              <DropdownMenuItem destructive disabled={isSelf} onSelect={() => setConfirmDelete(u)}>
+                                <Trash2 /> Delete user…
+                              </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </Td>
@@ -379,6 +395,40 @@ export function UsersPage() {
               <div className="min-w-0">
                 <div className="text-sm font-medium text-fg">{confirmDisable.name || confirmDisable.email}</div>
                 <div className="font-mono text-xs text-fg-subtle">{roleLabel(confirmDisable.role)}</div>
+              </div>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      <Dialog open={!!confirmDelete} onOpenChange={(o) => !o && setConfirmDelete(null)}>
+        {confirmDelete && (
+          <DialogContent
+            title={`Delete ${confirmDelete.email}?`}
+            description="The account is removed for good and its email can be used again. An account that appears on projects, targets, scans, findings or reports can't be deleted; disable it instead. The audit log keeps its entries."
+            footer={
+              <>
+                <DialogClose asChild>
+                  <Button size="sm">Cancel</Button>
+                </DialogClose>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    remove.mutate(confirmDelete);
+                    setConfirmDelete(null);
+                  }}
+                >
+                  Delete user
+                </Button>
+              </>
+            }
+          >
+            <div className="flex items-center gap-2.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-2.5">
+              <Avatar name={confirmDelete.name || confirmDelete.email} />
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-fg">{confirmDelete.name || confirmDelete.email}</div>
+                <div className="font-mono text-xs text-fg-subtle">{roleLabel(confirmDelete.role)}</div>
               </div>
             </div>
           </DialogContent>
