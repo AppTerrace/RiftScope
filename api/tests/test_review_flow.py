@@ -24,6 +24,7 @@ from app.db import get_sessionmaker
 from app.enums import (
     CatalogFunctionStatus,
     Confidence,
+    FindingStatus,
     ScanEngine,
     ScanIntensity,
     ScanProfile,
@@ -873,8 +874,12 @@ def test_a_retest_does_not_run_beside_a_scan_of_its_target(
     db.add(running)
     db.commit()
     before = len(site.hits)
-    done = _retest(client, env.id)
-    assert done["status"] == "open" and "a scan is running on this target" in done["triage_note"]
+    # Refused at once: the finding does not go to "retest" and back.
+    refused = client.post(f"/api/findings/{env.id}/retest")
+    assert refused.status_code == 409, refused.text
+    assert "a scan is running on this target" in refused.text.lower()
+    db.expire_all()
+    assert db.get(Finding, env.id).status == FindingStatus.OPEN
     assert len(site.hits) == before
     running.status = ScanStatus.CANCELLED
     db.commit()

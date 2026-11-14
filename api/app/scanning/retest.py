@@ -405,6 +405,8 @@ def retest_finding(
         cve_matcher=feed.match if feed is not None else None,
         authenticated=auth_session is not None,
         cve_feed=feed,
+        # The finding's own parameter, not every name its page shows.
+        page_params=False,
     )
     urls = _where_to_ask(db, tc, finding, target)
     budget = _budget(tc, lists, len(urls))

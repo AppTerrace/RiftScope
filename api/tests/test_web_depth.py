@@ -29,7 +29,7 @@ from app.scanning.checks import CheckContext, run_check
 from app.scanning.cve_feed import CveFeed
 from app.scanning.normalize import cvss_base_score
 from app.scanning.planner import _INTENSITY_CHECKS, estimate_requests, login_requests
-from app.scanning.transport import MAX_RELOGINS
+from app.scanning.transport import MAX_NEEDLESS_RELOGINS
 
 from .test_scan_checks import HOST, _client, _page, _run
 from .test_scan_engine import echo_server as _echo_server  # noqa: F401
@@ -767,8 +767,11 @@ def test_the_estimate_is_an_upper_bound_on_a_site_that_makes_every_check_work(
     counted = [tc for tc in selected if tc != TestClass.TLS_CERTIFICATE]
     # (The passive checks ask for three paths the application does not serve;
     # the others for more than the scan logs in again for.)
-    lost = 3 if intensity == ScanIntensity.PASSIVE else MAX_RELOGINS
-    assert client.relogins == (lost if form_login else 0)
+    # A fresh session gets the same 401 there, so none of these logins is
+    # held against the session; the client stops making them at its own cap.
+    again = 3 if intensity == ScanIntensity.PASSIVE else MAX_NEEDLESS_RELOGINS
+    assert client.relogins == 0
+    assert client._needless_relogins == (again if form_login else 0)
     assert client.request_count <= estimate_requests(
         counted, wordlists.DEFAULTS, urls=1, login=login
     )

@@ -110,6 +110,10 @@ class CheckContext:
     # Where each URL leads once its own redirects are followed, worked out
     # once per run for every check that judges the page a visitor gets.
     landings: dict[str, _Landing] = dc_field(default_factory=dict, compare=False)
+    # Whether the parameter probes also use the names a page shows for its
+    # own address. A retest asks about one parameter, the finding's: it
+    # switches this off, so it sends what it was asked to send and no more.
+    page_params: bool = True
     # A scan visits many pages of one site, and a site sends the same headers,
     # banner and cookies with all of them. With this set — by whoever runs a
     # whole scan with one context — what the first page a check visits showed
@@ -1095,7 +1099,10 @@ def _page_params(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> 
 def _with_page_params(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext, listed: tuple[str, ...]
 ) -> list[str]:
-    """The parameter names to probe on a page: the list's, then the page's own."""
+    """The parameter names to probe on a page: the list's, then the page's own
+    — unless the run asks about the list's alone (``CheckContext.page_params``)."""
+    if not ctx.page_params:
+        return list(listed)
     return [*listed, *(n for n in _page_params(client, base_url, ctx) if n not in listed)]
 
 

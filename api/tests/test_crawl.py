@@ -517,7 +517,11 @@ def test_scan_with_a_crawl_checks_the_pages_it_finds(
 
     findings = client.get(f"/api/targets/{target.id}/findings").json()
     endpoints = {f["endpoint"] for f in findings}
-    assert {"/", "/about", "/find", "/from-robots", "/deep/1"} <= endpoints
+    # The pages show the same missing headers as the base page: that is one
+    # fact about the site, filed once, under the first page. A page with
+    # something of its own (the reflecting form) is filed under itself.
+    assert endpoints == {"/", "/find"}
+    assert {"/about", "/from-robots", "/deep/1"} <= asked  # and they were read
     # The form's field name joined the reflection probes for its own page only.
     reflected = [f for f in findings if f["cwe"] == "CWE-79"]
     assert [(f["endpoint"], f["param"]) for f in reflected] == [("/find", "needle")]

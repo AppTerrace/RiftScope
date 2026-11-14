@@ -889,10 +889,13 @@ def test_a_closing_slash_does_not_file_the_page_again(
     target = _target(db, make_project, site.port)
     login(make_user(Role.LEAD))
     page = "<html><body>docs</body></html>"
+    # The docs page lacks a header the base page sends, so it has a finding
+    # of its own (what it shares with the base page is filed there, once).
+    framed = {"X-Frame-Options": "DENY"}
     site.pages["/docs"] = site.pages["/docs/"] = (200, {}, page)
-    site.pages["/"] = (200, {}, '<html><body><a href="/docs">d</a></body></html>')
+    site.pages["/"] = (200, framed, '<html><body><a href="/docs">d</a></body></html>')
     first = _scan(client, target.id, intensity="passive", crawl=True, checks=["security_headers"])
-    site.pages["/"] = (200, {}, '<html><body><a href="/docs/">d</a></body></html>')
+    site.pages["/"] = (200, framed, '<html><body><a href="/docs/">d</a></body></html>')
     second = _scan(client, target.id, intensity="passive", crawl=True, checks=["security_headers"])
     counts = second["summary"]["counts"]
     assert (counts["new"], counts["no_longer_observed"]) == (0, 0)
@@ -1224,6 +1227,8 @@ def test_a_scoped_path_with_a_placeholder_is_not_requested(
 ) -> None:
     make_user(Role.LEAD)
     target = _target(db, make_project, site.port)
+    # The orders page lacks a header the base page sends: a finding of its own.
+    site.pages["/"] = (200, {"X-Frame-Options": "DENY"}, "<html><body>home</body></html>")
     site.pages["/orders"] = (200, {}, "<html><body>orders</body></html>")
     scoped = [
         {"function_id": None, "path": "/users/{id}/orders", "method": "GET", "name": "orders"},

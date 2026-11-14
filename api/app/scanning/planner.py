@@ -44,7 +44,11 @@ from app.scanning.checks import (
 )
 from app.scanning.settings import ScanSettings, format_duration
 from app.scanning.tls_check import MAX_PROBES as TLS_MAX_PROBES
-from app.scanning.transport import MAX_RELOGINS
+from app.scanning.transport import (
+    MAX_LOGIN_PAGE_LOOKUPS,
+    MAX_NEEDLESS_RELOGINS,
+    MAX_RELOGINS,
+)
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
 
@@ -137,14 +141,20 @@ _PLAIN_PAGE_CHECKS = frozenset(
 
 
 def login_requests(target: Target) -> int:
-    """An upper bound on the requests one form login takes (0 for a target
-    that does not log in through a form): the login page read for its hidden
-    fields, the credentials sent, the logged-in check — each with the
-    redirects it may be answered with. Read from the target's stored login
-    settings; the secret is not needed for it."""
-    if getattr(target, "auth_kind", TargetAuthKind.NONE) != TargetAuthKind.FORM:
-        return 0
+    """An upper bound on the requests one login takes (0 for a target whose
+    session is never asked about): for a form login the login page read for
+    its hidden fields, the credentials sent and the logged-in check; for a
+    pasted header, cookie or key the logged-in check alone, when one is set —
+    each with the redirects it may be answered with. Read from the target's
+    stored login settings; the secret is not needed for it."""
+    kind = getattr(target, "auth_kind", TargetAuthKind.NONE)
     config = getattr(target, "auth_config", None) or {}
+    if kind in (None, TargetAuthKind.NONE):
+        return 0
+    if kind != TargetAuthKind.FORM:
+        # Nothing is sent to log in; only a session with a check is watched.
+        checked = (config.get("logged_in_url") or "").strip()
+        return MAX_LOGIN_REDIRECTS + 1 if checked else 0
     legs = 1  # the credentials
     if config.get("prefetch_login", True) and (config.get("login_format") or "form") != "json":
         legs += 1  # the login page, read first
@@ -238,9 +248,13 @@ def estimate_requests(
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
         total += probes * crawling.MAX_PARAMS_PER_PAGE * crawl_pages  # discovered parameters
     if login > 0:
-        # The login before the first probe, then each login again and the
-        # request that is repeated after it.
-        total += login + MAX_RELOGINS * (login + 1)
+        # The login before the first probe; then each login again and the
+        # request that is repeated after it — for a session that was lost, and
+        # for a path that turns out to answer a fresh session the same way;
+        # and the pages a redirect leads to, read once each to see whether
+        # they are the login.
+        total += login + (MAX_RELOGINS + MAX_NEEDLESS_RELOGINS) * (login + 1)
+        total += MAX_LOGIN_PAGE_LOOKUPS
     return total
 
 
@@ -476,8 +490,9 @@ def build_plan(
         notes.append("Crawl not included: a Focus scan stays on its approved functions")
     if login:
         notes.append(
-            f"Form login: the estimate allows for logging in (up to {login} request(s)) and "
-            f"for logging in again up to {MAX_RELOGINS} times if the session is lost"
+            f"Login: the estimate allows for logging in (up to {login} request(s)) and "
+            f"for logging in again up to {MAX_RELOGINS + MAX_NEEDLESS_RELOGINS} times when "
+            "the target answers as logged out"
         )
     if destructive_classes:
         # Only what this build can do is presented as something the scan does.

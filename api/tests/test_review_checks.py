@@ -42,6 +42,8 @@ from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
 from app.scanning.transport import (
     MAX_BODY_BYTES,
+    MAX_LOGIN_PAGE_LOOKUPS,
+    MAX_NEEDLESS_RELOGINS,
     MAX_RELOGINS,
     ScopedHttpClient,
 )
@@ -860,9 +862,14 @@ def test_a_form_login_is_counted_with_each_of_its_parts() -> None:
     wl = wordlists.DEFAULTS
     plain = estimate_requests([TestClass.BANNER_DISCLOSURE], wl, urls=1)
     with_login = estimate_requests([TestClass.BANNER_DISCLOSURE], wl, urls=1, login=2 * hops)
-    # Once before the scan, then again — and the request repeated — each time
-    # the session is lost.
-    assert with_login == plain + 2 * hops + MAX_RELOGINS * (2 * hops + 1)
+    # Once before the scan; then again — and the request repeated — each time
+    # the session is lost or a path answers a fresh session as logged out; and
+    # the pages looked at to see whether a redirect led to the login.
+    again = MAX_RELOGINS + MAX_NEEDLESS_RELOGINS
+    assert with_login == plain + 2 * hops + again * (2 * hops + 1) + MAX_LOGIN_PAGE_LOOKUPS
+    # A pasted cookie is logged in with nothing; its check is what is asked.
+    assert login_requests(_LoginTarget(TargetAuthKind.COOKIE)) == 0
+    assert login_requests(_LoginTarget(TargetAuthKind.COOKIE, logged_in_url=BASE + "me")) == hops
 
 
 @pytest.mark.parametrize(
@@ -892,7 +899,11 @@ def test_the_estimate_bounds_a_form_login_scan_that_keeps_losing_its_session(int
     counted = [tc for tc in _INTENSITY_CHECKS[intensity] if tc != TestClass.TLS_CERTIFICATE]
     for tc in counted:
         run_check(tc, client, BASE, ctx)
-    assert client.relogins == MAX_RELOGINS  # the case is the one meant
+    # The case is the one meant: a fresh session gets the same answer, so
+    # these logins were not needed — and there are no more of them than the
+    # client allows itself.
+    assert client.relogins == 0
+    assert 0 < client._needless_relogins <= MAX_NEEDLESS_RELOGINS
     login = login_requests(_LoginTarget(TargetAuthKind.FORM))
     assert client.request_count <= estimate_requests(
         counted, wordlists.DEFAULTS, urls=1, login=login
@@ -906,15 +917,16 @@ def test_the_estimate_bounds_a_form_login_scan_that_keeps_losing_its_session(int
 def test_the_plan_of_a_form_login_target_says_what_it_allows_for(make_target) -> None:
     t = make_target(ready=True)
     anonymous = build_plan(ScanProfile.FULL, ScanIntensity.PASSIVE, t)
-    assert not any(n.startswith("Form login") for n in anonymous.notes)
+    assert not any(n.startswith("Login:") for n in anonymous.notes)
     t.auth_kind = TargetAuthKind.FORM
     t.auth_config = {"login_url": "https://example.com/login", "username": "a"}
     plan = build_plan(ScanProfile.FULL, ScanIntensity.PASSIVE, t)
     login = login_requests(t)
-    assert plan.estimated_requests == anonymous.estimated_requests + login + MAX_RELOGINS * (
-        login + 1
+    again = MAX_RELOGINS + MAX_NEEDLESS_RELOGINS
+    assert plan.estimated_requests == (
+        anonymous.estimated_requests + login + again * (login + 1) + MAX_LOGIN_PAGE_LOOKUPS
     )
-    assert any(n.startswith("Form login: the estimate allows for logging in") for n in plan.notes)
+    assert any(n.startswith("Login: the estimate allows for logging in") for n in plan.notes)
 
 
 # ── A script whose name changes with every build ─────────────────────────────

@@ -122,7 +122,9 @@ def test_the_same_credential_in_three_files_is_one_finding_naming_them(run):
 
 
 def test_more_credentials_of_a_kind_than_are_reported_singly_are_summarised(run):
-    keys = [f"AKIA{n:016d}" for n in range(apk_checks.MAX_SECRET_FINDINGS + 5)]
+    # Keys that look issued: a value of one repeated character is a
+    # placeholder, and is not reported at all.
+    keys = [f"AKIAQWERTZUIOPAS{n:04d}" for n in range(apk_checks.MAX_SECRET_FINDINGS + 5)]
     report = run(app(files={"assets/keys.txt": "\n".join(keys).encode()}))
     found = of_rule(report, "secret:aws_access_key")
     single = [f for f in found if not f.param.endswith(":more")]
