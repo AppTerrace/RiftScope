@@ -3,6 +3,7 @@ client and the forward proxy), host names compare without their trailing dot,
 and Nuclei is held to templates whose traffic the HTTP scope proxy can see."""
 
 import asyncio
+import dataclasses
 import http.server
 import socket
 import threading
@@ -261,9 +262,10 @@ def echo_server():
 def test_a_plain_http_request_keeps_its_body_and_the_vetted_host(echo_server) -> None:
     """An engine's POST used to arrive as headers promising a body that never
     came, so both ends waited; and a template that set its own Host reached
-    whatever other site the in-scope address also serves."""
+    whatever other site the in-scope address also serves. (A POST is relayed
+    only for a scan that carries the destructive authorization.)"""
     port = echo_server
-    with ProxyThread(_live_ctx(port)) as proxy:
+    with ProxyThread(dataclasses.replace(_live_ctx(port), allow_destructive=True)) as proxy:
         with httpx.Client(proxy=proxy.proxy_url, trust_env=False, timeout=5) as c:
             started = time.monotonic()
             posted = c.post(

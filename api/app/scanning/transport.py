@@ -33,9 +33,11 @@ logged, and connects only to the vetted address.
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import ipaddress
 import posixpath
+import re
 import socket
 import ssl
 import threading
@@ -49,6 +51,7 @@ from datetime import UTC, datetime
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from app.scanning.actions import action_word
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.policy import EgressContext, evaluate
 from app.scanning.ratelimit import RateLimiter
@@ -71,6 +74,14 @@ MIN_TOTAL_TIMEOUT = 5.0
 # How often a scan logs in again because the session looked lost, in all. More
 # than this is not a dropped session but a target that answers that way.
 MAX_RELOGINS = 5
+# How many logins may turn out not to have been needed — the path answered
+# "logged out" to the fresh session as well — before such answers are no
+# longer followed up. A target with many password-protected directories would
+# otherwise be logged in to once for each.
+MAX_NEEDLESS_RELOGINS = 10
+# How many pages a redirect led to are fetched to see whether they are a login
+# page (once each).
+MAX_LOGIN_PAGE_LOOKUPS = 10
 # How long a host's addresses are reused before it is looked up again (the
 # scope proxy keeps the same time, app/scanning/egress_proxy.py). A scan sends
 # nearly all its requests to one host; looking it up before each one put a
@@ -83,6 +94,12 @@ RESOLVE_TTL = 30.0
 # carry (one request in ten seconds); short enough to hold nothing open on a
 # target the scan has finished with.
 KEEPALIVE_SECONDS = 30.0
+
+
+# How a request to a state-changing link, declined by design, is recorded in
+# the request log.
+ACTION_LINK_SKIPPED = "state-changing link skipped"
+_ACTION_LINK = "state-changing link"
 
 
 class EgressDenied(Exception):
@@ -400,6 +417,26 @@ def _deadline_transport(
     return transport
 
 
+def _holds_leftover_bytes(pool: Any) -> bool:
+    """Whether a connection of ``pool`` has received bytes beyond the end of
+    the response it last carried — an answer sent in advance, a body sent
+    with the answer to a HEAD.
+
+    The HTTP library keeps such bytes and reads them as the start of the next
+    response on that connection; it offers no way to ask for them, so they are
+    read off the parser each of its connections holds. (Pinned by
+    tests/test_review_net.py: if a new version keeps them elsewhere, the
+    tests of this say so.)"""
+    try:
+        for connection in pool.connections:
+            parser = getattr(getattr(connection, "_connection", None), "_h11_state", None)
+            if parser is not None and parser.trailing_data[0]:
+                return True
+    except Exception:  # noqa: BLE001 — never a reason to fail the request that was answered
+        return False
+    return False
+
+
 @dataclass
 class _HostConnections:
     """One hostname's kept connections: the client that holds them, the slot
@@ -408,6 +445,7 @@ class _HostConnections:
     slot: _DeadlineSlot
     client: Any = None
     opened: int = 0
+    pool: Any = None  # the client's connection pool, to see what a connection still holds
 
 
 class KeptConnections:
@@ -442,6 +480,7 @@ class KeptConnections:
         self._lock = threading.Lock()
         self._hosts: dict[tuple[str, bool], _HostConnections] = {}
         self.reused = 0  # requests answered over a connection that was already open
+        self.discarded = 0  # connections closed because the target had sent more than was asked
 
     def _for(self, key: tuple[str, bool], timeout: float) -> _HostConnections:
         kept = self._hosts.get(key)
@@ -453,12 +492,14 @@ class KeptConnections:
             def opened(kept: _HostConnections = kept) -> None:
                 kept.opened += 1
 
+            transport = _deadline_transport(
+                key[1], kept.slot, keepalive=KEEPALIVE_SECONDS, on_connect=opened
+            )
+            kept.pool = transport._pool
             kept.client = httpx.Client(
                 timeout=timeout,
                 follow_redirects=False,
-                transport=_deadline_transport(
-                    key[1], kept.slot, keepalive=KEEPALIVE_SECONDS, on_connect=opened
-                ),
+                transport=transport,
                 # Only used where no outbound proxy applies: keep it that way.
                 trust_env=False,
             )
@@ -504,6 +545,13 @@ class KeptConnections:
                     kept.slot.current = None
                 if kept.opened == opened_before:
                     self.reused += 1
+                if _holds_leftover_bytes(kept.pool):
+                    # The target sent more than the response it was asked
+                    # for. Read as the answer to the next request, those bytes
+                    # would put one path's evidence under another's name; the
+                    # next request gets a connection that holds nothing.
+                    self._drop(key)
+                    self.discarded += 1
                 return result
         raise AssertionError("unreachable")  # pragma: no cover
 
@@ -514,15 +562,122 @@ class KeptConnections:
                 self._drop(key)
 
 
-def _body_decoder(encoding: str):
-    """A bounded decompressor for a ``Content-Encoding`` we asked for, or None
-    (no encoding, or one we cannot undo: the bytes are kept as they came)."""
-    encoding = encoding.strip().lower()
-    if encoding in ("gzip", "x-gzip"):
-        return zlib.decompressobj(16 + zlib.MAX_WBITS)
-    if encoding == "deflate":
-        return zlib.decompressobj()
-    return None
+def _is_zlib_header(head: bytes) -> bool:
+    """Whether a body begins as a zlib stream does (RFC 1950)."""
+    return (head[0] & 0x0F) == 8 and (head[0] >> 4) <= 7 and ((head[0] << 8) | head[1]) % 31 == 0
+
+
+class _BodyDecoder:
+    """Undoes a ``Content-Encoding`` we asked for, piece by piece and bounded.
+
+    Servers do not always send what the header says. ``deflate`` is, by the
+    standard, a zlib stream, and from some servers the bare deflate data
+    inside one; a gzip body can be several gzip members one after another; and
+    a header can claim an encoding the body never had. So the body's first
+    bytes say how it is read: as what the header named when it begins that
+    way; a ``deflate`` body that does not, as bare deflate; and one that is
+    neither (or not gzip, under a gzip header), as the bytes that came. Every
+    member of a gzip body is read. A stream that breaks after it has begun
+    ends the body there: what was read so far is kept."""
+
+    def __init__(self, encoding: str) -> None:
+        encoding = encoding.strip().lower()
+        self._gzip = encoding in ("gzip", "x-gzip")
+        self._plain = not self._gzip and encoding != "deflate"
+        self._inflate: Any = None  # chosen once the body's first two bytes are in
+        self._bare = False  # reading bare deflate, which nothing announces
+        self._held = b""  # what came before the reading was settled
+        self.ended = False  # nothing more of the body can be read
+
+    def _begin(self, head: bytes) -> None:
+        if self._gzip:
+            if head.startswith(b"\x1f\x8b"):
+                self._inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            else:
+                self._plain = True
+        elif _is_zlib_header(head):
+            self._inflate = zlib.decompressobj()
+        else:
+            self._bare = True
+            self._inflate = zlib.decompressobj(-zlib.MAX_WBITS)
+
+    def feed(self, chunk: bytes, room: int) -> bytes:
+        """At most ``room`` (> 0) bytes of body from the next piece off the wire."""
+        if self._plain:
+            return chunk
+        if self._inflate is None:
+            self._held += chunk
+            if len(self._held) < 2:
+                return b""
+            chunk, self._held = self._held, b""
+            self._begin(chunk)
+            if self._plain:
+                return chunk
+        out = bytearray()
+        data = chunk
+        while data and len(out) < room:
+            if self._inflate.eof:
+                # What follows the end of a gzip member is the next member, or
+                # nothing that belongs to the body.
+                if not (self._gzip and data.startswith(b"\x1f\x8b")):
+                    self.ended = True
+                    break
+                self._inflate = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            try:
+                out += self._inflate.decompress(data, room - len(out))
+            except zlib.error:
+                if self._bare:
+                    # Not deflate data either: the bytes are kept as they
+                    # came, these and the ones that follow.
+                    self._plain = True
+                    return self._held + data
+                self.ended = True  # broke part-way: keep what was read so far
+                break
+            if self._bare:
+                if out or self._inflate.eof:
+                    self._bare = False  # it has yielded something: it is deflate
+                    self._held = b""
+                elif len(self._held) < MAX_BODY_BYTES:
+                    self._held += data
+            # More after the end of a member is looked at above; anything left
+            # for another reason is beyond what the caller has room for.
+            data = self._inflate.unused_data if self._inflate.eof else b""
+        return bytes(out)
+
+    def rest(self) -> bytes:
+        """What is still held when the body ends: a body too short to tell
+        what it is (it is then what came)."""
+        return self._held if self._inflate is None and not self._plain else b""
+
+
+# The charsets a body is decoded as when it names one: text encodings in use
+# on the web, by their Python codec names. Python knows many more "encodings"
+# that a server may name and that are not text at all: ``punycode`` takes time
+# quadratic in the body (a megabyte: half a minute, outside any deadline),
+# ``idna`` and ``undefined`` raise instead of decoding. Anything not listed
+# here is read as UTF-8.
+_TEXT_ENCODINGS = frozenset(
+    {
+        "utf-8", "utf-8-sig", "ascii", "utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le",
+        "utf-32-be", "iso8859-1", "iso8859-2", "iso8859-3", "iso8859-4", "iso8859-5", "iso8859-6",
+        "iso8859-7", "iso8859-8", "iso8859-9", "iso8859-10", "iso8859-11", "iso8859-13",
+        "iso8859-14", "iso8859-15", "iso8859-16", "cp1250", "cp1251", "cp1252", "cp1253",
+        "cp1254", "cp1255", "cp1256", "cp1257", "cp1258", "cp437", "cp850", "cp852", "cp866",
+        "cp874", "cp932", "cp936", "cp949", "cp950", "koi8-r", "koi8-u", "mac-roman", "tis-620",
+        "shift_jis", "shift_jisx0213", "euc_jp", "iso2022_jp", "gbk", "gb2312", "gb18030", "big5",
+        "big5hkscs", "euc_kr", "hz", "johab",
+    }
+)  # fmt: skip
+
+
+def _text_encoding(declared: str | None) -> str:
+    """The codec to decode a body with: the charset it declares if that is a
+    text encoding, else UTF-8."""
+    try:
+        name = codecs.lookup(declared or "utf-8").name
+    except (LookupError, ValueError, TypeError):  # unknown, or not a name at all
+        return "utf-8"
+    return name if name in _TEXT_ENCODINGS else "utf-8"
 
 
 def _read_capped(resp, deadline: _Deadline | None = None, cap: int = MAX_BODY_BYTES) -> str:
@@ -533,23 +688,19 @@ def _read_capped(resp, deadline: _Deadline | None = None, cap: int = MAX_BODY_BY
     The cap is applied to the bytes as decompressed here, piece by piece: left
     to the HTTP library, one small compressed piece is inflated in full before
     anyone can count it (64 kB of gzip is 67 MB of zeros)."""
-    decoder = _body_decoder(resp.headers.get("content-encoding", ""))
+    decoder = _BodyDecoder(resp.headers.get("content-encoding", ""))
     raw = bytearray()
     for chunk in resp.iter_raw():
-        if decoder is not None:
-            try:
-                chunk = decoder.decompress(chunk, cap - len(raw))
-            except zlib.error:
-                break  # not what it said it was: keep what was read so far
-        raw += chunk
-        if len(raw) >= cap:
+        raw += decoder.feed(chunk, cap - len(raw))
+        if len(raw) >= cap or decoder.ended:
             break
         if deadline is not None and deadline.remaining() <= 0:
             break  # a body dripped past the limit: what arrived is kept
+    raw += decoder.rest()
     data = bytes(raw[:cap])
     try:
-        return data.decode(resp.encoding or "utf-8", errors="replace")
-    except LookupError:  # a charset Python doesn't know
+        return data.decode(_text_encoding(resp.charset_encoding), errors="replace")
+    except (LookupError, ValueError):  # a codec that would not decode after all
         return data.decode("utf-8", errors="replace")
 
 
@@ -748,27 +899,48 @@ def pinned_tls_handshake(
     raise last
 
 
+_SLASHES_RE = re.compile(r"/{2,}")
+
+
 def url_port(url: str) -> int:
     """The TCP port a URL connects to (its explicit port, or the scheme's)."""
     parts = urlsplit(url)
     return parts.port or (443 if parts.scheme.lower() == "https" else 80)
 
 
+def _path_as_served(path: str) -> str:
+    """``path`` as the laxest common server would read it: a backslash taken
+    for a slash, ``;parameters`` dropped from each segment, repeated slashes
+    merged, ``.`` and ``..`` resolved."""
+    segments = [segment.split(";", 1)[0] for segment in path.replace("\\", "/").split("/")]
+    # Merged before the dots are resolved: normpath keeps a leading "//".
+    merged = _SLASHES_RE.sub("/", "/".join(segments))
+    resolved = posixpath.normpath(merged) if merged.startswith("/") else merged
+    if merged.endswith("/") and not resolved.endswith("/"):
+        resolved += "/"
+    return resolved
+
+
 def path_is_excluded(url: str, prefixes: tuple[str, ...]) -> str | None:
     """The excluded prefix ``url``'s path falls under, or None.
 
-    The path is compared as written and as the server would read it (percent-
-    decoded, ``.`` and ``..`` resolved), so ``/a/../admin/`` and ``/%61dmin/``
-    do not slip past an ``/admin`` exclusion."""
+    The path is compared as written and as a server may read it: percent-
+    decoded (an encoded slash included), ``.`` and ``..`` resolved, repeated
+    slashes merged, a backslash taken for a slash, ``;parameters`` dropped
+    from each segment — and without regard to letter case, since many servers
+    have none. So ``/a/../admin/``, ``/%61dmin/``, ``//admin/``, ``/Admin/``
+    and ``/;x/admin/`` do not slip past an ``/admin`` exclusion. A path a
+    strict server would serve as something else is refused too: leaving a
+    page alone that was not excluded costs little, requesting one that was
+    is what the setting exists to prevent."""
     if not prefixes:
         return None
     raw = urlsplit(url).path or "/"
     decoded = unquote(raw)
-    resolved = posixpath.normpath(decoded) if decoded.startswith("/") else decoded
-    if decoded.endswith("/") and not resolved.endswith("/"):
-        resolved += "/"
+    forms = {raw, decoded, _path_as_served(raw), _path_as_served(decoded)}
+    forms |= {form.casefold() for form in forms}
     for prefix in prefixes:
-        if any(p.startswith(prefix) for p in (raw, decoded, resolved)):
+        if any(form.startswith((prefix, prefix.casefold())) for form in forms):
             return prefix
     return None
 
@@ -837,6 +1009,19 @@ class ScopedHttpClient:
         # that way with a session too (a directory behind its own password).
         self.relogins = 0
         self._logged_out_anyway: set[str] = set()
+        # Logins that turned out not to have been needed (the path answers
+        # "logged out" to a fresh session too). They are not counted against
+        # the session, but they are not made without limit either.
+        self._needless_relogins = 0
+        self._not_followed_up = False
+        # Where the session was lost (the number of the request that showed
+        # it) and why, while it is lost; and the stretches it was lost for
+        # before a later login brought it back: (lost at, why, back at).
+        self._lost_at: int | None = None
+        self._lost_why = ""
+        self._session_gaps: list[tuple[int, str, int]] = []
+        # Pages a redirect led to, by path: whether each holds a login form.
+        self._login_pages: dict[str, bool] = {}
         # What the client keeps between requests so that each one does not
         # start from nothing: the addresses a host resolved to (host -> (stale
         # at, addresses)) and, for a caller that asked for it and closes the
@@ -890,10 +1075,13 @@ class ScopedHttpClient:
         return len(self.records)
 
     def prepare(self) -> None:
-        """Log in before the first probe (form auth only; a no-op otherwise).
+        """Log in before the first probe — a form login — or, for credentials
+        that are sent as they are, run the target's logged-in check if it has
+        one.
 
-        Raises :class:`AuthError` if the login can't be completed, so the scan
-        fails loudly rather than silently running unauthenticated."""
+        Raises :class:`AuthError` if the login can't be completed or the check
+        does not pass, so the scan fails loudly rather than silently running
+        unauthenticated."""
         if self.auth is not None:
             self.auth.ensure_logged_in(self._login_send)
             # Captured session cookies are secrets too; refresh the scrubber.
@@ -922,12 +1110,23 @@ class ScopedHttpClient:
         body than a page needs — never more than MAX_LARGE_BODY_BYTES."""
         method = method.upper()
         self._halt_guard()
-        if self.would_skip(url) == "logout link":
+        skip = self.would_skip(url)
+        if skip == "logout link":
             # Never follow a logout/session-ending link during a scan.
             self._record(
                 RequestRecord(self._scrub(url), method, False, None, ["logout link skipped"])
             )
             raise EgressDenied(url, ["authentication: logout link skipped to keep the session"])
+        if skip is not None and skip.startswith(_ACTION_LINK):
+            # A link that does something each time it is asked for is left
+            # alone by the crawl and by every probe alike: a check sends the
+            # same URL some forty times over.
+            self._record(
+                RequestRecord(self._scrub(url), method, False, None, [ACTION_LINK_SKIPPED])
+            )
+            raise EgressDenied(
+                url, [f"{skip}: not requested without the destructive authorization"]
+            )
         # A state-changing method is allowed only for an explicitly authorized
         # destructive scan; everything else stays non-destructive by default.
         authorized_destructive = method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
@@ -936,45 +1135,177 @@ class ScopedHttpClient:
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )
         resp = self._dispatch(method, url, headers, max_body)
-        # Session dropped mid-scan? Re-login once and retry the same request.
         auth = self.auth
         if auth is not None and self._looks_logged_out(auth, url, resp):
-            self.relogins += 1
-            auth.invalidate()
-            try:
-                auth.login(self._login_send)
-                self._scrub = auth.scrubber()
-            except AuthError:
-                return resp  # couldn't re-establish the session; return as-is
-            resp = self._dispatch(method, url, headers, max_body)
-            if auth.is_logged_out(resp.status, resp.headers, url):
-                # Fresh session, same answer: this path says so to everyone.
-                self._logged_out_anyway.add(urlsplit(url).path)
+            resp = self._log_in_again(auth, method, url, headers, max_body, resp)
         return resp
+
+    def _log_in_again(
+        self,
+        auth: AuthSession,
+        method: str,
+        url: str,
+        headers: dict[str, str] | None,
+        max_body: int,
+        resp: ScopedResponse,
+    ) -> ScopedResponse:
+        """The session was dropped mid-scan: establish it again and send the
+        same request once more. When that fails the session is lost, and said
+        to be — the next logged-out answer tries again, MAX_RELOGINS times in
+        all, rather than the scan quietly going on without one."""
+        if self.relogins >= MAX_RELOGINS:
+            self._session_lost(
+                f"the target answered as logged out again after {self.relogins} fresh logins"
+            )
+            return resp
+        if self._needless_relogins >= MAX_NEEDLESS_RELOGINS:
+            self._not_followed_up = True
+            return resp
+        seen_at = self.request_count
+        auth.invalidate()
+        try:
+            auth.login(self._login_send)
+        except AuthError as e:
+            self.relogins += 1
+            self._session_lost(f"re-login failed: {e}", seen_at)
+            return resp  # couldn't re-establish the session; return as-is
+        self._scrub = auth.scrubber()
+        resp = self._dispatch(method, url, headers, max_body)
+        if self._says_logged_out(auth, url, resp):
+            # Fresh session, same answer: this path says so to everyone. The
+            # login was not needed, and is not held against the session.
+            self._logged_out_anyway.add(urlsplit(url).path)
+            self._needless_relogins += 1
+        else:
+            self.relogins += 1
+        if self._lost_at is not None:
+            self._session_gaps.append((self._lost_at, self._lost_why, self.request_count))
+            self._lost_at = None
+        return resp
+
+    def _session_lost(self, why: str, at: int | None = None) -> None:
+        if self._lost_at is None:
+            self._lost_at = at if at is not None else self.request_count
+            self._lost_why = self._scrub(why)[:300]
 
     @property
     def session_unstable(self) -> bool:
         """The scan stopped logging in again: it had done so MAX_RELOGINS times."""
         return self.relogins >= MAX_RELOGINS
 
+    @property
+    def session_state(self) -> str:
+        """What became of the scan's session, in one word:
+
+        ``"none"``        the scan carries no credentials;
+        ``"verified"``    something showed the credentials are accepted — the
+                          logged-in check passed, or the login was answered
+                          with a session;
+        ``"unverified"``  the credentials are sent, and nothing shows that
+                          they are accepted (:attr:`session_note` says why);
+        ``"lost"``        the session was dropped and could not be
+                          established again: what was requested since then
+                          was requested without it."""
+        auth = self.auth
+        if auth is None or not auth.spec.active:
+            return "none"
+        if self._lost_at is not None:
+            return "lost"
+        if not auth.verified or self._not_followed_up:
+            return "unverified"
+        return "verified"
+
+    @property
+    def session_was_lost(self) -> bool:
+        """Whether the session was lost at some point of the run — also when
+        a later login brought it back."""
+        return self._lost_at is not None or bool(self._session_gaps)
+
+    @property
+    def session_note(self) -> str:
+        """What a reader of the scan should know about its session, as a
+        sentence ("" when there is nothing to say)."""
+        auth = self.auth
+        if auth is None or not auth.spec.active:
+            return ""
+        parts: list[str] = []
+        if self._lost_at is not None:
+            parts.append(f"session lost at request {self._lost_at}: {self._lost_why}")
+        for lost_at, why, back_at in self._session_gaps[:3]:
+            parts.append(
+                f"the session was lost at request {lost_at} ({why}) and established again "
+                f"at request {back_at}; the requests in between were sent without it"
+            )
+        if self._lost_at is None:
+            if not auth.verified and auth.unverified_reason:
+                parts.append(f"the session is not verified: {auth.unverified_reason}")
+            if self._not_followed_up:
+                parts.append(
+                    f"{self._needless_relogins} paths answered as logged out to a fresh session "
+                    "too; logged-out answers after that were not followed up with a login"
+                )
+        return "; ".join(parts)
+
     def _looks_logged_out(self, auth: AuthSession, url: str, resp: ScopedResponse) -> bool:
         """Whether to log in again because of this response. Not for a request
-        the credentials were not sent with, not for a path already seen to
-        answer this way with a fresh session, and not without limit."""
-        if not auth.carries_to(url) or not auth.is_logged_out(resp.status, resp.headers, url):
+        the credentials were not sent with, and not for a path already seen to
+        answer this way with a fresh session."""
+        if not auth.carries_to(url) or urlsplit(url).path in self._logged_out_anyway:
             return False
-        if urlsplit(url).path in self._logged_out_anyway:
+        return self._says_logged_out(auth, url, resp)
+
+    def _says_logged_out(self, auth: AuthSession, url: str, resp: ScopedResponse) -> bool:
+        """Whether ``resp`` says the session is gone: by its status, by leading
+        to the login, or by being the login form in place of the page."""
+        if auth.is_logged_out(resp.status, resp.headers, url, resp.text):
+            return True
+        return self._redirects_to_a_login_page(auth, url, resp)
+
+    def _redirects_to_a_login_page(self, auth: AuthSession, url: str, resp: ScopedResponse) -> bool:
+        """A redirect to a page that is not the configured login URL can still
+        be "please sign in": the login URL of an API login is not a page, and
+        a form's action is not the page that shows it. The page a redirect
+        leads to is looked at once (same origin only, and never more than
+        MAX_LOGIN_PAGE_LOOKUPS pages in a run): does it hold a login form?"""
+        if not auth.spec.is_form or not auth.established:
             return False
-        return self.relogins < MAX_RELOGINS
+        target = auth.redirect_target(resp.status, resp.headers, url)
+        if target is None or not auth.carries_to(target):
+            return False
+        path = urlsplit(target).path
+        known = self._login_pages.get(path)
+        if known is None:
+            if len(self._login_pages) >= MAX_LOGIN_PAGE_LOOKUPS or self.would_skip(target):
+                return False
+            self._login_pages[path] = False  # one look per path, whatever comes of it
+            try:
+                page = self._dispatch("GET", target)
+            except (EgressDenied, RequestFailed):
+                return False
+            known = 200 <= page.status < 300 and auth.is_login_page(
+                page.text, target, any_login_form=True
+            )
+            self._login_pages[path] = known
+        return known
 
     def would_skip(self, url: str) -> str | None:
         """Why the client would refuse ``url`` before any policy check — "excluded
-        path" or "logout link" — or None. The crawl asks first, so it does not
-        queue (or log a refusal for) links it will never be allowed to follow."""
+        path", "logout link" or "state-changing link (word)" — or None. The
+        crawl asks first, so it does not queue (or log a refusal for) links it
+        will never be allowed to follow."""
         if path_is_excluded(url, self.excluded_paths) is not None:
             return "excluded path"
         if self.auth is not None and self.auth.should_skip(url):
             return "logout link"
+        if not self.ctx.allow_destructive:
+            # A scan asks with GET and takes GET for reading. A link named for
+            # what it does (/cart/add, ?delete=1) is not read by asking.
+            try:
+                word = action_word(url)
+            except ValueError:  # not a URL that can be taken apart
+                word = None
+            if word is not None:
+                return f"{_ACTION_LINK} ({word})"
         return None
 
     def _decorate(self, url: str, own: dict[str, str] | None) -> tuple[str, dict[str, str]]:
@@ -997,6 +1328,15 @@ class ScopedHttpClient:
         status, resp_headers, text, elapsed, ips = self._egress_send(
             method, send_url, headers or None, None, max_body
         )
+        if (
+            self.auth is not None
+            and "set-cookie" in resp_headers
+            and self.auth.carries_to(url)
+            and self.auth.absorb(resp_headers)
+        ):
+            # A session cookie the target renewed with this answer: the next
+            # request carries the new value, and the log masks it.
+            self._scrub = self.auth.scrubber()
         return ScopedResponse(
             url=send_url,
             status=status,

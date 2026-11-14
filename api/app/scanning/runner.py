@@ -1121,7 +1121,21 @@ def _run_scan(
         except AuthError as e:
             stages.end(stage.LOGIN_KEY, stage.FAILED, requests=client.request_count, detail=str(e))
             raise RuntimeError(f"authentication failed: {e}") from e
-        stages.end(stage.LOGIN_KEY, stage.DONE, requests=client.request_count)
+        except RequestBudgetExhausted as e:
+            # Not a refused login: the run may send too little to log in at all.
+            why = f"the request budget of {e.limit} was reached before the login was complete"
+            stages.end(stage.LOGIN_KEY, stage.FAILED, requests=client.request_count, detail=why)
+            raise RuntimeError(why) from e
+        # (A halt during the login is not caught here: it ends the run as a
+        # halt does anywhere, not as a failed login.)
+        stages.end(
+            stage.LOGIN_KEY,
+            stage.DONE,
+            requests=client.request_count,
+            # Nothing showed that the credentials are accepted: said where the
+            # login is reported, so "0 findings behind the login" is read with it.
+            detail=client.session_note if client.session_state == "unverified" else "",
+        )
 
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
@@ -1337,7 +1351,11 @@ def _run_scan(
                 "the target turned requests away (rate limit, outage or no session) in: "
                 + ", ".join(sorted(turned_away))
             )
-        if client.session_unstable:
+        if client.session_was_lost:
+            # Lost and not established again, or only later: either way part
+            # of the run was sent without the session it was meant to carry.
+            partial.append(client.session_note)
+        elif client.session_unstable:
             partial.append(
                 f"the target answered as logged out after {client.relogins} fresh logins; "
                 "part of the scan may have run without a session"

@@ -154,6 +154,33 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   const invalid = form.kind === "form" && !!extra.error;
   const asJson = form.login_format === "json";
 
+  const loggedInCheck = (
+    <>
+      <Field
+        id="auth-logged-in-url"
+        label="Logged-in check URL"
+        hint="A page that only works when logged in (optional but recommended): without it nothing shows that the credentials are accepted"
+      >
+        <Input
+          id="auth-logged-in-url"
+          value={form.logged_in_url}
+          disabled={!canManage}
+          onChange={(e) => set("logged_in_url", e.target.value)}
+          placeholder={`${target.base_url}/account`}
+        />
+      </Field>
+      <Field id="auth-logged-in-contains" label="Expected text on that page">
+        <Input
+          id="auth-logged-in-contains"
+          value={form.logged_in_contains}
+          disabled={!canManage}
+          onChange={(e) => set("logged_in_contains", e.target.value)}
+          placeholder="Sign out"
+        />
+      </Field>
+    </>
+  );
+
   const payload = () => {
     const p: Record<string, unknown> = { kind: form.kind };
     if (form.secret) p.secret = form.secret;
@@ -163,8 +190,14 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     if (form.kind !== "none" && Array.isArray(stored.logout_markers)) {
       p.logout_markers = stored.logout_markers;
     }
-    if (form.kind === "form" && Array.isArray(stored.logged_out_statuses)) {
+    if (form.kind !== "none" && Array.isArray(stored.logged_out_statuses)) {
       p.logged_out_statuses = stored.logged_out_statuses;
+    }
+    // The logged-in check is asked of every kind of credential. (Left out
+    // when a header, cookie or key has none: that is how it is stored.)
+    if (form.kind === "form" || (form.kind !== "none" && form.logged_in_url.trim())) {
+      p.logged_in_url = form.logged_in_url;
+      p.logged_in_contains = form.logged_in_contains;
     }
     if (form.kind === "header") p.header_name = form.header_name;
     if (form.kind === "api_key") {
@@ -180,8 +213,6 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
         username: form.username,
         username_field: form.username_field,
         password_field: form.password_field,
-        logged_in_url: form.logged_in_url,
-        logged_in_contains: form.logged_in_contains,
         prefetch_login: form.prefetch_login,
         extra_fields: extra.fields,
       });
@@ -391,28 +422,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     autoComplete="off"
                   />
                 </Field>
-                <Field
-                  id="auth-logged-in-url"
-                  label="Logged-in check URL"
-                  hint="A page that only works when logged in (optional but recommended)"
-                >
-                  <Input
-                    id="auth-logged-in-url"
-                    value={form.logged_in_url}
-                    disabled={!canManage}
-                    onChange={(e) => set("logged_in_url", e.target.value)}
-                    placeholder={`${target.base_url}/account`}
-                  />
-                </Field>
-                <Field id="auth-logged-in-contains" label="Expected text on that page">
-                  <Input
-                    id="auth-logged-in-contains"
-                    value={form.logged_in_contains}
-                    disabled={!canManage}
-                    onChange={(e) => set("logged_in_contains", e.target.value)}
-                    placeholder="Sign out"
-                  />
-                </Field>
+                {loggedInCheck}
                 {/* An API endpoint has no page to read first. */}
                 {!asJson && (
                   <div className="flex items-start gap-2 text-sm text-fg">
@@ -451,6 +461,10 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                 </Field>
               </>
             )}
+
+            {/* A pasted cookie expires and a key is revoked: the check is what
+                tells a scan (and Test login) that these are still accepted. */}
+            {form.kind !== "none" && form.kind !== "form" && loggedInCheck}
 
             {form.kind !== "none" && (
               <Field

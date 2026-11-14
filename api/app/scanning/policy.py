@@ -20,9 +20,24 @@ import ipaddress
 from dataclasses import dataclass, field
 from datetime import datetime
 
-# Cloud metadata services: the link-local address most providers use, AWS's
-# IPv6 one, and Alibaba Cloud's (which sits in shared address space).
-METADATA_IPS = frozenset({"169.254.169.254", "fd00:ec2::254", "100.100.100.200"})
+# Addresses that answer for the cloud platform itself, not for anything the
+# customer runs there: the metadata services (the link-local address most
+# providers use, AWS's IPv6 one, and Alibaba Cloud's, which sits in shared
+# address space), the endpoints that hand a container its task's credentials
+# (ECS and EKS, over IPv4 and IPv6), and Azure's platform address, which is a
+# public-looking address that only ever leads back into the host. Authorizing
+# private addresses does not authorize these: they need the metadata grant.
+METADATA_IPS = frozenset(
+    {
+        "169.254.169.254",
+        "fd00:ec2::254",
+        "100.100.100.200",
+        "169.254.170.2",
+        "169.254.170.23",
+        "fd00:ec2::23",
+        "168.63.129.16",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -83,6 +98,11 @@ def ip_category(ip: str) -> str | None:
     if addr.is_link_local:
         return "link-local"
     if addr.is_private:  # covers RFC 1918 and unique-local IPv6
+        return "private"
+    if getattr(addr, "is_site_local", False):
+        # fec0::/10 was the IPv6 private range before unique-local addresses
+        # replaced it. It is deprecated, not public: hosts that still route it
+        # route it inside a site.
         return "private"
     if addr.is_reserved or addr.is_multicast or addr.is_unspecified:
         return "reserved"
