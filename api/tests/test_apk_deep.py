@@ -1145,7 +1145,8 @@ def test_nuclei_is_given_the_scoped_addresses_in_a_file(monkeypatch, tmp_path) -
     # The engine screens its template library before it starts Nuclei, so the
     # library has to hold a template that may run.
     (tmp_path / "example.yaml").write_text(
-        "id: example\ninfo:\n  name: Example\n  severity: info\nhttp:\n  - method: GET\n"
+        "id: example\ninfo:\n  name: Example\n  author: someone\n  severity: info\n"
+        "http:\n  - method: GET\n"
     )
 
     class Proc:

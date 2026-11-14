@@ -619,6 +619,68 @@ def test_nuclei_loading_fewer_templates_than_it_was_handed_is_said(
     assert entry["detail"] == ("2 templates run; Nuclei loaded 2 of the 3 templates it was handed")
 
 
+def _info(**fields: object) -> str:
+    """A GET template whose ``info`` is exactly ``fields``."""
+    lines = "".join(f"  {key}: {value}\n" for key, value in fields.items())
+    return "id: example-http\ninfo:\n" + lines + GET[len(BASE) :]
+
+
+@pytest.mark.parametrize(
+    ("text", "loads"),
+    [
+        (_info(name="Example", author="someone", severity="info"), True),
+        # A severity may be left out; given, it is one Nuclei knows, in any case.
+        (_info(name="Example", author="someone"), True),
+        (_info(name="Example", author="someone", severity="HIGH"), True),
+        (_info(name="Example", author="someone", severity="unknown"), True),
+        (_info(name="Example", author="[a, b]"), True),
+        (_info(name="Example", author="someone", severity="urgent"), False),
+        (_info(name="Example", author="someone", severity='""'), False),
+        (_info(name="Example", severity="low"), False),
+        (_info(author="someone", severity="low"), False),
+        (_info(name='""', author="someone"), False),
+        (_info(name="Example", author='""'), False),
+        ("id: example-http\n" + GET[len(BASE) :], False),
+        # An id of letters and digits joined by single hyphens or underscores.
+        (GET.replace("example-http", "Has_Under-9"), True),
+        (GET.replace("example-http", "has.dot"), False),
+        (GET.replace("example-http", '"has space"'), False),
+        (GET.replace("example-http", "ends-"), False),
+    ],
+)
+def test_a_template_nuclei_would_not_load_is_left_out_and_said(text: str, loads: bool) -> None:
+    """What Nuclei 3.11.1 does with each of these was tried: it loads the
+    first group and, silently, none of the second."""
+    assert nuclei_screen.refusal(text) == (None if loads else nuclei_screen.NOT_LOADABLE)
+
+
+def test_one_template_runs_for_an_id_and_the_run_is_whole(stand_in, tmp_path, monkeypatch) -> None:
+    """Nuclei loads one of the templates that share an id, and its count of
+    templates is then lower than the files it was handed: every run of a
+    library with one such pair read as a run that had not loaded everything."""
+    lib = tmp_path / "lib"
+    (lib / "custom").mkdir(parents=True)
+    (lib / "a.yaml").write_text(GET)
+    (lib / "custom" / "copy.yaml").write_text(GET.replace('"{{BaseURL}}/"', '"{{BaseURL}}/other"'))
+    (lib / "other.yaml").write_text(GET.replace("example-http", "other"))
+    (lib / "no-author.yaml").write_text(_info(name="Example").replace("example-http", "unsigned"))
+    result = NucleiEngine().run("https://app.example", PROXY, templates_dir=str(lib))
+    started = stand_in.started()
+    # The first in the library's order is the one handed over, with the other
+    # id's template: as many files as Nuclei will say it loaded.
+    assert sorted(started["templates"].values()) == sorted(
+        [GET, GET.replace("example-http", "other")]
+    )
+    assert result.templates == 2 and result.template_ids == ("example-http", "other")
+    assert result.detail == "2 templates run" and not result.incomplete
+    assert "1 have the id of another template that runs" in result.held_back
+    assert "1 lack what Nuclei requires of a template" in result.held_back
+    # The id itself ran: only the template Nuclei would not load is held back.
+    assert result.held_back_templates == ("unsigned",)
+    entry = _run(monkeypatch, _Engine(result))
+    assert runner._engine_ran_fully(entry) and "partial" not in entry
+
+
 # ── Output ───────────────────────────────────────────────────────────────────
 
 

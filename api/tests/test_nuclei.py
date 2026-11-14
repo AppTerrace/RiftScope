@@ -23,6 +23,7 @@ HTTP_TEMPLATE = """\
 id: example-http
 info:
   name: Example
+  author: someone
   severity: info
 http:
   - method: GET

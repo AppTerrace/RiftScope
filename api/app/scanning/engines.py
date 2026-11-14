@@ -376,9 +376,10 @@ class NucleiEngine(Engine):
         """``templates_dir``: a directory — as ``run`` passes it, the run's own
         copy of the screened templates (nuclei_screen.py).
 
-        None of these flags could be tried against the pinned Nuclei where
-        this was written; the CI smoke (.github/smoke-nuclei) runs the real
-        one with exactly this command and fails if any is refused."""
+        Every flag here was run against Nuclei 3.11.1, the version the images
+        pin, and does what its comment says. The CI smoke (.github/smoke-nuclei)
+        runs the real one with exactly this command and fails if a later
+        version refuses one."""
         return [
             self.binary,
             # One address, or a file of them (the base URL and the approved
@@ -394,8 +395,10 @@ class NucleiEngine(Engine):
             # the command line they would be in the process list for as long
             # as the run lasts. `nuclei -h`: "-H, -header string[]  custom
             # header/cookie to include in all http request in header:value
-            # format (cli, file)". Without a User-Agent of its own Nuclei
-            # sends a random browser's with every request.
+            # format (cli, file)". A line of the file is one header, sent as
+            # it is written: commas and quotes in a value arrive untouched.
+            # Without a User-Agent of its own Nuclei sends a random browser's
+            # with every request.
             *(["-H", headers_file] if headers_file else []),
             "-templates",
             templates_dir,  # operator-imported templates; never fetched at runtime
@@ -426,10 +429,11 @@ class NucleiEngine(Engine):
             *(["-severity", ",".join(severities)] if severities else []),
             # A result line without the request, the response and the template
             # itself: they are not read here, they hold the session, and a
-            # response can be megabytes. `nuclei -h` (v3): "-or, -omit-raw
-            # omit request/response pairs in the JSON, JSONL, and Markdown
+            # response can be megabytes. `nuclei -h`: "-or, -omit-raw  omit
+            # request/response pairs in the JSON, JSONL, Markdown, and PDF
             # outputs (for findings only)", "-ot, -omit-template  omit encoded
-            # template in the JSON, JSONL output".
+            # template in the JSON, JSONL output". (A line still carries a
+            # ``curl-command`` with the headers; it is not read either.)
             "-omit-raw",
             "-omit-template",
             # Periodic JSON stats lines: the request and template counts for coverage.
@@ -618,9 +622,12 @@ class NucleiEngine(Engine):
                 f" against {len(extra) + 1} addresses" if extra else ""
             )
             if stats["templates"] < len(screened.allowed):
-                # A template Nuclei would not load (it lacks a field Nuclei
-                # requires, or needs a file that was not handed over) was not
-                # run, and nothing else says so.
+                # Nuclei's ``templates`` figure is the number it loaded, counted
+                # before it folds templates that send the same request into
+                # one. The screen hands over only templates it expects Nuclei
+                # to load, one for an id; fewer loaded means Nuclei found
+                # something wrong with one (a matcher type or an option it
+                # does not know), did not run it, and — silent — did not say.
                 gaps.insert(
                     0,
                     f"Nuclei loaded {stats['templates']} of the {len(screened.allowed)} "

@@ -12,8 +12,9 @@ Nuclei's place; this is the real one, started by RiftScope's own
   - its stats lines arrived, and say it loaded every template it was handed;
   - a GET template matched and was filed, at every address in the targets file;
   - the templates the screen holds back were not run: one that also speaks
-    tcp, one that sends a POST, one that reads a payload file, and one below
-    the scan's severity — the server saw no request of theirs;
+    tcp, one that sends a POST, one that reads a payload file, one below the
+    scan's severity, one without an author and a second one with the id of
+    the first — the server saw no request of theirs;
   - the header given in a file arrived with every request, and the User-Agent
     was the plan's;
   - every request came through the scope proxy, which refused none.
@@ -142,6 +143,21 @@ LIBRARY = {
         'http:\n  - method: GET\n    path:\n      - "{{BaseURL}}/smoke-info"\n'
         "    matchers:\n      - type: status\n        status:\n          - 404\n",
     ),
+    # Left out: a second template with the id of the first. Nuclei loads one
+    # for an id; handed both, it would count one template fewer than it got.
+    "zz-get-again.yaml": template(
+        "smoke-get",
+        "low",
+        'http:\n  - method: GET\n    path:\n      - "{{BaseURL}}/smoke-again"\n'
+        "    matchers:\n      - type: status\n        status:\n          - 404\n",
+    ),
+    # Held back: Nuclei does not load a template without an author.
+    "no-author.yaml": template(
+        "smoke-no-author",
+        "low",
+        'http:\n  - method: GET\n    path:\n      - "{{BaseURL}}/smoke-no-author"\n'
+        "    matchers:\n      - type: status\n        status:\n          - 404\n",
+    ).replace("  author: riftscope\n", ""),
     "words.txt": "one\ntwo\n",
 }
 
@@ -210,7 +226,8 @@ if result.templates != 2:
 if result.incomplete:
     # Among others: "Nuclei loaded 1 of the 2 templates it was handed".
     problems.append(f"the run reads as incomplete: {result.incomplete}")
-if result.held_back_templates != ("smoke-mixed", "smoke-payload", "smoke-post"):
+held_back = ("smoke-mixed", "smoke-no-author", "smoke-payload", "smoke-post")
+if result.held_back_templates != held_back:
     problems.append(f"held back: {result.held_back_templates}")
 filed = {(f.param.split(":", 1)[0], f.endpoint) for f in result.findings}
 for wanted in (("smoke-get", "/smoke-get"), ("smoke-get", "/also/smoke-get")):
@@ -221,7 +238,17 @@ if ("smoke-get-twin", "/smoke-get") not in filed:
 for method, path, headers in received:
     if method not in ("GET", "HEAD", "OPTIONS"):
         problems.append(f"the server received a {method} {path}")
-    if any(part in path for part in ("smoke-mixed", "smoke-post", "smoke-payload", "smoke-info")):
+    if any(
+        part in path
+        for part in (
+            "smoke-mixed",
+            "smoke-post",
+            "smoke-payload",
+            "smoke-info",
+            "smoke-again",
+            "smoke-no-author",
+        )
+    ):
         problems.append(f"a template that was not to run asked for {path}")
     if headers.get(HEADER.lower()) != HEADER_VALUE:
         problems.append(
