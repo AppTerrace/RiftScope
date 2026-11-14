@@ -47,19 +47,20 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, object_session, sessionmaker
 
 from app import audit, entitlements
-from app.config import get_settings
+from app.config import SIGNAL_GRACE_POLLS, get_settings
 from app.enums import ScanStatus
 from app.gate import TargetNotActionable, assert_actionable
-from app.models import Scan, User
-from app.scanning import killswitch, monitor, runner
+from app.models import Scan, ScanRequest, User
+from app.scanning import killswitch, monitor, plan_basis, retest, runner
 from app.scanning import settings as scan_settings
+from app.scanning import stages as stage
 
 log = logging.getLogger("riftscope.dispatch")
 
@@ -72,6 +73,8 @@ EMBEDDED_OWNER = "api"
 # How often an executor looks for scans that are "running" with nobody running
 # them. Its own cadence: the schedule tick can be set to an hour.
 WATCH_SECONDS = 30.0
+# A loop that broke is started again after this long (or one poll, if longer).
+RESTART_PAUSE_SECONDS = 1.0
 WORKER_OWNER = "worker"
 
 # Serialises dispatch passes across processes (transaction-scoped).
@@ -205,6 +208,9 @@ def _claim(db: Session, owner: str) -> list[uuid.UUID]:
         select(Scan.id, Scan.target_id).where(Scan.status == ScanStatus.RUNNING)
     ).all()
     busy_targets = {target_id for _, target_id in running}
+    # A retest this process is sending right now has its target too. (One in
+    # another process is not seen from here; it refuses to start during a scan.)
+    retesting = retest.targets_in_flight()
     slots = limit - len(running)
 
     ids = list(
@@ -225,6 +231,9 @@ def _claim(db: Session, owner: str) -> list[uuid.UUID]:
         )
     }
     now = datetime.now(UTC)
+    max_wait = approval_max_age()
+    # What the waiting plans were approved on, read once for the whole pass.
+    basis = plan_basis.Basis(db)
     started: list[uuid.UUID] = []
     events: list[dict[str, Any]] = []
     try:
@@ -240,19 +249,49 @@ def _claim(db: Session, owner: str) -> list[uuid.UUID]:
                 scan.finished_at = now
                 events.append(_scan_event(scan, "scan.cancelled", {"while": "queued"}))
                 continue
+            stale = _approval_too_old(scan, now, max_wait)
+            if stale:
+                # Wherever it stands in line: an approval is for about now, not
+                # for whenever an executor next appears or a slot comes free.
+                scan.status = ScanStatus.BLOCKED
+                scan.blocked_reasons = [stale]
+                scan.finished_at = now
+                since = scan.approved_at or scan.created_at
+                events.append(
+                    _scan_event(
+                        scan,
+                        "scan.blocked",
+                        {
+                            "reasons": [stale],
+                            "at": "start",
+                            "approval_expired": True,
+                            "waited_seconds": max(0, int((now - since).total_seconds())),
+                        },
+                    )
+                )
+                continue
             if slots <= 0:
                 event = mark_queued(db, scan, f"{limit} scan(s) already running")
             elif scan.target_id in busy_targets:
                 event = mark_queued(db, scan, "another scan is running on this target")
+            elif scan.target_id in retesting:
+                event = mark_queued(db, scan, "a retest is running on this target")
             else:
                 event = None
                 refusal = _start_refusal(scan, ent)
+                details: dict[str, Any] = {}
+                if not refusal:
+                    # The gate and the license let it start. Is it still the
+                    # plan that was approved?
+                    refusal, details = plan_basis.refusal(db, scan, basis)
                 if refusal:
                     scan.status = ScanStatus.BLOCKED
                     scan.blocked_reasons = refusal
                     scan.finished_at = now
                     events.append(
-                        _scan_event(scan, "scan.blocked", {"reasons": refusal, "at": "start"})
+                        _scan_event(
+                            scan, "scan.blocked", {"reasons": refusal, "at": "start", **details}
+                        )
                     )
                     continue
                 waited = scan.status == ScanStatus.QUEUED
@@ -286,6 +325,29 @@ def _claim(db: Session, owner: str) -> list[uuid.UUID]:
             runner._ACTIVE.discard(sid)
         raise
     return started
+
+
+def approval_max_age() -> timedelta | None:
+    """How long an approved scan may wait for its turn (None = as long as it takes)."""
+    hours = get_settings().scan_approval_max_age_hours
+    return timedelta(hours=hours) if hours > 0 else None
+
+
+def _approval_too_old(scan: Scan, now: datetime, max_wait: timedelta | None) -> str:
+    """Why this approval no longer lets the scan start ("" = it does). Someone
+    approved traffic for about then: when the executor was away for a day, or
+    the queue was that long, it is asked for again rather than sent at whatever
+    hour the scan's turn happens to come."""
+    if max_wait is None:
+        return ""
+    since = scan.approved_at or scan.created_at
+    if since is None or now - since <= max_wait:
+        return ""
+    hours = max_wait.total_seconds() / 3600
+    return (
+        f"Approved too long ago: it was approved {since.astimezone(UTC):%Y-%m-%d %H:%M} UTC "
+        f"and did not start within {hours:g} hour(s); plan and approve the scan again"
+    )
 
 
 def _start_refusal(scan: Scan, ent: entitlements.Entitlements | None = None) -> list[str]:
@@ -410,6 +472,15 @@ def submit(
 
 def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
     """Thread body: execute one claimed scan, then report and free the slot."""
+    # The run's own account of its stages, picked up as soon as it has one:
+    # the runner drops it when the run ends, however it ends, and a run that
+    # ends in the handler below still owes the scan what it had got to.
+    seen: dict[str, Any] = {}
+
+    def note_stages() -> None:
+        if "stages" not in seen and (stages := runner._STAGES.get(scan_id)) is not None:
+            seen["stages"] = stages
+
     try:
         with sm() as db:
             scan = db.get(Scan, scan_id)
@@ -419,16 +490,21 @@ def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
                 # Asked to stop between the claim and this thread's first line.
                 runner._STOP_REQUESTED.add(scan_id)
             write, close = runner.live_request_writer(sm)
+
+            def write_and_note(row: ScanRequest) -> None:
+                note_stages()
+                write(row)
+
             try:
                 # Detached: the run holds no transaction, and no pooled
                 # connection, while it is out on the network.
-                runner.execute(db, scan, write, detach=True)
+                runner.execute(db, scan, write_and_note, detach=True)
             finally:
                 close()
             db.commit()
     except Exception:
         log.exception("scan %s crashed outside the engine", scan_id)
-        _fail(scan_id, sm, "The scan stopped on an internal error")
+        _fail(scan_id, sm, "The scan stopped on an internal error", stages=seen.get("stages"))
     finally:
         runner._ACTIVE.discard(scan_id)
         runner._STOP_REQUESTED.discard(scan_id)
@@ -449,15 +525,50 @@ def _run(scan_id: uuid.UUID, sm: SessionFactory, owner: str) -> None:
             _THREADS.discard(threading.current_thread())
 
 
-def _fail(scan_id: uuid.UUID, sm: SessionFactory, message: str) -> None:
+_INTERNAL_ERROR = "the run ended on an internal error"
+
+
+def _fail(
+    scan_id: uuid.UUID,
+    sm: SessionFactory,
+    message: str,
+    *,
+    stages: stage.RunStages | None = None,
+) -> None:
+    """Record a run that ended outside the runner's own handling as failed —
+    with what is known of it. The requests it sent are in its request log,
+    written as they went out, and the stages it had been through are in
+    ``stages`` (or in the progress it last published): a scan that sent 400
+    requests and broke while storing must not read "0 requests, no stages"."""
     try:
         with sm() as db:
-            scan = db.get(Scan, scan_id)
-            if scan is not None and scan.status == ScanStatus.RUNNING:
-                scan.status = ScanStatus.FAILED
-                scan.error = message
-                scan.finished_at = datetime.now(UTC)
-                db.commit()
+            # A session of its own, and it starts clean: whatever the run's
+            # session was left holding (a failed flush, a transaction that
+            # must be rolled back first) stays there.
+            db.rollback()
+            scan = db.scalar(select(Scan).where(Scan.id == scan_id).with_for_update(of=Scan))
+            if scan is None or scan.status != ScanStatus.RUNNING:
+                return
+            scan.status = ScanStatus.FAILED
+            scan.error = message
+            scan.finished_at = datetime.now(UTC)
+            sent, refused = db.execute(
+                select(func.count(), func.count().filter(ScanRequest.allowed.is_(False))).where(
+                    ScanRequest.scan_id == scan_id
+                )
+            ).one()
+            if sent:
+                scan.requests_made = int(sent)
+                scan.requests_blocked = int(refused)
+            if not scan.timeline:
+                if stages is not None:
+                    stages.close(stage.FAILED, _INTERNAL_ERROR)
+                    scan.timeline = stages.as_list()
+                else:
+                    scan.timeline = monitor._salvaged_timeline(db, scan_id, _INTERNAL_ERROR)
+            if scan.timeline and not scan.partial_reason:
+                scan.partial_reason = _INTERNAL_ERROR
+            db.commit()
     except Exception:
         log.exception("could not mark scan %s failed", scan_id)
 
@@ -653,6 +764,8 @@ class ExecutorLoop:
         self.started_at = datetime.now(UTC)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # How often the loop broke and was started again (embedded only).
+        self.restarts = 0
 
     @property
     def kind(self) -> str:
@@ -667,8 +780,11 @@ class ExecutorLoop:
         # themselves — runner.signals_silent_for.)
         runner.signals_synced()
         self.beat()
-        started = dispatch(self.sm, self.owner)
-        self.poll_apk_jobs()
+        try:
+            started = dispatch(self.sm, self.owner)
+        finally:
+            # Whatever became of the scans' pass, the APK jobs get theirs.
+            self.poll_apk_jobs()
         return started
 
     def beat(self, *, stopped: bool = False) -> bool:
@@ -702,7 +818,13 @@ class ExecutorLoop:
             except Exception:
                 log.exception("scan watch pass failed")
         if closed:
-            dispatch(self.sm, self.owner)
+            # Like the two steps above: this is housekeeping, and a failure in
+            # it (the database went away between the two) must not be the end
+            # of the loop that carries the kill switch to the running scans.
+            try:
+                dispatch(self.sm, self.owner)
+            except Exception:
+                log.exception("dispatch after the scan watch pass failed")
         return closed
 
     def poll_apk_jobs(self) -> list[uuid.UUID]:
@@ -739,38 +861,75 @@ class ExecutorLoop:
         themselves: the configured grace, and never so short that a couple of
         slow polls would trip it. 0 = off."""
         grace = get_settings().scan_signal_grace_seconds
-        return max(grace, 5 * self.poll_seconds) if grace > 0 else 0.0
+        return max(grace, SIGNAL_GRACE_POLLS * self.poll_seconds) if grace > 0 else 0.0
+
+    def _step(self, what: str, step: Callable[[], object]) -> None:
+        """One step of the loop. Whatever it raises is logged and the loop goes
+        on to the next: no step is worth the loop, which is what reads the
+        kill switch, writes the heartbeat and serves the queue."""
+        try:
+            step()
+        except Exception:
+            log.exception("%s failed", what)
+
+    def _loop(self) -> None:
+        next_tick = next_watch = 0.0
+        while not self._stop.is_set():
+            self._step("scan dispatch pass", self.poll_once)
+            if time.monotonic() >= next_tick:
+                next_tick = time.monotonic() + self.tick_seconds
+                self._step("schedule tick", self.tick_schedules)
+                self._step("definition update tick", self.tick_updates)
+            if time.monotonic() >= next_watch:
+                next_watch = time.monotonic() + WATCH_SECONDS
+                self._step("scan watch pass", self.watch)
+            self._stop.wait(self.poll_seconds)
 
     def run_forever(self) -> None:
-        next_tick = next_watch = 0.0
+        """Serve until :meth:`stop`. Returns only for an orderly stop; when the
+        loop itself breaks, the exception is the caller's to act on — and the
+        dead-man's switch stays armed, because from that moment nobody reads
+        the kill switch for the scans this process is running."""
         runner.arm_signal_watch(self.signal_grace())
-        try:
-            while not self._stop.is_set():
-                try:
-                    self.poll_once()
-                except Exception:
-                    log.exception("scan dispatch pass failed")
-                if time.monotonic() >= next_tick:
-                    next_tick = time.monotonic() + self.tick_seconds
-                    try:
-                        self.tick_schedules()
-                    except Exception:
-                        log.exception("schedule tick failed")
-                    try:
-                        self.tick_updates()
-                    except Exception:
-                        log.exception("definition update tick failed")
-                if time.monotonic() >= next_watch:
-                    next_watch = time.monotonic() + WATCH_SECONDS
-                    self.watch()
-                self._stop.wait(self.poll_seconds)
-        finally:
-            # Nobody polls any more: what happens to the running scans is the
-            # shutdown's business (drain), not the watch's.
-            runner.disarm_signal_watch()
+        self._loop()
+        # Nobody polls any more: what happens to the running scans is the
+        # shutdown's business (drain), not the watch's.
+        runner.disarm_signal_watch()
+
+    def _supervised(self) -> None:
+        """The loop, in a process that has other work and cannot simply exit
+        (the API): if it breaks it is started again, loudly. The dead-man's
+        switch is armed once and then left as it is — counting from the last
+        time the signals really were read — so a loop that keeps breaking does
+        not keep its scans alive by being restarted."""
+        armed = False
+        while True:
+            try:
+                if armed:
+                    self._loop()
+                    runner.disarm_signal_watch()
+                else:
+                    armed = True
+                    self.run_forever()
+                return
+            except Exception:
+                self.restarts += 1
+                log.critical(
+                    "the scan executor loop of %s ended on an error; starting it again "
+                    "(restart %d)",
+                    self.owner,
+                    self.restarts,
+                    exc_info=True,
+                )
+            if self._stop.wait(max(self.poll_seconds, RESTART_PAUSE_SECONDS)):
+                # Asked to stop meanwhile: the shutdown's drain takes it from here.
+                runner.disarm_signal_watch()
+                return
 
     def start(self) -> threading.Thread:
-        self._thread = threading.Thread(target=self.run_forever, daemon=True, name="scan-executor")
+        if problem := get_settings().scan_executor_problem:
+            raise RuntimeError(problem)
+        self._thread = threading.Thread(target=self._supervised, daemon=True, name="scan-executor")
         self._thread.start()
         return self._thread
 

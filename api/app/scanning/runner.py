@@ -79,8 +79,8 @@ from app.scanning.engines import ENGINES
 from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.policy import EgressContext, normalize_host
 from app.scanning.proxy_thread import ProxyThread
-from app.scanning.ratelimit import RateLimiter
 from app.scanning.stages import RunStages
+from app.scanning.target_rate import limiter as target_limiter
 from app.scanning.transport import (
     TLS_LEGACY_VERSIONS,
     RequestBudgetExhausted,
@@ -144,7 +144,13 @@ STORED_PROGRESS_TTL = timedelta(seconds=30)
 def publish_progress(db: Session) -> None:
     """Copy the live progress of the scans this process is running into
     ``scan_live_progress``, where an API in another process can read it.
-    The caller commits."""
+    The caller commits.
+
+    The row is stamped with the database's clock, and carries how long the
+    scan had been quiet by then (``idle_seconds``, both ends read on this
+    host's clock): the reader's own clock never enters into it, so two hosts
+    that disagree about the time still agree about how stale a row is."""
+    from sqlalchemy import func
     from sqlalchemy.dialects.postgresql import insert
 
     now = datetime.now(UTC)
@@ -153,24 +159,42 @@ def publish_progress(db: Session) -> None:
         if live is None:
             continue
         # An engine updates its dict from its own thread; copy before writing.
-        row = {"scan_id": scan_id, "progress": dict(live), "updated_at": now}
+        shown = dict(live)
+        try:
+            active = datetime.fromisoformat(str(shown.get("active_at")))
+            shown["idle_seconds"] = round(max(0.0, (now - active).total_seconds()), 3)
+        except ValueError:
+            shown.pop("idle_seconds", None)
         db.execute(
             insert(ScanLiveProgress)
-            .values(**row)
+            .values(scan_id=scan_id, progress=shown, updated_at=func.now())
             .on_conflict_do_update(
                 index_elements=[ScanLiveProgress.scan_id],
-                set_={"progress": row["progress"], "updated_at": now},
+                set_={"progress": shown, "updated_at": func.now()},
             )
         )
 
 
 def stored_progress(db: Session, scan_id: uuid.UUID) -> dict | None:
     """The progress an executor in another process last published for a scan,
-    or None when it has published none lately."""
-    row = db.get(ScanLiveProgress, scan_id)
-    if row is None or row.updated_at < datetime.now(UTC) - STORED_PROGRESS_TTL:
+    or None when it has published none lately. "Lately" is judged on the
+    database's clock, the one the row was written with."""
+    from sqlalchemy import func
+
+    age = func.extract("epoch", func.clock_timestamp() - ScanLiveProgress.updated_at)
+    row = db.execute(
+        select(ScanLiveProgress.progress, age).where(ScanLiveProgress.scan_id == scan_id)
+    ).one_or_none()
+    if row is None:
         return None
-    return dict(row.progress)
+    stale = max(0.0, float(row[1] or 0.0))
+    if stale > STORED_PROGRESS_TTL.total_seconds():
+        return None
+    shown = dict(row[0])
+    if isinstance(shown.get("idle_seconds"), int | float):
+        # Quiet for that long when it was written, and the row's age since.
+        shown["idle_seconds"] = round(shown["idle_seconds"] + stale, 3)
+    return shown
 
 
 def forget_progress(db: Session, scan_id: uuid.UUID) -> None:
@@ -954,7 +978,9 @@ def _run_scan(
 
     client = ScopedHttpClient(
         ctx,
-        rate_limiter=RateLimiter(rate),
+        # The target's clock, shared with whatever else this process sends
+        # there meanwhile (a retest): together they keep to one rate.
+        rate_limiter=target_limiter(target.id, rate),
         halt_check=halted_now,
         on_record=on_request,
         auth=auth_session,

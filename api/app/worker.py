@@ -25,6 +25,15 @@ this one has been silent for ``RS_SCAN_EXECUTOR_TIMEOUT_SECONDS``.
 
 While it runs it reports itself on every poll (``scan_executors``), which is
 what ``GET /api/system/scan-monitor`` shows.
+
+It refuses to start on settings under which a scan could go on after its row
+was closed (``Settings.scan_executor_problem``), and under a worker id that
+another worker is reporting under right now: two workers with one id close
+out each other's scans as "interrupted" every time one of them starts.
+
+Its loop is not allowed to die quietly. If it ends on an error the worker
+drains like on a signal and exits with status 1, for whatever supervises it
+(compose's ``restart:``, systemd) to start it again.
 """
 
 from __future__ import annotations
@@ -32,14 +41,46 @@ from __future__ import annotations
 import logging
 import signal
 import threading
+import time
 
 from app import workdirs
 from app.apk import pipeline
 from app.config import get_settings
 from app.db import get_sessionmaker
-from app.scanning import dispatch, killswitch, runner
+from app.scanning import dispatch, killswitch, monitor, runner
 
 log = logging.getLogger("riftscope.worker")
+
+# How long a start waits to learn whether a worker that reported under this
+# id a moment ago is still there: a few of its polls, and never longer than this.
+_OTHER_WORKER_WAIT_MAX = 20.0
+
+
+def other_worker_problem(owner: str, *, wait_max: float = _OTHER_WORKER_WAIT_MAX) -> str | None:
+    """Why this worker must not start as ``owner`` (None = it may): another
+    process is reporting under that id now.
+
+    A heartbeat from another process a few seconds ago is either that — or
+    this worker's own previous life, killed and restarted. They are told apart
+    by waiting a few polls: a live worker reports again, a dead one does not."""
+    timeout = get_settings().scan_executor_timeout_seconds
+    with get_sessionmaker()() as db:
+        seen = monitor.held_by_another(db, owner, timeout)
+        db.rollback()
+        if seen is None:
+            return None
+        deadline = time.monotonic() + min(wait_max, 3 * seen.poll_seconds + 1.0)
+        while time.monotonic() < deadline:
+            time.sleep(min(0.5, max(0.05, seen.poll_seconds / 2)))
+            alive = monitor.still_reporting(db, seen)
+            db.rollback()
+            if alive:
+                return (
+                    f"Another scan worker is running as '{owner}' (host {seen.hostname}, pid "
+                    f"{seen.pid}). Two workers under one id close out each other's scans: "
+                    "give each its own RS_SCAN_WORKER_ID"
+                )
+    return None
 
 
 def startup(owner: str) -> int:
@@ -65,7 +106,13 @@ def main() -> None:
     # credentials this process uses.
     if problem := get_settings().secret_key_problem:
         raise SystemExit(f"{problem}. Generate one with: openssl rand -hex 32")
+    if problem := get_settings().scan_executor_problem:
+        raise SystemExit(problem)
     owner = dispatch.owner_id(worker=True)
+    # Before startup(): that closes out the scans "this" worker left running,
+    # which are the other one's if somebody else is using the id.
+    if problem := other_worker_problem(owner):
+        raise SystemExit(problem)
     interrupted = startup(owner)
     if interrupted:
         log.warning("marked %d scan(s) interrupted by the last shutdown as failed", interrupted)
@@ -84,11 +131,21 @@ def main() -> None:
         loop.poll_seconds,
         loop.tick_seconds,
     )
-    loop.run_forever()
+    failed = False
+    try:
+        loop.run_forever()
+    except Exception:
+        # The loop is what reads the kill switch and serves the queue: a
+        # worker without it is not one. Drain as for a signal, then leave
+        # with an error so that it is started again.
+        failed = True
+        log.critical("the scan worker's loop ended on an error; draining", exc_info=True)
     # In order: the running scans end at their next request and keep what
     # they found, then the worker says it is leaving.
     drained = loop.shutdown()
     log.info("scan worker '%s' stopped%s", owner, "" if drained else " with scans still running")
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

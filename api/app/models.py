@@ -1064,6 +1064,11 @@ class ScanSchedule(TimestampMixin, Base):
     changed_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What the standing approval was given for, beyond the fields above: the
+    # fingerprint of everything a run's plan is made from and the plan's
+    # request estimate (app/scanning/plan_basis.py). A firing whose plan no
+    # longer matches clears the approval. None: approved before this was kept.
+    approved_basis: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
     target: Mapped[Target] = relationship()
 

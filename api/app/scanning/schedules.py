@@ -17,31 +17,53 @@ log, when the kill switch is engaged, the target does not pass the gate, the
 previous run of the same schedule has not finished, or the standing approval no
 longer holds. A schedule whose project window has closed disables itself.
 
+The standing approval is for the plan as it stood when it was given. The
+schedule's own fields are compared when it is edited; what a plan is made
+from besides them — Scan configuration, the probe lists, the target's settings
+and credentials — is compared at every firing, against the fingerprint and the
+request estimate kept with the approval (``approved_basis``). When the plan a
+firing would run is no longer that plan, or would send more than twice as
+much, the approval lapses like any other and a person approves again.
+
+A run is for its hour. One that is found overdue by more than its grace (the
+executor was not running then) is recorded as **missed** and not started; the
+schedule moves on to its next time.
+
 ``tick`` is what the executor's loop calls (about every 30 seconds). It claims
 due schedules with row locks (``FOR UPDATE SKIP LOCKED``) and moves
 ``next_run_at`` forward in the same transaction, so two processes cannot fire
-the same schedule twice.
+the same schedule twice. Each schedule is fired in a transaction of its own
+and a firing that raises is recorded on that schedule and left behind: the
+next schedule in line is not kept waiting by it.
 """
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import audit
+from app.config import get_settings
 from app.enums import ProjectStatus, ScanStatus, TestClass
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanSchedule, User
 from app.rbac import Permission, has_permission
-from app.scanning import engines, killswitch, nuclei, wordlists
+from app.scanning import engines, killswitch, nuclei, plan_basis, wordlists
 from app.scanning import settings as scan_settings
-from app.scanning.planner import build_plan
+from app.scanning.planner import ScanPlan, build_plan
+
+log = logging.getLogger("riftscope.schedules")
 
 CADENCES = ("interval", "daily", "weekly")
+# A firing's plan may ask for this many times the requests the standing
+# approval was given for before it is no longer the plan that was approved.
+ESTIMATE_GROWTH_LIMIT = 2
 
 
 def _uses_zap(sched) -> bool:
@@ -121,6 +143,39 @@ def schedule_next(sched: ScanSchedule, now: datetime, previous: datetime | None 
     )
 
 
+def latest_slot(sched: ScanSchedule, served: datetime, now: datetime) -> datetime:
+    """The schedule's most recent run time that is not after ``now``, given
+    that ``served`` was one. After a long silence that is not ``served``: an
+    hourly schedule found three and a half hours late is half an hour late
+    for its latest run, and three runs were missed before it."""
+    if now <= served:
+        return served
+    if sched.cadence == "interval":
+        step = timedelta(hours=sched.interval_hours or 24)
+        return served + step * ((now - served) // step)
+    now = now.astimezone(UTC)
+    hhmm = sched.time_of_day or "00:00"
+    days = set(sched.weekdays or []) if sched.cadence == "weekly" else set(range(7))
+    for offset in range(8):
+        candidate = _at(now - timedelta(days=offset), hhmm)
+        if candidate <= now and candidate.weekday() in days:
+            return max(candidate, served)
+    return served
+
+
+def misfire_grace(sched: ScanSchedule) -> timedelta | None:
+    """How late a run of this schedule may start: the configured grace, or the
+    schedule's own interval when it runs more often than that (None = however
+    late)."""
+    hours = get_settings().schedule_misfire_grace_hours
+    if hours <= 0:
+        return None
+    grace = timedelta(hours=hours)
+    if sched.cadence == "interval":
+        grace = min(grace, timedelta(hours=sched.interval_hours or 24))
+    return grace
+
+
 def describe(sched: ScanSchedule) -> str:
     if sched.cadence == "interval":
         n = sched.interval_hours or 0
@@ -179,7 +234,8 @@ def last_scan(db: Session, sched: ScanSchedule) -> Scan | None:
 @dataclass
 class FireResult:
     schedule_id: uuid.UUID
-    # "started" (a scan was created and queued), "skipped" or "disabled".
+    # "started" (a scan was created and queued), "skipped", "disabled",
+    # "missed" (found too late to start) or "error" (the firing raised).
     outcome: str
     detail: str = ""
     scan_id: uuid.UUID | None = None
@@ -197,6 +253,78 @@ def _event(sched: ScanSchedule, action: str, details: dict, actor: User | None) 
     }
 
 
+def unknown_checks(sched: ScanSchedule) -> list[str]:
+    """Check names stored on the schedule that this version does not have."""
+    known = {t.value for t in TestClass}
+    return [str(c) for c in (sched.checks or []) if c not in known]
+
+
+def planned(db: Session, sched: ScanSchedule) -> ScanPlan:
+    """The plan a run of this schedule would get now."""
+    return build_plan(
+        sched.profile,
+        sched.intensity,
+        sched.target,
+        [],
+        destructive=False,  # destructive scans are never automated
+        wordlists=wordlists.load(db),
+        use_nuclei=sched.use_nuclei,
+        nuclei_available=nuclei.availability(db)["available"],
+        settings=scan_settings.load(db),
+        only_checks=[TestClass(c) for c in sched.checks] if sched.checks is not None else None,
+        rate_per_second=sched.rate_per_second,
+        crawl=bool((sched.options or {}).get("crawl")),
+        # Like the crawl, ZAP is an option of the recipe.
+        use_zap=bool((sched.options or {}).get("zap")),
+        zap_available=engines.zap_available(),
+    )
+
+
+def basis_of(db: Session, sched: ScanSchedule, plan: ScanPlan) -> dict[str, Any]:
+    """What a standing approval of ``plan`` rests on: the fingerprint of
+    everything the plan was made from, and how much it would send."""
+    return {
+        "fingerprint": plan_basis.fingerprint(
+            db, sched.target, [t.value for t in plan.test_classes]
+        ),
+        "estimated_requests": plan.estimated_requests,
+    }
+
+
+def record_approval_basis(db: Session, sched: ScanSchedule) -> None:
+    """Keep, with a standing approval just given, what it was given for. A
+    schedule that cannot be planned right now (a check it names is gone) keeps
+    none; its firing says why it does not run."""
+    sched.approved_basis = None
+    if unknown_checks(sched):
+        return
+    sched.approved_basis = basis_of(db, sched, planned(db, sched))
+
+
+def basis_problem(approved: dict[str, Any] | None, current: dict[str, Any]) -> tuple[str, dict]:
+    """Why a firing's plan is no longer the one the standing approval was
+    given for ("" = it is), and what to put in the audit entry."""
+    if not isinstance(approved, dict):
+        return "", {}
+    parts = plan_basis.changed_parts(approved.get("fingerprint"), current["fingerprint"])
+    if parts:
+        return (
+            "What this schedule runs changed after it was approved ("
+            + plan_basis.describe(parts)
+            + "); approve the schedule again",
+            {"changed": parts},
+        )
+    was = approved.get("estimated_requests")
+    now = current["estimated_requests"]
+    if isinstance(was, int) and was > 0 and now > ESTIMATE_GROWTH_LIMIT * was:
+        return (
+            f"This run would send about {now:,} requests, more than twice the {was:,} the "
+            "schedule was approved for; approve the schedule again",
+            {"estimated_requests": now, "approved_estimate": was},
+        )
+    return "", {}
+
+
 def fire(
     db: Session, sched: ScanSchedule, now: datetime, *, manual_by: User | None = None, ip: str = ""
 ) -> FireResult:
@@ -208,12 +336,15 @@ def fire(
     trigger = "manual" if manual_by is not None else "schedule"
     sched.last_run_at = now
 
-    def skipped(reason: str, *, clear_approval: bool = False) -> FireResult:
+    def skipped(
+        reason: str, *, clear_approval: bool = False, details: dict | None = None
+    ) -> FireResult:
         sched.last_result = "skipped"
         sched.last_detail = reason
         if clear_approval:
             sched.approved_by = None
             sched.approved_at = None
+            sched.approved_basis = None
         db.flush()
         audit.record(
             db,
@@ -221,7 +352,12 @@ def fire(
             **_event(
                 sched,
                 "schedule.skip",
-                {"reason": reason, "trigger": trigger, "approval_cleared": clear_approval},
+                {
+                    "reason": reason,
+                    "trigger": trigger,
+                    "approval_cleared": clear_approval,
+                    **(details or {}),
+                },
                 manual_by,
             ),
         )
@@ -270,27 +406,31 @@ def fire(
     if license_refusal:
         return skipped("; ".join(license_refusal))
 
-    plan = build_plan(
-        sched.profile,
-        sched.intensity,
-        target,
-        [],
-        destructive=False,  # destructive scans are never automated
-        wordlists=wordlists.load(db),
-        use_nuclei=sched.use_nuclei,
-        nuclei_available=nuclei.availability(db)["available"],
-        settings=scan_settings.load(db),
-        only_checks=[TestClass(c) for c in sched.checks] if sched.checks is not None else None,
-        rate_per_second=sched.rate_per_second,
-        crawl=bool((sched.options or {}).get("crawl")),
-        # Like the crawl, ZAP is an option of the recipe.
-        use_zap=bool((sched.options or {}).get("zap")),
-        zap_available=engines.zap_available(),
-    )
+    gone = unknown_checks(sched)
+    if gone:
+        # Renamed or removed since the schedule was written. Running the rest
+        # would not be what was approved, and the name cannot be planned.
+        return skipped(
+            "The schedule names a check that no longer exists ("
+            + ", ".join(gone)
+            + "); edit the schedule's checks and approve it again"
+        )
+    plan = planned(db, sched)
     if not plan.test_classes:
         return skipped("Nothing to run: every selected check is switched off in Scan configuration")
+    # Is this still the plan the standing approval was given for? The
+    # schedule's own fields are; what else a plan is made from may not be.
+    basis = basis_of(db, sched, plan)
+    problem, changed = basis_problem(sched.approved_basis, basis)
+    if problem:
+        return skipped(problem, clear_approval=True, details=changed)
+    if sched.approved_basis is None:
+        # Approved before this was kept: from this run on there is something
+        # to compare with.
+        sched.approved_basis = basis
     approver = db.get(User, sched.approved_by)
     plan_dict = plan.as_dict()
+    plan_dict[plan_basis.KEY] = basis["fingerprint"]
     plan_dict["schedule"] = {"id": str(sched.id), "name": sched.name, "trigger": trigger}
     plan_dict["notes"] = [
         *plan_dict.get("notes", []),
@@ -345,6 +485,84 @@ def fire(
     return FireResult(sched.id, "started", "", scan.id)
 
 
+def _missed(db: Session, sched: ScanSchedule, due: datetime, now: datetime) -> FireResult:
+    """Record a run that was found too late to start. The caller commits."""
+    late = now - due
+    hours = late.total_seconds() / 3600
+    reason = (
+        f"Missed: the run due {due.astimezone(UTC):%Y-%m-%d %H:%M} UTC was not started — "
+        f"nothing was there to start it until {hours:.1f} hour(s) later"
+    )
+    sched.last_run_at = now
+    sched.last_result = "skipped"
+    sched.last_detail = reason
+    db.flush()
+    audit.record(
+        db,
+        **_event(
+            sched,
+            "schedule.missed",
+            {
+                "reason": reason,
+                "due_at": due.isoformat(),
+                "late_seconds": int(late.total_seconds()),
+                "next_run_at": sched.next_run_at.isoformat() if sched.next_run_at else None,
+            },
+            None,
+        ),
+    )
+    return FireResult(sched.id, "missed", reason)
+
+
+def _failed(db: Session, sched: ScanSchedule, now: datetime, error: Exception) -> FireResult:
+    """Record a firing that raised. The caller commits."""
+    reason = f"Error: this run could not be started ({type(error).__name__}: {str(error)[:300]})"
+    if sched.next_run_at is not None and sched.next_run_at <= now:
+        # Its own next time could not be worked out. Looked at again in an
+        # hour, rather than first in line on every tick.
+        sched.next_run_at = now + timedelta(hours=1)
+    sched.last_run_at = now
+    sched.last_result = "skipped"
+    sched.last_detail = reason
+    db.flush()
+    audit.record(db, **_event(sched, "schedule.error", {"reason": reason}, None))
+    return FireResult(sched.id, "error", reason)
+
+
+def _serve(db: Session, sched: ScanSchedule, now: datetime) -> FireResult:
+    """One due schedule, in the caller's transaction: its next run time moved
+    on first, then the run started, found missed, or its failure recorded."""
+    served = sched.next_run_at or now
+    schedule_id = sched.id
+    try:
+        # Moved on first, whatever happens next: a firing is never repeated.
+        sched.next_run_at = schedule_next(sched, now, previous=served)
+        due = latest_slot(sched, served, now)
+        grace = misfire_grace(sched)
+        if grace is not None and now - due > grace:
+            return _missed(db, sched, due, now)
+        # A savepoint: what a firing that raises had half-written goes, and
+        # the next run time moved on above stays.
+        with db.begin_nested():
+            return fire(db, sched, now)
+    except Exception as e:
+        log.exception("schedule %s could not be fired", schedule_id)
+        try:
+            return _failed(db, sched, now, e)
+        except Exception:
+            # Not even that could be written with the rest. What must not
+            # happen is this row being picked first again on every tick, in
+            # front of every other schedule: move it on by itself.
+            log.exception("could not record the failed firing of schedule %s", schedule_id)
+            db.rollback()
+            db.execute(
+                update(ScanSchedule)
+                .where(ScanSchedule.id == schedule_id)
+                .values(next_run_at=now + timedelta(hours=1))
+            )
+            return FireResult(schedule_id, "error", f"{type(e).__name__}: {str(e)[:300]}")
+
+
 def tick(sm: sessionmaker[Session], now: datetime | None = None) -> list[FireResult]:
     """Fire every enabled, approved schedule that is due. Safe to call from
     several processes at once: a due row is locked by exactly one of them, and
@@ -370,10 +588,7 @@ def tick(sm: sessionmaker[Session], now: datetime | None = None) -> list[FireRes
             sched = db.scalar(due)
             if sched is None:
                 break
-            served = sched.next_run_at
-            # Moved on first, whatever happens next: a firing is never repeated.
-            sched.next_run_at = schedule_next(sched, now, previous=served)
-            results.append(fire(db, sched, now))
+            results.append(_serve(db, sched, now))
             db.commit()
         db.rollback()
     return results

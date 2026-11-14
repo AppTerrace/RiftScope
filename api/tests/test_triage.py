@@ -388,7 +388,8 @@ def test_a_retest_asks_for_the_findings_own_path_on_a_target_with_a_base_path(
     )
     with pytest.raises(retest.RetestInconclusive):  # nothing was sent by the stand-in
         retest.retest_finding(db, finding)
-    assert asked == ["https://app.example.test/app", "https://app.example.test/app/settings"]
+    # (And only there: a parameter seen on one page is not asked for on another.)
+    assert asked == ["https://app.example.test/app/settings"]
 
     # The base path itself is asked for once, not twice.
     asked.clear()
