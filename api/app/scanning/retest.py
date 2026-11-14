@@ -295,7 +295,17 @@ def _could_not_look(
             f"every request was answered HTTP {statuses[0]} although the retest was signed "
             "in: the target's stored credentials may have expired"
         )
-    path = finding.endpoint if finding.endpoint.startswith("/") else ""
+    if tc in checks.HOST_LEVEL_CHECKS and tc not in _PATH_LISTS:
+        return ""
+    # What has to have answered: the finding's own path where the path is the
+    # finding, else the page the check was asked at. What a page's scripts
+    # gave away is filed under the script, and a script or a source map that
+    # is gone is what a fix looks like — there the page is the one that
+    # loaded it.
+    if tc in _PATH_LISTS:
+        path = finding.endpoint
+    else:
+        path = urlsplit(urls[0] if tc == TestClass.CLIENT_SCRIPTS else urls[-1]).path or "/"
     own = [
         r.status
         for r in records
@@ -314,11 +324,9 @@ def _could_not_look(
         ):
             return f"{path} answered HTTP {own[0]}, which does not say whether it is still there"
         return ""
-    if tc in checks.HOST_LEVEL_CHECKS:
-        return ""
     if all(s in _REFUSED or s in _NOT_THERE or _unavailable(s) for s in own):
-        asked = urlsplit(urls[-1])
-        shown = asked.path + (f"?{asked.query}" if asked.query else "")
+        asked = urlsplit(urls[0] if tc == TestClass.CLIENT_SCRIPTS else urls[-1])
+        shown = (asked.path or "/") + (f"?{asked.query}" if asked.query else "")
         return (
             f"{shown} answered HTTP {own[0]}: the page the finding was seen on could not be "
             "read, so the check had nothing to look at"
