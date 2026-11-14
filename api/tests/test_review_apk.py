@@ -38,7 +38,7 @@ from app.apk import (
 )
 from app.apk import checks as apk_checks
 from app.apk import manifest as manifest_model
-from app.apk.container import Incomplete
+from app.apk.container import ApkArchive, Incomplete
 from app.config import get_settings
 from app.enums import Confidence, FindingStatus, ProjectStatus, Severity
 from app.models import ApkAnalysis, Finding
@@ -343,12 +343,22 @@ def test_a_file_of_nothing_but_urls_ends_the_analysis_at_its_limit_and_says_so(r
     filler = b"http://a.co/x " * 150_000
     code = b.dex()[:0x70] + filler  # a DEX header, then two megabytes of one URL
     monkeypatch.setattr(content, "_DEADLINE_EVERY", 512)
-    started = time.monotonic()
-    report = run(b.apk(b.manifest(), dex_files=[code, code, code]), limits=Limits(seconds=0.05))
-    assert time.monotonic() - started < 5
+    # A clock that runs out at the hundredth time it is asked. Asked once per
+    # file it never got that far: three files are a dozen questions.
+    asked: list[int] = []
+
+    def clock(self) -> None:
+        asked.append(1)
+        if len(asked) > 100:
+            raise Incomplete("the analysis time limit of 120 s was reached")
+
+    monkeypatch.setattr(ApkArchive, "check_deadline", clock)
+    report = run(b.apk(b.manifest(), dex_files=[code, code, code]))
     for check in (apk_checks.NETWORK, apk_checks.SECRETS, apk_checks.CODE):
         assert report.checks[check]["complete"] is False
-        assert "time limit" in report.checks[check]["detail"]
+        assert "classes.dex: the analysis time limit" in report.checks[check]["detail"]
+    # It stopped inside the first file, not after the third.
+    assert len(asked) < 110
 
 
 def test_more_urls_in_one_file_than_are_read_leaves_the_network_check_open(run, monkeypatch):
