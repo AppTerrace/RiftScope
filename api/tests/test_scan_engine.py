@@ -293,9 +293,11 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     # a parameter that steers a redirect is asked again in two more forms
     per_url += 2 * checks.MAX_REDIRECT_BYPASS_PARAMS
     # error page + transport + directories + files (and their catch-all probe),
-    # the TLS check's four handshakes, security.txt (two places) and robots.txt,
+    # the most handshakes the TLS check makes, security.txt (two places) and robots.txt,
     # and the API documentation paths (with their catch-all probe) and GraphQL endpoints
-    host = 2 + len(wl.dirs) + len(wl.sensitive_files) + 1 + 4 + 3
+    from app.scanning.tls_check import MAX_PROBES
+
+    host = 2 + len(wl.dirs) + len(wl.sensitive_files) + 1 + MAX_PROBES + 3
     host += len(wl.api_docs) + 1 + len(checks.GRAPHQL_PATHS)
     # once per run: the CORS look-alike origins, the target's own script files
     # and their source maps, and the forwarded-host probe
