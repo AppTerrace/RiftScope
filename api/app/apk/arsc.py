@@ -226,6 +226,36 @@ class ResourceTable:
         _vsize, _res0, vtype, value = struct.unpack_from("<HBBI", self._data, at)
         return vtype, value
 
+    def _read_value(
+        self, chunk: _TypeChunk, res_id: int, depth: int
+    ) -> tuple[bool, str | bool | int | None]:
+        """(whether this configuration gives ``res_id`` a value, the value —
+        None when it cannot be told)."""
+        strings = self.strings
+        if strings is None:
+            return False, None
+        try:
+            found = self._value(chunk, res_id & 0xFFFF)
+        except (struct.error, IndexError):
+            found = None  # a damaged entry: as if this configuration had none
+        if found is None:
+            return False, None
+        vtype, value = found
+        if vtype == TYPE_STRING:
+            try:
+                return True, strings.get(value)
+            except AxmlError:
+                return True, None  # more text than is read: not resolved
+        if vtype in (TYPE_REFERENCE, TYPE_DYNAMIC_REFERENCE):
+            if value == 0:
+                return True, None
+            return True, self.resolve(value, depth + 1)
+        if vtype == TYPE_INT_BOOLEAN:
+            return True, value != 0
+        if vtype in (TYPE_INT_DEC, TYPE_INT_HEX):
+            return True, value
+        return True, None
+
     def resolve(self, res_id: int, _depth: int = 0) -> str | bool | int | None:
         """The value of a resource id in the default configuration (or the
         first configuration that has one): a string, a file path for a file
@@ -239,25 +269,32 @@ class ResourceTable:
             self._lookups += 1
             if self._lookups > MAX_LOOKUPS:
                 return None
-            try:
-                found = self._value(chunk, res_id & 0xFFFF)
-            except (struct.error, IndexError):
-                found = None  # a damaged entry: as if this configuration had none
-            if found is None:
-                continue
-            vtype, value = found
-            if vtype == TYPE_STRING:
-                try:
-                    return self.strings.get(value)
-                except AxmlError:
-                    return None  # more text than is read: not resolved
-            if vtype in (TYPE_REFERENCE, TYPE_DYNAMIC_REFERENCE):
-                if value == 0:
-                    return None
-                return self.resolve(value, _depth + 1)
-            if vtype == TYPE_INT_BOOLEAN:
-                return value != 0
-            if vtype in (TYPE_INT_DEC, TYPE_INT_HEX):
+            has, value = self._read_value(chunk, res_id, _depth)
+            if has:
                 return value
-            return None
         return None
+
+    def variants(self, res_id: int) -> list[str | bool | int | None]:
+        """Every distinct value the configurations of the table give
+        ``res_id``, in the order :meth:`resolve` tries them (so the first is
+        what it returns). A value that cannot be told is None; [None] when
+        nothing could be read.
+
+        A flag the manifest takes from a resource can be false by default and
+        true for one locale or one screen size: which a device sees is the
+        device's affair, and the caller decides which one to judge."""
+        if self.strings is None:
+            return [None]
+        out: list[str | bool | int | None] = []
+        chunks = self._types.get(res_id >> 24, {}).get((res_id >> 16) & 0xFF, [])
+        for chunk in chunks[:MAX_CONFIGS_TRIED]:
+            self._lookups += 1
+            if self._lookups > MAX_LOOKUPS:
+                # Not all configurations were asked: what the rest say is unknown.
+                if None not in out:
+                    out.append(None)
+                break
+            has, value = self._read_value(chunk, res_id, 0)
+            if has and not any(value is v or (value == v and type(value) is type(v)) for v in out):
+                out.append(value)
+        return out or [None]

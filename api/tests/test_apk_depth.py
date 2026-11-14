@@ -43,8 +43,14 @@ def clean_app(**kw) -> bytes:
     return b.apk(b.manifest(**kw), **apk_kw)
 
 
+def _key(param: str) -> str:
+    # A credential is one finding per value (secret:<kind>:<hash of it>). The
+    # tests that ask which kinds were found go by the kind.
+    return rules.rule_id(param) if param.startswith("secret:") else param
+
+
 def by_key(report) -> dict:
-    return {f.param: f for f in report.findings}
+    return {_key(f.param): f for f in report.findings}
 
 
 def keys(report) -> set[str]:
@@ -145,11 +151,16 @@ def test_encrypted_and_pgp_private_keys_are_keys(run) -> None:
         "assets/pkcs8.pem": pkcs8.encode(),
         "assets/secring.asc": pgp.encode(),
     }
-    f = by_key(run(clean_app(files=files)))["secret:private_key"]
+    # Three keys: a finding each, naming its file.
+    found = [
+        f for f in run(clean_app(files=files)).findings if _key(f.param) == "secret:private_key"
+    ]
+    assert len(found) == 3
+    evidence = "\n".join(f.evidence for f in found)
     for name in files:
-        assert name in f.evidence
-    assert "ENCRYPTED PRIVATE KEY" in f.evidence and "PGP PRIVATE KEY BLOCK" in f.evidence
-    assert "MIIEvQ" not in f.evidence  # the header line only
+        assert name in evidence
+    assert "ENCRYPTED PRIVATE KEY" in evidence and "PGP PRIVATE KEY BLOCK" in evidence
+    assert "MIIEvQ" not in evidence  # the header line only
     # The header alone is how parsing code names the format, not a key.
     assert (
         keys(run(clean_app(files={"assets/a.txt": b"-----BEGIN PGP PRIVATE KEY BLOCK-----"})))
@@ -160,10 +171,9 @@ def test_encrypted_and_pgp_private_keys_are_keys(run) -> None:
 def test_newer_slack_token_forms(run) -> None:
     app_level = "xapp" + "-1-A0123456789-1234567890123-" + HEX * 4
     rotating = "xoxe" + ".xoxp-1-" + "Mi0yLTEyMzQ1Njc4OTAx" * 5
-    f = by_key(run(clean_app(dex_files=[b.dex(strings=[app_level, rotating])])))[
-        "secret:slack_token"
-    ]
-    assert f.evidence.count("classes.dex") == 2
+    report = run(clean_app(dex_files=[b.dex(strings=[app_level, rotating])]))
+    found = [f for f in report.findings if _key(f.param) == "secret:slack_token"]
+    assert len(found) == 2 and all("classes.dex" in f.evidence for f in found)
 
 
 def test_a_key_written_in_the_manifest_itself_is_found(run) -> None:

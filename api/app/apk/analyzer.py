@@ -65,11 +65,20 @@ def _not_an_apk(apk: ApkArchive) -> ApkError:
         )
     if any(n.lower().endswith(".apk") for n in names):
         return ApkError(
-            "This archive contains APK files (an .xapk or .apks set). Unpack it and upload the "
-            "base APK."
+            "This archive contains APK files (an .xapk or .apks set), and one APK is analysed "
+            "at a time. Unpack it and upload the base APK: its analysis will say that the split "
+            "APKs beside it — native libraries, feature modules, resources — were not seen. To "
+            "cover the whole app, upload a universal APK (bundletool build-apks "
+            "--mode=universal)."
         )
     return ApkError("This archive has no AndroidManifest.xml, so it is not an APK")
 
+
+_SPLITS_NOT_SEEN = (
+    "this is the base APK of an app that is installed together with split APKs "
+    "(android:isSplitRequired), and the splits were not uploaded: the code, native libraries "
+    "and resources in them were not seen"
+)
 
 # The manifest's own string values, searched for credentials: up to this much.
 MAX_MANIFEST_TEXT = 1024 * 1024
@@ -102,7 +111,12 @@ def _read_manifest(
     try:
         raw = apk.read("AndroidManifest.xml", apk.limits.max_manifest_bytes)
     except Incomplete as e:
-        raise ApkError(f"AndroidManifest.xml could not be read: {e}") from e
+        # A refusal that names the file says it all; one that does not (the
+        # time limit) is given its subject.
+        why = str(e)
+        raise ApkError(
+            why if "AndroidManifest.xml" in why else f"AndroidManifest.xml could not be read: {why}"
+        ) from e
     if not axml.is_binary_xml(raw):
         raise ApkError(
             "AndroidManifest.xml is not in compiled (binary) form. Upload the built APK, "
@@ -118,16 +132,31 @@ def _read_manifest(
         except (arsc.ArscError, struct.error, IndexError, ValueError) as e:
             table_detail = f"resources.arsc could not be parsed ({type(e).__name__})"
     try:
-        root = axml.parse(raw)
+        root = axml.parse(raw, manifest=True)
         if root.tag != "manifest":
             raise ApkError("AndroidManifest.xml does not start with a <manifest> element")
-        model = manifest.read(root, table.resolve if table is not None else None)
+        model = manifest.read(
+            root,
+            table.resolve if table is not None else None,
+            table.variants if table is not None else None,
+        )
     except ApkError:
         raise
     except (axml.AxmlError, struct.error, IndexError, ValueError) as e:
         raise ApkError(f"AndroidManifest.xml could not be parsed ({e})") from e
     if not model.package:
         raise ApkError("AndroidManifest.xml names no package")
+    if model.split:
+        # One part of an app that is installed as several files. Analysed as
+        # if it were the app it would read as a build with no code and API
+        # level 1, and — stored as the package's next build — make everything
+        # the real build reported "no longer observed".
+        raise ApkError(
+            f"This is a split APK (“{model.split}” of {model.package}): one part of an app "
+            "that is installed as several files, not the app itself. Upload the base APK "
+            "(the one whose manifest names no split), or a universal APK built from the "
+            "bundle."
+        )
     return model, table, table_detail, _manifest_text(root)
 
 
@@ -138,6 +167,7 @@ def _metadata(ctx: checks.Context, apk: ApkArchive) -> dict[str, Any]:
     cfg = ctx.network_config
     return {
         "shared_user_id": m.shared_user_id,
+        "splits_required": m.splits_required,
         "flags": {
             "debuggable": m.debuggable,
             "allow_backup": m.allow_backup,
@@ -243,6 +273,12 @@ def analyze(
                     f"the archive lists {name} more than once: the last copy was read, and a "
                     "device may load another",
                 )
+        if model.splits_required:
+            # The base of a split install: native libraries, feature modules
+            # and per-device resources are in files that were not uploaded.
+            for name in (checks.NETWORK, checks.SECRETS, checks.CODE, checks.COMPONENTS):
+                ctx.unfinished(name, _SPLITS_NOT_SEEN)
+            ctx.note(checks.MANIFEST, _SPLITS_NOT_SEEN)
         if table_detail and (model.unresolved or model.network_security_config is None):
             ctx.unfinished(checks.MANIFEST, table_detail)
         cut = table is not None and table.truncated

@@ -39,6 +39,7 @@ ATTR_IDS = {
     "exported": 0x01010010,
     "authorities": 0x01010018,
     "grantUriPermissions": 0x0101001B,
+    "value": 0x01010024,
     "resource": 0x01010025,
     "scheme": 0x01010027,
     "host": 0x01010028,
@@ -51,6 +52,8 @@ ATTR_IDS = {
     "usesCleartextTraffic": 0x010104EC,
     "autoVerify": 0x010104EE,
     "networkSecurityConfig": 0x01010527,
+    "isSplitRequired": 0x01010591,
+    "requiredSplitTypes": 0x0101064E,
     # Not read by id in the analyser, but real attributes carry one.
     "cleartextTrafficPermitted": 0x010104ED,
     "src": 0x01010119,
@@ -83,15 +86,19 @@ def _utf8_len(n: int) -> bytes:
 
 def string_pool(strings: list[str], utf8: bool = True) -> bytes:
     offsets: list[int] = []
-    body = b""
+    pieces: list[bytes] = []
+    size = 0
     for s in strings:
-        offsets.append(len(body))
+        offsets.append(size)
         if utf8:
             raw = s.encode("utf-8")
-            body += _utf8_len(len(s)) + _utf8_len(len(raw)) + raw + b"\x00"
+            piece = _utf8_len(len(s)) + _utf8_len(len(raw)) + raw + b"\x00"
         else:
             raw = s.encode("utf-16-le")
-            body += struct.pack("<H", len(raw) // 2) + raw + b"\x00\x00"
+            piece = struct.pack("<H", len(raw) // 2) + raw + b"\x00\x00"
+        pieces.append(piece)
+        size += len(piece)
+    body = b"".join(pieces)
     body += b"\x00" * (-len(body) % 4)
     header_size = 28
     strings_start = header_size + 4 * len(strings)
@@ -131,17 +138,19 @@ def axml(root: Node, *, utf8: bool = True, strip_attr_names: bool = False) -> by
 
     collect(root)
 
+    other_at: dict[str, int] = {}  # a manifest can hold tens of thousands of strings
+
     def intern(s: str) -> int:
         if s in names:
             return names.index(s)
-        if s not in others:
+        if s not in other_at:
+            other_at[s] = len(others)
             others.append(s)
-        return len(names) + others.index(s)
+        return len(names) + other_at[s]
 
-    chunks = b""
+    parts: list[bytes] = []
 
     def emit(n: Node) -> None:
-        nonlocal chunks
         attrs = b""
         for k, v in n.attrs.items():
             name_idx = intern(k)
@@ -157,27 +166,28 @@ def axml(root: Node, *, utf8: bool = True, strip_attr_names: bool = False) -> by
                 kind = 0x03
             attrs += struct.pack("<IIIHBBI", ns, name_idx, raw, 8, 0, kind, data)
         tag = intern(n.tag)
-        chunks += (
+        parts.append(
             struct.pack("<HHI", 0x0102, 16, 16 + 20 + len(attrs))
             + struct.pack("<II", 1, NO)
             + struct.pack("<IIHHHHHH", NO, tag, 20, 20, len(n.attrs), 0, 0, 0)
             + attrs
         )
         if n.text:
-            chunks += (
+            parts.append(
                 struct.pack("<HHI", 0x0104, 16, 28)
                 + struct.pack("<II", 1, NO)
                 + struct.pack("<IHBBI", intern(n.text), 8, 0, 0, 0)
             )
         for c in n.children:
             emit(c)
-        chunks += (
+        parts.append(
             struct.pack("<HHI", 0x0103, 16, 24)
             + struct.pack("<II", 1, NO)
             + struct.pack("<II", NO, tag)
         )
 
     emit(root)
+    chunks = b"".join(parts)
     pool = string_pool([("" if strip_attr_names else n) for n in names] + others, utf8)
     resource_map = struct.pack("<HHI", 0x0180, 8, 8 + 4 * len(names)) + b"".join(
         struct.pack("<I", ATTR_IDS[n]) for n in names
@@ -261,13 +271,25 @@ RETURN_TRUE = (0x1012, 0x000F)  # const/4 v0, 1; return v0
 RETURN_FALSE = (0x0012, 0x000F)  # const/4 v0, 0; return v0
 
 
+def cipher_call(transformation: str) -> tuple:
+    """``Cipher.getInstance("…")``: const-string v0, then invoke-static {v0}."""
+    return (
+        0x001A,
+        ("string", transformation),
+        0x1071,
+        ("invoke", "Ljavax/crypto/Cipher;", "getInstance"),
+        0x0000,
+        0x000E,
+    )
+
+
 @dataclass
 class DexClass:
     name: str
     superclass: str = "Ljava/lang/Object;"
     interfaces: tuple[str, ...] = ()
     # method name -> code units; an item ("invoke", class, method) becomes that
-    # method's index. None = abstract.
+    # method's index and ("string", value) that string's. None = abstract.
     methods: dict[str, tuple | None] = field(default_factory=dict)
 
 
@@ -334,7 +356,9 @@ def dex(
         for name, code in c.methods.items():
             m(c.name, name)
             for unit in code or ():
-                if isinstance(unit, tuple):
+                if isinstance(unit, tuple) and unit[0] == "string":
+                    s(unit[1])
+                elif isinstance(unit, tuple):
                     m(unit[1], unit[2])
 
     header = 0x70
@@ -368,7 +392,14 @@ def dex(
         for name, code in c.methods.items():
             code_off = 0
             if code is not None:
-                units = [m(u[1], u[2]) if isinstance(u, tuple) else u for u in code]
+                units = [
+                    u
+                    if not isinstance(u, tuple)
+                    else s(u[1])
+                    if u[0] == "string"
+                    else m(u[1], u[2])
+                    for u in code
+                ]
                 code_off = place(
                     struct.pack("<HHHHII", 1, 1, 0, 0, 0, len(units))
                     + b"".join(struct.pack("<H", u) for u in units),
@@ -534,7 +565,7 @@ def manifest(
     version_name: str = "1.0.0",
     version_code: int = 1,
     min_sdk: int | None = 26,
-    target_sdk: int | None = 34,
+    target_sdk: int | None = 35,
     application: dict[str, Any] | None = None,
     components: list[Node] | None = None,
     permissions: list[str] | None = None,

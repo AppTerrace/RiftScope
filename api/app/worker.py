@@ -143,6 +143,7 @@ def main() -> None:
     # In order: the running scans end at their next request and keep what
     # they found, then the worker says it is leaving.
     drained = loop.shutdown()
+    pipeline.shutdown()  # the decompilers of a running APK job do not outlive the worker
     log.info("scan worker '%s' stopped%s", owner, "" if drained else " with scans still running")
     if failed:
         raise SystemExit(1)

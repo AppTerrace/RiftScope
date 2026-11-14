@@ -24,6 +24,7 @@ things are taken from them:
 
 from __future__ import annotations
 
+import atexit
 import bisect
 import collections
 import contextlib
@@ -65,7 +66,15 @@ _LIBRARY_PREFIXES = (
     "coil/", "coil3/", "dagger/", "javassist/", "timber/", "rx/", "bolts/", "butterknife/",
     "com/unity3d/", "com/onesignal/", "com/adjust/", "com/appsflyer/", "com/braze/",
     "com/stripe/", "com/paypal/", "com/tencent/", "com/huawei/", "com/samsung/",
+    "com/github/", "com/jakewharton/", "com/swmansion/", "com/reactnativecommunity/",
+    "com/segment/", "com/amplitude/", "com/mixpanel/", "com/bugsnag/", "com/nimbusds/",
+    "com/auth0/", "io/jsonwebtoken/", "io/branch/", "net/sqlcipher/", "org/conscrypt/",
+    "org/webrtc/", "expo/",
 )  # fmt: skip
+# What a file under the manifest's own packages gets on top of its signals.
+# Not a condition: R8 moves an app's code out of its package (a2/b.java), and
+# a multi-module app's code was never all under its application id.
+_OWN_PACKAGE_BONUS = 4
 
 # What makes a file worth a reviewer's time: (label, weight, pattern).
 _SIGNALS: tuple[tuple[str, int, re.Pattern[str]], ...] = tuple(
@@ -106,6 +115,44 @@ _URL = re.compile(r"https?://[A-Za-z0-9][^\s\"'<>\\`^|]{2,300}")
 
 class DecompileError(Exception):
     """A decompiler could not be run at all. The message is shown on the stage."""
+
+
+# The decompilers this process has running, by process group. Each is started
+# in a session of its own, so nothing ends it when this process does: a worker
+# that was stopped left a JVM working for minutes on a job nobody waited for.
+# They are ended from the executor's shutdown (app/apk/pipeline.py), and when
+# the interpreter exits.
+_RUNNING: set[int] = set()
+_RUNNING_LOCK = threading.Lock()
+_STOPPING = threading.Event()
+
+
+def _kill_running() -> int:
+    with _RUNNING_LOCK:
+        groups = list(_RUNNING)
+    for group in groups:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(group, 9)
+    return len(groups)
+
+
+def stop() -> int:
+    """End every decompiler this process started, and start no more: the
+    executor is shutting down. Returns how many were ended."""
+    _STOPPING.set()
+    return _kill_running()
+
+
+def stopping() -> bool:
+    return _STOPPING.is_set()
+
+
+def resume() -> None:
+    """Allow decompilers to be started again (after :func:`stop`)."""
+    _STOPPING.clear()
+
+
+atexit.register(stop)
 
 
 @dataclass
@@ -217,6 +264,8 @@ def _run(
     java_home = os.environ.get("JAVA_HOME")
     if java_home:
         env["JAVA_HOME"] = java_home
+    if _STOPPING.is_set():
+        raise DecompileError("the executor is shutting down")
     try:
         proc = subprocess.Popen(  # noqa: S603 — fixed argv, no shell
             argv,
@@ -231,6 +280,10 @@ def _run(
         )
     except OSError as e:
         raise DecompileError(f"{os.path.basename(argv[0])} could not be started: {e}") from e
+    with _RUNNING_LOCK:
+        _RUNNING.add(proc.pid)  # its process group: it leads a session of its own
+    if _STOPPING.is_set():  # the shutdown passed between the check and the start
+        _kill_running()
     # Its output is read as it comes and only the end is kept: a decompiler
     # prints a line per class, and what it prints is derived from the APK.
     tail: collections.deque[str] = collections.deque(maxlen=400)
@@ -265,6 +318,8 @@ def _run(
             break
         time.sleep(0.2)
     proc.wait()
+    with _RUNNING_LOCK:
+        _RUNNING.discard(proc.pid)
     reader.join(5)
     out = "".join(tail)
     if stopped:
@@ -322,6 +377,9 @@ def decompile(apk_path: str, *, seconds: float | None = None) -> Iterator[Decomp
             disk_mb=settings.apk_decompile_disk_mb,
         )
         result.seconds["jadx"] = round(time.monotonic() - started, 1)
+        if _STOPPING.is_set():
+            # Ended by the shutdown: what it had written is not the app.
+            raise DecompileError("the executor is shutting down")
         sources = os.path.join(src, "sources")
         if os.path.isdir(sources):
             result.sources = sources
@@ -376,9 +434,9 @@ def _is_library(rel: str) -> bool:
 
 
 def _own_prefixes(package: str, components: list[str]) -> tuple[str, ...]:
-    """Directory prefixes of the app's own code: its package, and the packages
-    of the components its manifest declares (an app's code is often not under
-    its application id)."""
+    """Directory prefixes the manifest says are the app's own: its package, and
+    the packages of the components it declares (an app's code is often not
+    under its application id). Code elsewhere may be the app's too."""
     names = [package, *components]
     prefixes: list[str] = []
     for name in names:
@@ -477,8 +535,13 @@ def review(
     files = own_files = scanned = 0
     for rel, path, size in _walk_sources(dec.sources) if dec.sources else ():
         files += 1
-        is_own = rel.startswith(own) if own else not _is_library(rel)
-        if not is_own and _is_library(rel):
+        # Everything that is not a known library is the app's own, wherever
+        # it is: an obfuscator renames the app's packages (a2/b.java holds the
+        # trust manager), jadx puts classes without one under defpackage/, and
+        # a second module has a root of its own. The manifest's packages are
+        # the app's even where they look like a library's.
+        in_package = bool(own) and rel.startswith(own)
+        if _is_library(rel) and not in_package:
             continue  # a library: neither reviewed nor searched for endpoints
         if size > MAX_SOURCE_BYTES or scanned > MAX_SCANNED_BYTES:
             continue
@@ -490,8 +553,6 @@ def review(
             out.endpoints.add_relative(m.group(2), m.group(1).upper(), rel)
         for m in _URL.finditer(text):
             out.endpoints.add_url(m.group(0), rel)
-        if not is_own:
-            continue
         own_files += 1
         if "$$ExternalSyntheticLambda" in rel or rel.endswith(("/R.java", "/BuildConfig.java")):
             continue  # compiler-made: nothing a person wrote
@@ -513,6 +574,8 @@ def review(
             if line_starts is None:
                 line_starts = [0] + [i + 1 for i, ch in enumerate(text) if ch == "\n"]
             hits.extend(bisect.bisect_right(line_starts, pos) - 1 for pos in found)
+        if score and in_package:
+            score += _OWN_PACKAGE_BONUS
         if rel in exported_paths:
             score += 6
             labels.insert(0, "exported component")

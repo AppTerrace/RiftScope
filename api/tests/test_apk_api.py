@@ -9,6 +9,7 @@ import uuid
 import pytest
 from sqlalchemy import func, select
 
+from app.apk.content import secret_digest
 from app.enums import FindingStatus, ProjectStatus, ScanEngine, Severity, TargetType
 from app.models import ApkAnalysis, AuditLog, Finding, Organization, Target, User
 from app.rbac import Role
@@ -16,6 +17,8 @@ from tests import apk_builder as b
 from tests.pieces import begin, piece, send_in_pieces
 
 STRIPE = "sk_live_" + "4eC39HqLyjWDarjtT1zdp7dc"
+# One finding per credential: its key ends in a short hash of the value.
+STRIPE_FINDING = "secret:stripe_secret_key:" + secret_digest("stripe_secret_key", STRIPE.encode())
 
 
 def build(*, debuggable=True, service=True, secret=False, version="1.0.0", code=1, **kw) -> bytes:
@@ -72,7 +75,7 @@ def test_upload_analyses_the_app_and_files_its_findings(tester, db, make_app):
     body = r.json()
     assert body["package"] == "com.example.app"
     assert (body["version_name"], body["version_code"]) == ("1.0.0", "1")
-    assert (body["min_sdk"], body["target_sdk"]) == (26, 34)
+    assert (body["min_sdk"], body["target_sdk"]) == (26, 35)
     assert body["filename"] == "app-release.apk"
     assert len(body["sha256"]) == 64 and body["size"] > 0
     assert (body["findings_total"], body["findings_new"], body["findings_reopened"]) == (3, 3, 0)
@@ -91,7 +94,7 @@ def test_upload_analyses_the_app_and_files_its_findings(tester, db, make_app):
     assert set(found) == {
         "debuggable",
         "exported:service:com.example.app.Sync",
-        "secret:stripe_secret_key",
+        STRIPE_FINDING,
     }
     f = found["debuggable"]
     assert f.engine == ScanEngine.APK and f.test_class == "apk_manifest"
@@ -100,7 +103,7 @@ def test_upload_analyses_the_app_and_files_its_findings(tester, db, make_app):
     assert f.status == FindingStatus.OPEN and f.priority is not None
     assert f.cvss_score > 0 and f.cvss4_vector.startswith("CVSS:4.0/")
     assert f.remediation and f.reference_links
-    assert STRIPE not in found["secret:stripe_secret_key"].evidence
+    assert STRIPE not in found[STRIPE_FINDING].evidence
     assert sorted(body["finding_ids"]) == sorted(str(x.id) for x in found.values())
 
 
@@ -420,11 +423,11 @@ def test_a_fixed_build_lists_what_is_gone_and_closes_nothing(tester, db, make_ap
     rows = {r["param"]: r for r in tester.get(f"/api/targets/{target.id}/findings").json()}
     assert rows["debuggable"]["in_latest_scan"] is False
     assert rows["exported:service:com.example.app.Sync"]["in_latest_scan"] is True
-    assert rows["secret:stripe_secret_key"]["in_latest_scan"] is True
+    assert rows[STRIPE_FINDING]["in_latest_scan"] is True
     assert {p: r["latest_run"] for p, r in rows.items()} == {
         "debuggable": "no_longer_observed",
         "exported:service:com.example.app.Sync": "reported",
-        "secret:stripe_secret_key": "reported",
+        STRIPE_FINDING: "reported",
     }
 
 
@@ -492,9 +495,9 @@ def test_an_incomplete_check_does_not_make_its_findings_look_fixed(
     assert second["summary"]["counts"]["no_longer_observed"] == 0
     assert second["summary"]["counts"]["not_checked"] == 1
     rows = {r["param"]: r for r in tester.get(f"/api/targets/{target.id}/findings").json()}
-    assert rows["secret:stripe_secret_key"]["in_latest_scan"] is True
+    assert rows[STRIPE_FINDING]["in_latest_scan"] is True
     # Not this build's finding, though: its "Latest build" leaves it out.
-    assert rows["secret:stripe_secret_key"]["latest_run"] == "not_checked"
+    assert rows[STRIPE_FINDING]["latest_run"] == "not_checked"
     assert sum(r["latest_run"] == "reported" for r in rows.values()) == second["findings_total"]
 
 

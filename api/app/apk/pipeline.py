@@ -46,9 +46,10 @@ from app import audit
 from app.ai.providers import AiConfigError, AiMode, current_mode
 from app.ai.types import AgentKind
 from app.apk import decompile, mobsf
+from app.apk import rules as apk_rules
 from app.apk import service as apk_service
 from app.config import get_settings
-from app.models import ApkAnalysis, User
+from app.models import ApkAnalysis, Finding, User
 
 log = logging.getLogger("riftscope.apk.pipeline")
 
@@ -230,10 +231,44 @@ def _begin(db: Session, analysis: ApkAnalysis, stage: str) -> bool:
     return True
 
 
+def _builtin_findings(db: Session, analysis: ApkAnalysis) -> dict[str, list[Finding]]:
+    """The findings the built-in checks filed for this build, by rule id."""
+    ids: list[uuid.UUID] = []
+    for raw in analysis.finding_ids or []:
+        with contextlib.suppress(ValueError):
+            ids.append(uuid.UUID(str(raw)))
+    by_rule: dict[str, list[Finding]] = {}
+    if ids:
+        rows = db.scalars(
+            select(Finding).where(Finding.id.in_(ids), Finding.test_class.in_(apk_rules.CHECKS))
+        )
+        for f in rows:
+            by_rule.setdefault(apk_rules.rule_id(f.param or ""), []).append(f)
+    return by_rule
+
+
+def _note_corroboration(builtin: dict[str, list[Finding]], said: dict[str, list[str]]) -> None:
+    """Say on a built-in finding that MobSF reports the same thing: one
+    finding with two sources, rather than two findings."""
+    for rule, lines in said.items():
+        for f in builtin.get(rule, []):
+            if _MOBSF_AGREES in (f.evidence or ""):
+                continue
+            # For a component, only where MobSF names that component.
+            name = (f.param or "").rpartition(":")[2] if rule == "exported" else ""
+            if name and not any(name in line for line in lines):
+                continue
+            f.evidence = f"{(f.evidence or '')[:3800]}\n{_MOBSF_AGREES}".strip()
+
+
+_MOBSF_AGREES = "Also reported by MobSF."
+
+
 def _run_mobsf(db: Session, analysis: ApkAnalysis, path: str) -> list:
     """Returns the findings the stage reopened."""
+    builtin = _builtin_findings(db, analysis)
     try:
-        result = mobsf.run(path, analysis.filename, analysis.package)
+        result = mobsf.run(path, analysis.filename, analysis.package, reported=set(builtin))
     except mobsf.MobsfError as e:
         # What MobSF reported for an earlier build was not looked for this
         # time: say so, so it is not read as fixed.
@@ -254,9 +289,18 @@ def _run_mobsf(db: Session, analysis: ApkAnalysis, path: str) -> list:
                 f", security score {result.summary['security_score']}/100"
                 if result.summary.get("security_score") is not None
                 else ""
-            )
+            ),
+            *(
+                [
+                    "What MobSF reports that a built-in check reports too is not filed twice: "
+                    + ", ".join(sorted(result.corroborated))
+                ]
+                if result.corroborated
+                else []
+            ),
         ],
     )
+    _note_corroboration(builtin, result.corroborated)
     found, targets = apk_service.endpoint_set(db, analysis, result.urls)
     analysis.endpoints = found.as_dict(targets)
     _set(
@@ -269,6 +313,12 @@ def _run_mobsf(db: Session, analysis: ApkAnalysis, path: str) -> list:
         info={**result.summary, "new": len(new), "reopened": len(reopened)},
     )
     return reopened
+
+
+class _Stopped(Exception):
+    """The executor is shutting down. The job is left as it stands — claimed,
+    its stage running, its file kept — so that :func:`recover` starts it again
+    when the executor is back."""
 
 
 def _run_decompile(db: Session, analysis: ApkAnalysis, path: str) -> None:
@@ -286,6 +336,8 @@ def _run_decompile(db: Session, analysis: ApkAnalysis, path: str) -> None:
             )
             notes = list(dec.notes)
     except decompile.DecompileError as e:
+        if decompile.stopping():
+            raise _Stopped from e
         _set(db, analysis, DECOMPILE, status=FAILED, detail=str(e)[:500], finished_at=_now())
         return
     analysis.code_excerpts = review.excerpts
@@ -360,6 +412,7 @@ def run_job(sm: SessionFactory, analysis_id: uuid.UUID, owner: str) -> None:
     Never raises: a stage that breaks is recorded on the stage."""
     path = job_path(analysis_id)
     reopened: list = []
+    keep_file = False
     try:
         with sm() as db:
             analysis = db.scalar(
@@ -404,6 +457,10 @@ def run_job(sm: SessionFactory, analysis_id: uuid.UUID, owner: str) -> None:
                 started = time.monotonic()
                 try:
                     step()
+                except _Stopped:
+                    db.rollback()
+                    keep_file = True
+                    return
                 except Exception as e:  # noqa: BLE001 — one stage must not sink the rest
                     log.exception("APK stage %s failed for analysis %s", stage, analysis_id)
                     db.rollback()
@@ -445,8 +502,10 @@ def run_job(sm: SessionFactory, analysis_id: uuid.UUID, owner: str) -> None:
         log.exception("APK deep analysis %s crashed outside its stages", analysis_id)
         _give_up(sm, analysis_id, "The job stopped on an internal error")
     finally:
-        # The file is not kept, whatever came of the job.
-        discard(path)
+        # The file is not kept, whatever came of the job — unless the job was
+        # cut short by a shutdown and is to be started again.
+        if not keep_file:
+            discard(path)
 
 
 def _give_up(sm: SessionFactory, analysis_id: uuid.UUID, why: str) -> None:
@@ -484,6 +543,8 @@ def dispatch(sm: SessionFactory, owner: str) -> list[uuid.UUID]:
     """Claim queued jobs up to this executor's limit and start them. Called
     when a job is queued, when one ends, and on every executor poll."""
     started: list[uuid.UUID] = []
+    if decompile.stopping():
+        return started  # shutting down: what is queued waits for the next start
     with _LOCK:
         free = MAX_PARALLEL - len(_ACTIVE)
         if free <= 0:
@@ -572,6 +633,16 @@ def sweep_files(db: Session, max_age_seconds: float = 6 * 3600) -> int:
                 os.unlink(path)
                 removed += 1
     return removed
+
+
+def shutdown(timeout: float = 5.0) -> bool:
+    """For an executor that is stopping: start no more jobs, end the
+    decompilers this process has running — each is a JVM in a session of its
+    own, which nothing else ends — and wait up to ``timeout`` for the job
+    threads to leave. A job cut short this way keeps its claim and its file,
+    and is started again by :func:`recover`. Returns whether they all left."""
+    decompile.stop()
+    return wait_idle(timeout)
 
 
 def wait_idle(timeout: float = 10.0) -> bool:

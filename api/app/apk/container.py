@@ -13,6 +13,7 @@ import struct
 import time
 import zipfile
 from dataclasses import dataclass
+from typing import BinaryIO
 
 MB = 1024 * 1024
 
@@ -37,7 +38,9 @@ class Limits:
     max_total_bytes: int = 1024 * MB
     # A real manifest is well under a megabyte; every attribute read costs memory.
     max_manifest_bytes: int = 4 * MB
-    max_resources_bytes: int = 128 * MB
+    # The resource table. No more than ``max_entry_bytes``: every read is held
+    # to that, so a larger number here would never apply.
+    max_resources_bytes: int = 96 * MB
     max_dex_files: int = 100
     # Wall-clock budget for one analysis.
     seconds: float = 120.0
@@ -52,6 +55,14 @@ _ZIP64_LOCATOR_SIZE = 20
 
 
 def _count_entries(path: str, stop_after: int) -> int:
+    try:
+        with open(path, "rb") as fh:
+            return count_entries(fh, stop_after)
+    except OSError:
+        return 0
+
+
+def count_entries(fh: BinaryIO, stop_after: int) -> int:
     """How many entries the archive's central directory lists, counted by
     walking it — up to one past ``stop_after``. 0 when the directory cannot be
     found this way (no end record): zipfile then says what the file is.
@@ -61,50 +72,49 @@ def _count_entries(path: str, stop_after: int) -> int:
     counting the only archives the limit is for: a 46 MB file listing a
     million entries cost 430 MB before anything refused it."""
     try:
-        with open(path, "rb") as fh:
-            fh.seek(0, 2)
-            size = fh.tell()
-            tail_len = min(size, 65_535 + 22)
-            fh.seek(size - tail_len)
-            tail = fh.read(tail_len)
-            at = tail.rfind(_EOCD)
-            if at < 0 or at + 22 > len(tail):
-                return 0
-            cd_size, cd_offset = struct.unpack_from("<II", tail, at + 12)
-            eocd = size - tail_len + at
-            cd_end = eocd
-            # zipfile looks for the ZIP64 locator right before the end record,
-            # and the ZIP64 end record right before that, whatever the 32-bit
-            # fields say. So does this.
-            if eocd >= _ZIP64_LOCATOR_SIZE + _ZIP64_EOCD_SIZE:
-                fh.seek(eocd - _ZIP64_LOCATOR_SIZE - _ZIP64_EOCD_SIZE)
-                record = fh.read(_ZIP64_EOCD_SIZE + _ZIP64_LOCATOR_SIZE)
-                if (
-                    len(record) == _ZIP64_EOCD_SIZE + _ZIP64_LOCATOR_SIZE
-                    and record[:4] == _ZIP64_EOCD
-                    and record[_ZIP64_EOCD_SIZE : _ZIP64_EOCD_SIZE + 4] == _ZIP64_LOCATOR
-                ):
-                    (cd_size,) = struct.unpack_from("<Q", record, 40)
-                    cd_end = eocd - _ZIP64_LOCATOR_SIZE - _ZIP64_EOCD_SIZE
-                elif cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
-                    return 0  # says ZIP64, has no ZIP64 record: zipfile's to refuse
-            if cd_size > cd_end:
-                return 0
-            # Where it is, not where it says it is: data may stand in front of
-            # the archive, and zipfile allows for that the same way.
-            pos = cd_end - cd_size
-            count = 0
-            while pos + 46 <= cd_end:
-                fh.seek(pos)
-                header = fh.read(46)
-                if len(header) < 46 or header[:4] != _CD_ENTRY:
-                    break
-                count += 1
-                if count > stop_after:
-                    break
-                name, extra, comment = struct.unpack_from("<HHH", header, 28)
-                pos += 46 + name + extra + comment
-            return count
+        fh.seek(0, 2)
+        size = fh.tell()
+        tail_len = min(size, 65_535 + 22)
+        fh.seek(size - tail_len)
+        tail = fh.read(tail_len)
+        at = tail.rfind(_EOCD)
+        if at < 0 or at + 22 > len(tail):
+            return 0
+        cd_size, cd_offset = struct.unpack_from("<II", tail, at + 12)
+        eocd = size - tail_len + at
+        cd_end = eocd
+        # zipfile looks for the ZIP64 locator right before the end record,
+        # and the ZIP64 end record right before that, whatever the 32-bit
+        # fields say. So does this.
+        if eocd >= _ZIP64_LOCATOR_SIZE + _ZIP64_EOCD_SIZE:
+            fh.seek(eocd - _ZIP64_LOCATOR_SIZE - _ZIP64_EOCD_SIZE)
+            record = fh.read(_ZIP64_EOCD_SIZE + _ZIP64_LOCATOR_SIZE)
+            if (
+                len(record) == _ZIP64_EOCD_SIZE + _ZIP64_LOCATOR_SIZE
+                and record[:4] == _ZIP64_EOCD
+                and record[_ZIP64_EOCD_SIZE : _ZIP64_EOCD_SIZE + 4] == _ZIP64_LOCATOR
+            ):
+                (cd_size,) = struct.unpack_from("<Q", record, 40)
+                cd_end = eocd - _ZIP64_LOCATOR_SIZE - _ZIP64_EOCD_SIZE
+            elif cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+                return 0  # says ZIP64, has no ZIP64 record: zipfile's to refuse
+        if cd_size > cd_end:
+            return 0
+        # Where it is, not where it says it is: data may stand in front of
+        # the archive, and zipfile allows for that the same way.
+        pos = cd_end - cd_size
+        count = 0
+        while pos + 46 <= cd_end:
+            fh.seek(pos)
+            header = fh.read(46)
+            if len(header) < 46 or header[:4] != _CD_ENTRY:
+                break
+            count += 1
+            if count > stop_after:
+                break
+            name, extra, comment = struct.unpack_from("<HHH", header, 28)
+            pos += 46 + name + extra + comment
+        return count
     except (OSError, struct.error):
         return 0
 
@@ -177,6 +187,15 @@ class ApkArchive:
     def check_deadline(self) -> None:
         if time.monotonic() > self._deadline:
             raise Incomplete(f"the analysis time limit of {self.limits.seconds:.0f} s was reached")
+
+    def budget_left(self) -> int:
+        """How many more inflated bytes this analysis may read."""
+        return max(0, self.limits.max_total_bytes - self._spent)
+
+    def charge(self, size: int) -> None:
+        """Count ``size`` bytes inflated outside :meth:`read` — the entries of
+        an archive inside the APK — against the budget of the analysis."""
+        self._spent += max(0, size)
 
     def read(self, name: str, limit: int | None = None) -> bytes:
         """The inflated bytes of one entry. Raises :class:`Incomplete` when the
