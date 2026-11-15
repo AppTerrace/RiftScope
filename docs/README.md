@@ -10,7 +10,7 @@ These three documents are the controlled documentation set for RiftScope. Each o
 | RS-AM | Administrator Manual | Customer administrators, vendor support | [admin-manual/ADMIN-MANUAL.en.md](admin-manual/ADMIN-MANUAL.en.md) | [admin-manual/ADMIN-MANUAL.id.md](admin-manual/ADMIN-MANUAL.id.md) | 0.9 | Draft for review | Restricted |
 | RS-UM | User Manual | Lead, Tester, Developer, Client viewer | [user-manual/USER-MANUAL.en.md](user-manual/USER-MANUAL.en.md) | [user-manual/USER-MANUAL.id.md](user-manual/USER-MANUAL.id.md) | 0.9 | Draft for review | Customer |
 
-- **Documented build:** `AppTerrace/RiftScope` commit `814d332` (2026-11-14).
+- **Documented build:** `AppTerrace/RiftScope` commit `4a246de` (2026-11-15). That is `814d332` plus one fix made while the documents were written: disabling an account revokes its API tokens.
 - **Companion set:** the Update Server's US-TSD, US-AM and US-UM, under `docs/` in the UpdateServer repository. US-TSD §6 specifies the license, bundle and `/v1` formats that RiftScope consumes.
 - **Rules:** [DOCUMENTATION-STANDARD.md](DOCUMENTATION-STANDARD.md) covers structure, evidence, identifiers, document control and the change process. [TRANSLATION-GUIDE.md](TRANSLATION-GUIDE.md) covers Indonesian translation and the glossary.
 
@@ -57,7 +57,7 @@ Tiga dokumen terkendali RiftScope adalah:
 
 Masing-masing tersedia dalam bahasa Inggris (versi sumber, `*.en.md`) dan bahasa Indonesia (`*.id.md`), dengan struktur dan ID yang identik. Jika terdapat perbedaan penafsiran, versi bahasa Inggris yang berlaku.
 
-Semua dokumen mendeskripsikan build commit `814d332` dan berstatus *Draf untuk ditinjau*. Setiap dokumen memuat:
+Semua dokumen mendeskripsikan build commit `4a246de` dan berstatus *Draf untuk ditinjau*. Setiap dokumen memuat:
 
 - lembar kendali dokumen;
 - riwayat revisi dan tabel persetujuan;
