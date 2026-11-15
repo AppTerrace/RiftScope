@@ -1,0 +1,770 @@
+# RiftScope Administrator Manual (RS-AM)
+
+| Field | Value |
+|---|---|
+| Document ID | RS-AM |
+| Title | RiftScope Administrator Manual |
+| Product | RiftScope |
+| Documented build | `AppTerrace/RiftScope` commit `814d332` (2026-11-14) |
+| Document version | 0.9 |
+| Status | Draft for review: not yet approved |
+| Date | 2026-11-15 |
+| Classification | Restricted: customer administrators and vendor support |
+| Owner | Product operations lead (to be confirmed) |
+| Language | English (source). Indonesian translation: `ADMIN-MANUAL.id.md` |
+| Review cycle | With every release that changes documented behaviour, and at least every six months |
+
+## Revision history
+
+| Version | Date | Author | Change |
+|---|---|---|---|
+| 0.9 | 2026-11-15 | Drafted with AI assistance (Claude Code), pending human review | First complete draft, verified against commit `814d332` |
+
+## Approvals
+
+| Role | Name | Signature | Date |
+|---|---|---|---|
+| Prepared by | | | |
+| Technical review | | | |
+| Security review | | | |
+| Approved by | | | |
+
+## Contents
+
+1. Introduction
+2. System overview for administrators
+3. Planning
+4. Installation
+5. Configuration
+6. Users, roles and access
+7. Licensing
+8. Definitions and content updates
+9. Operations
+10. Security hardening checklist
+11. Troubleshooting
+
+- Appendix A. Configuration coverage check
+- Appendix B. Command reference
+- Appendix C. Glossary
+- Appendix D. Open items
+- Appendix E. Verification record
+
+## 1. Introduction
+
+### 1.1 Purpose
+
+This manual tells you how to install, configure, secure, operate, upgrade and recover RiftScope, the on-premises and air-gapped web platform for **authorized** penetration testing. Every procedure is written for the documented build (§1.4) and was checked against its source code.
+
+**Sources:** `README.md`, `deploy/README.md`
+
+### 1.2 Audience
+
+- **Customer system administrators.** You run the host, Docker and the network, and you hold the RiftScope **Admin** role. You know Linux, Docker Compose v2, PostgreSQL basics, TLS reverse proxies and, if you use single sign-on, OpenID Connect.
+- **Vendor support staff.** You help customers install, diagnose and recover RiftScope.
+
+End users (leads, testers, developers, client viewers) use the User Manual instead (RS-UM).
+
+**Sources:** `api/app/rbac.py`
+
+### 1.3 Scope
+
+In scope:
+
+- the three deployment paths shipped with the product: the root Docker Compose file, Coolify, and the air-gapped image transfer;
+- every configuration setting, user and role administration, licensing, definition updates;
+- monitoring, logs, the audit log, backup, restore, upgrade, secret rotation and decommissioning;
+- a hardening checklist and troubleshooting.
+
+Out of scope:
+
+- how to plan and run assessments (RS-UM);
+- internal design, data model and security architecture (RS-TSD);
+- the vendor's Update Server, license issuing and signing-key custody (US-AM, US-TSD);
+- configuration of third-party systems (identity provider, SMTP relay, TLS proxy) beyond the values RiftScope needs.
+
+**Sources:** `deploy/README.md`
+
+### 1.4 Documented build
+
+| Item | Value |
+|---|---|
+| Repository and commit | `AppTerrace/RiftScope`, commit `814d332` (2026-11-14) |
+| Version the installation reports (activation requests, Update Server calls) | `0.1.0` (`APP_VERSION`) |
+| Database schema head | Alembic revision `0040` |
+| API image, root `compose.yaml` | built from `api/Dockerfile`: `python:3.12-slim`, Node 22, Chromium (Debian), Playwright 1.49.1 |
+| API image, Coolify and air-gapped | built from `deploy/Dockerfile.api`: `python:3.13-slim`, Node 22, Chromium, Playwright 1.49.1, PostgreSQL client |
+| Tools baked into both API images (best effort at build time) | Nuclei 3.11.1, jadx 1.5.1, apktool 2.11.1 with a headless JRE, ZAP 2.17.0 |
+| Web image | Node 22 build stage, served by `nginx:1.27-alpine` |
+| Database image | `postgres:16-alpine` (root `compose.yaml`), `postgres:16` (Coolify, air-gapped) |
+| MobSF image | `opensecurity/mobile-security-framework-mobsf:latest` (root `compose.yaml`; commented out in the Coolify file) |
+
+**Sources:** `api/app/__init__.py`, `api/alembic/versions/0040_review_flow.py`, `api/Dockerfile`, `deploy/Dockerfile.api`, `web/Dockerfile`, `deploy/Dockerfile.web`, `compose.yaml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`
+
+### 1.5 How to read procedures
+
+- Each procedure has an ID `P-<AREA>-NN` and the parts **Who**, **When**, **Before you start**, **Steps**, **Verify**, **If it fails**, **Undo / rollback** and **Sources**. Areas: INS (installation), CFG (configuration), USR (users), LIC (licensing), DEF (definitions), KEY (secrets and keys), OPS (operations).
+- A warning (`> **Warning:**`) stands before the step it applies to. Read it before you act.
+- Run shell commands on the Docker host, from the root of the RiftScope checkout (the directory that holds `compose.yaml` and `deploy/`), unless the step says otherwise.
+- `docker compose` means the Docker Compose v2 plugin. The root `compose.yaml` path uses plain `docker compose`. The air-gapped path always uses `docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml` (see §4.3 for why `--env-file` is needed).
+- Placeholders look like `<like-this>`. `<base-url>` is the value of `RS_PUBLIC_URL`, for example `https://riftscope.example.org`.
+- UI labels are in **bold**, exactly as the web app shows them. Menus are written as **Group → Page**: the navigation groups are **Workspace**, **Assess**, **Govern** and **System**.
+- Troubleshooting entries are `TS-NN` (§11), hardening items `HC-NN` (§10), open items `OI-NN` (Appendix D).
+
+**Sources:** `web/src/lib/nav.ts`
+
+### 1.6 Related documents
+
+| ID | Title | Use it for | Location |
+|---|---|---|---|
+| RS-TSD | RiftScope Technical Specification Document | Architecture, data model, security design, enforcement of roles (§7.3), file formats RiftScope accepts (§6.3) | [RS-TSD](../tsd/TSD.en.md) |
+| RS-UM | RiftScope User Manual | Tasks by role: projects, targets, scans, findings, reports, client viewers | [RS-UM](../user-manual/USER-MANUAL.en.md) |
+| US-AM | Update Server Administrator Manual | Operating the vendor's Update Server | Repository `AppTerrace/UpdateServer`, `docs/admin-manual/ADMIN-MANUAL.en.md` |
+| US-TSD | Update Server Technical Specification Document | Field-level formats of licenses, license keys, activation requests and keys, bundles and the `/v1` instance API (§6) | Repository `AppTerrace/UpdateServer`, `docs/tsd/TSD.en.md` |
+| — | Deployment notes | Source material for §4 and §8 | `deploy/README.md` |
+| — | Licensing model | Editions, features, limits, activation | `docs/licensing.md` |
+| — | Load and stress test | Source of the sizing in §3.1 and §9.8 | `docs/load-test-2026-11-13.md` |
+| — | Scan flow | Scan monitor fields and alerts | `docs/scan-flow.md` |
+
+This manual is the single source of truth for the settings reference (§5.2) and the role and permission matrix (§6.1).
+
+**Sources:** `deploy/README.md`, `docs/licensing.md`, `docs/load-test-2026-11-13.md`, `docs/scan-flow.md`
+
+## 2. System overview for administrators
+
+### 2.1 Components
+
+RiftScope runs as a small set of containers. Which ones depends on the compose file you deploy with.
+
+| Service | Built from | What it does | Root `compose.yaml` | Coolify | Air-gapped |
+|---|---|---|---|---|---|
+| `db` | PostgreSQL 16 image | Holds every record: users, projects, targets, scans, findings, the audit log, uploaded documents, generated reports, license records, settings and encrypted secrets | yes | yes | yes |
+| `api` | `api/Dockerfile` (root) or `deploy/Dockerfile.api` | The FastAPI application under `/api`. At every start it applies database migrations (`alembic upgrade head`), seeds the first administrator if none exists (`python -m app.seed`), then serves on port 8000. It runs the notification sender and the periodic sweep. In **embedded** mode it also executes scans and APK deep analysis. | yes (scans run in `worker`) | yes (embedded) | yes (embedded) |
+| `worker` | Same image as `api`, command `python -m app.worker` | Claims approved scans from the database and runs them, fires due schedules, runs the APK deep analysis (MobSF, jadx, apktool, AI review) and, if switched on, the automatic definition check | yes | no | no |
+| `mobsf` | `opensecurity/mobile-security-framework-mobsf:latest` | Mobile Security Framework, used by the APK deep analysis over its REST API | yes, on the internal `mobsf` network | optional (commented out) | no |
+| `web` | `web/Dockerfile` (root) or `deploy/Dockerfile.web` | nginx: serves the single-page web app and reverse-proxies `/api/` to `api:8000` | yes | yes | yes |
+
+```mermaid
+flowchart LR
+    user["Browser"] --> tls["TLS reverse proxy (yours, or Coolify's)"]
+    tls --> web["web: nginx, web app, /api proxy"]
+    web --> api["api: FastAPI on port 8000"]
+    api --> db["db: PostgreSQL 16"]
+    worker["worker: python -m app.worker"] --> db
+    api --> vol["content volume /data/offline"]
+    worker --> vol
+    worker --> mobsf["mobsf: MobSF on an internal network"]
+    worker -->|"scan traffic through the scope proxy"| targets["Authorized targets"]
+    api -.->|"optional, HTTPS, when an administrator asks"| us["Vendor Update Server"]
+```
+
+The diagram shows the root `compose.yaml` layout: browsers reach `web` through your TLS proxy, `web` forwards API calls to `api`, `api` and `worker` share the database and the content volume, and only `worker` sends scan traffic (in the Coolify and air-gapped layouts there is no `worker`, and `api` does its work).
+
+**Sources:** `compose.yaml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `api/Dockerfile`, `deploy/Dockerfile.api`, `deploy/nginx.conf`, `api/app/main.py`, `api/app/worker.py`
+
+### 2.2 Data locations
+
+| Data | Where it lives | Notes |
+|---|---|---|
+| All records, including uploaded Rules of Engagement and authorization letters, spec documents, generated reports, license records, the installation ID, the license clock high-water date, update settings and encrypted secrets | PostgreSQL, volume `db-data`, mounted at `/var/lib/postgresql/data` in `db` | Back up with `pg_dump` (§9.4). |
+| Verified v1 bundle content | `<RS_OFFLINE_DATA_DIR>/<bundle_version>/` | `RS_OFFLINE_DATA_DIR` is `/data/offline` in every compose file. |
+| Definition packages from v2 bundles or the Update Server | `<RS_OFFLINE_DATA_DIR>/packages/<package>/<sequence>/` | The newest four releases of each package are kept on disk. |
+| Uploaded Nuclei templates | `<RS_OFFLINE_DATA_DIR>/nuclei-templates-uploaded` | |
+| APKs waiting for deep analysis | `<RS_OFFLINE_DATA_DIR>/apk-jobs` | Deleted when the job finishes, fails or is given up. |
+| Content volume | `content-data` (root `compose.yaml`), `offline-data` (Coolify, air-gapped), mounted at `/data/offline` | Shared by `api` and `worker`. Back up with `tar` (§9.4). |
+| Uploads in progress (files sent in pieces) | `/tmp/riftscope-uploads` inside `api` | Not persistent. An upload idle for an hour is discarded. |
+| Settings and secrets | `.env` (root), `deploy/offline.env` (air-gapped), Coolify's environment variables (Coolify) | Store separately and securely (§3.4, §9.4). |
+| Vendor keys built into the image | `api/vendor-keys/*.pem`, copied to `/app/vendor-keys` in the image | Public keys only. |
+| Logs | Container standard output and error, kept by the Docker logging driver | §9.2 |
+
+The MobSF container has no volume: RiftScope deletes each scan from MobSF after reading the report (unless `RS_MOBSF_KEEP_SCANS=true`).
+
+**Sources:** `api/app/models.py` (`Document`, `SpecDocument`, `Report`, `LicenseRecord`, `SystemState`), `api/app/offline/service.py`, `api/app/offline/packages.py` (`KEEP_RELEASES`, `root_dir`), `api/app/scanning/nuclei.py`, `api/app/apk/pipeline.py`, `api/app/staging.py`, `api/app/offline/trust.py`, `compose.yaml`
+
+### 2.3 Network flows and ports
+
+Inbound:
+
+| Port | Service | Exposed by | Purpose |
+|---|---|---|---|
+| 80/tcp (container) | `web` | Root: host port 8080 on all interfaces, from `docker-compose.override.yml`. Air-gapped: host port `${RS_HTTP_PORT:-8080}`. Coolify: no host port; Coolify's proxy routes the domain to container port 80. | Web app and `/api` |
+| 8000/tcp (container) | `api` | Not published | Reached only by `web` (and by `worker` through the database, not directly) |
+| 5432/tcp (container) | `db` | Root: `127.0.0.1:5432` on the host, from `docker-compose.override.yml`. Others: not published. Air-gapped: `db` is only on the `internal: true` network `data`. | Database |
+| 8000/tcp (container) | `mobsf` | Not published; only on the `internal: true` network `mobsf` (root) | MobSF REST API for `api` and `worker` |
+
+Outbound, at run time:
+
+| From | To | When |
+|---|---|---|
+| `worker` (root) or `api` (Coolify, air-gapped) | Authorized targets, through RiftScope's per-scan scope proxy | Only for approved scans, retests and **Test login** |
+| `api` | `RS_UPDATE_SERVER_URL` over HTTPS | **Activate online** and **Check for updates**, when an administrator presses them; never when `RS_AIR_GAPPED=true` |
+| The scan executor (`worker` or embedded `api`) | `RS_UPDATE_SERVER_URL` over HTTPS | Automatic definition checks, only after an administrator switched them on |
+| `api` | Your OIDC identity provider over HTTPS | Single sign-on (discovery, token exchange) |
+| `api` | SMTP relay (`RS_SMTP_HOST:RS_SMTP_PORT`) | Email notifications |
+| `api` | Webhook URLs, Jira or GitHub | Notifications and issue-tracker sync; https and public addresses only unless relaxed (§5.5) |
+| `api`, and `worker` for the APK review | A self-hosted model (`RS_AI_BASE_URL`) or the hosted Anthropic API | Only when `RS_AI_MODE` is `self_hosted` or `anthropic` |
+| `mobsf` | Nothing (internal network) | MobSF would otherwise look up domains an app names |
+
+At build time the Dockerfiles download base images, Debian packages, Python packages (PyPI), npm packages, Node from `deb.nodesource.com`, Nuclei, jadx and ZAP from GitHub releases, and apktool from Bitbucket (§3.2).
+
+**Sources:** `compose.yaml`, `docker-compose.override.yml`, `deploy/docker-compose.offline.yml`, `deploy/docker-compose.coolify.yml`, `deploy/README.md` (*Network posture*), `api/app/offline/online.py`, `api/app/offline/agent.py`, `api/app/notify.py`, `api/app/outbound.py`, `api/app/routers/oidc.py`, `api/Dockerfile`, `deploy/Dockerfile.api`
+
+### 2.4 Development and production modes
+
+`RS_ENV` selects the mode. The values `development`, `dev`, `local`, `test`, `testing` and `ci` (any letter case) mean **development**. Every other value, including a typo such as `prod` or `staging`, means **production**.
+
+| Check | Development | Production |
+|---|---|---|
+| `RS_SECRET_KEY` starting with `change-me` (the example-file placeholder) | Refused | Refused |
+| `RS_SECRET_KEY` starting with `dev-`, or shorter than 32 characters | Accepted | Refused |
+| `RS_TRUST_DEV_VENDOR_KEY=true`, or `RS_VENDOR_PUBLIC_KEY` set to the development key | The development key is trusted | Refused at start |
+| `RS_UPDATE_SERVER_URL` with `http://` | Accepted | Refused at start |
+
+Nothing else depends on the mode.
+
+> **Warning:** The root `compose.yaml` passes `RS_ENV: ${RS_ENV:-development}` and `.env.example` sets `RS_ENV=development`, so a Compose installation runs in development mode unless you change it (OI-01). The Coolify and air-gapped files set `RS_ENV: production`, and `deploy/Dockerfile.api` defaults to `production`.
+
+**Sources:** `api/app/config.py` (`_DEVELOPMENT_ENVS`, `Settings.secret_key_problem`), `api/app/offline/trust.py` (`problem`, `trusted`), `api/app/offline/online.py` (`problem`), `api/tests/test_startup_guards.py`, `compose.yaml`, `.env.example`, `deploy/Dockerfile.api`
+
+## 3. Planning
+
+### 3.1 System requirements
+
+**Platform.** A Linux host with Docker Engine and the Docker Compose v2 plugin. The API Dockerfiles download the `linux_amd64` build of Nuclei, so plan an x86-64 host; no other architecture is described by the sources (OI-12).
+
+**What the images contain.** Both API images carry Chromium, Node 22 and Playwright for PDF reports, the bundled web fonts, Nuclei, jadx, apktool with a headless JRE, and ZAP. The sources give no image sizes, except that ZAP adds about 250 MB (OI-12). The MobSF image is described as large and is pulled at first start.
+
+**Measured capacity.** The only measurements are from the load test of 2026-11-12/13:
+
+- It ran against commit `1dfa8b2`, an earlier build than the documented one, with the API, PostgreSQL 16, nginx and the load generator started natively (no Docker), each pinned to its own core of a 4-core, 16 GB machine (Intel Xeon 2.1 GHz cores). The data set held 201 users, 403 targets, 1,360 scans, 16,006 findings, 138 reports and 20,000 audit entries.
+- After the admission limit and server-side paging were added, one API process served 200 concurrent users at p95 186 ms, 300 at p95 0.7 s and 400 at p95 1.8 s without errors; at 800, 47 % of requests were answered `503` and the health check still answered. API memory was 0.2–0.5 GB per process.
+- One API process uses one CPU core, whatever the host size.
+
+The report's server sizes were derived from the earlier build and, by its own account, now carry ten times the users or more:
+
+| Service | Up to ~20 concurrent users (as measured before the fixes) | ~60 concurrent users | Basis in the report |
+|---|---|---|---|
+| `api` | 2 vCPU, 4 GB RAM | 4 vCPU, 8 GB RAM | Second core for PDF rendering and sign-in hashing; about 1 GB extra per large report being rendered |
+| `db` | 1 vCPU, 2 GB RAM, 20 GB SSD | 2 vCPU, 4 GB RAM, 50 GB SSD | 197 MB on disk for the test data; stored reports 0.5–1.8 MB each |
+| `web` | 0.5 vCPU, 256 MB | 0.5 vCPU, 256 MB | 6 % of a core at 415 requests/s |
+| `worker` | 2 vCPU, 4 GB RAM | 4 vCPU, 8 GB RAM, 10 GB scratch disk | Built-in checks measured; ZAP and jadx figures are estimates from defaults |
+| `mobsf` | 2 vCPU, 4–8 GB RAM | same | Estimate from upstream guidance; not run in the test |
+| All on one host | 4 vCPU, 8 GB without MobSF; 8 vCPU, 16 GB with MobSF, ZAP and APK decompiling | 8 vCPU, 16–24 GB | |
+
+**Per-task memory and disk from the defaults.** Each running scan that includes ZAP adds a ZAP heap of `RS_ZAP_MEMORY_MB` (1024 MB). One APK deep analysis runs at a time per executor and may use `RS_APK_DECOMPILE_MEMORY_MB` (2048 MB) of heap per decompiler and `RS_APK_DECOMPILE_DISK_MB` (4096 MB) of disk per decompiler. A content bundle can be up to 2 GB; plan temporary space in the `api` container for the upload and for unpacking it.
+
+**Not stated by the sources.** Disk for images, growth of the content volume, database growth per month of use, and MobSF's needs have no measured figure (OI-12). Measure them on your own system during acceptance (AC-AM-04).
+
+**Sources:** `docs/load-test-2026-11-13.md` (§1, §2, §5, §8), `deploy/README.md` (*ZAP*, *APK deep analysis*), `api/Dockerfile`, `deploy/Dockerfile.api`, `api/app/config.py`, `api/app/uploads.py` (`MAX_BUNDLE_BYTES`), `api/app/apk/pipeline.py`
+
+### 3.2 Network requirements
+
+**Inbound.** Users need HTTPS to your TLS proxy, which forwards to the `web` service (§5.3). Nothing else needs to be reachable from outside the host.
+
+**Build time (connected build host only).** Building the images downloads:
+
+- base images: `python`, `node`, `nginx`, `postgres`, and `ghcr.io/astral-sh/uv:0.5.11`;
+- Debian packages, the Node 22 setup script from `deb.nodesource.com`, Python packages from PyPI (`api/uv.lock`), and npm packages (Playwright, pnpm and the web app's dependencies);
+- Nuclei, jadx and ZAP from GitHub releases, and apktool from Bitbucket.
+
+If Nuclei, jadx, apktool or ZAP cannot be downloaded, the build prints a `WARNING:` line and continues without that tool (TS-36).
+
+**Run time.** RiftScope needs no internet access for its own operation. Allow only what you use:
+
+| Need | Allow from | To |
+|---|---|---|
+| Scanning (required for any scan) | `worker` (root) or `api` (Coolify, air-gapped) | Only the authorized targets of your projects (HC-05) |
+| Online activation and definition checks (optional) | `api`; plus the scan executor for automatic checks | The host in `RS_UPDATE_SERVER_URL`, port 443 |
+| Single sign-on (optional) | `api` | Your identity provider |
+| Email (optional) | `api` | Your SMTP relay |
+| Webhooks and issue trackers (optional) | `api` | The webhook, Jira or GitHub hosts |
+| Model-backed AI (optional) | `api`, and `worker` for the APK review | `RS_AI_BASE_URL`, or the hosted Anthropic API |
+
+**Sources:** `api/Dockerfile`, `deploy/Dockerfile.api`, `web/Dockerfile`, `deploy/Dockerfile.web`, `api/uv.lock`, `deploy/README.md` (*Network posture*)
+
+### 3.3 Choosing a deployment path
+
+| | Root `compose.yaml` (§4.1) | Coolify (§4.2) | Air-gapped (§4.3) |
+|---|---|---|---|
+| Use when | A connected host you manage, with your own TLS proxy | You run Coolify; it builds, generates secrets and terminates TLS | The host has no internet access, or must not have it |
+| Images | Built on the host from `api/Dockerfile` and `web/Dockerfile` | Built by Coolify from `deploy/Dockerfile.api` and `deploy/Dockerfile.web` | Built on a connected host from the `deploy/` Dockerfiles, saved, carried across, loaded |
+| Services | `db`, `api`, `worker`, `mobsf`, `web` | `db`, `api`, `web` (MobSF optional, commented out) | `db`, `api`, `web` |
+| Scans run in | `worker` (`RS_SCAN_WORKER=external`) | `api` (embedded) | `api` (embedded) |
+| `RS_ENV` | From `.env`; defaults to `development` (set `production`) | `production` | `production` |
+| `RS_AIR_GAPPED` | `false` (not set) | `true`, inherited from the image (OI-03) | `true` |
+| Online activation and definition checks | Available when `RS_UPDATE_SERVER_URL` is set | Not available as shipped (OI-03) | Not available |
+| Secrets come from | `.env` | Coolify (`SERVICE_*` variables) | `deploy/offline.env` |
+| Settings you can change without editing a compose file | Only the variables `compose.yaml` names (§5.1) | Only the variables the Coolify file names (§5.1, OI-04) | Any `RS_` variable, in `deploy/offline.env` |
+| Host port | 8080, from `docker-compose.override.yml` | None (Coolify's proxy) | `RS_HTTP_PORT` (8080) |
+| Restart policy | `worker` and `mobsf` only (OI-07; fix with P-CFG-02) | Managed by Coolify | All services `unless-stopped` |
+
+**Sources:** `compose.yaml`, `docker-compose.override.yml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `deploy/Dockerfile.api`, `deploy/README.md`
+
+### 3.4 Secrets to prepare
+
+| Secret | Used by | How to create it | Where you set it | Notes |
+|---|---|---|---|---|
+| Session secret `RS_SECRET_KEY` | `api` and `worker` (same value) | `openssl rand -hex 32` | Root: `.env`. Air-gapped: `deploy/offline.env`. Coolify: generated as `SERVICE_PASSWORD_64_SECRETKEY`. | Signs sessions and derives the key that encrypts stored target credentials, webhook signing secrets, tracker tokens and the Update Server token. Losing it makes those undecryptable (§9.7). Keep a copy apart from database backups. |
+| Database password | `db`, and inside `RS_DATABASE_URL` | `openssl rand -hex 24` | Root: `RS_DB_PASSWORD`. Air-gapped: `POSTGRES_PASSWORD`. Coolify: generated as `SERVICE_PASSWORD_POSTGRES`. | Applied by the PostgreSQL image only when the data volume is first initialised (P-KEY-02). Hex avoids characters that would need escaping in the database URL. |
+| MobSF API key `RS_MOBSF_API_KEY` | `api`, `worker`, `mobsf` | `openssl rand -hex 32` | Root: `.env` (required: Compose refuses to start without it). Coolify: only if you enable MobSF. | |
+| First administrator password `RS_ADMIN_PASSWORD` | Seeding, once | At least 12 characters, not starting with `change-me`; or leave blank | Root: `.env`. Air-gapped: `deploy/offline.env`. Coolify: generated as `SERVICE_PASSWORD_ADMIN`. | Blank or unusable: a password is generated and printed once in the `api` log (§4.4). |
+| OIDC client secret, SMTP password, AI API key | `api` (and `worker` for the AI review) | From the provider | `RS_OIDC_CLIENT_SECRET`, `RS_SMTP_PASSWORD`, `RS_AI_API_KEY` | Optional. |
+| Vendor public key | `api` (and `worker`) | From the vendor, over a channel you trust | Built into the image (`api/vendor-keys/`) or `RS_VENDOR_PUBLIC_KEY` | Not secret, but it decides which licenses and bundles are trusted. Compare its key ID with the one your vendor states (P-INS-06). |
+| TLS certificate and key | Your reverse proxy | Your certificate authority | Outside RiftScope | Coolify obtains one automatically. |
+
+Keep every env file readable only by its owner (`chmod 600`). Environment variables are visible to anyone who can run `docker inspect` on the host, so treat Docker access as administrative access (HC-17).
+
+**Sources:** `.env.example`, `deploy/offline.env.example`, `deploy/docker-compose.coolify.yml`, `compose.yaml`, `api/app/config.py`, `api/app/crypto.py`, `api/app/seed.py`, `api/app/offline/online.py` (`_store_token`), `api/app/notify.py` (`channel_secret`), `api/app/trackers/service.py` (`client_for`)
+
+## 4. Installation
+
+### 4.1 Install with Docker Compose
+
+#### P-INS-01 Install with Docker Compose
+
+**Who:** host administrator with shell access, Docker and the RiftScope source.
+**When:** first installation on a host that has internet access.
+**Before you start:**
+- A host as in §3.1 with Docker Engine and the Compose v2 plugin (`docker compose version` prints a version).
+- The RiftScope source at the release commit (for this manual, `814d332`), and outbound access for the build (§3.2).
+- The secrets from §3.4, the vendor's public key as a PEM file (unless your vendor supplies it built in), and the DNS name users will open.
+
+**Steps:**
+
+1. Go to the root of the checkout: `cd <riftscope-checkout>`.
+
+   > **Warning:** Copy only a public key. Any file under `api/vendor-keys/` is built into the image.
+
+2. If you have the vendor's public key as a file, build it in (recommended: a built-in key cannot be replaced by configuration): `cp <vendor-public-key>.pem api/vendor-keys/vendor.pem`.
+3. Create the settings file: `cp .env.example .env`, then `chmod 600 .env`.
+4. Generate values: run `openssl rand -hex 32` twice and `openssl rand -hex 24` once.
+
+   > **Warning:** `RS_DB_PASSWORD` is applied only when the database volume is created. Changing it later breaks the connection unless you also change it inside PostgreSQL (P-KEY-02).
+
+5. Edit `.env` and set at least:
+
+   ```text
+   RS_SECRET_KEY=<first 64-character value>
+   RS_MOBSF_API_KEY=<second 64-character value>
+   RS_DB_PASSWORD=<48-character value>
+   RS_ENV=production
+   RS_PUBLIC_URL=https://<riftscope-host>
+   RS_ADMIN_EMAIL=<admin-email>
+   RS_ADMIN_PASSWORD=
+   ```
+
+   If you skipped step 2, set `RS_VENDOR_PUBLIC_KEY` to the vendor's full PEM, in double quotes, keeping its line breaks. `RS_UPDATE_SERVER_URL`, single sign-on and email can be set now or later (§5.4, §5.5).
+6. For production, create `compose.site.yaml` and the `COMPOSE_FILE` line now (P-CFG-02). It adds the restart policies that `compose.yaml` lacks for `db`, `api` and `web`, and the host port binding you want.
+7. Build and start: `docker compose up -d --build`. The first start pulls the MobSF image, which is large.
+8. Wait until the API answers on the host port (8080 unless you changed it in step 6): `curl -fsS http://localhost:8080/api/health`. Repeat until it prints `{"status":"ok"}`.
+9. If you left `RS_ADMIN_PASSWORD` blank, read the generated password: `docker compose logs api | grep "Seeded admin"`.
+10. Put your TLS proxy in front of the host port (P-CFG-03), then continue with P-INS-05 and P-INS-06.
+
+**Verify:**
+- `docker compose ps` shows `db` as `healthy` and `api`, `worker`, `mobsf` and `web` running.
+- `docker compose logs worker | grep "scan worker 'worker' started"` prints one line.
+- Step 8 printed `{"status":"ok"}`.
+
+**If it fails:** TS-01 if Compose refuses to start; TS-02 to TS-08 if `api` exits (`docker compose logs api`); TS-09 to TS-11 if `worker` keeps restarting (`docker compose logs worker`); TS-12 for database errors; TS-36 if a tool is missing.
+**Undo / rollback:** `docker compose down` removes the containers and keeps the volumes.
+
+> **Warning:** `docker compose down -v` also deletes the volumes `db-data` and `content-data`: every record and all imported content.
+
+To start again from nothing, run `docker compose down -v`, correct `.env`, and repeat from step 7.
+**Sources:** `README.md` (*Quick start*), `compose.yaml`, `docker-compose.override.yml`, `.env.example`, `api/Dockerfile`, `api/app/seed.py`, `api/app/offline/trust.py`, `.github/workflows/ci.yml` (compose smoke test)
+
+### 4.2 Deploy on Coolify
+
+#### P-INS-02 Deploy on Coolify
+
+**Who:** Coolify administrator.
+**When:** a connected, self-hosted installation managed by Coolify.
+**Before you start:**
+- A Coolify server that can build images (it needs the build-time access in §3.2) and can read the RiftScope repository at the release commit.
+- The vendor's Ed25519 public key (full PEM), unless your build has it under `api/vendor-keys/`.
+- Know the limits of the shipped file: the `api` image sets `RS_AIR_GAPPED=true` and the Coolify file does not override it, so **Activate online**, **Check for updates** and the hosted AI mode are not available (OI-03); and only the variables named in the file reach the `api` container, so there are no single sign-on or SMTP settings (OI-04).
+
+**Steps:**
+
+1. In Coolify, add a **Docker Compose** resource for the repository with **Base directory** `/` and **Compose file** `deploy/docker-compose.coolify.yml`.
+2. Before the first deploy, set the environment variable `RS_VENDOR_PUBLIC_KEY` to the vendor's public key (full PEM, several lines). Optionally set `RS_ADMIN_EMAIL` (default `admin@riftscope.local`), `RS_AI_MODE`, `RS_APK_MAX_MB` and `RS_APK_REVIEW_HOSTED`.
+3. If you need a setting the file does not name (for example `RS_SMTP_HOST`, `RS_OIDC_ISSUER`, or `RS_AIR_GAPPED: "false"` to use the Update Server), add it to the `environment:` block of the `api` service in `deploy/docker-compose.coolify.yml`, in the branch Coolify deploys, in the same form as the existing entries, for example `RS_SMTP_HOST: "${RS_SMTP_HOST:-}"`. Then set its value in Coolify.
+4. To use MobSF, follow the comment in the file: uncomment the `mobsf` service and the `mobsf` network at the end of the file, add `networks: [default, mobsf]` to the `api` service, and set `RS_MOBSF_URL=http://mobsf:8000` and `RS_MOBSF_API_KEY=<long random string>` in Coolify.
+5. Deploy. Coolify builds both images, starts PostgreSQL, generates `SERVICE_PASSWORD_64_SECRETKEY` (the session secret), `SERVICE_USER_POSTGRES` and `SERVICE_PASSWORD_POSTGRES` (database credentials) and `SERVICE_PASSWORD_ADMIN` (first administrator), and gives `web` a domain with TLS.
+6. Read `SERVICE_PASSWORD_ADMIN` in Coolify's environment variables and sign in (P-INS-05). If the `api` log contains `RS_ADMIN_PASSWORD is a placeholder or shorter than 12 characters`, the generated value was not used: use the password that the log line `Seeded admin … with generated password: …` shows (TS-13, OI-17).
+
+**Verify:** Coolify reports `api` healthy (its health check runs `curl -fsS http://localhost:8000/api/health` in the container); `https://<domain>/api/health` returns `{"status":"ok"}`; the domain shows **Sign in to RiftScope**.
+**If it fails:** TS-05 or TS-06 (vendor key), TS-12 (database), TS-26 (online functions missing).
+**Undo / rollback:** stop or delete the resource in Coolify. Its volumes `db-data` and `offline-data` hold all data; delete them only when the data is no longer needed.
+**Sources:** `deploy/README.md` (*Deploy on Coolify*), `deploy/docker-compose.coolify.yml`, `deploy/Dockerfile.api`, `api/app/seed.py`
+
+### 4.3 Air-gapped installation
+
+The air-gapped path builds the images on a connected host, carries them across the gap, and runs them on a host with no internet route. The running system contacts nobody: `deploy/docker-compose.offline.yml` sets `RS_AIR_GAPPED: "true"`, licenses are installed from files or keys, and definitions arrive as bundle files.
+
+#### P-INS-03 Build and transfer the images
+
+**Who:** administrator with a connected build host.
+**When:** before an air-gapped installation, and for every upgrade.
+**Before you start:**
+- Docker Engine and Compose v2 on the build host, the RiftScope source at the release commit, and outbound access for the build (§3.2).
+- The vendor's public key PEM (recommended: build it in), removable media, and the license and first bundle from your vendor.
+
+**Steps:**
+
+1. Go to the root of the checkout: `cd <riftscope-checkout>`.
+
+   > **Warning:** Copy only a public key. Any file under `api/vendor-keys/` is built into the image.
+
+2. Build the vendor key in: `cp <vendor-public-key>.pem api/vendor-keys/vendor.pem`.
+3. Build: `docker compose -f deploy/docker-compose.offline.yml build`. This produces `riftscope/api:offline` and `riftscope/web:offline`. Read the output for `WARNING:` lines (TS-36).
+4. Make sure the database image is present locally: `docker pull postgres:16`.
+5. Save the three images:
+
+   ```bash
+   docker save riftscope/api:offline riftscope/web:offline postgres:16 \
+     | gzip > riftscope-images.tar.gz
+   sha256sum riftscope-images.tar.gz > riftscope-images.tar.gz.sha256
+   ```
+
+6. Copy to the media: `riftscope-images.tar.gz`, `riftscope-images.tar.gz.sha256`, the whole `deploy/` directory, the license file or key, and the first bundle.
+
+**Verify:** `docker image ls riftscope/api:offline` and `docker image ls riftscope/web:offline` each list one image, and the media hold the files from step 6.
+**If it fails:** if step 5 reports that an image does not exist, repeat step 3 or 4. For missing tools, see TS-36.
+**Undo / rollback:** delete the archive and run `docker image rm riftscope/api:offline riftscope/web:offline`.
+**Sources:** `deploy/README.md` (§1, §2, *Which key is trusted*), `deploy/docker-compose.offline.yml`, `deploy/Dockerfile.api`, `deploy/Dockerfile.web`, `api/vendor-keys/README.md`
+
+#### P-INS-04 Install on the air-gapped host
+
+**Who:** host administrator on the air-gapped host.
+**When:** first installation without internet access.
+**Before you start:**
+- Docker Engine and Compose v2 installed on the host from your internal sources.
+- The media from P-INS-03, the secrets from §3.4 (generate them with `openssl rand` on any trusted machine if the host lacks it), and the URL users will open.
+
+**Steps:**
+
+1. Copy the `deploy/` directory to the host, for example to `<install-dir>/deploy`, then `cd <install-dir>`.
+2. Check the transfer: `sha256sum -c riftscope-images.tar.gz.sha256`.
+3. Load the images: `docker load < riftscope-images.tar.gz`.
+4. Create the settings file: `cp deploy/offline.env.example deploy/offline.env`, then `chmod 600 deploy/offline.env`.
+
+   > **Warning:** Replace or delete the placeholder `RS_VENDOR_PUBLIC_KEY` block. A value that is not a valid PEM key stops the API from starting even when the key is built into the image (TS-05).
+
+5. Edit `deploy/offline.env` and set `RS_SECRET_KEY` (64 hex characters), `RS_VENDOR_PUBLIC_KEY` (the full PEM in double quotes, or remove the entry if the key is built in), `POSTGRES_PASSWORD` (48 hex characters), `RS_ADMIN_EMAIL`, `RS_ADMIN_PASSWORD` (blank, or at least 12 characters; the example's placeholder is never used), `RS_PUBLIC_URL=https://<riftscope-host>`, `RS_COOKIE_SECURE=` (blank) and `RS_HTTP_PORT` (default `8080`). Any other `RS_` setting from §5.2 may be added to this file.
+
+   > **Warning:** Always pass `--env-file deploy/offline.env`. Without it Compose takes `POSTGRES_PASSWORD`, `RS_PUBLIC_URL`, `RS_COOKIE_SECURE` and `RS_HTTP_PORT` from the shell or a `deploy/.env` file instead, because the compose file's `environment:` entries override its `env_file:`. The database would then be created with the password `riftscope` and the public URL would stay `http://localhost:8080` (OI-02).
+
+6. Start, without `--build` (the host cannot build): `docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml up -d`.
+7. Wait until the API answers: `curl -fsS http://localhost:8080/api/health` prints `{"status":"ok"}`.
+8. If you left `RS_ADMIN_PASSWORD` blank: `docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml logs api | grep "Seeded admin"`.
+9. Put your TLS proxy in front of the host port (P-CFG-03), then continue with P-INS-05, P-INS-06, P-LIC-01 and P-DEF-03.
+
+**Verify:**
+- `docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml ps` shows `db` as `healthy` and `api` and `web` running.
+- `docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml exec api printenv RS_PUBLIC_URL` prints your URL, which shows that the env file was applied.
+
+**If it fails:** TS-02 to TS-08 (`api` exits), TS-12 (database).
+**Undo / rollback:** `docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml down` keeps the volumes. Adding `-v` deletes `db-data` and `offline-data` with all data.
+**Sources:** `deploy/README.md` (§2–§4), `deploy/docker-compose.offline.yml`, `deploy/offline.env.example`, `deploy/Dockerfile.api`, `api/app/offline/trust.py` (`problem`)
+
+### 4.4 First sign-in
+
+How the first administrator is created: every time the `api` container starts, it runs `python -m app.seed` after the migrations. If no user with the role **Admin** exists, the seed creates one with the email `RS_ADMIN_EMAIL` (lower-cased) and the name `RS_ADMIN_NAME`. It uses `RS_ADMIN_PASSWORD` only if that is at least 12 characters long and does not start with `change-me`. Otherwise it generates a 24-character password and writes it once to the `api` log as `Seeded admin <email> with generated password: <password>`. While any Admin exists, later starts log `Admin already present; nothing to seed`, and changing `RS_ADMIN_EMAIL` or `RS_ADMIN_PASSWORD` has no effect. The first administrator is created even when the license's seat limit is reached.
+
+#### P-INS-05 Sign in for the first time
+
+**Who:** the first administrator.
+**When:** right after installation.
+**Before you start:** the URL (`RS_PUBLIC_URL`), the value of `RS_ADMIN_EMAIL`, and the password: the one you set, the generated one from the `api` log (`docker compose logs api | grep "Seeded admin"`), or `SERVICE_PASSWORD_ADMIN` on Coolify.
+
+**Steps:**
+
+1. Open `<base-url>`. On **Sign in to RiftScope**, enter **Work email** and **Password**, then select **Sign in**.
+2. Open **Account menu** (bottom of the navigation) and select **Change password**. Enter **Current password**, **New password** (at least 12 characters) and **New password again**, then select **Change password**.
+3. Remove the initial password from configuration: set `RS_ADMIN_PASSWORD=` (blank) in `.env` or `deploy/offline.env` and apply it (P-CFG-01).
+4. Add a second, named administrator (P-USR-01). There is no administrator password reset (OI-08), so a second Admin is your recovery path.
+
+**Verify:** **Govern → Users** lists your account as **Admin**; **Govern → Audit log** shows `auth.login` and `user.password_change` for your email.
+**If it fails:** TS-13 (no usable admin password), TS-14 (sign-in refused).
+**Undo / rollback:** not applicable.
+**Sources:** `api/app/seed.py`, `api/app/security.py` (`MIN_PASSWORD_LENGTH`), `api/Dockerfile`, `deploy/Dockerfile.api`, `web/src/features/auth/LoginPage.tsx`, `web/src/features/account/ChangePasswordDialog.tsx`, `web/src/components/layout/AppShell.tsx`
+
+### 4.5 Post-installation checks
+
+#### P-INS-06 Check a new installation
+
+**Who:** host administrator and RiftScope Admin.
+**When:** after P-INS-01, P-INS-02 or P-INS-04, and after every upgrade.
+**Before you start:** you are signed in as an Admin. Commands below use the root `compose.yaml` form; on the air-gapped path add `--env-file deploy/offline.env -f deploy/docker-compose.offline.yml` after `docker compose`.
+
+**Steps:**
+
+| # | Check | How | Expected |
+|---|---|---|---|
+| 1 | Containers | `docker compose ps` | `db` healthy; `api`, `web` (and `worker`, `mobsf` on the root file) running |
+| 2 | Health through TLS | `curl -fsS <base-url>/api/health` | `{"status":"ok"}` |
+| 3 | Production mode | `docker compose exec api printenv RS_ENV` | `production` |
+| 4 | Secure cookies | `docker compose exec api python -c "from app.config import get_settings; print(get_settings().secure_cookies)"` | `True` |
+| 5 | Scan executor | **Assess → Scans**, status panel above the list; root file also `docker compose logs worker \| grep "scan worker 'worker' started"` | The executor is shown as **reporting** (embedded: **API (built in)**) |
+| 6 | Vendor key | **System → Licensing & Offline**, panel **Vendor signing key** | A key ID with "Built into this build. Configuration cannot replace it." or "From RS_VENDOR_PUBLIC_KEY.", no warning about the **development** key, and the key ID your vendor stated |
+| 7 | Installation ID | Same page, panel **This installation** | **Installation ID** `rsi_` followed by 32 hex digits. Record it: bound licenses name it. |
+| 8 | APK deep analysis | **System → Scan configuration**, tab **APK rules**, panel **Deep analysis** | **MobSF** and **Decompile** show **ready** where configured (MobSF only on the root file unless you added it) |
+| 9 | Audit log | **Govern → Audit log** | **Chain intact** |
+| 10 | Edition | **System → Licensing & Offline** | **Unlicensed** (Community) until you install a license (P-LIC-01) |
+| 11 | Baseline backup | P-OPS-03 | A database dump and a content archive |
+
+**Verify:** every row shows the expected result.
+**If it fails:** row 3: §2.4 and HC-01; row 4: §5.3; row 5: TS-33; row 6: TS-05, TS-06; row 8: TS-35, TS-36; row 9: TS-43.
+**Undo / rollback:** not applicable.
+**Sources:** `api/app/routers/health.py`, `api/app/config.py` (`secure_cookies`), `api/app/worker.py`, `web/src/features/scans/ScanMonitorPanel.tsx`, `web/src/features/system/OfflinePage.tsx`, `web/src/features/apk/ApkEnginesPanel.tsx`, `web/src/features/audit/AuditPage.tsx`
+
+## 5. Configuration
+
+### 5.1 How configuration works
+
+RiftScope reads its settings once, when a process starts, from environment variables. Each setting is a field of the `Settings` class in `api/app/config.py`; its variable name is `RS_` followed by the field name in upper case (`secret_key` → `RS_SECRET_KEY`). There are 77 settings and no aliases.
+
+- **Precedence:** process environment, then a `.env` file in the process's working directory (`/app/.env` in the containers; the images do not ship one), then the default in code.
+- **Parsing:** names are not case-sensitive. Booleans accept `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`. Lists and maps are JSON: `RS_CORS_ORIGINS='["https://riftscope.example.org"]'`, `RS_AI_MINUTES_SAVED='{"triage": 6}'`. A blank `RS_COOKIE_SECURE` means "not set". A value outside the allowed range stops the process at start (TS-11).
+- **Applying a change:** settings are cached per process, so a change takes effect only when the container is recreated or restarted (P-CFG-01).
+- **Start-up guards:** the API refuses to start on unsafe combinations (TS-02 to TS-08), and so does the worker (TS-02 to TS-04, TS-09, TS-10).
+
+**What reaches the containers.** A compose file passes to a container only the variables it names. Values in the root `.env` that `compose.yaml` does not name have no effect (OI-06).
+
+| Compose file and service | `RS_` variables it passes (every other setting keeps its default) |
+|---|---|
+| `compose.yaml`, `api` | `RS_ADMIN_EMAIL`, `RS_ADMIN_PASSWORD`, `RS_APK_DECOMPILE`, `RS_APK_MAX_MB`, `RS_APK_REVIEW_HOSTED`, `RS_COOKIE_SECURE`, `RS_CORS_ORIGINS`¹, `RS_DATABASE_URL`¹, `RS_ENV`, `RS_MOBSF_API_KEY`, `RS_MOBSF_TIMEOUT_SECONDS`, `RS_MOBSF_URL`, `RS_NOTIFY_ALLOW_HTTP`, `RS_NOTIFY_ALLOW_PRIVATE`, `RS_OFFLINE_DATA_DIR`², `RS_OIDC_AUTO_PROVISION`, `RS_OIDC_CLIENT_ID`, `RS_OIDC_CLIENT_SECRET`, `RS_OIDC_DEFAULT_ROLE`, `RS_OIDC_ISSUER`, `RS_OIDC_PROVIDER_NAME`, `RS_PASSWORD_LOGIN_ENABLED`, `RS_PUBLIC_URL`, `RS_SCAN_WORKER`², `RS_SECRET_KEY`, `RS_SMTP_FROM`, `RS_SMTP_HOST`, `RS_SMTP_PASSWORD`, `RS_SMTP_PORT`, `RS_SMTP_STARTTLS`, `RS_SMTP_USER`, `RS_TRUST_DEV_VENDOR_KEY`, `RS_UPDATE_SERVER_URL`, `RS_VENDOR_PUBLIC_KEY` |
+| `compose.yaml`, `worker` | `RS_APK_DECOMPILE`, `RS_APK_REVIEW_HOSTED`, `RS_DATABASE_URL`¹, `RS_ENV`, `RS_MOBSF_API_KEY`, `RS_MOBSF_TIMEOUT_SECONDS`, `RS_MOBSF_URL`, `RS_OFFLINE_DATA_DIR`², `RS_PUBLIC_URL`, `RS_SCAN_WORKER`², `RS_SCAN_WORKER_ID`, `RS_SECRET_KEY`, `RS_TRUST_DEV_VENDOR_KEY`, `RS_UPDATE_SERVER_URL`, `RS_VENDOR_PUBLIC_KEY` |
+| `deploy/docker-compose.coolify.yml`, `api` | `RS_ADMIN_EMAIL`, `RS_ADMIN_PASSWORD`¹, `RS_AI_ENABLED`², `RS_AI_MODE`, `RS_APK_MAX_MB`, `RS_APK_REVIEW_HOSTED`, `RS_COOKIE_SECURE`², `RS_CORS_ORIGINS`¹, `RS_DATABASE_URL`¹, `RS_ENV`², `RS_MOBSF_API_KEY`, `RS_MOBSF_URL`, `RS_OFFLINE_DATA_DIR`², `RS_PUBLIC_URL`¹, `RS_SECRET_KEY`¹, `RS_UPDATE_SERVER_URL`, `RS_VENDOR_PUBLIC_KEY` |
+| `deploy/docker-compose.offline.yml`, `api` | Every variable in `deploy/offline.env` (`env_file`), except these, which the file sets itself: `RS_AIR_GAPPED`², `RS_COOKIE_SECURE`, `RS_CORS_ORIGINS`¹, `RS_DATABASE_URL`¹, `RS_ENV`², `RS_OFFLINE_DATA_DIR`², `RS_PUBLIC_URL` |
+
+¹ Built by the compose file from other values (database password, public URL, or Coolify's generated values). ² Fixed by the compose file: `RS_SCAN_WORKER=external` (root), `RS_OFFLINE_DATA_DIR=/data/offline` (all), `RS_ENV=production` (Coolify, air-gapped), `RS_COOKIE_SECURE=true` and `RS_AI_ENABLED=true` (Coolify), `RS_AIR_GAPPED=true` (air-gapped).
+
+To set any other variable on the root file, use P-CFG-02. On Coolify, add the variable to the compose file (P-INS-02, step 3).
+
+#### P-CFG-01 Change a setting
+
+**Who:** host administrator.
+**When:** whenever you change a value in §5.2.
+**Before you start:** check in the table above that the variable reaches the container that uses it. Back up the env file first.
+
+**Steps:**
+
+1. Edit the value: root file, in `.env` (or in `compose.site.yaml` for variables `compose.yaml` does not pass); air-gapped, in `deploy/offline.env`; Coolify, in the resource's environment variables.
+2. Apply it. Root: `docker compose up -d`. Air-gapped: `docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml up -d`. Coolify: redeploy the resource. Compose recreates only the containers whose configuration changed.
+
+**Verify:** `docker compose exec api printenv <VARIABLE>` (or `worker`) prints the new value, and `docker compose ps` shows the container running.
+**If it fails:** if the container exits, read `docker compose logs api` and see TS-02 to TS-12.
+**Undo / rollback:** restore the previous value and apply it again.
+**Sources:** `api/app/config.py` (`Settings`, `get_settings`), `compose.yaml`, `deploy/docker-compose.offline.yml`, `deploy/docker-compose.coolify.yml`
+
+#### P-CFG-02 Add site settings to a Compose installation
+
+**Who:** host administrator.
+**When:** at installation (P-INS-01, step 6), or when you need a variable that `compose.yaml` does not pass.
+**Before you start:** a working root `compose.yaml` installation or one being installed. Decide where your TLS proxy runs: on this host (bind `web` to `127.0.0.1`) or elsewhere (bind to all interfaces and restrict with the host firewall).
+
+**Steps:**
+
+1. Create `compose.site.yaml` next to `compose.yaml`, for example:
+
+   ```yaml
+   # Site settings for this installation. Keep this file with your .env backup.
+   services:
+     db:
+       restart: unless-stopped
+     api:
+       restart: unless-stopped
+       environment:
+         RS_SESSION_TTL_MINUTES: "240"
+     worker:
+       environment:
+         RS_SCAN_POLL_SECONDS: "2"
+     web:
+       restart: unless-stopped
+       ports:
+         - "127.0.0.1:8080:80"
+   ```
+
+   Quote every value. Add a variable to `worker` as well as `api` when both use it (for example the AI settings, which the worker uses for the APK review).
+2. Add this line to `.env`, so that every `docker compose` command uses the two files: `COMPOSE_FILE=compose.yaml:compose.site.yaml`. This stops `docker-compose.override.yml` from loading; that file only published `web` on port 8080 of all interfaces and `db` on `127.0.0.1:5432`, so keep a `ports` entry for `web` in your file.
+3. Check the result: `docker compose config --quiet` prints nothing when the files are valid.
+4. Apply: `docker compose up -d`.
+
+**Verify:** `docker compose ps` shows the port binding you chose for `web`; `docker compose exec api printenv RS_SESSION_TTL_MINUTES` prints `240`.
+**If it fails:** `docker compose config` prints the error with the file and line.
+**Undo / rollback:** delete the `COMPOSE_FILE` line (and the file), then `docker compose up -d`.
+**Sources:** `compose.yaml`, `docker-compose.override.yml`, `.gitignore`
+
+### 5.2 Configuration reference
+
+Defaults are exactly as in `api/app/config.py`. Where a compose file or image sets a different value, the **Default** column says so. "Set by compose" means every shipped compose file provides the value. Ranges are enforced at start (TS-11).
+
+#### 5.2.1 Core and database
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_ENV` | `development` (root `compose.yaml`: `${RS_ENV:-development}`; Coolify and air-gapped files, and the `deploy/Dockerfile.api` image: `production`) | String. `development`, `dev`, `local`, `test`, `testing`, `ci` (any case) select development mode; anything else selects production mode | Yes: a production value such as `production` | Selects the start-up guards (§2.4) | A typo gets the production guards, not none. Never run production in development mode (HC-01). |
+| `RS_DATABASE_URL` | `postgresql+psycopg://riftscope:riftscope@localhost:5432/riftscope` (set by compose from the database password) | SQLAlchemy URL with the `postgresql+psycopg` driver | Set by compose | Database for migrations, the API and the worker | Contains the database password; use a hex password so it needs no URL escaping. |
+
+#### 5.2.2 Sessions, cookies and public URL
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_SECRET_KEY` | `dev-insecure-change-me` | String. Never starting with `change-me`; in production at least 32 characters and not starting with `dev-` | Yes | Signs session tokens (HS256) and the OIDC state cookie; the key that encrypts stored secrets is derived from it (HKDF-SHA256, Fernet) | Whoever knows it can sign in as anyone. Generate with `openssl rand -hex 32`, store apart from backups; changing it ends sessions and makes stored secrets unreadable (P-KEY-01). |
+| `RS_SESSION_COOKIE` | `rs_session` | String (cookie name) | No | Name of the session cookie | — |
+| `RS_SESSION_TTL_MINUTES` | `480` (computed as `60 * 8`) | Integer | No | Session lifetime: cookie max-age and token expiry | Shorter limits the use of a stolen cookie. |
+| `RS_COOKIE_SECURE` | Not set: computed after loading as `true` when `RS_PUBLIC_URL` starts with `https://`, else `false` | Boolean, or blank for "not set" | No: leave blank behind https | Marks the session and OIDC cookies `Secure` | Never set `false` behind https (HC-08). |
+| `RS_PUBLIC_URL` | `http://localhost:5173` (all compose files: `http://localhost:8080` unless set; Coolify: `SERVICE_URL_WEB`) | URL without trailing path | Yes: the https URL users open | Base of the OIDC redirect URI, of links in notifications and issue trackers, and of the `Secure` cookie default; compose files also build `RS_CORS_ORIGINS` from it | Must be `https://` in production. |
+| `RS_CORS_ORIGINS` | `["http://localhost:5173"]` (set by compose to `["<RS_PUBLIC_URL>"]`) | JSON list of origins | Set by compose | Origins allowed to call the API cross-origin with credentials. The bundled web server is same-origin, so it matters only for a UI hosted elsewhere | Credentials are allowed for listed origins: never add an origin you do not control. |
+
+#### 5.2.3 First administrator
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_ADMIN_EMAIL` | `admin@riftscope.local` | Email address (lower-cased) | Recommended at first start | Email of the administrator seeded when no Admin exists | Use a named, monitored address. |
+| `RS_ADMIN_PASSWORD` | Not set | String; used only if at least 12 characters and not starting with `change-me` | No | Initial password of the seeded administrator; blank or unusable: a generated password is printed once in the `api` log | Plain text in the env file: clear it after the first sign-in (P-INS-05). |
+| `RS_ADMIN_NAME` | `Administrator` | String | No | Display name of the seeded administrator | — |
+
+#### 5.2.4 Sign-in and lockout
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_PASSWORD_LOGIN_ENABLED` | `true` | Boolean | No | `false` refuses email and password sign-in (`Password login is disabled`); SSO and API tokens keep working | Turn off only after SSO works for at least two administrators (P-CFG-05). |
+| `RS_MAX_FAILED_LOGINS` | `10` | Integer | No | Failed sign-ins, and wrong current passwords in **Change password**, that lock an account | Lower values slow guessing but make it easier to lock someone out. |
+| `RS_LOCKOUT_MINUTES` | `15` | Integer | No | How long a lock lasts | There is no manual unlock (OI-08). |
+
+#### 5.2.5 Single sign-on (OIDC)
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_OIDC_ISSUER` | Not set | Issuer URL | No | Discovery at `<issuer>/.well-known/openid-configuration`. SSO is on only when issuer, client ID and client secret are all set | Use an `https://` issuer. |
+| `RS_OIDC_CLIENT_ID` | Not set | String | No | Client ID registered at the identity provider | — |
+| `RS_OIDC_CLIENT_SECRET` | Not set | String | No | Client secret | Secret. Not passed by the Coolify file (OI-04). |
+| `RS_OIDC_PROVIDER_NAME` | `SSO` | String | No | Text of the button **Continue with <name>** | — |
+| `RS_OIDC_SCOPES` | `openid email profile` | Space-separated scopes | No | Scopes requested in the authorization-code flow with PKCE (`S256`) | The `email` claim is needed to link or provision accounts. |
+| `RS_OIDC_AUTO_PROVISION` | `false` | Boolean | No | `true` creates an unknown SSO user at first sign-in; needs the Professional feature `sso.provisioning`, and a seat if the role takes one | Leave off unless every user of the identity provider may enter RiftScope. |
+| `RS_OIDC_DEFAULT_ROLE` | `Developer` | `Admin`, `Lead`, `Tester`, `Developer`; `ClientViewer` makes provisioning refuse | No | Role given to auto-provisioned users. Not checked at start: an invalid value fails the first provisioning sign-in (TS-18) | Never `Admin`. |
+
+#### 5.2.6 Licensing, definitions and offline operation
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_VENDOR_PUBLIC_KEY` | Empty | One or more (up to 8) Ed25519 public-key PEM blocks, with their line breaks | Yes, unless the image has a key under `api/vendor-keys/` | The trusted vendor keys for licenses and bundles, used only when no key is built in. With none, nothing verifies and RiftScope runs as Community | A value without a valid PEM block stops the API (TS-05); the development key stops it in production (TS-06). Obtain the key over a trusted channel. |
+| `RS_TRUST_DEV_VENDOR_KEY` | `false` | Boolean | Must stay `false` | Trusts the development key from `deploy/dev-keys`, only in development mode and never beside built-in keys | Its private half is in the repository: anyone can sign a license with it. Production refuses to start with it `true`. |
+| `RS_UPDATE_SERVER_URL` | Not set | `https://` URL; `http://` accepted only in development | No | The vendor's Update Server, for **Activate online**, **Check for updates** and automatic updates. Ignored when `RS_AIR_GAPPED` is `true` | Another scheme stops the API (TS-07). Requests carry license and installation data, never targets, scans, findings or users. |
+| `RS_OFFLINE_DATA_DIR` | `offline-data` (relative to the working directory `/app`; set by compose to `/data/offline`) | Path | Set by compose | Where verified bundle content, definition packages, uploaded Nuclei templates and pending APKs are written; `api` and `worker` must share it | Back it up (P-OPS-03). |
+| `RS_AIR_GAPPED` | `false` (`deploy/Dockerfile.api` image: `true`, inherited by Coolify; air-gapped file: `true`) | Boolean | No | Shown in the UI; no call to the Update Server whatever `RS_UPDATE_SERVER_URL` says; update mode forced to **Off**; hosted AI refused | — |
+
+#### 5.2.7 Scan engines
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_NUCLEI_TEMPLATES_DIR` | Empty | Path inside the container | No | A mounted Nuclei templates directory, used instead of the vendor's `nuclei-templates` package. No compose file mounts one: you add the volume | Mount it read-only. |
+| `RS_ZAP_PATH` | `zap.sh` | Command name on `PATH`, or full path | No | ZAP launcher, started once per scan that includes ZAP | — |
+| `RS_ZAP_MEMORY_MB` | `1024` | Integer, 256–16384 | No | JVM heap for each running ZAP | Allow this much memory per concurrent ZAP scan. |
+
+#### 5.2.8 Scan execution
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_SCAN_WORKER` | `embedded` (root `compose.yaml`: `external`) | `embedded` or `external` | No | `embedded`: the API process executes approved scans and APK deep analysis. `external`: the API only queues them and `python -m app.worker` processes execute them | With `external` and no worker running, scans stay queued (TS-33). |
+| `RS_SCAN_WORKER_ID` | Empty: a worker then uses `worker`; the embedded API always uses `api` and ignores this setting (root `worker`: `${RS_SCAN_WORKER_ID:-worker}`) | String, at most 64 characters | No | Name a worker claims scans under; give each worker its own | A second live worker with the same ID refuses to start (TS-10). |
+| `RS_SCAN_POLL_SECONDS` | `2.0` | Number, 0.2–60 | No | How often the executor reads the queue, stop requests and the kill switch: the worst-case delay before **Stop** or the kill switch reaches a worker's scans | Keep it low. |
+| `RS_SCHEDULE_TICK_SECONDS` | `30.0` | Number, 1–3600 | No | How often due scan schedules and a due automatic definition check are looked for | — |
+| `RS_SCAN_SIGNAL_GRACE_SECONDS` | `60.0`. Effective value: the larger of this and 5 × `RS_SCAN_POLL_SECONDS`, unless it is `0` | Number, 0–3600; `0` switches it off | No | When the executor has not read the database for this long, it ends its own running scans and keeps what they found | Must stay below `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS`; `0` with `external` refuses start (TS-09). |
+| `RS_SCAN_EXECUTOR_TIMEOUT_SECONDS` | `180.0` | Number, 30–86400 | No | An executor silent this long is taken for lost; its scans are closed out as interrupted and their slots freed | — |
+| `RS_SCAN_SHUTDOWN_GRACE_SECONDS` | `20.0` | Number, 0–600 | No | On stop, how long the executor waits for running scans to store their results | Give the container at least this long to stop (the root `worker` has `stop_grace_period: 30s`). |
+| `RS_SCAN_APPROVAL_MAX_AGE_HOURS` | `24.0` | Number, 0–8760; `0` = no limit | No | An approved scan that waited longer for a slot is blocked as approved too long ago and must be planned and approved again | Keeps approvals current. |
+| `RS_SCHEDULE_MISFIRE_GRACE_HOURS` | `6.0` | Number, 0–168; `0` = start however late | No | A scheduled run found overdue by more than this is recorded as missed; a schedule with a shorter interval uses its interval | — |
+
+#### 5.2.9 APK static analysis
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_APK_MAX_MB` | `200` | Integer, 1–500 | No | Largest APK accepted. The bundled nginx limits a whole-file upload to 512 MB | — |
+| `RS_APK_ANALYSIS_SECONDS` | `120.0` | Number, 5–280 | No | Time budget for the built-in checks during the upload request; checks that did not finish are reported incomplete. Not passed by `compose.yaml` (OI-06) | — |
+
+#### 5.2.10 APK deep analysis
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_MOBSF_URL` | Empty: the MobSF stage is off (root `compose.yaml`: `http://mobsf:8000`) | `http://` or `https://` URL | No | MobSF REST API address | MobSF is not behind the scope proxy: keep it on an internal network (HC-06). |
+| `RS_MOBSF_API_KEY` | Empty (root `compose.yaml` refuses to start without it) | String | Required by root `compose.yaml` | MobSF REST API key; the same value is given to the `mobsf` container as `MOBSF_API_KEY` | Secret. Generate with `openssl rand -hex 32`. |
+| `RS_MOBSF_TIMEOUT_SECONDS` | `1800` | Integer, 60–14400 | No | One MobSF scan, from upload to report | — |
+| `RS_MOBSF_KEEP_SCANS` | `false` | Boolean | No | `true` leaves each scan in MobSF instead of deleting it after the report is read | Keeps copies of uploaded apps in MobSF. |
+| `RS_APK_DECOMPILE` | `true` | Boolean | No | Runs jadx and apktool when they are installed | — |
+| `RS_JADX_PATH` | `jadx` | Command name or path | No | jadx command | — |
+| `RS_APKTOOL_PATH` | `apktool` | Command name or path | No | apktool command | — |
+| `RS_APK_DECOMPILE_SECONDS` | `900` | Integer, 30–7200 | No | Time for both decompilers together | — |
+| `RS_APK_DECOMPILE_MEMORY_MB` | `2048` | Integer, 256–32768 | No | JVM heap for each decompiler | — |
+| `RS_APK_DECOMPILE_DISK_MB` | `4096` | Integer, 64–1048576 | No | What one decompiler may write to its working directory. Not passed by `compose.yaml` (OI-06) | Limits damage from a crafted archive. |
+| `RS_APK_REVIEW_MAX_FILES` | `40` | Integer, 1–400 | No | Decompiled files handed to the AI code review | — |
+| `RS_APK_REVIEW_FILE_CHARS` | `6000` | Integer, 500–40000 | No | Characters kept of each file for the review | — |
+| `RS_APK_REVIEW_HOSTED` | `false` | Boolean | No | With the hosted model (`RS_AI_MODE=anthropic`), `true` sends decompiled code of every upload to it; with the built-in or a self-hosted model the review runs regardless | Keep `false` unless decompiled code may leave the installation (HC-19). |
+
+#### 5.2.11 AI assistance
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_AI_ENABLED` | `true` (Coolify file: `true`) | Boolean | No | `false` switches the AI layer off (mode `disabled`) | — |
+| `RS_AI_MODE` | `heuristic` | `heuristic` (built-in deterministic proposer), `self_hosted` (OpenAI-compatible endpoint), `anthropic` (hosted Claude), `disabled` | No | Which backend makes proposals. Model modes need the Professional feature `ai.models`; without it the built-in proposer answers. An unknown value shows the AI as misconfigured (TS-40) | `anthropic` sends prompts outside the installation and is refused when `RS_AIR_GAPPED=true`. |
+| `RS_AI_MODEL` | `claude-opus-5-5` | String | No | Hosted model ID, or the self-hosted served model name | — |
+| `RS_AI_BASE_URL` | Not set | URL, for example `http://llm:8000/v1` | Needed for `self_hosted` | Self-hosted endpoint | — |
+| `RS_AI_API_KEY` | Not set | String | Needed for `anthropic`; for `self_hosted` only if the endpoint requires one | API key for the model backend | Secret. |
+| `RS_AI_TIMEOUT_S` | `60` | Integer (seconds) | No | One model call, its retries included | — |
+| `RS_AI_TOTAL_TIMEOUT_S` | `240` | Integer (seconds) | No | One whole proposal; kept under the proxy's 300 s read timeout | — |
+| `RS_AI_MAX_EVIDENCE_CHARS` | `6000` | Integer | No | Evidence is cut to this length before redaction | — |
+| `RS_AI_REDACT_PII` | `true` | Boolean | No | Redacts email addresses and other personal data, in addition to secrets, before text reaches a model | Keep `true`. |
+| `RS_AI_MINUTES_SAVED` | `{}` (each agent carries its own default) | JSON object of agent kind to minutes; kinds `spec`, `planner`, `triage`, `reporter`, `remediation`, `apk_review`, `compliance` | No | Minutes of work one accepted proposal stands for, used by the AI Console's time-saved estimate | — |
+
+#### 5.2.12 Notifications and email
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_NOTIFY_ALLOW_HTTP` | `false` | Boolean | No | Allows `http://` webhook and Jira URLs | Keep `false` in production (HC-18). |
+| `RS_NOTIFY_ALLOW_PRIVATE` | `false` | Boolean | No | Allows webhook and Jira destinations that resolve to private, loopback, link-local, reserved or metadata addresses | Weakens the SSRF guard; enable only for an internal chat or Jira server. |
+| `RS_NOTIFY_TIMEOUT_SECONDS` | `10.0` | Number (seconds) | No | Timeout for webhook deliveries, SMTP and issue-tracker calls | — |
+| `RS_SMTP_HOST` | Not set: email is off | Host name | No | SMTP relay for email channels | — |
+| `RS_SMTP_PORT` | `587` | Integer | No | Relay port; `465` uses implicit TLS | — |
+| `RS_SMTP_USER` | Not set | String | No | Login user; RiftScope logs in only when it is set | — |
+| `RS_SMTP_PASSWORD` | Not set | String | No | Login password | Secret. |
+| `RS_SMTP_FROM` | `RiftScope <riftscope@localhost>` | Address | No | `From` header of notification emails | — |
+| `RS_SMTP_STARTTLS` | `true` | Boolean | No | Uses STARTTLS on ports other than 465; the relay's certificate is verified | Keep `true`. |
+
+#### 5.2.13 Background jobs and capacity
+
+| Variable | Default | Type / allowed values | Required in production | Effect | Security note |
+|---|---|---|---|---|---|
+| `RS_BACKGROUND_JOBS` | `true` | Boolean | No | Starts the notification sender and the periodic sweep in this API process. Set `false` on every API process but one | — |
+| `RS_DB_POOL_SIZE` | `10` | Integer, 1–500 | No | Database connections a process keeps open | — |
+| `RS_DB_MAX_OVERFLOW` | `20` | Integer, 0–500 | No | Further connections a process may open under load | — |
+| `RS_MAX_CONCURRENT_REQUESTS` | `16` | Integer, 1–32; must be smaller than `RS_DB_POOL_SIZE` + `RS_DB_MAX_OVERFLOW` | No | Requests one API process serves at once; the rest wait their turn | A wrong combination stops the API (TS-08). |
+| `RS_REQUEST_QUEUE_SECONDS` | `10.0` | Number, 0.05–120 | No | How long a waiting request waits before it is answered `503` with `Retry-After` | — |
+
+#### 5.2.14 Variables used only by compose files, images and entrypoints
+
+These are not RiftScope settings: `api/app/config.py` does not read them. They are **compose-only** (read by Docker Compose or Coolify for interpolation, or by another container) or **image-only** (set in a Dockerfile).
+
+| Variable | Kind | Used by | Default | Effect |
+|---|---|---|---|---|
+| `RS_DB_PASSWORD` | Compose-only | `compose.yaml` (`db` and the `RS_DATABASE_URL` of `api` and `worker`) | `riftscope` | PostgreSQL password, applied when the data volume is first initialised |
+| `POSTGRES_PASSWORD` | Compose-only | `deploy/docker-compose.offline.yml` (`db` and `RS_DATABASE_URL`) | `riftscope` | Same role on the air-gapped path; read through `--env-file deploy/offline.env` |
+| `RS_HTTP_PORT` | Compose-only | `deploy/docker-compose.offline.yml` (`web` ports) | `8080` | Host port of the web service |
+| `POSTGRES_DB` | Compose-only | `deploy/docker-compose.coolify.yml` | `riftscope` | Database name on Coolify |
+| `SERVICE_FQDN_WEB_80` | Compose-only (Coolify) | `web` service in `compose.yaml` and the Coolify file | `/` | Tells Coolify to expose container port 80 with a domain and TLS |
+| `SERVICE_URL_WEB` | Compose-only (Coolify, generated) | `api` in the Coolify file; fallback for `RS_PUBLIC_URL` in `compose.yaml` | — | Public URL of `web`, used for `RS_PUBLIC_URL` and `RS_CORS_ORIGINS` |
+| `SERVICE_PASSWORD_64_SECRETKEY` | Compose-only (Coolify, generated) | `api` in the Coolify file | — | Becomes `RS_SECRET_KEY` |
+| `SERVICE_USER_POSTGRES`, `SERVICE_PASSWORD_POSTGRES` | Compose-only (Coolify, generated) | `db` and `api` in the Coolify file | — | Database user and password |
+| `SERVICE_PASSWORD_ADMIN` | Compose-only (Coolify, generated) | `api` in the Coolify file | — | Becomes `RS_ADMIN_PASSWORD` |
+| `MOBSF_API_KEY` | Compose-only | `mobsf` container in `compose.yaml` | From `RS_MOBSF_API_KEY` | MobSF's own REST API key |
+| `MOBSF_DOMAIN_MALWARE_SCAN` | Compose-only | `mobsf` container in `compose.yaml` | `"0"` | Stops MobSF looking up the domains an app names |
+| `COMPOSE_FILE` | Compose-only (your `.env`, P-CFG-02) | Docker Compose | Not set | Which compose files every command uses |
+| `RS_CHROMIUM_PATH` | Image-only | Both API images; read by `app/reporting/html_to_pdf.cjs`, not by `Settings` | `/usr/bin/chromium` | Chromium used to render PDF reports |
+| `RS_ENV`, `RS_AIR_GAPPED` | Image defaults | `deploy/Dockerfile.api` | `production`, `true` | Defaults for these two settings in that image (Coolify inherits `RS_AIR_GAPPED=true`) |
+| `UV_OFFLINE`, `PYTHONUNBUFFERED` | Image-only | `deploy/Dockerfile.api` | `1`, `1` | No package download when the container starts; unbuffered log output |
+| `NUCLEI_VERSION`, `NUCLEI_SHA256`, `JADX_VERSION`, `APKTOOL_VERSION`, `ZAP_VERSION`, `ZAP_SHA256` | Build arguments | Both API Dockerfiles | `3.11.1`, the published checksum, `1.5.1`, `2.11.1`, `2.17.0`, the published checksum | Versions of the tools downloaded at build time |
+
+`deploy/api-entrypoint.sh` reads no variables: it hands the content volume to the service user and drops root privileges.
+
+**Sources:** `api/app/config.py` (`Settings`, `secret_key_problem`, `scan_signal_grace_effective`, `scan_executor_problem`, `capacity_problem`, `_secure_cookies_follow_the_url`), `api/app/offline/trust.py`, `api/app/offline/online.py`, `api/app/scanning/dispatch.py` (`owner_id`), `api/app/seed.py`, `api/app/routers/oidc.py`, `api/app/ai/providers/__init__.py` (`current_mode`), `api/app/ai/types.py` (`AgentKind`), `api/app/notify.py` (`send_email`), `api/app/outbound.py`, `compose.yaml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `api/Dockerfile`, `deploy/Dockerfile.api`, `deploy/api-entrypoint.sh`, `api/app/reporting/html_to_pdf.cjs`
