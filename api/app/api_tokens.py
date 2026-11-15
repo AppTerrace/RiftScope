@@ -74,8 +74,9 @@ def is_active(token: ApiToken, now: datetime | None = None) -> bool:
 
 def revoke_all(db: Session, user: User, now: datetime | None = None) -> list[ApiToken]:
     """Revoke every token of ``user`` that still works, and return them; the
-    caller audits and commits. Used when the account is deactivated: a token
-    left alive would work again the moment the account is enabled. Expired
+    caller audits and commits. Used when the account is disabled, and again
+    when it is enabled (for tokens an account disabled by an earlier build
+    kept): a token left alive would work again with the account. Expired
     tokens stay as they are, since nothing extends an expiry."""
     now = now or datetime.now(UTC)
     tokens = list(
