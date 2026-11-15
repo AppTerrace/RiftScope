@@ -102,7 +102,7 @@ Some features depend on your installation's *edition* (Community, Standard, Prof
 | Focus scans and function catalogs, issue-tracker sync, model-backed AI proposals, client viewer accounts | Professional |
 | Mobile app analysis | Enterprise, or the Mobile add-on for Standard and Professional |
 
-Without a license in force, an installation runs as Community. The authorization gate, the kill switch, every other safety control and signing in are never switched off by the license. Licensing is described in RS-AM §7.
+A request refused by the license is explained in TS-23. Without a license in force, an installation runs as Community. The authorization gate, the kill switch, every other safety control and signing in are never switched off by the license. Licensing is described in RS-AM §7.
 
 **Sources:** `api/app/entitlements.py` (`Feature`, `FEATURE_LABELS`, `EDITION_FEATURES`, `_feature_message`), `web/src/features/licensing/EditionBadge.tsx`, `web/src/features/licensing/editions.ts` (`featureReason`), `web/src/components/layout/AppShell.tsx`, `README.md` (Licensing)
 
@@ -138,7 +138,7 @@ Your administrator creates your account and tells you which sign-in method your 
 
 Things to know about sessions:
 
-- A session lasts 8 hours from sign-in by default; your administrator can change this (RS-AM §5.2). When it ends, RiftScope shows "Your session ended" and takes you to the sign-in page. After signing in you return to the page you were on.
+- A session lasts 8 hours from sign-in by default; your administrator can change this (RS-AM §5.2). When it ends, RiftScope shows "Your session ended" and takes you to the sign-in page (TS-05). After signing in you return to the page you were on.
 - Changing your password, a change to your role or organization, deactivation of your account, and signing out all end your sessions.
 - After repeated wrong passwords your account is locked for a while (by default 10 wrong attempts lock it for 15 minutes). A locked account answers exactly like a wrong password, so the message does not tell anyone that the account exists or is locked.
 
@@ -149,8 +149,9 @@ Things to know about sessions:
 
 1. Open the RiftScope address your administrator gave you. The page **Sign in to RiftScope** opens.
 2. In **Work email**, type your email address.
-3. In **Password**, type your password. If Caps Lock is on, the field shows "Caps Lock is on". To check what you typed, select the eye button (**Show password**).
-4. Select **Sign in**.
+3. In **Password**, type your password. If Caps Lock is on, the field shows "Caps Lock is on".
+4. Optional: to check what you typed, select the eye button in the field (**Show password**).
+5. Select **Sign in**.
 
 **Result:** The **Overview** page opens (or the page you were trying to reach). Your name and role appear at the bottom of the sidebar.
 **If something goes wrong:** see TS-01 and TS-02.
@@ -172,6 +173,7 @@ Things to know about sessions:
 #### T-GS-03 Sign out
 
 **Who can do this:** Everyone (no permission needed).
+**Before you start:** You are signed in.
 
 1. At the bottom of the sidebar, select your name to open the **Account menu**.
 2. Select **Sign out**.
@@ -183,11 +185,11 @@ Things to know about sessions:
 
 *Screen layout.* Every page has the same frame:
 
-- *Sidebar* (left): the RiftScope wordmark, a **Search…** button that opens the command menu, the navigation links in four groups (Workspace, Assess, Govern, System), and at the bottom your name and role, which open the **Account menu**. Below a wide screen the sidebar shrinks to an icon rail; on a wide screen you can collapse it with the button at the far left of the top bar (**Collapse sidebar** / **Expand sidebar**).
+- *Sidebar* (left): the RiftScope wordmark, a **Search…** button that opens the command menu, the navigation links in four groups (Workspace, Assess, Govern, System), and at the bottom your name and role, which open the **Account menu**. On a narrow screen the sidebar shows icons only; on a wide screen you can collapse it with the button at the far left of the top bar (**Collapse sidebar** / **Expand sidebar**) or with `[`.
 - *Top bar*: the breadcrumb trail (for example Assess › Projects › Q4 External Assessment) and, on the right, the **Keyboard shortcuts** button and the theme button.
 - *Page header*: a small label above the page title, a one-line description, and the page's main actions on the right (for example **New project**).
 - *Status bar* (bottom): whether the API answers and how fast, the reminder that scope is "authorized targets only", shortcut hints, your edition and your role.
-- A license notice may appear as a strip under the top bar. It is information from your administrator's side; you can dismiss it with **Dismiss license notice**.
+- A license notice may appear as a strip under the top bar, for example when the license has expired and the installation runs as Community. Your administrator handles it (RS-AM §7); you can put it away with **Dismiss license notice**.
 
 *Navigation.* You see only the links your role can use.
 
@@ -215,6 +217,7 @@ Opening an address your role may not use takes you back to **Overview**.
 #### T-GS-04 See what needs your attention
 
 **Who can do this:** Everyone (no permission needed). What the page lists depends on your permissions.
+**Before you start:** You are signed in.
 
 1. Select **Overview** in the sidebar (or press `g` then `o`).
 2. Read the four tiles at the top: **Projects** (active), **Verified targets**, **Open findings** and **Team**. A tile your role cannot see says "Not visible to your role".
@@ -235,6 +238,7 @@ The rest of the page shows **Recent scans**, the **Authorization chain** (the fi
 #### T-GS-05 Jump to a page or record with the command menu
 
 **Who can do this:** Everyone (no permission needed). Search results include only the records you can see.
+**Before you start:** You are signed in.
 
 1. Press `Ctrl` `K` (on a Mac, `⌘` `K`), or select **Search…** at the top of the sidebar. The command menu opens with a search field.
 2. Type part of a page name, a project name, a target's host or label, or a finding's title, CWE or CVE. Findings are searched once you have typed two characters.
@@ -247,23 +251,27 @@ The rest of the page shows **Recent scans**, the **Authorization chain** (the fi
 #### T-GS-06 Move around with the keyboard
 
 **Who can do this:** Everyone (no permission needed).
+**Before you start:** You are signed in, and no dialog is open.
 
 1. Press `?` to open the **Keyboard shortcuts** sheet. It lists the general shortcuts and a `G` + letter shortcut for every page your role can open.
 2. To jump to a page, press `g`, then within about one second press the page's letter (for example `g` then `f` for **Findings**).
-3. On a list page with a search field (**Projects**, **Targets**, **Findings**, **Scans**, and the **Users** and **Audit log** pages), press `/` to put the cursor in the search field. Press `Esc` in the field to clear it.
-4. Press `[` to collapse or expand the sidebar.
+3. On a list page with a search field (**Projects**, **Targets**, **Findings**, **Scans**, and the **Users** and **Audit log** pages), press `/` to put the cursor in the search field.
+4. To clear the search, press `Esc` in the field.
+5. Press `[` to collapse or expand the sidebar.
 
-**Result:** The page or field you asked for is in focus. Single-key shortcuts do nothing while you are typing in a field or while a dialog is open; `Ctrl`/`⌘` `K` works everywhere. Appendix A lists every shortcut.
+**Result:** The page or field you asked for is in focus. Single-key shortcuts do nothing while you are typing in a field or while a dialog is open; `Ctrl`/`⌘` `K` works everywhere. The search box of a target page's **Findings** panel is not reached by `/` (OI-09). Appendix A lists every shortcut.
 **Sources:** `web/src/lib/useHotkeys.ts`, `web/src/lib/useSearchHotkey.ts`, `web/src/components/ui/SearchInput.tsx`, `web/src/components/layout/ShortcutsDialog.tsx`
 
 #### T-GS-07 Share or bookmark a filtered list
 
 **Who can do this:** Everyone (no permission of its own; you need the permission of the list you share, see the navigation table in §2.2).
+**Before you start:** The person you share with has a RiftScope account; they see only what their role and organization allow.
 
 1. Open **Projects**, **Targets**, **Findings** or **Scans**.
 2. Type a search and choose the filters you want. The address in the browser changes as you go (for example `/findings?status=unresolved&sev=critical`).
 3. On **Findings**, open a finding if you want to share that one finding: its ID is added to the address (`?finding=…`).
-4. Copy the address from the browser's address bar and send it, or bookmark it.
+4. Copy the address from the browser's address bar.
+5. Send it, or bookmark it.
 
 **Result:** Whoever opens the link sees the same search and filters, and the same open finding, applied to the records their own role and organization allow. A reload keeps the filters. Sort order is not part of the address (OI-01).
 
@@ -380,8 +388,9 @@ A project starts as Draft, becomes Active when a Lead or Admin activates it with
 5. In **Description**, say what is being assessed and why.
 6. In **PIC**, type the person in charge.
 7. In **Project criticality**, choose Low, Medium, High or Critical. The default is Medium.
-8. Set **Window opens** and **Window closes** (each label shows your time zone). The defaults are now and seven days from now. The closing time must be after the opening time; otherwise the field shows "Must be after the window opens."
-9. Select **Create project**.
+8. Set **Window opens** (the label shows your time zone). The default is now.
+9. Set **Window closes**. The default is seven days from now. It must be after the opening time; otherwise the field shows "Must be after the window opens."
+10. Select **Create project**.
 
 **Result:** The message "<name> created as draft" appears with "Upload the signed RoE, then activate it.", and the new project's page opens with the status **Draft**.
 
@@ -396,12 +405,13 @@ A project starts as Draft, becomes Active when a Lead or Admin activates it with
 #### T-PRJ-02 Find a project and check its window
 
 **Who can do this:** Admin, Lead, Tester, Developer, Client viewer (permission `projects:read`).
+**Before you start:** Your account may see the project's organization (a client viewer sees only their own).
 
 1. Select **Projects** in the sidebar (or press `g` then `p`).
 2. To narrow the list, type in **Search project or organization**, or choose a status above the table: **All**, **Active**, **Draft** or **Closed**. Each shows how many projects it holds.
 3. Select a project's row. The project page opens.
 4. Read the header: the project name, its status and its organization.
-5. In the right-hand column, read the **Details** panel: **Criticality**, **Window opens**, **Window closes** and **Window state** (**Open now**, **Not yet open** or **Closed**).
+5. In the right-hand column, read the **Details** panel: **Criticality**, **Window opens**, **Window closes** (in your time zone; point at a time to see it in UTC) and **Window state** (**Open now**, **Not yet open** or **Closed**).
 
 **Result:** You know whether testing is possible now. The project page also shows the **Targets** panel (not for client viewers), the **Reports** panel, the **Rules of Engagement** panel, the **Destructive testing** panel and, for those who manage the project or triage its findings, the **Issue tracker** panel.
 
@@ -512,10 +522,12 @@ To open a target's page: open its project and select the target in the **Targets
 **Who can do this:** Admin, Lead (permission `targets:verify`).
 **Before you start:** The target has a host name (not a bare IP), and you can ask its DNS owner to add a record.
 
-1. Open the target's page. In the **Verification** panel, choose **DNS TXT**.
-2. Copy **Record name** (it has the form `_riftscope.<host>`) and **Record value** (it starts with `riftscope-site-verification=`) with the copy buttons.
-3. Ask the DNS owner to publish a TXT record with that name and value. Wait until it is published.
-4. Select **Check DNS record**.
+1. Open the target's page.
+2. In the **Verification** panel, choose **DNS TXT**.
+3. Copy **Record name** with its copy button. It has the form `_riftscope.<host>`.
+4. Copy **Record value** with its copy button. It starts with `riftscope-site-verification=`.
+5. Ask the DNS owner to publish a TXT record with that name and value, and wait until it is published.
+6. Select **Check DNS record**.
 
 **Result:** The message "Ownership verified" appears with the host name, the panel status changes to **Verified**, and the panel shows the method and date. Every attempt, failed or not, is listed under **History**.
 **If something goes wrong:** the status becomes **Check failed**; see TS-08.
@@ -524,11 +536,14 @@ To open a target's page: open its project and select the target in the **Targets
 #### T-TGT-03 Prove ownership with a file on the target
 
 **Who can do this:** Admin, Lead (permission `targets:verify`).
+**Before you start:** The owner can place a file on the target's web server, and the target answers RiftScope over the network.
 
-1. Open the target's page. In the **Verification** panel, choose **Well-known**.
-2. Copy **File URL** and **File contents**.
-3. Ask the owner to serve exactly that text at that URL.
-4. Select **Fetch and check file**.
+1. Open the target's page.
+2. In the **Verification** panel, choose **Well-known**.
+3. Copy **File URL** with its copy button.
+4. Copy **File contents** with its copy button.
+5. Ask the owner to serve exactly that text at that URL.
+6. Select **Fetch and check file**.
 
 **Result:** "Ownership verified" appears and the status changes to **Verified**.
 
@@ -542,8 +557,9 @@ To open a target's page: open its project and select the target in the **Targets
 **Who can do this:** Admin, Lead (permission `targets:verify`).
 **Before you start:** You have the signed authorization letter as a PDF, PNG, JPEG or plain-text file of at most 15 MB. A second reviewer will have to approve it (T-TGT-06).
 
-1. Open the target's page. In the **Verification** panel, choose **Letter**.
-2. Use the file field (**Authorization letter**) to choose the letter. The upload starts as soon as you choose the file.
+1. Open the target's page.
+2. In the **Verification** panel, choose **Letter**.
+3. Use the file field (**Authorization letter**) to choose the letter. The upload starts as soon as you choose the file.
 
 **Result:** "Letter uploaded" appears with "Awaiting a second reviewer." The status changes to **Awaiting review**, and the panel shows "A signed letter is awaiting review." with **View letter**.
 **If something goes wrong:** see TS-11.
@@ -567,10 +583,12 @@ To open a target's page: open its project and select the target in the **Targets
 #### T-TGT-06 Approve a signed letter as the second reviewer
 
 **Who can do this:** Admin, Lead (permission `targets:verify`). Signed-in person only. You must not be the person who uploaded the letter or who registered any of the targets it covers.
+**Before you start:** A signed letter is **Awaiting review** (T-TGT-04 or T-TGT-05).
 
 1. For one target: open the target's page. For a letter that covers several targets: open the project's page; the letter's row is at the top of the **Targets** panel.
-2. Select **View letter** and read it. Check that it is signed and names these targets.
-3. Select **Approve letter** (one target) or **Approve for all** (several targets).
+2. Select **View letter**.
+3. Check that the letter is signed and names these targets.
+4. Select **Approve letter** (one target) or **Approve for all** (several targets).
 
 **Result:** "Letter approved — ownership verified" (one target) or "Letter approved" with the number of targets verified appears. The targets are **Verified**.
 
@@ -587,12 +605,14 @@ The *Rules of Engagement (RoE)* is the signed agreement with the client on scope
 **Who can do this:** Admin, Lead (permission `projects:manage`).
 **Before you start:** You have the signed RoE as a PDF, PNG, JPEG or plain-text file of at most 15 MB. The project is not closed.
 
-1. Open the project's page. In the right-hand column, find the **Rules of Engagement** panel. Until a document is on file it shows **required**.
-2. Select **Upload document** and choose the file.
-3. Wait for "RoE uploaded". The panel shows **on file**, the file name, its size and the start of its SHA-256 fingerprint.
-4. In **Signed by**, type the signer's name and title.
-5. In **Signed on**, choose the signing date.
-6. Select **Save signer details**.
+1. Open the project's page.
+2. In the right-hand column, find the **Rules of Engagement** panel. Until a document is on file it shows **required**.
+3. Select **Upload document**.
+4. Choose the file.
+5. Wait for "RoE uploaded". The panel shows **on file**, the file name, its size and the start of its SHA-256 fingerprint.
+6. In **Signed by**, type the signer's name and title.
+7. In **Signed on**, choose the signing date.
+8. Select **Save signer details**.
 
 **Result:** "Signer details saved" appears. To replace the document later, select **Replace document**.
 
@@ -606,9 +626,10 @@ The *Rules of Engagement (RoE)* is the signed agreement with the client on scope
 **Who can do this:** Admin, Lead (permission `projects:manage`).
 **Before you start:** The RoE is uploaded and the signer and date are recorded (T-TGT-07).
 
-1. Open the project's page. In the header, select **Activate**.
-2. In the dialog **Activate project?**, check that all three conditions are ticked: **Signed RoE uploaded**, **Signer recorded** and **Signing date recorded**.
-3. Select **Activate**.
+1. Open the project's page.
+2. In the header, select **Activate**.
+3. In the dialog **Activate project?**, check that all three conditions are ticked: **Signed RoE uploaded**, **Signer recorded** and **Signing date recorded**.
+4. Select **Activate**.
 
 **Result:** "Project activated" appears with "Targets can now be acted on once verified and in-window." The status changes to **Active**.
 **If something goes wrong:** see TS-12.
@@ -630,6 +651,7 @@ The *Rules of Engagement (RoE)* is the signed agreement with the client on scope
 #### T-TGT-10 Check whether a target can be scanned
 
 **Who can do this:** Admin, Lead, Tester, Developer (permission `targets:read`).
+**Before you start:** The target is registered in a project you can see.
 
 1. Select **Targets** in the sidebar (or press `g` then `t`).
 2. Choose **Actionable**, **Locked** or **Unverified** above the table to filter. The **Gate** column shows **actionable** or **locked**; point at **locked** to read the reasons.
@@ -644,6 +666,7 @@ The *Rules of Engagement (RoE)* is the signed agreement with the client on scope
 #### T-TGT-11 Revoke a target's verification
 
 **Who can do this:** Admin, Lead (permission `targets:verify`).
+**Before you start:** The target is verified and marked ready; the **Revoke** button appears only then.
 **When:** the owner withdraws consent, or the asset is no longer theirs.
 
 1. Open the target's page. In the **Verification** panel, the readiness row says "Marked ready".
@@ -659,9 +682,10 @@ The *Rules of Engagement (RoE)* is the signed agreement with the client on scope
 
 > **Warning:** Deletion is permanent and removes the target with its scans, findings, specs and verification history. The audit log keeps a record.
 
-1. Open the target's page. At the bottom of the right-hand column, in the **Delete target** panel, select **Delete**.
-2. In the dialog **Delete this target?**, read what will be removed.
-3. Select **Delete target**.
+1. Open the target's page.
+2. At the bottom of the right-hand column, in the **Delete target** panel, select **Delete**.
+3. In the dialog **Delete this target?**, read what will be removed.
+4. Select **Delete target**.
 
 **Result:** "Target deleted" appears and the project's page opens.
 **If something goes wrong:** see TS-07.
@@ -709,7 +733,7 @@ These rules hold for every scan, retest and schedule. None of them can be switch
 - *Scope.* A scan reaches only the target's own host: its own port, plus ports 80 and 443 so the transport check can try the other scheme. Any other host is refused, and so are private, loopback, link-local and reserved addresses and cloud metadata addresses unless the project's RoE authorizes them. An egress proxy enforces this for the built-in checks and for the external engines (Nuclei, ZAP) alike, so not even a misbehaving engine can leave the scope. Each refused request is listed in the scan's request log with its reason.
 - *Non-destructive by default.* The built-in checks send only `GET`, `HEAD` and `OPTIONS` requests. State-changing tests need two separate authorizations (§5.9).
 - *Paced and capped.* Each intensity has a request rate; a target can carry a lower ceiling (T-SCN-02); a request budget caps what one scan sends. A scan that reaches the budget stops and keeps what it found.
-- *Human approval.* Every plan waits for a person. Your installation's approval policy, set by an Admin, says who may approve: **Anyone** (the default, including the person who planned it), **Second person for destructive** or **Always a second person**. You can see the policy under **Who may approve a plan** in **Scan configuration** (T-SCN-15).
+- *Human approval.* Every scan plan waits for a person; a schedule runs only under a person's standing approval (§5.8); a retest repeats the one check behind a finding and is not a new plan (T-FND-08). Your installation's approval policy, set by an Admin, says who may approve: **Anyone** (the default, including the person who planned it), **Second person for destructive** or **Always a second person**. You can see the policy under **Who may approve a plan** in **Scan configuration** (T-SCN-15).
 - *One at a time per target.* Only one scan runs on a target at a time, and the installation runs a limited number at once; an approved scan waits in the queue for a free slot.
 - *The kill switch* halts all scanning at once (T-SCN-09).
 - *Silence is not a clean result.* If the target answered nothing, the scan ends as Failed, never as "no findings". A check that could not finish is marked in the scan's coverage, and its earlier findings are not treated as fixed.
@@ -723,16 +747,18 @@ These rules hold for every scan, retest and schedule. None of them can be switch
 **Who can do this:** Admin, Lead (permission `targets:manage`). **Test login** also needs `scans:run`.
 **Before you start:** Your edition includes authenticated scanning (Standard or above). To use **Test login**, the target must be actionable.
 
-1. Open the target's page. In the right-hand column, find the **Login** panel (labelled "Authenticated scanning").
-2. In **Method**, choose **Request header**, **Session cookie**, **API key** or **Login with username & password**. (**None (anonymous)** scans as an unauthenticated visitor.)
-3. Fill in the fields the method asks for:
+1. Open the target's page.
+2. In the right-hand column, find the **Login** panel (labelled "Authenticated scanning").
+3. In **Method**, choose **Request header**, **Session cookie**, **API key** or **Login with username & password**. (**None (anonymous)** scans as an unauthenticated visitor.)
+4. Fill in the fields the method asks for:
    - Request header: **Header name** (default `Authorization`).
    - API key: **Parameter name** and **Sent as** (**Request header** or **Query parameter**).
    - Login with username & password: **Credentials sent as** (**Form fields (HTML form)** or **JSON (API login)**), **Login URL**, **Username field**, **Password field**, **Username** and, if needed, **Extra form fields** (not for secrets: they are stored unencrypted).
-4. Type the secret (header value, cookie value, API key value or password). If a secret is already stored, leave the field blank to keep it.
-5. Recommended: in **Logged-in check URL**, give a page that works only when logged in, and in **Expected text on that page**, text it shows then (for example "Sign out"). Without it nothing shows that the credentials are accepted.
-6. Select **Save**.
-7. Select **Test login**.
+5. Type the secret (header value, cookie value, API key value or password). If a secret is already stored, leave the field blank to keep it.
+6. Recommended: in **Logged-in check URL**, give a page that works only when logged in. Without it nothing shows that the credentials are accepted.
+7. In **Expected text on that page**, type text that page shows only when logged in (for example "Sign out").
+8. Select **Save**.
+9. Select **Test login**.
 
 **Result:** "Authentication saved" appears, then "Login succeeded" or "Login failed" with the reason. Secrets are encrypted at rest, never shown again and kept out of findings and request logs. To go back to anonymous scans, select **Clear** ("Authentication cleared", "Scans run anonymously.").
 
@@ -743,13 +769,15 @@ These rules hold for every scan, retest and schedule. None of them can be switch
 #### T-SCN-02 Set limits for scanning one target
 
 **Who can do this:** Admin, Lead (permission `targets:manage`). Everyone with `targets:read` can read the settings.
+**Before you start:** You know which paths the owner wants left alone and what request rate they accept (usually from the RoE).
 
-1. Open the target's page. In the right-hand column, find the panel **This target** (labelled "Scan settings").
-2. In **Excluded paths**, enter one path prefix per line that the scanner must never request (for example `/admin/`).
-3. In **Maximum requests per second**, enter a ceiling between 0.1 and 50, or leave it empty for no ceiling. It caps every plan's rate for this target, Nuclei's included.
-4. In **Extra request headers**, enter one `Name: value` line per header to send on every request (for example to identify your traffic). Not for secrets.
-5. Only if the target uses a self-signed or internal certificate: switch on **Accept this target's certificate**.
-6. Select **Save**.
+1. Open the target's page.
+2. In the right-hand column, find the panel **This target** (labelled "Scan settings").
+3. In **Excluded paths**, enter one path prefix per line that the scanner must never request (for example `/admin/`).
+4. In **Maximum requests per second**, enter a ceiling between 0.1 and 50, or leave it empty for no ceiling. It caps every plan's rate for this target, Nuclei's included.
+5. In **Extra request headers**, enter one `Name: value` line per header to send on every request (for example to identify your traffic). Not for secrets.
+6. Only if the target uses a self-signed or internal certificate: switch on **Accept this target's certificate**.
+7. Select **Save**.
 
 **Result:** "Scan settings saved" appears with "They apply to the next scan, retest and test login." The panel shows **Customised**. If you accepted the certificate, the target's header shows **Certificate not verified**; the change is recorded in the audit log, and the TLS check still reports what is wrong with the certificate.
 **Sources:** `web/src/features/targets/TargetScanSettingsPanel.tsx`, `web/src/features/targets/TargetPage.tsx`, `api/app/routers/targets.py` (`set_target_scan_settings`)
@@ -761,22 +789,24 @@ These rules hold for every scan, retest and schedule. None of them can be switch
 **Who can do this:** Admin, Lead, Tester (permission `scans:run`).
 **Before you start:** The target is actionable (T-TGT-10) and scanning is not halted.
 
-1. Open the target's page and select **Run scan** at the top right of the header. The dialog **Plan a scan** opens with the target's host under the title.
-2. Optional: choose a **Preset** (T-SCN-04).
-3. Under **Profile**, choose:
+1. Open the target's page.
+2. Select **Run scan** at the top right of the header. The dialog **Plan a scan** opens with the target's host under the title.
+3. Optional: choose a **Preset** (T-SCN-04).
+4. Under **Profile**, choose:
    - **Quick**: report High and Critical findings only;
    - **Full** (default): report findings at every severity;
    - **Focus**: scope the scan to approved API functions (§5.6).
-4. Under **Intensity**, choose:
+5. Under **Intensity**, choose:
    - **Passive**: reads the base page only, a handful of requests;
    - **Active** (default): adds error and reflection probes;
    - **Thorough**: adds directory enumeration, at a higher rate.
-5. Optional: open **Checks and rate** to choose individual checks and set **Requests per second** (0.1 to 50; empty uses the intensity's rate). A struck-through check is switched off for every scan in **Scan configuration**. **Back to the** … **preset** undoes your selection.
-6. Optional: switch on **Crawl the site first** to run the per-page checks on every page found on the same origin (`GET` only; not with Focus).
-7. Optional, where installed and licensed: switch on **Include Nuclei templates (CVE)** and **Include ZAP passive scan**. Both send all traffic through the same scope-enforced proxy.
-8. Leave the destructive option off unless §5.9 applies.
-9. Read the line above the buttons: "Non-destructive · read-only requests · scope-enforced · awaits your approval".
-10. Select **Build plan**.
+6. Optional: open **Checks and rate** and tick the checks you want. A struck-through check is switched off for every scan in **Scan configuration**. **Back to the** … **preset** undoes your selection.
+7. Optional: in **Requests per second**, enter a rate from 0.1 to 50; leave it empty to use the intensity's rate.
+8. Optional: switch on **Crawl the site first** to run the per-page checks on every page found on the same origin (`GET` only; not with Focus).
+9. Optional, where installed and licensed: switch on **Include Nuclei templates (CVE)**, **Include ZAP passive scan** or both. Both send all traffic through the same scope-enforced proxy.
+10. Leave the destructive option off unless §5.9 applies.
+11. Read the line above the buttons: "Non-destructive · read-only requests · scope-enforced · awaits your approval".
+12. Select **Build plan**.
 
 **Result:** The dialog becomes **Review plan**. It shows **Gate cleared** and **awaiting approval**, the profile, the intensity, **Est. requests**, **Rate**, the checks that will run, and notes (for example that the estimate exceeds the request budget). The plan is saved with the status **Awaiting approval**, even if you close the dialog. Next, approve it or leave it for a reviewer (T-SCN-05).
 
@@ -792,7 +822,7 @@ To repeat a scan that has ended (completed, failed, killed or cancelled), open i
 1. In the dialog **Plan a scan**, open **Preset** (**Start from a preset…**).
 2. Choose a preset. A preset that uses something your edition lacks is marked, for example "Needs Professional".
 3. Read the summary under the field. The form below is filled in from the preset.
-4. Change anything you need, then continue from step 3 of T-SCN-03.
+4. Change anything you need, then continue from step 4 of T-SCN-03.
 
 **Result:** The plan is built from the preset's profile, intensity, checks, rate and engine choices, with your changes.
 **Sources:** `web/src/features/scans/PresetPicker.tsx`, `api/app/routers/scan_presets.py` (`list_presets`)
@@ -804,6 +834,7 @@ Approval makes every scan a human decision taken on the exact plan: the reviewer
 #### T-SCN-05 Approve or reject a scan plan
 
 **Who can do this:** Admin, Lead, Tester (permission `scans:run`). Signed-in person only. Under a second-person approval policy, you cannot approve a plan you requested.
+**Before you start:** A plan is **Awaiting approval** (T-SCN-03), and scanning is not halted.
 
 1. Find the plan in one of three places:
    - right after **Build plan**, in **Review plan**;
@@ -826,12 +857,13 @@ A **Focus** scan tests only the API functions you approved from a specification 
 **Who can do this:** Admin, Lead, Tester (permission `scans:run`). Approving the catalog needs a signed-in person.
 **Before you start:** Your edition includes Focus scans and function catalogs (Professional or above). You have the target's API specification (at most 15 MB).
 
-1. Open the target's page. In the **Function catalog** panel (labelled "Focus scans"), select **Build catalog** (or **Manage catalog** if one exists). The **Function catalog** dialog opens.
-2. If a catalog exists, select **New spec** to add another.
-3. Under **Ingest method**, choose **Paste text** (enter **File name** and paste the **Specification**) or **Upload file**.
-4. Select **Build catalog** (pasted text) or **Choose file** (upload). "Catalog built — N functions" appears and the functions are listed with their role and data sensitivity.
-5. Tick the functions to include. Unticked functions are excluded.
-6. Select the approve button. It reads "Approve <n> of <m>" (or "Exclude all <m>" if none is ticked).
+1. Open the target's page.
+2. In the **Function catalog** panel (labelled "Focus scans"), select **Build catalog** (or **Manage catalog** if one exists). The **Function catalog** dialog opens.
+3. If a catalog exists, select **New spec** to add another.
+4. Under **Ingest method**, choose **Paste text** (enter **File name** and paste the **Specification**) or **Upload file**.
+5. Select **Build catalog** (pasted text) or **Choose file** (upload). "Catalog built — N functions" appears and the functions are listed with their role and data sensitivity.
+6. Tick the functions to include. Unticked functions are excluded.
+7. Select the approve button. It reads "Approve <n> of <m>" (or "Exclude all <m>" if none is ticked).
 
 **Result:** The approved functions become the scope a Focus scan can use. When you choose **Focus** in **Plan a scan**, they are listed, all ticked; untick any you want to leave out of that scan.
 **If something goes wrong:** see TS-15.
@@ -842,12 +874,14 @@ A **Focus** scan tests only the API functions you approved from a specification 
 #### T-SCN-07 Follow a scan and read its result
 
 **Who can do this:** Admin, Lead, Tester, Developer (permission `targets:read`). The monitor strip on the **Scans** page needs `scans:run`.
+**Before you start:** A scan has been planned (T-SCN-03).
 
-1. Select **Scans** in the sidebar (or press `g` then `s`). Choose **In progress** to see plans awaiting approval, approved, queued and running scans.
-2. Read the **Status** column: a queued scan shows its place in line (for example *Queued · #2 in line*), a running one the stage at work.
-3. If you can run scans, read the monitor strip above the list: the scan workers and whether they report, **Running** (how many of the limit), **Queue**, the last 24 hours, and any alert in words.
-4. Select a scan's row. The **Scan detail** dialog opens.
-5. Read, from top to bottom: **What changed** (**New**, **Reopened**, **No longer observed**), the stages of the run, **Findings**, **Coverage** (per check: requests, findings, filtered), **Requests** (every request, live while it runs; select a stage or check to filter) and **Plan** (what was approved).
+1. Select **Scans** in the sidebar (or press `g` then `s`).
+2. Choose **In progress** to see plans awaiting approval, approved, queued and running scans.
+3. Read the **Status** column: a queued scan shows its place in line (for example *Queued · #2 in line*), a running one the stage at work.
+4. If you can run scans, read the monitor strip above the list: the scan workers and whether they report, **Running** (how many of the limit), **Queue**, the last 24 hours, and any alert in words.
+5. Select a scan's row. The **Scan detail** dialog opens.
+6. Read, from top to bottom: **What changed** (**New**, **Reopened**, **No longer observed**), the stages of the run, **Findings**, **Coverage** (per check: requests, findings, filtered), **Requests** (every request, live while it runs; select a stage or check to filter) and **Plan** (what was approved).
 
 **Result:** You know where the scan stands and what it found. A scan that ended early says so first ("This scan was stopped", "The kill switch halted this scan" or "This scan did not finish") and keeps what it found. "Partial results" means part of the plan did not run; checks that did not finish are marked in **Coverage**, and their earlier findings are not treated as fixed. Statuses are explained in Appendix B.
 **Sources:** `web/src/features/scans/ScansDashboardPage.tsx`, `web/src/features/scans/ScanMonitorPanel.tsx`, `web/src/features/scans/ScanDetailDialog.tsx`, `web/src/features/scans/ScanChangeSummary.tsx`, `web/src/features/scans/queue.ts`, `docs/scan-flow.md` (sections 5 and 6)
@@ -855,6 +889,7 @@ A **Focus** scan tests only the API functions you approved from a specification 
 #### T-SCN-08 Stop one scan
 
 **Who can do this:** Admin, Lead, Tester (permission `scans:run`).
+**Before you start:** The scan is approved, queued or running.
 
 1. On the **Scans** page, find the running or queued scan (choose **In progress**).
 2. In the **Action** column, select **Stop**. (You can also select **Stop** at the top of the scan's detail.)
@@ -865,11 +900,13 @@ A **Focus** scan tests only the API functions you approved from a specification 
 #### T-SCN-09 Halt all scanning with the kill switch, and resume
 
 **Who can do this:** Admin, Lead, Tester (permission `scans:run`). **Resume scanning** needs a signed-in person.
+**Before you start:** Nothing else: the kill switch is always available to roles that run scans.
 **When:** the client asks you to pause, a target misbehaves, or anything looks wrong. Use it without hesitation: it is meant to be pulled.
 
-1. Open **Scans**. In the page header, select **Kill switch** (top right). The dialog **Halt all scanning?** opens.
-2. In **Reason**, say why (for example "client asked us to pause").
-3. Select **Halt everything**.
+1. Open **Scans**.
+2. In the page header, select **Kill switch** (top right). The dialog **Halt all scanning?** opens.
+3. In **Reason**, say why (for example "client asked us to pause").
+4. Select **Halt everything**.
 
 **Result:** "Scanning halted" appears with "All traffic stopped." Every running scan aborts at its next request and ends as **Killed**; queued scans are ended; new plans, approvals and retests are refused. The **Scans** page shows "Scanning is halted" with the reason and time, and **Overview** lists it first under **Needs attention**.
 
@@ -879,9 +916,11 @@ To resume: on the **Scans** page, select **Resume scanning**. "Scanning resumed"
 #### T-SCN-10 Compare two scans of a target
 
 **Who can do this:** Admin, Lead, Tester, Developer (permission `targets:read`).
+**Before you start:** The target has at least two scans that ran.
 
-1. Open the target's page. In the **Scans** panel, tick two scans that ran.
-2. Select **Compare**.
+1. Open the target's page.
+2. In the **Scans** panel, tick two scans that ran.
+3. Select **Compare**.
 
 **Result:** The dialog **Compare scans** shows the **Earlier scan** and **Later scan** and three groups: **Only in the later scan**, **Only in the earlier scan** and **In both**, each finding with its current severity and status. Select a finding to open it.
 **Sources:** `web/src/features/scans/ScansPanel.tsx`, `web/src/features/scans/ScanCompareDialog.tsx`, `api/app/routers/scans.py` (`compare_scans`)
@@ -895,11 +934,15 @@ A schedule repeats a non-destructive scan of one target. It runs only under a pe
 **Who can do this:** Admin, Lead, Tester (permission `scans:run`).
 **Before you start:** Your edition includes scheduled scans (Standard or above).
 
-1. Open the target's page. In the **Schedules** panel (labelled "Recurring"), select **New schedule**. The **New schedule** dialog opens; all times are UTC.
-2. In **Name**, type a name (for example "Weekly light").
-3. Under **How often**, choose **Every N hours** (then set **Hours between runs**), **Daily** or **Weekly** (then choose the days and set **Time (UTC)**).
-4. Choose the **Profile** (**Quick** or **Full**), the **Intensity**, and optionally **Choose the checks**, **Requests per second**, **Include Nuclei templates**, **Include ZAP passive scan** and **Crawl the site first**.
-5. Leave **Enabled** on, and select **Create schedule**.
+1. Open the target's page.
+2. In the **Schedules** panel (labelled "Recurring"), select **New schedule**. The **New schedule** dialog opens; all times are UTC.
+3. In **Name**, type a name (for example "Weekly light").
+4. Under **How often**, choose **Every N hours**, **Daily** or **Weekly**.
+5. Set when it runs: **Hours between runs** for Every N hours; **Time (UTC)** for Daily; the days and **Time (UTC)** for Weekly.
+6. Choose the **Profile** (**Quick** or **Full**) and the **Intensity**.
+7. Optional: set **Choose the checks**, **Requests per second**, **Include Nuclei templates**, **Include ZAP passive scan** and **Crawl the site first**.
+8. Leave **Enabled** on.
+9. Select **Create schedule**.
 
 **Result:** "Schedule created" appears with "It will not run until it is approved." The schedule is listed with **awaiting approval**.
 **Sources:** `web/src/features/targets/SchedulesPanel.tsx` (`ScheduleDialog`), `web/src/features/scans/ScanRecipeFields.tsx`, `api/app/routers/schedules.py` (`create_schedule`)
@@ -907,13 +950,15 @@ A schedule repeats a non-destructive scan of one target. It runs only under a pe
 #### T-SCN-12 Approve, run, pause or delete a schedule
 
 **Who can do this:** Admin, Lead, Tester (permission `scans:run`). **Approve** and **Run now** need a signed-in person; under the **Always a second person** policy, not the person who last changed the schedule.
+**Before you start:** The schedule exists (T-SCN-11). **Approve**, **Run now**, **Edit** and **Enable** need scheduled scans in your edition; **Pause** and delete always work.
 
 1. Open the target's page and find the schedule in the **Schedules** panel.
 2. To give the standing approval, select **Approve**. "Schedule approved — it runs at its next time" appears.
 3. To run it once now, select **Run now**. "Run started — it goes through the queue" appears.
 4. To change it, select **Edit**. Changing what or when it runs clears the approval; renaming or pausing does not.
 5. To stop it for a while, select **Pause**; select **Enable** to start it again.
-6. To remove it, select the delete button, then confirm. Scans it already created, and their findings, are kept.
+6. To remove it, select the delete button.
+7. In the dialog, confirm the deletion. Scans the schedule already created, and their findings, are kept.
 
 **Result:** The row shows the state (**approved**, **awaiting approval**, **paused** or **disabled**), **Next run** and **Last result**. A run is skipped while the kill switch is engaged, when the target does not pass the gate, or while the previous run is still active; the reason appears under **Last result**. The schedule disables itself when the project's window closes.
 **Sources:** `web/src/features/targets/SchedulesPanel.tsx`, `api/app/routers/schedules.py` (`approve_schedule`, `run_schedule_now`), `api/app/scanning/schedules.py`
@@ -929,8 +974,9 @@ State-changing tests (active SQL injection, brute force, command injection, file
 **Who can do this:** Admin, Lead (permission `projects:manage`). Signed-in person only.
 **Before you start:** The signed RoE authorizes destructive testing in writing, and it is on file with its signer and date (T-TGT-07). Your edition includes destructive testing (Standard or above). The project is not closed.
 
-1. Open the project's page. In the right-hand column, find the **Destructive testing** panel. It shows **off**.
-2. Switch on **Allow destructive scans**.
+1. Open the project's page.
+2. In the right-hand column, find the **Destructive testing** panel. It shows **off**.
+3. Switch on **Allow destructive scans**.
 
 **Result:** "Destructive testing authorized" appears and the panel shows **enabled**. To withdraw the grant, switch it off ("Destructive authorization revoked"); revoking never needs a license.
 **If something goes wrong:** see TS-16.
@@ -941,7 +987,7 @@ State-changing tests (active SQL injection, brute force, command injection, file
 **Who can do this:** Admin, Lead, Tester (permission `scans:run`).
 **Before you start:** The project carries the destructive grant (T-SCN-13).
 
-1. Plan the scan as in T-SCN-03, steps 1 to 7.
+1. Plan the scan as in T-SCN-03, steps 1 to 9.
 2. In the **Destructive tests** section, switch on **Include destructive checks**. If the section shows **not authorized**, the project has no grant.
 3. Check the line above the buttons: it now reads "Destructive · state-changing · scope-enforced · awaits your approval".
 4. Select **Build plan**.
@@ -954,6 +1000,7 @@ State-changing tests (active SQL injection, brute force, command injection, file
 #### T-SCN-15 Read the scan configuration
 
 **Who can do this:** Admin, Lead, Tester (permission `scans:run`). Only an Admin can change it (RS-AM §5.7).
+**Before you start:** Nothing else: the page is read-only for you unless you are an Admin.
 
 1. Select **Scan configuration** in the sidebar (or press `g` then `n`).
 2. Choose a tab: **Engine**, **Presets**, **Nuclei templates**, **Header rules**, **Probe lists**, **APK rules** or **History**.
@@ -983,7 +1030,8 @@ flowchart LR
     FC -->|"Retest / Send to manual retest"| RT["Retesting"]
     RT -->|"not reproduced / Close · verified"| CL["Closed"]
     RT -->|"still present / Reopen"| RO["Reopened"]
-    RO -->|"Mark assigned / Start fixing"| AS
+    RO -->|"Mark assigned"| AS
+    RO -->|"Start fixing"| IP
     CL -->|"seen again / Reopen"| RO
     O -->|"Reject · false positive"| FP["False positive"]
     O -->|"Accept risk…"| RA["Risk accepted"]
@@ -1000,14 +1048,16 @@ The full set of allowed steps is in Appendix B. False positive is reachable from
 #### T-FND-01 Find, filter and export findings
 
 **Who can do this:** Admin, Lead, Tester, Developer, Client viewer (permission `findings:read`).
+**Before you start:** The projects you can see have findings (from scans, app analyses or manual entry).
 
 1. Select **Findings** in the sidebar (or press `g` then `f`). The page **Findings & remediation** opens.
 2. Type in **Search title, CWE, CVE, endpoint, target**.
 3. Choose a severity above the table (**All** or one severity; each shows its count).
-4. In the status list, choose **Any status**, **Needs work** (every status that still needs work) or one status. In the priority list, choose **Any priority** or **P1** to **P4**.
-5. Select a column heading to sort by it; select it again to reverse the order.
-6. Select a finding's row. Its detail opens over the list.
-7. To take the filtered list away, select **Export CSV** in the page header.
+4. In the status list, choose **Any status**, **Needs work** (every status that still needs work) or one status.
+5. In the priority list, choose **Any priority** or **P1** to **P4**.
+6. Select a column heading to sort by it; select it again to reverse the order.
+7. Select a finding's row. Its detail opens over the list.
+8. To take the filtered list away, select **Export CSV** in the page header.
 
 **Result:** You see the findings that match, and the address holds your filters (T-GS-07). The export says "Exported N findings". On a target's page, the **Findings** panel shows the same for one target; choose **All history** to include findings the latest run did not report.
 **Sources:** `web/src/features/findings/FindingsPage.tsx`, `web/src/features/findings/FindingsPanel.tsx`, `web/src/features/findings/FindingsTable.tsx`, `api/app/routers/findings.py` (`list_all_findings`)
@@ -1017,10 +1067,14 @@ The full set of allowed steps is in Appendix B. False positive is reachable from
 #### T-FND-02 Confirm or correct a finding's severity
 
 **Who can do this:** Admin, Lead, Developer (permission `findings:triage`).
+**Before you start:** The finding is open in front of you (T-FND-01).
 
 1. Open the finding (T-FND-01).
 2. In the **CVSS 4.0 severity** card, read the severity and the vector. **engine proposed** means nobody has confirmed it yet.
-3. If the proposed vector is right, select **Confirm proposed**. Otherwise select **Edit vector**, change the metrics, and select **Confirm severity**.
+3. If the proposed vector is right, select **Confirm proposed** and stop here.
+4. Otherwise select **Edit vector**.
+5. Change the metrics.
+6. Select **Confirm severity**.
 
 **Result:** "Severity confirmed" appears and the card shows **human-confirmed**. The severity follows the confirmed vector.
 **Sources:** `web/src/features/findings/FindingDetailDialog.tsx` (`SeverityCard`), `web/src/features/findings/Cvss4Builder.tsx`, `api/app/routers/findings.py` (`confirm_severity`)
@@ -1028,6 +1082,7 @@ The full set of allowed steps is in Appendix B. False positive is reachable from
 #### T-FND-03 Set a finding's priority and assignee
 
 **Who can do this:** Admin, Lead, Developer (permission `findings:triage`).
+**Before you start:** The person you assign has an active staff account.
 
 1. Open the finding.
 2. In **Priority**, choose **P1** to **P4** (each with its meaning, for example "Urgent — fix now").
@@ -1041,6 +1096,7 @@ The full set of allowed steps is in Appendix B. False positive is reachable from
 #### T-FND-04 Move a finding through remediation
 
 **Who can do this:** Admin, Lead, Developer (permission `findings:triage`).
+**Before you start:** The finding is in a status that allows the step (Appendix B).
 
 1. Open the finding. The **Lifecycle** card shows the current status and a button for each allowed next step.
 2. Select **Confirm** when the finding is real.
@@ -1056,6 +1112,7 @@ The full set of allowed steps is in Appendix B. False positive is reachable from
 #### T-FND-05 Reject a false positive, and remember it
 
 **Who can do this:** Admin, Lead, Developer (permission `findings:triage`).
+**Before you start:** The finding is Open, Confirmed, Assigned or Reopened, and you can say why it is a false positive.
 
 1. Open the finding.
 2. To reject only this finding, select **Reject · false positive** in the **Lifecycle** card. To also teach RiftScope, continue with the **False-positive memory** card instead.
@@ -1071,6 +1128,7 @@ The full set of allowed steps is in Appendix B. False positive is reachable from
 #### T-FND-06 Review and change false-positive rules
 
 **Who can do this:** Admin, Lead, Developer (permission `findings:triage`).
+**Before you start:** At least one rule exists (T-FND-05).
 
 1. Select **False-positive rules** in the sidebar (or press `g` then `x`).
 2. Read each rule: **Matches**, **Applies to**, **Reason**, **Holding** (how many findings it holds as false positive), **Expires** and **Enabled**.
@@ -1084,12 +1142,13 @@ The full set of allowed steps is in Appendix B. False positive is reachable from
 **Who can do this:** Admin, Lead, Developer (permission `findings:triage`). Signed-in person only.
 **Before you start:** The finding is Open, Confirmed, Assigned, In progress or Reopened, and the client accepts the risk.
 
-1. Open the finding. In the **Lifecycle** card, select **Accept risk…**.
-2. In **Expires**, choose the last day the acceptance is valid (a future date).
-3. In **Reason**, describe the compensating control.
-4. Select **Accept risk**. You are recorded as the approver.
+1. Open the finding.
+2. In the **Lifecycle** card, select **Accept risk…**.
+3. In **Expires**, choose the last day the acceptance is valid (a future date).
+4. In **Reason**, describe the compensating control.
+5. Select **Accept risk**. You are recorded as the approver.
 
-**Result:** "Risk accepted" appears; the status is **Risk accepted** until the date shown. Seven days before it expires, notification channels that subscribe are told; when the date has passed, the finding returns to **Open** automatically.
+**Result:** "Risk accepted" appears; the status is **Risk accepted** until the date shown. Seven days before it expires, notification channels that subscribe are told; when the date has passed, the finding returns to **Open** automatically. (Developers can accept risk because their role holds `findings:triage`; this is logged for confirmation as OI-08.)
 **If something goes wrong:** see TS-17.
 **Sources:** `web/src/features/findings/FindingDetailDialog.tsx` (`LifecycleCard`), `api/app/routers/findings.py` (`risk_accept`), `api/app/risk_acceptance.py`
 
@@ -1110,13 +1169,15 @@ The full set of allowed steps is in Appendix B. False positive is reachable from
 #### T-FND-09 Record a manual finding
 
 **Who can do this:** Admin, Lead, Tester (permission `findings:write`).
+**Before you start:** The target is registered in a project you can see, and you confirmed the weakness by hand.
 
-1. Open **Findings**. In the page header, select **New finding**.
-2. In the dialog **New finding**, choose the **Target**.
-3. Fill in **Title** and **Description** (what is wrong and how you confirmed it).
-4. Choose **Severity** and **Confidence**.
-5. Optional: fill in **CWE**, **CVE** and **Endpoint**.
-6. Select **Add finding**.
+1. Open **Findings**.
+2. In the page header, select **New finding**.
+3. In the dialog **New finding**, choose the **Target**.
+4. Fill in **Title** and **Description** (what is wrong and how you confirmed it).
+5. Choose **Severity** and **Confidence**.
+6. Optional: fill in **CWE**, **CVE** and **Endpoint**.
+7. Select **Add finding**.
 
 **Result:** "Finding recorded" appears with "Manually entered — triage it like any other." The finding is **Open** and marked **manual**; a CVSS 4.0 vector is proposed from the severity for a triager to confirm.
 **Sources:** `web/src/features/findings/ManualFindingDialog.tsx`, `api/app/routers/findings.py` (`create_manual_finding`)
@@ -1128,11 +1189,12 @@ The full set of allowed steps is in Appendix B. False positive is reachable from
 **Who can do this:** Admin, Lead (permission `projects:manage`).
 **Before you start:** Your edition includes issue-tracker sync (Professional or above). You have an API token for the tracker.
 
-1. Open the project's page. In the right-hand column, find the **Issue tracker** panel and select **Connect a tracker**.
-2. Under **Tracker**, choose **Jira** or **GitHub Issues**.
-3. For Jira, fill in **Jira base URL** (https only), **Project key**, **Issue type** and **Account email** (leave it blank for a Data Center personal access token). For GitHub, fill in **Repository** as owner/name.
-4. Paste the **API token**. It is stored encrypted and never shown again.
-5. Select **Connect**.
+1. Open the project's page.
+2. In the right-hand column, find the **Issue tracker** panel and select **Connect a tracker**.
+3. Under **Tracker**, choose **Jira** or **GitHub Issues**.
+4. For Jira, fill in **Jira base URL** (https only), **Project key**, **Issue type** and **Account email** (leave it blank for a Data Center personal access token). For GitHub, fill in **Repository** as owner/name.
+5. Paste the **API token**. It is stored encrypted and never shown again.
+6. Select **Connect**.
 
 **Result:** "Connected to <tracker>" appears. The panel shows the connection and **Linked findings**. Linked issues are checked hourly. **Edit** changes the connection; **Disconnect** deletes the token and keeps existing issue links, which are then no longer synced.
 **Sources:** `web/src/features/projects/TrackerPanel.tsx`, `api/app/routers/trackers.py` (`put_tracker`, `delete_tracker`)
@@ -1155,6 +1217,7 @@ The full set of allowed steps is in Appendix B. False positive is reachable from
 #### T-FND-12 Read and share the remediation for a finding
 
 **Who can do this:** Admin, Lead, Tester, Developer, Client viewer (permission `findings:read`). Recording a target's technology stack needs `targets:manage`.
+**Before you start:** The finding is open in front of you (T-FND-01).
 
 1. Open the finding and scroll to the remediation section.
 2. Read **Do now**, **Permanent fix**, the example and **Verify the fix** (commands to run and what to expect).
@@ -1183,10 +1246,12 @@ The built-in checks are **Manifest**, **Network**, **Signing**, **Secrets**, **C
 **Who can do this:** Admin, Lead (permissions `targets:manage` and `scans:run`).
 **Before you start:** The project is not closed.
 
-1. Open the project's page. In the **Targets** panel, select **Add targets**.
-2. In **Type**, choose **Mobile app**.
-3. In **APK file**, select **Choose file** and pick the APK.
-4. Select **Add mobile app**. The dialog shows the upload, then "Analysing — a large app can take a minute."
+1. Open the project's page.
+2. In the **Targets** panel, select **Add targets**.
+3. In **Type**, choose **Mobile app**.
+4. In **APK file**, select **Choose file**.
+5. Pick the APK file.
+6. Select **Add mobile app**. The dialog shows the upload, then "Analysing — a large app can take a minute."
 
 **Result:** The app's target is created, named after its package, and its first analysis opens. If the project already has this app, the upload is analysed as its next build.
 **If something goes wrong:** see TS-20.
@@ -1195,9 +1260,11 @@ The built-in checks are **Manifest**, **Network**, **Signing**, **Secrets**, **C
 #### T-APK-02 Analyse a new build of an app
 
 **Who can do this:** Admin, Lead, Tester (permission `scans:run`).
+**Before you start:** The app's target exists (T-APK-01) and its project is not closed.
 
-1. Open the app's target page. In the **Builds** panel (labelled "Static analysis"), select **Analyse a build**.
-2. Choose the APK file.
+1. Open the app's target page.
+2. In the **Builds** panel (labelled "Static analysis"), select **Analyse a build**.
+3. Choose the APK file.
 
 **Result:** The upload and analysis run, then the build's analysis opens and the build is listed with its findings and SDK levels. While the deep analysis runs, the build shows a badge and the page follows it.
 **If something goes wrong:** see TS-20.
@@ -1206,12 +1273,14 @@ The built-in checks are **Manifest**, **Network**, **Signing**, **Secrets**, **C
 #### T-APK-03 Read an app analysis
 
 **Who can do this:** Admin, Lead, Tester, Developer (permission `targets:read`).
+**Before you start:** At least one build of the app has been analysed.
 
-1. Open the app's target page. In the **Builds** panel, select a build's row.
-2. Read the facts at the top: **File**, **SHA-256**, **Android versions**, **Manifest flags**, **Signature**, **Signed by** and **Analysed**.
-3. Read **Checks**: each check with what it found; **not checked** or **chosen code** means it did not look at everything.
-4. Read **Findings of this build**, then **Deep analysis** (each stage shows **waiting**, **done**, **failed**, **not run** or **not set up**).
-5. Open the folds for **Exported components**, **Libraries identified**, **Permissions requested** and **Hosts named in the app**, and read **Endpoints the app names**.
+1. Open the app's target page.
+2. In the **Builds** panel, select a build's row.
+3. Read the facts at the top: **File**, **SHA-256**, **Android versions**, **Manifest flags**, **Signature**, **Signed by** and **Analysed**.
+4. Read **Checks**: each check with what it found; **not checked** or **chosen code** means it did not look at everything.
+5. Read **Findings of this build**, then **Deep analysis** (each stage shows **waiting**, **done**, **failed**, **not run** or **not set up**).
+6. Open the folds for **Exported components**, **Libraries identified**, **Permissions requested** and **Hosts named in the app**, and read **Endpoints the app names**.
 
 **Result:** You know what the build is and what it exposes. "Some checks could not look at everything." at the top means the result is incomplete; earlier findings are not treated as fixed.
 **Sources:** `web/src/features/apk/ApkAnalysisDialog.tsx`, `web/src/features/apk/ApkDeepAnalysis.tsx`
@@ -1221,7 +1290,8 @@ The built-in checks are **Manifest**, **Network**, **Signing**, **Secrets**, **C
 **Who can do this:** Admin, Lead, Tester, Developer (permission `ai:propose`).
 **Before you start:** In the build's **Deep analysis**, the **Decompile** stage is **done** and the **AI code review** stage shows **not run** or **failed**. (Where the review ran by itself, its row links to the proposal instead.)
 
-1. Open the build's analysis. On the **AI code review** row of **Deep analysis**, select **Request the review**.
+1. Open the build's analysis.
+2. On the **AI code review** row of **Deep analysis**, select **Request the review**.
 
 **Result:** "Review requested" appears with "What it proposes waits for approval in the AI Console." Select **Review the proposal in the AI Console** to follow it. Nothing becomes a finding until a Lead or Admin approves the proposal (T-AI-04). A hosted model is never sent an app's code unless a person asks like this.
 **Sources:** `web/src/features/apk/ApkDeepAnalysis.tsx` (`RequestReview`), `api/app/ai/agents/apk_review.py`
@@ -1261,7 +1331,7 @@ RiftScope's AI agents *only propose*. Every suggestion waits in the **AI Console
 
 Which model answers (the built-in proposer, a self-hosted model or a hosted one) is set by your administrator (RS-AM §5.6). Without model-backed proposals in your edition (Professional or above), the console says "Model-backed proposals are not part of this edition: the built-in proposer answers instead." To approve a proposal you need `ai:approve` (Admin, Lead) and also the permission of the change it makes.
 
-**Sources:** `web/src/features/ai/AiConsolePage.tsx`, `api/app/ai/agents/` (`planner.py`, `triage.py`, `remediation.py`, `reporter.py`, `spec.py`, `apk_review.py`, `compliance.py`), `api/app/routers/ai.py` (`approve_proposal`), `api/app/rbac.py` (`AI_PROPOSE`, `AI_APPROVE`)
+**Sources:** `web/src/features/ai/AiConsolePage.tsx`, `api/app/ai/agents/planner.py`, `api/app/ai/agents/triage.py`, `api/app/ai/agents/remediation.py`, `api/app/ai/agents/reporter.py`, `api/app/ai/agents/spec.py`, `api/app/ai/agents/apk_review.py`, `api/app/ai/agents/compliance.py`, `api/app/routers/ai.py` (`approve_proposal`), `api/app/rbac.py` (`AI_PROPOSE`, `AI_APPROVE`)
 
 ### 8.2 Ask the AI for proposals
 
@@ -1283,6 +1353,7 @@ Which model answers (the built-in proposer, a self-hosted model or a hosted one)
 #### T-AI-02 Ask for proposals for a whole project
 
 **Who can do this:** Admin, Lead, Tester, Developer (permission `ai:propose`).
+**Before you start:** The AI layer is enabled, and the project has findings that still need a decision.
 
 1. In the dialog **Propose with AI**, choose an agent that proposes for findings.
 2. Under **Propose for**, choose **A whole project**, then choose the **Project**. The dialog counts the findings that need a proposal.
@@ -1294,8 +1365,10 @@ Which model answers (the built-in proposer, a self-hosted model or a hosted one)
 #### T-AI-03 Propose a compliance mapping from a finding
 
 **Who can do this:** Admin, Lead, Tester, Developer (permission `ai:propose`).
+**Before you start:** The AI layer is enabled.
 
-1. Open the finding. In the **Compliance** section, select **Propose a mapping** (or **Propose again**).
+1. Open the finding.
+2. In the **Compliance** section, select **Propose a mapping** (or **Propose again**).
 
 **Result:** "Mapping proposed" appears; the proposal waits in the **AI Console** and the finding is unchanged until someone approves it.
 **Sources:** `web/src/features/findings/ComplianceCard.tsx`, `api/app/ai/agents/compliance.py`
@@ -1305,10 +1378,13 @@ Which model answers (the built-in proposer, a self-hosted model or a hosted one)
 #### T-AI-04 Approve a proposal
 
 **Who can do this:** Admin, Lead (permission `ai:approve`). Signed-in person only.
+**Before you start:** A proposal is **Pending**. Your role also holds the permission of the change it makes.
 
-1. Open **AI Console**. Under **Proposals**, choose **Pending**.
-2. Open a proposal's details with the arrow button (**Toggle details**) and read the proposed values and the rationale.
-3. Select **Approve**.
+1. Open **AI Console**.
+2. Under **Proposals**, choose **Pending**.
+3. Open a proposal's details with the arrow button (**Toggle details**).
+4. Read the proposed values and the rationale.
+5. Select **Approve**.
 
 **Result:** "Proposal approved" appears. The proposal shows **Applied** (the change was written) or **Approved** (advisory content, nothing to apply), with your name as reviewer.
 **If something goes wrong:** see TS-21.
@@ -1317,6 +1393,7 @@ Which model answers (the built-in proposer, a self-hosted model or a hosted one)
 #### T-AI-05 Reject a proposal
 
 **Who can do this:** Admin, Lead (permission `ai:approve`). Signed-in person only.
+**Before you start:** A proposal is **Pending**.
 
 1. On a pending proposal, select **Reject**. The dialog **Reject this proposal** opens.
 2. Optional: choose a common reason (for example "Not supported by the evidence") or type one in **Reason**. The reason is kept with the decision.
@@ -1328,6 +1405,7 @@ Which model answers (the built-in proposer, a self-hosted model or a hosted one)
 #### T-AI-06 Promote approved remediation guidance to the library
 
 **Who can do this:** Admin (permission `system:manage`). Signed-in person only.
+**Before you start:** A Remediation proposal has been approved (T-AI-04).
 
 1. On an approved Remediation proposal, select **Promote to library**.
 2. In the dialog **Promote to the resolution library**, select **Promote** (or **Replace existing entry** if the weakness already has one for that stack).
@@ -1340,9 +1418,11 @@ Which model answers (the built-in proposer, a self-hosted model or a hosted one)
 #### T-AI-07 Export the AI oversight record
 
 **Who can do this:** Admin, Lead (permissions `ai:propose` and `audit:read`).
+**Before you start:** Proposals were made in the period you choose.
 
-1. Open **AI Console**. In the panel **What the proposals came to**, choose the **Period**.
-2. Select **Oversight record**.
+1. Open **AI Console**.
+2. In the panel **What the proposals came to**, choose the **Period**.
+3. Select **Oversight record**.
 
 **Result:** A CSV file downloads with every proposal of the period: who asked, which model answered and where, and who decided. "Oversight record exported" appears, or "Nothing to export" if no proposal was made.
 **Sources:** `web/src/features/ai/ImpactPanel.tsx` (`OversightExport`), `api/app/routers/ai.py` (`ai_oversight`)
@@ -1370,12 +1450,15 @@ Each report can be generated in **English** or **Bahasa Indonesia**.
 #### T-RPT-01 Generate a report
 
 **Who can do this:** Admin, Lead, Tester (permission `reports:generate`).
+**Before you start:** Findings are triaged as far as the report needs; for a final report, finish triage first.
 
-1. Open the project's page. In the **Reports** panel (left column, labelled "Deliverables"), select **Generate report** at the top right.
-2. In the menu, choose the kind of report. The dialog **Generate report** opens with it selected in **Report**.
-3. If the project has more than one target, choose under **Targets**: keep **All targets**, or tick only the targets the report should cover.
-4. Choose the **Format** and the **Language**.
-5. Select **Generate**.
+1. Open the project's page.
+2. In the **Reports** panel (left column, labelled "Deliverables"), select **Generate report** at the top right.
+3. In the menu, choose the kind of report. The dialog **Generate report** opens with it selected in **Report**.
+4. If the project has more than one target, choose under **Targets**: keep **All targets**, or tick only the targets the report should cover.
+5. Choose the **Format**.
+6. Choose the **Language**.
+7. Select **Generate**.
 
 **Result:** "Report generated" appears with the kind, format and scope. The report is listed under **Latest** with **Up to date**.
 **If something goes wrong:** see TS-22.
@@ -1386,10 +1469,11 @@ Each report can be generated in **English** or **Bahasa Indonesia**.
 **Who can do this:** Admin, Lead, Tester (permission `reports:generate`).
 **Before you start:** An earlier report covers the targets you choose.
 
-1. In the **Reports** panel, select **Generate report**, then **Delta report**.
-2. Choose **Targets**, **Format** and **Language** as in T-RPT-01.
-3. In **Compare against**, keep **Most recent report** or choose an earlier report. Only reports that cover the selected targets are listed.
-4. Select **Generate**.
+1. In the **Reports** panel, select **Generate report**.
+2. In the menu, choose **Delta report**.
+3. Choose **Targets**, **Format** and **Language** as in T-RPT-01.
+4. In **Compare against**, keep **Most recent report** or choose an earlier report. Only reports that cover the selected targets are listed.
+5. Select **Generate**.
 
 **Result:** The delta report lists what changed since the report it compares against.
 **Sources:** `web/src/features/reports/GenerateReportDialog.tsx`, `api/app/routers/reports.py` (`create_report`, `_covers`)
@@ -1397,9 +1481,10 @@ Each report can be generated in **English** or **Bahasa Indonesia**.
 #### T-RPT-03 Download a report
 
 **Who can do this:** Admin, Lead, Tester, Developer, Client viewer (permission `reports:read`).
+**Before you start:** A report has been generated (T-RPT-01).
 
 1. Open the project's page and find the **Reports** panel.
-2. Choose **Latest** (the newest report of each kind) or **History** (every report generated).
+2. If the project has earlier reports, choose **Latest** (the newest report of each kind, format, language and target scope) or **History** (every report generated, newest first).
 3. Select **Download** on the report's row (or its download icon in **History**).
 
 **Result:** The file downloads with its stored name.
@@ -1408,9 +1493,11 @@ Each report can be generated in **English** or **Bahasa Indonesia**.
 #### T-RPT-04 Regenerate an outdated report
 
 **Who can do this:** Admin, Lead, Tester (permission `reports:generate`).
+**Before you start:** A report is marked **Outdated**.
 
 1. In the **Reports** panel, find a report marked **Outdated**.
-2. Select the menu button at the end of its row (three dots), then **Regenerate**.
+2. Select the menu button at the end of its row (three dots).
+3. Select **Regenerate**.
 
 **Result:** "Report generated" appears. The new report shows **Up to date**; the earlier one stays in **History**.
 **Sources:** `web/src/features/reports/ReportsPanel.tsx`, `web/src/features/reports/GenerateReportDialog.tsx`
@@ -1422,9 +1509,10 @@ The signed RoE and authorization letters are stored with the project. Anyone who
 #### T-RPT-05 Download the RoE or an authorization letter
 
 **Who can do this:** Admin, Lead, Tester, Developer, Client viewer (permission `projects:read`).
+**Before you start:** The RoE or the letter has been uploaded (T-TGT-07, T-TGT-04).
 
 1. For the RoE: open the project's page. In the **Rules of Engagement** panel, select the file name.
-2. For a letter awaiting review: select **View letter** on the target's **Verification** panel, or on the letter's row in the project's **Targets** panel (staff roles only, since client viewers do not see targets).
+2. For a letter awaiting review: select **View letter** on the target's **Verification** panel, or on the letter's row in the project's **Targets** panel (staff roles only, since client viewers do not see targets). Once a letter is approved, the web app no longer links to it (OI-10).
 
 **Result:** The document downloads or opens in a new tab, exactly as uploaded.
 **Sources:** `web/src/features/projects/ProjectDetailPage.tsx` (`RoePanel`), `web/src/features/targets/TargetVerificationPanel.tsx`, `web/src/features/targets/SharedLetter.tsx`, `api/app/routers/documents.py` (`download_document`)
@@ -1437,7 +1525,7 @@ As a client viewer you follow the assessment of your own organization. You belon
 
 | You can | You cannot |
 |---|---|
-| Open **Overview**: open findings, unresolved critical and high findings, the authorization chain, your access | See targets, scans, schedules or the AI Console |
+| Open **Overview**: open findings; under **Needs attention**, unresolved critical and high findings, claimed fixes and closing project windows; the authorization chain; your access | See targets, scans, schedules or the AI Console |
 | Open **Projects** and each project's details, RoE and reports | See any other organization's data |
 | Open **Findings**: severity, status, evidence (redacted), remediation, compliance mapping, linked issue | Change any finding, plan anything, or approve anything |
 | Download reports and the RoE; export findings as CSV | See team members' email addresses or roles (an assignee shows as a name) |
@@ -1451,6 +1539,7 @@ As a client viewer you follow the assessment of your own organization. You belon
 #### T-CV-01 Review your organization's projects and reports
 
 **Who can do this:** Admin, Lead, Tester, Developer, Client viewer (permissions `projects:read` and `reports:read`). This chapter describes it as a client viewer sees it.
+**Before you start:** Your account is assigned to your organization; otherwise you see nothing.
 
 1. Select **Projects** in the sidebar.
 2. Select a project. Its page shows **Details** (criticality and window), **Rules of Engagement**, **Destructive testing** (whether the project allows it) and **Reports**.
@@ -1462,10 +1551,12 @@ As a client viewer you follow the assessment of your own organization. You belon
 #### T-CV-02 Review findings and how they are being fixed
 
 **Who can do this:** Admin, Lead, Tester, Developer, Client viewer (permission `findings:read`). This chapter describes it as a client viewer sees it.
+**Before you start:** Your account is assigned to your organization.
 
 1. On **Overview**, select the row about unresolved critical or high findings, or select **Findings** in the sidebar.
 2. Filter as in T-FND-01, for example **Needs work** in the status list.
-3. Select a finding. Read the severity, the **Lifecycle** status, the evidence, the remediation and, if present, the linked issue.
+3. Select a finding.
+4. Read the severity, the **Lifecycle** status, the evidence, the remediation and, if present, the linked issue.
 
 **Result:** You see where each finding stands. Statuses are explained in Appendix B.
 **Sources:** `web/src/features/findings/FindingsPage.tsx`, `web/src/features/findings/FindingDetailDialog.tsx`
@@ -1477,12 +1568,14 @@ As a client viewer you follow the assessment of your own organization. You belon
 #### T-ACC-01 Change your password
 
 **Who can do this:** Everyone (no permission needed). Signed-in person only. Accounts that sign in only with SSO have no password here and do not see the menu item.
+**Before you start:** You know your current password.
 
 1. At the bottom of the sidebar, select your name to open the **Account menu**.
 2. Select **Change password**.
 3. In **Current password**, type your current password.
-4. In **New password**, type a new password of at least 12 characters, and type it again in **New password again**.
-5. Select **Change password**.
+4. In **New password**, type a new password of at least 12 characters.
+5. In **New password again**, type it again.
+6. Select **Change password**.
 
 **Result:** "Password changed" appears with "Your other sessions were signed out." You stay signed in here.
 **If something goes wrong:** see TS-19.
@@ -1490,20 +1583,23 @@ As a client viewer you follow the assessment of your own organization. You belon
 
 ### 11.2 Use API tokens for scripts and pipelines
 
-An API token lets a script or CI pipeline call RiftScope as you, with your role's permissions. It is sent as `Authorization: Bearer rs_…`. A token can plan scans and read results, but it can never approve or grant anything: approvals always need a signed-in person. A **Read-only** token can only make `GET` requests.
+An API token lets a script or CI pipeline call RiftScope as you, with your role's permissions. It is sent as `Authorization: Bearer rs_…`. A token can plan scans and read results, but it can never approve or grant anything: approvals always need a signed-in person. A **Read-only** token can only make `GET` requests. If a token is refused, see TS-24.
 
 #### T-ACC-02 Create an API token
 
 **Who can do this:** Everyone (no permission needed). Signed-in person only.
 **Before you start:** Your edition includes API tokens (Standard or above). You have fewer than 25 active tokens.
 
-1. Open the **Account menu** and select **API tokens**. The page **API tokens** opens.
-2. In the page header, select **Create token**. The dialog **Create API token** opens.
-3. In **Name**, say where it will be used, for example "GitLab pipeline".
-4. In **Expires after**, choose **30 days**, **90 days** (default), **180 days** or **1 year (the maximum)**.
-5. Optional: tick **Read-only**.
-6. Select **Create token**. The dialog **Copy your token now** shows the token.
-7. Select **Copy**, store the token in your pipeline's secret store, then select **I have copied it**.
+1. Open the **Account menu**.
+2. Select **API tokens**. The page **API tokens** opens.
+3. In the page header, select **Create token**. The dialog **Create API token** opens.
+4. In **Name**, say where it will be used, for example "GitLab pipeline".
+5. In **Expires after**, choose **30 days**, **90 days** (default), **180 days** or **1 year (the maximum)**.
+6. Optional: tick **Read-only**.
+7. Select **Create token**. The dialog **Copy your token now** shows the token.
+8. Select **Copy**.
+9. Store the token in your pipeline's secret store.
+10. Select **I have copied it**.
 
 **Result:** The token is listed under **Your tokens** as **Active**, with its prefix, access (read-only or read + write), expiry and last use. RiftScope keeps only a hash: the token is never shown again. If you lose it, revoke it and create another.
 **Sources:** `web/src/features/account/ApiTokensPage.tsx` (`CreateTokenDialog`), `api/app/routers/api_tokens.py` (`create_token`), `api/app/api_tokens.py`
@@ -1511,17 +1607,19 @@ An API token lets a script or CI pipeline call RiftScope as you, with your role'
 #### T-ACC-03 Revoke an API token
 
 **Who can do this:** Everyone (no permission needed). An Admin can also revoke other users' tokens under **Other users' tokens**.
+**Before you start:** The token is **Active**.
 
-1. Open the **Account menu** and select **API tokens**.
-2. Under **Your tokens**, select **Revoke** on the token's row.
-3. In the dialog, select **Revoke token**.
+1. Open the **Account menu**.
+2. Select **API tokens**.
+3. Under **Your tokens**, select **Revoke** on the token's row.
+4. In the dialog, select **Revoke token**.
 
 **Result:** "Token “<name>” revoked" appears with "It stopped working immediately." The token stays listed as **Revoked**.
 **Sources:** `web/src/features/account/ApiTokensPage.tsx`, `api/app/routers/api_tokens.py` (`revoke_token`)
 
 ### 11.3 Notifications
 
-This version has no personal notification settings. Notifications go to channels (webhook URLs or email recipient lists) that an Admin configures under **Notifications** (RS-AM §5.5). A channel can subscribe to these events:
+This version has no personal notification settings (OI-07). Notifications go to channels (webhook URLs or email recipient lists) that an Admin configures under **Notifications** (RS-AM §5.5). A channel can subscribe to these events:
 
 - a scan finished (completed, failed, killed or cancelled);
 - a scan plan is waiting for approval;
@@ -1538,6 +1636,7 @@ To receive them, ask your administrator to add your address to a channel. In the
 #### T-ACC-04 Choose a light, dark or system theme
 
 **Who can do this:** Everyone (no permission needed).
+**Before you start:** You are signed in.
 
 1. Open the **Account menu**.
 2. Under **Theme**, choose **System** (follow your operating system), **Light** or **Dark**.
@@ -1549,7 +1648,7 @@ To receive them, ask your administrator to add your address to a channel. In the
 
 ### 12.1 How to read these entries
 
-Each entry quotes the message exactly as RiftScope shows it. A part in angle brackets, such as `<status>`, stands for a value that changes. Most messages appear in a toast at the bottom of the screen or in a red box in the dialog you are using; refusals with reasons list each reason under the message.
+Each entry quotes the message exactly as RiftScope shows it. A part in angle brackets, such as `<status>`, stands for a value that changes. Most messages appear in a toast at the bottom right of the screen, above the status bar, or in a red box in the dialog you are using; refusals with reasons list each reason under the message. If pages do not load at all, see TS-25.
 
 **Sources:** `web/src/lib/api.ts` (`errorMessage`, `errorReasons`), `web/src/lib/toast.ts`
 
@@ -1813,7 +1912,7 @@ Confidence is `low`, `medium` or `high`. Data sensitivity of an API function is 
 |---|---|---|
 | `awaiting_approval` | Awaiting approval | Planned; waits for a person to approve or reject |
 | `approved` | Approved | Approved; about to start |
-| `queued` | Queued | Approved; waiting for a free slot or for the target to be free |
+| `queued` | Queued | Approved; waiting for a free slot or for the target to be free (OI-06) |
 | `running` | Running | Sending requests now |
 | `completed` | Completed | The plan ran; may be partial (the detail says what is missing) |
 | `failed` | Failed | No answer from the target, a failed login, an error, or the executor was interrupted |
@@ -1881,3 +1980,168 @@ Verification methods: `dns_txt` (DNS TXT), `well_known` (Well-known file), `sign
 
 **Sources:** `api/app/models.py` (`Report`, `ScanSchedule`, `ApkAnalysis`), `api/app/ai/types.py` (`ProposalStatus`), `api/app/enums.py` (`ReportKind`, `CatalogFunctionStatus`), `web/src/features/reports/ReportsPanel.tsx`, `web/src/features/targets/SchedulesPanel.tsx`, `web/src/features/account/ApiTokensPage.tsx`, `web/src/features/apk/ApkDeepAnalysis.tsx`
 
+## Appendix C. Role and task matrix
+
+"Yes" means the role holds every permission the task's server routes check; "—" means the server refuses the role. The table is generated from the **Who can do this** lines of this manual and checked against `api/app/rbac.py` (AC-UM-01). In "Also needs": P = a signed-in person (an API token is refused); Std, Pro, Mob = the task needs a feature of the Standard, Professional or Mobile entitlement (§1.4). The full permission matrix is in RS-AM §6.1.
+
+| Task | Admin | Lead | Tester | Developer | Client viewer | Permission | Also needs |
+|---|---|---|---|---|---|---|---|
+| T-GS-01 Sign in with your work email and password | Yes | Yes | Yes | Yes | Yes | none |  |
+| T-GS-02 Sign in with single sign-on | Yes | Yes | Yes | Yes | Yes | none | SSO configured |
+| T-GS-03 Sign out | Yes | Yes | Yes | Yes | Yes | none |  |
+| T-GS-04 See what needs your attention | Yes | Yes | Yes | Yes | Yes | none |  |
+| T-GS-05 Jump to a page or record with the command menu | Yes | Yes | Yes | Yes | Yes | none |  |
+| T-GS-06 Move around with the keyboard | Yes | Yes | Yes | Yes | Yes | none |  |
+| T-GS-07 Share or bookmark a filtered list | Yes | Yes | Yes | Yes | Yes | none |  |
+| T-PRJ-01 Open a new project | Yes | Yes | — | — | — | `projects:manage` |  |
+| T-PRJ-02 Find a project and check its window | Yes | Yes | Yes | Yes | Yes | `projects:read` |  |
+| T-PRJ-03 Close a project at the end of the assessment | Yes | Yes | — | — | — | `projects:manage` |  |
+| T-PRJ-04 Delete a project | Yes | — | — | — | — | `projects:delete` | P |
+| T-TGT-01 Add targets to a project | Yes | Yes | — | — | — | `targets:manage` |  |
+| T-TGT-02 Prove ownership with a DNS TXT record | Yes | Yes | — | — | — | `targets:verify` |  |
+| T-TGT-03 Prove ownership with a file on the target | Yes | Yes | — | — | — | `targets:verify` |  |
+| T-TGT-04 Prove ownership with a signed letter | Yes | Yes | — | — | — | `targets:verify` |  |
+| T-TGT-05 Cover several targets with one signed letter | Yes | Yes | — | — | — | `targets:verify` |  |
+| T-TGT-06 Approve a signed letter as the second reviewer | Yes | Yes | — | — | — | `targets:verify` | P; not the uploader or a target's registrar |
+| T-TGT-07 Upload the signed RoE and record who signed it | Yes | Yes | — | — | — | `projects:manage` |  |
+| T-TGT-08 Activate the project | Yes | Yes | — | — | — | `projects:manage` |  |
+| T-TGT-09 Mark a verified target ready | Yes | Yes | — | — | — | `targets:manage` |  |
+| T-TGT-10 Check whether a target can be scanned | Yes | Yes | Yes | Yes | — | `targets:read` |  |
+| T-TGT-11 Revoke a target's verification | Yes | Yes | — | — | — | `targets:verify` |  |
+| T-TGT-12 Delete a target | Yes | Yes | — | — | — | `targets:manage` |  |
+| T-SCN-01 Give the scanner a login for a protected target | Yes | Yes | — | — | — | `targets:manage` | Std; **Test login** also `scans:run` |
+| T-SCN-02 Set limits for scanning one target | Yes | Yes | — | — | — | `targets:manage` |  |
+| T-SCN-03 Plan a scan of a target | Yes | Yes | Yes | — | — | `scans:run` | Nuclei, ZAP: Std; Focus: Pro |
+| T-SCN-04 Start a plan from a preset | Yes | Yes | Yes | — | — | `scans:run` |  |
+| T-SCN-05 Approve or reject a scan plan | Yes | Yes | Yes | — | — | `scans:run` | P; approval policy |
+| T-SCN-06 Build and approve a function catalog | Yes | Yes | Yes | — | — | `scans:run` | Pro; approving: P |
+| T-SCN-07 Follow a scan and read its result | Yes | Yes | Yes | Yes | — | `targets:read` | monitor strip: `scans:run` |
+| T-SCN-08 Stop one scan | Yes | Yes | Yes | — | — | `scans:run` |  |
+| T-SCN-09 Halt all scanning with the kill switch, and resume | Yes | Yes | Yes | — | — | `scans:run` | resume: P |
+| T-SCN-10 Compare two scans of a target | Yes | Yes | Yes | Yes | — | `targets:read` |  |
+| T-SCN-11 Create a schedule | Yes | Yes | Yes | — | — | `scans:run` | Std |
+| T-SCN-12 Approve, run, pause or delete a schedule | Yes | Yes | Yes | — | — | `scans:run` | Std; approve, run now: P; approval policy |
+| T-SCN-13 Authorize destructive testing on a project | Yes | Yes | — | — | — | `projects:manage` | Std; P |
+| T-SCN-14 Include destructive checks in a scan | Yes | Yes | Yes | — | — | `scans:run` | Std; project grant (T-SCN-13) |
+| T-SCN-15 Read the scan configuration | Yes | Yes | Yes | — | — | `scans:run` |  |
+| T-FND-01 Find, filter and export findings | Yes | Yes | Yes | Yes | Yes | `findings:read` |  |
+| T-FND-02 Confirm or correct a finding's severity | Yes | Yes | — | Yes | — | `findings:triage` |  |
+| T-FND-03 Set a finding's priority and assignee | Yes | Yes | — | Yes | — | `findings:triage` |  |
+| T-FND-04 Move a finding through remediation | Yes | Yes | — | Yes | — | `findings:triage` |  |
+| T-FND-05 Reject a false positive, and remember it | Yes | Yes | — | Yes | — | `findings:triage` |  |
+| T-FND-06 Review and change false-positive rules | Yes | Yes | — | Yes | — | `findings:triage` |  |
+| T-FND-07 Accept a risk until a date | Yes | Yes | — | Yes | — | `findings:triage` | P |
+| T-FND-08 Retest a fix | Yes | Yes | Yes | — | — | `scans:run` |  |
+| T-FND-09 Record a manual finding | Yes | Yes | Yes | — | — | `findings:write` |  |
+| T-FND-10 Connect a project to Jira or GitHub Issues | Yes | Yes | — | — | — | `projects:manage` | Pro |
+| T-FND-11 File a finding as an issue and follow its state | Yes | Yes | — | Yes | — | `findings:triage` | Pro |
+| T-FND-12 Read and share the remediation for a finding | Yes | Yes | Yes | Yes | Yes | `findings:read` | saving the stack: `targets:manage` |
+| T-APK-01 Add a mobile app to a project | Yes | Yes | — | — | — | `targets:manage`, `scans:run` | Mob |
+| T-APK-02 Analyse a new build of an app | Yes | Yes | Yes | — | — | `scans:run` | Mob |
+| T-APK-03 Read an app analysis | Yes | Yes | Yes | Yes | — | `targets:read` |  |
+| T-APK-04 Request an AI review of a build's code | Yes | Yes | Yes | Yes | — | `ai:propose` |  |
+| T-APK-05 Send the paths an app names to a target's catalog | Yes | Yes | Yes | — | — | `scans:run` | Pro |
+| T-AI-01 Ask an agent for a proposal | Yes | Yes | Yes | Yes | — | `ai:propose` |  |
+| T-AI-02 Ask for proposals for a whole project | Yes | Yes | Yes | Yes | — | `ai:propose` |  |
+| T-AI-03 Propose a compliance mapping from a finding | Yes | Yes | Yes | Yes | — | `ai:propose` |  |
+| T-AI-04 Approve a proposal | Yes | Yes | — | — | — | `ai:approve` | P; and the permission of the change |
+| T-AI-05 Reject a proposal | Yes | Yes | — | — | — | `ai:approve` | P |
+| T-AI-06 Promote approved remediation guidance to the library | Yes | — | — | — | — | `system:manage` | P |
+| T-AI-07 Export the AI oversight record | Yes | Yes | — | — | — | `ai:propose`, `audit:read` |  |
+| T-RPT-01 Generate a report | Yes | Yes | Yes | — | — | `reports:generate` |  |
+| T-RPT-02 Generate a delta report against an earlier one | Yes | Yes | Yes | — | — | `reports:generate` |  |
+| T-RPT-03 Download a report | Yes | Yes | Yes | Yes | Yes | `reports:read` |  |
+| T-RPT-04 Regenerate an outdated report | Yes | Yes | Yes | — | — | `reports:generate` |  |
+| T-RPT-05 Download the RoE or an authorization letter | Yes | Yes | Yes | Yes | Yes | `projects:read` |  |
+| T-CV-01 Review your organization's projects and reports | Yes | Yes | Yes | Yes | Yes | `projects:read`, `reports:read` |  |
+| T-CV-02 Review findings and how they are being fixed | Yes | Yes | Yes | Yes | Yes | `findings:read` |  |
+| T-ACC-01 Change your password | Yes | Yes | Yes | Yes | Yes | none | P; account with a password |
+| T-ACC-02 Create an API token | Yes | Yes | Yes | Yes | Yes | none | Std; P |
+| T-ACC-03 Revoke an API token | Yes | Yes | Yes | Yes | Yes | none | Admin: also other users' tokens |
+| T-ACC-04 Choose a light, dark or system theme | Yes | Yes | Yes | Yes | Yes | none |  |
+
+**Sources:** `api/app/rbac.py` (`ROLE_PERMISSIONS`), `api/app/deps.py` (`require`, `require_human`), `api/app/entitlements.py` (`require_feature`, `plan_features`), `api/app/routers/` (route dependencies)
+
+## Appendix D. Glossary
+
+| Term | Meaning |
+|---|---|
+| Actionable | A target that passes the authorization gate: verified, ready, in an active project with a signed RoE, inside the window |
+| API token | A personal key (`rs_…`) that lets a script act as you; it can never approve or grant |
+| Approval policy | Who may approve a scan plan: **Anyone**, **Second person for destructive** or **Always a second person** (set by an Admin) |
+| Authorization gate | The check every action that sends traffic must pass (§4.1) |
+| Authorization window | The agreed period in which a project's targets may be tested |
+| Client viewer | A read-only role pinned to one client organization |
+| Coverage | Per check, what a scan sent and found, and whether the check finished |
+| CVSS 4.0 | The scoring system for a finding's severity; the engine proposes a vector, a person confirms it |
+| Destructive testing | State-changing tests; need the project's grant and a per-scan opt-in (§5.9) |
+| Edition | The licensed feature set: Community, Standard, Professional or Enterprise |
+| Egress proxy | The component that confines scan traffic to the target's scope |
+| Finding | One weakness on one target, with severity, priority and status |
+| Focus scan | A scan scoped to the approved functions of a target's function catalog |
+| Four-eyes rule | An action that a second, independent person must approve |
+| Function catalog | A target's API functions parsed from a specification; approved ones scope a Focus scan |
+| Kill switch | The control that halts all scanning at once |
+| Organization | A client you assess for; every project belongs to one |
+| Ownership verification | Proof by DNS TXT, a well-known file or a signed letter that the owner authorized testing |
+| Plan | What a scan will do (checks, rate, estimate), made before anything is sent and approved by a person |
+| Preset | A saved scan recipe an Admin defines, to fill in a plan |
+| Project | One scoped assessment for one organization, under a signed RoE |
+| Proposal | A suggestion from an AI agent; it changes nothing until a person approves it |
+| Retest | Re-running only the check behind a finding to verify a fix |
+| Rules of Engagement (RoE) | The signed agreement with the client on scope, window and criticality |
+| Scope | What a scan may reach: the target's host, its port and ports 80 and 443 |
+| Standing approval | A person's approval recorded on a schedule, under which each of its runs starts |
+| Suppression rule | A false-positive rule that marks matching findings as false positives |
+| Target | One asset in scope: web app, API, host or mobile app |
+
+**Sources:** `README.md`, `api/app/enums.py`, `api/app/gate.py`, `api/app/suppressions.py`, `web/src/lib/labels.ts`
+
+## Appendix E. Open items
+
+| ID | Type | Description | Sources | Suggested action |
+|---|---|---|---|---|
+| OI-01 | Discrepancy | README (Design language) says search, sort and filters on Projects, Targets, Findings and Scans live in the URL. The code keeps search and filters (and the open finding and page size) in the URL, but sort order only in page state. | `README.md`, `web/src/lib/useSort.ts`, `web/src/features/findings/FindingsPage.tsx` | Correct the README, or move sort into the URL |
+| OI-02 | Gap | A project's authorization of private, loopback, link-local and reserved addresses and of cloud metadata addresses (`allow_private_ips`, `allow_metadata_ip`) can only be set through the API (`PATCH /api/projects/{id}`). The web app warns that such targets are blocked but offers no control. | `api/app/routers/projects.py` (`update_project`), `api/app/routers/targets.py` (`_address_warning`), `web/src/features/targets/AddTargetsDialog.tsx` | Add a control for Leads, or document the API procedure in RS-AM |
+| OI-03 | Gap | A project's name, description, PIC, criticality and window, and a target's label and type, cannot be edited in the web app after creation; the API accepts these changes. | `api/app/routers/projects.py` (`update_project`), `api/app/routers/targets.py` (`update_target`), `web/src/features/projects/ProjectDetailPage.tsx` | Add edit dialogs, or confirm the restriction is intended |
+| OI-04 | Gap | The four destructive test classes are stubs in this build: a destructive scan sends nothing for them, although the UI offers the opt-in. The plan notes say so. | `api/app/scanning/destructive.py`, `api/app/scanning/planner.py`, `web/src/features/scans/RunScanDialog.tsx` | Implement per deployment as the RoE allows, or label the toggle in the UI |
+| OI-05 | Discrepancy | Target status `retired` is defined and labelled "Retired", but no route or screen sets it. | `api/app/enums.py` (`TargetStatus`), `web/src/lib/labels.ts` (`TARGET_STATUS`) | Implement retiring a target, or remove the value |
+| OI-06 | Discrepancy | `ScanStatus.QUEUED` is commented "retained for back-compat", but the dispatcher uses it as the live queue state. | `api/app/enums.py`, `api/app/scanning/dispatch.py` (`WAITING`) | Correct the comment |
+| OI-07 | Gap | There are no personal notification settings: notifications go only to channels an Admin configures. | `api/app/notify.py`, `api/app/routers/notifications.py` | Product decision on per-user notifications |
+| OI-08 | Question | The Developer role holds `findings:triage`, so Developers can accept risk on findings and create organization-wide false-positive rules. Confirm this matches the intended separation of duties. | `api/app/rbac.py`, `api/app/routers/findings.py` (`risk_accept`), `api/app/routers/suppressions.py` | Owner decision |
+| OI-09 | Discrepancy | README says `/` focuses the search on any list; the search box of a target page's **Findings** panel is not reached by `/` (it does not use the shared search field). | `README.md`, `web/src/features/findings/FindingsPanel.tsx`, `web/src/components/ui/SearchInput.tsx` | Use `SearchInput` there, or narrow the README |
+| OI-10 | Gap | Once a letter is approved, the web app no longer links to it; it can be fetched only by its document ID through the API. | `web/src/features/targets/TargetVerificationPanel.tsx`, `api/app/routers/documents.py` | Add a link to the verified target's letter |
+
+
+**Sources:** `README.md` (Design language), `api/app/routers/projects.py`, `api/app/routers/targets.py`, `api/app/scanning/destructive.py`, `api/app/enums.py`, `api/app/notify.py`, `api/app/rbac.py`, `web/src/features/findings/FindingsPanel.tsx`, `web/src/features/targets/TargetVerificationPanel.tsx`
+
+## Appendix F. Verification record
+
+### F.1 Desk verification performed
+
+| Date | Method | Scope | Result |
+|---|---|---|---|
+| 2026-11-15 | Desk check of every statement against source at commit `814d332`: web UI components and route guards, API routers and their permission and license dependencies, `rbac.py`, `enums.py`, `gate.py`, `docs/scan-flow.md` | Whole document | Done; exceptions listed in Appendix E |
+| 2026-11-15 | Script (Python `ast`): parse `ROLE_PERMISSIONS` from `api/app/rbac.py`; for each task, the roles holding every permission named in its **Who can do this** line must equal the roles it names; Appendix C generated from the same data | 73 tasks | 73 match, 0 mismatches |
+| 2026-11-15 | Script: extract every `**…**` span except the manual's own field names (such as "Result:"); search each as a substring of `web/src/**/*.ts` and `*.tsx` (tests excluded, HTML entities decoded); second pass with code comments removed and the label bounded by quotes, tags or spaces | 1,286 bold spans: 473 are the manual's own field names, the other 813 are 464 distinct UI labels | First run: 5 not found and 1 found only inside other text; none of the six was a UI label (references to field names, layout region names, an emphasised word), so they were reformatted. Final: 464 of 464 found |
+| 2026-11-15 | Script: collect API string constants and f-string literal parts with Python `ast` (so implicitly joined strings count as one) plus `web/src` text; check every double-quoted string in chapters 1 to 12; a quote with `<placeholders>` passes when each literal part is found | Chapter 12: 106 quoted strings. Chapters 1 to 12: 236 | First run: 2 not found in chapter 12 and 32 in the whole text (license messages and computed labels quoted with sample values; diagram labels, which are code and now excluded). Quotes rewritten with placeholders. Final: 106 of 106 and 236 of 236 found (198 verbatim, 38 by literal parts) |
+| 2026-11-15 | Script: every path in a **Sources** line exists, and every function or class named in parentheses occurs in its file; task IDs, `TS-NN` and `OI-NN` are sequential and unique, every reference resolves; Contents matches the top-level headings; every task has who, prerequisites, steps, result and sources | Whole document | Passed |
+
+**Sources:** `api/app/rbac.py`, `api/app/routers/`, `api/app/`, `web/src/`, this document
+
+### F.2 Acceptance criteria for this document
+
+| ID | Criterion | Method | Status | Evidence |
+|---|---|---|---|---|
+| AC-UM-01 | Every role statement matches `api/app/rbac.py` | Scripted check (F.1, second row) plus desk check of each task's permission against the route that serves it | Passed | 73 of 73 tasks match; Appendix C generated from the same data |
+| AC-UM-02 | Every bold UI label exists in `web/src` at the documented build | Script extracts bold labels and searches `web/src` (F.1, third row) | Passed | 464 distinct labels checked, 464 found, 0 missing after six formatting fixes |
+| AC-UM-03 | Every quoted error message exists in source | Scripted check (F.1, fourth row) | Passed | Chapter 12: 106 of 106; chapters 1 to 12: 236 of 236 |
+| AC-UM-04 | Each task states who can do it, prerequisites, steps and result | Desk check; script confirms each of the 73 tasks has **Who can do this**, **Before you start**, numbered steps, **Result** and **Sources** | Passed | 73 of 73 tasks complete |
+| AC-UM-05 | Usability: 3 to 5 representative users per role complete the top ~10 tasks using only this manual; target at least 90% completed without help | Moderated test in a staging installation with seeded projects, targets and findings; one session per participant; record completion, assists and time per task. Candidate tasks: T-GS-01, T-GS-04, T-PRJ-01, T-TGT-01, T-TGT-02, T-SCN-03, T-SCN-05, T-SCN-07, T-FND-04, T-RPT-01 (Lead and Tester); T-FND-02, T-FND-04, T-FND-11 (Developer); T-CV-01, T-CV-02, T-RPT-03 (Client viewer) | Pending | Not run: needs a live environment and real users |
+
+**Sources:** brief for RS-UM (acceptance criteria AC-UM-01 to AC-UM-05), F.1
+
+### F.3 Independent review
+
+| Date | Reviewer | Scope | Result |
+|---|---|---|---|
