@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   Bell,
+  BookOpen,
   BrainCircuit,
   Building2,
   Component,
@@ -33,6 +34,8 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { id: "overview", label: "Overview", to: "/", icon: Gauge, group: "Workspace", key: "o",
     description: "Readiness and your access" },
+  { id: "guide", label: "User guide", to: "/guide", icon: BookOpen, group: "Workspace", key: "h",
+    description: "How the workspace works and what each role can do" },
   { id: "projects", label: "Projects", to: "/projects", icon: FolderKanban, group: "Assess",
     key: "p", permission: "projects:read",
     description: "Scoped assessments under signed Rules of Engagement" },

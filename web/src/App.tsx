@@ -34,6 +34,7 @@ const ScanConfigurationPage = lazyPage(() =>
   import("@/features/system/ScanConfigurationPage").then((m) => m.ScanConfigurationPage),
 );
 const UsersPage = lazyPage(() => import("@/features/users/UsersPage").then((m) => m.UsersPage));
+const GuidePage = lazyPage(() => import("@/features/guide/GuidePage").then((m) => m.GuidePage));
 const GalleryPage = lazyPage(() => import("@/pages/GalleryPage").then((m) => m.GalleryPage));
 
 export function App() {
@@ -54,6 +55,7 @@ export function App() {
         }
       >
         <Route index element={<OverviewPage />} />
+        <Route path="guide" element={<GuidePage />} />
         <Route
           path="projects"
           element={

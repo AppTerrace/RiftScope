@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, ArrowUpRight, Check, CircleCheck, Minus, Radar } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, CircleCheck, Radar } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -7,26 +7,20 @@ import { PageBody, PageHeader } from "@/components/layout/PageHeader";
 import {
   Badge,
   EmptyState,
-  ErrorState,
   Panel,
   PanelHeader,
   Skeleton,
   StatusDot,
-  Table,
-  Tbody,
-  Td,
-  Th,
-  Thead,
-  Tr,
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
+import { YourAccess } from "@/features/guide/access";
 import { scanPollInterval } from "@/features/scans/queue";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { absoluteTime, dateTime, windowPhase } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS } from "@/lib/labels";
 import { targetPath } from "@/lib/nav";
-import type { AuthConfig, Project, FindingSummary, Organization, Role, RoleInfo, ScanRow, SystemState, User } from "@/lib/types";
+import type { AuthConfig, Project, FindingSummary, Organization, ScanRow, SystemState, User } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 
 /* ── Readiness strip ─────────────────────────────────────────────── */
@@ -317,106 +311,6 @@ function Checklist({ steps }: { steps: Step[] }) {
   );
 }
 
-/* ── Access ──────────────────────────────────────────────────────── */
-
-function groupPermissions(perms: string[]): [string, string[]][] {
-  const map = new Map<string, string[]>();
-  for (const p of perms) {
-    const [resource, verb] = p.split(":") as [string, string];
-    map.set(resource, [...(map.get(resource) ?? []), verb]);
-  }
-  return [...map.entries()];
-}
-
-function YourAccess({ role, permissions }: { role: Role; permissions: string[] }) {
-  return (
-    <Panel>
-      <PanelHeader eyebrow="You" title="Your access" actions={<Badge tone="inverse" mono>{role}</Badge>} />
-      <dl className="divide-y divide-border">
-        {groupPermissions(permissions).map(([resource, verbs]) => (
-          <div key={resource} className="flex items-center justify-between gap-3 px-3.5 py-2">
-            <dt className="text-sm text-fg capitalize">{resource}</dt>
-            <dd className="flex flex-wrap justify-end gap-1">
-              {verbs.map((v) => (
-                <Badge key={v} mono>
-                  {v}
-                </Badge>
-              ))}
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </Panel>
-  );
-}
-
-const ROLE_ORDER: Role[] = ["Admin", "Lead", "Tester", "Developer", "ClientViewer"];
-const ROLE_LABEL: Record<Role, string> = {
-  Admin: "Admin",
-  Lead: "Lead",
-  Tester: "Tester",
-  Developer: "Developer",
-  ClientViewer: "Client viewer",
-};
-
-function RoleMatrix({ roles, current }: { roles: RoleInfo[]; current: Role }) {
-  const all = [...new Set(roles.flatMap((r) => r.permissions))].sort();
-  const byRole = new Map(roles.map((r) => [r.role, new Set(r.permissions)]));
-  return (
-    // On a phone, "Your access" above already lists the viewer's own permissions.
-    <Panel className="hidden sm:block">
-      <PanelHeader eyebrow="RBAC" title="Role matrix" actions={<span className="text-xs text-fg-subtle">Enforced server-side</span>} />
-      <Table
-        framed={false}
-        className="@max-lg:[&_td]:px-1.5 @max-lg:[&_th]:h-auto @max-lg:[&_th]:px-1.5 @max-lg:[&_th]:py-1.5 @max-lg:[&_th]:whitespace-normal"
-      >
-        <Thead>
-          <Tr>
-            <Th className="w-[34%]">Permission</Th>
-            {ROLE_ORDER.map((r) => (
-              <Th key={r} className={cn("text-center", r === current && "text-fg")}>
-                {r === current ? (
-                  <span className="border-b border-accent-line pb-px">{ROLE_LABEL[r]}</span>
-                ) : (
-                  ROLE_LABEL[r]
-                )}
-              </Th>
-            ))}
-          </Tr>
-        </Thead>
-        <Tbody>
-          {all.map((p, i) => {
-            const [resource, verb] = p.split(":") as [string, string];
-            const first = i === 0 || all[i - 1]!.split(":")[0] !== resource;
-            return (
-              <Tr key={p} className={cn(first && "border-t border-t-border-strong/30")}>
-                <Td className="h-8">
-                  <span className="block text-sm text-fg capitalize @lg:inline-block @lg:w-32">
-                    {first ? resource : <span className="sr-only">{resource}</span>}
-                  </span>
-                  <span className="font-mono text-xs text-fg-muted">{verb}</span>
-                </Td>
-                {ROLE_ORDER.map((r) => {
-                  const has = byRole.get(r)?.has(p);
-                  return (
-                    <Td key={r} className={cn("h-8 text-center", r === current && "bg-accent-weak/60")}>
-                      {has ? (
-                        <Check className="mx-auto size-3.5 text-fg" aria-label="Allowed" />
-                      ) : (
-                        <Minus className="mx-auto size-3.5 text-border-strong" aria-label="Not allowed" />
-                      )}
-                    </Td>
-                  );
-                })}
-              </Tr>
-            );
-          })}
-        </Tbody>
-      </Table>
-    </Panel>
-  );
-}
-
 /* ── Page ────────────────────────────────────────────────────────── */
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -459,7 +353,6 @@ export function OverviewPage() {
     queryFn: () => api.get<Organization[]>("/organizations"),
     enabled: canOrgs,
   });
-  const roles = useQuery({ queryKey: ["roles"], queryFn: () => api.get<RoleInfo[]>("/roles"), enabled: canUsers });
   const users = useQuery({ queryKey: ["users"], queryFn: () => api.get<User[]>("/users"), enabled: canUsers });
   const config = useQuery({ queryKey: ["auth-config"], queryFn: () => api.get<AuthConfig>("/auth/config") });
 
@@ -693,26 +586,6 @@ export function OverviewPage() {
           <Checklist steps={steps} />
           <YourAccess role={user.role} permissions={user.permissions} />
         </div>
-
-        {canUsers &&
-          (roles.data ? (
-            <RoleMatrix roles={roles.data} current={user.role} />
-          ) : roles.isError ? (
-            <Panel>
-              <PanelHeader eyebrow="RBAC" title="Role matrix" />
-              <ErrorState
-                title="Couldn't load the role matrix"
-                message={(roles.error as Error).message}
-                onRetry={() => void roles.refetch()}
-              />
-            </Panel>
-          ) : (
-            <Panel className="space-y-3 p-4" aria-busy>
-              <Skeleton className="w-40" />
-              <Skeleton className="w-full" />
-              <Skeleton className="w-3/4" />
-            </Panel>
-          ))}
       </PageBody>
     </div>
   );
