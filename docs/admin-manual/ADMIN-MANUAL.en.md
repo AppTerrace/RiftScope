@@ -768,3 +768,196 @@ These are not RiftScope settings: `api/app/config.py` does not read them. They a
 `deploy/api-entrypoint.sh` reads no variables: it hands the content volume to the service user and drops root privileges.
 
 **Sources:** `api/app/config.py` (`Settings`, `secret_key_problem`, `scan_signal_grace_effective`, `scan_executor_problem`, `capacity_problem`, `_secure_cookies_follow_the_url`), `api/app/offline/trust.py`, `api/app/offline/online.py`, `api/app/scanning/dispatch.py` (`owner_id`), `api/app/seed.py`, `api/app/routers/oidc.py`, `api/app/ai/providers/__init__.py` (`current_mode`), `api/app/ai/types.py` (`AgentKind`), `api/app/notify.py` (`send_email`), `api/app/outbound.py`, `compose.yaml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `api/Dockerfile`, `deploy/Dockerfile.api`, `deploy/api-entrypoint.sh`, `api/app/reporting/html_to_pdf.cjs`
+
+### 5.3 Public URL, TLS and reverse proxy
+
+The containers speak plain HTTP. TLS is terminated in front of `web`: by your reverse proxy on the root and air-gapped paths, by Coolify's proxy on Coolify.
+
+What the bundled nginx (`web`) does, and what your outer proxy must therefore allow:
+
+- **Request bodies:** 2 MB for ordinary API calls; 8 MB for one piece of a file sent in pieces (`/api/uploads/<id>`; the web app sends 4 MB pieces); 20 MB for documents (Rules of Engagement, authorization letters, specs) and bulk pastes; 512 MB for a whole file sent to the APK, Nuclei-template and bundle routes. If only the web app uploads, 20 MB is enough at the outer proxy; API clients that send whole files need up to 512 MB.
+- **Timeout:** `proxy_read_timeout 300s`, for report generation and bundle imports. Give the outer proxy at least 300 seconds.
+- **Headers:** `X-Content-Type-Options`, `X-Frame-Options DENY`, `Referrer-Policy same-origin`, a strict `Content-Security-Policy` on the web app, `server_tokens off`. No `Strict-Transport-Security`: set it at your TLS proxy (HC-23).
+- **Client address:** nginx overwrites `X-Real-IP` with the address it received the connection from, and the API records that address in the audit log. Behind an outer proxy (including Coolify's), the audit log therefore shows the proxy's address, not the user's (OI-09).
+
+The API does not read `X-Forwarded-Proto`: the OIDC redirect and the `Secure` cookie flag follow `RS_PUBLIC_URL`.
+
+#### P-CFG-03 Put RiftScope behind TLS
+
+**Who:** host administrator.
+**When:** before users sign in, on the root or air-gapped path.
+**Before you start:** a DNS name, a certificate for it, and a reverse proxy on this host or in front of it.
+
+**Steps:**
+
+1. Configure the proxy to forward `https://<riftscope-host>/` to the `web` host port (`http://127.0.0.1:8080/` by default), passing the original `Host` header, with a body limit of at least 20 MB (512 MB for whole-file API uploads) and a read timeout of at least 300 seconds.
+2. Set `RS_PUBLIC_URL=https://<riftscope-host>` (no trailing slash) and leave `RS_COOKIE_SECURE` blank, then apply (P-CFG-01).
+3. Allow only the proxy to reach the host port: bind `web` to `127.0.0.1` (P-CFG-02) or add a host firewall rule.
+
+**Verify:** `curl -fsS https://<riftscope-host>/api/health` prints `{"status":"ok"}`; check 4 of P-INS-06 prints `True`; after signing in, the browser's developer tools show the cookie `rs_session` as `Secure` and `HttpOnly`.
+**If it fails:** TS-19 (signed out right after sign-in), TS-42 (uploads refused with 413).
+**Undo / rollback:** restore the previous `RS_PUBLIC_URL` and apply it.
+**Sources:** `deploy/nginx.conf`, `web/nginx.conf`, `api/app/deps.py` (`client_ip`), `api/app/sessions.py`, `api/app/config.py`, `api/app/routers/oidc.py`, `api/app/staging.py`
+
+### 5.4 Single sign-on (OIDC)
+
+RiftScope supports OpenID Connect with the authorization-code flow and PKCE (`S256`). SSO is on when `RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID` and `RS_OIDC_CLIENT_SECRET` are all set; the sign-in page then shows **Continue with <RS_OIDC_PROVIDER_NAME>**.
+
+How an SSO identity becomes a RiftScope user:
+
+1. An identity already linked (same issuer and subject) signs in as its account.
+2. Otherwise, if the identity provider says the email is verified (`email_verified` is true), RiftScope links the identity to the existing account with that email and records `user.sso_link` in the audit log. An account already linked to a different identity is refused (`sso_account_conflict`).
+3. Otherwise the user is refused (`sso_not_provisioned`), unless `RS_OIDC_AUTO_PROVISION=true`: then a user is created with `RS_OIDC_DEFAULT_ROLE`, which needs the Professional feature `sso.provisioning` and, for Admin, Lead or Tester, a free tester seat (`sso_seat_limit`). A client viewer is never created this way: create the account with its organization first.
+4. A disabled account is refused (`account_disabled`).
+
+A password lockout does not block SSO sign-in. The flow's state is kept in a signed cookie `rs_oidc` for 10 minutes. The Coolify file does not pass the OIDC variables (OI-04).
+
+#### P-CFG-04 Configure OIDC single sign-on
+
+**Who:** host administrator together with the identity-provider administrator.
+**When:** when users should sign in with your identity provider.
+**Before you start:** `RS_PUBLIC_URL` is final and uses https; the `api` container can reach the identity provider over HTTPS.
+
+**Steps:**
+
+1. At the identity provider, register a confidential web client with the redirect URI `https://<riftscope-host>/api/auth/oidc/callback`, allow the scopes `openid email profile`, and make sure the ID token or user info carries `email` and `email_verified`.
+2. Set `RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID` and `RS_OIDC_CLIENT_SECRET`; optionally `RS_OIDC_PROVIDER_NAME`, `RS_OIDC_AUTO_PROVISION` and `RS_OIDC_DEFAULT_ROLE`. `RS_OIDC_SCOPES` is not passed by `compose.yaml`; set it through P-CFG-02 if you need other scopes.
+3. Apply (P-CFG-01).
+4. Unless you use auto-provisioning, create each person's account first with the email the identity provider holds, and leave **Password** blank for an SSO-only account (P-USR-01).
+5. Sign out, select **Continue with <name>** and sign in at the identity provider.
+
+**Verify:** you return to RiftScope signed in; **Govern → Users** shows the badge `sso` on your account; the audit log shows `user.sso_link` and `auth.login` with `"method": "sso"`.
+**If it fails:** TS-16, TS-17, TS-18.
+**Undo / rollback:** blank the three variables and apply. Linked accounts keep their link; accounts without a password can then not sign in until SSO returns.
+**Sources:** `api/app/routers/oidc.py` (`resolve_sso_user`, `oidc_login`, `oidc_callback`), `api/app/main.py` (`SessionMiddleware`), `api/app/config.py` (`oidc_enabled`), `web/src/features/auth/LoginPage.tsx`, `compose.yaml`
+
+#### P-CFG-05 Make SSO the only way to sign in
+
+**Who:** host administrator.
+**When:** after SSO works, to make the identity provider the only way in.
+**Before you start:** at least two administrators have signed in through SSO (badge `sso` on **Govern → Users**).
+
+**Steps:**
+
+> **Warning:** If SSO later fails while password sign-in is off, nobody can sign in through the web app until someone with host access sets `RS_PASSWORD_LOGIN_ENABLED=true` again and applies it.
+
+1. Set `RS_PASSWORD_LOGIN_ENABLED=false` and apply (P-CFG-01).
+
+**Verify:** the sign-in page shows only **Continue with <name>**; a password sign-in attempt answers `Password login is disabled`; API tokens still work.
+**If it fails:** TS-15.
+**Undo / rollback:** set `RS_PASSWORD_LOGIN_ENABLED=true` and apply.
+**Sources:** `api/app/routers/auth.py` (`login`, `auth_config`), `api/app/api_tokens.py`, `web/src/features/auth/LoginPage.tsx`
+
+### 5.5 Email and notifications
+
+Administrators configure notification channels on **System → Notifications** (`system:manage`). Creating, changing and testing a channel needs a license with the feature `notifications` (Standard or above); existing channels keep working when a license lapses.
+
+- **Events:** a scan finished; a scan plan waits for approval; a finding closed as fixed was observed again; a risk acceptance expires within 7 days; a risk acceptance expired.
+- **Webhook channels:** a `POST` of a JSON document with the headers `X-RiftScope-Event` and `X-RiftScope-Delivery`, and `X-RiftScope-Signature: sha256=<hmac>` when the channel has a **Signing secret**. Redirects are not followed. The URL must be `https://` and resolve to a public address unless `RS_NOTIFY_ALLOW_HTTP` or `RS_NOTIFY_ALLOW_PRIVATE` relax that. The same guard applies to a Jira base URL.
+- **Email channels:** plain text through the relay in `RS_SMTP_*`, up to 20 recipients per channel. Without `RS_SMTP_HOST`, the page says email is not configured and email deliveries fail.
+- **Delivery:** up to 5 attempts, with pauses of 30 s, 2 min, 10 min and 30 min; errors that a retry cannot fix are not retried. Every attempt is listed under **Recent deliveries** with its status and last error.
+- **Content:** IDs, titles, counts and links built from `RS_PUBLIC_URL`; never evidence, credentials or cookie values.
+- The sender runs in API processes with `RS_BACKGROUND_JOBS=true`. Webhook signing secrets are stored encrypted with the key derived from `RS_SECRET_KEY`.
+
+#### P-CFG-06 Configure email notifications
+
+**Who:** host administrator, then a RiftScope Admin.
+**When:** when people should receive email notifications.
+**Before you start:** an SMTP relay the `api` container can reach; a license with `notifications`.
+
+**Steps:**
+
+1. Set `RS_SMTP_HOST`, `RS_SMTP_PORT` (`587` with STARTTLS, or `465` for implicit TLS), `RS_SMTP_USER` and `RS_SMTP_PASSWORD` if the relay requires a login, `RS_SMTP_FROM`, and keep `RS_SMTP_STARTTLS=true`. Apply (P-CFG-01).
+2. Open **System → Notifications** and select **Add channel**.
+3. Choose **Channel type** **Email**, enter **Name** and **Recipients** (one address per line), tick the **Events**, and select **Add channel**.
+4. On the channel's row, select **Test**.
+
+**Verify:** the notice "Test message sent to <name>" appears, the message arrives, and **Recent deliveries** lists it.
+**If it fails:** TS-37 (email), TS-38 (webhook URL blocked).
+**Undo / rollback:** delete the channel (its **Delete** button) and blank `RS_SMTP_HOST`.
+**Sources:** `api/app/notify.py` (`EVENTS`, `MAX_ATTEMPTS`, `BACKOFF_SECONDS`, `send_email`, `_send_webhook`), `api/app/outbound.py`, `api/app/routers/notifications.py`, `web/src/features/system/NotificationsPage.tsx`, `api/app/entitlements.py`
+
+### 5.6 AI assistance
+
+The AI layer only proposes; a person approves, and the deterministic engine acts. It never sends traffic to a target.
+
+| `RS_AI_MODE` | What answers | Network | License |
+|---|---|---|---|
+| `heuristic` (default) | The built-in deterministic proposer | None | Every edition |
+| `self_hosted` | An OpenAI-compatible endpoint at `RS_AI_BASE_URL` | Your internal network | Professional or above (`ai.models`) |
+| `anthropic` | Hosted Claude (`RS_AI_MODEL`, `RS_AI_API_KEY`) | Internet; refused when `RS_AIR_GAPPED=true` | Professional or above (`ai.models`) |
+| `disabled`, or `RS_AI_ENABLED=false` | Nothing | None | — |
+
+Without `ai.models`, a configured model is not used and the built-in proposer answers. Text is redacted before a model sees it: secrets always, email addresses and other personal data while `RS_AI_REDACT_PII=true`. Proposals requested in the web app run in the `api` process; the APK code review runs on the scan executor (the `worker` on the root file), so set AI variables on both services there.
+
+#### P-CFG-07 Connect a self-hosted model
+
+**Who:** host administrator.
+**When:** to use an internal language model for proposals.
+**Before you start:** a Professional or Enterprise license; an OpenAI-compatible endpoint that `api` (and `worker`, on the root file) can reach.
+
+**Steps:**
+
+1. Add to `compose.site.yaml`, under both `api` and `worker` (P-CFG-02), or to `deploy/offline.env` on the air-gapped path: `RS_AI_MODE: "self_hosted"`, `RS_AI_BASE_URL: "http://<llm-host>:<port>/v1"`, `RS_AI_MODEL: "<served-model-name>"`, and `RS_AI_API_KEY` if the endpoint needs a key.
+2. Apply (P-CFG-01).
+3. Open **System → AI Console**.
+
+**Verify:** the AI Console shows the model as `<served-model-name> (self-hosted)` and no configuration error.
+**If it fails:** TS-40.
+**Undo / rollback:** remove the variables and apply; the mode returns to `heuristic`.
+**Sources:** `api/app/config.py`, `api/app/ai/service.py` (`status`), `api/app/ai/providers/__init__.py` (`current_mode`), `api/app/ai/providers/base.py` (`AiMode`), `api/app/apk/pipeline.py`, `deploy/README.md` (*APK deep analysis*)
+
+### 5.7 Scanning engines and APK analysis
+
+| Engine or stage | What it needs | Where it runs | Without it |
+|---|---|---|---|
+| Built-in checks | Nothing | The scan executor | — |
+| Nuclei | The binary in the image, plus templates: a mounted `RS_NUCLEI_TEMPLATES_DIR`, else an upload under **System → Scan configuration → Nuclei templates**, else the vendor's `nuclei-templates` package or v1 bundle (in that order). License feature `scan.nuclei` | The scan executor | Reported unavailable; not offered in plans |
+| ZAP passive scan | `zap.sh` in the image and a JRE; license feature `scan.zap`. Started for one scan and exits; every request goes through the scan's scope proxy | The scan executor | Not offered in plans |
+| APK built-in checks | License feature `mobile` | In the upload request (`api`); two analyses at once per API process | — |
+| MobSF stage | A MobSF container, `RS_MOBSF_URL`, `RS_MOBSF_API_KEY` | The scan executor | Marked **not set up** |
+| Decompile stage | jadx, apktool and a JRE in the image; `RS_APK_DECOMPILE=true` | The scan executor; one deep analysis at a time per executor | Marked **not set up**; no code review |
+| AI code review | The decompile stage and the AI layer | The scan executor | Marked **not set up** |
+
+The scan executor is the `worker` on the root file and `api` on the Coolify and air-gapped files. With an external worker, both containers must mount the same content volume. MobSF is not behind the scope proxy; the root file keeps it on the internal `mobsf` network and sets `MOBSF_DOMAIN_MALWARE_SCAN=0` (HC-06). The air-gapped file has no MobSF service (OI-13).
+
+#### P-CFG-08 Check which engines and APK stages can run
+
+**Who:** RiftScope Admin (any user with `scans:run` can read the results).
+**When:** after installation, after an upgrade, and when an engine is not offered.
+**Before you start:** you are signed in.
+
+**Steps:**
+
+1. Open **System → Scan configuration**, tab **APK rules**, and read the panel **Deep analysis**: each stage shows **ready**, **on request**, **not set up** or, for MobSF, **not reachable** with the reason.
+2. Open the tab **Nuclei templates** to see where the templates come from.
+3. For a machine-readable answer, call `GET /api/system/scan-engines` and `GET /api/system/apk-engines` (see Appendix B for authentication).
+
+**Verify:** `scan-engines` answers `"available": true` for ZAP and, for Nuclei, `binary`, `templates` and `available` all true where you expect them; `apk-engines` answers `"reachable": true` under `mobsf` and `true` for `jadx` and `apktool`.
+**If it fails:** TS-35 (MobSF), TS-36 (a tool missing from the image).
+**Undo / rollback:** not applicable.
+**Sources:** `api/app/routers/system.py` (`get_scan_engines`), `api/app/scanning/nuclei.py` (`resolve_templates_dir`, `availability`), `api/app/routers/apk.py` (`get_apk_engines`, `MAX_CONCURRENT`), `api/app/apk/pipeline.py` (`availability`), `web/src/features/apk/ApkEnginesPanel.tsx`, `web/src/features/system/ScanConfigurationPage.tsx`, `deploy/README.md`
+
+### 5.8 Performance and capacity settings
+
+One API process admits at most `RS_MAX_CONCURRENT_REQUESTS` requests at once (default 16). The rest wait for up to `RS_REQUEST_QUEUE_SECONDS` (10 s) and are then answered `503` with `Retry-After` and `The server is busy. Try again in a moment.`; `/api/health` never waits. The limit must be smaller than `RS_DB_POOL_SIZE` + `RS_DB_MAX_OVERFLOW` (10 + 20 by default), or the API does not start (TS-08).
+
+Each process has its own pool, the worker included: with the defaults that is up to 30 connections per process, so PostgreSQL's default `max_connections` of 100 covers the worker and two API processes. Lower the pools or raise `max_connections` before you run more.
+
+The number of scans that run at once is **Max concurrent scans** under **System → Scan configuration → Engine** (1–20, default 2), held to the license's `concurrent_scans` limit. One API process serves about one CPU core; for more capacity, run more API processes with `RS_BACKGROUND_JOBS=false` on all but one. The shipped compose files define one `api` service and contain no such layout (OI-14).
+
+#### P-CFG-09 Tune request capacity
+
+**Who:** host administrator.
+**When:** users see `503` answers, or you add API processes.
+**Before you start:** read §9.8. Note the current values.
+
+**Steps:**
+
+1. Choose new values that keep `RS_MAX_CONCURRENT_REQUESTS` (at most 32) smaller than `RS_DB_POOL_SIZE` + `RS_DB_MAX_OVERFLOW`, and keep the sum over all processes below PostgreSQL's `max_connections`.
+2. Set them through P-CFG-02 (root file) or `deploy/offline.env`, and apply (P-CFG-01).
+
+**Verify:** `api` starts (`docker compose ps`), and `docker compose logs api` shows no capacity error.
+**If it fails:** TS-08, TS-41.
+**Undo / rollback:** restore the previous values and apply.
+**Sources:** `api/app/admission.py`, `api/app/config.py` (`capacity_problem`), `api/app/db.py`, `api/app/scanning/settings.py`, `api/app/entitlements.py` (`concurrency_cap`), `deploy/README.md` (*Capacity of the API process*), `web/src/features/system/ScanConfigurationPage.tsx`
