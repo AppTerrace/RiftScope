@@ -885,7 +885,7 @@ The requirements document is identical at Update Server commit `67bec1e` and at 
 1. Status was judged from the code at commit `814d332`, not from READMEs or from the requirements document's status note.
 2. Every path cited in this appendix was checked to exist, and every function, class or constant named beside a path was found by a scripted text search of that file.
 3. Every test in the Verification evidence column was found the same way: a `def` line for pytest, an `it("…")` title for Vitest (96 pytest and 9 Vitest references). Pytest tests are written `api/tests/<file>::<function>`. Vitest tests are written `web/src/<path>.test.tsx::"<test title>"`.
-4. "No automated test" means that no test covering the requirement was found. No test was run for this appendix: it is a desk check. CI runs the suites on every push and pull request (`.github/workflows/ci.yml`, see §8.5).
+4. "No automated test" means that no test covering the requirement was found. No test was run for this appendix: it is a desk check. CI runs the suites on every push to `main` and every pull request (`.github/workflows/ci.yml`, see §8.5).
 5. A script extracted the IDs from the requirements document and from this appendix and compared them. The result is in A.6.
 
 #### A.1.4 Columns
@@ -898,7 +898,7 @@ The requirements document is identical at Update Server commit `67bec1e` and at 
 | Design ref | The sections of this document that describe the design. §10 means the gap belongs to Known limitations; the `LIM-NN` in brackets names its entry there. |
 | Implementation evidence | Repository-relative paths, with the function, class or constant names that carry the behaviour. |
 | Verification evidence | Tests that exercise the behaviour, or "No automated test". |
-| Notes | What is missing or different, the decisions of requirements §13 (D1 to D15) it depends on, and the open items (OI-A-NN, A.7). |
+| Notes | What is missing or different, the decisions of requirements §13 (D1 to D15) it depends on, and the open items (`OI-NN`, see A.7). |
 
 **Sources:** `UpdateServer/docs/requirements/scan-definitions-and-updates.md` (§3, §7, §9 to §13, Appendices A to E); `README.md`; `docs/licensing.md`; `.github/workflows/ci.yml`
 
@@ -1333,4 +1333,4 @@ Open items of the whole document: OI-01 to OI-19 were raised while writing §1�
 
 | Date | Reviewer | Scope | Result |
 |---|---|---|---|
-| 2026-11-15 | Independent AI-assisted review (Claude Code) | Part B only (§7–§10, Appendices A–D), against commit `814d332`: the 40 controls of §7.8 with their mechanisms, code and 220 test names; 52 of the 104 Appendix A rows by hand, and all 100 requirement IDs, 76 priorities and 105 test references by script; §7.2–§7.7, the §8 figures against the load-test report and `ci.yml`, the 13 decisions, the 36 limitations, 30 glossary entries and 30 open items; every cited path and code name by script. OI-52 (no `LIM-NN` in Appendix A) resolved: Design refs now name their `LIM-NN`, and LIM-37 to LIM-42 were added for Not implemented requirements that §10 did not list | 340 claims checked, 18 corrected, 2 open items added |
+| 2026-11-15 | Independent AI-assisted review (Claude Code) | Part B only (§7–§10, Appendices A–D), against commit `814d332`: the 40 controls of §7.8 with their mechanisms, code and 220 test names; 52 of the 104 Appendix A rows by hand, and all 100 requirement IDs, 76 priorities and 105 test references by script; §7.2–§7.7, the §8 figures against the load-test report and `ci.yml`, the 13 decisions, LIM-01 to LIM-36, 30 glossary entries and 30 open items; every cited path and code name by script. The former OI-52 (no `LIM-NN` in Appendix A) is resolved and its number reused: Design refs now name their `LIM-NN`, and LIM-37 to LIM-42 were added for Not implemented requirements that §10 did not list | 340 claims checked, 21 corrected, 2 open items added |
