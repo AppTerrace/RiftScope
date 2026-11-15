@@ -440,6 +440,32 @@ def standing(db: Session, name: str, version: str, sequence: int) -> Result | No
     return _standing(db, name, version, sequence)
 
 
+def delta_base(db: Session, name: str, offered: list[dict]) -> dict | None:
+    """Of the deltas the catalog offers for a package, the one from the newest
+    release installed on disk here that the vendor has not withdrawn; None
+    when none applies and the full package is the way. The choice only
+    decides what is downloaded: whatever a delta builds is verified like the
+    full package."""
+    rows = {
+        r.sequence: r
+        for r in db.scalars(
+            select(DefinitionPackage).where(
+                DefinitionPackage.package == name, DefinitionPackage.revoked.is_(False)
+            )
+        )
+    }
+    best: dict | None = None
+    for d in offered:
+        row = rows.get(d["base_sequence"])
+        if (
+            row is not None
+            and _on_disk(row)
+            and (best is None or d["base_sequence"] > best["base_sequence"])
+        ):
+            best = d
+    return best
+
+
 def _unsupported(name: str) -> str:
     return f"This RiftScope does not read the {name} package yet; what it covers is built in"
 
@@ -523,7 +549,9 @@ def _install_one(
                 sequence=sequence,
                 released_at=released,
                 key_id=m["key_id"],
-                sha256=_sha256_file(path),
+                # For a directory a delta rebuilt, the full package's hash
+                # from the vendor's signed catalog: the same release either way.
+                sha256=str(entry["sha256"]) if os.path.isdir(path) else _sha256_file(path),
                 counts=m.get("counts") or {},
                 notes=str(m.get("notes") or "")[:5000],
                 installed_by=actor.id if actor else None,
@@ -610,6 +638,16 @@ def apply(
         _install_one(db, actor, entry, path, updates_until, revoked) for entry, path in items
     ]
     return results, withdrawn
+
+
+def preverify(path: str) -> None:
+    """Verify a package — a ``.riftdef`` file or a directory a delta rebuilt —
+    against the trusted vendor keys, without installing anything. Raises
+    bundle_mod.BundleError. The update check runs this on what a delta built,
+    so a delta that went wrong falls back to the full download before the
+    install step."""
+    with _with_keys(package_mod.verify_package, path):
+        pass
 
 
 def forget_parsed() -> None:

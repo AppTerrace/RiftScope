@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
@@ -50,6 +51,7 @@ class Vendor:
 
     def __init__(self, *releases: bytes, signer=None) -> None:
         self.releases: dict[tuple[str, int], bytes] = {}
+        self.deltas: dict[tuple[str, int, int], bytes] = {}  # (name, base, to)
         self.revoked: list[dict] = []
         self.signer = signer or defpack.dev_signer()
         self.requests: list[httpx.Request] = []
@@ -59,6 +61,7 @@ class Vendor:
         self.reports: list[dict] = []
         self.catalog_changes: dict = {}
         self.tamper: set[str] = set()  # packages served with other bytes
+        self.tamper_deltas: set[str] = set()  # packages whose deltas are served with other bytes
         self.license_status = "active"
         for data in releases:
             self.publish(data)
@@ -66,6 +69,12 @@ class Vendor:
     def publish(self, data: bytes) -> None:
         m = defpack._manifest(data)
         self.releases[(m["package"], m["sequence"])] = data
+
+    def publish_delta(self, base: bytes, target: bytes) -> None:
+        """Store the delta between two published releases, as the Update
+        Server does when it publishes the target (PKG-04)."""
+        b, t = defpack._manifest(base), defpack._manifest(target)
+        self.deltas[(t["package"], b["sequence"], t["sequence"])] = defpack.delta(base, target)
 
     def downloads(self) -> list[str]:
         return [r.url.path for r in self.requests if r.url.path.startswith("/v1/packages/")]
@@ -99,6 +108,7 @@ class Vendor:
                     "size": len(data),
                     "sha256": hashlib.sha256(data).hexdigest(),
                     "key_id": self.signer.key_id(),
+                    **({"deltas": d} if (d := self._delta_entries(name, seq)) else {}),
                 }
                 for name, (seq, data) in sorted(newest.items())
             ],
@@ -111,6 +121,13 @@ class Vendor:
             "signature": base64.b64encode(self.signer.sign(body)).decode(),
             "key_id": self.signer.key_id(),
         }
+
+    def _delta_entries(self, name: str, to_seq: int) -> list[dict]:
+        return [
+            {"base_sequence": base, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            for (n, base, t), data in sorted(self.deltas.items(), key=lambda kv: -kv[0][1])
+            if n == name and t == to_seq
+        ]
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -134,6 +151,13 @@ class Vendor:
             return httpx.Response(
                 200, json=self._catalog(instance, request.headers["x-riftscope-engine"])
             )
+        if path.startswith("/v1/packages/") and "/delta/" in path:
+            name, seq, _, base = path.split("/")[3:7]
+            delta = self.deltas.get((name, int(base), int(seq)))
+            if delta is None:
+                return httpx.Response(404, json={"detail": "No delta", "code": "not_found"})
+            tampered = name in self.tamper_deltas
+            return httpx.Response(200, content=b"x" * len(delta) if tampered else delta)
         if path.startswith("/v1/packages/"):
             name, seq = path.split("/")[3:5]
             data = self.releases.get((name, int(seq)))
@@ -399,3 +423,100 @@ def test_a_vendor_that_cannot_be_reached_changes_nothing(admin, db, online_on) -
     online_on(down)
     r = admin.post("/api/system/definitions/check")
     assert r.status_code == 502 and "could not be reached" in r.json()["detail"]
+
+
+# ── Deltas (PKG-04) ──────────────────────────────────────────────────────────
+
+
+def _cve_db_seq(ns: range, sequence: int) -> bytes:
+    lines = "".join(
+        json.dumps({"cve": f"CVE-2099-{n:04}", "product": "nginx", "affected": ["1.0"]}) + "\n"
+        for n in ns
+    )
+    return defpack.package("cve-db", {"cve-db.jsonl": lines}, sequence=sequence)
+
+
+def test_an_install_that_holds_the_base_takes_the_delta(admin, db, online_on) -> None:
+    one = _cve_db_seq(range(1, 60), 1)
+    vendor = Vendor(one)
+    online_on(vendor)
+    assert _check(admin)["cve-db"]["outcome"] == "installed"
+
+    two = _cve_db_seq(range(1, 61), 2)
+    vendor.publish(two)
+    vendor.publish_delta(one, two)
+    before = len(vendor.downloads())
+    got = _check(admin)["cve-db"]
+    assert (got["outcome"], got["version"]) == ("installed", "2026.11.01.2")
+    assert "delta from release #1" in got["message"]
+    assert vendor.downloads()[before:] == ["/v1/packages/cve-db/2/delta/1"]
+    db.expire_all()
+    assert len(cve_feed.load_active(db)) == 60
+    assert vendor.reports[-1]["installed"]["cve-db"] == 2
+
+
+def test_a_delta_tampered_in_transit_falls_back_to_the_full_package(admin, db, online_on) -> None:
+    one = _cve_db_seq(range(1, 60), 1)
+    vendor = Vendor(one)
+    online_on(vendor)
+    _check(admin)
+    two = _cve_db_seq(range(1, 61), 2)
+    vendor.publish(two)
+    vendor.publish_delta(one, two)
+    vendor.tamper_deltas.add("cve-db")
+    before = len(vendor.downloads())
+    got = _check(admin)["cve-db"]
+    assert (got["outcome"], got["message"]) == ("installed", "")
+    assert vendor.downloads()[before:] == [
+        "/v1/packages/cve-db/2/delta/1",
+        "/v1/packages/cve-db/2",
+    ]
+    db.expire_all()
+    assert len(cve_feed.load_active(db)) == 60
+
+
+def test_a_delta_over_a_damaged_base_falls_back_to_the_full_package(admin, db, online_on) -> None:
+    one = _cve_db_seq(range(1, 60), 1)
+    vendor = Vendor(one)
+    online_on(vendor)
+    _check(admin)
+    # The installed base loses a line on disk: the delta applies but cannot
+    # produce the hashes the signed manifest lists.
+    base_file = os.path.join(packages.release_dir("cve-db", 1), "cve-db.jsonl")
+    with open(base_file, "rb") as fh:
+        damaged = fh.read().splitlines(keepends=True)[1:]
+    with open(base_file, "wb") as fh:
+        fh.writelines(damaged)
+    two = _cve_db_seq(range(1, 61), 2)
+    vendor.publish(two)
+    vendor.publish_delta(one, two)
+    before = len(vendor.downloads())
+    got = _check(admin)["cve-db"]
+    assert (got["outcome"], got["message"]) == ("installed", "")
+    assert vendor.downloads()[before:] == [
+        "/v1/packages/cve-db/2/delta/1",
+        "/v1/packages/cve-db/2",
+    ]
+    db.expire_all()
+    assert len(cve_feed.load_active(db)) == 60
+
+
+def test_without_the_base_no_delta_is_asked_for(admin, db, online_on) -> None:
+    one = _cve_db_seq(range(1, 60), 1)
+    two = _cve_db_seq(range(1, 61), 2)
+    vendor = Vendor(two)
+    vendor.publish_delta(one, two)
+    online_on(vendor)
+    assert _check(admin)["cve-db"]["outcome"] == "installed"
+    assert vendor.downloads() == ["/v1/packages/cve-db/2"]
+
+
+def test_a_catalog_with_malformed_deltas_installs_nothing(admin, db, online_on) -> None:
+    # A delta from a sequence at or past the release's own is not a delta;
+    # such a catalog is refused whole, like any other malformed one.
+    vendor = Vendor(_cve_db_seq(range(1, 10), 3))
+    vendor.deltas[("cve-db", 3, 3)] = b"x"
+    online_on(vendor)
+    r = admin.post("/api/system/definitions/check")
+    assert r.status_code == 502 and "not a catalog" in r.json()["detail"]
+    assert vendor.downloads() == []

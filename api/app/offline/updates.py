@@ -10,10 +10,15 @@ install that is not air-gapped and has ``RS_UPDATE_SERVER_URL`` set:
 2. asks for the license again (``GET /v1/license``): a renewal the vendor made
    arrives without anyone handling a file;
 3. fetches the signed catalog (``GET /v1/catalog``): the newest release of each
-   package this license and this engine may have, and the releases the vendor
-   has withdrawn;
+   package this license and this engine may have, the releases the vendor
+   has withdrawn, and the deltas stored next to each release (PKG-04);
 4. downloads the releases that are new here (``GET /v1/packages/…``), each held
-   to the size and hash the catalog lists;
+   to the size and hash the catalog lists. Where the catalog offers a delta
+   from a release installed here, the delta is downloaded instead
+   (``…/delta/<base>``), applied to the installed files (``offline/delta.py``)
+   and verified exactly as the full package would be; when any of that fails —
+   the base is gone or damaged, the delta does not apply, the result does not
+   verify — the full package is downloaded as before;
 5. applies the revocations and installs each package exactly as a bundle
    import does (``offline/packages.py``): signature, engine, entitlement,
    anti-rollback and validation, each package on its own;
@@ -33,8 +38,10 @@ import base64
 import binascii
 import hashlib
 import json
+import logging
 import os
 import re
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -46,8 +53,12 @@ from sqlalchemy.orm import Session
 
 from app import APP_VERSION, entitlements
 from app.models import User
+from app.offline import bundle as bundle_mod
+from app.offline import delta as delta_mod
 from app.offline import online, packages, service, signing, trust
 from app.offline import package as package_mod
+
+log = logging.getLogger("riftscope.definitions")
 
 MAX_CATALOG_BYTES = 2 * 1024 * 1024
 # A package is no larger than a bundle upload may be (app/uploads.py).
@@ -159,6 +170,22 @@ def read_catalog(document: object, license_id: str, installation: str) -> dict:
         ):
             raise wrong
         names.add(p["name"])
+        deltas = p.get("deltas", [])
+        if not isinstance(deltas, list) or len(deltas) > 64:
+            raise wrong
+        bases: set[int] = set()
+        for d in deltas:
+            if (
+                not isinstance(d, dict)
+                or not _is_int(d.get("base_sequence"), 1)
+                or d["base_sequence"] >= p["sequence"]
+                or d["base_sequence"] in bases
+                or not _is_int(d.get("size"), 0)
+                or not isinstance(d.get("sha256"), str)
+                or not _SHA256_RE.match(d["sha256"])
+            ):
+                raise wrong
+            bases.add(d["base_sequence"])
     for r in revoked:
         if (
             not isinstance(r, dict)
@@ -172,23 +199,35 @@ def read_catalog(document: object, license_id: str, installation: str) -> dict:
 
 
 def _download(
-    http: httpx.Client, url: str, token: str, entry: dict, dest: str, deadline: float
+    http: httpx.Client,
+    url: str,
+    token: str,
+    entry: dict,
+    dest: str,
+    deadline: float,
+    delta_of: dict | None = None,
 ) -> packages.Result | None:
     """Fetch one package to ``dest``, held to the size and hash the signed
-    catalog lists. A Result when it could not be had; None when it is there."""
+    catalog lists. A Result when it could not be had; None when it is there.
+    With ``delta_of``, the catalog's delta from that base is fetched in the
+    package's place, held to the delta's own listed size and hash."""
     name, version, sequence = entry["name"], entry["version"], entry["sequence"]
 
     def failed(code: str, message: str) -> packages.Result:
         return packages.Result(name, version, sequence, "refused", code, message)
 
-    size = entry["size"]
+    listed = delta_of if delta_of is not None else entry
+    size = listed["size"]
     if size > MAX_PACKAGE_BYTES:
         return failed("download", "The package is larger than this RiftScope takes")
     digest = hashlib.sha256()
     got = 0
+    path = f"{url}/v1/packages/{name}/{sequence}"
+    if delta_of is not None:
+        path += f"/delta/{delta_of['base_sequence']}"
     with http.stream(
         "GET",
-        f"{url}/v1/packages/{name}/{sequence}",
+        path,
         headers={"Authorization": f"Bearer {token}"},
     ) as r:
         if r.status_code != 200:
@@ -212,9 +251,49 @@ def _download(
                     )
                 digest.update(chunk)
                 out.write(chunk)
-    if got != size or digest.hexdigest() != entry["sha256"]:
+    if got != size or digest.hexdigest() != listed["sha256"]:
         return failed("hash", "The download is not the file the catalog lists")
     return None
+
+
+def _try_delta(
+    db: Session,
+    http: httpx.Client,
+    url: str,
+    token: str,
+    p: dict,
+    tmp: str,
+    deadline: float,
+) -> tuple[int, str] | None:
+    """Fetch the catalog's delta from a release installed here, apply it and
+    verify the result exactly as the full package would be. (base sequence,
+    the rebuilt directory) when that worked; None always means one thing:
+    download the full package instead (PKG-04)."""
+    name, sequence = p["name"], p["sequence"]
+    if name not in packages.SUPPORTED:
+        return None
+    chosen = packages.delta_base(db, name, p.get("deltas") or [])
+    if chosen is None:
+        return None
+    base = chosen["base_sequence"]
+    delta_path = os.path.join(tmp, f"{name}-{sequence}.riftdelta")
+    if _download(http, url, token, p, delta_path, deadline, delta_of=chosen) is not None:
+        return None
+    dest = os.path.join(tmp, f"{name}-{sequence}-from-{base}")
+    try:
+        delta_mod.apply_file(delta_path, packages.release_dir(name, base), dest)
+        packages.preverify(dest)
+    except (delta_mod.DeltaError, bundle_mod.BundleError, OSError) as e:
+        log.warning(
+            "definitions %s: the delta from release #%s could not be used here (%s); "
+            "downloading the full package",
+            name,
+            base,
+            e,
+        )
+        shutil.rmtree(dest, ignore_errors=True)
+        return None
+    return base, dest
 
 
 def _error_of(r: httpx.Response) -> tuple[str, str]:
@@ -319,16 +398,30 @@ def check(db: Session, actor: User | None, *, budget: float = DOWNLOAD_BUDGET_SE
                     name, version, sequence = p["name"], p["version"], p["sequence"]
                     known = packages.standing(db, name, version, sequence)
                     if known is None:
+                        entry = {
+                            "package": name,
+                            "version": version,
+                            "sequence": sequence,
+                            "sha256": p["sha256"],
+                        }
+                        built = _try_delta(db, http, url, token, p, tmp, deadline)
+                        if built is not None:
+                            entry["delta_from"] = built[0]
+                            fetched.append((entry, built[1]))
+                            continue
                         path = os.path.join(tmp, f"{name}-{sequence}.riftdef")
                         known = _download(http, url, token, p, path, deadline)
                         if known is None:
-                            entry = {"package": name, "version": version, "sequence": sequence}
                             fetched.append((entry, path))
                             continue
                     decided[name] = known
         except httpx.HTTPError as e:
             raise online.unreachable(e) from e
         installed, _ = packages.apply(db, actor, catalog["revoked"], fetched, ent.updates_until)
+    deltas_from = {e["package"]: e["delta_from"] for e, _ in fetched if "delta_from" in e}
+    for r in installed:
+        if r.outcome == "installed" and not r.message and r.package in deltas_from:
+            r.message = f"Installed from a delta from release #{deltas_from[r.package]}"
     decided.update({r.package: r for r in installed})
     results = [decided[p["name"]] for p in catalog["packages"]]
     return Checked(
