@@ -5,7 +5,7 @@
 | Document ID | RS-UM |
 | Title | RiftScope User Manual |
 | Product | RiftScope |
-| Documented build | `AppTerrace/RiftScope` commit `814d332` (2026-11-14) |
+| Documented build | `AppTerrace/RiftScope` commit `8dd5ece` (2026-11-15) |
 | Document version | 0.9 |
 | Status | Draft for review: not yet approved |
 | Date | 2026-11-15 |
@@ -18,7 +18,7 @@
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| 0.9 | 2026-11-15 | Drafted with AI assistance (Claude Code), pending human review | First complete draft, verified against commit `814d332` |
+| 0.9 | 2026-11-15 | Drafted with AI assistance (Claude Code), pending human review | First complete draft, verified against commit `8dd5ece` |
 
 ## Approvals
 
@@ -91,7 +91,7 @@ It does not cover:
 
 ### 1.4 Documented version
 
-This manual describes RiftScope at commit `814d332` of `AppTerrace/RiftScope` (2026-11-14). The sidebar of this build shows `v0.1` next to the RiftScope wordmark.
+This manual describes RiftScope at commit `8dd5ece` of `AppTerrace/RiftScope` (2026-11-15). The sidebar of this build shows `v0.1` next to the RiftScope wordmark.
 
 Some features depend on your installation's *edition* (Community, Standard, Professional or Enterprise). A feature your edition does not include stays visible but is switched off, with a small marker naming the edition that adds it (for example "Standard") and a note that starts with the feature's name, for example *API tokens need Standard or above. This install runs Community.* Tasks in this manual name the feature they need under **Before you start**.
 
@@ -139,7 +139,7 @@ Your administrator creates your account and tells you which sign-in method your 
 Things to know about sessions:
 
 - A session lasts 8 hours from sign-in by default; your administrator can change this (RS-AM §5). When it ends, RiftScope shows "Your session ended" and takes you to the sign-in page (TS-05). After signing in you return to the page you were on.
-- Changing your password ends your other sessions (you stay signed in where you changed it). A change to your role or organization, deactivation of your account, and signing out end all your sessions.
+- Changing your password ends your other sessions (you stay signed in where you changed it). A change to your role or organization, deactivation of your account, and signing out end all your sessions. Deactivation also revokes your API tokens, and they stay revoked if your account is enabled again (§11.2).
 - After repeated wrong passwords your account is locked for a while (by default 10 wrong attempts lock it for 15 minutes). A locked account answers exactly like a wrong password, so the message does not tell anyone that the account exists or is locked.
 
 #### T-GS-01 Sign in with your work email and password
@@ -155,7 +155,7 @@ Things to know about sessions:
 
 **Result:** The **Overview** page opens (or the page you were trying to reach). Your name and role appear at the bottom of the sidebar.
 **If something goes wrong:** see TS-01 and TS-02.
-**Sources:** `web/src/features/auth/LoginPage.tsx`, `api/app/routers/auth.py` (`login`, `change_password`), `api/app/routers/users.py` (`update_user`), `api/app/config.py` (`max_failed_logins`, `lockout_minutes`, `session_ttl_minutes`), `web/src/main.tsx`
+**Sources:** `web/src/features/auth/LoginPage.tsx`, `api/app/routers/auth.py` (`login`, `change_password`), `api/app/routers/users.py` (`update_user`), `api/app/api_tokens.py` (`revoke_all`), `api/app/config.py` (`max_failed_logins`, `lockout_minutes`, `session_ttl_minutes`), `web/src/main.tsx`
 
 #### T-GS-02 Sign in with single sign-on
 
@@ -1584,7 +1584,7 @@ As a client viewer you follow the assessment of your own organization. You belon
 
 ### 11.2 Use API tokens for scripts and pipelines
 
-An API token lets a script or CI pipeline call RiftScope as you, with your role's permissions. It is sent as `Authorization: Bearer rs_…`. A token can plan scans and read results, but it can never approve or grant anything: approvals always need a signed-in person. A **Read-only** token can only make read requests (`GET`, `HEAD` and `OPTIONS`). If a token is refused, see TS-24.
+An API token lets a script or CI pipeline call RiftScope as you, with your role's permissions. It is sent as `Authorization: Bearer rs_…`. A token can plan scans and read results, but it can never approve or grant anything: approvals always need a signed-in person. A **Read-only** token can only make read requests (`GET`, `HEAD` and `OPTIONS`). A token stops working when it is revoked (T-ACC-03) or when it expires. If an administrator disables your account, all your tokens that still work are revoked, and they stay revoked if the account is enabled again: create new ones (T-ACC-02). If a token is refused, see TS-24.
 
 #### T-ACC-02 Create an API token
 
@@ -1616,7 +1616,7 @@ An API token lets a script or CI pipeline call RiftScope as you, with your role'
 4. In the dialog, select **Revoke token**.
 
 **Result:** "Token “<name>” revoked" appears with "It stopped working immediately." The token stays listed as **Revoked**.
-**Sources:** `web/src/features/account/ApiTokensPage.tsx`, `api/app/routers/api_tokens.py` (`revoke_token`)
+**Sources:** `web/src/features/account/ApiTokensPage.tsx`, `api/app/routers/api_tokens.py` (`revoke_token`), `api/app/api_tokens.py` (`revoke_all`), `api/app/routers/users.py` (`update_user`)
 
 ### 11.3 Notifications
 
@@ -1827,9 +1827,9 @@ Each entry quotes the message exactly as RiftScope shows it. A part in angle bra
 #### TS-24 API token refused
 
 **Symptom:** "Invalid, expired or revoked API token", "This API token is read-only: it can only make GET requests", "You already have <n> active tokens; revoke one first" (the limit is 25), or "This action needs a signed-in person: API tokens cannot approve or grant".
-**Cause:** The token is wrong, expired or revoked; a read-only token tried to change something; you reached the token limit; or the action is an approval or grant.
+**Cause:** The token is wrong, expired or revoked (an administrator who disables your account revokes your tokens, and they stay revoked when the account is enabled again); a read-only token tried to change something; you reached the token limit; or the action is an approval or grant.
 **Fix:** Create a new token (T-ACC-02), use a read + write token, revoke unused tokens (T-ACC-03), or do the approval in the web app.
-**Sources:** `api/app/api_tokens.py` (`authenticate`), `api/app/routers/api_tokens.py` (`create_token`), `api/app/deps.py` (`require_human`)
+**Sources:** `api/app/api_tokens.py` (`authenticate`, `revoke_all`), `api/app/routers/api_tokens.py` (`create_token`), `api/app/deps.py` (`require_human`)
 
 #### TS-25 The server is busy, or a page will not load
 
@@ -2128,6 +2128,7 @@ Verification methods: `dns_txt` (DNS TXT), `well_known` (Well-known file), `sign
 | 2026-11-15 | Script: extract every `**…**` span except the manual's own field names (such as "Result:"); search each as a substring of `web/src/**/*.ts` and `*.tsx` (tests excluded, HTML entities decoded); second pass with code comments removed and the label bounded by quotes, tags or spaces | 1,286 bold spans: 473 are the manual's own field names, the other 813 are 464 distinct UI labels | First run: 5 not found and 1 found only inside other text; none of the six was a UI label (references to field names, layout region names, an emphasised word), so they were reformatted. Final: 464 of 464 found |
 | 2026-11-15 | Script: collect API string constants and f-string literal parts with Python `ast` (so implicitly joined strings count as one) plus `web/src` text; check every double-quoted string in chapters 1 to 12; a quote with `<placeholders>` passes when each literal part is found | Chapter 12: 106 quoted strings. Chapters 1 to 12: 236 | First run: 2 not found in chapter 12 and 32 in the whole text (license messages and computed labels quoted with sample values; diagram labels, which are code and now excluded). Quotes rewritten with placeholders. Final: 106 of 106 and 236 of 236 found (198 verbatim, 38 by literal parts) |
 | 2026-11-15 | Script: every path in a **Sources** line exists, and every function or class named in parentheses occurs in its file; task IDs, `TS-NN` and `OI-NN` are sequential and unique, every reference resolves; Contents matches the top-level headings; every task has who, prerequisites, steps, result and sources | Whole document | Passed |
+| 2026-11-15 | Delta review for commits `4a246de` (disabling an account revokes its API tokens) and `8dd5ece` (enabling an account revokes any token it kept from before): `git diff 814d332 8dd5ece -- api web deploy` read (it changes `api/app/api_tokens.py`, `api/app/routers/users.py`, `api/tests/test_api_tokens.py` and `web/src/features/users/UsersPage.tsx`, and no other file under `api`, `web` or `deploy`); every passage on disabled accounts, sessions and API tokens checked against `update_user`, `revoke_all`, `authenticate` and the tests `test_disabling_a_user_revokes_their_tokens_and_enabling_them_does_not_bring_them_back` and `test_enabling_an_account_disabled_before_tokens_were_revoked_revokes_them_then`; `python3 tools/docs/check_docs.py --doc UM` run | Front matter, §1.4, §2.1, §11.2, TS-24 | Done; documented build moved to `8dd5ece`; every check passes, with no warning; no open item added |
 
 **Sources:** `api/app/rbac.py`, `api/app/routers/`, `api/app/`, `web/src/`, this document
 

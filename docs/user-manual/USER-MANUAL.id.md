@@ -5,7 +5,7 @@
 | ID Dokumen | RS-UM |
 | Judul | Panduan Pengguna RiftScope |
 | Produk | RiftScope |
-| Build yang didokumentasikan | `AppTerrace/RiftScope` commit `814d332` (2026-11-14) |
+| Build yang didokumentasikan | `AppTerrace/RiftScope` commit `8dd5ece` (2026-11-15) |
 | Versi dokumen | 0.9 |
 | Status | Draf untuk ditinjau: belum disetujui |
 | Tanggal | 2026-11-15 |
@@ -18,7 +18,7 @@
 
 | Versi | Tanggal | Penulis | Perubahan |
 |---|---|---|---|
-| 0.9 | 2026-11-15 | Disusun dengan bantuan AI (Claude Code), menunggu tinjauan manusia | Draf lengkap pertama, diverifikasi terhadap commit `814d332` |
+| 0.9 | 2026-11-15 | Disusun dengan bantuan AI (Claude Code), menunggu tinjauan manusia | Draf lengkap pertama, diverifikasi terhadap commit `8dd5ece` |
 
 ## Persetujuan
 
@@ -91,7 +91,7 @@ Panduan ini tidak mencakup:
 
 ### 1.4 Versi yang didokumentasikan
 
-Panduan ini menjelaskan RiftScope pada commit `814d332` dari `AppTerrace/RiftScope` (2026-11-14). Bilah sisi (sidebar) build ini menampilkan `v0.1` di samping logo kata (wordmark) RiftScope.
+Panduan ini menjelaskan RiftScope pada commit `8dd5ece` dari `AppTerrace/RiftScope` (2026-11-15). Bilah sisi (sidebar) build ini menampilkan `v0.1` di samping logo kata (wordmark) RiftScope.
 
 Beberapa fitur bergantung pada *edisi* instalasi Anda (Community, Standard, Professional, atau Enterprise). Fitur yang tidak termasuk dalam edisi Anda tetap terlihat tetapi dinonaktifkan, dengan penanda kecil yang menyebutkan edisi yang menambahkannya (misalnya "Standard") dan catatan yang diawali nama fitur tersebut, misalnya *API tokens need Standard or above. This install runs Community.* Tugas-tugas dalam panduan ini menyebutkan fitur yang diperlukan pada bagian **Sebelum memulai**.
 
@@ -139,7 +139,7 @@ Administrator membuatkan akun Anda dan memberi tahu metode masuk yang digunakan 
 Hal-hal yang perlu diketahui tentang sesi:
 
 - Secara bawaan, sesi berlaku 8 jam sejak masuk; administrator dapat mengubahnya (RS-AM §5). Ketika sesi berakhir, RiftScope menampilkan "Your session ended" dan membawa Anda ke halaman masuk (TS-05). Setelah masuk kembali, Anda kembali ke halaman tempat Anda berada sebelumnya.
-- Mengganti kata sandi mengakhiri sesi Anda yang lain (Anda tetap masuk di tempat Anda menggantinya). Perubahan peran atau organisasi Anda, penonaktifan akun Anda, dan tindakan keluar mengakhiri semua sesi Anda.
+- Mengganti kata sandi mengakhiri sesi Anda yang lain (Anda tetap masuk di tempat Anda menggantinya). Perubahan peran atau organisasi Anda, penonaktifan akun Anda, dan tindakan keluar mengakhiri semua sesi Anda. Penonaktifan juga mencabut token API Anda, dan token itu tetap dicabut jika akun Anda diaktifkan kembali (§11.2).
 - Setelah kata sandi salah dimasukkan berulang kali, akun Anda dikunci untuk sementara (secara bawaan, 10 kali percobaan yang salah mengunci akun selama 15 menit). Akun yang terkunci memberikan jawaban yang persis sama dengan kata sandi yang salah, sehingga pesannya tidak memberi tahu siapa pun bahwa akun tersebut ada atau sedang terkunci.
 
 #### T-GS-01 Masuk dengan email kerja dan kata sandi
@@ -155,7 +155,7 @@ Hal-hal yang perlu diketahui tentang sesi:
 
 **Hasil:** Halaman **Overview** terbuka (atau halaman yang tadinya ingin Anda buka). Nama dan peran Anda tampil di bagian bawah bilah sisi.
 **Jika terjadi masalah:** lihat TS-01 dan TS-02.
-**Sumber:** `web/src/features/auth/LoginPage.tsx`, `api/app/routers/auth.py` (`login`, `change_password`), `api/app/routers/users.py` (`update_user`), `api/app/config.py` (`max_failed_logins`, `lockout_minutes`, `session_ttl_minutes`), `web/src/main.tsx`
+**Sumber:** `web/src/features/auth/LoginPage.tsx`, `api/app/routers/auth.py` (`login`, `change_password`), `api/app/routers/users.py` (`update_user`), `api/app/api_tokens.py` (`revoke_all`), `api/app/config.py` (`max_failed_logins`, `lockout_minutes`, `session_ttl_minutes`), `web/src/main.tsx`
 
 #### T-GS-02 Masuk dengan single sign-on
 
@@ -1584,7 +1584,7 @@ Sebagai client viewer, Anda memantau asesmen atas organisasi Anda sendiri. Anda 
 
 ### 11.2 Menggunakan token API untuk skrip dan pipeline
 
-Token API memungkinkan skrip atau pipeline CI memanggil RiftScope atas nama Anda, dengan izin peran Anda. Token dikirim sebagai `Authorization: Bearer rs_…`. Token dapat merencanakan pemindaian dan membaca hasil, tetapi tidak pernah dapat menyetujui atau memberikan izin apa pun: persetujuan selalu memerlukan orang yang sudah masuk. Token **Read-only** hanya dapat membuat permintaan baca (`GET`, `HEAD`, dan `OPTIONS`). Jika token ditolak, lihat TS-24.
+Token API memungkinkan skrip atau pipeline CI memanggil RiftScope atas nama Anda, dengan izin peran Anda. Token dikirim sebagai `Authorization: Bearer rs_…`. Token dapat merencanakan pemindaian dan membaca hasil, tetapi tidak pernah dapat menyetujui atau memberikan izin apa pun: persetujuan selalu memerlukan orang yang sudah masuk. Token **Read-only** hanya dapat membuat permintaan baca (`GET`, `HEAD`, dan `OPTIONS`). Token berhenti berfungsi ketika dicabut (T-ACC-03) atau ketika kedaluwarsa. Jika administrator menonaktifkan akun Anda, semua token Anda yang masih berfungsi dicabut, dan token itu tetap dicabut jika akun diaktifkan kembali: buat token baru (T-ACC-02). Jika token ditolak, lihat TS-24.
 
 #### T-ACC-02 Membuat token API
 
@@ -1616,7 +1616,7 @@ Token API memungkinkan skrip atau pipeline CI memanggil RiftScope atas nama Anda
 4. Di dialog, pilih **Revoke token**.
 
 **Hasil:** "Token “<name>” revoked" muncul bersama "It stopped working immediately." Token tetap tercantum dengan status **Revoked**.
-**Sumber:** `web/src/features/account/ApiTokensPage.tsx`, `api/app/routers/api_tokens.py` (`revoke_token`)
+**Sumber:** `web/src/features/account/ApiTokensPage.tsx`, `api/app/routers/api_tokens.py` (`revoke_token`), `api/app/api_tokens.py` (`revoke_all`), `api/app/routers/users.py` (`update_user`)
 
 ### 11.3 Notifikasi
 
@@ -1827,9 +1827,9 @@ Setiap entri mengutip pesan persis seperti yang ditampilkan RiftScope. Bagian da
 #### TS-24 Token API ditolak
 
 **Gejala:** "Invalid, expired or revoked API token", "This API token is read-only: it can only make GET requests", "You already have <n> active tokens; revoke one first" (batasnya 25), atau "This action needs a signed-in person: API tokens cannot approve or grant".
-**Penyebab:** Token salah, kedaluwarsa, atau dicabut; token read-only mencoba mengubah sesuatu; Anda telah mencapai batas token; atau tindakan tersebut berupa persetujuan atau pemberian izin.
+**Penyebab:** Token salah, kedaluwarsa, atau dicabut (administrator yang menonaktifkan akun Anda mencabut token Anda, dan token itu tetap dicabut ketika akun diaktifkan kembali); token read-only mencoba mengubah sesuatu; Anda telah mencapai batas token; atau tindakan tersebut berupa persetujuan atau pemberian izin.
 **Solusi:** Buat token baru (T-ACC-02), gunakan token read + write, cabut token yang tidak terpakai (T-ACC-03), atau lakukan persetujuan melalui aplikasi web.
-**Sumber:** `api/app/api_tokens.py` (`authenticate`), `api/app/routers/api_tokens.py` (`create_token`), `api/app/deps.py` (`require_human`)
+**Sumber:** `api/app/api_tokens.py` (`authenticate`, `revoke_all`), `api/app/routers/api_tokens.py` (`create_token`), `api/app/deps.py` (`require_human`)
 
 #### TS-25 Server sibuk, atau halaman tidak dapat dimuat
 
@@ -2128,6 +2128,7 @@ Metode verifikasi: `dns_txt` (DNS TXT), `well_known` (Well-known file), `signed_
 | 2026-11-15 | Skrip: mengekstrak setiap rentang `**…**` kecuali nama kolom milik panduan itu sendiri (seperti "Result:"); mencari masing-masing sebagai substring dari `web/src/**/*.ts` dan `*.tsx` (tanpa berkas uji, entitas HTML didekode); putaran kedua dengan komentar kode dihapus dan label dibatasi oleh tanda kutip, tag, atau spasi | 1.286 rentang tebal: 473 adalah nama kolom milik panduan, 813 lainnya adalah 464 label UI yang berbeda | Putaran pertama: 5 tidak ditemukan dan 1 hanya ditemukan di dalam teks lain; tidak satu pun dari keenamnya merupakan label UI (rujukan ke nama kolom, nama area tata letak, satu kata yang ditekankan), sehingga formatnya diubah. Akhir: 464 dari 464 ditemukan |
 | 2026-11-15 | Skrip: mengumpulkan konstanta string API dan bagian literal f-string dengan Python `ast` (sehingga string yang digabung secara implisit dihitung sebagai satu) ditambah teks `web/src`; memeriksa setiap string berkutip ganda di bab 1 sampai 12; kutipan dengan `<placeholders>` lolos jika setiap bagian literalnya ditemukan | Bab 12: 106 string berkutip. Bab 1 sampai 12: 236 | Putaran pertama: 2 tidak ditemukan di bab 12 dan 32 di seluruh teks (pesan lisensi dan label terhitung yang dikutip dengan nilai contoh; label diagram, yang merupakan kode dan kini dikecualikan). Kutipan ditulis ulang dengan placeholder. Akhir: 106 dari 106 dan 236 dari 236 ditemukan (198 persis, 38 melalui bagian literal) |
 | 2026-11-15 | Skrip: setiap jalur di baris **Sumber** ada, dan setiap fungsi atau kelas yang disebutkan dalam kurung terdapat di berkasnya; ID tugas, `TS-NN`, dan `OI-NN` berurutan dan unik, setiap rujukan dapat ditelusuri; Daftar isi sesuai dengan judul tingkat teratas; setiap tugas memuat siapa, prasyarat, langkah, hasil, dan sumber | Seluruh dokumen | Lulus |
+| 2026-11-15 | Tinjauan perubahan (delta) untuk commit `4a246de` (menonaktifkan akun mencabut token API-nya) dan `8dd5ece` (mengaktifkan akun mencabut token yang masih dimilikinya dari sebelumnya): `git diff 814d332 8dd5ece -- api web deploy` dibaca (diff tersebut mengubah `api/app/api_tokens.py`, `api/app/routers/users.py`, `api/tests/test_api_tokens.py`, dan `web/src/features/users/UsersPage.tsx`, dan tidak mengubah berkas lain di bawah `api`, `web`, atau `deploy`); setiap bagian tentang akun yang dinonaktifkan, sesi, dan token API diperiksa terhadap `update_user`, `revoke_all`, `authenticate`, serta uji `test_disabling_a_user_revokes_their_tokens_and_enabling_them_does_not_bring_them_back` dan `test_enabling_an_account_disabled_before_tokens_were_revoked_revokes_them_then`; `python3 tools/docs/check_docs.py --doc UM` dijalankan | Lembar kendali, §1.4, §2.1, §11.2, TS-24 | Selesai; build yang didokumentasikan dipindahkan ke `8dd5ece`; setiap pemeriksaan lulus, tanpa peringatan; tidak ada butir terbuka yang ditambahkan |
 
 **Sumber:** `api/app/rbac.py`, `api/app/routers/`, `api/app/`, `web/src/`, dokumen ini
 
