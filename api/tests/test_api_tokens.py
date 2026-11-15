@@ -253,6 +253,33 @@ def test_admin_lists_and_revokes_any_token_others_cannot(client, db, make_user, 
     assert entry.actor_id == admin.id
 
 
+def test_disabling_a_user_revokes_their_tokens_and_enabling_them_does_not_bring_them_back(
+    client, db, make_user, login
+) -> None:
+    lead = make_user(Role.LEAD)
+    login(lead)
+    live = _create(client, name="pipeline")
+    old = _create(client, name="old")
+    client.post("/api/auth/logout")
+    row = db.get(ApiToken, uuid.UUID(old["id"]))
+    row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db.commit()
+
+    admin = make_user(Role.ADMIN)
+    login(admin)
+    assert client.patch(f"/api/users/{lead.id}", json={"is_active": False}).status_code == 200
+    assert client.patch(f"/api/users/{lead.id}", json={"is_active": True}).status_code == 200
+
+    # Enabled again, the account signs in, but its tokens stay off.
+    assert _bearer(live["token"]).get("/api/auth/me").status_code == 401
+    statuses = {t["name"]: t["status"] for t in client.get("/api/tokens/all").json()}
+    assert statuses == {"pipeline": "revoked", "old": "expired"}
+    # One audit entry per token revoked, by the admin who disabled the account.
+    entry = db.scalars(select(AuditLog).where(AuditLog.action == "api_token.revoke")).one()
+    assert entry.actor_id == admin.id and entry.entity_id == live["id"]
+    assert entry.details["owner"] == lead.email and entry.details["reason"] == "user deactivated"
+
+
 # ── "A human approves" ───────────────────────────────────────────────────────
 
 # Every approval and grant route. A request authenticated by an API token is

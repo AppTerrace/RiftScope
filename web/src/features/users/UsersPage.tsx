@@ -119,7 +119,9 @@ export function UsersPage() {
       } else {
         toast(`${updated.email} ${updated.is_active ? "re-enabled" : "disabled"}`, {
           tone: "success",
-          description: updated.is_active ? "They can sign in again." : "All of their sessions ended.",
+          description: updated.is_active
+            ? "They can sign in again. API tokens revoked when they were disabled stay revoked."
+            : "All of their sessions ended and their API tokens were revoked.",
         });
       }
     },
@@ -371,7 +373,7 @@ export function UsersPage() {
         {confirmDisable && (
           <DialogContent
             title={`Disable ${confirmDisable.email}?`}
-            description="They're signed out everywhere immediately and can't sign in until re-enabled. Their history stays intact."
+            description="They're signed out everywhere immediately, their API tokens are revoked, and they can't sign in until re-enabled. Their history stays intact."
             footer={
               <>
                 <DialogClose asChild>

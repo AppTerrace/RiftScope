@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from app import audit, entitlements
+from app import api_tokens, audit, entitlements
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.models import Organization, User
 from app.rbac import ROLE_PERMISSIONS, Permission, Role
@@ -172,6 +172,25 @@ def update_user(
         log("user.activate" if body.is_active else "user.deactivate", {})
         user.is_active = body.is_active
         revoke = True
+        if not body.is_active:
+            # Their API tokens go with the account: left alive, every one of
+            # them would work again the moment the account is enabled.
+            for token in api_tokens.revoke_all(db, user):
+                audit.record(
+                    db,
+                    actor=actor,
+                    action="api_token.revoke",
+                    entity_type="api_token",
+                    entity_id=token.id,
+                    ip=ip,
+                    details={
+                        "name": token.name,
+                        "prefix": token.prefix,
+                        "owner": user.email,
+                        "own": False,
+                        "reason": "user deactivated",
+                    },
+                )
     if revoke:
         # What the user may see or do changed: end their outstanding sessions.
         user.session_version += 1

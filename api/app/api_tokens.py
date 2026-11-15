@@ -7,11 +7,13 @@ high-entropy random data, not a human-chosen password.)
 
 ``Authorization: Bearer rs_…`` authenticates as the token's user with that
 user's *current* role — a role change applies at once, and deactivating the
-user turns every token off. A read-only token may only make GET/HEAD/OPTIONS
-requests. Tokens never approve or grant anything: see ``deps.require_human``.
+user revokes every token that still works (``revoke_all``), so enabling the
+account again does not bring them back. A read-only token may only make
+GET/HEAD/OPTIONS requests. Tokens never approve or grant anything: see
+``deps.require_human``.
 
 What does and does not turn a token off:
-  - revoking it, its expiry date, or deactivating its user — off;
+  - revoking it, its expiry date, or deactivating its user (which revokes it) — off;
   - ``RS_PASSWORD_LOGIN_ENABLED=false`` — still works: a token is not a
     password, and an SSO-only install needs CI access too;
   - a password change or a login lockout — still works: neither is evidence the
@@ -68,6 +70,26 @@ def bearer_token(request: Request) -> str | None:
 def is_active(token: ApiToken, now: datetime | None = None) -> bool:
     now = now or datetime.now(UTC)
     return token.revoked_at is None and token.expires_at > now
+
+
+def revoke_all(db: Session, user: User, now: datetime | None = None) -> list[ApiToken]:
+    """Revoke every token of ``user`` that still works, and return them; the
+    caller audits and commits. Used when the account is deactivated: a token
+    left alive would work again the moment the account is enabled. Expired
+    tokens stay as they are, since nothing extends an expiry."""
+    now = now or datetime.now(UTC)
+    tokens = list(
+        db.scalars(
+            select(ApiToken).where(
+                ApiToken.user_id == user.id,
+                ApiToken.revoked_at.is_(None),
+                ApiToken.expires_at > now,
+            )
+        )
+    )
+    for token in tokens:
+        token.revoked_at = now
+    return tokens
 
 
 def _touch(token: ApiToken, now: datetime) -> None:
