@@ -1026,3 +1026,298 @@ A model-backed mode is used only when the license includes `ai.models`; otherwis
 - The AI layer has no code path to target traffic (§2.3.2).
 
 **Sources:** `api/app/ai/service.py`, `api/app/ai/agents/` (all agents), `api/app/ai/providers/__init__.py`, `api/app/ai/providers/self_hosted.py`, `api/app/ai/providers/anthropic.py`, `api/app/ai/redaction.py`, `api/app/ai/prompts.py`, `api/app/routers/ai.py`, `api/app/config.py`, `api/app/entitlements.py` (`Feature.AI_MODELS`)
+
+### 4.7 Reporting
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Person with reports:generate
+    participant API as C-02 api
+    participant DB as C-01 db
+    participant N as Node and Chromium subprocess
+    U->>API: POST /api/projects/{id}/reports (kind, format, lang, target_ids)
+    API->>API: license feature reports, watermark from the license
+    API->>DB: read findings, targets, scans, prior reports
+    API->>API: build the single-source dataset and render the format
+    opt format pdf
+        API->>N: html_to_pdf.cjs, JavaScript off, offline, 90 s limit
+        N-->>API: PDF bytes
+    end
+    API->>DB: reports row with bytes and finding snapshot, audit report.generate
+    U->>API: GET /api/reports/{id}/download
+    API-->>U: stored bytes
+```
+
+The diagram shows a report being rendered once from stored findings and kept, after which every download returns the same stored bytes.
+
+1. `POST /api/projects/{id}/reports` needs `reports:generate` and the license feature `reports`. The body names the kind, the format, the language (`en` or `id`) and optionally `target_ids`; omitted, empty or naming every target means the whole project.
+2. The kind decides the formats allowed (`api/app/enums.py`, `REPORT_FORMATS`); another combination is `400`:
+
+   | Kind | Formats |
+   |---|---|
+   | `executive` | `pdf`, `docx`, `json` |
+   | `technical` | `pdf`, `docx`, `sarif`, `json` |
+   | `tracker` | `csv`, `xlsx`, `jira`, `json` |
+   | `delta` | `pdf`, `docx`, `json` |
+   | `closure` | `pdf`, `docx` |
+
+3. `reporting/generate.py` builds one dataset from the stored findings (`reporting/dataset.py`) and renders it: HTML for the PDF (`reporting/html.py`), native Word (`reporting/docx_report.py`), our JSON and SARIF 2.1.0 (`reporting/machine.py`), CSV, XLSX and Jira bulk-create JSON (`reporting/tracker.py`). Every format describes the same findings.
+4. A PDF is produced by `reporting/pdf.py`, which runs `node reporting/html_to_pdf.cjs` with Playwright driving Chromium (`RS_CHROMIUM_PATH`). The browser context has JavaScript disabled and is offline, and every request except `data:` and `about:blank` is aborted, so the renderer runs no script and fetches nothing. The fonts are embedded. A missing toolchain or a render over 90 seconds answers `503 PDF rendering unavailable`.
+5. When the license lacks `reports.unwatermarked` (Community, and every trial) the PDF and DOCX carry the edition watermark on every page.
+6. A delta report is diffed against a base: the one given, or the latest prior report that covered all the chosen targets.
+7. The report is stored as an immutable `reports` row: the rendered bytes, a snapshot of each finding's status, severity, priority and title, the targets it covers and its base. The audit log records `report.generate`.
+8. Lists mark each newest report as up to date or outdated by comparing current findings with its snapshot (`reporting/freshness.py`). Downloads (`GET /api/reports/{id}/download`, `reports:read`) return the stored bytes and follow organization scoping, so a client viewer reads only their organization's reports.
+
+**Sources:** `api/app/routers/reports.py` (`create_report`), `api/app/reporting/generate.py`, `api/app/reporting/dataset.py`, `api/app/reporting/html.py`, `api/app/reporting/pdf.py`, `api/app/reporting/html_to_pdf.cjs`, `api/app/reporting/docx_report.py`, `api/app/reporting/machine.py`, `api/app/reporting/tracker.py`, `api/app/reporting/freshness.py`, `api/app/enums.py`, `api/app/models.py` (`Report`)
+
+### 4.8 Definitions and content updates
+
+Definitions are the vendor's detection data: the CVE database, Nuclei templates, security-header rules, probe lists and APK rule classifications. They change without a RiftScope release. They arrive by three paths that end in the same checks:
+
+| Path | Trigger | Unit installed | Code |
+|---|---|---|---|
+| v1 content bundle (file) | An administrator imports a `.riftbundle` whose first entry is `manifest.json` | The whole bundle, or nothing | `api/app/offline/bundle.py`, `api/app/offline/service.py` (`import_bundle_file`) |
+| v2 package bundle (file) | An administrator imports a bundle whose first entry is `index.json` | Each package on its own | `api/app/offline/package.py`, `api/app/offline/packages.py` (`import_file`) |
+| Online check | **Check for updates**, or the automatic schedule once an administrator enabled it | Each package on its own | `api/app/offline/updates.py`, `api/app/offline/agent.py` |
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Administrator
+    participant API as C-02 api
+    participant DB as C-01 db
+    participant V as Content volume
+    A->>API: POST /api/system/bundles (file, or a finished upload)
+    API->>API: system:manage, license feature content.updates
+    API->>API: first archive entry decides v1 or v2, nothing trusted yet
+    API->>API: read signed head only, verify Ed25519 against trusted keys
+    alt v1 bundle
+        API->>API: schema_version, strictly newer version, signed date within updates
+        API->>API: extract listed files only, each held to size and SHA-256
+        API->>V: stage and swap in offline_data_dir/bundle_version
+        API->>DB: previous bundle inactive, new offline_bundles row active, audit bundle.import
+    else v2 bundle
+        API->>API: index names this install's license
+        API->>DB: import lock, apply revocations
+        loop each package
+            API->>API: verify package, engine, schema, entitlement, downgrade, validate
+            API->>V: stage and swap in packages/name/sequence
+            API->>DB: switch the active release, audit definitions.install or reject
+        end
+    end
+```
+
+The diagram shows a bundle file being verified before anything is unpacked, then installed whole (v1) or package by package (v2).
+
+**Verification of a bundle file.**
+
+1. The first archive entry decides the verifier; nothing is trusted yet (`package.bundle_format`).
+2. Only the signed head is read first: `manifest.json` (at most 1 MB) and `manifest.sig` (at most 4 KB) for v1, `index.json` and `index.sig` for v2. They must be the first two entries. The signature must verify against a trusted vendor key (§4.9) before anything reaches disk.
+3. The signed document is validated: v1 `schema_version` at most 1 (a newer one is refused with "upgrade RiftScope first"), a version, a creation date, a key ID, counts, and at most 10,000 content entries of kinds `nvd_cve`, `nuclei_templates` and `cwe_owasp` with safe, unique paths, sizes and SHA-256 hashes. A v2 index must have `format` `riftbundle/2`, a license ID, a creation date and at most 64 packages, each with a version `YYYY.MM.DD.N`, a sequence, a size and a hash, plus the vendor's revocation list.
+4. Only the files the signed document lists are extracted, each held to its declared size and hash; links, special files and unlisted entries reject the bundle.
+
+**v1 install.** The bundle must be strictly newer than the active one (no re-import, no downgrade), the license must include `content.updates`, and the bundle's signed `created_at` must not be after the license's update end (`updates.until`, else `expires_at`); otherwise `403` with code `entitlement`. The listed files are staged beside `RS_OFFLINE_DATA_DIR/<bundle_version>/` and swapped in, the previous bundle row is marked inactive (its files stay on disk) and the new row becomes active. There is no way back to an earlier v1 bundle. Content of a v1 bundle whose `source` names a release the vendor has since withdrawn is no longer used (`service.active_content_path`).
+
+**v2 install** (`packages.import_file`, `packages.apply`). The index must name the installed license's ID, or the whole bundle is refused. Under a PostgreSQL advisory lock (one import or check at a time) the revocation list is applied first, then each package is decided on its own. In code order, a package is refused with a code when:
+
+| Code | Reason |
+|---|---|
+| `unsupported` | This engine does not read the package (`remediation-kb`, `taxonomy`). Read are `cve-db`, `nuclei-templates`, `web-rules`, `probe-lists`, `apk-rules` |
+| `signature`, `hash` | Its own manifest signature does not verify, it is not the file the index lists, or its files do not match |
+| `revoked` | The vendor withdrew this release, now or in a list seen before |
+| `engine` | `min_engine` is above, or `max_engine` below, this engine's version (§6.4) |
+| `schema` | Its definitions are not `defs.riftscope/v1` |
+| `entitlement` | It was released after the license's update end |
+| `downgrade` | A newer, not withdrawn release of the package was installed before |
+| `validation` | Its content cannot be read the way the engine reads it |
+
+**Activation.** A package that passes is read the way a scan would read it (the CVE file must hold usable records; the Nuclei archive is unpacked now, not during a scan; rule files are parsed), placed under `RS_OFFLINE_DATA_DIR/packages/<package>/<sequence>/` through a staging directory that is swapped in whole, and only then made active: the previous release's row is set inactive and the new one active in the same transaction. A partial unique index (`uq_definition_package_active`) allows one active release per package. The newest four releases of each package stay on disk (`KEEP_RELEASES`); older inactive ones are deleted. A refused package changes nothing.
+
+**Rollback.** When a signed revocation list (a v2 index or the catalog) withdraws a release, it is recorded in `definition_revocations` even if it was never installed here. If it was in use, the newest release still on disk that is not withdrawn becomes active; with none left, the engine uses what is built into the code. A release whose files cannot be read at scan time is not used either (`packages.layer`).
+
+**How the engine uses them.** Each run reads the active release of each package as a layer under the operator's own changes (Scan configuration). Scan configuration shows the source of each rule set. The CVE feed in use is the `cve-db` package or a v1 bundle's `nvd_cve`, whichever is dated later (`scanning/cve_feed.active_path`). Nuclei templates come from `RS_NUCLEI_TEMPLATES_DIR`, then a direct upload, then the vendor's set (`scanning/nuclei.resolve_templates_dir`).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant X as Admin request or executor tick
+    participant API as RiftScope process
+    participant DB as C-01 db
+    participant US as Update Server
+    X->>API: Check for updates, or automatic check due and claimed
+    API->>DB: session advisory lock, else 409 busy
+    alt no instance token stored
+        API->>US: POST /v1/registrations (license, installation ID, engine version)
+        US-->>API: instance token, stored encrypted
+    end
+    API->>US: GET /v1/license (Bearer token)
+    US-->>API: newest license document, installed if newer
+    API->>US: GET /v1/catalog (Bearer token, X-RiftScope-Engine)
+    US-->>API: signed catalog
+    API->>API: verify signature, license and installation match, not expired
+    API->>DB: apply revocations
+    loop each new release
+        API->>US: GET /v1/packages/name/sequence
+        API->>API: hold to catalog size and SHA-256, then install as a v2 package
+    end
+    API->>DB: record outcome, audit definitions.check
+    API->>US: POST /v1/status (installed sequences, set ID, refusal codes, mode)
+```
+
+The diagram shows one online check: registration when needed, a license refresh, the signed catalog, downloads of new releases installed with the same checks as a bundle, and a final status report.
+
+**Online check** (`updates.check` under `agent.check`):
+
+1. Preconditions: `RS_UPDATE_SERVER_URL` set (an `https://` address outside development), `RS_AIR_GAPPED` false, mode not `off`, and a license with `content.updates`. Otherwise `POST /api/system/definitions/check` answers `409` (not set up, mode `off`, or a check already running), `403` (license), or `502` with the reason when the server refuses or cannot be reached.
+2. One check runs per deployment: each check holds a PostgreSQL advisory lock on a connection of its own from its first request to its report.
+3. The server is believed about nothing. The catalog arrives as a signed `{payload, signature, key_id}` document. It must verify against a trusted vendor key, have `catalog_version` 1, name this license and this installation, and not have expired. Each package carries its own signature, and each download is held to the size and hash the catalog lists, within 240 seconds for a manual check and 30 minutes for an automatic one. A revoked license stops the check; what is installed stays in use.
+4. What RiftScope sends: the license document (when registering), the installation ID and its token, the engine version, installed package sequences and the definition set ID, refusal codes, and whether the check was manual or automatic. Never targets, hosts, scans, findings or users.
+
+**Update modes** (`agent.py`; `GET` and `PUT /api/system/definitions/updates`, `system:manage`, audited as `updates.settings`): `off` (bundle files only), `manual` (the default) and `automatic` (also every `interval_hours`, 1 to 168, default 6). Switching to `automatic` needs `content.updates` (`403`) and an installation that can reach the server (`409`). An air-gapped installation, or one without `RS_UPDATE_SERVER_URL`, is `off` whatever was chosen. The executor's schedule tick claims a due automatic check (`FOR UPDATE SKIP LOCKED`, moving `next_check_at` on first) and runs it in a thread of its own, so the kill switch keeps reaching running scans. After success the next check is one interval later, give or take 10%. After a failure checks back off from 5 minutes, doubling up to one day, give or take 20%, and never sooner than the server's `Retry-After`. An automatic check names no user: its audit entries have no actor and record `trigger: automatic` and `enabled_by`. The last outcome is kept in `definition_update_state` and per package in `definition_package_status`; a due check not taken for 15 minutes is shown as overdue.
+
+**Failure handling.** A failed or refused update changes nothing in use; scans keep the definitions they have. A bundle that does not verify is refused whole (`422` with the reason).
+
+**Sources:** `api/app/offline/bundle.py`, `api/app/offline/package.py`, `api/app/offline/packages.py`, `api/app/offline/defs.py`, `api/app/offline/updates.py`, `api/app/offline/agent.py`, `api/app/offline/service.py`, `api/app/offline/online.py`, `api/app/routers/offline.py` (`import_bundle`, `_import_any`), `api/app/scanning/cve_feed.py`, `api/app/scanning/nuclei.py`, `api/app/models.py` (`OfflineBundle`, `DefinitionPackage`, `DefinitionRevocation`, `DefinitionUpdateState`, `DefinitionPackageStatus`), `deploy/README.md` §6
+
+### 4.9 Licensing and activation
+
+A license is a vendor-signed document verified offline against a trusted vendor key. RiftScope never signs anything; it only verifies. Field-level formats are in §6.3 (IF-37 to IF-40) and US-TSD §6.
+
+**Trusted keys** (`api/app/offline/trust.py`, `trusted`), in order:
+
+1. Every `*.pem` under `api/vendor-keys/` (at most eight). When there is one, these are the only trust roots in any environment; configuration cannot add to or replace them. At commit `814d332` the directory holds only `README.md`.
+2. Otherwise the keys in `RS_VENDOR_PUBLIC_KEY` (one or more PEM blocks, at most eight; the development key is never taken from here outside development).
+3. The development key (private half in `deploy/dev-keys/`), only in a development `RS_ENV` and only when `RS_TRUST_DEV_VENDOR_KEY=true` or that key is configured, and never beside built-in keys.
+
+The API refuses to start when `RS_VENDOR_PUBLIC_KEY` holds no Ed25519 key, and, outside development, when `RS_TRUST_DEV_VENDOR_KEY=true` or the configured key is the development key (`trust.problem`). With no trusted key nothing verifies: no license installs, no bundle imports, and the installation runs as Community. A document is tried against each trusted key, the one its `key_id` names first.
+
+**Installing a license** (`POST /api/system/license`, `system:manage`; exactly one of `file`, at most 64 KB, or `key`, at most 8,192 characters):
+
+1. A key (`RSK1-…`) is decoded back into the signed document (§6.3, IF-38); a mistyped key fails its CRC-32 check before any signature is tried.
+2. The wrapper `{payload, signature, key_id}` is parsed and the Ed25519 signature is verified over the exact `payload` string (`offline/license.py`, `verify`). Unknown payload fields are ignored.
+3. A license bound to another installation (`instance` not equal to this installation's `rsi_…` ID) is invalid here.
+4. Expiry is judged against the later of today's date and the highest date this installation has seen (`system_state.clock_high_water`, written in its own transaction by `service.observe_date`), so setting the clock back does not revive a license.
+5. Only a currently `valid` license installs (not one in grace or expired), and not one issued before the installed license. The raw document is stored in a new `license_records` row; the newest row is authoritative. Audit: `license.install` with `via` (`file` or `key`).
+
+**State and entitlements** (`api/app/entitlements.py`, `current`). The installed document is verified again whenever entitlements are read.
+
+| License state | Edition in force |
+|---|---|
+| None installed | Community |
+| `valid` | The license's |
+| `grace` (up to `grace_days`, default 14, after `expires_at`) | The license's, with a warning |
+| `expired` (past grace), or `invalid` (bad signature, malformed, bound elsewhere) | Community |
+| Activation `overdue` | Community, state `unactivated` |
+
+The edition sets the features and the limits (`EDITION_FEATURES`, `EDITION_LIMITS`; the matrix is in `docs/licensing.md` §2–§3). A `trial` term removes `reports.unwatermarked`. A license issued before editions (no `edition` field) keeps its old meaning: its `modules` decide the features and `target_cap` the active-target limit. Enforcement:
+
+- A route that starts gated work declares its feature (`require_feature`); routes whose feature depends on the body check in the handler (`HANDLER_GATED`); state-changing routes that are never gated are listed (`ALWAYS_ON`: core work, safety controls, signing in, removals, configuration). `tests/test_entitlements.py::test_every_route_that_changes_state_has_a_license_decision` fails when a state-changing route is in none of the three.
+- Limits are checked only where capacity is added (`assert_limit`): seats (active Admin, Lead and Tester users), active targets (targets in projects that are not closed), organizations; concurrent scans cap the dispatcher (§4.3). An installation over a limit keeps everything it has.
+- Work that starts later is checked again when it starts: approval, dispatch, a schedule firing, a retest and a test login.
+- A refusal is `403` with a machine-readable `detail`: `{"code": "feature", "feature", "edition", "message"}`, `{"code": "limit", "limit", "max", "used", "message"}` or `{"code": "entitlement", "message"}` (`main.py` maps `LicenseBlock`).
+- `GET /api/system/entitlements` returns the edition, term, state, features, limits with usage, watermark and dates to any staff user (not to client viewers).
+
+**Activation.** A license with `"activation": "required"` and no `instance` works for 30 days (`ACTIVATION_GRACE_DAYS`) from the day its license ID was first installed on this installation, judged by the clock high-water date, so neither reinstalling nor setting the clock back restarts the window. After that the installation runs as Community until the license is bound. A license that already names this installation needs no activation. Activation status (`service.activation`): `none`, `not_required`, `pending`, `overdue` or `activated`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Administrator
+    participant API as C-02 api
+    participant DB as C-01 db
+    actor V as Vendor staff
+    participant US as Update Server console
+    A->>API: GET /api/system/license/activation
+    API-->>A: status pending, days left, request RSR1
+    A->>V: send the request by any channel
+    V->>US: activate offline with the request
+    US-->>V: activation key, the license re-signed with instance set
+    V->>A: activation key RSK1, or a license file
+    A->>API: POST /api/system/license (key)
+    API->>API: verify signature, instance equals this installation
+    API->>DB: new license_records row, status activated, audit license.install
+```
+
+The diagram shows offline activation: the installation's request travels to the vendor by any channel, and the vendor's activation key is installed like any license.
+
+**Offline activation.** `GET /api/system/license/activation` (`system:manage`) returns the status, days left, the installation ID, the license ID, whether online activation is available, and, when the status is `pending` or `overdue`, the request text `RSR1-…`. The request carries the license ID, the installation ID, the organization, the engine version and the date; it is not signed and is protected only by a CRC-32 against typos (`offline/licensekey.py`, `encode_request`). The vendor answers with an activation key: the same license re-signed with `instance` set to this installation. It installs through `POST /api/system/license` and is refused on any other installation.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Administrator
+    participant API as C-02 api
+    participant DB as C-01 db
+    participant US as Update Server
+    A->>API: POST /api/system/license/activate-online
+    API->>API: RS_UPDATE_SERVER_URL set and not air-gapped, else 409
+    API->>US: POST /v1/registrations (license, installation ID, engine version)
+    US-->>API: 201 with instance token
+    API->>DB: token encrypted in system_state, committed
+    API->>US: GET /v1/license (Bearer token)
+    US-->>API: license bound to this installation
+    API->>API: verify locally like any license
+    API->>DB: license_records row, audit license.activate_online
+```
+
+The diagram shows online activation: one registration and one license request, after which the returned document is verified and installed locally.
+
+**Online activation** (`offline/online.py`, `activate`). Available only when `RS_UPDATE_SERVER_URL` is set and `RS_AIR_GAPPED` is false, and only when an administrator presses the button. The HTTP client follows no redirects and waits at most 20 seconds per request. The registration takes one of the license's `max_instances` seats on the server; its instance token is stored encrypted (§5.4) and committed at once. If the server returns the document already installed, nothing more is installed. Refusals are translated into plain sentences (`registration_limit`, `registration_exists`, `instance_revoked`, `instance_mismatch`, `revoked`, `license_unknown`, `license_invalid`) and answered `502`. **Check for updates** uses the same registration and token and asks for the license again before the catalog, so a renewal arrives without a file (§4.8).
+
+**Sources:** `api/app/offline/trust.py`, `api/app/offline/license.py`, `api/app/offline/licensekey.py`, `api/app/offline/service.py` (`install_license`, `observe_date`, `installation_id`, `activation`, `activation_request`), `api/app/offline/online.py`, `api/app/entitlements.py`, `api/app/routers/offline.py`, `api/app/main.py`, `api/vendor-keys/README.md`, `docs/licensing.md`
+
+### 4.10 Notifications and issue trackers
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as Scan executor or API
+    participant DB as C-01 db
+    participant N as Notification sender in C-02
+    participant H as Webhook receiver or SMTP relay
+    S->>DB: event: one notification_deliveries row per subscribed channel
+    S->>N: wake after commit
+    N->>DB: due deliveries
+    N->>N: webhook: SSRF guard, HMAC signature if a secret is set
+    N->>H: POST JSON, or send e-mail
+    alt delivered
+        N->>DB: status delivered
+    else failed
+        N->>DB: attempts plus one, next attempt after a growing pause
+    end
+```
+
+The diagram shows the notification outbox: events are written as delivery rows in the same transaction as the change, and a background sender delivers them with retries.
+
+**Channels** (`POST`, `PATCH`, `DELETE /api/notifications/channels`, `system:manage`; creating, changing and testing need the license feature `notifications`). A channel is a webhook URL or a list of e-mail recipients, with the events it wants:
+
+| Event | When |
+|---|---|
+| `scan.finished` | A scan ended: completed, failed, killed or cancelled |
+| `scan.awaiting_approval` | A scan plan is waiting for approval |
+| `finding.reopened` | A finding closed as fixed was observed again |
+| `risk_acceptance.expiring` | A risk acceptance expires within 7 days |
+| `risk_acceptance.expired` | A risk acceptance expired and the finding is open again |
+
+**Delivery** (`api/app/notify.py`):
+
+1. `emit` writes one `notification_deliveries` row per enabled channel subscribed to the event, in the caller's transaction, and wakes the sender after the commit.
+2. The sender thread runs in C-02 when `RS_BACKGROUND_JOBS` is true (default); set it false on additional API replicas so it runs once.
+3. A delivery is attempted up to 5 times, with pauses of 30 seconds, 2 minutes, 10 minutes and 30 minutes; a permanent error (for example, an undecryptable secret) stops retrying. The outcome is kept for the delivery log (`GET /api/notifications/deliveries`).
+4. **Webhook:** a JSON `POST`, signed with `X-RiftScope-Signature: sha256=<HMAC-SHA256 of the body>` when the channel has a secret. The URL passes the SSRF guard (`api/app/outbound.py`): `https` only unless `RS_NOTIFY_ALLOW_HTTP=true`; no credentials in the URL; every resolved address public unless `RS_NOTIFY_ALLOW_PRIVATE=true`; the connection goes to the vetted address; redirects are not followed; timeout `RS_NOTIFY_TIMEOUT_SECONDS` (10).
+5. **E-mail:** plain text through `RS_SMTP_HOST` on `RS_SMTP_PORT` (587), with STARTTLS when `RS_SMTP_STARTTLS` is true, implicit TLS on port 465, login when `RS_SMTP_USER` is set, from `RS_SMTP_FROM`. With no host, e-mail channels report "not configured".
+6. Payloads carry IDs, titles, counts and links built from `RS_PUBLIC_URL`, never evidence, credentials or cookie values; `_scrub` drops any key that looks like one.
+
+**Issue trackers** (`api/app/trackers/`). A project has at most one connection (`PUT /api/projects/{id}/tracker`, `projects:manage`, license feature `trackers`):
+
+- **Jira** (REST API v2): the base URL is administrator-supplied and passes the SSRF guard; authentication is Basic `email:api_token` when an e-mail is configured, otherwise `Bearer` (a Data Center personal access token).
+- **GitHub Issues**: always `https://api.github.com`, `Bearer` token.
+- The token is encrypted at rest (§5.4) and never returned.
+- Filing (`POST /api/findings/{id}/issue`, `findings:triage`, license `trackers`) sends the finding's title, severity, description, a remediation summary and a link back; raw evidence only when the person filing asks for it.
+- Sync runs hourly in the sweep and on demand (`POST …/issue/sync`, `POST /api/projects/{id}/tracker/sync`). An issue closed in the tracker (Jira status category `done`, GitHub state `closed`) moves a finding that is in remediation to `fix_claimed`, never to `closed`; a retest is what closes a finding. A finding closed in RiftScope gets a "closed" comment on its issue (minute job, best effort).
+- Neither client has been exercised against the real service (OI-P1-15).
+
+**Periodic sweep** (`api/app/sweeps.py`, C-02 with `RS_BACKGROUND_JOBS`): hourly, expired risk acceptances return to `open` (with the expiring and expired notifications), findings of an expired false-positive rule return to `open`, and tracker links are synced; every minute, close comments are posted and lost executors are reaped.
+
+**Sources:** `api/app/notify.py` (`EVENTS`, `MAX_ATTEMPTS`, `BACKOFF_SECONDS`, `sign`, `send_email`), `api/app/outbound.py`, `api/app/routers/notifications.py`, `api/app/trackers/service.py`, `api/app/trackers/jira.py`, `api/app/trackers/github.py`, `api/app/routers/trackers.py`, `api/app/sweeps.py`, `api/app/risk_acceptance.py`, `api/app/config.py`

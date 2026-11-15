@@ -961,3 +961,391 @@ The number of scans that run at once is **Max concurrent scans** under **System 
 **If it fails:** TS-08, TS-41.
 **Undo / rollback:** restore the previous values and apply.
 **Sources:** `api/app/admission.py`, `api/app/config.py` (`capacity_problem`), `api/app/db.py`, `api/app/scanning/settings.py`, `api/app/entitlements.py` (`concurrency_cap`), `deploy/README.md` (*Capacity of the API process*), `web/src/features/system/ScanConfigurationPage.tsx`
+
+## 6. Users, roles and access
+
+### 6.1 Roles and permission matrix
+
+RiftScope has five roles. Code checks permissions, never roles, and the API enforces them; the web app only hides what a user cannot do. The table below is generated from `api/app/rbac.py` (`ROLE_PERMISSIONS`). Column headings are the role values the API uses; the web app shows **ClientViewer** as **Client viewer**.
+
+| Permission | Admin | Lead | Tester | Developer | ClientViewer | Meaning |
+|---|---|---|---|---|---|---|
+| `users:read` | ✓ | ✓ | — | — | — | See **Govern → Users** and the role list. |
+| `users:manage` | ✓ | — | — | — | — | Add users, change their role, organization or active state, delete them; list and revoke anyone's API tokens. Never through an API token. |
+| `orgs:manage` | ✓ | — | — | — | — | See **Govern → Organizations** and add or rename client organizations. |
+| `projects:read` | ✓ | ✓ | ✓ | ✓ | ✓ | See projects and their documents (a client viewer: only its own organization's). |
+| `projects:manage` | ✓ | ✓ | — | — | — | Create, change, activate and close projects; upload the Rules of Engagement; grant (person only) and revoke destructive-testing authorization; connect a project's issue tracker. |
+| `projects:delete` | ✓ | — | — | — | — | Delete a project and everything recorded under it. Person only. |
+| `targets:read` | ✓ | ✓ | ✓ | ✓ | — | See targets, scans, scan state, schedules, specs and APK analyses. |
+| `targets:manage` | ✓ | ✓ | — | — | — | Add, change and delete targets, set target credentials and per-target scan settings, mark targets ready. |
+| `targets:verify` | ✓ | ✓ | — | — | — | Verify target ownership (DNS, well-known file, letter), approve letters (person only), revoke verification. |
+| `scans:run` | ✓ | ✓ | ✓ | — | — | Plan, approve (person only) and stop scans; schedules and retests; Test login; APK uploads; engage the kill switch and resume (person only); read scan configuration and the scan monitor. Takes a tester seat. |
+| `findings:read` | ✓ | ✓ | ✓ | ✓ | ✓ | See findings and APK findings. |
+| `findings:write` | ✓ | ✓ | ✓ | — | — | Record findings manually; also what applying a remediation or APK-review AI proposal requires. |
+| `findings:triage` | ✓ | ✓ | — | ✓ | — | Change finding status and severity, accept risk (person only), manage false-positive rules, create and sync tracker issues. |
+| `reports:read` | ✓ | ✓ | ✓ | ✓ | ✓ | See and download reports. |
+| `reports:generate` | ✓ | ✓ | ✓ | — | — | Generate reports (stored and audited). |
+| `audit:read` | ✓ | ✓ | — | — | — | See **Govern → Audit log**, verify the chain, and see AI oversight. |
+| `system:manage` | ✓ | — | — | — | — | **System → Licensing & Offline** (licenses, bundles, definition updates), **System → Notifications**, and changes under **System → Scan configuration** (engine settings, presets, Nuclei templates, header rules, probe lists, APK rules, import, revert). |
+| `ai:propose` | ✓ | ✓ | ✓ | ✓ | — | Open **System → AI Console** and request AI proposals. |
+| `ai:approve` | ✓ | ✓ | — | — | — | Approve or reject AI proposals; applying one also needs the permission its change requires (for example `findings:triage` for a triage proposal). Person only. |
+| **Permissions held** | 19 | 15 | 8 | 6 | 3 | |
+
+"Person only" means the route refuses a request made with an API token (§6.4). Some actions need two things: for example, applying an AI proposal needs `ai:approve` and the agent's own permission, and work that starts a scan is also checked against the license (§7.1).
+
+What the web app says about each role when you pick it:
+
+| Role | Hint shown in **Add user** | Takes a tester seat |
+|---|---|---|
+| Admin | Everything, including user management | Yes |
+| Lead | Runs projects, verifies targets, triages | Yes |
+| Tester | Runs approved scans and writes findings | Yes |
+| Developer | Reads and triages findings for their systems | No |
+| Client viewer | Read-only view of projects and reports | No |
+
+A tester seat is taken by every active user whose role holds `scans:run` (Admin, Lead, Tester). The license sets how many seats exist (§7.1).
+
+**Sources:** `api/app/rbac.py` (`Role`, `Permission`, `ROLE_PERMISSIONS`), `api/app/deps.py` (`require`, `require_human`), `api/app/routers/*.py` (permission dependencies), `api/app/routers/ai.py` (`apply_permission` check), `api/app/entitlements.py` (`SEAT_ROLES`), `web/src/features/users/UsersPage.tsx` (`ROLES`)
+
+### 6.2 Managing user accounts
+
+Rules the API enforces:
+
+- **Email** is unique and stored in lower case. **Password** is optional (at least 12 characters); an account without one signs in only through SSO and shows **Awaiting SSO** until it has.
+- **Seats:** adding, re-enabling or promoting a user into Admin, Lead or Tester is refused when all tester seats are in use (TS-21). Developers and client viewers are free.
+- **Sessions end on change:** a change of role or organization, disabling and re-enabling all end the user's sessions at once.
+- **Last administrator:** the last active Admin cannot be demoted, disabled or deleted, and nobody can demote, disable or delete themselves.
+- **Deletion only without history:** an account can be deleted only when no work record names it. Projects, targets, scans, findings, reports and settings record who created or approved them, and the database's foreign keys refuse the delete while any such row exists; RiftScope then answers that the account cannot be deleted and should be disabled instead. When the delete succeeds, the user's API tokens are deleted with it, findings assigned to it become unassigned, and the audit log keeps its entries (they name actors by email).
+- **No password reset:** an administrator cannot set or reset another user's password, and there is no unlock command (OI-08). Keep at least two administrators (HC-11).
+- **Audit:** `user.create`, `user.role_change`, `user.organization_change`, `user.activate`, `user.deactivate`, `user.delete`.
+
+These procedures need `users:manage` (Admin) and a signed-in person: API tokens are refused.
+
+#### P-USR-01 Add a user
+
+**Who:** Admin.
+**When:** a person needs access.
+**Before you start:** for a client viewer, the organization exists (P-USR-05) and the license includes client viewer accounts (Professional or above).
+
+**Steps:**
+
+1. Open **Govern → Users** and select **Add user**.
+2. Enter **Email** and, optionally, **Name**. Choose the **Role**; for **Client viewer**, also choose the **Organization**.
+3. Enter a **Password** of at least 12 characters, or leave it blank for an SSO-only account.
+4. Select **Add user**.
+
+**Verify:** the notice "<email> added as <role>" appears and the user is listed as **Active**. If you set a password, give it to the person through a secure channel and ask them to change it (account menu → **Change password**).
+**If it fails:** TS-21 (seat limit, client viewer not licensed, email exists).
+**Undo / rollback:** delete the account (P-USR-04) while it has no history, or disable it (P-USR-03).
+**Sources:** `api/app/routers/users.py` (`create_user`, `_organization_for`), `api/app/schemas.py` (`UserCreateIn`), `api/app/entitlements.py` (`assert_user_change`), `web/src/features/users/UsersPage.tsx`
+
+#### P-USR-02 Change a user's role
+
+**Who:** Admin.
+**When:** a person's duties change.
+**Before you start:** check that a seat is free if the new role is Admin, Lead or Tester.
+
+**Steps:**
+
+1. Open **Govern → Users**.
+2. In the user's row, open the role menu (labelled **Role for <email>**) and choose the new role.
+3. If the new role is **Client viewer**, the dialog **Make <email> a client viewer** opens: choose the **Organization** and select **Change role**.
+
+**Verify:** the row shows the new role; the notice says their existing sessions were signed out; the audit log shows `user.role_change`.
+**If it fails:** TS-21.
+**Undo / rollback:** choose the previous role again.
+**Sources:** `api/app/routers/users.py` (`update_user`), `web/src/features/users/UsersPage.tsx`
+
+#### P-USR-03 Disable or re-enable an account
+
+**Who:** Admin.
+**When:** a person leaves, is suspended, or returns. Disabling is the normal way to remove access, because most accounts cannot be deleted.
+**Before you start:** none.
+
+**Steps:**
+
+1. Open **Govern → Users** and open **Actions for <email>** in the user's row.
+2. Select **Disable account…**, read the dialog **Disable <email>?** and select **Disable account**. To give access back, select **Re-enable account** instead.
+
+**Verify:** the row shows **Disabled** (or **Active**); the audit log shows `user.deactivate` (or `user.activate`). A disabled user's sessions and API tokens stop working at once.
+
+> **Warning:** Re-enabling an account also turns its unrevoked, unexpired API tokens back on. Revoke them first if they may be compromised (P-USR-08).
+
+**If it fails:** TS-21 (last active admin, or yourself).
+**Undo / rollback:** re-enable or disable again.
+**Sources:** `api/app/routers/users.py` (`update_user`), `api/app/api_tokens.py` (`authenticate`), `web/src/features/users/UsersPage.tsx`
+
+#### P-USR-04 Delete an account
+
+**Who:** Admin.
+**When:** an account was created by mistake or never did more than sign in.
+**Before you start:** accept that the delete will be refused if any project, target, scan, finding, report or setting names the account; disable it instead (P-USR-03).
+
+**Steps:**
+
+1. Open **Govern → Users**, open **Actions for <email>** and select **Delete user…**.
+2. Read the dialog **Delete <email>?** and select **Delete user**.
+
+**Verify:** the user is no longer listed; the audit log shows `user.delete`; the email can be used again.
+**If it fails:** the notice "User not deleted" with `This account is recorded on work in RiftScope (projects, targets, scans, findings, reports or settings), so it cannot be deleted. Disable it instead.`; see TS-21.
+**Undo / rollback:** none: add the user again (P-USR-01). Earlier audit entries still name the old account by email.
+**Sources:** `api/app/routers/users.py` (`delete_user`, `_HAS_HISTORY`), `web/src/features/users/UsersPage.tsx`
+
+### 6.3 Organizations and client viewers
+
+An **organization** is a client you run projects for. Projects belong to an organization.
+
+- **Staff roles** (Admin, Lead, Tester, Developer) see every organization and cannot be assigned to one: the API refuses with `Only a client viewer is assigned to an organization`.
+- A **client viewer** belongs to exactly one organization and sees only that organization's projects, findings, reports and documents, with the organization's notes hidden. Scoping fails closed: a client viewer with no organization sees nothing, and **Govern → Users** marks it **No organization — sees nothing**.
+- Creating a client viewer, or changing a user into one, needs the license feature `client_portal` (Professional or above). SSO auto-provisioning never creates a client viewer.
+- Moving a client viewer to another organization ends its sessions.
+- The number of organizations is limited by the license (`organizations`: 1 on Community and Standard). Names are unique. **Govern → Organizations** can add organizations only; renaming is possible through `PATCH /api/organizations/{org_id}`, and there is no delete.
+
+#### P-USR-05 Add an organization
+
+**Who:** Admin (`orgs:manage`).
+**When:** before opening projects for a new client, or before adding its client viewers.
+**Before you start:** the license allows another organization.
+
+**Steps:**
+
+1. Open **Govern → Organizations** and select **Add organization**.
+2. Enter **Name** and, optionally, **Notes** (never shown to client viewers).
+3. Select **Add organization**.
+
+**Verify:** the organization is listed; the audit log shows `organization.create`.
+**If it fails:** `An organization with that name exists`, or a limit refusal naming `organizations` (TS-21).
+**Undo / rollback:** there is no delete. Rename it through the API if it was misnamed.
+**Sources:** `api/app/routers/organizations.py`, `api/app/scoping.py`, `web/src/features/organizations/OrganizationsPage.tsx`
+
+#### P-USR-06 Move a client viewer to another organization
+
+**Who:** Admin.
+**When:** a client contact changes organization, or was assigned to the wrong one.
+**Before you start:** the target organization exists.
+
+**Steps:**
+
+1. Open **Govern → Users**, open **Actions for <email>** and select **Change organization…**.
+2. In **Organization for <email>**, choose the **Organization** and select **Save**.
+
+**Verify:** the row shows the new organization; the audit log shows `user.organization_change`; the user must sign in again.
+**If it fails:** TS-21.
+**Undo / rollback:** repeat with the previous organization.
+**Sources:** `api/app/routers/users.py` (`update_user`), `web/src/features/users/UsersPage.tsx` (`AssignOrganizationDialog`)
+
+### 6.4 API tokens
+
+A personal API token (`Authorization: Bearer rs_…`) lets a script or pipeline act as its owner.
+
+What a token **can** do: everything its owner's role allows at the time of each request (a role change applies at once). A **Read-only** token can make only `GET`, `HEAD` and `OPTIONS` requests. A request that carries only a token, and no session cookie, needs no CSRF header.
+
+What a token **cannot** do: the routes below need a signed-in person and answer `This action needs a signed-in person: API tokens cannot approve or grant`:
+
+- approve or reject a scan; approve a schedule or run it now; approve a function catalog for a Focus scan;
+- approve an ownership letter (for one target, or shared by a project);
+- grant destructive-testing authorization; accept a risk on a finding;
+- approve, reject or promote an AI proposal; resume scanning after the kill switch;
+- create, change or delete users; create API tokens; change a password; delete a project.
+
+Lifecycle:
+
+- A token is `rs_` and 43 random characters, shown **once** when created. RiftScope stores only its SHA-256 hash and a display prefix (`rs_` and 8 characters).
+- Expiry: 30 days, 90 days (default), 180 days or 1 year (the maximum); at most 25 active tokens per user.
+- Creating a token needs the license feature `api_tokens` (Standard or above); tokens already created keep working if the license lapses.
+- A token stops when it is revoked, when it expires, and while its user is disabled. It keeps working after a password change, a lockout, or `RS_PASSWORD_LOGIN_ENABLED=false`. It does not depend on `RS_SECRET_KEY`.
+- Audit: `api_token.create` and `api_token.revoke` (name and prefix, never the token); every action made with a token carries `via_token` with the prefix in its audit details.
+
+#### P-USR-07 Create an API token
+
+**Who:** any signed-in user, for themselves.
+**When:** a pipeline or monitoring check needs API access.
+**Before you start:** a license with `api_tokens`. For monitoring the scan monitor, the owner needs `scans:run`; a dedicated account with that role takes a tester seat.
+
+**Steps:**
+
+1. Open **Account menu** → **API tokens** and select **Create token**.
+2. Enter **Name** (where it will be used), choose **Expires after**, and tick **Read-only** unless the pipeline must change something.
+3. Select **Create token**.
+4. In **Copy your token now**, copy the token and store it in your secret store.
+
+**Verify:** the token is listed under **Your tokens** as active; `curl -fsS -H "Authorization: Bearer <token>" <base-url>/api/auth/me` returns your account.
+**If it fails:** `You already have 25 active tokens; revoke one first`, or a feature refusal (TS-21).
+**Undo / rollback:** revoke it (P-USR-08).
+**Sources:** `api/app/api_tokens.py`, `api/app/routers/api_tokens.py`, `api/app/deps.py` (`require_human`), `api/app/main.py` (`csrf_and_headers`), `web/src/features/account/ApiTokensPage.tsx`
+
+#### P-USR-08 Review and revoke API tokens
+
+**Who:** any user for their own tokens; Admin (`users:manage`) for everyone's.
+**When:** monthly review, when a person leaves, or when a token may have leaked.
+**Before you start:** none.
+
+**Steps:**
+
+1. Open **Account menu** → **API tokens**. Admins also see **Other users' tokens**, with owner, access, status, expiry and last use.
+2. Select **Revoke** on the token, then **Revoke token** in the dialog.
+
+**Verify:** the token shows as revoked; a request with it answers `401` with `Invalid, expired or revoked API token`; the audit log shows `api_token.revoke`.
+**If it fails:** `API token not found` means it belongs to someone else and you are not an Admin.
+**Undo / rollback:** none: a revoked token cannot be restored; create a new one.
+**Sources:** `api/app/routers/api_tokens.py` (`list_all_tokens`, `revoke_token`), `api/app/api_tokens.py` (`authenticate`), `web/src/features/account/ApiTokensPage.tsx`
+
+### 6.5 Sign-in security
+
+- **Passwords** are hashed with Argon2 and must have at least 12 characters.
+- **Lockout:** after `RS_MAX_FAILED_LOGINS` (10) failed sign-ins the account is locked for `RS_LOCKOUT_MINUTES` (15). Failures are counted atomically, and wrong current passwords in **Change password** count too. A locked account answers exactly like a wrong password (`Invalid email or password`), and **Change password** answers `Too many wrong attempts. Try again later.` The lock ends only when the time has passed; there is no manual unlock (OI-08). SSO sign-in and API tokens are not affected by the lock.
+- **Sessions:** a signed token (HS256, keyed with `RS_SECRET_KEY`) in the `HttpOnly`, `SameSite=Lax` cookie `rs_session`, valid for `RS_SESSION_TTL_MINUTES` and `Secure` behind https. Each user has a session version: signing out (which ends the user's sessions on every device), a password change (which ends every other session), a role or organization change, disabling and re-enabling all raise it, and every older session then answers `Session is no longer valid`. Rotating `RS_SECRET_KEY` ends every session of every user (§9.7).
+- **CSRF:** every request that changes something and carries the session cookie must send the header `X-RiftScope-CSRF: 1`; the web app does this.
+- **Audit:** `auth.login` (with `method` `password` or `sso`), `auth.login_failed`, `auth.lockout`, `auth.logout`, `user.password_change`, `user.sso_link`. The recorded address comes from `X-Real-IP` (§5.3).
+
+#### P-USR-09 End a user's sessions
+
+**Who:** Admin.
+**When:** a device is lost, a session may be stolen, or access must stop at once.
+**Before you start:** if the account itself is compromised, also plan to revoke its API tokens (P-USR-08), which sessions do not cover.
+
+**Steps:**
+
+1. Disable the account (P-USR-03, **Disable account…**). All of its sessions end.
+2. If the person should keep access, select **Re-enable account**. They sign in again.
+
+**Verify:** the audit log shows `user.deactivate` (and `user.activate`); the user's next request in an old session answers `Session is no longer valid`.
+**If it fails:** you cannot do this to yourself; sign out instead, which ends your sessions on every device.
+**Undo / rollback:** not applicable.
+**Sources:** `api/app/security.py`, `api/app/sessions.py`, `api/app/deps.py` (`get_current_user`), `api/app/routers/auth.py` (`login`, `logout`, `change_password`, `_record_failed_login`), `api/app/routers/users.py` (`update_user`), `api/app/main.py` (`csrf_and_headers`)
+
+## 7. Licensing
+
+### 7.1 License concepts
+
+RiftScope is licensed by **edition**, **term** and **limits**. A license is a vendor-signed document that RiftScope verifies offline; there is no license server. The full feature list is in `docs/licensing.md`; field-level formats are in US-TSD §6.
+
+| | Community | Standard | Professional | Enterprise |
+|---|---|---|---|---|
+| License | none | signed | signed | signed |
+| Tester seats (default) | 2 | 5 | 10 | unlimited |
+| Active targets (default) | 5 | 50 | 250 | unlimited |
+| Concurrent scans (default) | 1 | 2 | 4 | unlimited |
+| Organizations (default) | 1 | 1 | unlimited | unlimited |
+| Adds | scanning with the built-in checks, reports (watermarked) | unwatermarked reports, authenticated scanning, Nuclei, ZAP, destructive testing, schedules, API tokens, notifications, definition updates | Focus scans, issue-tracker sync, model-backed AI, SSO provisioning, client viewers | the Mobile module (an add-on for Standard and Professional) |
+
+A license's own `limits` replace the defaults; `0` means unlimited. **Terms** are `subscription` (use and updates until the expiry date), `perpetual` (use never ends; updates until the date in the license), `trial` (reports watermarked whatever the edition) and `engagement` (a short license for one assessment).
+
+| License state | Shown on **Licensing & Offline** | Edition in force |
+|---|---|---|
+| No license | **Unlicensed** | Community |
+| Valid | **Licensed** | The license's |
+| Grace: expired, within `grace_days` (14 unless the license says otherwise) | **Grace period** | The license's |
+| Expired past grace | **Expired** | Community |
+| Invalid: bad signature, malformed, or bound to another installation | **Invalid** | Community |
+| Activation required and the 30 days are over | **Not activated** | Community |
+
+Rules that always hold:
+
+- The authorization gate, the kill switch, every other safety control, and signing in are never gated by the license.
+- Limits stop additions only. Nothing that exists is removed or locked when a license lapses or a limit is lowered; data stays readable and exportable.
+- The license is checked wherever work starts: planning, approving, a queued scan starting, a schedule firing, a retest. A refused action answers `403` with `code` `feature`, `limit` or `entitlement`.
+- **Trust:** a license verifies only against a trusted vendor key: the keys built into the image (`api/vendor-keys/`), else `RS_VENDOR_PUBLIC_KEY`, else (development mode only) the development key. With no trusted key, no license installs and RiftScope runs as Community.
+- **Installation ID:** created once and kept in the database (`rsi_` and 32 hex digits), shown under **This installation**. A license with an `instance` works only on that installation. Restoring the database keeps the ID; a fresh database gets a new one, and a bound license then reads as invalid (§9.5).
+- **Clock:** expiry is judged against the later of today's date and the latest date this installation has ever seen. Setting the clock back does not revive a license; setting it forward by mistake moves that date forward for good (HC-21).
+
+**Sources:** `api/app/entitlements.py` (`EDITION_FEATURES`, `EDITION_LIMITS`, `current`, `assert_user_change`), `api/app/offline/license.py` (`verify`, `GRACE_DAYS`, `ACTIVATION_GRACE_DAYS`), `api/app/offline/service.py` (`observe_date`, `installation_id`, `verify_license`), `api/app/offline/trust.py`, `docs/licensing.md`, `web/src/features/system/OfflinePage.tsx` (`STATE`)
+
+### 7.2 Installing a license
+
+A license arrives as a `.riftlicense` file (at most 64 KB) or as a **license key** (`RSK1-…`), the same signed document as text. An activation key from the vendor is installed the same way. The install is refused when the document does not verify, is malformed, is bound to another installation, has already expired, or was issued before the license already installed (an older license cannot replace a newer one). There is no command to uninstall a license.
+
+#### P-LIC-01 Install a license
+
+**Who:** Admin (`system:manage`).
+**When:** after installation, and whenever the vendor sends a new license.
+**Before you start:** check 6 of P-INS-06 shows a trusted vendor key; if the license will be bound, the vendor has your **Installation ID**.
+
+**Steps:**
+
+1. Open **System → Licensing & Offline**.
+2. In the panel **License**, select **Install license**.
+3. Select **Upload file** and choose the `.riftlicense` file, or select **Paste a license key**, paste the key into **License key** and select **Install**.
+
+**Verify:** the panel shows **Licensed** (or **Grace period**) with the **Edition**, **Term**, **Organization**, **License ID**, **Issued**, **Expires** and **Updates until**; **Bound to** shows this installation for a bound license; the audit log shows `license.install`.
+**If it fails:** the notice "Rejected" with the reason; see TS-22 (document refused) and TS-23 (key refused).
+**Undo / rollback:** none; install a license issued on the same day or later to replace it.
+
+To install through the API instead (for example during an automated installation), sign in with a cookie jar and send the file:
+
+```bash
+curl -fsS -c rs-cookies -H 'X-RiftScope-CSRF: 1' -H 'Content-Type: application/json' \
+  -d '{"email":"<admin-email>","password":"<admin-password>"}' <base-url>/api/auth/login > /dev/null
+curl -fsS -b rs-cookies -H 'X-RiftScope-CSRF: 1' -F "file=@<license>.riftlicense" <base-url>/api/system/license
+rm rs-cookies
+```
+
+Send `-F "key=<RSK1-key>"` instead of the file for a license key. The cookie file holds a valid session until you delete it.
+
+**Sources:** `api/app/routers/offline.py` (`install_license`), `api/app/offline/service.py` (`install_license`, `install_license_key`), `api/app/offline/license.py` (`MAX_LICENSE_BYTES`), `api/app/routers/auth.py` (`login`), `api/app/main.py` (`csrf_and_headers`), `web/src/features/licensing/InstallLicense.tsx`, `web/src/features/system/OfflinePage.tsx`
+
+### 7.3 Activation
+
+A license issued with activation required works fully for **30 days** from the day it was first installed on this installation (counted against the clock high-water date). After that the installation runs as Community until the license is bound to it; nothing is lost meanwhile. A license that is already bound (issued for this installation ID) needs no activation. While activation is pending, **Licensing & Offline** shows the panel **Activate** with the days left.
+
+#### P-LIC-02 Activate offline
+
+**Who:** Admin (`system:manage`), with the vendor.
+**When:** a license that requires activation is installed, and the installation cannot reach the Update Server.
+**Before you start:** the license is installed (P-LIC-01).
+
+**Steps:**
+
+1. Open **System → Licensing & Offline**. In the panel **Activate**, step 1 shows the **Activation request** (`RSR1-…`). Copy it, or select **Download**.
+2. Send the request to your vendor by any channel. It is not secret; it carries the license ID, the installation ID, the organization, the RiftScope version and the date.
+3. When the vendor sends the activation key, paste it into **Activation key** (step 3 of the panel) and select **Install**.
+
+**Verify:** the panel **Activate** disappears; the license shows **Licensed** and **Bound to** this installation; the audit log shows `license.install`.
+**If it fails:** TS-22, TS-23. The request is also available as `GET /api/system/license/activation`.
+**Undo / rollback:** not applicable.
+**Sources:** `api/app/offline/service.py` (`activation`, `activation_request`), `api/app/routers/offline.py` (`license_activation`), `api/app/offline/licensekey.py`, `web/src/features/licensing/ActivationPanel.tsx`, `docs/licensing.md` (§8.2)
+
+#### P-LIC-03 Activate online
+
+**Who:** Admin (`system:manage`).
+**When:** a license that requires activation is installed, and the installation may contact the vendor.
+**Before you start:**
+- `RS_UPDATE_SERVER_URL` is set to the vendor's `https://` address and `RS_AIR_GAPPED` is not `true` (not the case on the shipped Coolify and air-gapped files: TS-26).
+- The `api` container can reach that host on port 443.
+- The license is installed (P-LIC-01).
+
+**Steps:**
+
+1. Open **System → Licensing & Offline**. In the panel **Activate**, select **Activate online**. RiftScope registers this installation with the Update Server (this takes one of the license's installation seats) and installs the bound license the server returns, verified locally. It sends the license, the installation ID and the RiftScope version; nothing about targets, scans or findings.
+
+**Verify:** the license shows **Licensed** and **Bound to** this installation; the audit log shows `license.activate_online`.
+**If it fails:** the error appears under the button; see TS-24.
+**Undo / rollback:** not applicable. To free the installation seat, ask the vendor to release the registration.
+**Sources:** `api/app/offline/online.py` (`activate`, `register`, `_refusal`), `api/app/routers/offline.py` (`activate_license_online`), `web/src/features/licensing/ActivationPanel.tsx`
+
+### 7.4 Renewal and expiry
+
+What happens as a license runs out:
+
+| When | What you see | What changes |
+|---|---|---|
+| Activation pending, 7 days or fewer left | Banner: "The <edition> license is not activated: <n> days left, then RiftScope runs as Community." | Nothing yet |
+| After the expiry date, within grace | **Grace period**; banner "The <edition> license has expired: <n> days of grace left, then RiftScope runs as Community." | Nothing yet |
+| After grace | **Expired**; banner "The license has expired: running as Community." | Community features and limits apply to new work. Existing users, targets, tokens, channels and data stay; additions beyond Community limits are refused. |
+| After the update end date (`updates.until`, or the expiry date when the license has none) | **Updates until** in the past | Definitions freeze: newer releases are refused, installed ones stay in use (§8.1). |
+
+#### P-LIC-04 Renew a license
+
+**Who:** Admin (`system:manage`).
+**When:** before the expiry date or the update end date.
+**Before you start:** the vendor has issued the renewal.
+
+**Steps:**
+
+1. If the vendor sent a file or key, install it (P-LIC-01). For an installation activated offline, the vendor sends a fresh activation key, installed the same way.
+2. If the installation uses the Update Server, select **Check for updates** (P-DEF-01) instead: the check asks for the license again and installs a renewed one.
+
+**Verify:** **Expires** and **Updates until** show the new dates and the state is **Licensed**. After a check, the panel says "The vendor's current license for this installation arrived with the check and was installed."
+**If it fails:** TS-22 (an older license is refused), TS-31 (check failed).
+**Undo / rollback:** not applicable.
+**Sources:** `api/app/offline/service.py` (`install_license`), `api/app/offline/updates.py`, `api/app/entitlements.py` (`current`), `web/src/features/licensing/notice.ts` (`licenseNotice`), `web/src/features/system/OfflinePage.tsx`, `docs/licensing.md` (§5, §8.2)

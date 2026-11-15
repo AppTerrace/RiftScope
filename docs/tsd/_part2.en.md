@@ -317,13 +317,13 @@ RiftScope's containers speak plain HTTP to each other. TLS for users is terminat
 | Users and access | `user.create`, `user.delete`, `user.role_change`, `user.organization_change`, `user.activate`, `user.deactivate`, `user.password_change`, `user.sso_link`, `api_token.create`, `api_token.revoke`, `organization.{create,update}` |
 | Projects and authorization | `project.{create,update,activate,close,delete}`, `project.roe_upload`, `project.destructive_authorize`, `project.destructive_revoke` |
 | Targets and verification | `target.{create,update,delete,ready}`, `target.verify.{dns_txt,well_known}`, `target.verify.letter_upload`, `target.verify.letter_approve`, `target.verification_revoke`, `target.preflight.{allowed,blocked}`, `target.auth.{update,clear,test}`, `target.scan_settings.update` |
-| Scans | `scan.{plan,approve,reject,stop,blocked,executed,scheduled}`, `schedule.{create,update,approve,enable,disable,delete}`, `scan_preset.{create,update,delete}`, `killswitch.engage`, `killswitch.resume` |
+| Scans | `scan.{plan,approve,reject,queued,start,stop,blocked,killed,cancelled,interrupted,executed,scheduled}`, `schedule.{create,update,approve,enable,disable,delete,skip,missed,error}`, `scan_preset.{create,update,delete}`, `killswitch.engage`, `killswitch.resume` |
 | Scan configuration | `scan_settings.update`, `scan_settings.apk_rule`, `scan_settings.apk_rule_reset`, `scan_config.{import,revert}`, `header_rule.{add,update,reset,delete}`, `wordlist.{add,bulk_add,toggle,default_toggle,delete}`, `nuclei_templates.{upload,remove}` |
-| Findings | `finding.{update,manual_create,severity_confirm,risk_accept,risk_acceptance_expired,compliance_map}`, `finding.{retest_start,retest_done,retest_result}`, `finding.{issue_create,issue_unlink,issue_close_comment,fix_claimed_by_tracker}`, `suppression_rule.{create,update,delete}`, `resolution.promote` |
+| Findings | `finding.{update,manual_create,severity_confirm,reopened,risk_accept,risk_acceptance_expired,risk_acceptance_ended,compliance_map}`, `finding.{suppressed_by_rule,suppression_released}`, `finding.{retest_start,retest_done,retest_result}`, `finding.{issue_create,issue_unlink,issue_close_comment,fix_claimed_by_tracker}`, `suppression_rule.{create,update,delete}`, `resolution.promote` |
 | Specifications and reports | `spec.ingest`, `spec.approve`, `function.decide`, `report.generate` |
-| Licensing and definitions | `license.install`, `license.activate_online`, `bundle.import`, `definitions.{check,install,revoked}`, `updates.settings` |
+| Licensing and definitions | `license.install`, `license.activate_online`, `bundle.import`, `definitions.{check,install,reject,revoked}`, `updates.settings` |
 | AI and APK | `ai.{propose,approve,reject}`, `apk.analyze`, `apk.deep_analysis`, `apk.review.apply` |
-| Integrations | `notification_channel.{create,update,delete,test}`, `tracker.{connect,disconnect}` |
+| Integrations | `notification_channel.{create,update,delete,test}`, `tracker.{connect,update,disconnect}` |
 
 #### 7.6.2 Entry content
 
@@ -790,3 +790,57 @@ Each decision records what the sources say. Where the sources record no alternat
 **Consequences.** Safety and licensing are independent, and `tests/test_entitlements.py` fails when a state-changing route has no licence decision.
 
 **Sources:** `docs/licensing.md` (§1 Principles), `README.md` (Licensing), `api/app/entitlements.py`, `api/app/scanning/dispatch.py` (`_start_refusal`), `docs/review-2026-11-12.md` (§5, L1)
+
+## 10. Known limitations and planned work
+
+Every entry was checked against the code at commit `814d332`. Where a review document lists a limitation that the code has since removed, the entry is left out and the stale statement is logged in Appendix C. Items in §10.2 are not available in this version and must not appear in procedures.
+
+### 10.1 Limitations of the documented build
+
+| LIM-NN | Limitation or planned item | Impact | Status | Sources |
+|---|---|---|---|---|
+| LIM-01 | The four destructive check classes (active SQL injection, brute force, command injection, file-upload abuse) are stubs | A destructive scan sends no destructive traffic and produces no findings for those classes; the plan and timeline say so | As built, by design (`DEC-06`) | `api/app/scanning/destructive.py`, `api/tests/test_destructive.py` |
+| LIM-02 | Inside an HTTPS `CONNECT` tunnel the egress proxy enforces host, port, window and address only, not methods, excluded paths or the request budget | A target's excluded paths do not bind Nuclei or ZAP over HTTPS; unsafe-method Nuclei templates are held back by the template screen instead | As built | `api/app/scanning/egress_proxy.py`, `api/app/scanning/nuclei_screen.py`, `docs/REVIEW.md` (§3) |
+| LIM-03 | No network-layer confinement of the scan executor is shipped | If an engine opened a connection outside the proxy, only a host firewall would stop it; the operator must provide one | As built; recommended to operators | `deploy/README.md` (Network posture), `docs/review-2026-11-12.md` (§5 "Still open") |
+| LIM-04 | The kill switch and Stop reach scans run by an external worker within one poll interval, not at the next request | Up to `RS_SCAN_POLL_SECONDS` (default 2 s) of further traffic after a halt | As built | `api/app/scanning/killswitch.py`, `deploy/README.md` (Running scans in a separate worker) |
+| LIM-05 | Findings are stored when a run ends, not per stage | An executor killed outright loses the findings of its running scans; the request log and recorded stages remain | As built | `deploy/README.md`, `docs/scanner-review-2026-11-13.md` (§0) |
+| LIM-06 | The per-target rate limit is per process | The API (retests, test logins) and each worker pace a target separately; Nuclei and ZAP pace themselves | As built | `api/app/scanning/target_rate.py` |
+| LIM-07 | Retests, test logins and ownership checks run in the API process, also when an external worker runs scans | The API container also sends traffic to targets and needs the same firewall allowances; a retest in progress ends when the API restarts | As built (`OI-P2-09`) | `api/app/routers/findings.py` (retest thread), `api/app/scanning/retest.py`, `api/app/routers/targets.py` |
+| LIM-08 | Schedules are in UTC only | Operators convert local times by hand | As built | `api/app/scanning/schedules.py`, `docs/REVIEW.md` (§3) |
+| LIM-09 | The crawl reads links from HTML, `robots.txt` and sitemaps and executes no JavaScript | Pages reachable only through script are not crawled | As built | `api/app/scanning/crawl.py` |
+| LIM-10 | Risk acceptances and false-positive rules expire in the hourly sweep | An expired acceptance or rule stays in force for up to an hour | As built | `api/app/sweeps.py`, `docs/REVIEW.md` (§3) |
+| LIM-11 | The licence clock high-water mark cannot be reset from the UI | A clock that once jumped forward by mistake stays binding until `system_state.clock_high_water` is cleared in the database | As built | `api/app/offline/service.py`, `docs/REVIEW.md` (§3) |
+| LIM-12 | Rotating `RS_SECRET_KEY` has no re-encryption path | All sessions end; stored target credentials, webhook secrets and tracker tokens must be entered again; the installation registers with the Update Server again | As built | `api/app/crypto.py`, `api/app/offline/online.py` |
+| LIM-13 | Behind an outbound HTTP proxy, connections are sent by host name and cannot be pinned to the vetted address; the TLS check cannot run | DNS-rebinding protection depends on the outbound proxy; TLS findings are reported as not finished | As built | `api/app/scanning/transport.py` (`_outbound_proxy_applies`), `api/app/outbound.py` |
+| LIM-14 | The audit client address is the address nginx accepted the connection from | Behind a second proxy in front of nginx, every audit address is that proxy's, unless nginx is configured with `set_real_ip_from` (the shipped configuration is not) | As built | `api/app/deps.py` (`client_ip`), `deploy/nginx.conf`, `docs/REVIEW.md` (§3) |
+| LIM-15 | The audit chain is unkeyed and not anchored outside the database | An attacker with the schema owner's database access can rewrite the log undetectably | As built (`OI-P2-02`) | `api/app/audit.py`, `api/alembic/versions/0002_phase1_engagement_authorization_core.py` |
+| LIM-16 | jadx and apktool downloads are not checksum-verified at build; the MobSF image is pulled as `latest` | Supply-chain integrity of those components rests on the download source | As built (`OI-P2-07`) | `api/Dockerfile`, `deploy/Dockerfile.api`, `compose.yaml`, `docs/scanner-review-2026-11-13.md` (§0) |
+| LIM-17 | No metrics endpoint and no structured logs | Monitoring uses `/api/health`, `/api/system/scan-monitor` and plain-text logs | As built | `api/app/main.py`, `api/app/routers/health.py` |
+| LIM-18 | One API process uses one CPU core | Beyond about 300 concurrent users, more API containers are needed, with `RS_BACKGROUND_JOBS=false` on all but one | As built | `docs/load-test-2026-11-13.md` (§8), `deploy/README.md` (Capacity of the API process) |
+| LIM-19 | Deactivating a user does not revoke their API tokens | Reactivating the user makes every unexpired, unrevoked token work again | As built (`OI-P2-01`) | `api/app/routers/users.py`, `api/app/api_tokens.py` (`authenticate`) |
+| LIM-20 | A full (not read-only) API token of an `Admin` can change configuration that is not an approval or grant | A leaked Admin token can, for example, change scan configuration or notification channels | As built | `api/app/deps.py` (`require_human`), `docs/REVIEW.md` (§3) |
+| LIM-21 | The definition packages `remediation-kb` and `taxonomy`, and the kinds `PageSignatureSet`, `CheckCatalog`, `SecretPatternSet` and `LibrarySignatureSet`, are recognised but not read | What they describe is still built into the code; such content installs without effect | As built | `api/app/offline/packages.py` (`SUPPORTED`), `api/app/offline/defs.py` |
+| LIM-22 | Integrations were not exercised against real services: Jira and GitHub sync, SMTP with implicit TLS (port 465), the AI providers, OIDC against an identity provider, two workers at once | Behaviour against those services rests on documentation and fakes | Open verification gap | `docs/REVIEW.md` (§3), `.github/workflows/ci.yml` |
+| LIM-23 | `api/vendor-keys/` holds no key at commit `814d332` | An image built from this tree trusts only `RS_VENDOR_PUBLIC_KEY`, or nothing (Community); release images must add the vendor key | Release step | `api/vendor-keys/README.md`, `api/app/offline/trust.py`, `docs/review-2026-11-12.md` (§5 "Still open") |
+| LIM-24 | The root `compose.yaml` defaults `RS_ENV` to `development` | The production checks on the secret key and the vendor key apply only when the operator sets `RS_ENV`; the offline and Coolify files set `production` | As built | `compose.yaml`, `api/app/config.py` (`is_development`) |
+| LIM-25 | In embedded mode (the default, and the offline and Coolify files) restarting the API ends running scans | They are marked failed (interrupted) at the next start; queued scans are kept | As built (`DEC-03`) | `deploy/README.md` (Running scans in a separate worker), `api/app/main.py` (`_startup_sync`) |
+| LIM-26 | Document uploads are read whole into memory and typed by the declared `Content-Type` | Up to 15 MB per upload in memory; a file's content is not checked against its declared type | As built (`OI-P2-14`) | `api/app/documents.py`, `docs/REVIEW.md` (§3) |
+| LIM-27 | A lost executor's running scans are closed out, not taken over by another executor | The scan must be planned and approved again | As built | `api/app/scanning/monitor.py`, `docs/REVIEW.md` (§3, "Not started") |
+
+### 10.2 Planned or proposed work (not in this version)
+
+| LIM-NN | Limitation or planned item | Impact | Status | Sources |
+|---|---|---|---|---|
+| LIM-28 | Administrator rollback and pinning of definition releases (requirements ACT-06, UPD-10) | A vendor revocation falls back to the newest retained release, but an administrator cannot choose a release | Planned: pinning in Phase 3 | `/home/user/UpdateServer/docs/requirements/scan-definitions-and-updates.md` (§12), `api/app/offline/packages.py` |
+| LIM-29 | Definition provenance on scans, APK analyses, findings and reports (AUD-02, UI-04) | A finding does not record which definition releases produced it | Planned: Phase 1 remainder | Requirements §12 (status note), `api/app/models.py` |
+| LIM-30 | Finding continuity across definition updates (requirements §7.10) | Not guaranteed by a dedicated mechanism yet | Planned: Phase 1 remainder | Requirements §12 (status note) |
+| LIM-31 | Deltas, staged rollout with automatic pause, an urgent release path and approval mode for definition updates | Each update is a full package; every eligible installation receives a release at once | Planned: Phase 3 | Requirements §12; `/home/user/UpdateServer/README.md` ("Not built yet") |
+| LIM-32 | Separate key roles and key lists for definition packages (PKG-09); KMS-held keys on the Update Server | v2 packages verify against the same vendor keys as licences | Planned: Phase 3 | Requirements §12; `/home/user/UpdateServer/README.md` ("Not built yet"); `api/app/offline/packages.py` |
+| LIM-33 | Automatic CVE ingestion (NVD, CVE List, OSV) on the Update Server | The `cve-db` package is built from uploaded records; its freshness depends on the vendor's process | Planned (Update Server) | `/home/user/UpdateServer/README.md` ("Not built yet") |
+| LIM-34 | KEV and EPSS enrichment, re-matching stored evidence, an on-premises mirror | Not available | Planned: Phase 4 | Requirements §12 |
+| LIM-35 | Time zones for schedules; a UI to test a tracker connection | See `LIM-08`; tracker settings are verified only when used | Not started | `docs/REVIEW.md` (§3, "Not started") |
+| LIM-36 | TLS termination in the scope proxy with a per-run CA; a crawl that renders JavaScript | Would close `LIM-02` and `LIM-09` | Proposed by the scanner review; not scheduled | `docs/scanner-review-2026-11-13.md` (§0, §5.5) |
+
+**Sources:** as listed per row
+
+<!-- APPENDIX-A -->
