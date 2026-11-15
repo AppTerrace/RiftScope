@@ -916,7 +916,7 @@ Inside a `CONNECT` tunnel the proxy sees host and port only. What keeps the engi
 
 Both engines run as subprocesses with a minimal environment and a private working directory that is removed afterwards; directories left by a killed process are removed when an executor starts (`api/app/workdirs.py`).
 
-**Traffic to targets outside this path.** Three API routes send traffic to a target from C-02 itself, even when C-03 executes scans: retests (`POST /api/findings/{id}/retest`, run in a thread of the API process), test logins (`POST /api/targets/{id}/auth/test`) and the well-known ownership check. All three pass the gate, the kill switch and the same egress policy (OI-03). MobSF (C-04) is not behind the scope proxy at all; the root layout isolates it on an internal network.
+**Traffic to targets outside this path.** Three API routes send traffic to a target from C-02 itself, even when C-03 executes scans: retests (`POST /api/findings/{id}/retest`, run in a thread of the API process), test logins (`POST /api/targets/{id}/auth/test`) and the well-known ownership check. Retests and test logins pass the gate, the kill switch and the same egress policy. The well-known check runs before the target is verified, so it passes neither the gate nor the kill switch; it applies only the address rules of §4.2 (OI-03, OI-RA-06). MobSF (C-04) is not behind the scope proxy at all; the root layout isolates it on an internal network.
 
 **Sources:** `api/app/scanning/policy.py`, `api/app/scanning/transport.py` (`ScopedHttpClient`, `_vet`, `pinned_send`, `RESOLVE_TTL`), `api/app/scanning/egress_proxy.py`, `api/app/scanning/proxy_thread.py`, `api/app/scanning/runner.py` (`build_context`, `_run_engines`), `api/app/scanning/engines.py`, `api/app/scanning/nuclei_screen.py`, `api/app/scanning/zap.py`, `api/app/scanning/settings.py`, `api/app/scanning/retest.py`, `api/app/routers/targets.py`, `api/app/verification.py`, `api/app/workdirs.py`
 
@@ -1021,7 +1021,7 @@ A model-backed mode is used only when the license includes `ai.models`; otherwis
 - `GET /api/ai/preview` shows the exact prompt a proposal would send and where it would go, without calling a model or storing anything.
 - `POST /api/ai/batch` proposes for many findings of a project, at most 50 per request (`BATCH_MAX`; the AI Console sends 25), each stored and decided on its own.
 - `GET /api/ai/oversight` (`audit:read`) lists, per proposal, who asked, which model answered and whether data left the installation, what was masked, and who decided what and when.
-- The AI layer has no code path to target traffic (§2.3.2).
+- The AI layer calls no code that sends target traffic (§2.3.2).
 
 **Sources:** `api/app/ai/service.py`, `api/app/ai/agents/` (all agents), `api/app/ai/providers/__init__.py`, `api/app/ai/providers/self_hosted.py`, `api/app/ai/providers/anthropic.py`, `api/app/ai/redaction.py`, `api/app/ai/prompts.py`, `api/app/routers/ai.py`, `api/app/config.py`, `api/app/entitlements.py` (`Feature.AI_MODELS`)
 
@@ -1577,7 +1577,7 @@ This section states, for each file RiftScope accepts or produces, what it checks
 - **Format.** JSON `{"payload": "<canonical JSON string>", "signature": "<base64 Ed25519 signature over payload>", "key_id": "<key ID>"}`. The payload holds `license_id`, `org`, `target_cap`, `modules`, `issued_at`, `expires_at`, `grace_days`, and, in `riftlicense/2`, `format`, `edition`, `term`, `limits`, `add_ons`, optional `instance`, `activation` and `updates` (`docs/licensing.md` §4).
 - **Verified.** Size at most 64 KB; the signature over the exact payload bytes against a trusted vendor key (§4.9); field types and sizes (`license_id` at most 100 characters, `org` at most 200, at most 32 limits each an integer from 0 to 2,000,000,000, at most 20 add-ons matching `^[a-z][a-z0-9_.-]{0,63}$`, `instance` matching `rsi_` and 32 lowercase hex digits, ISO dates); the binding to this installation; the state against the clock high-water date.
 - **Refused.** A signature that does not verify, or no trusted key; a malformed payload; a license bound to another installation; a license that is not currently valid; a license issued before the installed one.
-- **Tolerated.** Unknown payload fields; an unknown `edition` (read as a pre-edition license); unknown term, limit and add-on values (ignored when entitlements are computed); a far-future `expires_at` (the end of grace is clamped to the largest date).
+- **Tolerated.** Unknown payload fields; an unknown `edition` (read as a pre-edition license); an unknown term (read as `subscription`); unknown limit and add-on values (ignored when entitlements are computed); a far-future `expires_at` (the end of grace is clamped to the largest date).
 
 #### IF-38 License key (`RSK1-…`)
 
@@ -1682,7 +1682,7 @@ This section states, for each file RiftScope accepts or produces, what it checks
 
 ### Part A review open items (coordinator merges into Appendix C)
 
-Open items raised by the independent review of the front matter and §1–§6. Identifiers are temporary (`OI-RA-NN`); they are renumbered into the `OI-NN` sequence when this table is merged into Appendix C, and the references to them in §2.3.2, §3.4, §4.2, §4.8 and §6.2 are renumbered with them.
+Open items raised by the independent review of the front matter and §1–§6. Identifiers are temporary (`OI-RA-NN`); they are renumbered into the `OI-NN` sequence when this table is merged into Appendix C, and the references to them in §2.3.2, §3.4, §4.2, §4.4, §4.8 and §6.2 are renumbered with them.
 
 | ID | Type | Description | Sources | Suggested action |
 |---|---|---|---|---|
@@ -1691,5 +1691,6 @@ Open items raised by the independent review of the front matter and §1–§6. I
 | OI-RA-03 | Question | The module docstring of `app.verification` says the well-known file must equal the token (`== token`). `check_well_known` accepts any `200` answer whose body, cut to 4,096 characters, contains the token; the DNS check likewise accepts a TXT record that contains it | `api/app/verification.py` (`check_well_known`, `check_dns_txt`) | Security owner decides whether containment is intended; align the docstring or the check |
 | OI-RA-04 | Discrepancy | The module docstring of `app.offline.packages` lists the refusal checks with `schema` after `entitlement` and `downgrade`. `_install_one` checks `schema` right after `engine`, before `entitlement` and `downgrade`; §4.8 and IF-43 follow the code | `api/app/offline/packages.py` (`_install_one`) | Correct the docstring |
 | OI-RA-05 | Gap | `deploy/Dockerfile.api` builds from the repository root and copies `api/` whole, after it has created the virtual environment. The repository has no root `.dockerignore` (only `api/.dockerignore`, which applies when `api/` is the build context, as in `compose.yaml`). A local `api/.env` (the file `api/.env.example` describes for local development), `api/.venv` and `api/tests` are therefore copied into the deploy image: a local `.venv` is merged over the image's virtual environment, and the settings loader reads `/app/.env` for any `RS_*` value that the environment does not set | `deploy/Dockerfile.api`, `deploy/docker-compose.offline.yml`, `deploy/docker-compose.coolify.yml`, `api/.dockerignore`, `api/.env.example`, `api/app/config.py` (`Settings`) | Add a `.dockerignore` for the repository-root build context that excludes `.env`, `.venv` and `tests`; build release images from a clean checkout |
+| OI-RA-06 | Question | The kill switch does not stop well-known ownership checks. `_run_check` (`POST /api/targets/{id}/verify/well-known`) consults neither the kill switch nor the gate (the target is not verified yet) and applies only the address categories of `verification.address_allowed`, not the authorization window or the port scope. The kill switch is meant to halt all scanning (`engage_kill_switch`), and retests and test logins are refused while it is engaged | `api/app/routers/targets.py` (`_run_check`, `verify_well_known`), `api/app/verification.py` (`HttpxFetcher`, `address_allowed`), `api/app/routers/system.py` (`engage_kill_switch`) | Owner decides whether ownership checks are refused while the kill switch is engaged; record the decision |
 
 **Sources:** as listed per row
