@@ -705,3 +705,102 @@ def test_the_engine_screens_by_the_ports_the_scope_allows() -> None:
 
     assert scope_ports("https://app.example") == frozenset({443, 80})
     assert scope_ports("http://app.example:43800/x") == frozenset({43800, 80, 443})
+
+
+# ── A template written to a host outside the scope is not run ────────────────
+# Each case is what Nuclei 3.11.1 was seen to do, run against a proxy that
+# logs what it is asked: the paths marked OTHER_HOST went to the other host.
+
+OTHER_HOST_TEMPLATE = HTTP_TEMPLATE.replace(
+    '"{{BaseURL}}/"',
+    '"https://login.microsoftonline.com:443/{{Host}}/v2.0/.well-known/openid-configuration"',
+)
+
+
+def _with_path(path: str) -> str:
+    return HTTP_TEMPLATE.replace('"{{BaseURL}}/"', f'"{path}"')
+
+
+@pytest.mark.parametrize(
+    "path, why",
+    [
+        ("https://other.example/x", nuclei_screen.OTHER_HOST),
+        ("http://user:pw@other.example:8080/x", nuclei_screen.OTHER_HOST),
+        # Without a scheme Nuclei asks for the host over HTTPS.
+        ("//other.example/x", nuclei_screen.OTHER_HOST),
+        ("{{Scheme}}://other.example/x", nuclei_screen.OTHER_HOST),
+        ("http://[::1]:99/x", nuclei_screen.OTHER_HOST),
+        # A name made of the target's is still another host.
+        ("https://{{Host}}.s3.amazonaws.com/", nuclei_screen.OTHER_HOST),
+        ("http://other.example/?q={{BaseURL}}", nuclei_screen.OTHER_HOST),
+        # The target itself, however it is written.
+        ("{{BaseURL}}/x", None),
+        ("{{RootURL}}/x", None),
+        ("http://{{Host}}/x", None),
+        ("{{Scheme}}://{{ Hostname }}/x", None),
+        ("https://App.Example./x", None),
+        ("https://app.example:443/x", None),
+        # A URL further in is a value sent to the target, not a destination.
+        ("{{BaseURL}}/?next=https://other.example/", None),
+        ("{{BaseURL}}@other.example/x", None),
+        # Not known before the template runs: sent, and the scope proxy's to refuse.
+        ("{{url}}/x", None),
+        ("https://{{subdomain}}.other.example/x", None),
+        ("https://{{RDN}}/x", None),
+    ],
+)
+def test_a_template_for_a_host_out_of_scope_is_left_out(path, why) -> None:
+    assert nuclei_screen.judge(_with_path(path), host="app.example")[0] == why
+
+
+def test_the_host_is_checked_only_where_the_scan_names_one() -> None:
+    assert nuclei_screen.judge(OTHER_HOST_TEMPLATE)[0] is None
+    assert nuclei_screen.judge(OTHER_HOST_TEMPLATE, host="")[0] is None
+    # The scope's own spelling does not matter either.
+    own = _with_path("https://app.example/x")
+    assert nuclei_screen.judge(own, host="APP.example.")[0] is None
+
+
+def test_a_host_header_is_left_to_the_template() -> None:
+    """Over HTTPS Nuclei connects to the target and sends the header inside:
+    that is a test of the target, and it runs."""
+    raw = HTTP_TEMPLATE.replace(
+        '  - method: GET\n    path:\n      - "{{BaseURL}}/"\n',
+        "  - raw:\n      - |\n        GET / HTTP/1.1\n        Host: other.example\n\n",
+    )
+    assert "Host: other.example" in raw
+    assert nuclei_screen.judge(raw, host="app.example")[0] is None
+
+
+def test_another_reason_not_to_run_is_the_one_given() -> None:
+    """A self-contained template is still counted as held back, though most
+    of them name a host of their own."""
+    text = OTHER_HOST_TEMPLATE + "self-contained: true\n"
+    assert nuclei_screen.judge(text, host="app.example")[0] == nuclei_screen.SELF_CONTAINED
+
+
+def test_a_template_for_another_host_is_skipped_without_a_word(tmp_path) -> None:
+    """It is not run, so the scope proxy has nothing to refuse; and it is not
+    among the templates held back, so the run is whole without it."""
+    library = tmp_path / "hosts"
+    library.mkdir()
+    (library / "a.yaml").write_text(HTTP_TEMPLATE)
+    (library / "b.yaml").write_text(OTHER_HOST_TEMPLATE.replace("example-http", "other-host"))
+    screened = nuclei_screen.screen(str(library), host="app.example")
+    assert screened.allowed_ids == ["example-http"]
+    assert screened.refused == {nuclei_screen.OTHER_HOST: 1}
+    assert screened.held_back == 0 and screened.note() == "" and not screened.held_ids
+
+
+def test_the_engine_screens_by_the_host_of_its_target(monkeypatch, tmp_path) -> None:
+    library = tmp_path / "hosts"
+    library.mkdir()
+    (library / "a.yaml").write_text(HTTP_TEMPLATE)
+    (library / "b.yaml").write_text(OTHER_HOST_TEMPLATE.replace("example-http", "other-host"))
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    monkeypatch.setattr(engines.subprocess, "Popen", _FakePopen(stdout="", stderr=""))
+    result = NucleiEngine().run(
+        "https://App.Example/base", "http://127.0.0.1:9", templates_dir=str(library)
+    )
+    assert result.template_ids == ("example-http",) and result.templates == 1
+    assert result.held_back == "" and result.held_back_templates == ()

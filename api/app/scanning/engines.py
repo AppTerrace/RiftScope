@@ -522,9 +522,10 @@ class NucleiEngine(Engine):
                 allow_unsafe_methods=allow_unsafe_methods,
                 severities=frozenset(severities) if severities else None,
                 copy_to=library,
-                # A template that names a port the scope proxy would refuse
-                # is not run at all.
+                # A template that names a port or a host the scope proxy would
+                # refuse is not run at all.
                 ports=scope_ports(base_url),
+                host=urlsplit(base_url).hostname,
             )
             held: dict[str, Any] = {
                 "held_back": screened.note(),

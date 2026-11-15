@@ -52,6 +52,8 @@ from typing import Any
 
 import yaml
 
+from app.scanning.policy import normalize_host
+
 TEMPLATE_SUFFIXES = (".yaml", ".yml")
 # A template is a few kilobytes; one much larger is not read to the end.
 MAX_TEMPLATE_BYTES = 1024 * 1024
@@ -112,8 +114,9 @@ NOT_LOADABLE = (
 DUPLICATE = "have the id of another template that runs (Nuclei runs one template for an id)"
 BELOW_FLOOR = "are below the severity this scan reports"
 OTHER_PORT = "address a port of the host that is not in this scan's scope"
+OTHER_HOST = "address a host that is not in this scan's scope"
 # Left out, and no news: the scan never asked for what these would report.
-_NOT_ASKED_FOR = frozenset({NOT_HTTP, BELOW_FLOOR, OTHER_PORT})
+_NOT_ASKED_FOR = frozenset({NOT_HTTP, BELOW_FLOOR, OTHER_PORT, OTHER_HOST})
 
 # An id as Nuclei takes one: letters and digits, joined by single hyphens or
 # underscores. It does not load a template with any other (3.11.1), and says
@@ -130,6 +133,14 @@ _FILE_HELPER = re.compile(r"\{\{\s*file\b", re.IGNORECASE)
 # A port written out after the target's host or URL: ``{{Host}}:43800``.
 # (``{{Host}}:{{Port}}`` is the target's own and is not matched.)
 _OWN_PORT = re.compile(r"\{\{\s*(?:Host|Hostname|RootURL|BaseURL)\s*\}\}:(\d{1,5})(?!\d)")
+# A path that is a URL of its own, up to the end of its authority:
+# ``https://host``, ``{{Scheme}}://host``, and ``//host``, which Nuclei asks
+# for over HTTPS. A path that starts with ``{{BaseURL}}`` or ``{{RootURL}}``
+# is the target's and is not matched; neither is a URL further into a path
+# (``{{BaseURL}}/?next=https://…``), which is a value sent to the target.
+_URL_START = re.compile(r"(?:https?:|\{\{\s*Scheme\s*\}\}:)?//([^/?#]*)")
+# The target's host, as a template writes it into such a URL.
+_TARGET_HOST = re.compile(r"\{\{\s*(?:Host|Hostname)\s*\}\}")
 
 
 @dataclass
@@ -263,6 +274,37 @@ def _block_refusal(block: Any, allow_unsafe_methods: bool) -> str | None:
     return None
 
 
+def _host_of(path: str, own: str) -> str | None:
+    """The host a path names where it is a URL of its own; None where it is
+    not one, or where the host is not known before the template runs (a
+    variable, a payload). ``own`` is the target's host, which ``{{Host}}``
+    stands for: ``https://{{Host}}.s3.amazonaws.com`` names another host."""
+    m = _URL_START.match(path)
+    if m is None:
+        return None
+    authority = _TARGET_HOST.sub(own, m.group(1)).rsplit("@", 1)[-1]
+    if "{{" in authority or "}}" in authority or "§" in authority:
+        return None
+    if authority.startswith("["):
+        host = authority[1:].partition("]")[0]
+    else:
+        host = authority.partition(":")[0]
+    return normalize_host(host) or None
+
+
+def _names_another_host(doc: dict, own: str) -> bool:
+    """Whether a request of this template is written to a host other than the
+    target's. (Its request blocks are lists of mappings: ``judge`` has been
+    through them.)"""
+    for key in HTTP_KEYS & set(doc):
+        for block in doc[key]:
+            paths = block.get("path")
+            for path in paths if isinstance(paths, list) else ():
+                if isinstance(path, str) and _host_of(path, own) not in (None, own):
+                    return True
+    return False
+
+
 def _severity(info: Any) -> str:
     value = info.get("severity") if isinstance(info, dict) else None
     name = str(value or "").strip().lower()
@@ -300,6 +342,7 @@ def judge(
     allow_unsafe_methods: bool = False,
     severities: frozenset[str] | None = None,
     ports: frozenset[int] | None = None,
+    host: str | None = None,
 ) -> tuple[str | None, str]:
     """(why this template may not run — None when it may —, its id or "").
 
@@ -307,7 +350,9 @@ def judge(
     a template may state any method. ``severities`` are the ones the scan
     reports (None = all of them); a template of another is left out.
     ``ports`` are the ports of the target's host in scope (None = not
-    checked); a template that names another one is left out."""
+    checked); a template that names another one is left out. ``host`` is the
+    target's host, the one host in scope (None = not checked); a template
+    that would otherwise run and writes a request to another is left out."""
     why, keys = _top_level(text)
     if why is not None:
         return why, template_id(text)
@@ -344,6 +389,9 @@ def judge(
             why = _block_refusal(block, allow_unsafe_methods)
             if why is not None:
                 return why, found
+    own = normalize_host(host or "")
+    if own and _names_another_host(doc, own):
+        return OTHER_HOST, found
     return None, found
 
 
@@ -375,6 +423,7 @@ def screen(
     severities: frozenset[str] | None = None,
     copy_to: str | None = None,
     ports: frozenset[int] | None = None,
+    host: str | None = None,
 ) -> Screened:
     """Walk a template directory and sort its templates.
 
@@ -400,6 +449,7 @@ def screen(
                         allow_unsafe_methods=allow_unsafe_methods,
                         severities=severities,
                         ports=ports,
+                        host=host,
                     )
             except (OSError, UnicodeDecodeError):
                 why = UNSURE
