@@ -630,3 +630,163 @@ At commit `814d332`, `api/tests/` holds 91 Python files: 85 test modules with 1,
 CI never contacts a real identity provider, AI provider, issue tracker, chat webhook or SMTP relay, and never runs two workers at once (`LIM-22`). It runs no dependency vulnerability scan and no container image scan; the README's own summary of CI lists fewer steps than `ci.yml` runs (`OI-P2-17`).
 
 **Sources:** `.github/workflows/ci.yml`, `.github/smoke-apk/`, `.github/smoke-zap/`, `.github/smoke-nuclei/`, `api/pyproject.toml`, `web/package.json`, `web/tsconfig.app.json`, `web/eslint.config.js`, `api/tests/`, `README.md` (Checks), `docs/REVIEW.md` (§3)
+
+## 9. Design decisions
+
+Each decision records what the sources say. Where the sources record no alternative, the entry says so rather than inventing one.
+
+### 9.1 DEC-01 Signed licence file verified offline, no licence server
+
+**Context.** RiftScope runs on-premises and fully disconnected; entitlement must work with no network. The licensing review compared meters and required each to work air-gapped: per-scan metering needs usage reporting, and a database restore resets a counter.
+
+**Decision.** A licence is a JSON document whose payload is signed with the vendor's Ed25519 key. It is installed as a `.riftlicense` file or pasted as an `RSK1-…` key and verified fully offline (`SEC-34`). A licence can require activation: the installation's request goes to the vendor, and the vendor's activation key binds the licence to that installation, with no network on either side. Without a licence in force the installation runs as Community.
+
+**Alternatives considered.** A licence server is ruled out in so many words ("never a license server", `deploy/README.md`). Per-scan metering was rejected because it does not work air-gapped. Online activation exists as an optional path that an administrator starts by pressing **Activate online**.
+
+**Consequences.** No dependency on the vendor's availability. Rolling the clock back is countered by the clock high-water mark, which in turn has no reset in the UI (`LIM-11`). Trust depends on the image carrying the vendor key (`DEC-09`, `LIM-23`).
+
+**Sources:** `deploy/README.md` (introduction, §5), `docs/licensing.md` (§1, §4, §8), `docs/review-2026-11-12.md` (§5, "The model and why"), `README.md` (Licensing), `api/app/offline/license.py`, `api/app/offline/licensekey.py`, `api/app/offline/service.py`
+
+### 9.2 DEC-02 Scope enforced below the AI and the engines
+
+**Context.** Scanning a system without authorization is illegal, and invariant 4 (§2.3) requires that the engine cannot reach anything the scope does not allow. Nuclei and ZAP are other people's programs with behaviour RiftScope does not control.
+
+**Decision.** One pure, deterministic egress policy (`app.scanning.policy`) decides every connection: host, port, authorization window and every resolved address. The built-in checks send only through the scoped transport, and the external engines only through a per-scan forward proxy, both of which consult the policy and connect only to vetted addresses (`SEC-15` to `SEC-18`). The AI has no network path to targets at all (`DEC-05`).
+
+**Alternatives considered.** The sources record two complements, not replacements: confining the executor at the network layer so that only the proxy can reach the network (recommended to operators, not shipped), and terminating TLS in the scope proxy with a per-run CA so that methods, paths and budgets are also enforced inside HTTPS tunnels (proposed by the scanner review, not built).
+
+**Consequences.** Scope holds whatever a planner, an engine or the AI proposes, and the policy can be tested exhaustively. Inside an HTTPS tunnel the proxy sees only host and port (`LIM-02`), which is why the Nuclei template screen exists. A host firewall remains the operator's responsibility (`LIM-03`).
+
+**Sources:** `README.md` (Non-negotiable invariants), `deploy/README.md` (Network posture), `api/app/scanning/policy.py`, `api/app/scanning/transport.py`, `api/app/scanning/egress_proxy.py`, `api/app/scanning/nuclei_screen.py`, `docs/review-2026-11-12.md` (§3.1, §5 "Still open"), `docs/scanner-review-2026-11-13.md` (§0, §5.5)
+
+### 9.3 DEC-03 Scans in a separate worker process, coordinated through the database
+
+**Context.** When the API runs scans in its own threads, restarting the API ends every running scan.
+
+**Decision.** Both modes are supported. `RS_SCAN_WORKER=embedded` (the default, used by the offline and Coolify compose files) runs scans in the API. `RS_SCAN_WORKER=external` (the root `compose.yaml`) makes the API queue approved scans only; `python -m app.worker`, built from the same image, claims them with `SELECT … FOR UPDATE SKIP LOCKED`. Stop requests and the kill switch travel through the database, and every executor writes a heartbeat so that a lost executor's scans are closed out.
+
+**Alternatives considered.** Embedded execution is the other option and remains the default. The sources do not record a message broker being considered; `app.scanning.dispatch` states that everything the executor needs is in the database, so the processes never share memory.
+
+**Consequences.** An API restart no longer ends scans. The kill switch reaches a worker's scans within one poll interval rather than at the next request (`LIM-04`). The worker needs the same `RS_SECRET_KEY`, the shared content volume and the same network reach to targets. Retests and test logins still run in the API (`LIM-07`), and a lost executor's scans are closed out, not taken over (`LIM-27`).
+
+**Sources:** `deploy/README.md` (Running scans in a separate worker), `compose.yaml` (service `worker`), `api/app/worker.py`, `api/app/scanning/dispatch.py`, `api/app/scanning/monitor.py`, `api/app/config.py` (`scan_worker`)
+
+### 9.4 DEC-04 MobSF isolated on an internal network
+
+**Context.** MobSF is a separate program. It is not behind the scope proxy and, when it can, contacts hosts an app names (reputation and geolocation lookups, App Link `assetlinks.json` checks, the Play Store).
+
+**Decision.** MobSF runs as `C-04 mobsf` on the `mobsf` network, which is `internal: true`; only `C-02 api` and `C-03 worker` attach to it, with the key from `RS_MOBSF_API_KEY`. Domain lookups are switched off (`MOBSF_DOMAIN_MALWARE_SCAN=0`), and RiftScope deletes each scan from MobSF after reading its report. The stage is optional: with `RS_MOBSF_URL` blank it is off and nothing is sent.
+
+**Alternatives considered.** None recorded beyond leaving the stage off, or keeping scans in MobSF for its own UI (`RS_MOBSF_KEEP_SCANS=true`).
+
+**Consequences.** MobSF can be reached but cannot reach out. A platform that attaches its own network to every service breaks the isolation; the Coolify file carries MobSF only as a commented block. The isolation has no automated test (`OI-P2-05`) and the image is not pinned (`LIM-16`).
+
+**Sources:** `compose.yaml` (service `mobsf`, `networks`), `deploy/docker-compose.coolify.yml`, `deploy/README.md` (APK deep analysis), `api/app/apk/mobsf.py`, `api/app/config.py`
+
+### 9.5 DEC-05 AI proposes, a person approves, the deterministic engine acts
+
+**Context.** Invariant 2 (§2.3). A hosted model is an external service, and target content can carry prompt injection.
+
+**Decision.** The AI layer only produces stored proposals. Applying one needs `ai:approve` and a signed-in person (`SEC-11`, `SEC-30`). An approved scan plan becomes a scan that still awaits human approval before it runs. Input to every provider is redacted and scrubbed of stored credentials (`SEC-29`), and untrusted data is fenced with a per-call nonce. Modes are `heuristic` (the default built-in deterministic proposer), `self_hosted`, `anthropic` (refused when `RS_AIR_GAPPED=true`) and `disabled`.
+
+**Alternatives considered.** The configuration records the choice of default: the built-in proposer needs no external model and makes no network call, "a safe air-gapped default"; model-backed modes are options.
+
+**Consequences.** The AI cannot send traffic or change data without a person, and safety does not depend on the model following its prompt. A hosted model reviews decompiled APK code only with `RS_APK_REVIEW_HOSTED=true`. The quality of proposals depends on the configured mode.
+
+**Sources:** `README.md` (Non-negotiable invariants), `api/app/config.py` (AI layer), `api/app/ai/service.py`, `api/app/ai/agents/planner.py`, `api/app/ai/prompts.py`, `api/app/ai/redaction.py`, `api/app/ai/providers/__init__.py`, `api/app/routers/ai.py`
+
+### 9.6 DEC-06 Non-destructive by default, with a two-key destructive authorization
+
+**Context.** Invariant 3 (§2.3). Data-modifying and brute-force techniques need explicit, separate, written authorization for each project.
+
+**Decision.** The scan transport and the egress proxy permit only `GET`, `HEAD` and `OPTIONS` unless the project carries the destructive grant and the scan opted in (`SEC-19`). The grant needs a manager, a person and a complete signed RoE, and is enforced by a database constraint. The destructive check functions ship as empty stubs; a deployment fills in exactly what its RoE permits, and until then a plan says the class is "not implemented in this build — nothing was sent".
+
+**Alternatives considered.** Shipping ready-to-run exploit payloads was rejected: "each project authorizes a specific, written set of techniques" (`app.scanning.destructive`).
+
+**Consequences.** A destructive scan of this build sends no destructive traffic (`LIM-01`). Target logins may use a state-changing method on any scan, because a login is authorized; they still pass every scope check. Nuclei templates with unsafe methods are held back unless both keys are present.
+
+**Sources:** `README.md` (Non-negotiable invariants), `api/app/scanning/destructive.py`, `api/app/scanning/transport.py`, `api/app/scanning/egress_proxy.py`, `api/app/scanning/nuclei_screen.py`, `api/app/routers/projects.py` (`authorize_destructive`), `api/app/models.py`, `api/app/scanning/dispatch.py`
+
+### 9.7 DEC-07 Offline-first definitions; online updates only by an administrator's choice
+
+**Context.** Installations may be air-gapped, and detection content changes more often than code. The definitions requirement document adopts an "antivirus model" (engine and definitions released separately; definitions are data, never code) and cites a faulty content update that crashed millions of machines as the reason a bad release must be caught and withdrawable.
+
+**Decision.** Definitions arrive as signed bundles that an administrator imports (`SEC-35`). An installation that can reach the Update Server checks when an administrator presses **Check for updates**, and on a schedule (every 6 hours by default) only after an administrator switches automatic updates on. Air-gapped or unconfigured installations are off whatever was chosen. Definitions select among things the engine already does; a refused package changes nothing; an ended update subscription freezes definitions rather than removing them.
+
+**Alternatives considered.** The requirement document's decision D2 recommends `manual` until an administrator turns on `automatic`, and `off` for air-gapped installations; the code follows it. Automatic updates by default were not chosen.
+
+**Consequences.** RiftScope never contacts the vendor unless an administrator asked for it. Content freshness depends on operators. Administrator rollback and pinning, definition provenance on scans and separate key roles are not built (`LIM-28`, `LIM-29`, `LIM-32`).
+
+**Sources:** `deploy/README.md` (introduction, §6), `api/app/offline/agent.py`, `api/app/offline/packages.py`, `api/app/offline/defs.py`, `api/app/offline/bundle.py`, `/home/user/UpdateServer/docs/requirements/scan-definitions-and-updates.md` (§2, §12, §13)
+
+### 9.8 DEC-08 Server-side RBAC with a read-only frontend mirror
+
+**Context.** Permission decisions must hold for API clients and pipelines, not only for the web app.
+
+**Decision.** The role-to-permission matrix lives in one module (`app.rbac`) and is enforced by the `require` dependency on each route (§7.3.2). The web app receives the user's permission list from `/api/auth/me` and uses it only to hide what the user cannot do. Organization scoping (`SEC-09`) and human-only routes (`SEC-11`) add to it.
+
+**Alternatives considered.** None recorded. `app.rbac` states the intent: keep the matrix in one place so it can be reviewed there and mirrored, read-only, by the frontend.
+
+**Consequences.** One review point, and the UI can never grant anything. Roles are not configurable: changing what a role may do is a code change, and RS-AM §6 must follow `rbac.py`.
+
+**Sources:** `api/app/rbac.py`, `api/app/deps.py`, `api/app/serializers.py` (`me_out`), `web/src/routes/ProtectedRoute.tsx`, `web/src/lib/nav.ts`, `README.md` (Authentication & authorization)
+
+### 9.9 DEC-09 Vendor trust root pinned by the build, not by configuration
+
+**Context.** The 12 November review (finding L2) showed that the trust root was the environment variable `RS_VENDOR_PUBLIC_KEY`, that the root compose file defaulted to development, which trusted the development key, and that the development key's private half is in the repository, so a licence signed with it verified as unlimited.
+
+**Decision.** Public keys under `api/vendor-keys/` travel with the image and, when present, are the only trust roots. `RS_VENDOR_PUBLIC_KEY` is used only when none is built in. The development key needs `RS_TRUST_DEV_VENDOR_KEY=true` in a development environment, and production refuses to start with it (`SEC-33`).
+
+**Alternatives considered.** The previous design (configuration as the trust root, checked only for "not the development key") was replaced.
+
+**Consequences.** An installation cannot be pointed at a key of its own. Release images must carry the vendor key (`LIM-23`). Keys rotate by shipping a second key beside the first. A build from source can always be edited; signed updates and image distribution are the controls with teeth (review §5).
+
+**Sources:** `api/app/offline/trust.py`, `deploy/README.md` (Which key is trusted, §8), `docs/review-2026-11-12.md` (§5, L2 and "Still open")
+
+### 9.10 DEC-10 Stateless signed sessions revoked by a per-user version
+
+**Context.** Sessions must end on sign-out and whenever a user's access changes.
+
+**Decision.** A session is a signed JWT in an `HttpOnly` cookie, carrying the user's `session_version`; there is no session table. Incrementing the version revokes all of the user's sessions (`SEC-03`, `SEC-04`).
+
+**Alternatives considered.** None recorded. The sign-out handler records the trade-off: with no per-session record, revoking one session means revoking all of the user's sessions.
+
+**Consequences.** Signing out ends the user's sessions on every device. Each request reads the user row, which also applies role and active-state changes at once. Rotating `RS_SECRET_KEY` ends every session.
+
+**Sources:** `api/app/security.py`, `api/app/sessions.py`, `api/app/deps.py` (`get_current_user`), `api/app/routers/auth.py` (`logout`)
+
+### 9.11 DEC-11 Admission control instead of unbounded concurrency
+
+**Context.** The load test showed the API stalling instead of slowing down: each request held one of 15 database connections while waiting for one of 40 threads, and from 64 simultaneous cheap requests nothing moved until 30-second timeouts fired, the health check included.
+
+**Decision.** An ASGI middleware admits a limited number of requests (below both the thread pool and the connection pool), queues the rest on the event loop, answers `503` with `Retry-After` after `RS_REQUEST_QUEUE_SECONDS`, exempts `/api/health`, and the API refuses to start with a limit that does not fit the pool (`SEC-24`). The big lists were paged on the server at the same time.
+
+**Alternatives considered.** Recorded in the load-test report: a larger pool of 50 connections only moved the stall; `uvicorn --limit-concurrency 12` removed it by refusing the excess at once (tested on the Update Server only). The report names not holding a database connection across thread hand-offs as the lasting fix.
+
+**Consequences.** Overload produces `503` answers and a responsive health check instead of a stall (§8.1). Throughput per process is still one CPU core (`LIM-18`).
+
+**Sources:** `api/app/admission.py`, `api/app/config.py` (`capacity_problem`), `docs/load-test-2026-11-13.md` (§1, §3.1, §4, §8), `deploy/README.md` (Capacity of the API process)
+
+### 9.12 DEC-12 Hash-chained, append-only audit log in the application database
+
+**Context.** Authorization decisions, approvals and grants must be accountable, and the record must resist quiet alteration.
+
+**Decision.** Audit entries are written in the same PostgreSQL transaction as the change they record, chained with SHA-256 under an advisory lock, protected by append-only triggers, and verifiable through `/api/audit/verify` (`SEC-36`).
+
+**Alternatives considered.** None recorded. Signing operations of the vendor key are audited separately, in the vendor's KMS or HSM.
+
+**Consequences.** An entry exists exactly when its change committed. Verification time grows with the log (§8.1). The chain has no key and no external anchor (`LIM-15`, `OI-P2-02`), and there is no retention or pruning path.
+
+**Sources:** `api/app/audit.py`, `api/app/routers/audit.py`, `api/alembic/versions/0002_phase1_engagement_authorization_core.py`, `deploy/README.md` (§8), `docs/load-test-2026-11-13.md` (§3.3)
+
+### 9.13 DEC-13 Licence state never gates safety controls or sign-in
+
+**Context.** A lapsed or missing licence must not make an assessment unsafe or lock people out. Before the 12 November review, having no licence meant having no limits at all (finding L1).
+
+**Decision.** The authorization gate, ownership verification, the RoE, scope enforcement, the kill switch, Stop, revoking verification and the audit log work the same in every edition and licence state; signing in is never gated; limits stop new work, never what exists; no environment variable turns enforcement off; with no licence in force the installation runs as Community. Gated work is checked when it is requested and again when deferred work starts (approval, dispatch, schedules, retests).
+
+**Alternatives considered.** The earlier behaviour (no licence, no limits) was replaced by the Community edition.
+
+**Consequences.** Safety and licensing are independent, and `tests/test_entitlements.py` fails when a state-changing route has no licence decision.
+
+**Sources:** `docs/licensing.md` (§1 Principles), `README.md` (Licensing), `api/app/entitlements.py`, `api/app/scanning/dispatch.py` (`_start_refusal`), `docs/review-2026-11-12.md` (§5, L1)
