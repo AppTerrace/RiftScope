@@ -280,6 +280,26 @@ def test_disabling_a_user_revokes_their_tokens_and_enabling_them_does_not_bring_
     assert entry.details["owner"] == lead.email and entry.details["reason"] == "user deactivated"
 
 
+def test_enabling_an_account_disabled_before_tokens_were_revoked_revokes_them_then(
+    client, db, make_user, login
+) -> None:
+    """An account disabled by an earlier build kept its tokens. Enabling it
+    revokes them rather than bringing them back."""
+    lead = make_user(Role.LEAD)
+    login(lead)
+    leftover = _create(client, name="from before")
+    client.post("/api/auth/logout")
+    db.get(User, lead.id).is_active = False  # disabled the old way: tokens untouched
+    db.commit()
+
+    admin = make_user(Role.ADMIN)
+    login(admin)
+    assert client.patch(f"/api/users/{lead.id}", json={"is_active": True}).status_code == 200
+    assert _bearer(leftover["token"]).get("/api/auth/me").status_code == 401
+    entry = db.scalars(select(AuditLog).where(AuditLog.action == "api_token.revoke")).one()
+    assert entry.entity_id == leftover["id"] and entry.details["reason"] == "user re-enabled"
+
+
 # ── "A human approves" ───────────────────────────────────────────────────────
 
 # Every approval and grant route. A request authenticated by an API token is
