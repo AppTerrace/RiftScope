@@ -53,7 +53,7 @@
 
 ### 1.1 Purpose
 
-This manual tells you how to install, configure, secure, operate, upgrade and recover RiftScope, the on-premises and air-gapped web platform for **authorized** penetration testing. Every procedure is written for the documented build (§1.4) and was checked against its source code.
+This manual tells you how to install, configure, secure, operate, upgrade and recover RiftScope, the on-premises and air-gapped web platform for *authorized* penetration testing. Every procedure is written for the documented build (§1.4) and was checked against its source code.
 
 **Sources:** `README.md`, `deploy/README.md`
 
@@ -138,7 +138,7 @@ RiftScope runs as a small set of containers. Which ones depends on the compose f
 | Service | Built from | What it does | Root `compose.yaml` | Coolify | Air-gapped |
 |---|---|---|---|---|---|
 | `db` | PostgreSQL 16 image | Holds every record: users, projects, targets, scans, findings, the audit log, uploaded documents, generated reports, license records, settings and encrypted secrets | yes | yes | yes |
-| `api` | `api/Dockerfile` (root) or `deploy/Dockerfile.api` | The FastAPI application under `/api`. At every start it applies database migrations (`alembic upgrade head`), seeds the first administrator if none exists (`python -m app.seed`), then serves on port 8000. It runs the notification sender and the periodic sweep. In **embedded** mode it also executes scans and APK deep analysis. | yes (scans run in `worker`) | yes (embedded) | yes (embedded) |
+| `api` | `api/Dockerfile` (root) or `deploy/Dockerfile.api` | The FastAPI application under `/api`. At every start it applies database migrations (`alembic upgrade head`), seeds the first administrator if none exists (`python -m app.seed`), then serves on port 8000. It runs the notification sender and the periodic sweep. In `embedded` mode it also executes scans and APK deep analysis. In every layout it sends retests, **Test login** requests and ownership checks itself. | yes (scans run in `worker`) | yes (embedded) | yes (embedded) |
 | `worker` | Same image as `api`, command `python -m app.worker` | Claims approved scans from the database and runs them, fires due schedules, runs the APK deep analysis (MobSF, jadx, apktool, AI review) and, if switched on, the automatic definition check | yes | no | no |
 | `mobsf` | `opensecurity/mobile-security-framework-mobsf:latest` | Mobile Security Framework, used by the APK deep analysis over its REST API | yes, on the internal `mobsf` network | optional (commented out) | no |
 | `web` | `web/Dockerfile` (root) or `deploy/Dockerfile.web` | nginx: serves the single-page web app and reverse-proxies `/api/` to `api:8000` | yes | yes | yes |
@@ -154,12 +154,13 @@ flowchart LR
     worker --> vol
     worker --> mobsf["mobsf: MobSF on an internal network"]
     worker -->|"scan traffic through the scope proxy"| targets["Authorized targets"]
+    api -->|"retests, Test login, ownership checks"| targets
     api -.->|"optional, HTTPS, when an administrator asks"| us["Vendor Update Server"]
 ```
 
-The diagram shows the root `compose.yaml` layout: browsers reach `web` through your TLS proxy, `web` forwards API calls to `api`, `api` and `worker` share the database and the content volume, and only `worker` sends scan traffic (in the Coolify and air-gapped layouts there is no `worker`, and `api` does its work).
+The diagram shows the root `compose.yaml` layout: browsers reach `web` through your TLS proxy, `web` forwards API calls to `api`, `api` and `worker` share the database and the content volume, `worker` sends the scan traffic, and `api` itself sends retests, **Test login** requests and ownership checks (in the Coolify and air-gapped layouts there is no `worker`, and `api` does its work).
 
-**Sources:** `compose.yaml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `api/Dockerfile`, `deploy/Dockerfile.api`, `deploy/nginx.conf`, `api/app/main.py`, `api/app/worker.py`
+**Sources:** `compose.yaml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `api/Dockerfile`, `deploy/Dockerfile.api`, `deploy/nginx.conf`, `api/app/main.py`, `api/app/worker.py`, `api/app/scanning/retest.py`, `api/app/routers/targets.py`, `api/app/verification.py`
 
 ### 2.2 Data locations
 
@@ -195,7 +196,8 @@ Outbound, at run time:
 
 | From | To | When |
 |---|---|---|
-| `worker` (root) or `api` (Coolify, air-gapped) | Authorized targets, through RiftScope's per-scan scope proxy | Only for approved scans, retests and **Test login** |
+| `worker` (root) or `api` (Coolify, air-gapped) | Authorized targets, through RiftScope's per-scan scope proxy | Only for approved scans |
+| `api` (every layout) | Targets: a finding's retest and **Test login**, under the same scope enforcement as a scan; for ownership verification, the DNS TXT record `_riftscope.<host>` and the file `/.well-known/riftscope-challenge.txt` on the target | When a user starts a retest, selects **Test login**, or checks DNS or well-known ownership (OI-27) |
 | `api` | `RS_UPDATE_SERVER_URL` over HTTPS | **Activate online** and **Check for updates**, when an administrator presses them; never when `RS_AIR_GAPPED=true` |
 | The scan executor (`worker` or embedded `api`) | `RS_UPDATE_SERVER_URL` over HTTPS | Automatic definition checks, only after an administrator switched them on |
 | `api` | Your OIDC identity provider over HTTPS | Single sign-on (discovery, token exchange) |
@@ -206,11 +208,11 @@ Outbound, at run time:
 
 At build time the Dockerfiles download base images, Debian packages, Python packages (PyPI), npm packages, Node from `deb.nodesource.com`, Nuclei, jadx and ZAP from GitHub releases, and apktool from Bitbucket (§3.2).
 
-**Sources:** `compose.yaml`, `docker-compose.override.yml`, `deploy/docker-compose.offline.yml`, `deploy/docker-compose.coolify.yml`, `deploy/README.md` (*Network posture*), `api/app/offline/online.py`, `api/app/offline/agent.py`, `api/app/notify.py`, `api/app/outbound.py`, `api/app/routers/oidc.py`, `api/Dockerfile`, `deploy/Dockerfile.api`
+**Sources:** `compose.yaml`, `docker-compose.override.yml`, `deploy/docker-compose.offline.yml`, `deploy/docker-compose.coolify.yml`, `deploy/README.md` (*Network posture*), `api/app/offline/online.py`, `api/app/offline/agent.py`, `api/app/notify.py`, `api/app/outbound.py`, `api/app/routers/oidc.py`, `api/app/routers/findings.py` (`retest_finding_endpoint`), `api/app/scanning/retest.py` (`launch_retest`), `api/app/routers/targets.py` (`test_target_auth`), `api/app/verification.py`, `api/Dockerfile`, `deploy/Dockerfile.api`
 
 ### 2.4 Development and production modes
 
-`RS_ENV` selects the mode. The values `development`, `dev`, `local`, `test`, `testing` and `ci` (any letter case) mean **development**. Every other value, including a typo such as `prod` or `staging`, means **production**.
+`RS_ENV` selects the mode. The values `development`, `dev`, `local`, `test`, `testing` and `ci` (any letter case) mean *development*. Every other value, including a typo such as `prod` or `staging`, means *production*.
 
 | Check | Development | Production |
 |---|---|---|
@@ -241,7 +243,7 @@ Nothing else depends on the mode.
 
 The report's server sizes were derived from the earlier build and, by its own account, now carry ten times the users or more:
 
-| Service | Up to ~20 concurrent users (as measured before the fixes) | ~60 concurrent users | Basis in the report |
+| Service | Up to ~20 concurrent users (as measured before the fixes) | ~60 concurrent users (three API processes in the report) | Basis in the report |
 |---|---|---|---|
 | `api` | 2 vCPU, 4 GB RAM | 4 vCPU, 8 GB RAM | Second core for PDF rendering and sign-in hashing; about 1 GB extra per large report being rendered |
 | `db` | 1 vCPU, 2 GB RAM, 20 GB SSD | 2 vCPU, 4 GB RAM, 50 GB SSD | 197 MB on disk for the test data; stored reports 0.5–1.8 MB each |
@@ -272,14 +274,15 @@ If Nuclei, jadx, apktool or ZAP cannot be downloaded, the build prints a `WARNIN
 
 | Need | Allow from | To |
 |---|---|---|
-| Scanning (required for any scan) | `worker` (root) or `api` (Coolify, air-gapped) | Only the authorized targets of your projects (HC-04) |
+| Scanning (required for any scan) | Scans: `worker` (root) or `api` (Coolify, air-gapped). Retests and **Test login**: `api` | Only the authorized targets of your projects (HC-04) |
+| Ownership verification by DNS or well-known file | `api` | DNS, and HTTP or HTTPS to the origin of each target being verified (OI-27) |
 | Online activation and definition checks (optional) | `api`; plus the scan executor for automatic checks | The host in `RS_UPDATE_SERVER_URL`, port 443 |
 | Single sign-on (optional) | `api` | Your identity provider |
 | Email (optional) | `api` | Your SMTP relay |
 | Webhooks and issue trackers (optional) | `api` | The webhook, Jira or GitHub hosts |
 | Model-backed AI (optional) | `api`, and `worker` for the APK review | `RS_AI_BASE_URL`, or the hosted Anthropic API |
 
-**Sources:** `api/Dockerfile`, `deploy/Dockerfile.api`, `web/Dockerfile`, `deploy/Dockerfile.web`, `api/uv.lock`, `deploy/README.md` (*Network posture*)
+**Sources:** `api/Dockerfile`, `deploy/Dockerfile.api`, `web/Dockerfile`, `deploy/Dockerfile.web`, `api/uv.lock`, `deploy/README.md` (*Network posture*), `api/app/scanning/retest.py`, `api/app/routers/targets.py` (`test_target_auth`), `api/app/verification.py`
 
 ### 3.3 Choosing a deployment path
 
@@ -295,7 +298,7 @@ If Nuclei, jadx, apktool or ZAP cannot be downloaded, the build prints a `WARNIN
 | Secrets come from | `.env` | Coolify (`SERVICE_*` variables) | `deploy/offline.env` |
 | Settings you can change without editing a compose file | Only the variables `compose.yaml` names (§5.1) | Only the variables the Coolify file names (§5.1, OI-04) | Any `RS_` variable, in `deploy/offline.env` |
 | Host port | 8080, from `docker-compose.override.yml` | None (Coolify's proxy) | `RS_HTTP_PORT` (8080) |
-| Restart policy | `worker` and `mobsf` only (OI-07; fix with P-CFG-02) | Managed by Coolify | All services `unless-stopped` |
+| Restart policy | `worker` and `mobsf` only (OI-07; fix with P-CFG-02) | None in the file; Coolify's own handling not verified (OI-29) | All services `unless-stopped` |
 
 **Sources:** `compose.yaml`, `docker-compose.override.yml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `deploy/Dockerfile.api`, `deploy/README.md`
 
@@ -361,7 +364,7 @@ Keep every env file readable only by its owner (`chmod 600`). Environment variab
 
 **Verify:**
 - `docker compose ps` shows `db` as `healthy` and `api`, `worker`, `mobsf` and `web` running.
-- `docker compose logs worker | grep "scan worker 'worker' started"` prints one line.
+- `docker compose logs worker | grep "scan worker 'worker' started"` prints at least one line (one per start of the worker).
 - Step 8 printed `{"status":"ok"}`.
 
 **If it fails:** TS-01 if Compose refuses to start; TS-02 to TS-08 if `api` exits (`docker compose logs api`); TS-09 to TS-11 if `worker` keeps restarting (`docker compose logs worker`); TS-12 for database errors; TS-36 if a tool is missing.
@@ -381,11 +384,11 @@ To start again from nothing, run `docker compose down -v`, correct `.env`, and r
 **Before you start:**
 - A Coolify server that can build images (it needs the build-time access in §3.2) and can read the RiftScope repository at the release commit.
 - The vendor's Ed25519 public key (full PEM), unless your build has it under `api/vendor-keys/`.
-- Know the limits of the shipped file: the `api` image sets `RS_AIR_GAPPED=true` and the Coolify file does not override it, so **Activate online**, **Check for updates** and the hosted AI mode are not available (OI-03); and only the variables named in the file reach the `api` container, so there are no single sign-on or SMTP settings (OI-04).
+- Know the limits of the shipped file: the `api` image sets `RS_AIR_GAPPED=true` and the Coolify file does not override it, so **Activate online**, **Check for updates** and the hosted AI mode are not available (OI-03); and the file names no single sign-on or SMTP variables, so those settings do not reach the `api` container (whether Coolify passes variables the file does not name is not verified, OI-04).
 
 **Steps:**
 
-1. In Coolify, add a **Docker Compose** resource for the repository with **Base directory** `/` and **Compose file** `deploy/docker-compose.coolify.yml`.
+1. In Coolify, add a **Docker Compose** resource for the repository with **Base directory** `/` and **Compose file** `deploy/docker-compose.coolify.yml`. These three bold labels belong to Coolify's own interface, as `deploy/README.md` names them, not to RiftScope.
 2. Before the first deploy, set the environment variable `RS_VENDOR_PUBLIC_KEY` to the vendor's public key (full PEM, several lines). Optionally set `RS_ADMIN_EMAIL` (default `admin@riftscope.local`), `RS_AI_MODE`, `RS_APK_MAX_MB` and `RS_APK_REVIEW_HOSTED`.
 3. If you need a setting the file does not name (for example `RS_SMTP_HOST`, `RS_OIDC_ISSUER`, or `RS_AIR_GAPPED: "false"` to use the Update Server), add it to the `environment:` block of the `api` service in `deploy/docker-compose.coolify.yml`, in the branch Coolify deploys, in the same form as the existing entries, for example `RS_SMTP_HOST: "${RS_SMTP_HOST:-}"`. Then set its value in Coolify.
 4. To use MobSF, follow the comment in the file: uncomment the `mobsf` service and the `mobsf` network at the end of the file, add `networks: [default, mobsf]` to the `api` service, and set `RS_MOBSF_URL=http://mobsf:8000` and `RS_MOBSF_API_KEY=<long random string>` in Coolify.
@@ -399,7 +402,7 @@ To start again from nothing, run `docker compose down -v`, correct `.env`, and r
 
 ### 4.3 Air-gapped installation
 
-The air-gapped path builds the images on a connected host, carries them across the gap, and runs them on a host with no internet route. The running system contacts nobody: `deploy/docker-compose.offline.yml` sets `RS_AIR_GAPPED: "true"`, licenses are installed from files or keys, and definitions arrive as bundle files.
+The air-gapped path builds the images on a connected host, carries them across the gap, and runs them on a host with no internet route. The running system contacts no vendor service: `deploy/docker-compose.offline.yml` sets `RS_AIR_GAPPED: "true"`, licenses are installed from files or keys, and definitions arrive as bundle files.
 
 #### P-INS-03 Build and transfer the images
 
@@ -429,7 +432,7 @@ The air-gapped path builds the images on a connected host, carries them across t
 6. Copy to the media: `riftscope-images.tar.gz`, `riftscope-images.tar.gz.sha256`, the whole `deploy/` directory, the license file or key, and the first bundle.
 
 **Verify:** `docker image ls riftscope/api:offline` and `docker image ls riftscope/web:offline` each list one image, and the media hold the files from step 6.
-**If it fails:** if step 5 reports that an image does not exist, repeat step 3 or 4. For missing tools, see TS-36.
+**If it fails:** if step 5 reports that an image does not exist, repeat step 3 or 4. If step 3 reports that the env file `deploy/offline.env` is not found, run `cp deploy/offline.env.example deploy/offline.env` and repeat step 3 (OI-28). For missing tools, see TS-36.
 **Undo / rollback:** delete the archive and run `docker image rm riftscope/api:offline riftscope/web:offline`.
 **Sources:** `deploy/README.md` (§1, §2, *Which key is trusted*), `deploy/docker-compose.offline.yml`, `deploy/Dockerfile.api`, `deploy/Dockerfile.web`, `api/vendor-keys/README.md`
 
@@ -524,10 +527,10 @@ How the first administrator is created: every time the `api` container starts, i
 
 RiftScope reads its settings once, when a process starts, from environment variables. Each setting is a field of the `Settings` class in `api/app/config.py`; its variable name is `RS_` followed by the field name in upper case (`secret_key` → `RS_SECRET_KEY`). There are 77 settings and no aliases.
 
-- **Precedence:** process environment, then a `.env` file in the process's working directory (`/app/.env` in the containers; the images do not ship one), then the default in code.
+- **Precedence:** process environment, then a `.env` file in the process's working directory (`/app/.env` in the containers; an image built from a clean checkout has none, HC-20), then the default in code.
 - **Parsing:** names are not case-sensitive. Booleans accept `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`. Lists and maps are JSON: `RS_CORS_ORIGINS='["https://riftscope.example.org"]'`, `RS_AI_MINUTES_SAVED='{"triage": 6}'`. A blank `RS_COOKIE_SECURE` means "not set". A value outside the allowed range stops the process at start (TS-11).
-- **Applying a change:** settings are cached per process, so a change takes effect only when the container is recreated or restarted (P-CFG-01).
-- **Start-up guards:** the API refuses to start on unsafe combinations (TS-02 to TS-08), and so does the worker (TS-02 to TS-04, TS-09, TS-10).
+- **Applying a change:** settings are read once per process, so a change takes effect only when the process starts again. A changed environment variable reaches a container only when Compose recreates it (`docker compose up -d`, P-CFG-01); `docker compose restart` keeps the old values.
+- **Start-up guards:** the API refuses to start on unsafe combinations (TS-02 to TS-08, and TS-09 when it executes scans itself), and so does the worker (TS-02 to TS-04, TS-09, TS-10).
 
 **What reaches the containers.** A compose file passes to a container only the variables it names. Values in the root `.env` that `compose.yaml` does not name have no effect (OI-06).
 
@@ -598,7 +601,7 @@ To set any other variable on the root file, use P-CFG-02. On Coolify, add the va
 
 ### 5.2 Configuration reference
 
-Defaults are exactly as in `api/app/config.py`. Where a compose file or image sets a different value, the **Default** column says so. "Set by compose" means every shipped compose file provides the value. Ranges are enforced at start (TS-11).
+Defaults are exactly as in `api/app/config.py`. Where a compose file or image sets a different value, the Default column says so. "Set by compose" means every shipped compose file provides the value. Ranges are enforced at start (TS-11).
 
 #### 5.2.1 Core and database
 
@@ -652,7 +655,7 @@ Defaults are exactly as in `api/app/config.py`. Where a compose file or image se
 |---|---|---|---|---|---|
 | `RS_VENDOR_PUBLIC_KEY` | Empty | One or more (up to 8) Ed25519 public-key PEM blocks, with their line breaks | Yes, unless the image has a key under `api/vendor-keys/` | The trusted vendor keys for licenses and bundles, used only when no key is built in. With none, nothing verifies and RiftScope runs as Community | A value without a valid PEM block stops the API (TS-05); the development key stops it in production (TS-06). Obtain the key over a trusted channel. |
 | `RS_TRUST_DEV_VENDOR_KEY` | `false` | Boolean | Must stay `false` | Trusts the development key from `deploy/dev-keys`, only in development mode (any of the six development values of `RS_ENV`, OI-19) and never beside built-in keys | Its private half is in the repository: anyone can sign a license with it. Production refuses to start with it `true`. |
-| `RS_UPDATE_SERVER_URL` | Not set | `https://` URL; `http://` accepted only in development | No | The vendor's Update Server, for **Activate online**, **Check for updates** and automatic updates. Ignored when `RS_AIR_GAPPED` is `true` | Another scheme stops the API (TS-07). Requests carry license and installation data, never targets, scans, findings or users. |
+| `RS_UPDATE_SERVER_URL` | Not set | `https://` URL; `http://` accepted only in development | No | The vendor's Update Server, for **Activate online**, **Check for updates** and automatic updates. Ignored when `RS_AIR_GAPPED` is `true` | Another scheme stops the API (TS-07). Requests carry the license, the installation ID, the RiftScope version, the installed definition releases and update-check results; never targets, scans, findings or users. |
 | `RS_OFFLINE_DATA_DIR` | `offline-data` (relative to the working directory `/app`; set by compose to `/data/offline`) | Path | Set by compose | Where verified bundle content, definition packages, uploaded Nuclei templates and pending APKs are written; `api` and `worker` must share it | Back it up (P-OPS-03). |
 | `RS_AIR_GAPPED` | `false` (`deploy/Dockerfile.api` image: `true`, inherited by Coolify; air-gapped file: `true`) | Boolean | No | Shown in the UI; no call to the Update Server whatever `RS_UPDATE_SERVER_URL` says; update mode forced to **Off**; hosted AI refused | — |
 
@@ -689,7 +692,7 @@ Defaults are exactly as in `api/app/config.py`. Where a compose file or image se
 
 | Variable | Default | Type / allowed values | Required in production | Effect | Security note |
 |---|---|---|---|---|---|
-| `RS_MOBSF_URL` | Empty: the MobSF stage is off (root `compose.yaml`: `http://mobsf:8000`) | `http://` or `https://` URL | No | MobSF REST API address | MobSF is not behind the scope proxy: keep it on an internal network (HC-06). |
+| `RS_MOBSF_URL` | Empty: the MobSF stage is off (root `compose.yaml`: `http://mobsf:8000`) | `http://` or `https://` URL | No | MobSF REST API address | MobSF is not behind the scope proxy: keep it on an internal network (HC-05). |
 | `RS_MOBSF_API_KEY` | Empty (root `compose.yaml` refuses to start without it) | String | Required by root `compose.yaml` | MobSF REST API key; the same value is given to the `mobsf` container as `MOBSF_API_KEY` | Secret. Generate with `openssl rand -hex 32`. |
 | `RS_MOBSF_TIMEOUT_SECONDS` | `1800` | Integer, 60–14400 | No | One MobSF scan, from upload to report | — |
 | `RS_MOBSF_KEEP_SCANS` | `false` | Boolean | No | `true` leaves each scan in MobSF instead of deleting it after the report is read | Keeps copies of uploaded apps in MobSF. |
@@ -744,7 +747,7 @@ Defaults are exactly as in `api/app/config.py`. Where a compose file or image se
 
 #### 5.2.14 Variables used only by compose files, images and entrypoints
 
-These are not RiftScope settings: `api/app/config.py` does not read them. They are **compose-only** (read by Docker Compose or Coolify for interpolation, or by another container) or **image-only** (set in a Dockerfile).
+These are not RiftScope settings: `api/app/config.py` does not read them. They are *compose-only* (read by Docker Compose or Coolify for interpolation, or by another container) or *image-only* (set in a Dockerfile).
 
 | Variable | Kind | Used by | Default | Effect |
 |---|---|---|---|---|
@@ -762,12 +765,12 @@ These are not RiftScope settings: `api/app/config.py` does not read them. They a
 | `COMPOSE_FILE` | Compose-only (your `.env`, P-CFG-02) | Docker Compose | Not set | Which compose files every command uses |
 | `RS_CHROMIUM_PATH` | Image-only | Both API images; read by `app/reporting/html_to_pdf.cjs`, not by `Settings` | `/usr/bin/chromium` | Chromium used to render PDF reports |
 | `RS_ENV`, `RS_AIR_GAPPED` | Image defaults | `deploy/Dockerfile.api` | `production`, `true` | Defaults for these two settings in that image (Coolify inherits `RS_AIR_GAPPED=true`) |
-| `UV_OFFLINE`, `PYTHONUNBUFFERED` | Image-only | `deploy/Dockerfile.api` | `1`, `1` | No package download when the container starts; unbuffered log output |
+| `UV_OFFLINE`, `PYTHONUNBUFFERED`, `PYTHONDONTWRITEBYTECODE` | Image-only | `deploy/Dockerfile.api` (`UV_OFFLINE`, `PYTHONUNBUFFERED`); `api/Dockerfile` (`PYTHONUNBUFFERED`, `PYTHONDONTWRITEBYTECODE`) | `1` each | No package download when the container starts; unbuffered log output; no `.pyc` files written |
 | `NUCLEI_VERSION`, `NUCLEI_SHA256`, `JADX_VERSION`, `APKTOOL_VERSION`, `ZAP_VERSION`, `ZAP_SHA256` | Build arguments | Both API Dockerfiles | `3.11.1`, the published checksum, `1.5.1`, `2.11.1`, `2.17.0`, the published checksum | Versions of the tools downloaded at build time |
 
 `deploy/api-entrypoint.sh` reads no variables: it hands the content volume to the service user and drops root privileges.
 
-**Sources:** `api/app/config.py` (`Settings`, `secret_key_problem`, `scan_signal_grace_effective`, `scan_executor_problem`, `capacity_problem`, `_secure_cookies_follow_the_url`), `api/app/offline/trust.py`, `api/app/offline/online.py`, `api/app/scanning/dispatch.py` (`owner_id`), `api/app/seed.py`, `api/app/routers/oidc.py`, `api/app/ai/providers/__init__.py` (`current_mode`), `api/app/ai/types.py` (`AgentKind`), `api/app/notify.py` (`send_email`), `api/app/outbound.py`, `compose.yaml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `api/Dockerfile`, `deploy/Dockerfile.api`, `deploy/api-entrypoint.sh`, `api/app/reporting/html_to_pdf.cjs`
+**Sources:** `api/app/config.py` (`Settings`, `secret_key_problem`, `scan_signal_grace_effective`, `scan_executor_problem`, `capacity_problem`, `_secure_cookies_follow_the_url`), `api/app/offline/trust.py`, `api/app/offline/online.py`, `api/app/offline/updates.py` (`report`), `api/app/scanning/dispatch.py` (`owner_id`), `api/app/seed.py`, `api/app/routers/oidc.py`, `api/app/ai/providers/__init__.py` (`current_mode`), `api/app/ai/types.py` (`AgentKind`), `api/app/notify.py` (`send_email`), `api/app/outbound.py`, `compose.yaml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `api/Dockerfile`, `deploy/Dockerfile.api`, `deploy/api-entrypoint.sh`, `api/app/reporting/html_to_pdf.cjs`
 
 ### 5.3 Public URL, TLS and reverse proxy
 
@@ -806,8 +809,8 @@ RiftScope supports OpenID Connect with the authorization-code flow and PKCE (`S2
 How an SSO identity becomes a RiftScope user:
 
 1. An identity already linked (same issuer and subject) signs in as its account.
-2. Otherwise, if the identity provider says the email is verified (`email_verified` is true), RiftScope links the identity to the existing account with that email and records `user.sso_link` in the audit log. An account already linked to a different identity is refused (`sso_account_conflict`).
-3. Otherwise the user is refused (`sso_not_provisioned`), unless `RS_OIDC_AUTO_PROVISION=true`: then a user is created with `RS_OIDC_DEFAULT_ROLE`, which needs the Professional feature `sso.provisioning` and, for Admin, Lead or Tester, a free tester seat (`sso_seat_limit`). A client viewer is never created this way: create the account with its organization first.
+2. Otherwise, when the ID token carries an email, the identity provider must say it is verified (`email_verified` is `true`), or the sign-in is refused (`sso_email_unverified`), even with auto-provisioning. RiftScope then links the identity to the existing account with that email and records `user.sso_link` in the audit log. An account already linked to a different identity is refused (`sso_account_conflict`).
+3. Otherwise (no account has that email, or the token carries no email) the user is refused (`sso_not_provisioned`), unless `RS_OIDC_AUTO_PROVISION=true` and the token carries an email: then a user is created with `RS_OIDC_DEFAULT_ROLE`, which needs the Professional feature `sso.provisioning` and, for Admin, Lead or Tester, a free tester seat (`sso_seat_limit`). A client viewer is never created this way: create the account with its organization first.
 4. A disabled account is refused (`account_disabled`).
 
 A password lockout does not block SSO sign-in. The flow's state is kept in a signed cookie `rs_oidc` for 10 minutes. The Coolify file does not pass the OIDC variables (OI-04).
@@ -820,7 +823,7 @@ A password lockout does not block SSO sign-in. The flow's state is kept in a sig
 
 **Steps:**
 
-1. At the identity provider, register a confidential web client with the redirect URI `https://<riftscope-host>/api/auth/oidc/callback`, allow the scopes `openid email profile`, and make sure the ID token or user info carries `email` and `email_verified`.
+1. At the identity provider, register a confidential web client with the redirect URI `https://<riftscope-host>/api/auth/oidc/callback`, allow the scopes `openid email profile`, and make sure the ID token carries `email` and `email_verified` (the boolean `true`): RiftScope reads the claims of the ID token and does not call the user-info endpoint.
 2. Set `RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID` and `RS_OIDC_CLIENT_SECRET`; optionally `RS_OIDC_PROVIDER_NAME`, `RS_OIDC_AUTO_PROVISION` and `RS_OIDC_DEFAULT_ROLE`. `RS_OIDC_SCOPES` is not passed by `compose.yaml`; set it through P-CFG-02 if you need other scopes.
 3. Apply (P-CFG-01).
 4. Unless you use auto-provisioning, create each person's account first with the email the identity provider holds, and leave **Password** blank for an SSO-only account (P-USR-01).
@@ -874,7 +877,7 @@ Administrators configure notification channels on **System → Notifications** (
 
 **Verify:** the notice "Test message sent to <name>" appears, the message arrives, and **Recent deliveries** lists it.
 **If it fails:** TS-37 (email), TS-38 (webhook URL blocked).
-**Undo / rollback:** delete the channel (its **Delete** button) and blank `RS_SMTP_HOST`.
+**Undo / rollback:** delete the channel (its **Delete <name>** button, then **Delete channel**) and blank `RS_SMTP_HOST`.
 **Sources:** `api/app/notify.py` (`EVENTS`, `MAX_ATTEMPTS`, `BACKOFF_SECONDS`, `send_email`, `_send_webhook`), `api/app/outbound.py`, `api/app/routers/notifications.py`, `web/src/features/system/NotificationsPage.tsx`, `api/app/entitlements.py`
 
 ### 5.6 AI assistance
@@ -912,7 +915,7 @@ Without `ai.models`, a configured model is not used and the built-in proposer an
 | Engine or stage | What it needs | Where it runs | Without it |
 |---|---|---|---|
 | Built-in checks | Nothing | The scan executor | — |
-| Nuclei | The binary in the image, plus templates: a mounted `RS_NUCLEI_TEMPLATES_DIR`, else an upload under **System → Scan configuration → Nuclei templates**, else the vendor's `nuclei-templates` package or v1 bundle (in that order). License feature `scan.nuclei` | The scan executor | Reported unavailable; not offered in plans |
+| Nuclei | The binary in the image, plus templates: a mounted `RS_NUCLEI_TEMPLATES_DIR`, else an upload under **System → Scan configuration → Nuclei templates**, else the vendor's set: the `nuclei-templates` package or a v1 bundle's templates, whichever is dated later. License feature `scan.nuclei` | The scan executor | Reported unavailable; not offered in plans |
 | ZAP passive scan | `zap.sh` in the image and a JRE; license feature `scan.zap`. Started for one scan and exits; every request goes through the scan's scope proxy | The scan executor | Not offered in plans |
 | APK built-in checks | License feature `mobile` | In the upload request (`api`); two analyses at once per API process | — |
 | MobSF stage | A MobSF container, `RS_MOBSF_URL`, `RS_MOBSF_API_KEY` | The scan executor | Marked **not set up** |
@@ -936,7 +939,7 @@ The scan executor is the `worker` on the root file and `api` on the Coolify and 
 **Verify:** `scan-engines` answers `"available": true` for ZAP and, for Nuclei, `binary`, `templates` and `available` all true where you expect them; `apk-engines` answers `"reachable": true` under `mobsf` and `true` for `jadx` and `apktool`.
 **If it fails:** TS-35 (MobSF), TS-36 (a tool missing from the image).
 **Undo / rollback:** not applicable.
-**Sources:** `api/app/routers/system.py` (`get_scan_engines`), `api/app/scanning/nuclei.py` (`resolve_templates_dir`, `availability`), `api/app/routers/apk.py` (`get_apk_engines`, `MAX_CONCURRENT`), `api/app/apk/pipeline.py` (`availability`), `web/src/features/apk/ApkEnginesPanel.tsx`, `web/src/features/system/ScanConfigurationPage.tsx`, `deploy/README.md`
+**Sources:** `api/app/routers/system.py` (`get_scan_engines`), `api/app/scanning/nuclei.py` (`resolve_templates_dir`, `vendor_templates`, `availability`), `api/app/routers/apk.py` (`get_apk_engines`, `MAX_CONCURRENT`), `api/app/apk/pipeline.py` (`availability`), `web/src/features/apk/ApkEnginesPanel.tsx`, `web/src/features/system/ScanConfigurationPage.tsx`, `deploy/README.md`
 
 ### 5.8 Performance and capacity settings
 
@@ -966,12 +969,12 @@ The number of scans that run at once is **Max concurrent scans** under **System 
 
 ### 6.1 Roles and permission matrix
 
-RiftScope has five roles. Routes are protected by permissions, which the API enforces; a few rules also look at the role itself (client-viewer scoping, the last-administrator protection, tester seats). The web app only hides what a user cannot do. The table below is generated from `api/app/rbac.py` (`ROLE_PERMISSIONS`). Column headings are the role values the API uses; the web app shows **ClientViewer** as **Client viewer**.
+RiftScope has five roles. Routes are protected by permissions, which the API enforces; a few rules also look at the role itself (client-viewer scoping, the last-administrator protection, tester seats). The web app only hides what a user cannot do. The table below is generated from `api/app/rbac.py` (`ROLE_PERMISSIONS`). Column headings are the role values the API uses; the web app shows `ClientViewer` as **Client viewer**.
 
 | Permission | Admin | Lead | Tester | Developer | ClientViewer | Meaning |
 |---|---|---|---|---|---|---|
 | `users:read` | ✓ | ✓ | — | — | — | See **Govern → Users** and the role list. |
-| `users:manage` | ✓ | — | — | — | — | Add users, change their role, organization or active state, delete them; list and revoke anyone's API tokens. Never through an API token. |
+| `users:manage` | ✓ | — | — | — | — | Add users, change their role, organization or active state, and delete them (person only); list and revoke anyone's API tokens (an API token may do this). |
 | `orgs:manage` | ✓ | — | — | — | — | See **Govern → Organizations** and add or rename client organizations. |
 | `projects:read` | ✓ | ✓ | ✓ | ✓ | ✓ | See projects and their documents (a client viewer: only its own organization's). |
 | `projects:manage` | ✓ | ✓ | — | — | — | Create, change, activate and close projects; upload the Rules of Engagement; grant (person only) and revoke destructive-testing authorization; connect a project's issue tracker. |
@@ -989,7 +992,7 @@ RiftScope has five roles. Routes are protected by permissions, which the API enf
 | `system:manage` | ✓ | — | — | — | — | **System → Licensing & Offline** (licenses, bundles, definition updates), **System → Notifications**, and changes under **System → Scan configuration** (engine settings, presets, Nuclei templates, header rules, probe lists, APK rules, import, revert). |
 | `ai:propose` | ✓ | ✓ | ✓ | ✓ | — | Open **System → AI Console** and request AI proposals. |
 | `ai:approve` | ✓ | ✓ | — | — | — | Approve or reject AI proposals; applying one also needs the permission its change requires (for example `findings:triage` for a triage proposal). Person only. |
-| **Permissions held** | 19 | 15 | 8 | 6 | 3 | |
+| Permissions held | 19 | 15 | 8 | 6 | 3 | |
 
 "Person only" means the route refuses a request made with an API token (§6.4). Some actions need two things: for example, applying an AI proposal needs `ai:approve` and the agent's own permission, and work that starts a scan is also checked against the license (§7.1).
 
@@ -1005,7 +1008,7 @@ What the web app says about each role when you pick it:
 
 A tester seat is taken by every active user whose role holds `scans:run` (Admin, Lead, Tester). The license sets how many seats exist (§7.1).
 
-**Sources:** `api/app/rbac.py` (`Role`, `Permission`, `ROLE_PERMISSIONS`), `api/app/deps.py` (`require`, `require_human`), `api/app/routers/*.py` (permission dependencies), `api/app/routers/ai.py` (`apply_permission` check), `api/app/entitlements.py` (`SEAT_ROLES`), `web/src/features/users/UsersPage.tsx` (`ROLES`)
+**Sources:** `api/app/rbac.py` (`Role`, `Permission`, `ROLE_PERMISSIONS`), `api/app/deps.py` (`require`, `require_human`), `api/app/routers/*.py` (permission dependencies), `api/app/routers/api_tokens.py` (`list_all_tokens`, `revoke_token`), `api/app/routers/ai.py` (`apply_permission` check), `api/app/entitlements.py` (`SEAT_ROLES`), `web/src/features/users/UsersPage.tsx` (`ROLES`)
 
 ### 6.2 Managing user accounts
 
@@ -1093,10 +1096,10 @@ These procedures need `users:manage` (Admin) and a signed-in person: API tokens 
 
 ### 6.3 Organizations and client viewers
 
-An **organization** is a client you run projects for. Projects belong to an organization.
+An *organization* is a client you run projects for. Projects belong to an organization.
 
-- **Staff roles** (Admin, Lead, Tester, Developer) see every organization and cannot be assigned to one: the API refuses with `Only a client viewer is assigned to an organization`.
-- A **client viewer** belongs to exactly one organization and sees only that organization's projects, findings, reports and documents, with the organization's notes hidden. Scoping fails closed: a client viewer with no organization sees nothing, and **Govern → Users** marks it **No organization — sees nothing**.
+- *Staff roles* (Admin, Lead, Tester, Developer) see every organization and cannot be assigned to one: the API refuses with `Only a client viewer is assigned to an organization`.
+- A *client viewer* belongs to exactly one organization and sees only that organization's projects, findings, reports and documents, with the organization's notes hidden. Scoping fails closed: a client viewer with no organization sees nothing, and **Govern → Users** marks it **No organization — sees nothing**.
 - Creating a client viewer, or changing a user into one, needs the license feature `client_portal` (Professional or above). SSO auto-provisioning never creates a client viewer.
 - Moving a client viewer to another organization ends its sessions.
 - The number of organizations is limited by the license (`organizations`: 1 on Community and Standard). Names are unique. **Govern → Organizations** can add organizations only; renaming is possible through `PATCH /api/organizations/{org_id}`, and there is no delete (OI-22).
@@ -1138,9 +1141,9 @@ An **organization** is a client you run projects for. Projects belong to an orga
 
 A personal API token (`Authorization: Bearer rs_…`) lets a script or pipeline act as its owner.
 
-What a token **can** do: everything its owner's role allows at the time of each request (a role change applies at once). A **Read-only** token can make only `GET`, `HEAD` and `OPTIONS` requests. A request that carries only a token, and no session cookie, needs no CSRF header.
+What a token *can* do: everything its owner's role allows at the time of each request (a role change applies at once). A **Read-only** token can make only `GET`, `HEAD` and `OPTIONS` requests. A request that carries only a token, and no session cookie, needs no CSRF header.
 
-What a token **cannot** do: the routes below need a signed-in person and answer `This action needs a signed-in person: API tokens cannot approve or grant`:
+What a token *cannot* do: the routes below need a signed-in person and answer `This action needs a signed-in person: API tokens cannot approve or grant`:
 
 - approve or reject a scan; approve a schedule or run it now; approve a function catalog for a Focus scan;
 - approve an ownership letter (for one target, or shared by a project);
@@ -1150,7 +1153,7 @@ What a token **cannot** do: the routes below need a signed-in person and answer 
 
 Lifecycle:
 
-- A token is `rs_` and 43 random characters, shown **once** when created. RiftScope stores only its SHA-256 hash and a display prefix (`rs_` and 8 characters).
+- A token is `rs_` and 43 random characters, shown *once* when created. RiftScope stores only its SHA-256 hash and a display prefix (`rs_` and 8 characters).
 - Expiry: 30 days, 90 days (default), 180 days or 1 year (the maximum); at most 25 active tokens per user.
 - Creating a token needs the license feature `api_tokens` (Standard or above); tokens already created keep working if the license lapses.
 - A token stops when it is revoked, when it expires, and while its user is disabled. It keeps working after a password change, a lockout, or `RS_PASSWORD_LOGIN_ENABLED=false`. It does not depend on `RS_SECRET_KEY`.
@@ -1192,10 +1195,10 @@ Lifecycle:
 
 ### 6.5 Sign-in security
 
-- **Passwords** are hashed with Argon2 and must have at least 12 characters.
+- **Passwords:** hashed with Argon2; at least 12 characters.
 - **Lockout:** after `RS_MAX_FAILED_LOGINS` (10) failed sign-ins the account is locked for `RS_LOCKOUT_MINUTES` (15). Failures are counted atomically, and wrong current passwords in **Change password** count too. A locked account answers exactly like a wrong password (`Invalid email or password`), and **Change password** answers `Too many wrong attempts. Try again later.` The lock ends only when the time has passed; there is no manual unlock (OI-08). SSO sign-in and API tokens are not affected by the lock.
 - **Sessions:** a signed token (HS256, keyed with `RS_SECRET_KEY`) in the `HttpOnly`, `SameSite=Lax` cookie `rs_session`, valid for `RS_SESSION_TTL_MINUTES` and `Secure` behind https. Each user has a session version: signing out (which ends the user's sessions on every device), a password change (which ends every other session), a role or organization change, disabling and re-enabling all raise it, and every older session then answers `Session is no longer valid`. Rotating `RS_SECRET_KEY` ends every session of every user (§9.7).
-- **CSRF:** every request that changes something and carries the session cookie must send the header `X-RiftScope-CSRF: 1`; the web app does this.
+- **CSRF:** every request other than `GET`, `HEAD` and `OPTIONS` must send the header `X-RiftScope-CSRF: 1`, sign-in included, unless it authenticates with an API token and carries no session cookie; otherwise it is answered `403` with `Missing CSRF header`. The web app sends the header.
 - **Audit:** `auth.login` (with `method` `password` or `sso`), `auth.login_failed`, `auth.lockout`, `auth.logout`, `user.password_change`, `user.sso_link`. The recorded address comes from `X-Real-IP` (§5.3).
 
 #### P-USR-09 End a user's sessions
@@ -1213,12 +1216,11 @@ Lifecycle:
 **If it fails:** you cannot do this to yourself; sign out instead, which ends your sessions on every device.
 **Undo / rollback:** not applicable.
 **Sources:** `api/app/security.py`, `api/app/sessions.py`, `api/app/deps.py` (`get_current_user`), `api/app/routers/auth.py` (`login`, `logout`, `change_password`, `_record_failed_login`), `api/app/routers/users.py` (`update_user`), `api/app/main.py` (`csrf_and_headers`)
-
 ## 7. Licensing
 
 ### 7.1 License concepts
 
-RiftScope is licensed by **edition**, **term** and **limits**. A license is a vendor-signed document that RiftScope verifies offline; there is no license server. The full feature list is in `docs/licensing.md`; field-level formats are in US-TSD §6.
+RiftScope is licensed by edition, term and limits. A license is a vendor-signed document that RiftScope verifies offline; there is no license server. The full feature list is in `docs/licensing.md`; field-level formats are in US-TSD §6.
 
 | | Community | Standard | Professional | Enterprise |
 |---|---|---|---|---|
@@ -1229,7 +1231,7 @@ RiftScope is licensed by **edition**, **term** and **limits**. A license is a ve
 | Organizations (default) | 1 | 1 | unlimited | unlimited |
 | Adds | scanning with the built-in checks, reports (watermarked) | unwatermarked reports, authenticated scanning, Nuclei, ZAP, destructive testing, schedules, API tokens, notifications, definition updates | Focus scans, issue-tracker sync, model-backed AI, SSO provisioning, client viewers | the Mobile module (an add-on for Standard and Professional) |
 
-A license's own `limits` replace the defaults; `0` means unlimited. **Terms** are `subscription` (use and updates until the expiry date), `perpetual` (use never ends; updates until the date in the license), `trial` (reports watermarked whatever the edition) and `engagement` (a short license for one assessment).
+A license's own `limits` replace the defaults; `0` means unlimited. Terms are `subscription` (use and updates until the expiry date), `perpetual` (use never ends; updates until the date in the license), `trial` (reports watermarked whatever the edition) and `engagement` (a short license for one assessment).
 
 | License state | Shown on **Licensing & Offline** | Edition in force |
 |---|---|---|
@@ -1245,7 +1247,7 @@ Rules that always hold:
 - The authorization gate, the kill switch, every other safety control, and signing in are never gated by the license.
 - Limits stop additions only. Nothing that exists is removed or locked when a license lapses or a limit is lowered; data stays readable and exportable.
 - The license is checked wherever work starts: planning, approving, a queued scan starting, a schedule firing, a retest. A refused action answers `403` with `code` `feature`, `limit` or `entitlement`.
-- **Trust:** a license verifies only against a trusted vendor key: the keys built into the image (`api/vendor-keys/`), else `RS_VENDOR_PUBLIC_KEY`, else (development mode only) the development key. With no trusted key, no license installs and RiftScope runs as Community.
+- **Trust:** a license verifies only against a trusted vendor key: the keys built into the image (`api/vendor-keys/`); when there are none, the keys in `RS_VENDOR_PUBLIC_KEY`, plus the development key in development mode when `RS_TRUST_DEV_VENDOR_KEY` asks for it. With no trusted key, no license installs and RiftScope runs as Community.
 - **Installation ID:** created once and kept in the database (`rsi_` and 32 hex digits), shown under **This installation**. A license with an `instance` works only on that installation. Restoring the database keeps the ID; a fresh database gets a new one, and a bound license then reads as invalid (§9.5).
 - **Clock:** expiry is judged against the later of today's date and the latest date this installation has ever seen. Setting the clock back does not revive a license; setting it forward by mistake moves that date forward for good (HC-21).
 
@@ -1253,7 +1255,7 @@ Rules that always hold:
 
 ### 7.2 Installing a license
 
-A license arrives as a `.riftlicense` file (at most 64 KB) or as a **license key** (`RSK1-…`), the same signed document as text. An activation key from the vendor is installed the same way. The install is refused when the document does not verify, is malformed, is bound to another installation, has already expired, or was issued before the license already installed (an older license cannot replace a newer one). There is no command to uninstall a license.
+A license arrives as a `.riftlicense` file (at most 64 KB) or as a license key (`RSK1-…`), the same signed document as text. An activation key from the vendor is installed the same way. The install is refused when the document does not verify, is malformed, is bound to another installation, has already expired, or was issued before the license already installed (an older license cannot replace a newer one). There is no command to uninstall a license.
 
 #### P-LIC-01 Install a license
 
@@ -1267,8 +1269,8 @@ A license arrives as a `.riftlicense` file (at most 64 KB) or as a **license key
 2. In the panel **License**, select **Install license**.
 3. Select **Upload file** and choose the `.riftlicense` file, or select **Paste a license key**, paste the key into **License key** and select **Install**.
 
-**Verify:** the panel shows **Licensed** (or **Grace period**) with the **Edition**, **Term**, **Organization**, **License ID**, **Issued**, **Expires** and **Updates until**; **Bound to** shows this installation for a bound license; the audit log shows `license.install`.
-**If it fails:** the notice "Rejected" with the reason; see TS-22 (document refused) and TS-23 (key refused).
+**Verify:** the panel shows **Licensed** with the **Edition**, **Term**, **Organization**, **License ID**, **Issued**, **Expires** and **Updates until**; **Bound to** shows this installation for a bound license; the audit log shows `license.install`.
+**If it fails:** the notice "Rejected" with the reason (for a pasted key, the reason appears under **License key**); see TS-22 (document refused) and TS-23 (key refused).
 **Undo / rollback:** none; install a license issued on the same day or later to replace it.
 
 To install through the API instead (for example during an automated installation), sign in with a cookie jar and send the file:
@@ -1280,13 +1282,13 @@ curl -fsS -b rs-cookies -H 'X-RiftScope-CSRF: 1' -F "file=@<license>.riftlicense
 rm rs-cookies
 ```
 
-Send `-F "key=<RSK1-key>"` instead of the file for a license key. The cookie file holds a valid session until you delete it, and the password stays in your shell history unless you clear it. (`deploy/README.md` shows `curl -u` for this, which the API does not accept: OI-05.)
+Send `-F "key=<RSK1-key>"` instead of the file for a license key. The cookie file holds a valid session until the session expires (`RS_SESSION_TTL_MINUTES`), so delete it as shown, and the password stays in your shell history unless you clear it. (`deploy/README.md` shows `curl -u` for this, which the API does not accept: OI-05.)
 
 **Sources:** `api/app/routers/offline.py` (`install_license`), `api/app/offline/service.py` (`install_license`, `install_license_key`), `api/app/offline/license.py` (`MAX_LICENSE_BYTES`), `api/app/routers/auth.py` (`login`), `api/app/main.py` (`csrf_and_headers`), `web/src/features/licensing/InstallLicense.tsx`, `web/src/features/system/OfflinePage.tsx`
 
 ### 7.3 Activation
 
-A license issued with activation required works fully for **30 days** from the day it was first installed on this installation (counted against the clock high-water date). After that the installation runs as Community until the license is bound to it; nothing is lost meanwhile. A license that is already bound (issued for this installation ID) needs no activation. While activation is pending, **Licensing & Offline** shows the panel **Activate** with the days left.
+A license issued with activation required works fully for 30 days from the day it was first installed on this installation (counted against the clock high-water date). After that the installation runs as Community until the license is bound to it; nothing is lost meanwhile. A license that is already bound (issued for this installation ID) needs no activation. While activation is pending, **Licensing & Offline** shows the panel **Activate** with the days left.
 
 #### P-LIC-02 Activate offline
 
@@ -1311,7 +1313,7 @@ A license issued with activation required works fully for **30 days** from the d
 **When:** a license that requires activation is installed, and the installation may contact the vendor.
 **Before you start:**
 - `RS_UPDATE_SERVER_URL` is set to the vendor's `https://` address and `RS_AIR_GAPPED` is not `true` (not the case on the shipped Coolify and air-gapped files: TS-26).
-- The `api` container can reach that host on port 443.
+- The `api` container can reach that address over HTTPS.
 - The license is installed (P-LIC-01).
 
 **Steps:**
@@ -1354,7 +1356,7 @@ What happens as a license runs out:
 
 ### 8.1 Concepts
 
-**Definitions** are the vendor's detection content, delivered as signed **definition packages**. Each package has its own version, release sequence and signature, and installs or is refused on its own.
+Definitions are the vendor's detection content, delivered as signed definition packages. Each package has its own version, release sequence and signature, and installs or is refused on its own.
 
 | Package | Title on **Licensing & Offline** | Becomes | Shown under |
 |---|---|---|---|
@@ -1366,13 +1368,13 @@ What happens as a license runs out:
 
 The Update Server also publishes `remediation-kb` and `taxonomy`; this build does not read them and refuses them as `unsupported`. With no package installed, the rules built into the code apply. An operator's own change to a header rule stays on top of a vendor update; a field both changed is flagged **Vendor changed since your override**.
 
-**Two delivery ways, one install path.** Definitions arrive as a **bundle file** you import (works air-gapped, §8.3) or **online** from the vendor's Update Server (§8.2). Both end in the same per-package checks.
+**Two delivery ways, one install path.** Definitions arrive as a bundle file you import (works air-gapped, §8.3) or online from the vendor's Update Server (§8.2). Both end in the same per-package checks.
 
-**Two bundle formats.** A **package bundle (v2)** carries definition packages and the vendor's list of withdrawn releases; it is built for one license and installs only under it. A **v1 bundle** (`manifest.json`, `manifest.sig`, `content/`) carries the CVE feed and the Nuclei templates under one version and installs whole or not at all.
+**Two bundle formats.** A package bundle (v2) carries definition packages and the vendor's list of withdrawn releases; it is built for one license and installs only under it. A v1 bundle (`manifest.json`, `manifest.sig`, `content/`) carries the CVE feed and the Nuclei templates under one version and installs whole or not at all.
 
-**Entitlement and the frozen state.** Importing or checking needs a license with `content.updates` (Standard or above). A bundle or package released after the license's update end date (`updates.until`, else its expiry date) is refused with the code `entitlement`. Both dates are vendor-signed, so no clock is involved. When the update subscription has ended, the definitions are **frozen**: everything installed stays in use and is never removed, and only releases from before the end date can still install. The web app has no "frozen" label (OI-15); you recognise the state by **Updates until** in the past, by refusals that name the end of the update subscription, and, after an online check, by the note "The update subscription ended on <date>: only releases from before then are offered. Renew it to receive newer definitions."
+**Entitlement and the frozen state.** Importing or checking needs a license with `content.updates` (Standard or above). A bundle or package released after the license's update end date (`updates.until`, else its expiry date) is refused with the code `entitlement`. Both dates are vendor-signed, so no clock is involved. When the update subscription has ended, the definitions are frozen: everything installed stays in use and is never removed, and only releases from before the end date can still install. The web app has no "frozen" label (OI-15); you recognise the state by **Updates until** in the past, by refusals that name the end of the update subscription, and, after an online check, by the note "The update subscription ended on <date>: only releases from before then are offered. Renew it to receive newer definitions."
 
-**Update modes** (online only; set under **Definition packages**):
+Update modes (online only; set under **Definition packages**):
 
 | Mode | What RiftScope asks of the Update Server |
 |---|---|
@@ -1380,13 +1382,13 @@ The Update Server also publishes `remediation-kb` and `taxonomy`; this build doe
 | **Manual** | A check when an administrator presses **Check for updates**. This is the default. |
 | **Automatic** | That, and the same check every 6 hours by default (1 to 168 hours), with nobody asking. |
 
-An installation that is air-gapped or has no `RS_UPDATE_SERVER_URL` is **Off** whatever was chosen, and **Automatic** cannot be switched on there. One check runs at a time per deployment, and an import and a check never run together.
+An installation that is air-gapped or has no `RS_UPDATE_SERVER_URL` is **Off** whatever was chosen, and **Automatic** cannot be switched on there. One check runs at a time per deployment, and package installs from v2 imports and checks run one at a time (a database lock).
 
 **Sources:** `api/app/offline/packages.py` (`SUPPORTED`, `TITLES`, `_install_one`, `import_file`), `api/app/offline/service.py` (`assert_content_entitled`), `api/app/offline/agent.py` (`MODES`, `DEFAULT_INTERVAL_HOURS`, `forced_off`, `configure`), `web/src/features/system/OfflinePage.tsx`, `deploy/README.md` (§6)
 
 ### 8.2 Online updates
 
-A check, manual or automatic: registers the installation if it holds no instance token yet (taking one of the license's installation seats); asks for the license again, so a renewal arrives without a file; fetches the signed catalog of what this license, channel and RiftScope version may have, including withdrawn releases; downloads what is new, each file held to the catalog's size and hash; applies the withdrawals; installs each package with every check of an import; and reports the installed versions and refusal codes. The catalog must verify against a trusted vendor key and name this license and installation. Requests carry the license ID, the installation ID and its token, the RiftScope version, installed package versions, refusal codes and whether the check was automatic; never targets, hosts, scans, findings or users. A failed or refused update changes nothing in use.
+A check, manual or automatic: registers the installation if it holds no instance token yet (taking one of the license's installation seats); asks for the license again, so a renewal arrives without a file; fetches the signed catalog of what this license, channel and RiftScope version may have, including withdrawn releases; applies the withdrawals; downloads what is new, each file held to the catalog's size and hash; installs each package with every check of an import; and reports the installed versions and refusal codes. The catalog must verify against a trusted vendor key and name this license and installation. Requests carry the license (when registering), the installation ID and its token, the RiftScope version, installed package versions, refusal codes and whether the check was automatic; never targets, hosts, scans, findings or users. A failed or refused update changes nothing in use.
 
 Automatic checks run in the process that executes scans (the `worker` on the root file, `api` otherwise), on the schedule tick (`RS_SCHEDULE_TICK_SECONDS`). The next check follows one interval after a success (plus or minus a tenth); after a failure, 5 minutes, then doubling up to a day (plus or minus a fifth), never sooner than the server's `Retry-After`. Automatic checks name no user in the audit log: their details say `trigger: automatic` and `enabled_by`, the administrator who last changed the update settings. If a due check has not been taken for 15 minutes, the page says it is overdue (TS-32).
 
@@ -1401,7 +1403,7 @@ Automatic checks run in the process that executes scans (the `worker` on the roo
 1. Open **System → Licensing & Offline**.
 2. In the panel **Definition packages**, select **Check for updates** and wait while it shows **Checking…**.
 
-**Verify:** the panel lists each package with **installed**, **already installed** or **refused** and the reason, and "Last checked … by an administrator" with the outcome; the audit log shows `definitions.check` and `definitions.install` or `definitions.reject` per package.
+**Verify:** the panel lists each package with **installed**, **already installed**, **refused** and the reason, or **not read yet** (a package this build does not read), and "Last checked … by an administrator" with the outcome; the audit log shows `definitions.check` and `definitions.install` or `definitions.reject` per package.
 **If it fails:** TS-31.
 **Undo / rollback:** see §8.4; newer releases cannot be replaced by older ones.
 **Sources:** `api/app/routers/offline.py` (`check_for_updates`), `api/app/offline/updates.py`, `api/app/offline/agent.py` (`check`, `audit_results`), `web/src/features/system/OfflinePage.tsx` (`CheckForUpdatesButton`, `LastCheck`)
@@ -1419,13 +1421,13 @@ Automatic checks run in the process that executes scans (the `worker` on the roo
 3. For **Automatic**, choose the interval under **Hours between automatic checks** (1, 3, 6, 12 or 24 h; the API accepts 1 to 168).
 
 **Verify:** the notice "Automatic updates are on" (or "Updates are checked for when you ask", or "Checking for updates is off"); for **Automatic**, "Next check …" appears and the first check starts within a minute; the audit log shows `updates.settings` with before and after.
-**If it fails:** `Not changed` with the reason; see TS-32.
+**If it fails:** `Not changed` with the reason; see TS-26 (no Update Server, or air-gapped) and TS-28 (no definition updates in the license).
 **Undo / rollback:** select the previous mode.
 **Sources:** `api/app/routers/offline.py` (`set_update_settings`, `update_status`), `api/app/offline/agent.py` (`configure`, `SettingsRefused`), `web/src/features/system/OfflinePage.tsx` (`UpdateSettings`)
 
 ### 8.3 Offline bundles
 
-A **v1 bundle** is checked for its signature against the trusted vendor keys (before anything is unpacked), a supported schema version, a version newer than the one installed (no downgrades), the size and hash of every file against the signed manifest, and the license entitlement. For a **v2 bundle**, the license must include definition updates, and the bundle's signed index must verify and name the license in force; then each package is checked on its own and refused, with the release in use kept, for `unsupported`, `signature`, `hash`, `revoked`, `engine`, `entitlement`, `downgrade`, `schema` or `validation`. The verified content is written to the content volume.
+A v1 bundle is checked for its signature against the trusted vendor keys (before anything is unpacked), a supported schema version, a version newer than the one installed (no downgrades), the size and hash of every file against the signed manifest, and the license entitlement. For a v2 bundle, the license must include definition updates, and the bundle's signed index must verify and name the license in force; then each package is checked on its own and refused, with the release in use kept, for `unsupported`, `signature`, `hash`, `revoked`, `engine`, `entitlement`, `downgrade`, `schema` or `validation`. The verified content is written to the content volume.
 
 #### P-DEF-03 Import a bundle
 
@@ -1436,19 +1438,19 @@ A **v1 bundle** is checked for its signature against the trusted vendor keys (be
 **Steps:**
 
 1. Open **System → Licensing & Offline**. In the panel **Bundles**, select **Import bundle**.
-2. Choose the `.riftbundle` file. The button shows **Uploading …** while the file is sent in pieces, then **Verifying and importing…**.
+2. Choose the `.riftbundle` file. The button shows **Uploading <n> of <m> MB (<p>%)** while the file is sent in pieces, then **Verifying and importing…**.
 
-**Verify:** for a v2 bundle, **Definition packages** shows "Last import · built for <license ID>" and each package as **installed**, **already installed** or **refused** with its code; for a v1 bundle, **Bundles** lists the version as the active one. The audit log shows `definitions.install`, `definitions.reject` or `definitions.revoked` per package (v2), or `bundle.import` (v1).
+**Verify:** for a v2 bundle, **Definition packages** shows "Last import · built for <license ID>" and each package as **installed**, **already installed**, **refused** with the reason, or **not read yet**; for a v1 bundle, **Bundles** lists the version as the active one. The audit log shows `definitions.install`, `definitions.reject` or `definitions.revoked` per package (v2), or `bundle.import` (v1).
 **If it fails:** the notice "Rejected" with the reason; see TS-27 to TS-30.
 **Undo / rollback:** see §8.4.
 
-Through the API, a bundle of up to 512 MB can be sent whole (larger ones only through the web app, which sends pieces): `curl -fsS -b rs-cookies -H 'X-RiftScope-CSRF: 1' -F "file=@<bundle>.riftbundle" <base-url>/api/system/bundles`, after signing in as shown in P-LIC-01.
+Through the API, a bundle of up to 512 MB can be sent whole (a larger one must be sent in pieces, as the web app does): `curl -fsS -b rs-cookies -H 'X-RiftScope-CSRF: 1' -F "file=@<bundle>.riftbundle" <base-url>/api/system/bundles`, after signing in as shown in P-LIC-01.
 
 **Sources:** `api/app/routers/offline.py` (`import_bundle`, `_import_any`), `api/app/offline/bundle.py` (`verify`), `api/app/offline/packages.py`, `api/app/offline/service.py` (`import_bundle_file`), `api/app/uploads.py`, `deploy/nginx.conf`, `web/src/features/system/OfflinePage.tsx` (`ImportBundleButton`)
 
 ### 8.4 Revocations and rollback
 
-The vendor can **withdraw** (revoke) a release. The list of withdrawn releases travels in v2 bundles (a bundle may carry the list and no package) and in the online catalog. When it arrives:
+The vendor can withdraw (revoke) a release. The list of withdrawn releases travels in v2 bundles (a bundle may carry the list and no package) and in the online catalog. When it arrives:
 
 - a withdrawn release in use is replaced by the newest release of that package still kept (the last four are kept on disk), or by the built-in rules;
 - withdrawn releases are remembered, including ones never installed here, so an older bundle cannot install them later;
@@ -1467,7 +1469,7 @@ There is no manual rollback. Imports and checks refuse anything older than what 
 
 1. Import the vendor's bundle (P-DEF-03), or select **Check for updates** (P-DEF-01).
 
-**Verify:** **Definition packages** shows the withdrawn release as no longer active and the release now in use (or none, meaning built-in rules); the audit log shows `definitions.revoked`; **Scan configuration** names the release each part comes from.
+**Verify:** **Definition packages** shows the withdrawn release as **withdrawn** and the release now **in use** (or none, meaning built-in rules); the audit log shows `definitions.revoked` when the withdrawn release was in use; **Scan configuration** names the release each part comes from.
 **If it fails:** TS-27, TS-30, TS-31.
 **Undo / rollback:** not applicable: a withdrawn release never installs again.
 **Sources:** `api/app/offline/packages.py` (`_withdraw`, `withdraw`, `apply`, `_standing`, `KEEP_RELEASES`), `api/app/offline/service.py`, `api/app/offline/agent.py`, `deploy/README.md` (§6)
@@ -1490,7 +1492,7 @@ There is no manual rollback. Imports and checks refuse anything older than what 
 
 **Who:** host administrator.
 **When:** after installation.
-**Before you start:** a monitoring system that can make HTTPS requests to `<base-url>`; a read-only API token (P-USR-07) of an account that holds the permissions the checks need (`scans:run` for the scan monitor; any role except client viewer for the license check).
+**Before you start:** a monitoring system that can make HTTPS requests to `<base-url>`; a read-only API token (P-USR-07; API tokens need the Standard edition or above) of an account that holds the permissions the checks need (`scans:run` for the scan monitor; any role except client viewer for the license check).
 
 **Steps:**
 
@@ -1506,7 +1508,7 @@ There is no manual rollback. Imports and checks refuse anything older than what 
 
 ### 9.2 Logs
 
-Every service writes to standard output and error. Read them with `docker compose logs <service>` (add `-f` to follow, `--since 1h` to limit). The `api` and `worker` write uvicorn and application lines (loggers `riftscope`, `riftscope.worker`, `riftscope.seed`, `riftscope.notify`, `riftscope.updates`, `riftscope.definitions`, `riftscope.sweep`); `web` writes nginx access and error lines.
+Every service writes to standard output and error. Read them with `docker compose logs <service>` (add `-f` to follow, `--since 1h` to limit). The `api` and `worker` write uvicorn and application lines (logger `riftscope` and its children, for example `riftscope.worker`, `riftscope.seed`, `riftscope.notify`, `riftscope.updates`, `riftscope.definitions`, `riftscope.sweep`); `web` writes nginx access and error lines.
 
 | Log line | Service | Meaning |
 |---|---|---|
@@ -1521,9 +1523,9 @@ Every service writes to standard output and error. Read them with `docker compos
 | `executor <owner> is stopping with scans still running` | `worker` or `api` | A stop did not finish within `RS_SCAN_SHUTDOWN_GRACE_SECONDS` |
 | `startup sync skipped: <error>` | `api` | The database was not ready during the start-up hook |
 
-The compose files set no logging options, so Docker's daemon defaults apply: configure log rotation on the host (HC-22). The generated administrator password stays in the `api` container's log until that container is recreated; change the password at first sign-in. Audit details and notifications never contain passwords, tokens or credentials.
+The compose files set no logging options, so Docker's daemon defaults apply: configure log rotation on the host (HC-22). The generated administrator password stays in the `api` container's log until that container is recreated; change the password at first sign-in. Audit details record that a password, secret or token was set or changed, never its value, and notifications drop every field whose name marks a password, token, cookie or credential.
 
-**Sources:** `api/app/main.py` (`_startup_logging`, `_startup_sync`), `api/app/seed.py`, `api/app/worker.py`, `api/app/scanning/dispatch.py` (`_supervised`, `shutdown`), `compose.yaml`, `deploy/docker-compose.offline.yml`, `deploy/docker-compose.coolify.yml`
+**Sources:** `api/app/main.py` (`_startup_logging`, `_startup_sync`), `api/app/seed.py`, `api/app/worker.py`, `api/app/scanning/dispatch.py` (`_supervised`, `shutdown`), `api/app/notify.py` (`_scrub`), `api/app/routers/users.py`, `api/app/routers/targets.py`, `compose.yaml`, `deploy/docker-compose.offline.yml`, `deploy/docker-compose.coolify.yml`
 
 ### 9.3 Audit log
 
@@ -1565,7 +1567,7 @@ The triggers can be removed by anyone holding the database owner's credentials, 
 | Content volume (`content-data` on the root file, `offline-data` otherwise) | Imported definition packages and bundle content, uploaded Nuclei templates | `tar` (step 4) |
 | `compose.site.yaml`, the vendor public key, license files and keys | Rebuild the same configuration | Copies (step 6) |
 
-The compose files define no other volumes; MobSF keeps no data.
+The compose files define no other volumes. MobSF has none: RiftScope deletes each scan from it once the report is read (unless `RS_MOBSF_KEEP_SCANS=true`), and what it holds is lost when its container is recreated.
 
 #### P-OPS-03 Back up RiftScope
 
@@ -1605,7 +1607,7 @@ A restore puts back the database and the content volume on the same RiftScope re
 **Who:** host administrator.
 **When:** after data loss, to move to a new host, or in a restore drill (AC-AM-06).
 **Before you start:**
-- The decrypted dump and archive from P-OPS-03, and the env file with the **same `RS_SECRET_KEY`** as when the backup was made (and `compose.site.yaml` if you use one).
+- The decrypted dump and archive from P-OPS-03, and the env file with the same `RS_SECRET_KEY` as when the backup was made (and `compose.site.yaml` if you use one).
 - The same release as the backup, built (`docker compose build`) or loaded. Upgrade only after the restore (§9.6).
 
 **Steps (root `compose.yaml`):**
@@ -1657,13 +1659,13 @@ A restore puts back the database and the content volume on the same RiftScope re
 **Air-gapped path:** the same steps with `docker compose --env-file deploy/offline.env -f deploy/docker-compose.offline.yml` in place of `docker compose`, `deploy/offline.env` in step 1, and step 2 as `… stop api web`.
 
 **Verify:** steps 8 to 11 give the results described, and P-INS-06 passes.
-**If it fails:** `pg_restore` errors usually mean a different release than the backup's; lines with `do not` above zero mean a different `RS_SECRET_KEY` (TS-39); **Broken at #** means the database is not the one backed up (TS-43).
+**If it fails:** `pg_restore` errors usually mean the database was not empty (repeat step 4) or the dump is damaged (check it as in P-OPS-03 step 7); an `api` that exits on a migration error at step 7 means the backup comes from another release; lines with `do not` above zero mean a different `RS_SECRET_KEY` (TS-39); **Broken at #** means the database is not the one backed up (TS-43).
 **Undo / rollback:** repeat from step 2 with another backup.
 **Sources:** `api/app/crypto.py`, `api/app/models.py` (`Target`, `NotificationChannel`, `TrackerConnection`, `SystemState`), `api/app/db.py`, `api/app/offline/service.py` (`installation_id`), `api/app/seed.py`, `api/Dockerfile`, `deploy/Dockerfile.api`, `compose.yaml`, `deploy/docker-compose.offline.yml`
 
 ### 9.6 Upgrading
 
-**How migrations run.** The `api` container's start command is `alembic upgrade head`, then `python -m app.seed`, then the server. Migrations therefore run automatically, at every start of `api`, before it serves anything; if a migration fails, `api` exits and serves nothing. The worker never migrates: started before `api` has finished, it fails on the old schema and is started again by its restart policy. To see the schema revision, run `docker compose exec api alembic current`; at the documented build it ends in `0040 (head)`. Migrations are not reversed automatically. The supported rollback is to restore the backup taken before the upgrade, on the old release.
+**How migrations run.** The `api` container's start command is `alembic upgrade head`, then `python -m app.seed`, then the server. Migrations therefore run automatically, at every start of `api`, before it serves anything; if a migration fails, `api` exits and serves nothing. On the air-gapped and Coolify images an entrypoint (`deploy/api-entrypoint.sh`) runs before that command: it gives the content volume to the service user `riftscope` (uid 10001), so a volume made by an earlier image that ran as root needs no manual step, and then drops root privileges for everything that follows. The worker never migrates: started before `api` has finished, it fails on the old schema and is started again by its restart policy. To see the schema revision, run `docker compose exec api alembic current`; at the documented build it ends in `0040 (head)`. Migrations are not reversed automatically. The supported rollback is to restore the backup taken before the upgrade, on the old release.
 
 Running scans end when `api` and `worker` restart (they are marked interrupted), so upgrade when no scan runs.
 
@@ -1686,7 +1688,7 @@ Running scans end when `api` and `worker` restart (they are marked interrupted),
 **Verify:** `alembic current` ends in `(head)`; P-INS-06 passes.
 **If it fails:** read `docker compose logs api`. A failing migration leaves `api` stopped; roll back.
 **Undo / rollback:** `git checkout <old-commit>`, `docker compose build`, then restore the backup from step 1 (P-OPS-04).
-**Sources:** `api/Dockerfile` (`CMD`), `api/alembic/env.py`, `api/alembic.ini`, `compose.yaml` (`worker` comments), `deploy/README.md` (*Running scans in a separate worker*)
+**Sources:** `api/Dockerfile` (`CMD`), `deploy/api-entrypoint.sh`, `api/alembic/env.py`, `api/alembic.ini`, `api/alembic/versions/0040_review_flow.py`, `compose.yaml` (`worker` comments), `deploy/README.md` (*Running scans in a separate worker*)
 
 #### P-OPS-06 Upgrade an air-gapped installation
 
@@ -1706,7 +1708,7 @@ Running scans end when `api` and `worker` restart (they are marked interrupted),
 **Verify:** `alembic current` ends in `(head)`; P-INS-06 passes.
 **If it fails:** read the `api` log; roll back.
 **Undo / rollback:** load the previous release's archive, put back the previous `deploy/` directory, then restore the backup from step 2 (P-OPS-04).
-**Sources:** `deploy/README.md` (§2, §4), `deploy/docker-compose.offline.yml`, `deploy/Dockerfile.api` (`CMD`)
+**Sources:** `deploy/README.md` (§2, §4), `deploy/docker-compose.offline.yml`, `deploy/Dockerfile.api` (`ENTRYPOINT`, `CMD`), `deploy/api-entrypoint.sh`
 
 #### P-OPS-07 Upgrade on Coolify
 
@@ -1723,7 +1725,7 @@ Running scans end when `api` and `worker` restart (they are marked interrupted),
 **Verify:** `api` is healthy and P-INS-06 passes.
 **If it fails:** read the `api` log in Coolify; roll back.
 **Undo / rollback:** redeploy the previous commit, then restore the backup from step 1.
-**Sources:** `deploy/docker-compose.coolify.yml`, `deploy/Dockerfile.api`
+**Sources:** `deploy/docker-compose.coolify.yml`, `deploy/Dockerfile.api`, `deploy/api-entrypoint.sh`
 
 ### 9.7 Rotating secrets and keys
 
@@ -1748,7 +1750,7 @@ On Coolify, `SERVICE_PASSWORD_64_SECRETKEY` is `RS_SECRET_KEY` and `SERVICE_PASS
 **Who:** host administrator, with the owners of stored credentials.
 **When:** the key may be exposed, or your policy requires rotation.
 **Before you start:**
-- Back up (P-OPS-03) and keep the **old** key with that backup: it is the only key that can restore it.
+- Back up (P-OPS-03) and keep the old key for that backup, in your secret store and apart from the backup itself: it is the only key that can restore it.
 - Collect the target credentials, webhook signing secrets and tracker tokens you will re-enter.
 - If the installation uses the Update Server, ask the vendor to release this installation's registration.
 
@@ -1870,7 +1872,7 @@ Work through this list after installation and after every upgrade. Commands use 
 | HC-04 | Pin scan egress with a host firewall | Nuclei and ZAP are third-party programs; the scope proxy is enforced inside RiftScope, and a host firewall does not depend on it. Allow the executor to reach only authorized targets (and the Update Server, if automatic updates are on) | `docker compose exec worker curl -sS -m 5 -o /dev/null https://<host-outside-every-scope>` fails, while an authorized target stays reachable |
 | HC-05 | Keep MobSF on an isolated network | MobSF is not behind the scope proxy and contacts hosts an app names | `docker network inspect riftscope_mobsf --format '{{.Internal}}'` prints `true`; `docker compose exec mobsf printenv MOBSF_DOMAIN_MALWARE_SCAN` prints `0`; on platforms that attach their own networks (such as Coolify), `docker inspect` of the MobSF container shows only the internal network |
 | HC-06 | Keep the air-gapped `data` network internal | PostgreSQL must have no route off the host | `docker network ls` lists the project's `data` network; `docker network inspect <project>_data --format '{{.Internal}}'` prints `true` |
-| HC-07 | Use a generated MobSF API key | Anything that reaches MobSF with the key can use it | `grep -c '^RS_MOBSF_API_KEY=change-me' .env` prints `0` |
+| HC-07 | Use a generated MobSF API key | Anything that reaches MobSF with the key can use it, and the example file's placeholder is accepted (OI-26) | `grep -c '^RS_MOBSF_API_KEY=change-me' .env` prints `0` |
 | HC-08 | Terminate TLS, with `RS_PUBLIC_URL` on `https://` and secure cookies | Session cookies and passwords cross the network | P-INS-06 rows 2 and 4 (`True`); the browser shows `rs_session` as `Secure`; `RS_COOKIE_SECURE` is blank or `true` |
 | HC-09 | Trust only the production vendor public key, preferably built into the image | A configurable key would let an installation sign its own license; the development key's private half is public | **Vendor signing key** shows "Built into this build. Configuration cannot replace it." and no **development** key warning; `RS_TRUST_DEV_VENDOR_KEY` is `false` |
 | HC-10 | Use single sign-on with multi-factor authentication at the identity provider, then turn off password sign-in | Central account lifecycle and stronger authentication | The sign-in page shows only **Continue with <name>** (P-CFG-05); `RS_OIDC_DEFAULT_ROLE` is not `Admin`; `RS_OIDC_AUTO_PROVISION` is `false` unless intended |
@@ -1882,11 +1884,11 @@ Work through this list after installation and after every upgrade. Commands use 
 | HC-16 | Keep RiftScope on a current release | Fixes reach you only by upgrading | The release in use is the vendor's latest; `alembic current` ends in `(head)` |
 | HC-17 | Protect env files and Docker access | Env files hold the secrets; anyone who can run Docker can read them and the database | `stat -c '%a' .env` prints `600`; only administrators can use Docker on the host |
 | HC-18 | Keep the outbound guard for webhooks and Jira strict | Prevents requests to internal services (SSRF) | `docker compose exec api printenv RS_NOTIFY_ALLOW_HTTP RS_NOTIFY_ALLOW_PRIVATE` prints `false` twice |
-| HC-19 | Keep code and data inside the installation unless intended | A hosted model receives the prompts | `RS_AI_MODE` is `heuristic` or `self_hosted`; `RS_APK_REVIEW_HOSTED` is `false`; `RS_AI_REDACT_PII` is `true` |
-| HC-20 | Build images from a clean checkout, and pin third-party images | The `deploy/` build has no root `.dockerignore`, so an `api/.env` would enter the image; `mobsf:latest` changes without notice (OI-21) | `git status --short` is empty before building; your `compose.site.yaml` names the MobSF image by digest |
+| HC-19 | Keep code and data inside the installation unless intended | A hosted model receives the prompts | `RS_AI_MODE` is `heuristic`, `self_hosted` or `disabled`; `RS_APK_REVIEW_HOSTED` is `false`; `RS_AI_REDACT_PII` is `true` |
+| HC-20 | Build images from a clean checkout, and pin third-party images | The `deploy/` build has no `.dockerignore`, so an `api/.env` would enter the image (OI-24); `mobsf:latest` changes without notice (OI-21) | `git status --short --ignored -- api` prints nothing before building; your `compose.site.yaml` names the MobSF image by digest |
 | HC-21 | Keep the host clock correct | License expiry uses the latest date ever seen; a clock set forward cannot be undone | The host synchronises time; **Licensing & Offline** shows no clock note |
 | HC-22 | Rotate and protect container logs | Logs grow without bound by default and hold the generated administrator password from the first start | The Docker daemon has log rotation configured; after the first sign-in, `docker compose up -d --force-recreate api` started a fresh log |
-| HC-23 | Expose only `web`, through TLS, and add HSTS at the proxy | Smaller attack surface; the bundled nginx sends no HSTS header | `docker compose ps` shows a published port only for `web`; `curl -sI <base-url>/ \| grep -i strict-transport-security` prints the header |
+| HC-23 | Expose only `web`, through TLS, and add HSTS at the proxy | Smaller attack surface; the bundled nginx sends no HSTS header | `docker compose ps` shows a published port only for `web` (and none, or only `127.0.0.1:5432`, for `db`); `curl -sI <base-url>/ \| grep -i strict-transport-security` prints the header |
 
 **Sources:** `api/app/config.py`, `api/app/offline/trust.py`, `compose.yaml`, `docker-compose.override.yml`, `deploy/docker-compose.offline.yml`, `deploy/nginx.conf`, `deploy/README.md` (*Network posture*), `deploy/Dockerfile.api`, `api/.dockerignore`, `api/app/seed.py`, `api/app/offline/service.py` (`observe_date`), `api/app/audit.py`, `docs/review-2026-11-12.md`
 
@@ -1898,14 +1900,14 @@ Read the logs first: `docker compose logs api`, `docker compose logs worker` (ad
 
 #### TS-01 Compose refuses to start: a required variable is missing
 
-**Symptom:** `docker compose up` stops before creating containers with an interpolation error that ends in `set RS_SECRET_KEY in .env` or `set RS_MOBSF_API_KEY in .env (openssl rand -hex 32)`.
-**Cause:** the root `compose.yaml` requires both variables.
-**Fix:** set both in `.env`, each from `openssl rand -hex 32`, and run the command again.
-**Sources:** `compose.yaml`
+**Symptom:** `docker compose up` stops before creating containers with an interpolation error that ends in `set RS_SECRET_KEY in .env` or `set RS_MOBSF_API_KEY in .env (openssl rand -hex 32)`. On Coolify, once the `mobsf` service is uncommented (P-INS-02, step 4), a deployment without the key stops the same way with `set RS_MOBSF_API_KEY in Coolify`.
+**Cause:** the root `compose.yaml` requires both variables; the Coolify file's optional `mobsf` service requires `RS_MOBSF_API_KEY`.
+**Fix:** set both in `.env`, each from `openssl rand -hex 32`, and run the command again. On Coolify, set `RS_MOBSF_API_KEY` in the resource's environment variables and redeploy.
+**Sources:** `compose.yaml`, `deploy/docker-compose.coolify.yml`
 
 #### TS-02 api or worker stops: the secret key is the placeholder
 
-**Symptom:** the log shows `RS_SECRET_KEY is still the placeholder from the example file. Generate one with: openssl rand -hex 32` and the container exits (the worker restarts repeatedly).
+**Symptom:** the log shows `RS_SECRET_KEY is still the placeholder from the example file. Generate one with: openssl rand -hex 32` and the container exits (a container with a restart policy, such as the worker, or `api` on the air-gapped file, restarts repeatedly).
 **Cause:** the value starts with `change-me`, as in `.env.example` and `deploy/offline.env.example`. This is refused in every mode.
 **Fix:** set a key from `openssl rand -hex 32` and apply (P-CFG-01).
 **Sources:** `api/app/config.py` (`secret_key_problem`), `api/app/main.py` (`create_app`), `api/app/worker.py` (`main`)
@@ -1920,9 +1922,9 @@ Read the logs first: `docker compose logs api`, `docker compose logs worker` (ad
 #### TS-04 api or worker stops: the secret key is too short
 
 **Symptom:** `RS_SECRET_KEY must be at least 32 characters. Generate one with: openssl rand -hex 32`.
-**Cause:** production mode and a key shorter than 32 characters.
+**Cause:** production mode and a key shorter than 32 characters, an empty value included.
 **Fix:** set a key from `openssl rand -hex 32` (64 characters) and apply.
-**Sources:** `api/app/config.py` (`MIN_SECRET_KEY_LENGTH`, `secret_key_problem`)
+**Sources:** `api/app/config.py` (`MIN_SECRET_KEY_LENGTH`, `secret_key_problem`), `api/tests/test_startup_guards.py`
 
 #### TS-05 api stops: the vendor key value holds no key
 
@@ -2021,7 +2023,7 @@ Read the logs first: `docker compose logs api`, `docker compose logs worker` (ad
 
 | Code | Message | Cause | Fix |
 |---|---|---|---|
-| `sso_failed` | Single sign-on didn't complete. Try again. | The token exchange failed: redirect URI not registered as `<RS_PUBLIC_URL>/api/auth/oidc/callback`, wrong client secret, identity provider unreachable from `api`, or the 10-minute `rs_oidc` cookie lost (for example a `Secure` cookie over http) | Correct the client registration or `RS_OIDC_CLIENT_SECRET`, allow `api` to reach the identity provider, open RiftScope through `RS_PUBLIC_URL` |
+| `sso_failed` | Single sign-on didn't complete. Try again. | The identity provider refused the sign-in or the token exchange: redirect URI not registered as `<RS_PUBLIC_URL>/api/auth/oidc/callback`, wrong client secret, or the 10-minute `rs_oidc` cookie lost (for example a `Secure` cookie over http). An identity provider that `api` cannot reach is not shown this way (OI-25) | Correct the client registration or `RS_OIDC_CLIENT_SECRET`, open RiftScope through `RS_PUBLIC_URL` |
 | `sso_invalid_token` | Single sign-on returned an invalid token. | The identity provider sent no subject | Check the client configuration at the identity provider |
 | `sso_email_unverified` | Your identity provider hasn't verified your email address. | `email_verified` is not true | Verify the address at the identity provider |
 | `sso_account_conflict` | This email is already linked to another SSO identity. | The account is linked to a different identity | Use the linked identity, or correct the identity at the identity provider |
@@ -2156,7 +2158,7 @@ Read the logs first: `docker compose logs api`, `docker compose logs worker` (ad
 
 #### TS-32 Automatic updates are overdue or failing
 
-**Symptom:** **Definition packages** says `That check is overdue: no process has made it. The process that runs scans makes it (the worker, when there is one), so it must be running, with RS_UPDATE_SERVER_URL set and a way to the vendor's server.`, or "Update failed: <error>" and "<n> automatic checks failed in a row, so the next one waits longer".
+**Symptom:** **Definition packages** says `That check is overdue: no process has made it. The process that runs scans makes it (the worker, when there is one), so it must be running, with RS_UPDATE_SERVER_URL set and a way to the vendor’s server.`, or "Update failed: <error>" and "<n> automatic checks failed in a row, so the next one waits longer".
 **Cause:** the scan executor (the `worker` on the root file) is not running, lacks `RS_UPDATE_SERVER_URL`, or a firewall blocks its way to the Update Server (HC-04); or the server refuses (TS-31).
 **Fix:** start the executor; allow it HTTPS to the Update Server host, or switch to **Manual**. Failed checks back off from 5 minutes up to a day; **Check for updates** is not held back.
 **Sources:** `api/app/offline/agent.py` (`overdue`, `OVERDUE_SECONDS`, back-off constants), `web/src/features/system/OfflinePage.tsx` (`LastCheck`), `api/app/worker.py`
@@ -2165,7 +2167,7 @@ Read the logs first: `docker compose logs api`, `docker compose logs worker` (ad
 
 #### TS-33 Approved scans stay queued: no worker is reporting
 
-**Symptom:** scans stay **queued**; the **Scans** panel shows `No scan worker has reported`, or the alert `No scan worker is reporting: <n> approved scan(s) are waiting and will not start until one is running`; the strict scan monitor answers `503`.
+**Symptom:** scans stay **Queued**; the **Scans** panel shows `No scan worker has reported`, or the alert `No scan worker is reporting: <n> approved scan(s) are waiting and will not start until one is running`; the strict scan monitor answers `503`.
 **Cause:** `RS_SCAN_WORKER=external` (root file) and the worker is stopped, keeps exiting (TS-02 to TS-04, TS-09, TS-10), or cannot reach the database.
 **Fix:** `docker compose ps worker`, `docker compose logs worker`, then `docker compose up -d worker`. Queued scans start when a worker reports, unless they waited longer than `RS_SCAN_APPROVAL_MAX_AGE_HOURS` and are blocked (plan them again).
 **Sources:** `api/app/scanning/monitor.py` (`snapshot`), `web/src/features/scans/ScanMonitorPanel.tsx`, `deploy/README.md` (*Running scans in a separate worker*)
@@ -2325,7 +2327,7 @@ Commands are for the root `compose.yaml`, run from the checkout root. On the air
 | Generate secrets | `openssl rand -hex 32` (keys); `openssl rand -hex 24` (database password) | |
 | Sign in for API calls | `curl -fsS -c rs-cookies -H 'X-RiftScope-CSRF: 1' -H 'Content-Type: application/json' -d '{"email":"<admin-email>","password":"<admin-password>"}' <base-url>/api/auth/login` | Then `-b rs-cookies -H 'X-RiftScope-CSRF: 1'` on each call; delete `rs-cookies` afterwards |
 | Call the API with a token | `curl -fsS -H "Authorization: Bearer <token>" <base-url>/api/auth/me` | No CSRF header needed |
-| Verify a license file offline (vendor tool in the image) | `docker compose cp <license>.riftlicense api:/tmp/license.riftlicense`, `docker compose cp <vendor-public-key>.pem api:/tmp/vendor.pem`, then `docker compose exec --user root api python tools/riftlicense.py verify --pub /tmp/vendor.pem /tmp/license.riftlicense` | Optional pre-check. Prints `state=<state>` and the license message; it checks the signature and dates, not the binding to this installation. The other subcommands of `tools/riftlicense.py` and `tools/riftbundle.py` sign documents and are for vendor development only |
+| Verify a license file offline (vendor tool in the image) | `docker compose cp <license>.riftlicense api:/tmp/license.riftlicense`, `docker compose cp <vendor-public-key>.pem api:/tmp/vendor.pem`, then `docker compose exec --user root api python tools/riftlicense.py verify --pub /tmp/vendor.pem /tmp/license.riftlicense` | Optional pre-check. Prints `state=<state>` and the license message; it checks the signature and dates, not the binding to this installation. The other subcommands of `tools/riftlicense.py` (issue, convert to a key, bind) and `tools/riftbundle.py` (generate keys, pack and verify v1 bundles) are for vendor development only |
 
 **Sources:** `compose.yaml`, `deploy/docker-compose.offline.yml`, `api/Dockerfile`, `deploy/Dockerfile.api`, `api/app/seed.py`, `api/app/worker.py`, `api/alembic.ini`, `api/tools/riftlicense.py`, `api/tools/riftbundle.py`, `deploy/README.md` (§7), `.github/workflows/ci.yml`
 
@@ -2389,6 +2391,13 @@ Commands are for the root `compose.yaml`, run from the checkout root. On the air
 | OI-21 | Question | `compose.yaml` uses the unpinned image `opensecurity/mobile-security-framework-mobsf:latest`, so installations differ by the day they pulled it. | `compose.yaml`, `deploy/docker-compose.coolify.yml` | Pin a version or digest |
 | OI-22 | Gap | **Govern → Organizations** can only add organizations; renaming needs the API (`PATCH /api/organizations/{org_id}`), and organizations cannot be deleted. | `web/src/features/organizations/OrganizationsPage.tsx`, `api/app/routers/organizations.py` | Product owner decision |
 | OI-23 | Unverified | The procedures rely on standard Docker Compose behaviour that this desk review could not exercise (Docker was not run): `COMPOSE_FILE` read from `.env` (P-CFG-02), interpolation from `--env-file` with `environment:` overriding `env_file:` (P-INS-04), `docker compose run --no-deps` for the content volume (P-OPS-03, P-OPS-04) and `down --rmi` (P-OPS-08). | `compose.yaml`, `deploy/docker-compose.offline.yml` | Confirm during AC-AM-04 to AC-AM-06 |
+| OI-24 | Gap | `deploy/Dockerfile.api` is built from the repository root with `COPY api/ ./`, and no `.dockerignore` applies to that build: there is none at the root and no `deploy/Dockerfile.api.dockerignore`, and `api/.dockerignore` serves only the root `compose.yaml` build. An `api/.env`, `api/.venv` or `api/tests` in the build checkout is copied into the air-gapped and Coolify images, and `Settings` reads `/app/.env` (`env_file=".env"`), so a developer's `api/.env` would configure a production container wherever the environment does not set a value. | `deploy/Dockerfile.api`, `deploy/docker-compose.offline.yml`, `deploy/docker-compose.coolify.yml`, `api/.dockerignore`, `api/app/config.py` (`model_config`) | Add `deploy/Dockerfile.api.dockerignore` or a root `.dockerignore` that excludes `.env`, `.venv` and `tests`; meanwhile HC-20 |
+| OI-25 | Unverified | How an identity provider that `api` cannot reach shows up. `oidc_callback` turns only Authlib's `OAuthError` into `?error=sso_failed`; a network error while `/api/auth/oidc/login` or `/api/auth/oidc/callback` contacts the provider is not caught there and probably ends in an Internal Server Error. Not exercised: no identity provider was available to this review. | `api/app/routers/oidc.py` (`oidc_login`, `oidc_callback`) | Confirm with an unreachable issuer; add a TS entry, or map network errors to `sso_failed` |
+| OI-26 | Gap | `.env.example` sets `RS_MOBSF_API_KEY` to the published placeholder `change-me-openssl-rand-hex-32`. `compose.yaml` only requires the variable to be non-empty (`:?`), and nothing refuses the published placeholder, unlike `RS_SECRET_KEY` (TS-02), so an installation that keeps it runs MobSF with a publicly known key. | `.env.example`, `compose.yaml`, `api/app/config.py` (`secret_key_problem`), `api/app/apk/mobsf.py` | Leave the example value blank so that Compose stops on it, or refuse `change-me` values at start; meanwhile HC-07 |
+| OI-27 | Discrepancy | `deploy/README.md` (*Network posture*, *Running scans in a separate worker*) says the scan engine is the only outbound traffic RiftScope originates and that, with a worker, the egress rules apply to the worker's container. In code, the `api` process itself sends a finding's retest (run in a thread of `api`), **Test login**, and the DNS TXT lookup and `/.well-known/riftscope-challenge.txt` request of ownership verification, in every layout. HC-04 checks only the `worker`. | `deploy/README.md`, `api/app/routers/findings.py`, `api/app/scanning/retest.py`, `api/app/routers/targets.py`, `api/app/verification.py` | Correct the README; extend HC-04 to the `api` container (§2.3 and §3.2 now list these flows) |
+| OI-28 | Unverified | P-INS-03 step 3, like `deploy/README.md` §2, builds with `-f deploy/docker-compose.offline.yml` before `deploy/offline.env` exists, but the file's `api` service names `env_file: offline.env`. Whether `docker compose build` refuses to run while that file is missing depends on how the Compose version resolves `env_file`; not exercised (Docker was not run). P-INS-03 says what to do if it does. | `deploy/docker-compose.offline.yml`, `deploy/README.md` | Confirm in AC-AM-05; mark the env file `required: false`, or create it before the build |
+| OI-29 | Unverified | `deploy/docker-compose.coolify.yml` sets no `restart:` policy for any service, and the sources do not say how Coolify restarts services after a crash or a host restart. | `deploy/docker-compose.coolify.yml` | Check on a Coolify deployment; add `restart: unless-stopped` to the file |
+| OI-30 | Discrepancy | P-CFG-02 creates `compose.site.yaml` in the root of the checkout, and `.gitignore` does not exclude it, so on a host configured as this manual says, the HC-20 check "`git status --short` is empty before building" lists that file. | `.gitignore`, `compose.yaml` | Reword HC-20 to allow `compose.site.yaml`, or add the file to `.gitignore` |
 
 ## Appendix E. Verification record
 
@@ -2408,14 +2417,14 @@ Commands are for the root `compose.yaml`, run from the checkout root. On the air
 
 | ID | Criterion | Method | Status | Evidence |
 |---|---|---|---|---|
-| AC-AM-01 | All 77 settings are documented in §5.2 | Scripted (Appendix A) | Passed | 77 of 77; none missing, none extra, none duplicated (Appendix A.3) |
-| AC-AM-02 | The permission matrix in §6.1 matches `api/app/rbac.py` exactly | Scripted (below) | Passed | 19 permissions × 5 roles; Admin 19, Lead 15, Tester 8, Developer 6, ClientViewer 3; every cell matches |
-| AC-AM-03 | Every start-up refusal in code has a TS entry | Desk check | Passed | `create_app`: TS-02 to TS-08. Worker `main`: TS-02 to TS-04, TS-09, TS-10. `ExecutorLoop.start` (embedded): TS-09. Settings validation: TS-11. Compose required variables: TS-01. Migrations at start: TS-12. Seed fallback (a warning, not a refusal): TS-13 |
+| AC-AM-01 | All 77 settings are documented in §5.2 | Scripted (Appendix A) | Passed | 77 of 77; none missing, none extra, none duplicated (Appendix A.3). Re-run by the independent review on 2026-11-15 with the same result |
+| AC-AM-02 | The permission matrix in §6.1 matches `api/app/rbac.py` exactly | Scripted (below) | Passed | 19 permissions × 5 roles; Admin 19, Lead 15, Tester 8, Developer 6, ClientViewer 3; every cell matches. Re-run by the independent review on 2026-11-15 with the same result |
+| AC-AM-03 | Every start-up refusal in code has a TS entry | Desk check, then scripted in the independent review | Passed | `create_app`: TS-02 to TS-08. Worker `main`: TS-02 to TS-04, TS-09, TS-10. `ExecutorLoop.start` (embedded): TS-09. Settings validation: TS-11. Compose required variables: TS-01. Migrations at start: TS-12. Seed fallback (a warning, not a refusal): TS-13. Independent review: a script that parses these functions and the compose files with `ast` and `re` found every refusal message quoted in §11, after TS-01 gained the Coolify file's optional `mobsf` variable |
 | AC-AM-04 | A clean-room connected installation by someone who did not write the manual | Live test on a fresh host, following P-INS-01, P-INS-05 and P-INS-06 word for word, and recording every deviation and the measured disk and memory use (OI-12) | Pending | — |
 | AC-AM-05 | A clean-room air-gapped installation | Live test: P-INS-03 on a connected host, P-INS-04 on a host with no route out, then P-LIC-01 and P-DEF-03; confirm or close OI-02 | Pending | — |
 | AC-AM-06 | A backup → wipe → restore drill in which credentials still decrypt | P-OPS-03, then `docker compose down -v`, then P-OPS-04: step 8 prints `0 do not` on every line, the audit log shows **Chain intact** with at least the recorded number of entries, an existing account signs in | Pending | — |
 | AC-AM-07 | An upgrade from the previous release following §9.6 | P-OPS-05 from the previous release to the documented build: `alembic current` ends in `(head)` and P-INS-06 passes | Pending | — |
-| AC-AM-08 | No secrets in the document | Scripted grep (below) | Passed | No key material, tokens, license keys, long hex strings or secret assignments. The only matches before the final filter are the hardening checks that search for the published placeholders `change-me…` and the published default `riftscope`. |
+| AC-AM-08 | No secrets in the document | Scripted grep (below) | Passed | No key material, tokens, license keys, long hex strings or secret assignments. The only matches before the final filter are the hardening checks that search for the published placeholders `change-me…` and the published default `riftscope`. Re-run by the independent review on 2026-11-15 on the reassembled English text and on the Indonesian text of §7–§11 and Appendices A–E: no output |
 
 Script for AC-AM-02, run from the checkout root (exit status `0` and `RESULT: matrix matches rbac.py` on 2026-11-15):
 
@@ -2472,3 +2481,5 @@ grep -nE -e '-----BEGIN [A-Z ]*(PRIVATE KEY|PUBLIC KEY)-----' -e 'MCowBQYDK2VwAy
 
 | Date | Reviewer | Scope | Result |
 |---|---|---|---|
+| 2026-11-15 | Independent AI-assisted review (Claude Code) | Part A (front matter, §1–§6): about 680 claims, including 224 reference-table rows (all 77 settings and the 19 × 5 permission matrix), 90 procedure steps, 71 commands, 98 bold labels and about 200 narrative claims; all 229 cited paths resolved | 27 corrected; 4 open items added (OI-27 to OI-30) |
+| 2026-11-15 | Independent AI-assisted review (Claude Code) | Part B only (§7–§11, Appendices A–E), against the code at commit `814d332`: 16 reference tables (158 rows), 92 bold UI labels, 148 quoted messages, 102 commands, 70 narrative claims and 16 of the 23 inherited open items; Appendix A, the AC-AM-02 and AC-AM-08 checks and a new start-up refusal check (AC-AM-03) run; 20 bold phrases that are not UI labels un-bolded | `586` claims checked, `31` corrected, `3` open items added |
