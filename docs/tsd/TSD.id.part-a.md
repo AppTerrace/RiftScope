@@ -453,3 +453,115 @@ Diagram ini menunjukkan dependensi utama antarkomponen: permintaan masuk melalui
 
 **Sumber:** `api/app/main.py`, `api/app/worker.py`, `api/app/scanning/dispatch.py`, `api/app/routers/`, `api/app/scanning/`, `api/app/offline/`, `api/app/ai/`, `api/app/apk/`, `api/app/reporting/`, `api/app/trackers/`
 
+### 3.3 Struktur frontend
+
+Aplikasi web adalah aplikasi satu halaman (single-page application, SPA) di `web/`, ditulis dalam TypeScript dengan React dan dibangun oleh Vite menjadi berkas statis. C-05 menyajikan berkas tersebut dan meneruskan `/api/` sebagai proxy, sehingga browser hanya berkomunikasi dengan satu origin. Server pengembangan (`pnpm dev`, port 5173) justru meneruskan `/api` ke `http://localhost:8000` (`web/vite.config.ts`).
+
+**Inisialisasi** (`web/src/main.tsx`). Tema diterapkan sebelum tampilan pertama dirender. Aplikasi dibungkus oleh klien TanStack Query, `BrowserRouter`, penyedia tema, penyedia tooltip, dan `AuthProvider`. Penangan galat global klien query melakukan dua hal: `401` saat pengguna masih masuk menghapus data pengguna di cache, sehingga penjaga rute mengarahkan orang tersebut untuk masuk kembali ("Your session ended"); penolakan lisensi (`403` dengan `code` `feature`, `limit`, atau `entitlement`) membaca ulang hak penggunaan. Pembacaan yang gagal dicoba ulang satu kali, tetapi tidak pernah untuk jawaban `4xx`.
+
+**Perutean dan penjaga izin** (`web/src/App.tsx`, `web/src/routes/ProtectedRoute.tsx`). Setiap halaman kecuali `/login` dan halaman tidak ditemukan (not-found) berada di dalam shell yang memerlukan autentikasi (`AppShell`). `ProtectedRoute` mengarahkan pengguna yang belum masuk ke `/login` beserta jalur kembalinya, dan pengguna tanpa izin rute tersebut ke `/`. Halaman yang tidak dilalui alur kerja sehari-hari dimuat secara lazy (`lib/lazyPage.ts`).
+
+| Jalur | Halaman | Izin yang diperlukan di UI |
+|---|---|---|
+| `/login` | `LoginPage` | Tidak ada |
+| `/` | `OverviewPage` | Sudah masuk |
+| `/projects`, `/projects/:id` | `ProjectsPage`, `ProjectDetailPage` | `projects:read` |
+| `/projects/:projectId/targets/:targetId`, `/targets` | `TargetPage`, `TargetsPage` | `targets:read` |
+| `/findings` | `FindingsPage` | `findings:read` |
+| `/scans` | `ScansDashboardPage` | `targets:read` |
+| `/suppressions` | `SuppressionRulesPage` | `findings:triage` |
+| `/organizations` | `OrganizationsPage` | `orgs:manage` |
+| `/audit` | `AuditPage` | `audit:read` |
+| `/users` | `UsersPage` | `users:read` |
+| `/system/offline`, `/system/notifications` | `OfflinePage`, `NotificationsPage` | `system:manage` |
+| `/system/scan-configuration` | `ScanConfigurationPage` | `scans:run` |
+| `/system/ai` | `AiConsolePage` | `ai:propose` |
+| `/account/tokens`, `/gallery` | `ApiTokensPage`, `GalleryPage` | Sudah masuk |
+
+Jalur lama dialihkan: `/engagements` dan `/engagements/:id` ke halaman proyek, `/mobile` ke `/targets`, `/system/scan-tuning` ke `/system/scan-configuration`. Navigasi (`web/src/lib/nav.ts`) mengelompokkan halaman di bawah **Workspace**, **Assess**, **Govern**, dan **System**, dengan label **Overview**, **Projects**, **Targets**, **Findings**, **Scans**, **False-positive rules**, **Organizations**, **Audit log**, **Users**, **Scan configuration**, **AI Console**, **Licensing & Offline**, **Notifications**, dan **Design system**.
+
+Pemeriksaan izin di UI hanya menyembunyikan apa yang tidak dapat dilakukan pengguna. `can(permission)` (`web/src/features/auth/AuthContext.tsx`) membaca daftar izin yang dikembalikan `GET /api/auth/me`, yang dihitung server dari `api/app/rbac.py`. Penegakan selalu dilakukan di server (§7.3).
+
+**Klien API** (`web/src/lib/api.ts`). Pembungkus `fetch` yang tipis memanggil `/api<path>` dengan `credentials: "same-origin"`, menambahkan `X-RiftScope-CSRF: 1` pada setiap permintaan yang bukan `GET`, `HEAD`, atau `OPTIONS`, dan mengubah `detail` dari FastAPI menjadi `ApiError`. `getPage` membaca header `X-Total-Count` dari daftar berhalaman. Berkas besar dikirim melalui `web/src/lib/upload.ts`, yang mengirimnya per bagian dengan ukuran yang diusulkan server (`chunk_bytes`, 4 MB) dan mencoba ulang bagian yang gagal hingga empat kali percobaan.
+
+**Tata letak kode sumber** (`web/src/`):
+
+| Direktori | Isi |
+|---|---|
+| `features/` | Satu folder per area produk (15): `account`, `ai`, `apk`, `audit`, `auth`, `findings`, `licensing`, `organizations`, `projects`, `reports`, `scans`, `specs`, `system`, `targets`, `users` |
+| `components/ui/` | Komponen dasar sistem desain (tombol, dialog, tabel, tab, lencana tingkat keparahan, toast) yang dibangun di atas primitif Radix |
+| `components/layout/` | Shell aplikasi, palet perintah, lembar pintasan, bilah status, header halaman, error boundary, penyedia tema |
+| `lib/` | Klien API, unggahan, label, navigasi, tipe, pemformatan, dan hook |
+| `pages/` | Overview, galeri sistem desain, halaman tidak ditemukan |
+| `routes/` | `ProtectedRoute` |
+| `styles/` | Token desain dan gaya global |
+
+Pohon kode sumber memuat 208 berkas TypeScript: 156 berkas aplikasi, 49 berkas uji (Vitest dengan Testing Library), dan 3 helper uji di `test/`.
+
+**Sumber:** `web/package.json`, `web/vite.config.ts`, `web/src/main.tsx`, `web/src/App.tsx`, `web/src/routes/ProtectedRoute.tsx`, `web/src/features/auth/AuthContext.tsx`, `web/src/lib/api.ts`, `web/src/lib/upload.ts`, `web/src/lib/nav.ts`, `api/app/staging.py` (`CHUNK_BYTES`)
+
+### 3.4 Tampilan penerapan (deployment)
+
+Tiga berkas compose digunakan untuk menerapkan RiftScope. Ketiganya membangun image dari repositori ini; tidak satu pun menarik image RiftScope yang dipublikasikan.
+
+| Aspek | `compose.yaml` (dengan `docker-compose.override.yml`) | `deploy/docker-compose.coolify.yml` | `deploy/docker-compose.offline.yml` |
+|---|---|---|---|
+| Tujuan penggunaan | Mulai cepat, pengembangan lokal, uji asap (smoke test) CI | Self-hosting terhubung di Coolify | On-premises dan air-gapped |
+| Layanan | `db`, `api`, `worker`, `mobsf`, `web` | `db`, `api`, `web`; `mobsf` berupa blok opsional yang dinonaktifkan sebagai komentar | `db`, `api`, `web` |
+| Image API | `api/Dockerfile` (`python:3.12-slim`) | `deploy/Dockerfile.api` (`python:3.13-slim`) | `deploy/Dockerfile.api`, dengan tag `riftscope/api:offline` |
+| Image web | `web/Dockerfile` dengan `web/nginx.conf` | `deploy/Dockerfile.web` dengan `deploy/nginx.conf` | `deploy/Dockerfile.web`, dengan tag `riftscope/web:offline` |
+| Image basis data | `postgres:16-alpine` | `postgres:16` | `postgres:16` |
+| `RS_ENV` | `${RS_ENV:-development}`; `.env.example` menetapkan `development` | `production` | `production` |
+| `RS_AIR_GAPPED` | Tidak ditetapkan (bawaan `false`) | Tidak ditetapkan dalam berkas, tetapi image menetapkan `RS_AIR_GAPPED=true` (OI-01) | `"true"` |
+| Yang mengeksekusi pemindaian | `worker` (`RS_SCAN_WORKER: external` pada kedua layanan) | `api` (bawaan `embedded`) | `api` (bawaan `embedded`) |
+| Sumber rahasia | `.env` di samping `compose.yaml`; `RS_SECRET_KEY` dan `RS_MOBSF_API_KEY` wajib (`${VAR:?…}`) | Variabel `SERVICE_*` yang dibuat Coolify; operator menetapkan `RS_VENDOR_PUBLIC_KEY` | `deploy/offline.env` melalui `env_file` (OI-16) |
+| Jaringan | `default`; `mobsf` (`internal: true`) | `default` (jaringan `mobsf` dinonaktifkan sebagai komentar) | `data` (`internal: true`: `db`, `api`) dan `edge` (`api`, `web`) |
+| Port yang dipublikasikan | Tidak ada di `compose.yaml`; override memublikasikan `web` `8080:80` dan `db` `127.0.0.1:5432:5432` | Tidak ada; proxy Coolify memberi `web` domain dengan TLS (`SERVICE_FQDN_WEB_80`) | `web` `${RS_HTTP_PORT:-8080}:80` |
+| Volume | `db-data`, `content-data` | `db-data`, `offline-data` | `db-data`, `offline-data` |
+| Pemeriksaan kesehatan | `db` | `db`; `api` (`curl -fsS http://localhost:8000/api/health`) | `db` |
+| Kebijakan restart | `worker`, `mobsf`: `unless-stopped` | Tidak dideklarasikan | `db`, `api`, `web`: `unless-stopped` |
+| `RS_COOKIE_SECURE` | Mengikuti `RS_PUBLIC_URL` kecuali ditetapkan | `"true"` | Mengikuti `RS_PUBLIC_URL` kecuali ditetapkan |
+| MobSF | Layanan `mobsf`; `RS_MOBSF_URL` bernilai bawaan `http://mobsf:8000` | Opsional; `RS_MOBSF_URL` yang kosong menonaktifkan tahap ini | Tidak disertakan; `offline.env.example` menunjukkan cara mengarahkan ke MobSF yang dijalankan operator |
+
+**Kedua image API berbeda** (OI-04). `api/Dockerfile` berjalan sebagai `USER riftscope` (uid 10001) dan menjalankan uvicorn tanpa `exec`. `deploy/Dockerfile.api` menambahkan `postgresql-client`, menetapkan `RS_ENV=production`, `RS_AIR_GAPPED=true`, dan `UV_OFFLINE=1` di dalam image, start melalui `deploy/api-entrypoint.sh` (yang menyerahkan `/data/offline` kepada pengguna layanan lalu melepaskan hak root dengan `setpriv`), dan menjalankan uvicorn dengan `exec` sehingga uvicorn menerima sinyal penghentian. Hanya build `api/Dockerfile` yang memberlakukan `api/.dockerignore`; `deploy/Dockerfile.api` menyalin `api/` dari root repositori (OI-RA-05). Kedua image memasang Node 22, Chromium dari arsip Debian, Playwright 1.49.1, Nuclei 3.11.1 dan ZAP 2.17.0 (masing-masing diperiksa terhadap SHA-256 yang dipublikasikan), jadx 1.5.1 dan apktool 2.11.1 (tanpa checksum), semuanya secara best-effort.
+
+**Urutan start-up.**
+
+1. C-01 start; C-02 menunggu pemeriksaan kesehatannya (`depends_on: condition: service_healthy`).
+2. C-02 menjalankan `alembic upgrade head`, lalu `python -m app.seed` (membuat administrator pertama jika belum ada), lalu uvicorn (§5.3).
+3. `create_app` menolak untuk start bila `RS_SECRET_KEY` tidak dapat digunakan, bila konfigurasi kunci vendor ditolak, bila `RS_UPDATE_SERVER_URL` bukan `https://` di luar lingkungan pengembangan, atau bila batas permintaan tidak sesuai dengan pool koneksi (§4.1, §4.9).
+4. Hook start-up menyinkronkan kill switch dari basis data, mengisi pustaka remediasi, mencatat baseline riwayat konfigurasi pemindaian, dan, hanya bila C-02 yang mengeksekusi pemindaian, menutup pemindaian dan pekerjaan APK yang ditinggalkan oleh eksekusi terakhirnya serta memulai loop eksekutor. Pengirim notifikasi dan sweep berkala dimulai bila `RS_BACKGROUND_JOBS` bernilai true (bawaan).
+5. Pada tata letak root, C-03 start setelah C-02 start. C-03 tidak menjalankan migrasi: jika C-03 menjangkau basis data sebelum migrasi selesai, C-03 gagal dan `restart: unless-stopped` menjalankannya kembali (komentar di `compose.yaml`). C-03 menolak untuk start dengan kunci rahasia yang tidak dapat digunakan, dengan pengaturan eksekutor yang memungkinkan pemindaian berjalan lebih lama daripada barisnya, dan dengan ID worker yang sedang dilaporkan oleh worker lain yang masih aktif (§4.3).
+
+**Reverse proxy** (C-05, blok server yang identik di `web/nginx.conf` dan `deploy/nginx.conf`):
+
+| Lokasi | Upstream | Batas body | Tujuan |
+|---|---|---|---|
+| `/api/` | `http://api:8000` | 2 MB | API JSON |
+| `^/api/uploads/[^/]+$` | `http://api:8000` | 8 MB | Satu bagian dari unggahan yang dikirim per bagian |
+| Unggahan APK, templat Nuclei, dan bundel yang dikirim utuh | `http://api:8000` | 512 MB | `/api/(projects\|targets)/{id}/apk`, `/api/system/nuclei-templates`, `/api/system/bundles` |
+| Dokumen, spesifikasi, tempelan massal, impor konfigurasi | `http://api:8000` | 20 MB | RoE, surat, spesifikasi, `targets/bulk`, `scan-wordlists/bulk`, `scan-config/import` |
+| `/`, `/index.html` | SPA statis | Tidak berlaku | Fallback SPA ke `index.html`; `Cache-Control: no-cache` |
+| `/assets/` | Berkas statis | Tidak berlaku | Bundel ber-fingerprint, di-cache selama satu tahun; berkas yang tidak ada menghasilkan `404` |
+
+Untuk setiap lokasi API, nginx menetapkan `Host`, `X-Real-IP` (ditimpa dengan alamat yang terhubung), `X-Forwarded-For`, dan `X-Forwarded-Proto`, serta menunggu hingga 300 detik (`proxy_read_timeout`). nginx menyembunyikan versinya (`server_tokens off`), mengirim `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, dan `Referrer-Policy: same-origin` pada setiap lokasi, dan pada lokasi SPA mengirim Content-Security-Policy yang hanya mengizinkan skrip, gaya (ditambah gaya inline), gambar, font, dan koneksi dari origin yang sama, dengan `frame-ancestors 'none'`. API menerapkan batas body-nya sendiri, baik berada di belakang nginx maupun tidak (`api/app/body_limit.py`, §7.4).
+
+```mermaid
+flowchart LR
+    op(["Browser operator"])
+    subgraph offline["deploy/docker-compose.offline.yml"]
+        web["web<br/>nginx, port dipublikasikan"]
+        api["api<br/>mengeksekusi pemindaian, embedded"]
+        db[("db")]
+    end
+    targets(["Target berizin"])
+    op -- "RS_HTTP_PORT ke 80" --> web
+    web -- "jaringan edge" --> api
+    api -- "jaringan data, internal" --> db
+    api -- "lalu lintas pemindaian, sebaiknya dibatasi<br/>oleh firewall host" --> targets
+```
+
+Diagram ini menunjukkan tata letak luring: hanya `web` yang memublikasikan port, basis data berada sendiri bersama API di jaringan internal, dan API sendiri yang mengeksekusi pemindaian.
+
+**Sumber:** `compose.yaml`, `docker-compose.override.yml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `deploy/offline.env.example`, `.env.example`, `api/Dockerfile`, `deploy/Dockerfile.api`, `deploy/api-entrypoint.sh`, `web/Dockerfile`, `deploy/Dockerfile.web`, `web/nginx.conf`, `deploy/nginx.conf`, `api/app/main.py` (`create_app`, hook start-up), `api/app/worker.py` (`main`), `api/app/seed.py`
+

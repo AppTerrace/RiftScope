@@ -772,3 +772,196 @@ Variabel berikut bukan pengaturan RiftScope: `api/app/config.py` tidak membacany
 
 **Sumber:** `api/app/config.py` (`Settings`, `secret_key_problem`, `scan_signal_grace_effective`, `scan_executor_problem`, `capacity_problem`, `_secure_cookies_follow_the_url`), `api/app/offline/trust.py`, `api/app/offline/online.py`, `api/app/offline/updates.py` (`report`), `api/app/scanning/dispatch.py` (`owner_id`), `api/app/seed.py`, `api/app/routers/oidc.py`, `api/app/ai/providers/__init__.py` (`current_mode`), `api/app/ai/types.py` (`AgentKind`), `api/app/notify.py` (`send_email`), `api/app/outbound.py`, `compose.yaml`, `deploy/docker-compose.coolify.yml`, `deploy/docker-compose.offline.yml`, `api/Dockerfile`, `deploy/Dockerfile.api`, `deploy/api-entrypoint.sh`, `api/app/reporting/html_to_pdf.cjs`
 
+### 5.3 URL publik, TLS, dan reverse proxy
+
+Kontainer berkomunikasi dengan HTTP biasa. TLS diakhiri di depan `web`: oleh reverse proxy Anda pada jalur root dan air-gapped, dan oleh proxy Coolify pada Coolify.
+
+Apa yang dilakukan nginx yang disertakan (`web`), dan karena itu apa yang harus diizinkan oleh proxy luar Anda:
+
+- **Badan permintaan (request body):** 2 MB untuk panggilan API biasa; 8 MB untuk satu bagian dari berkas yang dikirim per bagian (`/api/uploads/<id>`; aplikasi web mengirim bagian berukuran 4 MB); 20 MB untuk dokumen (Rules of Engagement, surat otorisasi, spesifikasi) dan tempelan massal; 512 MB untuk berkas utuh yang dikirim ke rute APK, template Nuclei, dan bundel. Jika hanya aplikasi web yang mengunggah, 20 MB sudah cukup di proxy luar; klien API yang mengirim berkas utuh memerlukan hingga 512 MB.
+- **Batas waktu:** `proxy_read_timeout 300s`, untuk pembuatan laporan dan impor bundel. Beri proxy luar setidaknya 300 detik.
+- **Header:** `X-Content-Type-Options`, `X-Frame-Options DENY`, `Referrer-Policy same-origin`, `Content-Security-Policy` yang ketat pada aplikasi web, dan `server_tokens off`. Tidak ada `Strict-Transport-Security`: tetapkan di proxy TLS Anda (HC-23).
+- **Alamat klien:** nginx menimpa `X-Real-IP` dengan alamat asal koneksi yang diterimanya, dan API mencatat alamat itu di log audit. Karena itu, di belakang proxy luar (termasuk milik Coolify), log audit menampilkan alamat proxy, bukan alamat pengguna (OI-09).
+
+API tidak membaca `X-Forwarded-Proto`: pengalihan OIDC dan penanda cookie `Secure` mengikuti `RS_PUBLIC_URL`.
+
+#### P-CFG-03 Menempatkan RiftScope di belakang TLS
+
+**Siapa:** administrator host.
+**Kapan:** sebelum pengguna masuk, pada jalur root atau air-gapped.
+**Sebelum memulai:** nama DNS, sertifikat untuk nama itu, dan reverse proxy di host ini atau di depannya.
+
+**Langkah:**
+
+1. Konfigurasikan proxy untuk meneruskan `https://<riftscope-host>/` ke port host `web` (`http://127.0.0.1:8080/` secara bawaan), dengan meneruskan header `Host` asli, batas badan permintaan setidaknya 20 MB (512 MB untuk unggahan berkas utuh melalui API), dan batas waktu baca setidaknya 300 detik.
+2. Tetapkan `RS_PUBLIC_URL=https://<riftscope-host>` (tanpa garis miring di akhir) dan biarkan `RS_COOKIE_SECURE` kosong, lalu terapkan (P-CFG-01).
+3. Izinkan hanya proxy yang menjangkau port host: ikat `web` ke `127.0.0.1` (P-CFG-02) atau tambahkan aturan firewall host.
+
+**Verifikasi:** `curl -fsS https://<riftscope-host>/api/health` mencetak `{"status":"ok"}`; pemeriksaan 4 di P-INS-06 mencetak `True`; setelah masuk, developer tools peramban menampilkan cookie `rs_session` sebagai `Secure` dan `HttpOnly`.
+**Jika gagal:** TS-19 (keluar sendiri segera setelah masuk), TS-42 (unggahan ditolak dengan 413).
+**Pembatalan / rollback:** pulihkan `RS_PUBLIC_URL` sebelumnya dan terapkan.
+**Sumber:** `deploy/nginx.conf`, `web/nginx.conf`, `api/app/deps.py` (`client_ip`), `api/app/sessions.py`, `api/app/config.py`, `api/app/routers/oidc.py`, `api/app/staging.py`
+
+### 5.4 Single sign-on (OIDC)
+
+RiftScope mendukung OpenID Connect dengan alur authorization code dan PKCE (`S256`). SSO aktif ketika `RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID`, dan `RS_OIDC_CLIENT_SECRET` semuanya ditetapkan; halaman masuk kemudian menampilkan **Continue with <RS_OIDC_PROVIDER_NAME>**.
+
+Bagaimana identitas SSO menjadi pengguna RiftScope:
+
+1. Identitas yang sudah tertaut (issuer dan subject yang sama) masuk sebagai akunnya.
+2. Jika tidak, ketika ID token membawa email, penyedia identitas harus menyatakan email itu terverifikasi (`email_verified` bernilai `true`); jika tidak, proses masuk ditolak (`sso_email_unverified`), bahkan dengan pembuatan akun otomatis. RiftScope kemudian menautkan identitas tersebut ke akun yang sudah ada dengan email itu dan mencatat `user.sso_link` di log audit. Akun yang sudah tertaut ke identitas lain ditolak (`sso_account_conflict`).
+3. Jika tidak (tidak ada akun dengan email itu, atau token tidak membawa email), pengguna ditolak (`sso_not_provisioned`), kecuali `RS_OIDC_AUTO_PROVISION=true` dan token membawa email: maka pengguna dibuat dengan `RS_OIDC_DEFAULT_ROLE`, yang memerlukan fitur Professional `sso.provisioning` dan, untuk Admin, Lead, atau Tester, seat penguji (tester seat) yang masih kosong (`sso_seat_limit`). Client viewer tidak pernah dibuat dengan cara ini: buat akunnya beserta organisasinya terlebih dahulu.
+4. Akun yang dinonaktifkan ditolak (`account_disabled`).
+
+Penguncian akun karena kata sandi tidak memblokir masuk melalui SSO. Status alurnya disimpan dalam cookie bertanda tangan `rs_oidc` selama 10 menit. Berkas Coolify tidak meneruskan variabel OIDC (OI-04).
+
+#### P-CFG-04 Mengonfigurasi single sign-on OIDC
+
+**Siapa:** administrator host bersama administrator penyedia identitas.
+**Kapan:** ketika pengguna harus masuk dengan penyedia identitas Anda.
+**Sebelum memulai:** `RS_PUBLIC_URL` sudah final dan memakai https; kontainer `api` dapat menjangkau penyedia identitas melalui HTTPS.
+
+**Langkah:**
+
+1. Di penyedia identitas, daftarkan klien web confidential dengan URI pengalihan `https://<riftscope-host>/api/auth/oidc/callback`, izinkan scope `openid email profile`, dan pastikan ID token membawa `email` dan `email_verified` (boolean `true`): RiftScope membaca klaim dari ID token dan tidak memanggil endpoint user-info.
+2. Tetapkan `RS_OIDC_ISSUER`, `RS_OIDC_CLIENT_ID`, dan `RS_OIDC_CLIENT_SECRET`; secara opsional `RS_OIDC_PROVIDER_NAME`, `RS_OIDC_AUTO_PROVISION`, dan `RS_OIDC_DEFAULT_ROLE`. `RS_OIDC_SCOPES` tidak diteruskan oleh `compose.yaml`; tetapkan melalui P-CFG-02 jika Anda memerlukan scope lain.
+3. Terapkan (P-CFG-01).
+4. Kecuali Anda memakai pembuatan akun otomatis, buat dulu akun setiap orang dengan email yang tercatat di penyedia identitas, dan biarkan **Password** kosong untuk akun khusus SSO (P-USR-01).
+5. Keluar, pilih **Continue with <name>**, lalu masuk di penyedia identitas.
+
+**Verifikasi:** Anda kembali ke RiftScope dalam keadaan sudah masuk; **Govern → Users** menampilkan lencana `sso` pada akun Anda; log audit menampilkan `user.sso_link` (atau `user.create` untuk pengguna yang dibuat otomatis) dan `auth.login` dengan `"method": "sso"`.
+**Jika gagal:** TS-16, TS-17, TS-18.
+**Pembatalan / rollback:** kosongkan ketiga variabel dan terapkan. Akun yang tertaut tetap mempertahankan tautannya; akun tanpa kata sandi tidak dapat masuk sampai SSO kembali.
+**Sumber:** `api/app/routers/oidc.py` (`resolve_sso_user`, `oidc_login`, `oidc_callback`), `api/app/main.py` (`SessionMiddleware`), `api/app/config.py` (`oidc_enabled`), `web/src/features/auth/LoginPage.tsx`, `compose.yaml`
+
+#### P-CFG-05 Menjadikan SSO satu-satunya cara masuk
+
+**Siapa:** administrator host.
+**Kapan:** setelah SSO berfungsi, untuk menjadikan penyedia identitas satu-satunya jalan masuk.
+**Sebelum memulai:** setidaknya dua administrator telah masuk melalui SSO (lencana `sso` di **Govern → Users**).
+
+**Langkah:**
+
+> **Peringatan:** Jika SSO kemudian gagal saat masuk dengan kata sandi dinonaktifkan, tidak ada yang dapat masuk melalui aplikasi web sampai seseorang dengan akses host menetapkan kembali `RS_PASSWORD_LOGIN_ENABLED=true` dan menerapkannya.
+
+1. Tetapkan `RS_PASSWORD_LOGIN_ENABLED=false` dan terapkan (P-CFG-01).
+
+**Verifikasi:** halaman masuk hanya menampilkan **Continue with <name>**; percobaan masuk dengan kata sandi dijawab `Password login is disabled`; token API tetap berfungsi.
+**Jika gagal:** TS-15.
+**Pembatalan / rollback:** tetapkan `RS_PASSWORD_LOGIN_ENABLED=true` dan terapkan.
+**Sumber:** `api/app/routers/auth.py` (`login`, `auth_config`), `api/app/api_tokens.py`, `web/src/features/auth/LoginPage.tsx`
+
+### 5.5 Email dan notifikasi
+
+Administrator mengonfigurasi kanal notifikasi di **System → Notifications** (`system:manage`). Membuat, mengubah, dan menguji kanal memerlukan lisensi dengan fitur `notifications` (Standard atau lebih tinggi); kanal yang sudah ada tetap berfungsi ketika lisensi berakhir.
+
+- **Peristiwa:** pemindaian selesai; rencana pemindaian menunggu persetujuan; temuan yang ditutup sebagai sudah diperbaiki terdeteksi lagi; penerimaan risiko akan berakhir dalam 7 hari; penerimaan risiko telah berakhir.
+- **Kanal webhook:** `POST` berisi dokumen JSON dengan header `X-RiftScope-Event` dan `X-RiftScope-Delivery`, serta `X-RiftScope-Signature: sha256=<hmac>` jika kanal memiliki **Signing secret**. Pengalihan (redirect) tidak diikuti. URL harus `https://` dan menunjuk ke alamat publik, kecuali dilonggarkan oleh `RS_NOTIFY_ALLOW_HTTP` atau `RS_NOTIFY_ALLOW_PRIVATE`. Perlindungan yang sama berlaku untuk URL dasar Jira.
+- **Kanal email:** teks biasa melalui relay di `RS_SMTP_*`, hingga 20 penerima per kanal. Tanpa `RS_SMTP_HOST`, halaman tersebut menyatakan bahwa email belum dikonfigurasi dan pengiriman email gagal.
+- **Pengiriman:** hingga 5 percobaan, dengan jeda 30 s, 2 menit, 10 menit, dan 30 menit; galat yang tidak dapat diperbaiki dengan percobaan ulang tidak diulang. Setiap percobaan tercantum di **Recent deliveries** beserta status dan galat terakhirnya.
+- **Isi:** ID, judul, jumlah, dan tautan yang disusun dari `RS_PUBLIC_URL`; tidak pernah bukti, kredensial, atau nilai cookie.
+- Pengirim berjalan di proses API dengan `RS_BACKGROUND_JOBS=true`. Rahasia penandatanganan webhook disimpan terenkripsi dengan kunci yang diturunkan dari `RS_SECRET_KEY`.
+
+#### P-CFG-06 Mengonfigurasi notifikasi email
+
+**Siapa:** administrator host, lalu Admin RiftScope.
+**Kapan:** ketika orang-orang perlu menerima notifikasi email.
+**Sebelum memulai:** relay SMTP yang dapat dijangkau kontainer `api`; lisensi dengan `notifications`.
+
+**Langkah:**
+
+1. Tetapkan `RS_SMTP_HOST`, `RS_SMTP_PORT` (`587` dengan STARTTLS, atau `465` untuk TLS implisit), `RS_SMTP_USER` dan `RS_SMTP_PASSWORD` jika relay memerlukan login, `RS_SMTP_FROM`, dan pertahankan `RS_SMTP_STARTTLS=true`. Terapkan (P-CFG-01).
+2. Buka **System → Notifications** dan pilih **Add channel**.
+3. Pilih **Channel type** **Email**, isi **Name** dan **Recipients** (satu alamat per baris), centang **Events**, lalu pilih **Add channel**.
+4. Pada baris kanal tersebut, pilih **Test**.
+
+**Verifikasi:** muncul pemberitahuan "Test message sent to <name>", pesan tersebut tiba, dan **Recent deliveries** mencantumkannya.
+**Jika gagal:** TS-37 (email), TS-38 (URL webhook diblokir).
+**Pembatalan / rollback:** hapus kanal (tombol **Delete <name>** miliknya, lalu **Delete channel**) dan kosongkan `RS_SMTP_HOST`.
+**Sumber:** `api/app/notify.py` (`EVENTS`, `MAX_ATTEMPTS`, `BACKOFF_SECONDS`, `send_email`, `_send_webhook`), `api/app/outbound.py`, `api/app/routers/notifications.py`, `web/src/features/system/NotificationsPage.tsx`, `api/app/entitlements.py`
+
+### 5.6 Bantuan AI
+
+Lapisan AI hanya mengusulkan; seseorang menyetujui, dan mesin deterministik yang bertindak. Lapisan AI tidak pernah mengirim lalu lintas ke target.
+
+| `RS_AI_MODE` | Yang menjawab | Jaringan | Lisensi |
+|---|---|---|---|
+| `heuristic` (bawaan) | Proposer deterministik bawaan | Tidak ada | Setiap edisi |
+| `self_hosted` | Endpoint yang kompatibel dengan OpenAI di `RS_AI_BASE_URL` | Jaringan internal Anda | Professional atau lebih tinggi (`ai.models`) |
+| `anthropic` | Claude yang di-host (`RS_AI_MODEL`, `RS_AI_API_KEY`) | Internet; ditolak ketika `RS_AIR_GAPPED=true` | Professional atau lebih tinggi (`ai.models`) |
+| `disabled`, atau `RS_AI_ENABLED=false` | Tidak ada | Tidak ada | — |
+
+Tanpa `ai.models`, model yang dikonfigurasi tidak dipakai dan proposer bawaan yang menjawab. Teks diredaksi sebelum dilihat model: rahasia selalu, sedangkan alamat email dan data pribadi lainnya selama `RS_AI_REDACT_PII=true`. Usulan yang diminta di aplikasi web berjalan di proses `api`; tinjauan kode APK berjalan di pengeksekusi pemindaian (`worker` pada berkas root), jadi tetapkan variabel AI pada kedua layanan di sana.
+
+#### P-CFG-07 Menghubungkan model yang di-host sendiri
+
+**Siapa:** administrator host.
+**Kapan:** untuk memakai model bahasa internal bagi usulan.
+**Sebelum memulai:** lisensi Professional atau Enterprise; endpoint yang kompatibel dengan OpenAI yang dapat dijangkau `api` (dan `worker`, pada berkas root).
+
+**Langkah:**
+
+1. Tambahkan ke `compose.site.yaml`, di bawah `api` dan juga `worker` (P-CFG-02), atau ke `deploy/offline.env` pada jalur air-gapped: `RS_AI_MODE: "self_hosted"`, `RS_AI_BASE_URL: "http://<llm-host>:<port>/v1"`, `RS_AI_MODEL: "<served-model-name>"`, dan `RS_AI_API_KEY` jika endpoint memerlukan kunci.
+2. Terapkan (P-CFG-01).
+3. Buka **System → AI Console**.
+
+**Verifikasi:** AI Console menampilkan model sebagai `<served-model-name> (self-hosted)` dan tidak ada galat konfigurasi.
+**Jika gagal:** TS-40.
+**Pembatalan / rollback:** hapus variabel-variabel tersebut dan terapkan; mode kembali ke `heuristic`.
+**Sumber:** `api/app/config.py`, `api/app/ai/service.py` (`status`), `api/app/ai/providers/__init__.py` (`current_mode`), `api/app/ai/providers/base.py` (`AiMode`), `api/app/apk/pipeline.py`, `deploy/README.md` (*APK deep analysis*)
+
+### 5.7 Mesin pemindaian dan analisis APK
+
+| Mesin atau tahap | Kebutuhannya | Tempat berjalan | Tanpanya |
+|---|---|---|---|
+| Pemeriksaan bawaan | Tidak ada | Pengeksekusi pemindaian | — |
+| Nuclei | Biner di dalam image, ditambah template: `RS_NUCLEI_TEMPLATES_DIR` yang dipasang, jika tidak ada maka unggahan di **System → Scan configuration → Nuclei templates**, jika tidak ada maka set milik vendor: paket `nuclei-templates` atau template dari bundel v1, mana pun yang bertanggal lebih baru. Fitur lisensi `scan.nuclei` | Pengeksekusi pemindaian | Dilaporkan tidak tersedia; tidak ditawarkan dalam rencana |
+| Pemindaian pasif ZAP | `zap.sh` di dalam image dan JRE; fitur lisensi `scan.zap`. Dijalankan untuk satu pemindaian lalu keluar; setiap permintaan melewati proxy ruang lingkup milik pemindaian tersebut | Pengeksekusi pemindaian | Tidak ditawarkan dalam rencana |
+| Pemeriksaan APK bawaan | Fitur lisensi `mobile` | Dalam permintaan unggahan (`api`); dua analisis sekaligus per proses API | — |
+| Tahap MobSF | Kontainer MobSF, `RS_MOBSF_URL`, `RS_MOBSF_API_KEY` | Pengeksekusi pemindaian | Ditandai **not set up** |
+| Tahap dekompilasi | jadx, apktool, dan JRE di dalam image; `RS_APK_DECOMPILE=true` | Pengeksekusi pemindaian; satu analisis mendalam pada satu waktu per pengeksekusi | Ditandai **not set up**; tanpa tinjauan kode |
+| Tinjauan kode AI | Tahap dekompilasi dan lapisan AI | Pengeksekusi pemindaian | Ditandai **not set up** |
+
+Pengeksekusi pemindaian adalah `worker` pada berkas root dan `api` pada berkas Coolify dan air-gapped. Dengan worker eksternal, kedua kontainer harus memasang volume konten yang sama. MobSF tidak berada di belakang proxy ruang lingkup; berkas root menempatkannya di jaringan internal `mobsf` dan menetapkan `MOBSF_DOMAIN_MALWARE_SCAN=0` (HC-05). Berkas air-gapped tidak memiliki layanan MobSF (OI-13).
+
+#### P-CFG-08 Memeriksa mesin dan tahap APK yang dapat berjalan
+
+**Siapa:** Admin RiftScope (setiap pengguna dengan `scans:run` dapat membaca hasilnya).
+**Kapan:** setelah instalasi, setelah pemutakhiran, dan ketika suatu mesin tidak ditawarkan.
+**Sebelum memulai:** Anda sudah masuk.
+
+**Langkah:**
+
+1. Buka **System → Scan configuration**, tab **APK rules**, dan baca panel **Deep analysis**: setiap tahap menampilkan **ready**, **on request**, **not set up**, atau, untuk MobSF, **not reachable** beserta alasannya.
+2. Buka tab **Nuclei templates** untuk melihat asal template.
+3. Untuk jawaban yang dapat dibaca mesin, panggil `GET /api/system/scan-engines` dan `GET /api/system/apk-engines` (lihat Lampiran B untuk autentikasi).
+
+**Verifikasi:** `scan-engines` menjawab `"available": true` untuk ZAP dan, untuk Nuclei, `binary`, `templates`, dan `available` semuanya true sesuai harapan Anda; `apk-engines` menjawab `"reachable": true` di bawah `mobsf` serta `true` untuk `jadx` dan `apktool`.
+**Jika gagal:** TS-35 (MobSF), TS-36 (alat tidak ada di image).
+**Pembatalan / rollback:** tidak berlaku.
+**Sumber:** `api/app/routers/system.py` (`get_scan_engines`), `api/app/scanning/nuclei.py` (`resolve_templates_dir`, `vendor_templates`, `availability`), `api/app/routers/apk.py` (`get_apk_engines`, `MAX_CONCURRENT`), `api/app/apk/pipeline.py` (`availability`), `web/src/features/apk/ApkEnginesPanel.tsx`, `web/src/features/system/ScanConfigurationPage.tsx`, `deploy/README.md`
+
+### 5.8 Pengaturan kinerja dan kapasitas
+
+Satu proses API menerima paling banyak `RS_MAX_CONCURRENT_REQUESTS` permintaan sekaligus (bawaan 16). Sisanya menunggu hingga `RS_REQUEST_QUEUE_SECONDS` (10 s), lalu dijawab `503` dengan `Retry-After` dan `The server is busy. Try again in a moment.`; `/api/health` tidak pernah menunggu. Batas ini harus lebih kecil daripada `RS_DB_POOL_SIZE` + `RS_DB_MAX_OVERFLOW` (10 + 20 secara bawaan), atau API tidak akan dimulai (TS-08).
+
+Setiap proses memiliki pool sendiri, termasuk worker: dengan nilai bawaan, itu berarti hingga 30 koneksi per proses, sehingga `max_connections` bawaan PostgreSQL sebesar 100 mencukupi worker dan dua proses API. Turunkan ukuran pool atau naikkan `max_connections` sebelum Anda menjalankan lebih banyak proses.
+
+Jumlah pemindaian yang berjalan sekaligus adalah **Max concurrent scans** di **System → Scan configuration → Engine** (1–20, bawaan 2), dibatasi oleh batas `concurrent_scans` dalam lisensi. Satu proses API memakai sekitar satu core CPU; untuk kapasitas lebih besar, jalankan lebih banyak proses API dengan `RS_BACKGROUND_JOBS=false` di semua proses kecuali satu. Berkas compose yang dikirimkan mendefinisikan satu layanan `api` dan tidak memuat tata letak semacam itu (OI-14).
+
+#### P-CFG-09 Menyetel kapasitas permintaan
+
+**Siapa:** administrator host.
+**Kapan:** pengguna melihat jawaban `503`, atau Anda menambah proses API.
+**Sebelum memulai:** baca §9.8. Catat nilai saat ini.
+
+**Langkah:**
+
+1. Pilih nilai baru yang menjaga `RS_MAX_CONCURRENT_REQUESTS` (paling banyak 32) tetap lebih kecil daripada `RS_DB_POOL_SIZE` + `RS_DB_MAX_OVERFLOW`, dan menjaga jumlahnya di semua proses tetap di bawah `max_connections` PostgreSQL.
+2. Tetapkan melalui P-CFG-02 (berkas root) atau `deploy/offline.env`, lalu terapkan (P-CFG-01).
+
+**Verifikasi:** `api` berhasil dimulai (`docker compose ps`), dan `docker compose logs api` tidak menampilkan galat kapasitas.
+**Jika gagal:** TS-08, TS-41.
+**Pembatalan / rollback:** pulihkan nilai sebelumnya dan terapkan.
+**Sumber:** `api/app/admission.py`, `api/app/config.py` (`capacity_problem`), `api/app/db.py`, `api/app/scanning/settings.py`, `api/app/entitlements.py` (`concurrency_cap`), `deploy/README.md` (*Capacity of the API process*), `web/src/features/system/ScanConfigurationPage.tsx`
+
