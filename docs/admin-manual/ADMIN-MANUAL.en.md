@@ -1349,3 +1349,125 @@ What happens as a license runs out:
 **If it fails:** TS-22 (an older license is refused), TS-31 (check failed).
 **Undo / rollback:** not applicable.
 **Sources:** `api/app/offline/service.py` (`install_license`), `api/app/offline/updates.py`, `api/app/entitlements.py` (`current`), `web/src/features/licensing/notice.ts` (`licenseNotice`), `web/src/features/system/OfflinePage.tsx`, `docs/licensing.md` (§5, §8.2)
+
+## 8. Definitions and content updates
+
+### 8.1 Concepts
+
+**Definitions** are the vendor's detection content, delivered as signed **definition packages**. Each package has its own version, release sequence and signature, and installs or is refused on its own.
+
+| Package | Title on **Licensing & Offline** | Becomes | Shown under |
+|---|---|---|---|
+| `cve-db` | CVE database | The CVE feed the banner check and the APK library analysis match against | **Licensing & Offline** |
+| `nuclei-templates` | Nuclei templates | The Nuclei templates, unless a mounted directory or an upload is in place | **Scan configuration → Nuclei templates** |
+| `web-rules` | Web rules | The base security-header rules | **Scan configuration → Header rules** |
+| `probe-lists` | Probe lists | The base probe lists | **Scan configuration → Probe lists** |
+| `apk-rules` | APK rules | The title, CWE and OWASP category of the APK rules it names | **Scan configuration → APK rules** |
+
+The Update Server also publishes `remediation-kb` and `taxonomy`; this build does not read them and refuses them as `unsupported`. With no package installed, the rules built into the code apply. An operator's own change to a header rule stays on top of a vendor update; a field both changed is flagged **Vendor changed since your override**.
+
+**Two delivery ways, one install path.** Definitions arrive as a **bundle file** you import (works air-gapped, §8.3) or **online** from the vendor's Update Server (§8.2). Both end in the same per-package checks.
+
+**Two bundle formats.** A **package bundle (v2)** carries definition packages and the vendor's list of withdrawn releases; it is built for one license and installs only under it. A **v1 bundle** (`manifest.json`, `manifest.sig`, `content/`) carries the CVE feed and the Nuclei templates under one version and installs whole or not at all.
+
+**Entitlement and the frozen state.** Importing or checking needs a license with `content.updates` (Standard or above). A bundle or package released after the license's update end date (`updates.until`, else its expiry date) is refused with the code `entitlement`. Both dates are vendor-signed, so no clock is involved. When the update subscription has ended, the definitions are **frozen**: everything installed stays in use and is never removed, and only releases from before the end date can still install. The web app has no "frozen" label (OI-15); you recognise the state by **Updates until** in the past, by refusals that name the end of the update subscription, and, after an online check, by the note "The update subscription ended on <date>: only releases from before then are offered. Renew it to receive newer definitions."
+
+**Update modes** (online only; set under **Definition packages**):
+
+| Mode | What RiftScope asks of the Update Server |
+|---|---|
+| **Off** | Nothing. Definitions arrive as bundle files; **Check for updates** is not offered. |
+| **Manual** | A check when an administrator presses **Check for updates**. This is the default. |
+| **Automatic** | That, and the same check every 6 hours by default (1 to 168 hours), with nobody asking. |
+
+An installation that is air-gapped or has no `RS_UPDATE_SERVER_URL` is **Off** whatever was chosen, and **Automatic** cannot be switched on there. One check runs at a time per deployment, and an import and a check never run together.
+
+**Sources:** `api/app/offline/packages.py` (`SUPPORTED`, `TITLES`, `_install_one`, `import_file`), `api/app/offline/service.py` (`assert_content_entitled`), `api/app/offline/agent.py` (`MODES`, `DEFAULT_INTERVAL_HOURS`, `forced_off`, `configure`), `web/src/features/system/OfflinePage.tsx`, `deploy/README.md` (§6)
+
+### 8.2 Online updates
+
+A check, manual or automatic: registers the installation if it holds no instance token yet (taking one of the license's installation seats); asks for the license again, so a renewal arrives without a file; fetches the signed catalog of what this license, channel and RiftScope version may have, including withdrawn releases; downloads what is new, each file held to the catalog's size and hash; applies the withdrawals; installs each package with every check of an import; and reports the installed versions and refusal codes. The catalog must verify against a trusted vendor key and name this license and installation. Requests carry the license ID, the installation ID and its token, the RiftScope version, installed package versions, refusal codes and whether the check was automatic; never targets, hosts, scans, findings or users. A failed or refused update changes nothing in use.
+
+Automatic checks run in the process that executes scans (the `worker` on the root file, `api` otherwise), on the schedule tick (`RS_SCHEDULE_TICK_SECONDS`). The next check follows one interval after a success (plus or minus a tenth); after a failure, 5 minutes, then doubling up to a day (plus or minus a fifth), never sooner than the server's `Retry-After`. Automatic checks name no user in the audit log: their details say `trigger: automatic` and `enabled_by`, the administrator who last changed the update settings. If a due check has not been taken for 15 minutes, the page says it is overdue (TS-32).
+
+#### P-DEF-01 Check for updates
+
+**Who:** Admin (`system:manage`).
+**When:** to fetch new definitions or a renewed license on demand.
+**Before you start:** `RS_UPDATE_SERVER_URL` is set and `RS_AIR_GAPPED` is not `true` (TS-26); the update mode is **Manual** or **Automatic**; the license includes `content.updates`; `api` can reach the Update Server over HTTPS.
+
+**Steps:**
+
+1. Open **System → Licensing & Offline**.
+2. In the panel **Definition packages**, select **Check for updates** and wait while it shows **Checking…**.
+
+**Verify:** the panel lists each package with **installed**, **already installed** or **refused** and the reason, and "Last checked … by an administrator" with the outcome; the audit log shows `definitions.check` and `definitions.install` or `definitions.reject` per package.
+**If it fails:** TS-31.
+**Undo / rollback:** see §8.4; newer releases cannot be replaced by older ones.
+**Sources:** `api/app/routers/offline.py` (`check_for_updates`), `api/app/offline/updates.py`, `api/app/offline/agent.py` (`check`, `audit_results`), `web/src/features/system/OfflinePage.tsx` (`CheckForUpdatesButton`, `LastCheck`)
+
+#### P-DEF-02 Choose the update mode
+
+**Who:** Admin (`system:manage`).
+**When:** to stop asking the Update Server, or to let RiftScope check by itself.
+**Before you start:** for **Automatic**: a license with `content.updates`, `RS_UPDATE_SERVER_URL` set, not air-gapped, and outbound HTTPS from the scan executor (on the root file, the `worker`).
+
+**Steps:**
+
+1. Open **System → Licensing & Offline**, panel **Definition packages**, control **How definitions are checked for**.
+2. Select **Off**, **Manual** or **Automatic**. For **Automatic**, read the dialog **Switch on automatic updates?** and select **Switch on**.
+3. For **Automatic**, choose the interval under **Hours between automatic checks** (1, 3, 6, 12 or 24 h; the API accepts 1 to 168).
+
+**Verify:** the notice "Automatic updates are on" (or "Updates are checked for when you ask", or "Checking for updates is off"); for **Automatic**, "Next check …" appears and the first check starts within a minute; the audit log shows `updates.settings` with before and after.
+**If it fails:** `Not changed` with the reason; see TS-32.
+**Undo / rollback:** select the previous mode.
+**Sources:** `api/app/routers/offline.py` (`set_update_settings`, `update_status`), `api/app/offline/agent.py` (`configure`, `SettingsRefused`), `web/src/features/system/OfflinePage.tsx` (`UpdateSettings`)
+
+### 8.3 Offline bundles
+
+Import checks, in order: the signature against the trusted vendor keys (before anything is unpacked); the schema version; every file's size and hash against the signed manifest; that the version is newer than what is installed (no downgrades); and the license entitlement. A v2 bundle must also be built for the license in force; then each package is checked on its own and refused, with the release in use kept, for `unsupported`, `signature`, `hash`, `revoked`, `engine`, `entitlement`, `downgrade`, `schema` or `validation`. The verified content is written to the content volume.
+
+#### P-DEF-03 Import a bundle
+
+**Who:** Admin (`system:manage`).
+**When:** the vendor sends a bundle (`.riftbundle`), on air-gapped installations and whenever you do not use online updates.
+**Before you start:** a license with `content.updates` (Standard or above); for a v2 bundle, the license it was built for is installed; enough free space in the `api` container's temporary directory and on the content volume (a bundle can be up to 2 GB).
+
+**Steps:**
+
+1. Open **System → Licensing & Offline**. In the panel **Bundles**, select **Import bundle**.
+2. Choose the `.riftbundle` file. The button shows **Uploading …** while the file is sent in pieces, then **Verifying and importing…**.
+
+**Verify:** for a v2 bundle, **Definition packages** shows "Last import · built for <license ID>" and each package as **installed**, **already installed** or **refused** with its code; for a v1 bundle, **Bundles** lists the version as the active one. The audit log shows `definitions.install`, `definitions.reject` or `definitions.revoked` per package (v2), or `bundle.import` (v1).
+**If it fails:** the notice "Rejected" with the reason; see TS-27 to TS-30.
+**Undo / rollback:** see §8.4.
+
+Through the API, a bundle of up to 512 MB can be sent whole (larger ones only through the web app, which sends pieces): `curl -fsS -b rs-cookies -H 'X-RiftScope-CSRF: 1' -F "file=@<bundle>.riftbundle" <base-url>/api/system/bundles`, after signing in as shown in P-LIC-01.
+
+**Sources:** `api/app/routers/offline.py` (`import_bundle`, `_import_any`), `api/app/offline/bundle.py` (`verify`), `api/app/offline/packages.py`, `api/app/offline/service.py` (`import_bundle_file`), `api/app/uploads.py`, `deploy/nginx.conf`, `web/src/features/system/OfflinePage.tsx` (`ImportBundleButton`)
+
+### 8.4 Revocations and rollback
+
+The vendor can **withdraw** (revoke) a release. The list of withdrawn releases travels in v2 bundles (a bundle may carry the list and no package) and in the online catalog. When it arrives:
+
+- a withdrawn release in use is replaced by the newest release of that package still kept (the last four are kept on disk), or by the built-in rules;
+- withdrawn releases are remembered, including ones never installed here, so an older bundle cannot install them later;
+- a withdrawn release does not count as "installed before", so when the vendor withdraws the newest release, the one before it installs;
+- a v1 file whose release RiftScope has since learned was withdrawn stops being used.
+
+There is no manual rollback. Imports and checks refuse anything older than what was installed (`downgrade`). To go back from a bad release, ask the vendor to withdraw it. Restoring a backup (§9.5) also returns the definitions, together with every other record, to the backup's state.
+
+#### P-DEF-04 Apply a withdrawal from the vendor
+
+**Who:** Admin (`system:manage`).
+**When:** the vendor announces that a release is withdrawn.
+**Before you start:** the vendor's new bundle (it may contain only the withdrawal list), or online updates set up.
+
+**Steps:**
+
+1. Import the vendor's bundle (P-DEF-03), or select **Check for updates** (P-DEF-01).
+
+**Verify:** **Definition packages** shows the withdrawn release as no longer active and the release now in use (or none, meaning built-in rules); the audit log shows `definitions.revoked`; **Scan configuration** names the release each part comes from.
+**If it fails:** TS-27, TS-30, TS-31.
+**Undo / rollback:** not applicable: a withdrawn release never installs again.
+**Sources:** `api/app/offline/packages.py` (`_withdraw`, `withdraw`, `apply`, `_standing`, `KEEP_RELEASES`), `api/app/offline/service.py`, `api/app/offline/agent.py`, `deploy/README.md` (§6)

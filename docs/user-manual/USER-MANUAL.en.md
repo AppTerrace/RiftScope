@@ -1755,3 +1755,129 @@ Each entry quotes the message exactly as RiftScope shows it. A part in angle bra
 
 **Sources:** `api/app/gate.py`, `api/app/scanning/settings.py`, `api/app/routers/targets.py`, `api/app/scanning/policy.py`, `api/app/scanning/destructive.py`, `api/app/routers/findings.py`, `docs/scan-flow.md`
 
+## Appendix A. Keyboard shortcuts
+
+Single-key shortcuts are ignored while you type in a field and while a dialog is open. On a Mac, `⌘` replaces `Ctrl`. Press `?` in RiftScope for the same list, limited to the pages your role can open.
+
+| Keys | Action | Where it works |
+|---|---|---|
+| `Ctrl` `K` / `⌘` `K` | Open or close the command menu | Everywhere, also while typing |
+| `?` | Show the keyboard shortcuts sheet | Any page |
+| `[` | Collapse or expand the sidebar | Any page (wide screens) |
+| `/` | Put the cursor in the list's search field | **Projects**, **Targets**, **Findings**, **Scans**, **Users**, **Audit log** |
+| `Esc` | Clear the search field | In a list's search field |
+| `g` then `o` | **Overview** | Any page; press the letter within about one second |
+| `g` then `p` / `t` / `f` / `s` | **Projects** / **Targets** / **Findings** / **Scans** | Same |
+| `g` then `x` | **False-positive rules** | Same |
+| `g` then `c` / `a` / `u` | **Organizations** / **Audit log** / **Users** | Same |
+| `g` then `n` / `i` | **Scan configuration** / **AI Console** | Same |
+| `g` then `l` / `m` | **Licensing & Offline** / **Notifications** | Same |
+| `g` then `d` | **Design system** | Same |
+| `↑` / `↓` | Move through results | Command menu |
+| `Home` / `End` | First / last result | Command menu |
+| `Enter` | Open the highlighted result | Command menu |
+| `Esc` | Close the command menu | Command menu |
+
+A `g` shortcut to a page your role cannot open does nothing.
+
+**Sources:** `web/src/lib/useHotkeys.ts`, `web/src/lib/useSearchHotkey.ts`, `web/src/components/ui/SearchInput.tsx`, `web/src/features/audit/AuditPage.tsx`, `web/src/components/layout/CommandPalette.tsx`, `web/src/components/layout/ShortcutsDialog.tsx`, `web/src/lib/nav.ts`, `web/src/components/layout/AppShell.tsx`
+
+## Appendix B. Severity and status reference
+
+Values are as stored (from `api/app/enums.py` unless noted); labels are as shown on screen.
+
+### B.1 Severity and priority
+
+| Severity | CVSS 4.0 score | Meaning |
+|---|---|---|
+| `critical` (Critical) | 9.0–10.0 | Direct compromise of systems or data with little effort |
+| `high` (High) | 7.0–8.9 | Exploitable weakness with significant impact |
+| `medium` (Medium) | 4.0–6.9 | Weakness that needs conditions or chaining to exploit |
+| `low` (Low) | 0.1–3.9 | Hardening gap with limited impact on its own |
+| `info` (Info) | 0 | No direct risk; an observation recorded for context |
+
+| Priority | Meaning | Proposed when |
+|---|---|---|
+| `p1` (P1) | Urgent — fix now | Critical; or High with high confidence or confidential/restricted data |
+| `p2` (P2) | High — fix this cycle | Other High; Medium touching restricted data |
+| `p3` (P3) | Medium — scheduled | Other Medium; Low touching confidential/restricted data |
+| `p4` (P4) | Low — backlog | Other Low, and Info |
+
+Confidence is `low`, `medium` or `high`. Data sensitivity of an API function is `public`, `internal`, `confidential` (personal or user data) or `restricted` (credentials, payment, secrets); it drives review priority, not severity.
+
+**Sources:** `api/app/enums.py` (`Severity`, `Priority`, `Confidence`, `DataSensitivity`), `api/app/reporting/i18n.py` (`def.critical` to `def.info`), `api/app/triage.py` (`propose_priority`), `web/src/lib/labels.ts` (`PRIORITY`, `DATA_SENSITIVITY`)
+
+### B.2 Scan status
+
+| Value | Label | Meaning |
+|---|---|---|
+| `awaiting_approval` | Awaiting approval | Planned; waits for a person to approve or reject |
+| `approved` | Approved | Approved; about to start |
+| `queued` | Queued | Approved; waiting for a free slot or for the target to be free |
+| `running` | Running | Sending requests now |
+| `completed` | Completed | The plan ran; may be partial (the detail says what is missing) |
+| `failed` | Failed | No answer from the target, a failed login, an error, or the executor was interrupted |
+| `cancelled` | Cancelled | Stopped by a person, or authorization was withdrawn or the window closed |
+| `killed` | Killed | Halted by the kill switch |
+| `rejected` | Rejected | The plan was refused at approval; it never ran |
+| `blocked` | Blocked by gate | The gate refused the plan when it was made, approved or started |
+| `awaiting_triage` | Awaiting triage | Legacy value; no longer entered |
+
+Profiles: `quick`, `full`, `focus`. Intensities: `passive`, `active`, `thorough`; the legacy `safe` is treated as Active.
+
+**Sources:** `api/app/enums.py` (`ScanStatus`, `ScanProfile`, `ScanIntensity`), `web/src/lib/labels.ts` (`SCAN_STATUS`), `docs/scan-flow.md` (sections 1 and 6), `api/app/scanning/dispatch.py` (`WAITING`)
+
+### B.3 Finding status
+
+| Value | Label | Meaning | Allowed next steps |
+|---|---|---|---|
+| `open` | Open | New, not yet triaged | Confirmed, False positive, Risk accepted |
+| `confirmed` | Confirmed | A person confirmed it is real | Assigned, Open, False positive, Risk accepted |
+| `assigned` | Assigned | Someone is responsible | In progress, Confirmed, Risk accepted, False positive |
+| `in_progress` | In progress | Being fixed | Fix claimed, Assigned, Risk accepted |
+| `fix_claimed` | Fix claimed | The fixer says it is fixed | Retesting, In progress |
+| `retest` | Retesting | Being retested, automatically or by hand | Closed, Reopened, In progress |
+| `closed` | Closed | Verified fixed | Reopened |
+| `reopened` | Reopened | Seen again after being closed, or the retest reproduced it | Assigned, In progress, Risk accepted, False positive |
+| `risk_accepted` | Risk accepted | Accepted until a date, with the approver recorded | Open, Reopened |
+| `false_positive` | False positive | Not a real issue | Open |
+| `remediated` | Remediated | Legacy value, treated like Closed | Reopened |
+
+"Needs work" in filters means Open, Confirmed, Assigned, In progress, Fix claimed, Retesting and Reopened. How a finding stands with the latest run (`LatestRun`): `reported`; `no_longer_observed` (marked **earlier scan** or **earlier build**); `not_checked` (marked **not re-checked**).
+
+**Sources:** `api/app/enums.py` (`FindingStatus`, `LatestRun`), `api/app/triage.py` (`ALLOWED_TRANSITIONS`), `web/src/lib/labels.ts` (`FINDING_STATUS`, `UNRESOLVED_STATUSES`), `web/src/features/findings/FindingsTable.tsx`
+
+### B.4 Projects, targets and verification
+
+| Kind | Value | Label | Meaning |
+|---|---|---|---|
+| Project | `draft` | Draft | Being prepared; nothing can be scanned |
+| Project | `active` | Active | Activated with a complete RoE; scanning possible inside the window |
+| Project | `closed` | Closed | Assessment over; read-only |
+| Target | `draft` | Draft | Not marked ready (new, or verification revoked) |
+| Target | `ready` | Ready | Verified and marked ready |
+| Target | `retired` | Retired | Defined, but nothing sets it in this version (OI-05) |
+| Verification | `unverified` | Unverified | No proof yet |
+| Verification | `pending` | Check failed | The last DNS or well-known check failed |
+| Verification | `pending_review` | Awaiting review | A signed letter waits for a second reviewer |
+| Verification | `verified` | Verified | Ownership proven |
+| Verification | `revoked` | Revoked | Verification withdrawn; prove ownership again |
+
+Verification methods: `dns_txt` (DNS TXT), `well_known` (Well-known file), `signed_letter` (Signed letter). Target types: `web_app` (Web app), `api` (API), `host` (Host), `mobile_app` (Mobile app).
+
+**Sources:** `api/app/enums.py` (`ProjectStatus`, `TargetStatus`, `VerificationStatus`, `VerificationMethod`, `TargetType`), `web/src/lib/labels.ts`, `api/app/routers/targets.py`
+
+### B.5 Reports and other statuses
+
+| Item | Values (label) | Meaning |
+|---|---|---|
+| Report | none stored | A report never changes after it is generated. Its kind (`executive`, `technical`, `tracker`, `delta`, `closure`), format and language are in §9.1 |
+| Report freshness | **Up to date**, **Outdated** | Computed: whether findings, or their status, severity or priority, changed since generation |
+| AI proposal | `pending` (Pending), `applied` (Applied), `approved` (Approved), `rejected` (Rejected) | Awaiting a decision; approved and written; approved, advisory with nothing to apply; declined |
+| Function catalog entry | `pending` (Pending), `approved` (Approved), `excluded` (Excluded) | Only approved functions scope a Focus scan |
+| Schedule | **approved**, **awaiting approval**, **paused**, **disabled** | Standing approval held or not; paused by a person; disabled by itself (for example when the window closed). Last result: started, skipped or disabled |
+| API token | **Active**, **Expired**, **Revoked** | Usable; past its expiry; revoked |
+| App deep analysis stage | **waiting**, **done**, **failed**, **not run**, **not set up** | State of MobSF, Decompile and AI code review for a build |
+
+**Sources:** `api/app/models.py` (`Report`, `ScanSchedule`, `ApkAnalysis`), `api/app/ai/types.py` (`ProposalStatus`), `api/app/enums.py` (`ReportKind`, `CatalogFunctionStatus`), `web/src/features/reports/ReportsPanel.tsx`, `web/src/features/targets/SchedulesPanel.tsx`, `web/src/features/account/ApiTokensPage.tsx`, `web/src/features/apk/ApkDeepAnalysis.tsx`
+
