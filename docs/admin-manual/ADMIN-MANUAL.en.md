@@ -587,7 +587,7 @@ To set any other variable on the root file, use P-CFG-02. On Coolify, add the va
    ```
 
    Quote every value. Add a variable to `worker` as well as `api` when both use it (for example the AI settings, which the worker uses for the APK review).
-2. Add this line to `.env`, so that every `docker compose` command uses the two files: `COMPOSE_FILE=compose.yaml:compose.site.yaml`. This stops `docker-compose.override.yml` from loading; that file only published `web` on port 8080 of all interfaces and `db` on `127.0.0.1:5432`, so keep a `ports` entry for `web` in your file.
+2. Add this line to `.env`, so that every `docker compose` command uses the two files (Docker Compose reads `COMPOSE_FILE` from the `.env` file in the working directory; OI-23): `COMPOSE_FILE=compose.yaml:compose.site.yaml`. This stops `docker-compose.override.yml` from loading; that file only published `web` on port 8080 of all interfaces and `db` on `127.0.0.1:5432`, so keep a `ports` entry for `web` in your file.
 3. Check the result: `docker compose config --quiet` prints nothing when the files are valid.
 4. Apply: `docker compose up -d`.
 
@@ -2015,17 +2015,19 @@ Read the logs first: `docker compose logs api`, `docker compose logs worker` (ad
 
 #### TS-17 SSO returns to the sign-in page with an error
 
-**Symptom:** the sign-in page shows one of these messages (the code is in the address as `?error=<code>`):
+**Symptom:** the sign-in page shows one of the messages below; the address carries the code as `?error=<code>`.
+**Cause:** the condition in the **Cause** column.
+**Fix:** as in the **Fix** column.
 
-| Code | Message | Cause and fix |
-|---|---|---|
-| `sso_failed` | Single sign-on didn't complete. Try again. | The token exchange failed: redirect URI not registered as `<RS_PUBLIC_URL>/api/auth/oidc/callback`, wrong client secret, identity provider unreachable from `api`, or the 10-minute `rs_oidc` cookie lost (for example a `Secure` cookie over http) |
-| `sso_invalid_token` | Single sign-on returned an invalid token. | The identity provider sent no subject; check the client configuration |
-| `sso_email_unverified` | Your identity provider hasn't verified your email address. | `email_verified` is not true; fix it at the identity provider |
-| `sso_account_conflict` | This email is already linked to another SSO identity. | The account is linked to a different identity; correct it at the identity provider or use the linked identity |
-| `sso_not_provisioned` | Your SSO identity isn't provisioned in RiftScope. Ask an administrator to add you. | No account with that email, and auto-provisioning is off, not licensed, set to `ClientViewer`, or the token has no email: create the account (P-USR-01) |
-| `sso_seat_limit` | Every tester seat of this RiftScope license is taken. Ask an administrator to free one or add seats. | Auto-provisioning into a seat role with no free seat |
-| `account_disabled` | This account has been disabled. | Re-enable the account (P-USR-03) |
+| Code | Message | Cause | Fix |
+|---|---|---|---|
+| `sso_failed` | Single sign-on didn't complete. Try again. | The token exchange failed: redirect URI not registered as `<RS_PUBLIC_URL>/api/auth/oidc/callback`, wrong client secret, identity provider unreachable from `api`, or the 10-minute `rs_oidc` cookie lost (for example a `Secure` cookie over http) | Correct the client registration or `RS_OIDC_CLIENT_SECRET`, allow `api` to reach the identity provider, open RiftScope through `RS_PUBLIC_URL` |
+| `sso_invalid_token` | Single sign-on returned an invalid token. | The identity provider sent no subject | Check the client configuration at the identity provider |
+| `sso_email_unverified` | Your identity provider hasn't verified your email address. | `email_verified` is not true | Verify the address at the identity provider |
+| `sso_account_conflict` | This email is already linked to another SSO identity. | The account is linked to a different identity | Use the linked identity, or correct the identity at the identity provider |
+| `sso_not_provisioned` | Your SSO identity isn't provisioned in RiftScope. Ask an administrator to add you. | No account with that email, and auto-provisioning is off, not licensed or set to `ClientViewer`, or the token carries no email | Create the account (P-USR-01) |
+| `sso_seat_limit` | Every tester seat of this RiftScope license is taken. Ask an administrator to free one or add seats. | Auto-provisioning into a seat role with no free seat | Free a seat or license more (TS-21) |
+| `account_disabled` | This account has been disabled. | The account is disabled | Re-enable it (P-USR-03) |
 
 **Sources:** `api/app/routers/oidc.py` (`resolve_sso_user`, `oidc_callback`), `web/src/features/auth/LoginPage.tsx`
 
@@ -2045,40 +2047,35 @@ Read the logs first: `docker compose logs api`, `docker compose logs worker` (ad
 
 #### TS-20 A script's API request is refused
 
-**Symptom and fix:**
-- `Missing CSRF header` (403): a request with the session cookie must send `X-RiftScope-CSRF: 1`.
-- `Not authenticated` (401) with `curl -u`: the API does not accept HTTP Basic authentication (OI-05); sign in for a cookie or use a token.
-- `Invalid, expired or revoked API token` (401): create a new token (P-USR-07).
-- `This API token is read-only: it can only make GET requests` (403): use a token without **Read-only**.
-- `This action needs a signed-in person: API tokens cannot approve or grant` (403): do it in the web app (§6.4).
-- `Missing permission: <permission>` (403): the token's owner lacks the permission (§6.1).
-
+**Symptom:** the request is answered with one of `Missing CSRF header` (403), `Not authenticated` (401), `Invalid, expired or revoked API token` (401), `This API token is read-only: it can only make GET requests` (403), `This action needs a signed-in person: API tokens cannot approve or grant` (403), or `Missing permission: <permission>` (403).
+**Cause:** in the same order: a request with the session cookie but without the CSRF header; no valid session or token (for example HTTP Basic authentication with `curl -u`, which the API does not accept: OI-05); a revoked, expired or unknown token; a read-only token on a request that changes something; an approval or grant, which needs a person (§6.4); an owner whose role lacks the permission (§6.1).
+**Fix:** send `X-RiftScope-CSRF: 1` with cookie requests; sign in for a cookie or send `Authorization: Bearer <token>`; create a new token (P-USR-07), without **Read-only** if the script must change something; make approvals in the web app; use an account whose role has the permission.
 **Sources:** `api/app/main.py` (`csrf_and_headers`), `api/app/api_tokens.py` (`authenticate`), `api/app/deps.py`
 
 #### TS-21 A change to users or organizations is refused
 
-**Symptom and fix:**
-- `Cannot remove the last active admin`; `You cannot demote or disable yourself`; `You cannot delete yourself`: ask another Admin, or add one first.
-- `This account is recorded on work in RiftScope (projects, targets, scans, findings, reports or settings), so it cannot be deleted. Disable it instead.`: disable it (P-USR-03).
-- `A user with that email exists`; `An organization with that name exists`: choose another value.
-- `Choose the organization this client viewer belongs to`; `Only a client viewer is assigned to an organization`: give an organization only, and always, to a client viewer.
-- `This install's <edition> edition allows <n> tester seats, and <m> are in use` (or `organizations`): free a seat (disable a seat user, or change the role to Developer) or license more.
-- `Client viewer accounts needs the Professional edition or above; this install runs <edition>`, `API tokens needs the Standard edition or above; this install runs <edition>`: the feature needs a higher edition (§7.1).
-
+**Symptom:** a change on **Govern → Users** or **Govern → Organizations** is refused with one of `Cannot remove the last active admin`; `You cannot demote or disable yourself`; `You cannot delete yourself`; `This account is recorded on work in RiftScope (projects, targets, scans, findings, reports or settings), so it cannot be deleted. Disable it instead.`; `A user with that email exists`; `An organization with that name exists`; `Choose the organization this client viewer belongs to`; `Only a client viewer is assigned to an organization`; `This install's <edition> edition allows <n> tester seats, and <m> are in use` (or `organizations`); `Client viewer accounts needs the Professional edition or above; this install runs <edition>`; `API tokens needs the Standard edition or above; this install runs <edition>`.
+**Cause:** a rule of §6.2 or §6.3, a license limit, or a feature the edition does not include (§7.1).
+**Fix:** ask another Admin, or add one first; disable the account instead of deleting it (P-USR-03); choose another email or name; give an organization to client viewers only, and always; free a seat (disable a seat user, or change a role to Developer) or license more seats or organizations; obtain the edition that includes the feature.
 **Sources:** `api/app/routers/users.py`, `api/app/routers/organizations.py`, `api/app/entitlements.py` (`assert_limit`, `_feature_message`)
 
 ### 11.3 Licensing
 
 #### TS-22 A license is refused at install
 
-**Symptom:** **Install license** shows "Rejected" with one of:
-- `License signature does not verify against the trusted vendor key`: signed with a key this installation does not trust (wrong `RS_VENDOR_PUBLIC_KEY`, or a development license on a production installation). Check **Vendor signing key** against your vendor's key ID.
-- `This installation trusts no vendor key, so nothing can be verified: it runs as Community. A release build has the vendor's key built in; a build from source takes it from RS_VENDOR_PUBLIC_KEY`: configure the key (§5.2.6).
-- `License file is malformed`, `License payload is invalid`, `License file is too large`, `License file exceeds 64 KB`: ask the vendor for the file again.
-- `This license is bound to installation <rsi_…>; this installation is <rsi_…>`: issued for another installation ID, for example after a fresh database. Send the vendor this installation's ID or an activation request.
-- `This license expired on <date>; install a current license`: ask the vendor for a current license.
-- `This license was issued on <date>, before the installed one (<date>); an older license cannot replace a newer one`: install the newer license.
-- `Send the license as a file or as a key`: send exactly one of the two.
+**Symptom:** **Install license** shows "Rejected" with one of the messages below.
+**Cause:** the condition in the **Cause** column.
+**Fix:** as in the **Fix** column.
+
+| Message | Cause | Fix |
+|---|---|---|
+| `License signature does not verify against the trusted vendor key` | Signed with a key this installation does not trust (a wrong `RS_VENDOR_PUBLIC_KEY`, or a development license on a production installation) | Compare **Vendor signing key** with your vendor's key ID; trust the right key (P-KEY-04) |
+| `This installation trusts no vendor key, so nothing can be verified: it runs as Community. A release build has the vendor's key built in; a build from source takes it from RS_VENDOR_PUBLIC_KEY` | No trusted key at all | Configure the key (§5.2.6) |
+| `License file is malformed`, `License payload is invalid`, `License file is too large`, `License file exceeds 64 KB` | The file is damaged or not a license | Ask the vendor for the file again |
+| `This license is bound to installation <rsi_…>; this installation is <rsi_…>` | Issued for another installation ID, for example before a fresh database | Send the vendor this installation's ID, or an activation request (P-LIC-02) |
+| `This license expired on <date>; install a current license` | The license is past its expiry date | Ask the vendor for a current license |
+| `This license was issued on <date>, before the installed one (<date>); an older license cannot replace a newer one` | An older document than the one installed | Install the newer license |
+| `Send the license as a file or as a key` | Both or neither were sent | Send exactly one |
 
 **Sources:** `api/app/offline/license.py` (`verify`), `api/app/offline/service.py` (`install_license`, `NO_TRUSTED_KEY`), `api/app/routers/offline.py` (`install_license`)
 
@@ -2091,13 +2088,18 @@ Read the logs first: `docker compose logs api`, `docker compose logs worker` (ad
 
 #### TS-24 Online activation fails
 
-**Symptom:** under **Activate online**, one of:
-- `Online activation is not set up on this install. Use the activation request and key.`: see TS-26.
-- `The vendor's server could not be reached (<error>). Check the address and the network, or work from files: the activation request and key, and bundles.`: check `RS_UPDATE_SERVER_URL` and outbound HTTPS from `api`.
-- `Every installation this license allows is in use. Ask your vendor to release one, or to raise the limit.`
-- `This installation is already registered with the vendor, and its token is not held here any more. Ask your vendor to release it, then try again.`: the stored token was lost (for example after a change of `RS_SECRET_KEY`), or the installation was activated offline before.
-- `The vendor revoked this installation's registration.`, `The license is bound to another installation.`, `The vendor revoked this license.`, `The vendor's server did not issue this license.`, `The vendor's server does not accept this license.`: contact the vendor.
-- `Install the license first, then activate it`: install it (P-LIC-01).
+**Symptom:** an error appears under **Activate online**, as one of the messages below.
+**Cause:** the condition in the **Cause** column.
+**Fix:** as in the **Fix** column.
+
+| Message | Cause | Fix |
+|---|---|---|
+| `Online activation is not set up on this install. Use the activation request and key.` | No `RS_UPDATE_SERVER_URL`, or `RS_AIR_GAPPED=true` | See TS-26, or activate offline (P-LIC-02) |
+| `The vendor's server could not be reached (<error>). Check the address and the network, or work from files: the activation request and key, and bundles.` | Wrong address, or no HTTPS route from `api` to the Update Server | Correct `RS_UPDATE_SERVER_URL`; allow outbound HTTPS from `api` |
+| `Every installation this license allows is in use. Ask your vendor to release one, or to raise the limit.` | The license's installation seats are taken | Ask the vendor |
+| `This installation is already registered with the vendor, and its token is not held here any more. Ask your vendor to release it, then try again.` | The stored instance token was lost (for example after a change of `RS_SECRET_KEY`), or the installation was activated offline before | Ask the vendor to release the registration, then try again |
+| `The vendor revoked this installation's registration.`, `The license is bound to another installation.`, `The vendor revoked this license.`, `The vendor's server did not issue this license.`, `The vendor's server does not accept this license.` | The vendor's records refuse this installation or license | Contact the vendor |
+| `Install the license first, then activate it` | No license is installed | Install it (P-LIC-01) |
 
 **Sources:** `api/app/offline/online.py` (`_refusal`, `unreachable`, `activate`), `api/app/routers/offline.py` (`activate_license_online`)
 
@@ -2140,13 +2142,9 @@ Read the logs first: `docker compose logs api`, `docker compose logs worker` (ad
 
 #### TS-30 A bundle or package is refused for another reason
 
-**Symptom and fix:**
-- `This bundle was built for license <id>; this install's license is <id>. A package bundle installs only under the license it was built for`: ask for a bundle built for your license.
-- `This RiftScope does not read the <name> package yet; what it covers is built in` (code `unsupported`): expected for `remediation-kb` and `taxonomy`.
-- `The vendor withdrew this release` (code `revoked`): expected; see §8.4.
-- `Needs RiftScope <version> or later; this is 0.1.0. Upgrade RiftScope to receive newer definitions` or `Made for RiftScope up to <version>; this is 0.1.0` (code `engine`), `Written for definitions schema <schema>; upgrade RiftScope first` (code `schema`), `Bundle schema <n> is newer than supported (<m>); upgrade RiftScope first`: upgrade RiftScope (§9.6).
-- `The package is not the release the bundle's index lists` (code `hash`), `Content hash mismatch for <file>`, `Content size mismatch for <file>`, `Not a readable bundle archive: <error>`: the file was damaged; transfer it again and compare its checksum with the vendor's.
-
+**Symptom:** the import or check refuses the bundle, or a package, with one of `This bundle was built for license <id>; this install's license is <id>. A package bundle installs only under the license it was built for`; `This RiftScope does not read the <name> package yet; what it covers is built in` (code `unsupported`); `The vendor withdrew this release` (code `revoked`); `Needs RiftScope <version> or later; this is 0.1.0. Upgrade RiftScope to receive newer definitions` or `Made for RiftScope up to <version>; this is 0.1.0` (code `engine`); `Written for definitions schema <schema>; upgrade RiftScope first` (code `schema`); `Bundle schema <n> is newer than supported (<m>); upgrade RiftScope first`; `The package is not the release the bundle's index lists` (code `hash`); `Content hash mismatch for <file>`; `Content size mismatch for <file>`; `Not a readable bundle archive: <error>`.
+**Cause:** a bundle built for another license; a package this build does not read (expected for `remediation-kb` and `taxonomy`); a release the vendor withdrew (expected, §8.4); definitions made for another RiftScope version; a damaged or altered file.
+**Fix:** ask the vendor for a bundle built for your license; nothing to do for `unsupported` and `revoked`; for `engine` and `schema`, upgrade RiftScope (§9.6); transfer a damaged file again and compare its checksum with the vendor's.
 **Sources:** `api/app/offline/packages.py`, `api/app/offline/bundle.py`, `api/app/offline/package.py`
 
 #### TS-31 Check for updates fails
@@ -2390,6 +2388,7 @@ Commands are for the root `compose.yaml`, run from the checkout root. On the air
 | OI-20 | Gap | `RS_OIDC_DEFAULT_ROLE` is not validated at start; an invalid value makes the first auto-provisioned SSO sign-in fail with a server error. | `api/app/config.py`, `api/app/routers/oidc.py` | Validate the value in `Settings` |
 | OI-21 | Question | `compose.yaml` uses the unpinned image `opensecurity/mobile-security-framework-mobsf:latest`, so installations differ by the day they pulled it. | `compose.yaml`, `deploy/docker-compose.coolify.yml` | Pin a version or digest |
 | OI-22 | Gap | **Govern → Organizations** can only add organizations; renaming needs the API (`PATCH /api/organizations/{org_id}`), and organizations cannot be deleted. | `web/src/features/organizations/OrganizationsPage.tsx`, `api/app/routers/organizations.py` | Product owner decision |
+| OI-23 | Unverified | The procedures rely on standard Docker Compose behaviour that this desk review could not exercise (Docker was not run): `COMPOSE_FILE` read from `.env` (P-CFG-02), interpolation from `--env-file` with `environment:` overriding `env_file:` (P-INS-04), `docker compose run --no-deps` for the content volume (P-OPS-03, P-OPS-04) and `down --rmi` (P-OPS-08). | `compose.yaml`, `deploy/docker-compose.offline.yml` | Confirm during AC-AM-04 to AC-AM-06 |
 
 ## Appendix E. Verification record
 
