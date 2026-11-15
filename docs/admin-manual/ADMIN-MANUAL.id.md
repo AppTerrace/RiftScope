@@ -5,7 +5,7 @@
 | ID Dokumen | RS-AM |
 | Judul | Panduan Administrator RiftScope |
 | Produk | RiftScope |
-| Build yang didokumentasikan | `AppTerrace/RiftScope` commit `814d332` (2026-11-14) |
+| Build yang didokumentasikan | `AppTerrace/RiftScope` commit `4a246de` (2026-11-15) |
 | Versi dokumen | 0.9 |
 | Status | Draf untuk ditinjau: belum disetujui |
 | Tanggal | 2026-11-15 |
@@ -18,7 +18,7 @@
 
 | Versi | Tanggal | Penulis | Perubahan |
 |---|---|---|---|
-| 0.9 | 2026-11-15 | Disusun dengan bantuan AI (Claude Code), menunggu tinjauan manusia | Draf lengkap pertama, diverifikasi terhadap commit `814d332` |
+| 0.9 | 2026-11-15 | Disusun dengan bantuan AI (Claude Code), menunggu tinjauan manusia | Draf lengkap pertama, diverifikasi terhadap commit `4a246de` |
 
 ## Persetujuan
 
@@ -88,7 +88,7 @@ Di luar ruang lingkup:
 
 | Butir | Nilai |
 |---|---|
-| Repositori dan commit | `AppTerrace/RiftScope`, commit `814d332` (2026-11-14) |
+| Repositori dan commit | `AppTerrace/RiftScope`, commit `4a246de` (2026-11-15) |
 | Versi yang dilaporkan instalasi (permintaan aktivasi, panggilan ke Update Server) | `0.1.0` (`APP_VERSION`) |
 | Head skema basis data | Revisi Alembic `0040` |
 | Image API, `compose.yaml` root | dibangun dari `api/Dockerfile`: `python:3.12-slim`, Node 22, Chromium (Debian), Playwright 1.49.1 |
@@ -328,7 +328,7 @@ Pastikan setiap berkas env hanya dapat dibaca oleh pemiliknya (`chmod 600`). Var
 **Kapan:** instalasi pertama pada host yang memiliki akses internet.
 **Sebelum memulai:**
 - Host seperti pada §3.1 dengan Docker Engine dan plugin Compose v2 (`docker compose version` mencetak sebuah versi).
-- Kode sumber RiftScope pada commit rilis (untuk panduan ini, `814d332`), dan akses keluar untuk build (§3.2).
+- Kode sumber RiftScope pada commit rilis (untuk panduan ini, `4a246de`), dan akses keluar untuk build (§3.2).
 - Rahasia dari §3.4, kunci publik vendor sebagai berkas PEM (kecuali vendor Anda menyediakannya dalam keadaan tertanam), dan nama DNS yang akan dibuka pengguna.
 
 **Langkah:**
@@ -1016,11 +1016,11 @@ Aturan yang ditegakkan API:
 
 - **Email** bersifat unik dan disimpan dalam huruf kecil. **Password** bersifat opsional (minimal 12 karakter); akun tanpa kata sandi hanya dapat masuk melalui SSO dan menampilkan **Awaiting SSO** sampai akun itu tertaut ke SSO.
 - **Seat:** menambahkan, mengaktifkan kembali, atau menaikkan pengguna menjadi Admin, Lead, atau Tester ditolak ketika semua seat penguji sudah terpakai (TS-21). Developer dan client viewer tidak memakai seat.
-- **Sesi berakhir saat ada perubahan:** perubahan peran atau organisasi, penonaktifan, dan pengaktifan kembali semuanya langsung mengakhiri sesi pengguna tersebut.
+- **Sesi berakhir saat ada perubahan:** perubahan peran atau organisasi, penonaktifan, dan pengaktifan kembali semuanya langsung mengakhiri sesi pengguna tersebut. Penonaktifan juga mencabut setiap token API milik pengguna yang masih berfungsi; pengaktifan kembali tidak menghidupkannya lagi (§6.4).
 - **Administrator terakhir:** Admin aktif terakhir tidak dapat diturunkan perannya, dinonaktifkan, atau dihapus, dan tidak seorang pun dapat menurunkan peran, menonaktifkan, atau menghapus dirinya sendiri.
 - **Penghapusan hanya tanpa riwayat:** akun hanya dapat dihapus jika tidak ada rekaman pekerjaan yang menyebutkannya. Proyek, target, pemindaian, temuan, laporan, dan pengaturan mencatat siapa yang membuat atau menyetujuinya, dan foreign key basis data menolak penghapusan selama masih ada baris semacam itu; RiftScope kemudian menjawab bahwa akun tidak dapat dihapus dan sebaiknya dinonaktifkan. Jika penghapusan berhasil, token API pengguna ikut terhapus, temuan yang ditugaskan kepadanya menjadi tanpa penanggung jawab, dan log audit mempertahankan entrinya (entri tersebut menyebut pelaku berdasarkan email).
 - **Tanpa reset kata sandi:** administrator tidak dapat menetapkan atau mereset kata sandi pengguna lain, dan tidak ada perintah untuk membuka kunci (OI-08). Pertahankan setidaknya dua administrator (HC-11).
-- **Audit:** `user.create`, `user.role_change`, `user.organization_change`, `user.activate`, `user.deactivate`, `user.delete`.
+- **Audit:** `user.create`, `user.role_change`, `user.organization_change`, `user.activate`, `user.deactivate`, `user.delete`. Penonaktifan juga mencatat satu `api_token.revoke` untuk setiap token yang dicabutnya, dengan Admin yang menonaktifkan akun sebagai pelaku serta `name`, `prefix`, `owner`, `own: false`, dan `reason: "user deactivated"` dalam detailnya.
 
 Prosedur ini memerlukan `users:manage` (Admin) dan orang yang sudah masuk: token API ditolak.
 
@@ -1069,14 +1069,14 @@ Prosedur ini memerlukan `users:manage` (Admin) dan orang yang sudah masuk: token
 
 1. Buka **Govern → Users** lalu buka **Actions for <email>** pada baris pengguna.
 
-   > **Peringatan:** Mengaktifkan kembali akun juga menghidupkan kembali token API miliknya yang belum dicabut dan belum kedaluwarsa. Cabut token itu terlebih dahulu jika mungkin telah bocor (P-USR-08).
+   > **Catatan:** Menonaktifkan akun juga mencabut setiap token API miliknya yang masih berfungsi; token yang sudah kedaluwarsa tetap berstatus **Expired**. Mengaktifkan kembali akun tidak menghidupkan lagi token yang telah dicabut: pengguna membuat token baru (P-USR-07). Jika **Other users' tokens** masih mencantumkan token milik pengguna yang dinonaktifkan dengan status **Active**, akun itu dinonaktifkan oleh build sebelumnya: cabut token tersebut sebelum Anda mengaktifkan kembali akun itu (P-USR-08).
 
 2. Pilih **Disable account…**, baca dialog **Disable <email>?**, lalu pilih **Disable account**. Untuk memberikan akses kembali, pilih **Re-enable account**.
 
-**Verifikasi:** baris tersebut menampilkan **Disabled** (atau **Active**); log audit menampilkan `user.deactivate` (atau `user.activate`). Sesi dan token API pengguna yang dinonaktifkan langsung berhenti berfungsi.
+**Verifikasi:** baris tersebut menampilkan **Disabled** (atau **Active**), dan pemberitahuan menyatakan "All of their sessions ended and their API tokens were revoked." (atau "They can sign in again. API tokens revoked when they were disabled stay revoked."). Log audit menampilkan `user.deactivate` dan satu `api_token.revoke` untuk setiap token yang dicabut (atau `user.activate`). Di **Other users' tokens**, token milik pengguna tersebut ditampilkan sebagai **Revoked** (yang sudah kedaluwarsa sebagai **Expired**), juga setelah akun diaktifkan kembali.
 **Jika gagal:** TS-21 (admin aktif terakhir, atau diri Anda sendiri).
-**Pembatalan / rollback:** aktifkan kembali atau nonaktifkan lagi.
-**Sumber:** `api/app/routers/users.py` (`update_user`), `api/app/api_tokens.py` (`authenticate`), `web/src/features/users/UsersPage.tsx`
+**Pembatalan / rollback:** aktifkan kembali atau nonaktifkan lagi; token API yang dicabut karena penonaktifan tetap dicabut.
+**Sumber:** `api/app/routers/users.py` (`update_user`), `api/app/api_tokens.py` (`authenticate`, `revoke_all`), `web/src/features/users/UsersPage.tsx`, `web/src/features/account/ApiTokensPage.tsx`
 
 #### P-USR-04 Menghapus akun
 
@@ -1156,7 +1156,8 @@ Siklus hidup:
 - Token terdiri dari `rs_` dan 43 karakter acak, ditampilkan *sekali* saat dibuat. RiftScope hanya menyimpan hash SHA-256-nya dan prefiks tampilan (`rs_` dan 8 karakter).
 - Kedaluwarsa: 30 hari, 90 hari (bawaan), 180 hari, atau 1 tahun (maksimum); paling banyak 25 token aktif per pengguna.
 - Membuat token memerlukan fitur lisensi `api_tokens` (Standard atau lebih tinggi); token yang sudah dibuat tetap berfungsi jika lisensi berakhir.
-- Token berhenti berfungsi ketika dicabut, ketika kedaluwarsa, dan selama penggunanya dinonaktifkan. Token tetap berfungsi setelah penggantian kata sandi, penguncian akun, atau `RS_PASSWORD_LOGIN_ENABLED=false`. Token tidak bergantung pada `RS_SECRET_KEY`.
+- Token berhenti berfungsi ketika dicabut atau ketika kedaluwarsa, dan ditolak selama penggunanya dinonaktifkan. Token tetap berfungsi setelah penggantian kata sandi, penguncian akun, atau `RS_PASSWORD_LOGIN_ENABLED=false`. Token tidak bergantung pada `RS_SECRET_KEY`.
+- Menonaktifkan pengguna mencabut setiap tokennya yang masih berfungsi; token yang sudah kedaluwarsa tetap berstatus `expired`. Mengaktifkan kembali pengguna tidak menghidupkan lagi token yang telah dicabut: pengguna membuat token baru (P-USR-07).
 - Audit: `api_token.create` dan `api_token.revoke` (nama dan prefiks, tidak pernah tokennya); setiap tindakan yang dilakukan dengan token membawa `via_token` beserta prefiksnya dalam detail auditnya.
 
 #### P-USR-07 Membuat token API
@@ -1205,17 +1206,19 @@ Siklus hidup:
 
 **Siapa:** Admin.
 **Kapan:** perangkat hilang, sesi mungkin dicuri, atau akses harus segera dihentikan.
-**Sebelum memulai:** jika akun itu sendiri telah disusupi, rencanakan juga pencabutan token API-nya (P-USR-08), yang tidak tercakup oleh pengakhiran sesi.
+**Sebelum memulai:** jika orang tersebut tetap boleh memiliki akses, catat token aktifnya di **Other users' tokens** (P-USR-08): ia akan memerlukan token baru.
 
 **Langkah:**
 
-1. Nonaktifkan akun (P-USR-03, **Disable account…**). Semua sesinya berakhir.
-2. Jika orang tersebut tetap boleh memiliki akses, pilih **Re-enable account**. Ia masuk lagi.
+> **Peringatan:** Menonaktifkan akun juga mencabut setiap token API miliknya yang masih berfungsi, dan mengaktifkannya kembali tidak menghidupkan lagi token tersebut. Pipeline yang menggunakan token itu ditolak sampai pengguna membuat token baru (P-USR-07).
 
-**Verifikasi:** log audit menampilkan `user.deactivate` (dan `user.activate`); permintaan berikutnya dari pengguna dalam sesi lama dijawab `Session is no longer valid`.
+1. Nonaktifkan akun (P-USR-03, **Disable account…**). Semua sesinya berakhir dan token API-nya dicabut.
+2. Jika orang tersebut tetap boleh memiliki akses, pilih **Re-enable account**. Ia masuk lagi dan membuat token API baru jika memerlukannya.
+
+**Verifikasi:** log audit menampilkan `user.deactivate` dan satu `api_token.revoke` untuk setiap token yang dicabut (dan `user.activate`); permintaan berikutnya dari pengguna dalam sesi lama dijawab `Session is no longer valid`.
 **Jika gagal:** Anda tidak dapat melakukan ini terhadap diri sendiri; keluarlah, yang mengakhiri sesi Anda di setiap perangkat.
-**Pembatalan / rollback:** tidak berlaku.
-**Sumber:** `api/app/security.py`, `api/app/sessions.py`, `api/app/deps.py` (`get_current_user`), `api/app/routers/auth.py` (`login`, `logout`, `change_password`, `_record_failed_login`), `api/app/routers/users.py` (`update_user`), `api/app/main.py` (`csrf_and_headers`)
+**Pembatalan / rollback:** tidak ada: sesi yang telah berakhir dan token API yang telah dicabut tidak dapat dipulihkan.
+**Sumber:** `api/app/security.py`, `api/app/sessions.py`, `api/app/deps.py` (`get_current_user`), `api/app/routers/auth.py` (`login`, `logout`, `change_password`, `_record_failed_login`), `api/app/routers/users.py` (`update_user`), `api/app/api_tokens.py` (`revoke_all`), `api/app/main.py` (`csrf_and_headers`)
 ## 7. Lisensi
 
 ### 7.1 Konsep lisensi
@@ -2050,7 +2053,7 @@ Baca log terlebih dahulu: `docker compose logs api`, `docker compose logs worker
 #### TS-20 Permintaan API dari skrip ditolak
 
 **Gejala:** permintaan dijawab dengan salah satu dari `Missing CSRF header` (403), `Not authenticated` (401), `Invalid, expired or revoked API token` (401), `This API token is read-only: it can only make GET requests` (403), `This action needs a signed-in person: API tokens cannot approve or grant` (403), atau `Missing permission: <permission>` (403).
-**Penyebab:** sesuai urutan yang sama: permintaan dengan cookie sesi tetapi tanpa header CSRF; tidak ada sesi atau token yang valid (misalnya autentikasi HTTP Basic dengan `curl -u`, yang tidak diterima API: OI-05); token yang dicabut, kedaluwarsa atau tidak dikenal; token hanya-baca pada permintaan yang mengubah sesuatu; persetujuan atau pemberian izin, yang memerlukan orang yang masuk secara langsung (§6.4); pemilik yang perannya tidak memiliki izin tersebut (§6.1).
+**Penyebab:** sesuai urutan yang sama: permintaan dengan cookie sesi tetapi tanpa header CSRF; tidak ada sesi atau token yang valid (misalnya autentikasi HTTP Basic dengan `curl -u`, yang tidak diterima API: OI-05); token yang dicabut, kedaluwarsa atau tidak dikenal (menonaktifkan pemiliknya mencabut token tersebut, dan mengaktifkan kembali pemiliknya tidak menghidupkannya lagi); token hanya-baca pada permintaan yang mengubah sesuatu; persetujuan atau pemberian izin, yang memerlukan orang yang masuk secara langsung (§6.4); pemilik yang perannya tidak memiliki izin tersebut (§6.1).
 **Solusi:** kirim `X-RiftScope-CSRF: 1` pada permintaan dengan cookie; masuk untuk mendapatkan cookie atau kirim `Authorization: Bearer <token>`; buat token baru (P-USR-07), tanpa **Read-only** jika skrip harus mengubah sesuatu; lakukan persetujuan di aplikasi web; gunakan akun yang perannya memiliki izin tersebut.
 **Sumber:** `api/app/main.py` (`csrf_and_headers`), `api/app/api_tokens.py` (`authenticate`), `api/app/deps.py`
 
@@ -2412,6 +2415,7 @@ Perintah berlaku untuk `compose.yaml` di root dan dijalankan dari root checkout.
 | 2026-11-15 | Label UI disalin dari `web/src/features/` (`users`, `organizations`, `system`, `licensing`, `audit`, `account`, `auth`, `apk`, `scans`), `web/src/lib/nav.ts`, `web/src/lib/labels.ts` dan `web/src/components/layout/AppShell.tsx` | Setiap label tebal | Selesai |
 | 2026-11-15 | Pemeriksaan Python yang disematkan di P-OPS-04 dikompilasi dengan `python3 -m py_compile`; nama model dan kolom diperiksa di `api/app/models.py`; tidak dieksekusi (tidak ada instalasi yang berjalan) | P-OPS-04 | Terkompilasi |
 | 2026-11-15 | Nama layanan, volume, jaringan dan file dalam perintah diperiksa terhadap `compose.yaml`, `docker-compose.override.yml`, `deploy/docker-compose.coolify.yml` dan `deploy/docker-compose.offline.yml`; Docker tidak dijalankan | Semua perintah | Selesai; konfirmasi secara langsung masih tertunda (AC-AM-04 sampai AC-AM-07) |
+| 2026-11-15 | Tinjauan perubahan (delta) untuk commit `4a246de` (menonaktifkan akun mencabut token API-nya): `git diff 814d332 4a246de -- api web deploy` dibaca (perubahan itu mengubah `api/app/api_tokens.py`, `api/app/routers/users.py`, `api/tests/test_api_tokens.py` dan `web/src/features/users/UsersPage.tsx`, dan tidak ada berkas lain di bawah `api`, `web` atau `deploy`); setiap bagian tentang penonaktifan, pengaktifan kembali, dan token API diperiksa terhadap `update_user`, `revoke_all`, `authenticate`, dialog penonaktifan beserta pemberitahuannya, dan uji `test_disabling_a_user_revokes_their_tokens_and_enabling_them_does_not_bring_them_back`; `python3 tools/docs/check_docs.py --doc AM` dijalankan | Lembar kendali, §1.4, P-INS-01, §6.2, P-USR-03, §6.4, P-USR-09, TS-20 | Selesai; build yang didokumentasikan dipindahkan ke `4a246de`; setiap pemeriksaan lulus, dengan peringatan hanya untuk tiga label Coolify; tidak ada butir terbuka yang ditambahkan |
 
 ### E.2 Kriteria penerimaan untuk dokumen ini
 

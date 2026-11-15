@@ -5,7 +5,7 @@
 | Document ID | RS-AM |
 | Title | RiftScope Administrator Manual |
 | Product | RiftScope |
-| Documented build | `AppTerrace/RiftScope` commit `814d332` (2026-11-14) |
+| Documented build | `AppTerrace/RiftScope` commit `4a246de` (2026-11-15) |
 | Document version | 0.9 |
 | Status | Draft for review: not yet approved |
 | Date | 2026-11-15 |
@@ -18,7 +18,7 @@
 
 | Version | Date | Author | Change |
 |---|---|---|---|
-| 0.9 | 2026-11-15 | Drafted with AI assistance (Claude Code), pending human review | First complete draft, verified against commit `814d332` |
+| 0.9 | 2026-11-15 | Drafted with AI assistance (Claude Code), pending human review | First complete draft, verified against commit `4a246de` |
 
 ## Approvals
 
@@ -88,7 +88,7 @@ Out of scope:
 
 | Item | Value |
 |---|---|
-| Repository and commit | `AppTerrace/RiftScope`, commit `814d332` (2026-11-14) |
+| Repository and commit | `AppTerrace/RiftScope`, commit `4a246de` (2026-11-15) |
 | Version the installation reports (activation requests, Update Server calls) | `0.1.0` (`APP_VERSION`) |
 | Database schema head | Alembic revision `0040` |
 | API image, root `compose.yaml` | built from `api/Dockerfile`: `python:3.12-slim`, Node 22, Chromium (Debian), Playwright 1.49.1 |
@@ -328,7 +328,7 @@ Keep every env file readable only by its owner (`chmod 600`). Environment variab
 **When:** first installation on a host that has internet access.
 **Before you start:**
 - A host as in §3.1 with Docker Engine and the Compose v2 plugin (`docker compose version` prints a version).
-- The RiftScope source at the release commit (for this manual, `814d332`), and outbound access for the build (§3.2).
+- The RiftScope source at the release commit (for this manual, `4a246de`), and outbound access for the build (§3.2).
 - The secrets from §3.4, the vendor's public key as a PEM file (unless your vendor supplies it built in), and the DNS name users will open.
 
 **Steps:**
@@ -1016,11 +1016,11 @@ Rules the API enforces:
 
 - **Email** is unique and stored in lower case. **Password** is optional (at least 12 characters); an account without one signs in only through SSO and shows **Awaiting SSO** until it has.
 - **Seats:** adding, re-enabling or promoting a user into Admin, Lead or Tester is refused when all tester seats are in use (TS-21). Developers and client viewers are free.
-- **Sessions end on change:** a change of role or organization, disabling and re-enabling all end the user's sessions at once.
+- **Sessions end on change:** a change of role or organization, disabling and re-enabling all end the user's sessions at once. Disabling also revokes each of the user's API tokens that still works; re-enabling does not bring them back (§6.4).
 - **Last administrator:** the last active Admin cannot be demoted, disabled or deleted, and nobody can demote, disable or delete themselves.
 - **Deletion only without history:** an account can be deleted only when no work record names it. Projects, targets, scans, findings, reports and settings record who created or approved them, and the database's foreign keys refuse the delete while any such row exists; RiftScope then answers that the account cannot be deleted and should be disabled instead. When the delete succeeds, the user's API tokens are deleted with it, findings assigned to it become unassigned, and the audit log keeps its entries (they name actors by email).
 - **No password reset:** an administrator cannot set or reset another user's password, and there is no unlock command (OI-08). Keep at least two administrators (HC-11).
-- **Audit:** `user.create`, `user.role_change`, `user.organization_change`, `user.activate`, `user.deactivate`, `user.delete`.
+- **Audit:** `user.create`, `user.role_change`, `user.organization_change`, `user.activate`, `user.deactivate`, `user.delete`. Disabling also records one `api_token.revoke` for each token it revokes, with the Admin who disabled the account as actor and `name`, `prefix`, `owner`, `own: false` and `reason: "user deactivated"` in its details.
 
 These procedures need `users:manage` (Admin) and a signed-in person: API tokens are refused.
 
@@ -1069,14 +1069,14 @@ These procedures need `users:manage` (Admin) and a signed-in person: API tokens 
 
 1. Open **Govern → Users** and open **Actions for <email>** in the user's row.
 
-   > **Warning:** Re-enabling an account also turns its unrevoked, unexpired API tokens back on. Revoke them first if they may be compromised (P-USR-08).
+   > **Note:** Disabling an account also revokes each of its API tokens that still works; an expired token keeps the status **Expired**. Re-enabling the account does not bring the revoked tokens back: the user creates new ones (P-USR-07). If **Other users' tokens** still lists a token of a disabled user as **Active**, the account was disabled by an earlier build: revoke that token before you re-enable the account (P-USR-08).
 
 2. Select **Disable account…**, read the dialog **Disable <email>?** and select **Disable account**. To give access back, select **Re-enable account** instead.
 
-**Verify:** the row shows **Disabled** (or **Active**); the audit log shows `user.deactivate` (or `user.activate`). A disabled user's sessions and API tokens stop working at once.
+**Verify:** the row shows **Disabled** (or **Active**), and the notice says "All of their sessions ended and their API tokens were revoked." (or "They can sign in again. API tokens revoked when they were disabled stay revoked."). The audit log shows `user.deactivate` and one `api_token.revoke` per revoked token (or `user.activate`). On **Other users' tokens**, the user's tokens show as **Revoked** (expired ones as **Expired**), also after the account is re-enabled.
 **If it fails:** TS-21 (last active admin, or yourself).
-**Undo / rollback:** re-enable or disable again.
-**Sources:** `api/app/routers/users.py` (`update_user`), `api/app/api_tokens.py` (`authenticate`), `web/src/features/users/UsersPage.tsx`
+**Undo / rollback:** re-enable or disable again; API tokens revoked by disabling stay revoked.
+**Sources:** `api/app/routers/users.py` (`update_user`), `api/app/api_tokens.py` (`authenticate`, `revoke_all`), `web/src/features/users/UsersPage.tsx`, `web/src/features/account/ApiTokensPage.tsx`
 
 #### P-USR-04 Delete an account
 
@@ -1156,7 +1156,8 @@ Lifecycle:
 - A token is `rs_` and 43 random characters, shown *once* when created. RiftScope stores only its SHA-256 hash and a display prefix (`rs_` and 8 characters).
 - Expiry: 30 days, 90 days (default), 180 days or 1 year (the maximum); at most 25 active tokens per user.
 - Creating a token needs the license feature `api_tokens` (Standard or above); tokens already created keep working if the license lapses.
-- A token stops when it is revoked, when it expires, and while its user is disabled. It keeps working after a password change, a lockout, or `RS_PASSWORD_LOGIN_ENABLED=false`. It does not depend on `RS_SECRET_KEY`.
+- A token stops when it is revoked or when it expires, and is refused while its user is disabled. It keeps working after a password change, a lockout, or `RS_PASSWORD_LOGIN_ENABLED=false`. It does not depend on `RS_SECRET_KEY`.
+- Disabling a user revokes each of their tokens that still works; an expired token keeps the status `expired`. Re-enabling the user does not bring the revoked tokens back: the user creates new ones (P-USR-07).
 - Audit: `api_token.create` and `api_token.revoke` (name and prefix, never the token); every action made with a token carries `via_token` with the prefix in its audit details.
 
 #### P-USR-07 Create an API token
@@ -1205,17 +1206,19 @@ Lifecycle:
 
 **Who:** Admin.
 **When:** a device is lost, a session may be stolen, or access must stop at once.
-**Before you start:** if the account itself is compromised, also plan to revoke its API tokens (P-USR-08), which sessions do not cover.
+**Before you start:** if the person keeps access, note their active tokens on **Other users' tokens** (P-USR-08): they will need new ones.
 
 **Steps:**
 
-1. Disable the account (P-USR-03, **Disable account…**). All of its sessions end.
-2. If the person should keep access, select **Re-enable account**. They sign in again.
+> **Warning:** Disabling the account also revokes each of its API tokens that still works, and re-enabling it does not bring them back. Pipelines that use those tokens are refused until the user creates new ones (P-USR-07).
 
-**Verify:** the audit log shows `user.deactivate` (and `user.activate`); the user's next request in an old session answers `Session is no longer valid`.
+1. Disable the account (P-USR-03, **Disable account…**). All of its sessions end and its API tokens are revoked.
+2. If the person should keep access, select **Re-enable account**. They sign in again and create new API tokens if they need them.
+
+**Verify:** the audit log shows `user.deactivate` and one `api_token.revoke` per revoked token (and `user.activate`); the user's next request in an old session answers `Session is no longer valid`.
 **If it fails:** you cannot do this to yourself; sign out instead, which ends your sessions on every device.
-**Undo / rollback:** not applicable.
-**Sources:** `api/app/security.py`, `api/app/sessions.py`, `api/app/deps.py` (`get_current_user`), `api/app/routers/auth.py` (`login`, `logout`, `change_password`, `_record_failed_login`), `api/app/routers/users.py` (`update_user`), `api/app/main.py` (`csrf_and_headers`)
+**Undo / rollback:** none: ended sessions and revoked API tokens cannot be restored.
+**Sources:** `api/app/security.py`, `api/app/sessions.py`, `api/app/deps.py` (`get_current_user`), `api/app/routers/auth.py` (`login`, `logout`, `change_password`, `_record_failed_login`), `api/app/routers/users.py` (`update_user`), `api/app/api_tokens.py` (`revoke_all`), `api/app/main.py` (`csrf_and_headers`)
 ## 7. Licensing
 
 ### 7.1 License concepts
@@ -2050,7 +2053,7 @@ Read the logs first: `docker compose logs api`, `docker compose logs worker` (ad
 #### TS-20 A script's API request is refused
 
 **Symptom:** the request is answered with one of `Missing CSRF header` (403), `Not authenticated` (401), `Invalid, expired or revoked API token` (401), `This API token is read-only: it can only make GET requests` (403), `This action needs a signed-in person: API tokens cannot approve or grant` (403), or `Missing permission: <permission>` (403).
-**Cause:** in the same order: a request with the session cookie but without the CSRF header; no valid session or token (for example HTTP Basic authentication with `curl -u`, which the API does not accept: OI-05); a revoked, expired or unknown token; a read-only token on a request that changes something; an approval or grant, which needs a person (§6.4); an owner whose role lacks the permission (§6.1).
+**Cause:** in the same order: a request with the session cookie but without the CSRF header; no valid session or token (for example HTTP Basic authentication with `curl -u`, which the API does not accept: OI-05); a revoked, expired or unknown token (disabling its owner revokes it, and re-enabling the owner does not bring it back); a read-only token on a request that changes something; an approval or grant, which needs a person (§6.4); an owner whose role lacks the permission (§6.1).
 **Fix:** send `X-RiftScope-CSRF: 1` with cookie requests; sign in for a cookie or send `Authorization: Bearer <token>`; create a new token (P-USR-07), without **Read-only** if the script must change something; make approvals in the web app; use an account whose role has the permission.
 **Sources:** `api/app/main.py` (`csrf_and_headers`), `api/app/api_tokens.py` (`authenticate`), `api/app/deps.py`
 
@@ -2412,6 +2415,7 @@ Commands are for the root `compose.yaml`, run from the checkout root. On the air
 | 2026-11-15 | UI labels copied from `web/src/features/` (`users`, `organizations`, `system`, `licensing`, `audit`, `account`, `auth`, `apk`, `scans`), `web/src/lib/nav.ts`, `web/src/lib/labels.ts` and `web/src/components/layout/AppShell.tsx` | Every bold label | Done |
 | 2026-11-15 | The Python check embedded in P-OPS-04 compiled with `python3 -m py_compile`; model and column names checked in `api/app/models.py`; not executed (no running installation) | P-OPS-04 | Compiles |
 | 2026-11-15 | Service, volume, network and file names in commands checked against `compose.yaml`, `docker-compose.override.yml`, `deploy/docker-compose.coolify.yml` and `deploy/docker-compose.offline.yml`; Docker was not run | All commands | Done; live confirmation pending (AC-AM-04 to AC-AM-07) |
+| 2026-11-15 | Delta review for commit `4a246de` (disabling an account revokes its API tokens): `git diff 814d332 4a246de -- api web deploy` read (it changes `api/app/api_tokens.py`, `api/app/routers/users.py`, `api/tests/test_api_tokens.py` and `web/src/features/users/UsersPage.tsx`, and no other file under `api`, `web` or `deploy`); every passage on disabling, re-enabling and API tokens checked against `update_user`, `revoke_all`, `authenticate`, the disable dialog and its notices, and the test `test_disabling_a_user_revokes_their_tokens_and_enabling_them_does_not_bring_them_back`; `python3 tools/docs/check_docs.py --doc AM` run | Front matter, §1.4, P-INS-01, §6.2, P-USR-03, §6.4, P-USR-09, TS-20 | Done; documented build moved to `4a246de`; every check passes, the only warnings being the three Coolify labels; no open item added |
 
 ### E.2 Acceptance criteria for this document
 
