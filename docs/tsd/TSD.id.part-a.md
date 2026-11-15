@@ -307,7 +307,7 @@ Batas invarian ini, dinyatakan agar tidak ada pembaca yang berasumsi lebih:
 
 - Reverse proxy (C-05) berada di depan API dan menimpa `X-Real-IP`. Catatan audit mengambil alamat klien dari header tersebut (`api/app/deps.py`, `client_ip`).
 - TLS diterminasi di depan C-05 dan `RS_PUBLIC_URL` adalah alamat `https://` di produksi, sehingga cookie sesi membawa atribut `Secure` (`api/app/config.py`).
-- Jam host tidak berjalan jauh lebih cepat. Jam yang dimundurkan tidak dapat menghidupkan kembali lisensi yang kedaluwarsa (§4.9), tetapi jam yang tidak sengaja dimajukan tetap mengikat sampai tanggal high-water yang tersimpan dihapus dari basis data.
+- Jam host tidak jauh mendahului waktu sebenarnya. Jam yang dimundurkan tidak dapat menghidupkan kembali lisensi yang kedaluwarsa (§4.9), tetapi jam yang tidak sengaja dimajukan tetap mengikat sampai tanggal high-water yang tersimpan dihapus dari basis data.
 - Operator menjaga `RS_SECRET_KEY` tetap rahasia dan stabil, serta mencadangkan basis data dan volume konten (RS-AM §9).
 - Firewall host membatasi tujuan koneksi eksekutor pemindaian (README penerapan, "Network posture").
 - Image rilis membawa kunci publik vendor di `api/vendor-keys/`. Pada commit yang didokumentasikan, direktori tersebut hanya berisi `README.md`, sehingga build dari kode sumber memercayai `RS_VENDOR_PUBLIC_KEY` (dan, hanya di lingkungan pengembangan, kunci pengembangan) atau tidak memercayai apa pun (§4.9).
@@ -363,7 +363,7 @@ Jaringan dan volume yang dideklarasikan dalam `compose.yaml`:
 - `db-data`: berkas basis data.
 - `content-data`: templat Nuclei yang diunggah, bundel dan paket definisi yang diimpor, serta APK yang menunggu analisis mendalam (§5.5). C-02 menulisnya dan C-03 membacanya.
 
-C-02 dan C-03 sama-sama memerlukan `RS_SECRET_KEY` yang sama (C-03 mendekripsi kredensial target yang tersimpan, §5.4), basis data yang sama, dan volume konten. Keduanya tidak berbagi memori: antrean, permintaan penghentian, dan kill switch (penghenti darurat) disampaikan melalui basis data (§4.3).
+C-02 dan C-03 memerlukan `RS_SECRET_KEY` yang sama (C-03 mendekripsi kredensial target yang tersimpan, §5.4), basis data yang sama, dan volume konten yang sama. Keduanya tidak berbagi memori: antrean, permintaan penghentian, dan kill switch (penghenti darurat) disampaikan melalui basis data (§4.3).
 
 #### 3.1.1 Tempat proxy keluar berjalan
 
@@ -989,7 +989,7 @@ sequenceDiagram
     API->>DB: agent.apply melalui perubahan biasa yang dijaga gerbang, usulan diterapkan, audit ai.approve
 ```
 
-Diagram ini menunjukkan bahwa jawaban model hanya akan menjadi usulan yang tersimpan, dan bahwa persetujuan terpisah oleh seseorang yang menerapkannya melalui jalur kode yang sama dengan perubahan manual.
+Diagram ini menunjukkan bahwa jawaban model hanya menjadi usulan yang tersimpan, dan bahwa usulan itu baru diterapkan setelah disetujui secara terpisah oleh seseorang, melalui jalur kode yang sama dengan perubahan manual.
 
 **Mode** (`api/app/ai/providers/__init__.py`, `current_mode`; `api/app/ai/service.py`, `_effective_mode`):
 
