@@ -442,6 +442,16 @@ def check_links(root: Path, docs: dict) -> Result:
 NOT_LABELS = re.compile(r"(:|\.)$|^(Warning|Note|Sources|Who|When|Before you start|Steps|Verify|Result|Undo|If it fails|If something goes wrong|Symptom|Cause|Fix)\b", re.I)
 
 
+def label_found(label: str, corpus: str) -> bool:
+    """A navigation path ("Govern → Users") is checked part by part, and a
+    templated label ("Delete <email>?") by its literal fragments."""
+    for part in re.split(r"\s+(?:\u2192|->)\s+", label):
+        fragments = [f.strip() for f in re.split(r"<[^>]+>", part) if len(f.strip()) >= 3]
+        if fragments and not all(f in corpus for f in fragments):
+            return False
+    return True
+
+
 def check_ui_labels(root: Path, cfg: dict, docs: dict) -> Result:
     r = Result("ui-labels")
     web = root / cfg["web"]
@@ -457,7 +467,7 @@ def check_ui_labels(root: Path, cfg: dict, docs: dict) -> Result:
             if NOT_LABELS.search(label) or "`" in label or ID_RE.fullmatch(label) or len(label) > 60:
                 continue
             labels.add(label)
-        missing = sorted(lbl for lbl in labels if lbl not in corpus)
+        missing = sorted(lbl for lbl in labels if not label_found(lbl, corpus))
         r.info(f"{path}: {len(labels) - len(missing)}/{len(labels)} bold labels found in {cfg['web']}")
         for lbl in missing:
             r.warn(f"{path}: not found verbatim in the web source: '{lbl}'")
