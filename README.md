@@ -20,6 +20,18 @@ These hold in every phase of the build:
 4. **Scope enforced below the AI** — an egress proxy constrains the engine; it
    cannot reach anything the proxy does not allow.
 
+## Documentation
+
+Controlled documents, each in English and Indonesian ([register](docs/README.md)):
+
+| Document | For | English | Bahasa Indonesia |
+|---|---|---|---|
+| Technical Specification (RS-TSD) | Engineers, security reviewers, auditors | [TSD.en.md](docs/tsd/TSD.en.md) | [TSD.id.md](docs/tsd/TSD.id.md) |
+| Administrator Manual (RS-AM) | Whoever installs and runs RiftScope | [ADMIN-MANUAL.en.md](docs/admin-manual/ADMIN-MANUAL.en.md) | [ADMIN-MANUAL.id.md](docs/admin-manual/ADMIN-MANUAL.id.md) |
+| User Manual (RS-UM) | Lead, Tester, Developer, Client viewer | [USER-MANUAL.en.md](docs/user-manual/USER-MANUAL.en.md) | [USER-MANUAL.id.md](docs/user-manual/USER-MANUAL.id.md) |
+
+`python3 tools/docs/check_docs.py` checks them against the code.
+
 ## Stack
 
 | Layer     | Technology                                        |
