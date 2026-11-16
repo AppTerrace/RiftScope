@@ -294,7 +294,13 @@ does, without the file (`api/app/offline/updates.py`):
 2. asks for the license again, so a renewal arrives without a file;
 3. fetches the signed catalog: the newest release of each package this license,
    its channel and this RiftScope version may have, and the withdrawn releases;
-4. downloads what is new, each file held to the size and hash the catalog lists;
+4. downloads what is new, each file held to the size and hash the catalog
+   lists. Where the catalog offers a **delta** from a release installed here
+   (the vendor stores one next to each release, PKG-04), the delta is
+   downloaded instead — for the daily CVE database that is megabytes, not
+   hundreds — applied to the installed files, and verified exactly as the
+   full package would be; if any of that fails, the full package is
+   downloaded as before;
 5. applies the withdrawals and installs each package as an import does, with
    every check above; and
 6. reports the installed versions and any refusal codes.

@@ -218,3 +218,70 @@ def apk_rules(*rules: dict) -> str:
             "spec": {"rules": [{"check": "apk_manifest", **r} for r in rules]},
         }
     )
+
+
+def _package_files(data: bytes) -> dict[str, bytes]:
+    """The content files of a ``.riftdef``, by path."""
+    out: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        for m in tar.getmembers():
+            if m.name.startswith("content/"):
+                out[m.name.removeprefix("content/")] = tar.extractfile(m).read()
+    return out
+
+
+def _line_patch(base: bytes, target: bytes) -> bytes:
+    """A line patch in the ``riftdelta/1`` form (=N / -N / +N with literals),
+    from difflib: small test files, exact result."""
+    import difflib
+
+    a = base.splitlines(keepends=True)
+    b = target.splitlines(keepends=True)
+    out = io.BytesIO()
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b).get_opcodes():
+        if tag in ("equal", "delete", "replace") and i2 > i1:
+            out.write(b"%c%d\n" % (ord("=") if tag == "equal" else ord("-"), i2 - i1))
+        if tag in ("insert", "replace") and j2 > j1:
+            out.write(b"+%d\n" % (j2 - j1))
+            for line in b[j1:j2]:
+                out.write(line)
+    return out.getvalue()
+
+
+def delta(base: bytes, target: bytes) -> bytes:
+    """A signed-manifest delta between two packages, as the Update Server's
+    ``riftdefs.delta.build`` lays one out."""
+    base_files = _package_files(base)
+    target_files = _package_files(target)
+    with tarfile.open(fileobj=io.BytesIO(target), mode="r:gz") as tar:
+        manifest_body = tar.extractfile("manifest.json").read()
+        signature = tar.extractfile("manifest.sig").read()
+    base_m, target_m = _manifest(base), _manifest(target)
+    ops = []
+    pieces: list[tuple[str, bytes]] = []
+    for path, body in sorted(target_files.items()):
+        if base_files.get(path) == body:
+            ops.append({"path": path, "op": "keep", "size": 0})
+        elif path.endswith(".jsonl") and path in base_files:
+            patch = _line_patch(base_files[path], body)
+            ops.append({"path": path, "op": "patch", "size": len(patch)})
+            pieces.append((f"patch/{path}", patch))
+        else:
+            ops.append({"path": path, "op": "add", "size": len(body)})
+            pieces.append((f"add/{path}", body))
+    doc = {
+        "format": "riftdelta/1",
+        "package": target_m["package"],
+        "base_sequence": base_m["sequence"],
+        "base_version": base_m["version"],
+        "to_sequence": target_m["sequence"],
+        "to_version": target_m["version"],
+        "files": ops,
+    }
+    entries = [
+        ("delta.json", canonical(doc)),
+        ("manifest.json", manifest_body),
+        ("manifest.sig", signature),
+        *pieces,
+    ]
+    return targz(entries)

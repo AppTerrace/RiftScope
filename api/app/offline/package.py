@@ -19,6 +19,7 @@ document lists are extracted, each held to its declared size and hash.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -40,6 +41,7 @@ from app.offline.bundle import (
     MAX_SIGNATURE_BYTES,
     BadSignature,
     BundleError,
+    ContentTampered,
     InvalidBundle,
     SchemaIncompatible,
     _BoundedReader,
@@ -246,7 +248,9 @@ class Verified:
     _root: str
 
     def close(self) -> None:
-        shutil.rmtree(self._root, ignore_errors=True)
+        # An empty root is a directory the caller owns (``_verify_dir``).
+        if self._root:
+            shutil.rmtree(self._root, ignore_errors=True)
 
     def __enter__(self) -> Verified:
         return self
@@ -317,7 +321,12 @@ def verify_bundle(path: str, public_key_pem: bytes) -> Verified:
 
 
 def verify_package(path: str, public_key_pem: bytes) -> Verified:
-    """Verify one definition package and extract its content."""
+    """Verify one definition package and extract its content. ``path`` is the
+    ``.riftdef`` file, or a directory a delta reconstructed
+    (``offline/delta.py``): the same signature and the same per-file checks
+    either way."""
+    if os.path.isdir(path):
+        return _verify_dir(path, public_key_pem)
     return _verify(
         path,
         public_key_pem,
@@ -326,3 +335,47 @@ def verify_package(path: str, public_key_pem: bytes) -> Verified:
         check=check_package_manifest,
         what="Package",
     )
+
+
+def _verify_dir(path: str, public_key_pem: bytes) -> Verified:
+    """Verify a package laid out as files — ``manifest.json``,
+    ``manifest.sig`` and ``content/<path>`` — as applying a delta leaves one.
+    Exactly the checks the archive verifier makes: the signature over the
+    manifest bytes, then each listed file against its declared size and hash.
+    The ``Verified`` does not own the directory: the caller made it and
+    cleans it up."""
+
+    def _small(name: str, cap: int) -> bytes:
+        full = os.path.join(path, name)
+        try:
+            if os.path.getsize(full) > cap:
+                raise InvalidBundle(f"Package {name} is larger than {cap} bytes")
+            with open(full, "rb") as fh:
+                return fh.read(cap)
+        except OSError as e:
+            raise InvalidBundle(f"Package holds no readable {name}") from e
+
+    body = _small("manifest.json", MAX_MANIFEST_BYTES)
+    sig = _small("manifest.sig", MAX_SIGNATURE_BYTES)
+    if not signing.verify(public_key_pem, body, sig):
+        raise BadSignature("Package signature does not verify against the trusted key")
+    try:
+        doc = json.loads(body)
+    except (json.JSONDecodeError, ValueError, RecursionError) as e:
+        raise InvalidBundle("Package manifest is not valid JSON") from e
+    entries = check_package_manifest(doc)
+    content_dir = os.path.join(path, "content")
+    for rel, entry in entries.items():
+        full = os.path.join(content_dir, *rel.split("/"))
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with open(full, "rb") as fh:
+                while chunk := fh.read(1024 * 1024):
+                    digest.update(chunk)
+                    size += len(chunk)
+        except OSError as e:
+            raise ContentTampered(f"Package is missing content file {rel}") from e
+        if size != entry["size"] or digest.hexdigest() != entry["sha256"]:
+            raise ContentTampered(f"Content hash mismatch for {rel}")
+    return Verified(document=doc, content_dir=content_dir, _root="")
