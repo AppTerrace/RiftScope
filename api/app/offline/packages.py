@@ -45,7 +45,7 @@ from app import APP_VERSION
 from app.config import get_settings
 from app.models import DefinitionPackage, DefinitionRevocation, User
 from app.offline import bundle as bundle_mod
-from app.offline import defs, trust
+from app.offline import defs, signing, trust
 from app.offline import package as package_mod
 
 log = logging.getLogger("riftscope.definitions")
@@ -638,6 +638,12 @@ def apply(
         _install_one(db, actor, entry, path, updates_until, revoked) for entry, path in items
     ]
     return results, withdrawn
+
+
+def manifest_signed(body: bytes, signature: bytes) -> bool:
+    """Whether a trusted vendor key signed this manifest: asked of a delta's
+    manifest before the delta is applied."""
+    return any(signing.verify(key.pem, body, signature) for key in trust.trusted())
 
 
 def preverify(path: str) -> None:

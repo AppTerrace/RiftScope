@@ -13,11 +13,20 @@ Applying one reconstructs the target release's files next to its manifest and
 signature, exactly what unpacking the full package gives. Nothing here is
 trusted on its own: the download is held to the size and hash the **signed
 catalog** lists, and the reconstruction then goes through the same
-verification as a full package (``package.verify_package_dir``): the
+verification as a full package (``package.verify_package``): the
 manifest's signature against a trusted vendor key, and every file against the
 size and hash that signed manifest lists. A delta that is damaged, or applied
 over a damaged base, cannot produce those hashes; the update check then falls
 back to downloading the full package (``offline/updates.py``).
+
+The signed manifest is also what bounds the work. Its signature is checked
+before anything else is read (``signed``), and then the delta may do only
+what that manifest describes: one operation for each file it lists and for no
+other, an added file of exactly the listed size, a patch that writes no more
+than the listed size and is itself no larger than a patch of that file can
+be. So a delta of a megabyte cannot write a file of hundreds, hold a line of
+hundreds in memory, or leave a file in the release that the manifest — and so
+the signature — does not cover.
 
 The line patch is applied with no knowledge of the content: ``=N`` copies the
 next N lines of the base file, ``-N`` skips N, and ``+N`` is followed by N
@@ -34,6 +43,7 @@ import re
 import shutil
 import tarfile
 import zlib
+from collections.abc import Callable
 from typing import BinaryIO
 
 from app.offline.bundle import (
@@ -47,7 +57,7 @@ from app.offline.bundle import (
     _read_small,
     _safe_content_path,
 )
-from app.offline.package import _PACKAGE_NAME_RE, MAX_CONTENT_ENTRIES
+from app.offline.package import _PACKAGE_NAME_RE, MAX_CONTENT_ENTRIES, check_package_manifest
 
 FORMAT = "riftdelta/1"
 _OPS = ("keep", "add", "patch")
@@ -55,6 +65,13 @@ _OPS = ("keep", "add", "patch")
 MAX_RUN = 100_000_000
 _COPY_CHUNK = 1024 * 1024
 _RUN_RE = re.compile(rb"^[0-9]{1,12}$")
+# A line that tells a patch what to do with a run of lines: "=123456789012\n".
+_MAX_HEADER = 16
+# The most a patch of a file can be: the lines it adds are in the target, and
+# a line it copies or skips costs it at most a header of its own ("=1\n",
+# three bytes for a line of at least one), so three bytes for each of the
+# base's. More than that is not a patch of this file.
+_PATCH_SLACK = 64 * 1024
 
 
 class DeltaError(Exception):
@@ -95,32 +112,52 @@ def check_delta(doc: object) -> dict[str, dict]:
     return ops
 
 
-def line_patch_apply(base: BinaryIO, patch: BinaryIO, out: BinaryIO) -> None:
-    """Apply one line patch. Raises DeltaError on a malformed patch or a base
-    shorter than the patch expects; a wrong result is caught by the hashes the
-    target's signed manifest lists."""
-    while header := patch.readline():
+def line_patch_apply(base: BinaryIO, patch: BinaryIO, out: BinaryIO, limit: int) -> None:
+    """Apply one line patch, writing at most ``limit`` bytes: the size the
+    signed manifest lists for the file. Raises DeltaError on a malformed
+    patch, a base shorter than the patch expects or a result that would be
+    larger; a wrong result of the right size is caught by the hash the
+    manifest lists. No line of the patch is read past what may still be
+    written, so a patch cannot make this hold more than the file it builds."""
+    written = 0
+    while header := patch.readline(_MAX_HEADER + 1):
         op, count = header[:1], header[1:].strip()
-        if op not in (b"=", b"-", b"+") or not _RUN_RE.match(count):
+        if not header.endswith(b"\n") or op not in (b"=", b"-", b"+") or not _RUN_RE.match(count):
             raise DeltaError("The delta holds a malformed line patch")
         n = int(count)
         if not 0 < n <= MAX_RUN:
             raise DeltaError("The delta holds a malformed line patch")
         for _ in range(n):
-            line = (patch if op == b"+" else base).readline()
+            if op == b"-":
+                if not base.readline():
+                    raise DeltaError("The line patch runs past its base file")
+                continue
+            room = limit - written
+            # One byte more than may be written says the line does not fit.
+            line = (patch if op == b"+" else base).readline(room + 1)
             if not line:
                 raise DeltaError("The line patch runs past its base file")
-            if op != b"-":
-                out.write(line)
+            if len(line) > room:
+                raise DeltaError("The line patch builds a larger file than its manifest lists")
+            out.write(line)
+            written += len(line)
 
 
-def apply_file(path: str, base_dir: str, dest: str) -> dict:
+def apply_file(
+    path: str,
+    base_dir: str,
+    dest: str,
+    *,
+    signed: Callable[[bytes, bytes], bool] | None = None,
+) -> dict:
     """Reconstruct the target release at ``dest`` from the delta at ``path``
     and the base release installed at ``base_dir``: ``manifest.json`` and
     ``manifest.sig`` as the delta carries them, and the target's files under
-    ``dest/content``. Returns the (not yet verified) manifest; the caller
-    verifies the reconstruction as it verifies a full package. Raises
-    DeltaError on anything that falling back to the full package answers."""
+    ``dest/content``. ``signed(manifest, signature)`` says whether a trusted
+    vendor key signed the manifest; it is asked before anything else of the
+    delta is read. Returns the manifest; the caller still verifies the
+    reconstruction as it verifies a full package. Raises DeltaError on
+    anything that falling back to the full package answers."""
     os.makedirs(os.path.join(dest, "content"))
     patches = os.path.join(dest, "patches")
     os.makedirs(patches)
@@ -140,15 +177,23 @@ def apply_file(path: str, base_dir: str, dest: str) -> dict:
                             "The delta must start with delta.json, manifest.json and manifest.sig"
                         )
                     head[name] = _read_small(tar, member, caps.get(name, MAX_SIGNATURE_BYTES), name)
+                if signed is not None and not signed(head["manifest.json"], head["manifest.sig"]):
+                    raise DeltaError("The delta's manifest is not signed by a trusted key")
                 try:
                     doc = json.loads(head["delta.json"])
                 except (json.JSONDecodeError, ValueError, RecursionError) as e:
                     raise DeltaError("The delta's description is not valid JSON") from e
+                try:
+                    manifest = json.loads(head["manifest.json"])
+                except (json.JSONDecodeError, ValueError, RecursionError) as e:
+                    raise DeltaError("The delta's manifest is not valid JSON") from e
                 ops = check_delta(doc)
+                listed = check_package_manifest(manifest)
+                _hold_to_manifest(ops, listed, base_dir)
                 declared = sum(int(f["size"]) for f in ops.values())
                 reader.allow(declared + (len(ops) + 16) * _PER_MEMBER_SLACK + _FRAMING_SLACK)
                 _extract_pieces(tar, ops, dest)
-        _assemble(ops, base_dir, dest)
+        _assemble(ops, listed, base_dir, dest)
     except DeltaError:
         raise
     except BundleError as e:
@@ -161,13 +206,34 @@ def apply_file(path: str, base_dir: str, dest: str) -> dict:
         fh.write(head["manifest.json"])
     with open(os.path.join(dest, "manifest.sig"), "wb") as fh:
         fh.write(head["manifest.sig"])
-    try:
-        manifest = json.loads(head["manifest.json"])
-    except (json.JSONDecodeError, ValueError, RecursionError) as e:
-        raise DeltaError("The delta's manifest is not valid JSON") from e
-    if not isinstance(manifest, dict):
-        raise DeltaError("The delta's manifest is not valid JSON")
     return manifest
+
+
+def _hold_to_manifest(ops: dict[str, dict], listed: dict[str, dict], base_dir: str) -> None:
+    """The delta may do what the target's manifest describes and nothing
+    else: an operation for every file it lists and for no other, and sizes
+    that can lead to the sizes it lists."""
+    if set(ops) != set(listed):
+        stray = sorted(set(ops) ^ set(listed))[0]
+        raise DeltaError(f"The delta and its manifest do not list the same files ({stray})")
+    for rel, op in ops.items():
+        size = int(listed[rel]["size"])
+        if op["op"] == "add":
+            if op["size"] != size:
+                raise DeltaError(f"The delta's {rel} is not the size its manifest lists")
+            continue
+        base_path = os.path.join(base_dir, *rel.split("/"))
+        try:
+            base_size = os.path.getsize(base_path) if os.path.isfile(base_path) else None
+        except OSError:
+            base_size = None
+        if base_size is None:
+            raise DeltaError(f"The release installed here holds no {rel} to build on")
+        if op["op"] == "keep":
+            if base_size != size:
+                raise DeltaError(f"The {rel} installed here is not the one the delta keeps")
+        elif op["size"] > size + 3 * base_size + _PATCH_SLACK:
+            raise DeltaError(f"The delta's patch of {rel} is larger than a patch of it can be")
 
 
 def _extract_pieces(tar: tarfile.TarFile, ops: dict[str, dict], dest: str) -> None:
@@ -210,9 +276,9 @@ def _extract_pieces(tar: tarfile.TarFile, ops: dict[str, dict], dest: str) -> No
         raise DeltaError(f"The delta does not hold {missing[0]}")
 
 
-def _assemble(ops: dict[str, dict], base_dir: str, dest: str) -> None:
+def _assemble(ops: dict[str, dict], listed: dict[str, dict], base_dir: str, dest: str) -> None:
     """Fill ``dest/content`` in: copy the kept files from the base release and
-    apply each patch to the base's file."""
+    apply each patch to the base's file, up to the size the manifest lists."""
     for rel, op in ops.items():
         if op["op"] == "add":
             continue
@@ -230,4 +296,4 @@ def _assemble(ops: dict[str, dict], base_dir: str, dest: str) -> None:
             open(patch_path, "rb") as patch,
             open(target, "xb") as out,
         ):
-            line_patch_apply(base, patch, out)
+            line_patch_apply(base, patch, out, int(listed[rel]["size"]))

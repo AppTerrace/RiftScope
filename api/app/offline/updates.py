@@ -281,7 +281,12 @@ def _try_delta(
         return None
     dest = os.path.join(tmp, f"{name}-{sequence}-from-{base}")
     try:
-        delta_mod.apply_file(delta_path, packages.release_dir(name, base), dest)
+        delta_mod.apply_file(
+            delta_path,
+            packages.release_dir(name, base),
+            dest,
+            signed=packages.manifest_signed,
+        )
         packages.preverify(dest)
     except (delta_mod.DeltaError, bundle_mod.BundleError, OSError) as e:
         log.warning(

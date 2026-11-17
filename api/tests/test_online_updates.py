@@ -501,6 +501,33 @@ def test_a_delta_over_a_damaged_base_falls_back_to_the_full_package(admin, db, o
     assert len(cve_feed.load_active(db)) == 60
 
 
+def test_a_delta_that_carries_more_than_its_manifest_falls_back_to_the_full_package(
+    admin, db, online_on
+) -> None:
+    """A delta the catalog lists, with a file its manifest does not: it is not
+    applied, nothing of it is read as content, and the release still installs
+    — from the full package."""
+    one = _cve_db_seq(range(1, 60), 1)
+    vendor = Vendor(one)
+    online_on(vendor)
+    assert _check(admin)["cve-db"]["outcome"] == "installed"
+
+    two = _cve_db_seq(range(1, 61), 2)
+    vendor.publish(two)
+    vendor.deltas[("cve-db", 1, 2)] = defpack.delta(
+        one, two, also={"extra.yaml": b"apiVersion: other\n"}
+    )
+    before = len(vendor.downloads())
+    got = _check(admin)["cve-db"]
+    assert (got["outcome"], got["version"]) == ("installed", "2026.11.01.2")
+    assert vendor.downloads()[before:] == [
+        "/v1/packages/cve-db/2/delta/1",
+        "/v1/packages/cve-db/2",
+    ]
+    db.expire_all()
+    assert len(cve_feed.load_active(db)) == 60
+
+
 def test_without_the_base_no_delta_is_asked_for(admin, db, online_on) -> None:
     one = _cve_db_seq(range(1, 60), 1)
     two = _cve_db_seq(range(1, 61), 2)
