@@ -742,7 +742,12 @@ def _with_path(path: str) -> str:
         ("https://app.example:443/x", None),
         # A URL further in is a value sent to the target, not a destination.
         ("{{BaseURL}}/?next=https://other.example/", None),
-        ("{{BaseURL}}@other.example/x", None),
+        ("{{BaseURL}}/a@other.example/x", None),
+        # The target's address as a user name: the request goes to the other
+        # host (http://app.example@other.example/x).
+        ("{{BaseURL}}@other.example/x", nuclei_screen.OTHER_HOST),
+        ("{{RootURL}}@other.example/x", nuclei_screen.OTHER_HOST),
+        ("HTTPS://other.example/x", nuclei_screen.OTHER_HOST),
         # Not known before the template runs: sent, and the scope proxy's to refuse.
         ("{{url}}/x", None),
         ("https://{{subdomain}}.other.example/x", None),
@@ -804,3 +809,223 @@ def test_the_engine_screens_by_the_host_of_its_target(monkeypatch, tmp_path) -> 
     )
     assert result.template_ids == ("example-http",) and result.templates == 1
     assert result.held_back == "" and result.held_back_templates == ()
+
+
+# ── What the screen reads is what Nuclei reads ───────────────────────────────
+# Each refusal below is of something Nuclei 3.11.1 was seen to do, against a
+# server and a proxy that log what they are asked (.github/smoke-nuclei runs
+# the first two through the engine itself).
+
+
+def _with_block(block: str) -> str:
+    return HTTP_TEMPLATE.replace('  - method: GET\n    path:\n      - "{{BaseURL}}/"\n', block)
+
+
+def _raw(request: str) -> str:
+    """A template whose one request is this raw one, written as a YAML
+    double-quoted scalar (so that ``\\r`` is a carriage return)."""
+    return _with_block(f'  - raw:\n      - "{request}"\n')
+
+
+@pytest.mark.parametrize("stray", ["\\r", "\\x85", "\\f", "\\v", "\\u2028", "\\x1c"])
+def test_a_raw_request_is_cut_into_lines_as_nuclei_cuts_it(stray) -> None:
+    """Nuclei reads a raw request up to each line feed and skips a line that
+    starts with ``@``. A reader that also ends a line at a carriage return
+    sees ``GET /`` after the annotation; Nuclei sees one long annotation, and
+    sends the POST on the next line."""
+    hidden = _raw(
+        f"@x{stray}GET / HTTP/1.1\\nPOST /users/1/delete HTTP/1.1\\nHost: {{{{Hostname}}}}\\n\\n"
+    )
+    assert nuclei_screen.judge(hidden)[0] == nuclei_screen.UNSURE
+    # And with the destructive authorization too: what it sends is still unclear.
+    assert nuclei_screen.judge(hidden, allow_unsafe_methods=True)[0] == nuclei_screen.UNSURE
+
+
+def test_a_raw_request_with_crlf_line_ends_is_read() -> None:
+    crlf = _raw("GET /a HTTP/1.1\\r\\nHost: {{Hostname}}\\r\\n\\r\\n")
+    assert nuclei_screen.judge(crlf)[0] is None
+    post = _raw("@timeout: 5s\\r\\nPOST /a HTTP/1.1\\r\\nHost: {{Hostname}}\\r\\n\\r\\n")
+    assert nuclei_screen.judge(post)[0] == nuclei_screen.UNSAFE_METHOD
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_pipelined_requests_are_not_run(allow) -> None:
+    """Nuclei opens the connections of a pipelined request itself: the target
+    received it and the proxy was never asked. No authorization changes that."""
+    text = HTTP_TEMPLATE + "    pipeline: true\n"
+    assert nuclei_screen.judge(text, allow_unsafe_methods=allow)[0] == nuclei_screen.OFF_PROXY
+    assert nuclei_screen.judge(HTTP_TEMPLATE + "    pipeline: false\n")[0] is None
+    library_note = nuclei_screen.Screened(refused={nuclei_screen.OFF_PROXY: 1})
+    assert library_note.held_back == 1 and "past the scope proxy" in library_note.note()
+
+
+def test_a_dns_lookup_of_its_own_is_not_run() -> None:
+    lookup = HTTP_TEMPLATE.replace(
+        '"{{BaseURL}}/"', "\"{{BaseURL}}/?a={{resolve(concat(md5(Host),'.other.example'))}}\""
+    )
+    assert nuclei_screen.judge(lookup)[0] == nuclei_screen.OFF_PROXY
+    # The word in a description, or another function of that name, is not one.
+    prose = HTTP_TEMPLATE.replace(
+        "  name: Example\n", "  name: Example\n  description: the server calls path.resolve(root)\n"
+    )
+    assert nuclei_screen.judge(prose)[0] is None
+
+
+def test_a_request_block_may_carry_only_keys_the_screen_knows() -> None:
+    """Nuclei does not load a template with a key it does not know; one a
+    later Nuclei knows may change what is sent."""
+    assert nuclei_screen.judge(HTTP_TEMPLATE + "    send-around-proxy: true\n")[0] == (
+        nuclei_screen.UNKNOWN
+    )
+    known = HTTP_TEMPLATE + (
+        "    redirects: true\n    max-redirects: 2\n    stop-at-first-match: true\n"
+        "    matchers-condition: and\n    matchers:\n      - type: status\n        status: [200]\n"
+    )
+    assert nuclei_screen.judge(known)[0] is None
+
+
+def test_a_file_spliced_in_by_a_comment_is_not_followed() -> None:
+    assert nuclei_screen.judge("# !include:other.yaml\n" + HTTP_TEMPLATE)[0] == nuclei_screen.UNSURE
+
+
+@pytest.mark.parametrize(
+    "block, why",
+    [
+        ("    headers:\n      X-HTTP-Method-Override: DELETE\n", nuclei_screen.UNSAFE_METHOD),
+        ("    headers:\n      x-method-override: put\n", nuclei_screen.UNSAFE_METHOD),
+        ("    headers:\n      X-HTTP-Method: PATCH\n", nuclei_screen.UNSAFE_METHOD),
+        # Asking for the method it already is changes nothing.
+        ("    headers:\n      X-HTTP-Method-Override: GET\n", None),
+        ("    headers:\n      X-Requested-With: XMLHttpRequest\n", None),
+    ],
+)
+def test_a_header_that_changes_the_method_is_a_method(block, why) -> None:
+    assert nuclei_screen.judge(HTTP_TEMPLATE + block)[0] == why
+    assert nuclei_screen.judge(HTTP_TEMPLATE + block, allow_unsafe_methods=True)[0] is None
+
+
+def test_a_method_override_in_a_raw_request_is_a_method() -> None:
+    raw = _raw("GET /a HTTP/1.1\\nHost: {{Hostname}}\\nX-HTTP-Method-Override: DELETE\\n\\n")
+    assert nuclei_screen.judge(raw)[0] == nuclei_screen.UNSAFE_METHOD
+    same = _raw("OPTIONS /a HTTP/1.1\\nHost: {{Hostname}}\\nX-HTTP-Method-Override: GET\\n\\n")
+    assert nuclei_screen.judge(same)[0] is None
+
+
+SCOPE = {"ports": frozenset({443, 80}), "host": "app.example"}
+
+
+def test_a_port_in_a_comment_does_not_hide_why_a_template_is_held_back(tmp_path) -> None:
+    """The port and the host are the last reasons looked for: a template that
+    sends a POST is said to be held back, whatever else it names."""
+    post = HTTP_TEMPLATE.replace("method: GET", "method: POST")
+    assert nuclei_screen.judge("# {{Host}}:1\n" + post, **SCOPE)[0] == nuclei_screen.UNSAFE_METHOD
+    elsewhere = post.replace('"{{BaseURL}}/"', '"http://{{Host}}:43800/x"')
+    assert nuclei_screen.judge(elsewhere, **SCOPE)[0] == nuclei_screen.UNSAFE_METHOD
+    library = tmp_path / "hidden"
+    library.mkdir()
+    (library / "a.yaml").write_text(elsewhere)
+    screened = nuclei_screen.screen(str(library), **SCOPE)
+    assert screened.held_back == 1 and screened.held_ids == {"example-http"}
+    # A comment alone names nothing.
+    assert nuclei_screen.judge("# {{Host}}:1\n" + HTTP_TEMPLATE, **SCOPE)[0] is None
+
+
+@pytest.mark.parametrize(
+    "path, why",
+    [
+        # A port in a value sent to the target is not where the request goes.
+        ("{{BaseURL}}/?u=http://{{Host}}:1337/cb", None),
+        ("{{BaseURL}}/redirect?to={{RootURL}}:8443/", None),
+        # These are.
+        ("{{Host}}:43800/jobs", nuclei_screen.OTHER_PORT),
+        ("{{BaseURL}}:43800/jobs", nuclei_screen.OTHER_PORT),
+        ("{{RootURL}}:43800", nuclei_screen.OTHER_PORT),
+        ("https://{{Hostname}}:43800/jobs", nuclei_screen.OTHER_PORT),
+        ("https://app.example:43800/jobs", nuclei_screen.OTHER_PORT),
+        ("{{BaseURL}}:443/jobs", None),
+    ],
+)
+def test_a_port_is_read_from_where_the_request_goes(path, why) -> None:
+    assert nuclei_screen.judge(_with_path(path), **SCOPE)[0] == why
+
+
+def test_a_port_in_a_raw_requests_host_header_is_the_service_it_is_about() -> None:
+    raw = _raw("GET /a HTTP/1.1\\nHost: {{Hostname}}:9200\\n\\n")
+    assert nuclei_screen.judge(raw, **SCOPE)[0] == nuclei_screen.OTHER_PORT
+    own = _raw("GET /a HTTP/1.1\\nHost: {{Hostname}}\\n\\n")
+    assert nuclei_screen.judge(own, **SCOPE)[0] is None
+
+
+def test_the_first_line_of_a_raw_request_names_no_host() -> None:
+    """Whatever is written there, Nuclei asks the target for the path."""
+    for line in ("GET //netcore_get.cgi HTTP/1.1", "GET https://other.example/x HTTP/1.1"):
+        raw = _raw(f"{line}\\nHost: {{{{Hostname}}}}\\n\\n")
+        assert nuclei_screen.judge(raw, **SCOPE)[0] is None
+    annotated = _raw("@Host: localhost\\nGET /status HTTP/1.1\\nHost: localhost\\n\\n")
+    assert nuclei_screen.judge(annotated, **SCOPE)[0] is None
+
+
+def test_a_target_that_is_an_ipv6_address_is_its_own_host() -> None:
+    v6 = {"ports": frozenset({443, 80}), "host": "2001:db8::1"}
+    assert nuclei_screen.judge(_with_path("https://{{Hostname}}/x"), **v6)[0] is None
+    assert nuclei_screen.judge(_with_path("https://[2001:db8::1]:443/x"), **v6)[0] is None
+    assert nuclei_screen.judge(_with_path("https://{{Host}}:8443/x"), **v6)[0] == (
+        nuclei_screen.OTHER_PORT
+    )
+    assert nuclei_screen.judge(_with_path("https://[2001:db8::2]/x"), **v6)[0] == (
+        nuclei_screen.OTHER_HOST
+    )
+
+
+@pytest.mark.parametrize(
+    "path, base, why",
+    [
+        ("{{BaseURL}}/admin/users", "", nuclei_screen.EXCLUDED_PATH),
+        ("{{BaseURL}}/Admin/users", "", nuclei_screen.EXCLUDED_PATH),
+        ("{{BaseURL}}//admin/users", "", nuclei_screen.EXCLUDED_PATH),
+        ("{{BaseURL}}/%61dmin/", "", nuclei_screen.EXCLUDED_PATH),
+        ("{{RootURL}}/admin", "/app", nuclei_screen.EXCLUDED_PATH),
+        ("https://{{Hostname}}/admin/x", "", nuclei_screen.EXCLUDED_PATH),
+        ("/admin/x", "", nuclei_screen.EXCLUDED_PATH),
+        # The target's own path comes first.
+        ("{{BaseURL}}/users", "/admin", nuclei_screen.EXCLUDED_PATH),
+        ("{{BaseURL}}/admin", "/app", None),
+        ("{{BaseURL}}/administer-nothing/../x", "", nuclei_screen.EXCLUDED_PATH),
+        ("{{BaseURL}}/public/admin", "", None),
+        ("{{BaseURL}}/?next=/admin", "", None),
+        # Not known before the run: the plain-HTTP proxy's to refuse.
+        ("{{BaseURL}}/{{path}}", "", None),
+    ],
+)
+def test_a_template_written_to_an_excluded_path_is_held_back(path, base, why) -> None:
+    got = nuclei_screen.judge(_with_path(path), base_path=base, excluded_paths=("/admin",))[0]
+    assert got == why
+    assert nuclei_screen.judge(_with_path(path), base_path=base)[0] is None
+
+
+def test_a_raw_request_to_an_excluded_path_is_held_back() -> None:
+    raw = _raw("GET /admin/export HTTP/1.1\\nHost: {{Hostname}}\\n\\n")
+    assert nuclei_screen.judge(raw, excluded_paths=("/admin",))[0] == nuclei_screen.EXCLUDED_PATH
+    assert nuclei_screen.judge(raw, excluded_paths=("/billing",))[0] is None
+
+
+def test_the_engine_holds_back_what_the_target_excludes(monkeypatch, tmp_path) -> None:
+    """Over HTTPS the scope proxy sees a host and a port: the path is held to
+    the target's settings before Nuclei runs, and said."""
+    library = tmp_path / "paths"
+    library.mkdir()
+    (library / "a.yaml").write_text(HTTP_TEMPLATE)
+    (library / "b.yaml").write_text(
+        _with_path("{{BaseURL}}/admin/users").replace("example-http", "admin-users")
+    )
+    monkeypatch.setattr(NucleiEngine, "is_available", lambda self: True)
+    monkeypatch.setattr(engines.subprocess, "Popen", _FakePopen(stdout="", stderr=""))
+    result = NucleiEngine().run(
+        "https://app.example/",
+        "http://127.0.0.1:9",
+        templates_dir=str(library),
+        excluded_paths=("/admin",),
+    )
+    assert result.template_ids == ("example-http",)
+    assert result.held_back_templates == ("admin-users",)
+    assert "request a path this target excludes" in result.held_back
