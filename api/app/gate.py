@@ -24,6 +24,13 @@ from app.models import Target
 MOBILE_APP_REASON = "A mobile app is analysed from its APK; it is not scanned over the network"
 
 
+# A network range has hosts, not an application: what is about one application
+# (a function catalog, a login, a Focus plan) does not apply to it.
+NETWORK_RANGE_REASON = (
+    "A network range has no application: it is scanned for its hosts and their services only"
+)
+
+
 class TargetNotActionable(Exception):
     """Raised when something downstream tries to act on a non-actionable target."""
 

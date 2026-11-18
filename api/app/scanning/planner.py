@@ -22,13 +22,14 @@ from app.enums import (
     ScanProfile,
     Severity,
     TargetAuthKind,
+    TargetType,
     TestClass,
 )
 from app.models import Target
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
+from app.scanning import netscan, target_settings
 from app.scanning import settings as scan_settings
-from app.scanning import target_settings
 from app.scanning.auth import MAX_LOGIN_REDIRECTS
 from app.scanning.checks import (
     CORS_LOOKALIKE_REQUESTS,
@@ -292,6 +293,10 @@ class ScanPlan:
     crawl: bool = False
     crawl_max_pages: int = scan_settings.DEFAULTS.crawl_max_pages
     crawl_max_depth: int = scan_settings.DEFAULTS.crawl_max_depth
+    # A port scan: the TCP ports it asks, frozen here; and, for a target that
+    # is a network range, the range whose hosts are found first.
+    ports: list[int] = field(default_factory=list)
+    network: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -314,6 +319,10 @@ class ScanPlan:
             "crawl": self.crawl,
             "crawl_max_pages": self.crawl_max_pages,
             "crawl_max_depth": self.crawl_max_depth,
+            # Only where there is one: a plan without a port scan reads as it
+            # always has.
+            **({"ports": self.ports} if self.ports else {}),
+            **({"network": self.network} if self.network else {}),
         }
 
 
@@ -378,15 +387,26 @@ def build_plan(
     crawl: bool = False,
     use_zap: bool = False,
     zap_available: bool = False,
+    port_scan: bool = False,
+    ports: tuple[int, ...] | None = None,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
     ``only_checks`` narrows the run to those built-in checks (a custom
     selection instead of the intensity's preset); ``rate_per_second`` overrides
     the intensity's configured rate for this one scan; ``crawl`` adds a bounded
-    same-origin crawl whose pages get the per-page checks."""
+    same-origin crawl whose pages get the per-page checks.
+
+    ``port_scan`` adds a scan of the host's network services over ``ports``
+    (the common preset when none are given). The caller has checked that the
+    project's Rules of Engagement authorize one. A target that is a network
+    range gets nothing else: its plan is host discovery and the services of
+    the hosts found (:func:`_range_plan`)."""
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
+    port_list = tuple(ports) if ports else netscan.COMMON_PORTS
+    if target.type == TargetType.NETWORK_RANGE:
+        return _range_plan(profile, intensity, target, cfg, port_list, rate_per_second)
     if only_checks is not None:
         wanted = set(only_checks)
         selected = [c for c in BASELINE_TEST_CLASSES if c in wanted]
@@ -412,6 +432,11 @@ def build_plan(
         crawl_pages=cfg.crawl_max_pages if run_crawl else 0,
         login=login,
     )
+    if port_scan:
+        # Run with the built-in checks, before the engines: it goes through
+        # the scan's own client, not the scope proxy.
+        checks.append(TestClass.NETWORK_SERVICES)
+        est += len(port_list)
     if run_nuclei:
         checks.append(TestClass.NUCLEI)
     if run_zap:
@@ -480,6 +505,14 @@ def build_plan(
         )
     if profile == ScanProfile.FOCUS and scoped:
         notes.append(f"Focus: scoped to {len(scoped)} approved spec function(s)")
+    if port_scan:
+        notes.append(
+            f"Network services: a TCP connection to {netscan.describe_ports(port_list)} of "
+            f"{target.hostname} — beyond the port its application is on. {_TCP_NOTE} "
+            f"About {format_duration(_sweep_seconds(len(port_list), rate))} at this plan's "
+            "rate; these attempts are in the estimate and are not counted against the "
+            "request budget"
+        )
     if run_crawl:
         notes.append(
             f"Crawl included: up to {cfg.crawl_max_pages} same-origin page(s), "
@@ -604,4 +637,92 @@ def build_plan(
         crawl=run_crawl,
         crawl_max_pages=cfg.crawl_max_pages,
         crawl_max_depth=cfg.crawl_max_depth,
+        ports=list(port_list) if port_scan else [],
+    )
+
+
+# What a port scan does to a port, said the same way wherever a plan has one.
+_TCP_NOTE = (
+    "Each connection is opened, listened to for a moment and closed: nothing is sent, "
+    "and no login is tried."
+)
+
+
+def _sweep_seconds(attempts: int, rate: float) -> int:
+    """About how long a sweep of ``attempts`` connection attempts takes: they
+    are started one after another at the plan's rate and wait together."""
+    return math.ceil(attempts / max(rate, 0.1) + netscan_wait())
+
+
+def netscan_wait() -> float:
+    from app.scanning.transport import TCP_BANNER_WAIT, TCP_CONNECT_TIMEOUT
+
+    return TCP_CONNECT_TIMEOUT + TCP_BANNER_WAIT
+
+
+def _range_plan(
+    profile: ScanProfile,
+    intensity: ScanIntensity,
+    target: Target,
+    cfg: ScanSettings,
+    port_list: tuple[int, ...],
+    rate_per_second: float | None,
+) -> ScanPlan:
+    """The plan for a target that is a network range: find the hosts in it,
+    then list the services of each. Nothing of a web scan applies — there is
+    no application, no page, no login — so nothing of one is in the plan."""
+    network = netscan.parse_network(target.base_url)
+    addresses = len(netscan.range_hosts(network))
+    floor = _PROFILE_FLOOR[profile]
+    tsettings = target_settings.load(target)
+    asked_rate = rate_per_second if rate_per_second is not None else cfg.rate_for(intensity)
+    rate = tsettings.cap_rate(asked_rate)
+    discovery = addresses * len(netscan.DISCOVERY_PORTS)
+    # Every address may turn out to be a host: the bound a reviewer approves.
+    services = addresses * len(port_list)
+    notes = [
+        f"{profile.value.title()} profile — "
+        + ("report High/Critical only" if floor == Severity.HIGH else "report all severities"),
+        f"Network range {network} — {addresses} address(es), at {rate:g} connection "
+        "attempt(s)/second for the whole range",
+        f"Network scan: TCP connections only. {_TCP_NOTE} No web check, crawl, login or "
+        "external engine runs against a range",
+        "Host discovery: each address is asked on ports "
+        + ", ".join(map(str, netscan.DISCOVERY_PORTS))
+        + f" ({discovery:,} attempts, about "
+        f"{format_duration(_sweep_seconds(discovery, rate))}). A host that drops all of "
+        "them is not found; ICMP is not used",
+        f"Network services: each host found is asked on {netscan.describe_ports(port_list)} "
+        f"— at most {services:,} attempts (about "
+        f"{format_duration(_sweep_seconds(services, rate))}) if every address answers, "
+        "usually far fewer",
+        "These attempts are the estimate; the request budget, which is about requests, "
+        "does not apply to them",
+    ]
+    if floor == Severity.HIGH:
+        notes.append(
+            "Quick profile: the lists of hosts and of open ports are informational and are "
+            "not filed — choose Full to keep the inventory"
+        )
+    if rate < asked_rate:
+        notes.append(
+            f"Rate capped at {rate:g} attempts/second by this target's scan settings "
+            f"(the plan asked for {asked_rate:g})"
+        )
+    needs_second = cfg.needs_second_approver(destructive=False)
+    if needs_second:
+        notes.append("Approval policy: someone other than the requester must approve this plan")
+    return ScanPlan(
+        test_classes=[TestClass.HOST_DISCOVERY, TestClass.NETWORK_SERVICES],
+        severity_floor=floor,
+        scope_hosts=[str(network)],
+        estimated_requests=discovery + services,
+        rate_per_second=rate,
+        notes=notes,
+        timeout_seconds=cfg.request_timeout_seconds,
+        max_requests=cfg.max_requests_per_scan,
+        user_agent=cfg.user_agent,
+        second_approver_required=needs_second,
+        ports=list(port_list),
+        network=str(network),
     )

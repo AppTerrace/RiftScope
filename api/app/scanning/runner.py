@@ -50,12 +50,14 @@ from sqlalchemy.orm import Session
 from app import audit, suppressions, triage
 from app.enums import (
     BASELINE_TEST_CLASSES,
+    NETWORK_TEST_CLASSES,
     DestructiveClass,
     FindingStatus,
     ScanEngine,
     ScanStatus,
     Severity,
     TargetAuthKind,
+    TargetType,
     TestClass,
 )
 from app.models import Finding, Project, Scan, ScanLiveProgress, ScanRequest, Target
@@ -68,6 +70,7 @@ from app.scanning import (
     engines,
     header_rules,
     killswitch,
+    netscan,
     nuclei,
     target_settings,
     wordlists,
@@ -371,6 +374,18 @@ class ScanOutcome:
 def build_context(
     target: Target, project: Project, allow_destructive: bool = False
 ) -> EgressContext:
+    if target.type == TargetType.NETWORK_RANGE:
+        # The range's addresses are in scope, as addresses; no name is, and no
+        # port until a sweep names the ones the plan lists.
+        return EgressContext(
+            allowed_hosts=frozenset(),
+            allowed_networks=(netscan.parse_network(target.base_url),),
+            allowed_ports=frozenset(),
+            window_start=project.window_start,
+            window_end=project.window_end,
+            allow_private_ips=project.allow_private_ips,
+            allow_metadata_ip=project.allow_metadata_ip,
+        )
     return EgressContext(
         # The policy compares names without a trailing dot, on both sides.
         allowed_hosts=frozenset({normalize_host(target.hostname)}),
@@ -1027,7 +1042,13 @@ def _run_scan(
         return False
 
     requested = [TestClass(t) for t in scan.test_classes]
-    baseline_classes: list[TestClass] = [t for t in requested if t in BASELINE_TEST_CLASSES]
+    # The network checks run among the built-in ones, through the same client.
+    baseline_classes: list[TestClass] = [
+        t for t in requested if t in BASELINE_TEST_CLASSES or t in NETWORK_TEST_CLASSES
+    ]
+    # The second key of a port scan, as it stands now: the plan was approved
+    # under the project's authorization, and runs only while it lasts.
+    port_scan_allowed = bool(project.allow_port_scan)
     engine_classes: list[TestClass] = [
         t for t in requested if t in (TestClass.NUCLEI, TestClass.ZAP)
     ]
@@ -1075,6 +1096,10 @@ def _run_scan(
         # only. A retest builds its own context without this: it asks about
         # one page, and "the same as the base page" must not read as fixed.
         site_wide_once=True,
+        # A port scan: the ports the plan lists, and for a range target the
+        # range as the target has it (which is also what the policy allows).
+        ports=tuple(int(p) for p in scan.plan.get("ports") or ()),
+        network=target.base_url if target.type == TargetType.NETWORK_RANGE else "",
     )
     nuclei_templates_dir: str | None = None
     if any(t == TestClass.NUCLEI for t in engine_classes):
@@ -1289,6 +1314,12 @@ def _run_scan(
                 check_requests[tc.value] = 0
                 check_detail[tc.value] = "not run — the request budget was reached"
                 stages.skip(tc.value, check_detail[tc.value])
+                continue
+            if tc in NETWORK_TEST_CLASSES and not port_scan_allowed:
+                check_requests[tc.value] = 0
+                check_detail[tc.value] = "not run — the project no longer authorizes a port scan"
+                stages.skip(tc.value, check_detail[tc.value])
+                partial.append("the project no longer authorizes a port scan")
                 continue
             request_log.check = tc.value
             stages.begin(tc.value, stage.CHECK)
@@ -1580,6 +1611,10 @@ def _run_scan(
         }
         if tc.value in check_failed:
             coverage[tc.value]["failed"] = True
+        if tc in NETWORK_TEST_CLASSES and check_ctx.network:
+            # The hosts discovery found: the ones whose services were asked,
+            # which is what "no longer observed" may be said about.
+            coverage[tc.value]["hosts"] = list(check_ctx.discovered.get("live", []))
         if templated and tc not in checks.HOST_LEVEL_CHECKS:
             # Left out on purpose, and said so: not a check cut short.
             coverage[tc.value]["skipped_paths"] = templated

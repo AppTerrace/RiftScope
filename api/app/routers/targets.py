@@ -27,7 +27,12 @@ from app.enums import (
     VerificationMethod,
     VerificationStatus,
 )
-from app.gate import TargetNotActionable, assert_actionable, evaluate_target
+from app.gate import (
+    NETWORK_RANGE_REASON,
+    TargetNotActionable,
+    assert_actionable,
+    evaluate_target,
+)
 from app.models import (
     ApkAnalysis,
     CatalogFunction,
@@ -42,7 +47,7 @@ from app.models import (
     VerificationAttempt,
 )
 from app.rbac import Permission, has_permission
-from app.scanning import dispatch
+from app.scanning import dispatch, netscan
 from app.scanning.policy import ip_category
 from app.schemas import (
     MAX_BULK_TARGETS,
@@ -151,7 +156,7 @@ def create_target(
     _refuse_mobile_type(body.type)
     assert_limit(db, Limit.ACTIVE_TARGETS)
     try:
-        base_url, hostname = normalize_base_url(body.base_url)
+        base_url, hostname = _address(body.type, body.base_url)
     except InvalidTargetUrl as e:
         raise HTTPException(422, str(e)) from e
     # A target saved with its scheme's own port spelled out is this one too.
@@ -190,6 +195,44 @@ def create_target(
     return target_out(target)
 
 
+def _address(kind: TargetType, raw: str, default_scheme: str | None = None) -> tuple[str, str]:
+    """(the address a target is stored under, its host) for what was typed:
+    a URL — or, with ``default_scheme``, a bare host — for a web application,
+    an API or a host; a CIDR for a network range. Raises InvalidTargetUrl."""
+    if kind == TargetType.NETWORK_RANGE:
+        try:
+            network = str(netscan.parse_network(raw))
+        except netscan.InvalidNetwork as e:
+            raise InvalidTargetUrl(str(e)) from e
+        return network, network
+    if "/" in raw.strip() and "://" not in raw and _looks_like_a_range(raw):
+        raise InvalidTargetUrl(
+            f"{raw.strip()} is a network range: add it with the type Network range"
+        )
+    if default_scheme is not None:
+        return parse_target_entry(raw, default_scheme)
+    return normalize_base_url(raw)
+
+
+def _looks_like_a_range(raw: str) -> bool:
+    try:
+        ipaddress.ip_network(raw.strip(), strict=False)
+    except ValueError:
+        return False
+    return True
+
+
+RANGE_VERIFICATION = (
+    "A network range is verified by a signed authorization letter that names it: a DNS "
+    "record or a file on one host says nothing about the others"
+)
+
+
+def _refuse_range(target: Target, what: str = NETWORK_RANGE_REASON) -> None:
+    if target.type == TargetType.NETWORK_RANGE:
+        raise HTTPException(status.HTTP_409_CONFLICT, what)
+
+
 def _require_network_target(target: Target) -> None:
     """Verification, credentials, scan settings and readiness are about an
     address on the network. A mobile app target has none."""
@@ -209,7 +252,11 @@ def _refuse_mobile_type(kind: TargetType | None) -> None:
 
 
 def _address_warning(hostname: str, project: Project) -> str | None:
-    """Why scans of a literal IP would be blocked by egress policy, if they would be."""
+    """Why scans of a literal IP (or of a network range) would be blocked by
+    egress policy, if they would be."""
+    if "/" in hostname:
+        # A range: judged by its first address, which stands for the rest.
+        hostname = hostname.split("/", 1)[0]
     try:
         ipaddress.ip_address(hostname)
     except ValueError:
@@ -265,7 +312,7 @@ def bulk_create_targets(
         )
         rows.append(row)
         try:
-            base_url, hostname = parse_target_entry(raw, body.default_scheme)
+            base_url, hostname = _address(body.type, raw, body.default_scheme)
         except InvalidTargetUrl as e:
             row.outcome, row.message = "invalid", str(e)
             continue
@@ -339,9 +386,14 @@ def update_target(
     if body.label is not None:
         target.label = body.label
     if body.type is not None and body.type != target.type:
-        # An app does not become an address, nor an address an app.
+        # An app does not become an address, nor an address an app — nor a
+        # range one host, or a host a range.
         _refuse_mobile_type(body.type)
         _require_network_target(target)
+        if TargetType.NETWORK_RANGE in (body.type, target.type):
+            raise HTTPException(
+                422, "A network range is added as one; another target cannot become a range"
+            )
         target.type = body.type
     if body.tech_stack is not None:
         target.tech_stack = body.tech_stack
@@ -382,6 +434,7 @@ def set_target_auth(
     edit, omit ``secret`` to keep the stored one."""
     target = get_target_or_404(db, actor, target_id)
     _require_network_target(target)
+    _refuse_range(target)
     try:
         kind, config, secret = target_auth.to_storage(body, target)
     except ValueError as e:
@@ -661,6 +714,7 @@ def _run_check(
 ) -> TargetOut:
     target = get_target_or_404(db, actor, target_id)
     _require_network_target(target)
+    _refuse_range(target, RANGE_VERIFICATION)
     if target.verification_status == VerificationStatus.VERIFIED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Target is already verified")
     token = target.verification_token or ""

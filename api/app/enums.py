@@ -21,6 +21,10 @@ class TargetType(StrEnum):
     # An Android app, added by uploading its APK and analysed from that file
     # (app/apk/). It is never scanned over the network: see app/gate.py.
     MOBILE_APP = "mobile_app"
+    # A network range (``10.0.0.0/24``): the hosts in it are found and their
+    # services listed. No web application is assumed, so none of the web
+    # checks, the crawl, a login or the external engines apply to it.
+    NETWORK_RANGE = "network_range"
 
 
 # Targets that live on the network: verified, scanned, scheduled, logged in to.
@@ -120,7 +124,16 @@ class TestClass(StrEnum):
     HOST_HEADER = "host_header"  # links built from a forwarded-host header
     NUCLEI = "nuclei"
     ZAP = "zap"
+    # The network around the application (app/scanning/netscan.py): which
+    # hosts of a range answer, and which TCP ports of a host accept a
+    # connection. Never part of an intensity: a scan asks for them, and the
+    # project's Rules of Engagement must authorize a port scan.
+    HOST_DISCOVERY = "host_discovery"
+    NETWORK_SERVICES = "network_services"
 
+
+# In the order they run: the services of the hosts discovery found.
+NETWORK_TEST_CLASSES = (TestClass.HOST_DISCOVERY, TestClass.NETWORK_SERVICES)
 
 BASELINE_TEST_CLASSES = (
     TestClass.SECURITY_HEADERS,

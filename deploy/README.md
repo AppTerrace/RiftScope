@@ -795,6 +795,7 @@ Defense in depth on the host:
   seen with Nuclei 3.11.1: a template that asks for pipelined requests is
   sent on connections Nuclei opens itself, not through the proxy. RiftScope
   does not hand such a template over; the firewall does not need to know.
+  For a target that is a network range, name the range (`allow 10.0.0.0/24`).
   The rules are for the address the container has now: run `allow` again
   after anything that recreates it (the script's header says more), and name
   the Update Server's address too if this worker checks for updates by itself.

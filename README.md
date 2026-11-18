@@ -396,6 +396,43 @@ approved scan, a schedule) is checked again when it starts.
   connects only to the vetted address. Behind an outbound HTTP proxy a direct
   handshake is impossible, and the check is reported as not finished rather
   than clean.
+- **Network scan** *(done)*: a scan can look at the network around an
+  application, not only the application (`api/app/scanning/netscan.py`).
+  - **Network services**: opt in when planning a scan (**Include network
+    services**) and the target's host is asked on a list of TCP ports — the
+    `common` preset, `extended` (1–1024 as well) or a list such as
+    `22,80,8000-8100`, frozen in the plan a person approves. It reports the
+    ports that accept a connection, the services that should not be reachable
+    from where the scanner sits (Telnet, rsh and FTP; databases, caches and
+    queues; remote desktop and management; container and cluster control
+    ports) and the known-vulnerable versions a service announces, through the
+    same CVE feed as the web banner check.
+  - **Network ranges and host discovery**: a target can be a range
+    (`10.0.0.0/24`, IPv4, up to 1,024 addresses). Its scan finds the hosts in
+    it, then lists the services of each. A range is verified by a signed
+    authorization letter only, and nothing of a web scan (crawl, login,
+    engines, Focus, destructive) applies to it.
+  - **What it does to a port**: a TCP connection is opened, what the service
+    says first is read for a moment, and it is closed. Nothing is sent: no
+    probe, no login attempt. A service that speaks first (SSH, FTP, SMTP,
+    MySQL, VNC, Telnet) is named by its own words; a silent one by the port it
+    is on, and the finding says which. A host is "there" if it accepts or
+    refuses a connection on one of six ports; one that drops everything is
+    not found, and ICMP is not used.
+  - **Authorization**: two keys, like destructive testing. The project must
+    carry **Allow port scans** (its Rules of Engagement authorize scanning the
+    hosts' ports), and the scan must ask. Internal addresses also need
+    **Allow private and internal addresses**. Withdrawing either blocks plans
+    waiting for approval and is asked again at every scheduled run.
+  - **Scope**: every attempt passes the same egress policy as a request (the
+    host or, for a range, an address inside it; the window; the address
+    rules; the kill switch; the plan's rate) plus the plan's port list, and is
+    written to the request log. Connection attempts have their own bound —
+    hosts times ports, in the plan — and do not use the request budget.
+  - **Not covered**: UDP, services behind a host that drops unsolicited TCP,
+    authenticated checks of a service (whether Redis really has no password
+    is said as something to verify, not tested), Active Directory, endpoints
+    and cloud configuration.
 - **Per-target scan settings** *(done)*: each target has its own settings on
   its page (`targets:manage`, audited): path prefixes the scanner never
   requests, a request-rate ceiling that caps any plan, non-secret extra headers

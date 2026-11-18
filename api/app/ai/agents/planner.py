@@ -24,7 +24,12 @@ from app.enums import (
     ScanStatus,
     TargetType,
 )
-from app.gate import MOBILE_APP_REASON, TargetNotActionable, assert_actionable
+from app.gate import (
+    MOBILE_APP_REASON,
+    NETWORK_RANGE_REASON,
+    TargetNotActionable,
+    assert_actionable,
+)
 from app.models import CatalogFunction, Finding, Scan, Target
 from app.rbac import Permission
 from app.scanning import killswitch, plan_basis, wordlists
@@ -67,6 +72,9 @@ class PlannerAgent(Agent):
         if target.type == TargetType.MOBILE_APP:
             # Nothing to plan: a plan for it could never be approved.
             raise AgentError(MOBILE_APP_REASON)
+        if target.type == TargetType.NETWORK_RANGE:
+            # Its plan is fixed (discovery, then services): nothing to propose.
+            raise AgentError(NETWORK_RANGE_REASON)
         approved_fns = int(
             db.scalar(
                 select(func.count())

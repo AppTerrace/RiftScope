@@ -78,6 +78,14 @@ class ScanRecipe(BaseModel):
             raise ValueError("Destructive testing cannot be stored as an option")
         if len(v) > 50 or len(json.dumps(v, default=str)) > 8000:
             raise ValueError("Too many options")
+        if v.get("ports") is not None:
+            # The ports of a port scan (``port_scan``): a preset or a list.
+            from app.scanning import netscan
+
+            try:
+                netscan.parse_ports(str(v["ports"]))
+            except netscan.InvalidPorts as e:
+                raise ValueError(str(e)) from e
         return v
 
 
