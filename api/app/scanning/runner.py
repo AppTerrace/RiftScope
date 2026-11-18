@@ -374,7 +374,7 @@ class ScanOutcome:
 def build_context(
     target: Target, project: Project, allow_destructive: bool = False
 ) -> EgressContext:
-    if target.type == TargetType.NETWORK_RANGE:
+    if getattr(target, "type", None) == TargetType.NETWORK_RANGE:
         # The range's addresses are in scope, as addresses; no name is, and no
         # port until a sweep names the ones the plan lists.
         return EgressContext(

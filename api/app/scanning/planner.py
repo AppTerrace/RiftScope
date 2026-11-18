@@ -405,7 +405,7 @@ def build_plan(
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
-    if target.type == TargetType.NETWORK_RANGE:
+    if getattr(target, "type", None) == TargetType.NETWORK_RANGE:
         return _range_plan(profile, intensity, target, cfg, port_list, rate_per_second)
     if only_checks is not None:
         wanted = set(only_checks)
