@@ -402,7 +402,9 @@ approved scan, a schedule) is checked again when it starts.
   sent on every request, and **Accept this target's certificate** for targets
   with a self-signed or internal-CA certificate (the TLS check still reports
   what is wrong with it). A scan, a retest and a test login honour them alike.
-  Excluded paths do not bind Nuclei, and a plan that includes it says so.
+  A Nuclei template written to an excluded path is not run; one that builds
+  its path only while it runs cannot be read beforehand, and a plan that
+  includes Nuclei says so.
 - **ZAP passive scan** *(done)*: a plan can include ZAP beside Nuclei
   (**Include ZAP passive scan** when planning a scan, and in the recipe of a
   preset or schedule). ZAP is started once for the scan, headless, runs a plan

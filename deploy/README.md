@@ -780,9 +780,24 @@ Defense in depth on the host:
   that speak HTTP alone (a template with an `http:` and a `tcp:` block would
   otherwise send the second straight out, past the proxy), but a firewall does
   not depend on knowing every such behaviour. Where the engines run (the
-  `worker`, or the `api` without one), allow outbound connections only from the
-  service user to the authorized targets, for example with an `nftables` rule
-  on the host that drops forwarded traffic from that container to anything else.
+  `worker`, or the `api` without one), allow outbound connections only to the
+  authorized targets. `deploy/worker-egress.sh` does that for the worker's
+  container with Docker's own `DOCKER-USER` chain:
+
+  ```bash
+  sudo deploy/worker-egress.sh allow 203.0.113.10 198.51.100.0/24   # the targets' addresses
+  sudo deploy/worker-egress.sh show    # exit 1 when the worker is not held
+  sudo deploy/worker-egress.sh off
+  ```
+
+  The container keeps its own Docker networks (the database, the api, MobSF)
+  and loses everything else that is not named. This matters for one thing
+  seen with Nuclei 3.11.1: a template that asks for pipelined requests is
+  sent on connections Nuclei opens itself, not through the proxy. RiftScope
+  does not hand such a template over; the firewall does not need to know.
+  The rules are for the address the container has now: run `allow` again
+  after anything that recreates it (the script's header says more), and name
+  the Update Server's address too if this worker checks for updates by itself.
 - Terminate TLS in front of `web` (reverse proxy or the host) and set
   `RS_COOKIE_SECURE=true`.
 - Content and entitlement never require egress, with these exceptions, all to

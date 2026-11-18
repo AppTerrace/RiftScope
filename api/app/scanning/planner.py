@@ -566,13 +566,16 @@ def build_plan(
                 "scan settings"
             )
         if tsettings.excluded_paths:
-            # Said plainly, so nobody approves this plan believing otherwise: the
-            # scope proxy tunnels Nuclei's HTTPS and sees host and port, not paths.
+            # Said plainly, so nobody approves this plan believing more: the
+            # scope proxy tunnels Nuclei's HTTPS and sees host and port, not
+            # paths, so what holds there is the screen (nuclei_screen.py),
+            # which reads the path a template writes.
             notes.append(
-                "Nuclei does NOT honour this target's excluded paths (they bind the built-in "
-                "checks, the crawl, retests and test logins): an approved function under one "
-                "is not handed to it, but its templates request paths of their own — leave "
-                "Nuclei out if those paths must not be requested"
+                "Nuclei: a template written to one of this target's excluded paths is not "
+                "run, and an approved function under one is not handed to it. A path a "
+                "template only builds while it runs (from a variable or a payload) cannot be "
+                "read beforehand and is not refused over HTTPS — leave Nuclei out if those "
+                "paths must not be requested under any circumstances"
             )
         est += nuclei_rate * limit
     if run_zap:
