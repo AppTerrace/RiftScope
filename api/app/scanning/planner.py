@@ -570,7 +570,8 @@ def build_plan(
         if destructive:
             notes.append(
                 "Nuclei: this scan is authorized for state-changing requests, so templates "
-                "that send POST, PUT, PATCH or DELETE run too; templates marked intrusive, "
+                "that send POST, PUT, PATCH or DELETE run too, and so do templates marked "
+                "intrusive (they write, create or execute on the target); templates marked "
                 "dos or fuzz are still left out"
             )
         else:

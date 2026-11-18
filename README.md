@@ -692,6 +692,11 @@ approved scan, a schedule) is checked again when it starts.
   templates that speak HTTP alone (`scanning/nuclei_screen.py`): a template
   with an `http:` block and a `tcp:`, `javascript:` or other block counts as
   HTTP to Nuclei, which would run both. A scan says how many it held back.
+  Templates tagged `dos` or `fuzz` run in no scan. Templates tagged
+  `intrusive` (they write, create or execute on the target) run only in a
+  scan that carries the two-key destructive authorization, like a template
+  that sends POST, PUT, PATCH or DELETE; every other scan holds them back and
+  says how many.
   For defence in depth, run the worker where only the scope proxy can reach
   the network (`deploy/README.md`). Addresses are judged in their
   IPv4 form when written as IPv4-mapped IPv6, and shared address space

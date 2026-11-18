@@ -742,7 +742,7 @@ function NucleiTemplatesPanel({ canManage }: { canManage: boolean }) {
               className="text-xs text-fg-muted underline hover:text-fg"
               target="_blank"
               rel="noreferrer"
-              title="The whole upstream library, not the vendor's vetted set. RiftScope still runs only its HTTP templates, and none tagged intrusive, dos or fuzz."
+              title="The whole upstream library, not the vendor's vetted set. RiftScope still runs only its HTTP templates, none tagged dos or fuzz, and those tagged intrusive only in a scan that carries the destructive authorization."
             >
               Upstream library (unvetted)
             </a>
