@@ -6,10 +6,11 @@ the scope boundary applies to them exactly as it does to the built-in checks.
 When a binary is not installed the adapter reports itself unavailable instead of
 failing the scan — the baseline engine still runs.
 
-Only non-destructive configurations are used: Nuclei runs with -etags intrusive
-and dast disabled, and — unless the scan carries the destructive authorization
-— only the templates whose requests are GET, HEAD or OPTIONS; ZAP runs its
-spider (GET only) and its passive scanner, and no active-scan job.
+Non-destructive configurations are the default: Nuclei runs with dast disabled
+and without the templates tagged dos or fuzz, and — unless the scan carries
+the destructive authorization — without those tagged intrusive and with only
+the templates whose requests are GET, HEAD or OPTIONS; ZAP runs its spider
+(GET only) and its passive scanner, and no active-scan job.
 
 Nuclei is also held to its HTTP templates (``-pt http``). Its other protocols —
 dns, ssl, tcp, javascript, whois, websocket — open their own sockets and do not
@@ -373,9 +374,12 @@ class NucleiEngine(Engine):
         *,
         request_timeout: float | None = None,
         severities: tuple[str, ...] | None = None,
+        allow_intrusive: bool = False,
     ) -> list[str]:
         """``templates_dir``: a directory — as ``run`` passes it, the run's own
-        copy of the screened templates (nuclei_screen.py).
+        copy of the screened templates (nuclei_screen.py). ``allow_intrusive``
+        is the scan's two-key destructive authorization: only then are the
+        templates tagged intrusive not excluded.
 
         Every flag here was run against Nuclei 3.11.1, the version the images
         pin, and does what its comment says. The CI smoke (.github/smoke-nuclei)
@@ -415,8 +419,10 @@ class NucleiEngine(Engine):
             # nuclei_screen.py found to have no other protocol block.
             "-pt",
             "http",
+            # dos and fuzz on every scan; intrusive unless the scan carries
+            # the destructive authorization. The screen held the same ones back.
             "-etags",
-            ",".join(nuclei_screen.EXCLUDED_TAGS),  # non-destructive only
+            ",".join(nuclei_screen.excluded_tags(allow_intrusive)),
             "-dast=false",
             "-rate-limit",
             str(rate_limit or DEFAULT_NUCLEI_RATE_LIMIT),  # Scan configuration → Engine settings
@@ -571,6 +577,7 @@ class NucleiEngine(Engine):
                         targets_file,
                         request_timeout=request_timeout,
                         severities=severities,
+                        allow_intrusive=allow_unsafe_methods,
                     ),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,

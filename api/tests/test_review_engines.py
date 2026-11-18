@@ -235,7 +235,7 @@ def test_a_template_is_held_to_get_head_and_options(block: str, why: str | None)
     ("text", "why"),
     [
         (BASE + "self-contained: true\n" + GET[len(BASE) :], nuclei_screen.SELF_CONTAINED),
-        (_template("tagged", GET[len(BASE) :], tags="cve,Intrusive"), nuclei_screen.MARKED),
+        (_template("tagged", GET[len(BASE) :], tags="cve,Intrusive,DoS"), nuclei_screen.MARKED),
         (_template("tagged", GET[len(BASE) :], tags="[tech, dos]"), nuclei_screen.MARKED),
         (
             BASE + 'http:\n  - method: GET\n    path: ["{{BaseURL}}/"]\n    fuzzing:\n'
@@ -266,6 +266,36 @@ def test_templates_that_are_not_about_the_target_or_need_a_file_are_held_back(
     assert nuclei_screen.refusal(text) == why
     # None of this is a matter of the method: the authorization changes nothing.
     assert nuclei_screen.refusal(text, allow_unsafe_methods=True) == why
+
+
+def test_an_intrusive_template_runs_only_with_the_destructive_authorization(tmp_path) -> None:
+    intrusive = _template("writes-a-file", GET[len(BASE) :], tags="cve,rce,Intrusive")
+    assert nuclei_screen.refusal(intrusive) == nuclei_screen.INTRUSIVE
+    assert nuclei_screen.refusal(intrusive, allow_unsafe_methods=True) is None
+    # dos and fuzz are no scan's to run, whatever else the template is tagged.
+    for tags in ("dos", "fuzz", "intrusive,dos", "[intrusive, fuzz]"):
+        marked = _template("marked", GET[len(BASE) :], tags=tags)
+        assert nuclei_screen.refusal(marked, allow_unsafe_methods=True) == nuclei_screen.MARKED
+
+    (tmp_path / "intrusive.yaml").write_text(intrusive)
+    (tmp_path / "ok.yaml").write_text(GET)
+    plain = nuclei_screen.screen(str(tmp_path))
+    assert plain.allowed_ids == ["example-http"]
+    assert plain.held_ids == {"writes-a-file"}
+    assert "1 are marked intrusive (this scan is not authorized for those)" in plain.note()
+    authorized = nuclei_screen.screen(str(tmp_path), allow_unsafe_methods=True)
+    assert authorized.allowed_ids == ["writes-a-file", "example-http"]
+    assert authorized.note() == ""
+
+
+def test_nuclei_is_told_to_leave_out_what_the_screen_held_back() -> None:
+    def etags(cmd: list[str]) -> str:
+        return cmd[cmd.index("-etags") + 1]
+
+    assert etags(NucleiEngine().command("http://t/", PROXY, "/tpl")) == "intrusive,dos,fuzz"
+    authorized = NucleiEngine().command("http://t/", PROXY, "/tpl", allow_intrusive=True)
+    assert etags(authorized) == "dos,fuzz"
+    assert "-dast=false" in authorized
 
 
 def test_the_screen_says_what_it_held_back_and_why(tmp_path) -> None:

@@ -345,6 +345,20 @@ _GUIDES += [
         ],
     },
     {
+        "cwe": "CWE-1392",
+        "stack": ResolutionStack.GENERIC,
+        "title": "Default credentials",
+        "summary": "An account still has the user name and password the product ships with, or one every guessing list starts with, so anyone who finds the login can sign in.",
+        "short_term": "Change the password now, or disable the account if nobody uses it. Check the account's recent sign-ins and what it did.",
+        "permanent_fix": "Remove default accounts when a product is installed and make setting a password of its own part of provisioning. Refuse passwords that are on common and breached lists, require multi-factor authentication for administrators, and keep administrative logins off the public network.",
+        "code_example": "",
+        "code_language": "",
+        "references": [
+            "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/1392.html",
+        ],
+    },
+    {
         "cwe": "CWE-798",
         "stack": ResolutionStack.GENERIC,
         "title": "Hard-coded credentials",

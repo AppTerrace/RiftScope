@@ -26,9 +26,9 @@ from app.enums import (
     TestClass,
 )
 from app.models import Target
+from app.scanning import attacks, netscan, target_settings
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
-from app.scanning import netscan, target_settings
 from app.scanning import settings as scan_settings
 from app.scanning.auth import MAX_LOGIN_REDIRECTS
 from app.scanning.checks import (
@@ -52,16 +52,6 @@ from app.scanning.transport import (
 )
 from app.scanning.wordlists import DEFAULTS as DEFAULT_WORDLISTS
 from app.scanning.wordlists import Wordlists
-
-# A nominal figure per destructive class a deployment has filled in (what it
-# sends is the deployment's to say). A class that is still a stub sends
-# nothing and is left out of the estimate.
-_DESTRUCTIVE_REQUESTS: dict[DestructiveClass, int] = {
-    DestructiveClass.ACTIVE_SQL_INJECTION: 10,
-    DestructiveClass.BRUTE_FORCE: 25,
-    DestructiveClass.COMMAND_INJECTION: 10,
-    DestructiveClass.FILE_UPLOAD_ABUSE: 5,
-}
 
 # intensity -> which baseline checks run
 # Passive = reads of the base URL's response only, nothing crafted.
@@ -532,11 +522,34 @@ def build_plan(
         runnable = [d for d in destructive_classes if destructive_checks.is_implemented(d)]
         stubs = [d for d in destructive_classes if d not in runnable]
         if runnable:
+            # Each class is given every address the run looks at. They read
+            # each page once between them; beyond that a class is bounded for
+            # the whole run, however many pages there are.
+            pages = 1 + len(scoped) + (cfg.crawl_max_pages if run_crawl else 0)
+            signed_in = getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE)
+            attack = attacks.page_reads(pages, signed_in) + sum(
+                destructive_checks.request_bound(d) for d in runnable
+            )
             notes.append(
                 f"Destructive: {len(runnable)} authorized attack class(es) — "
                 + ", ".join(d.value.replace("_", " ") for d in runnable)
+                + f" — on {pages} address(es), at most {attack:,} request(s)"
             )
-            est += sum(_DESTRUCTIVE_REQUESTS.get(d, 1) for d in runnable)
+            # What the reviewer approves beside the traffic: what the attacks
+            # do to the target, class by class.
+            done_to_it = [
+                f"{d.value.replace('_', ' ')}: {said}"
+                for d in runnable
+                if (said := destructive_checks.effects(d))
+            ]
+            if done_to_it:
+                notes.append(
+                    "Destructive: the attacks show that a weakness is there (a condition, a "
+                    "pause, an echo, a default password, a marker file) and read or remove no "
+                    "data; a form or link named for what it does (delete, add, cancel) is "
+                    "left alone. What they do to the target all the same — " + "; ".join(done_to_it)
+                )
+            est += attack
         if stubs:
             notes.append(
                 f"Destructive: {len(stubs)} authorized attack class(es) are not implemented "
@@ -570,7 +583,8 @@ def build_plan(
         if destructive:
             notes.append(
                 "Nuclei: this scan is authorized for state-changing requests, so templates "
-                "that send POST, PUT, PATCH or DELETE run too; templates marked intrusive, "
+                "that send POST, PUT, PATCH or DELETE run too, and so do templates marked "
+                "intrusive (they write, create or execute on the target); templates marked "
                 "dos or fuzz are still left out"
             )
         else:

@@ -692,10 +692,48 @@ approved scan, a schedule) is checked again when it starts.
   templates that speak HTTP alone (`scanning/nuclei_screen.py`): a template
   with an `http:` block and a `tcp:`, `javascript:` or other block counts as
   HTTP to Nuclei, which would run both. A scan says how many it held back.
+  Templates tagged `dos` or `fuzz` run in no scan. Templates tagged
+  `intrusive` (they write, create or execute on the target) run only in a
+  scan that carries the two-key destructive authorization, like a template
+  that sends POST, PUT, PATCH or DELETE; every other scan holds them back and
+  says how many.
   For defence in depth, run the worker where only the scope proxy can reach
   the network (`deploy/README.md`). Addresses are judged in their
   IPv4 form when written as IPv4-mapped IPv6, and shared address space
   (100.64.0.0/10) is not treated as public.
+- **Destructive classes** *(done)*: a scan that carries both keys — the
+  project's **Allow destructive scans**, which needs a signed RoE, and the
+  scan's own opt-in — runs four attack classes after the engines
+  (`scanning/attacks.py`), on the base URL, each approved function and each
+  crawled page:
+  - *Active SQL injection*: a quote, an `AND` condition that is true and one
+    that is false, and a short pause, in each parameter of the page's address,
+    its forms and its links. Never an `OR` condition (true for every row, and
+    so every row of an UPDATE or DELETE), and nothing is read from the database.
+  - *Command injection*: a command that prints the product of two numbers,
+    then one that sleeps. Only `echo`, `sleep` and their Windows counterparts.
+  - *Brute force*: a dozen default credentials on a login form, as a visitor
+    who is not signed in. It stops at the first pair accepted and when the
+    login begins to refuse, and never guesses the account the scan signs in
+    with.
+  - *File-upload abuse*: a page of markup and small scripts (PHP, JSP,
+    ASP.NET) holding a marker and one multiplication, sent to an upload form
+    and asked for again. The files stay on the target; the stage names them.
+
+  A form or link named for what sending it does (`/account/delete`,
+  `/cart/add`) and a form with a password that is not a login are left alone,
+  and the stage says so. The classes read and remove no data, but they are
+  not without effect, and the plan tells its reviewer: a form that is attacked
+  is sent dozens of times, and whatever sending it does (a comment posted, a
+  message mailed) happens each time; a login is sent up to 14 wrong sign-ins,
+  five of them for `admin`, which may lock an account; uploaded files stay. Each
+  class is bounded for the whole run and the plan's estimate counts the bound.
+  Every request passes the scope, the window, the request budget, the rate
+  limit and the kill switch. Where a check confirms what a built-in check
+  only suspected (a database error at the same parameter), the confirmed
+  finding is the one kept. A deployment whose RoE covers less registers
+  `destructive.not_implemented` for a class; one whose RoE covers more
+  registers its own function (`scanning/destructive.py`).
 - **Scan queue and concurrency** *(done)*: an approved scan starts through a
   dispatcher (`scanning/dispatch.py`): at most *Max concurrent scans* (Scan
   configuration, default 2) run at once and never two on one target. The rest

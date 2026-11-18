@@ -99,6 +99,18 @@ found; no login, crawl, web check or engine. Both need the project's
 **Allow port scans**, asked when the plan is made, at approval (the plan's
 fingerprint carries it) and when the stage is about to run.
 
+The **destructive classes** (`api/app/scanning/attacks.py`) run last, and only
+in a scan that carries both keys: active SQL injection, brute force, command
+injection and file-upload abuse, each given the base URL, the approved
+functions and the crawled pages, as the built-in checks are. They send what
+shows that a weakness is there and nothing that reads or removes data. They
+are not without effect — a form is sent many times, a login is sent wrong
+passwords, uploaded files stay — and the plan says so to whoever approves it;
+what a class left on the target or left alone (a form named for deleting) is
+in its stage's detail. With both keys Nuclei also
+runs the templates that send POST, PUT, PATCH or DELETE and those marked
+`intrusive`.
+
 Three rules hold the sequence together:
 
 - **One broken part does not sink the rest.** A check, the crawl, an engine or

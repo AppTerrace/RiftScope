@@ -39,7 +39,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
@@ -51,6 +51,7 @@ from app import audit, suppressions, triage
 from app.enums import (
     BASELINE_TEST_CLASSES,
     NETWORK_TEST_CLASSES,
+    Confidence,
     DestructiveClass,
     FindingStatus,
     ScanEngine,
@@ -414,6 +415,14 @@ def _build_auth_session(target: Target) -> AuthSession | None:
 
 def _meets_floor(sev: Severity, floor: Severity) -> bool:
     return _SEVERITY_RANK[sev] >= _SEVERITY_RANK[floor]
+
+
+_CONFIDENCE_RANK = {Confidence.LOW: 0, Confidence.MEDIUM: 1, Confidence.HIGH: 2}
+
+
+def _weight(n: NormalizedFinding) -> tuple[int, int]:
+    """How much a finding showed, to choose between two of one fingerprint."""
+    return _SEVERITY_RANK[n.severity], _CONFIDENCE_RANK.get(n.confidence, 0)
 
 
 def _destructive_classes(scan: Scan) -> list[DestructiveClass]:
@@ -1266,6 +1275,22 @@ def _run_scan(
             for rf in checks.iter_check(tc, client, page.url, context_for(page.path)):
                 raw_pairs.append((rf, None))
 
+    def attack_pages() -> Iterator[tuple[str, uuid.UUID | None]]:
+        """The addresses a destructive class is given, as the built-in checks
+        are: the base URL, each approved function, each page the crawl found."""
+        yield target.base_url, None
+        for ep in scoped:
+            path = ep.get("path", "") if isinstance(ep, dict) else str(ep)
+            if "{" in path:
+                continue  # a placeholder is not an address (see ``templated``)
+            fid = ep.get("function_id") if isinstance(ep, dict) else None
+            yield (
+                target.base_url.rstrip("/") + "/" + path.lstrip("/"),
+                uuid.UUID(fid) if fid else None,
+            )
+        for page in crawler.checkable() if crawler is not None else ():
+            yield page.url, None
+
     def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
         """Every answer the check went by: the requests it sent, and the pages
         it was run on that an earlier check or the crawl had already fetched —
@@ -1472,8 +1497,9 @@ def _run_scan(
                 before = client.request_count
                 dc_state, dc_detail = stage.DONE, ""
                 try:
-                    for rf in destructive.run_destructive_check(dc, client, target.base_url):
-                        raw_pairs.append((rf, None))
+                    for url, func_id in attack_pages():
+                        for rf in destructive.run_destructive_check(dc, client, url):
+                            raw_pairs.append((rf, func_id))
                 except RequestBudgetExhausted as e:
                     budget_spent = True
                     dc_state = stage.STOPPED
@@ -1488,11 +1514,15 @@ def _run_scan(
                     dc_detail = f"Check did not finish ({type(e).__name__}: {str(e)[:200]})"
                     partial.append(f"the {dc.value} check failed")
                 finally:
+                    # What the class says beside its findings: a file it left
+                    # on the target, a form it left alone, a login that began
+                    # to refuse.
+                    said = destructive.notes(client, dc)
                     stages.end(
                         dc.value,
                         dc_state,
                         requests=client.request_count - before,
-                        detail=dc_detail,
+                        detail="; ".join(part for part in (dc_detail, said) if part),
                     )
     except ScanHalted:
         halted = True
@@ -1543,9 +1573,15 @@ def _run_scan(
             n.evidence = scrub(n.evidence)
         normalized.append(n)
 
+    # One finding per fingerprint. Where two checks report the same weakness
+    # in the same place — the reflection check saw a database error, the
+    # destructive class made the database answer — the one that showed more
+    # is kept: the higher severity, then the higher confidence.
     by_fp: dict[str, NormalizedFinding] = {}
     for n in normalized:
-        by_fp.setdefault(n.fingerprint, n)
+        had = by_fp.get(n.fingerprint)
+        if had is None or _weight(n) > _weight(had):
+            by_fp[n.fingerprint] = n
     # One finding per place: a page the run reached under two spellings
     # (``/docs`` and ``/docs/``, two session ids in the path) is one page.
     by_place: dict[tuple, NormalizedFinding] = {}

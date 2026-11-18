@@ -1,6 +1,6 @@
-"""Destructive check scaffolding — STUBS ONLY.
+"""The destructive classes: the registry, and the rules they run under.
 
-Destructive checks actively modify or attack a target (injection, brute force,
+Destructive checks actively attack a target (injection, guessed logins,
 file-upload abuse) rather than merely reading it. They run only behind the
 two-key authorization enforced upstream:
 
@@ -12,13 +12,21 @@ authorization window, private/metadata-IP rules — and the kill switch is check
 before each request. The only thing the authorization relaxes is the HTTP-method
 guard (see ``transport.DESTRUCTIVE_METHODS``).
 
-The functions below are deliberately empty. Shipping ready-to-run exploit payloads
-in the platform would be wrong: each project authorizes a specific, written set
-of techniques, so a deployment fills these in with exactly what its RoE permits —
-no more. Until then a class is marked as a stub (``@stub``): a destructive scan
-performs no destructive traffic for it and produces no findings, and both the
-plan and the scan's timeline say that the class is not implemented in this
-build rather than showing it as run.
+What each class sends is in ``attacks.py``: enough to show that the weakness
+is there, bounded for the run, and nothing that reads or removes the target's
+data. What it does to the target all the same — a form sent many times, a
+login sent wrong passwords, files left behind — is in the plan a reviewer
+approves. A project's Rules of Engagement may authorize less than that, or
+more:
+
+  - less: mark a class with :func:`stub` (or register a function that does
+    nothing) and it is neither planned as traffic nor run — the plan and the
+    scan's timeline say it is not implemented in this build;
+  - more: register a function of your own in ``DESTRUCTIVE_CHECKS``. It is
+    planned, counted and run like the built-in ones.
+
+A check is called once for each address the run looks at: the target's base
+URL, each approved function of a Focus scan, each page a crawl found.
 """
 
 from __future__ import annotations
@@ -26,58 +34,39 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 
 from app.enums import DestructiveClass
+from app.scanning import attacks
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import ScopedHttpClient
 
 Check = Callable[[ScopedHttpClient, str], Iterator[RawFinding]]
 
-# The functions of this module that do nothing yet (see :func:`stub`).
+# The registered functions that do nothing (see :func:`stub`).
 _STUBS: set[Check] = set()
 
 
 def stub(fn: Check) -> Check:
     """Marks a destructive class that this build does not implement. The plan
-    and the scan's timeline say so instead of presenting it as run. A
-    deployment that fills a class in removes the mark (or registers its own
-    function in ``DESTRUCTIVE_CHECKS``) and the class is planned, counted and
-    run like any other."""
+    and the scan's timeline say so instead of presenting it as run. None of
+    the built-in classes is one; a deployment whose Rules of Engagement leave
+    a class out registers a marked function for it."""
     _STUBS.add(fn)
     return fn
 
 
-@stub
-def check_active_sql_injection(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
-    """Stub. Implement only the SQL-injection probing your RoE authorizes."""
+def not_implemented(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+    """A class that sends nothing: register it for one this deployment does
+    not run (``DESTRUCTIVE_CHECKS[DestructiveClass.BRUTE_FORCE] = not_implemented``)."""
     return
-    yield  # pragma: no cover - marks this a generator with no stub output
+    yield  # pragma: no cover - marks this a generator with no output
 
 
-@stub
-def check_brute_force(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
-    """Stub. Implement only the credential testing your RoE authorizes."""
-    return
-    yield  # pragma: no cover
-
-
-@stub
-def check_command_injection(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
-    """Stub. Implement only the command-injection probing your RoE authorizes."""
-    return
-    yield  # pragma: no cover
-
-
-@stub
-def check_file_upload_abuse(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
-    """Stub. Implement only the upload testing your RoE authorizes."""
-    return
-    yield  # pragma: no cover
-
+stub(not_implemented)
 
 DESTRUCTIVE_CHECKS: dict[DestructiveClass, Check] = {
-    DestructiveClass.ACTIVE_SQL_INJECTION: check_active_sql_injection,
-    DestructiveClass.BRUTE_FORCE: check_brute_force,
-    DestructiveClass.COMMAND_INJECTION: check_command_injection,
-    DestructiveClass.FILE_UPLOAD_ABUSE: check_file_upload_abuse,
+    DestructiveClass.ACTIVE_SQL_INJECTION: attacks.check_active_sql_injection,
+    DestructiveClass.BRUTE_FORCE: attacks.check_brute_force,
+    DestructiveClass.COMMAND_INJECTION: attacks.check_command_injection,
+    DestructiveClass.FILE_UPLOAD_ABUSE: attacks.check_file_upload_abuse,
 }
 
 # What a stage or a plan says of a class that is still a stub.
@@ -103,3 +92,37 @@ def run_destructive_check(
     for rf in fn(client, base_url):
         rf.test_class = test_class.value
         yield rf
+
+
+def request_bound(test_class: DestructiveClass) -> int:
+    """The most ``test_class`` sends in one run, for the plan's estimate: the
+    built-in class's own bound, a nominal figure for a deployment's own
+    function (what it sends is the deployment's to say)."""
+    fn = DESTRUCTIVE_CHECKS.get(test_class)
+    if getattr(fn, "__module__", "") == attacks.__name__:
+        return attacks.RUN_BOUND[test_class]
+    return _NOMINAL_REQUESTS.get(test_class, 1)
+
+
+_NOMINAL_REQUESTS: dict[DestructiveClass, int] = {
+    DestructiveClass.ACTIVE_SQL_INJECTION: 10,
+    DestructiveClass.BRUTE_FORCE: 25,
+    DestructiveClass.COMMAND_INJECTION: 10,
+    DestructiveClass.FILE_UPLOAD_ABUSE: 5,
+}
+
+
+def effects(test_class: DestructiveClass) -> str:
+    """What the built-in class does to the target beside showing a weakness,
+    for the plan ("" for a deployment's own function: that is its to say)."""
+    fn = DESTRUCTIVE_CHECKS.get(test_class)
+    if getattr(fn, "__module__", "") != attacks.__name__:
+        return ""
+    return attacks.EFFECTS.get(test_class, "")
+
+
+def notes(client: ScopedHttpClient, test_class: DestructiveClass) -> str:
+    """What the class has to say of this run beside its findings — files it
+    left on the target, forms it left alone, a login that began to refuse —
+    as one sentence for the stage's detail ("" when nothing)."""
+    return "; ".join(attacks.notes_for(client, test_class))

@@ -19,9 +19,12 @@ Then the template is parsed, for what its requests do. Over HTTPS the scope
 proxy sees a host and a port and nothing of the request inside, so nothing
 below Nuclei can hold it to GET, HEAD and OPTIONS: a template that states
 another method, or writes a raw request with one, is held back here unless the
-scan carries the destructive authorization. So is one that is not about the
-target at all (``self-contained``), one marked intrusive, dos or fuzz, and one
-that reads a payload or helper file, which is not handed over with it.
+scan carries the destructive authorization. So is one its author marked
+``intrusive``: it does more than look (it writes a file, makes an account,
+runs a command), and that is what the destructive authorization is for.
+One that is not about the target at all (``self-contained``), one marked dos
+or fuzz, and one that reads a payload or helper file, which is not handed
+over with it, is held back on every scan.
 
 What Nuclei is told to do is read here as Nuclei reads it, not more
 generously. A raw request is cut into lines at line feeds only, as Nuclei
@@ -114,7 +117,24 @@ SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Tags a template's author gives one that does more than look. Nuclei is told
 # to leave them out as well (``-etags``); left out here, the number of
 # templates handed over is the number Nuclei should say it loaded.
-EXCLUDED_TAGS = ("intrusive", "dos", "fuzz")
+#
+# ``intrusive`` is the one a scan can be authorized for: with the two-key
+# destructive authorization such a template runs, as a state-changing method
+# does. ``dos`` and ``fuzz`` run on no scan: a target is not made to fall
+# over, and fuzzing rewrites the target's own parameters with payloads that
+# are not in the template to be read here.
+INTRUSIVE_TAG = "intrusive"
+NEVER_TAGS = ("dos", "fuzz")
+EXCLUDED_TAGS = (INTRUSIVE_TAG, *NEVER_TAGS)
+
+
+def excluded_tags(allow_intrusive: bool = False) -> tuple[str, ...]:
+    """The tags a scan leaves out — what Nuclei is told with ``-etags`` and
+    what :func:`judge` holds back. ``allow_intrusive`` is the scan's
+    destructive authorization."""
+    return NEVER_TAGS if allow_intrusive else EXCLUDED_TAGS
+
+
 # The severities a template can name; anything else counts as unknown.
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 
@@ -127,7 +147,8 @@ UNSAFE_METHOD = (
 )
 SELF_CONTAINED = "are self-contained (they do not test the target)"
 HELPER_FILE = "read a payload or helper file (it is not handed to Nuclei)"
-MARKED = "are marked intrusive, dos or fuzz"
+MARKED = "are marked dos or fuzz"
+INTRUSIVE = "are marked intrusive (this scan is not authorized for those)"
 NOT_LOADABLE = (
     "lack what Nuclei requires of a template (a name, an author, a severity it knows, a plain id)"
 )
@@ -577,7 +598,8 @@ def judge(
     """(why this template may not run — None when it may —, its id or "").
 
     ``allow_unsafe_methods`` is the scan's destructive authorization: with it
-    a template may state any method. ``severities`` are the ones the scan
+    a template may state any method, and one marked intrusive runs.
+    ``severities`` are the ones the scan
     reports (None = all of them); a template of another is left out.
     ``ports`` are the ports of the target's host in scope (None = not
     checked); a template that names another one is left out. ``host`` is the
@@ -610,8 +632,11 @@ def judge(
         return UNSURE, found  # what Nuclei reads is this file and another
     if doc.get("self-contained") not in (None, False):
         return SELF_CONTAINED, found
-    if _tags(info) & set(EXCLUDED_TAGS):
+    tags = _tags(info)
+    if tags & set(NEVER_TAGS):
         return MARKED, found
+    if INTRUSIVE_TAG in tags and not allow_unsafe_methods:
+        return INTRUSIVE, found
     if _FILE_HELPER.search(text):
         return HELPER_FILE, found
     if _RESOLVE.search(text):

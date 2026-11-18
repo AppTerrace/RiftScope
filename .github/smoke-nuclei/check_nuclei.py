@@ -15,7 +15,8 @@ Nuclei's place; this is the real one, started by RiftScope's own
     tcp, one that sends a POST, one whose raw request shows a GET to a reader
     that takes a carriage return for a line break and is a POST to Nuclei,
     one that asks for pipelined requests (Nuclei sends those past its proxy),
-    one written to a path the target excludes, one that reads a payload file,
+    one written to a path the target excludes, one marked intrusive (the run
+    carries no destructive authorization), one that reads a payload file,
     one below the scan's severity, one without an author and a second one
     with the id of the first — the server saw no request of theirs;
   - the header given in a file arrived with every request, and the User-Agent
@@ -167,6 +168,14 @@ LIBRARY = {
         "    payloads:\n      word: words.txt\n"
         "    matchers:\n      - type: status\n        status:\n          - 404\n",
     ),
+    # Held back: its author marked it intrusive, and this scan does not carry
+    # the destructive authorization. (Nuclei is told the same with -etags.)
+    "intrusive.yaml": template(
+        "smoke-intrusive",
+        "high",
+        'http:\n  - method: GET\n    path:\n      - "{{BaseURL}}/smoke-intrusive"\n'
+        "    matchers:\n      - type: status\n        status:\n          - 404\n",
+    ).replace("  severity: high\n", "  severity: high\n  tags: smoke,intrusive\n"),
     # Left out: below the severity this scan reports.
     "info.yaml": template(
         "smoke-info",
@@ -261,6 +270,7 @@ if result.incomplete:
 held_back = (
     "smoke-cr",
     "smoke-excluded",
+    "smoke-intrusive",
     "smoke-mixed",
     "smoke-no-author",
     "smoke-payload",
@@ -286,6 +296,7 @@ for method, path, headers in received:
             "smoke-cr",
             "smoke-pipeline",
             "smoke-excluded",
+            "smoke-intrusive",
             "smoke-payload",
             "smoke-info",
             "smoke-again",
