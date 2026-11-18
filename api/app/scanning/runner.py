@@ -62,8 +62,8 @@ from app.enums import (
     TestClass,
 )
 from app.models import Finding, Project, Scan, ScanLiveProgress, ScanRequest, Target
-from app.scanning import changes as scan_changes
 from app.scanning import (
+    api_attacks,
     checks,
     cve_feed,
     cvss4,
@@ -76,6 +76,7 @@ from app.scanning import (
     target_settings,
     wordlists,
 )
+from app.scanning import changes as scan_changes
 from app.scanning import settings as scan_settings
 from app.scanning import stages as stage
 from app.scanning.auth import AuthError, AuthSession
@@ -1291,6 +1292,9 @@ def _run_scan(
         for page in crawler.checkable() if crawler is not None else ():
             yield page.url, None
 
+    # The functions a scoped scan attacks as an API's (scanning/api_attacks.py).
+    api_functions = api_attacks.functions_of(scoped)
+
     def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
         """Every answer the check went by: the requests it sent, and the pages
         it was run on that an earlier check or the crawl had already fetched —
@@ -1500,6 +1504,18 @@ def _run_scan(
                     for url, func_id in attack_pages():
                         for rf in destructive.run_destructive_check(dc, client, url):
                             raw_pairs.append((rf, func_id))
+                    # …and each approved function as what it is: a function of
+                    # an API, the placeholders of its path filled in.
+                    for function in api_functions:
+                        for rf in destructive.run_api_check(dc, client, target.base_url, function):
+                            raw_pairs.append(
+                                (
+                                    rf,
+                                    uuid.UUID(function.function_id)
+                                    if function.function_id
+                                    else None,
+                                )
+                            )
                 except RequestBudgetExhausted as e:
                     budget_spent = True
                     dc_state = stage.STOPPED

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, CircleSlash, Clock, TriangleAlert } from "lucide-react";
+import { Check, CircleSlash, Clock, Swords, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -272,6 +272,19 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
                 Send to its catalog
               </Button>
             )}
+            {canImport && own && (
+              // Opens the target's scan dialog on a Focus scan of its approved
+              // functions with the destructive checks asked for. A plan is
+              // still made, read and approved there before anything is sent.
+              <Button size="sm" variant="secondary" asChild>
+                <Link
+                  to={`/projects/${a.project_id}/targets/${own.id}?scan=attack`}
+                  title="Plan a Focus scan of this backend with the destructive checks: its approved functions are attacked as an API's"
+                >
+                  <Swords /> Attack scan
+                </Link>
+              </Button>
+            )}
           </div>
         </div>
         {isOpen && (
@@ -309,7 +322,9 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
         </div>
         <p className="mt-1 text-xs text-fg-subtle">
           Nothing here is scanned. Send a host's paths to the Function Catalog of one of this project's targets;
-          approved there, they scope a Focus scan of that target and are handed to Nuclei and ZAP.
+          approved there, they scope a Focus scan of that target and are handed to Nuclei and ZAP. An attack
+          scan of that target — where the project's Rules of Engagement authorize destructive testing — attacks
+          the approved paths as an API's functions.
         </p>
       </header>
       <ul className="divide-y divide-border text-xs">

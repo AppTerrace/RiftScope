@@ -720,6 +720,17 @@ class AuthSession:
             h["Cookie"] = cookie
         return h
 
+    def bearer_token(self) -> str:
+        """The bearer token this session sends in ``Authorization``, or "":
+        the one a login answered with, else the one of a configured header."""
+        if self._token:
+            return self._token
+        for name, value in self.spec.static_headers.items():
+            scheme, _, token = value.strip().partition(" ")
+            if name.lower() == "authorization" and scheme.lower() == "bearer" and token.strip():
+                return token.strip()
+        return ""
+
     def engine_credentials_note(self) -> str:
         """ "" when the external engines can be given this session, else one
         sentence saying that they run without credentials, and why."""

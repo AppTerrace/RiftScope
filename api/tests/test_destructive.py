@@ -163,13 +163,15 @@ def test_destructive_scan_plans_and_runs_when_authorized(
         assert scan["destructive"] is True
         # The plan records the authorized destructive classes, says what they
         # send, and counts it.
+        # (All but the class that works on an API's functions: this scan is
+        # scoped to none. test_api_attacks.py has the scan that is.)
         planned = set(scan["plan"]["destructive_classes"])
-        assert planned == {d.value for d in DestructiveClass}
+        assert planned == {d.value for d in DestructiveClass} - {"api_access_control"}
         notes = [n for n in scan["plan"]["notes"] if n.startswith("Destructive:")]
         assert len(notes) == 2
         assert notes[0].startswith("Destructive: 4 authorized attack class(es) — ")
         # What whoever approves the plan is told the attacks do to the target.
-        assert "read or remove no data" in notes[1]
+        assert "they read nothing out of a database and remove nothing" in notes[1]
         assert "whatever sending it does (a comment posted, a message mailed)" in notes[1]
         assert "an account that locks after a few may be locked" in notes[1]
         assert "small files per upload form are left on the target" in notes[1]
@@ -341,7 +343,7 @@ def test_the_plan_does_not_present_a_stub_as_an_attack_it_will_run(
     plan = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t, destructive=True)
     # Authorized, and recorded as such — but nothing is counted or announced
     # as traffic for a class that sends none.
-    assert plan.destructive_classes == list(DestructiveClass)
+    assert plan.destructive_classes == destructive.planned(scoped=False)
     assert plan.estimated_requests == plain.estimated_requests
     notes = [n for n in plan.notes if n.startswith("Destructive:")]
     assert len(notes) == 1

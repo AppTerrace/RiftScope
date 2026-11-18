@@ -291,14 +291,18 @@ class ScanProfile(StrEnum):
 
 # Destructive test classes are NEVER part of a normal profile. They run only
 # behind a separate, explicit second authorization: the project must carry
-# allow_destructive (RoE-gated) AND the individual scan must opt in. The checks
-# themselves are stubs — each deployment implements only the techniques its RoE
-# authorizes. See app/scanning/destructive.py.
+# allow_destructive (RoE-gated) AND the individual scan must opt in. What each
+# sends is in app/scanning/attacks.py (pages) and api_attacks.py (an API's
+# functions); a deployment whose RoE covers less switches a class off in
+# app/scanning/destructive.py.
 class DestructiveClass(StrEnum):
     ACTIVE_SQL_INJECTION = "active_sql_injection"
     BRUTE_FORCE = "brute_force"
     COMMAND_INJECTION = "command_injection"
     FILE_UPLOAD_ABUSE = "file_upload_abuse"
+    # Works on an API's functions (the approved functions of a Focus scan):
+    # who is answered, and for whose objects. See app/scanning/api_attacks.py.
+    API_ACCESS_CONTROL = "api_access_control"
 
 
 DESTRUCTIVE_TEST_CLASSES = tuple(DestructiveClass)

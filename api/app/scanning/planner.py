@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 
 from app.enums import (
     BASELINE_TEST_CLASSES,
-    DESTRUCTIVE_TEST_CLASSES,
     DestructiveClass,
     ScanIntensity,
     ScanProfile,
@@ -26,7 +25,7 @@ from app.enums import (
     TestClass,
 )
 from app.models import Target
-from app.scanning import attacks, netscan, target_settings
+from app.scanning import api_attacks, attacks, netscan, target_settings
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
 from app.scanning import settings as scan_settings
@@ -440,7 +439,7 @@ def build_plan(
     nuclei_rate = tsettings.cap_engine_rate(cfg.nuclei_rate_limit)
     # Destructive classes ride on top of the baseline plan and are only ever added
     # here when the caller has already verified the two-key authorization.
-    destructive_classes = list(DESTRUCTIVE_TEST_CLASSES) if destructive else []
+    destructive_classes = destructive_checks.planned(bool(scoped)) if destructive else []
     if destructive:
         method_note = (
             "DESTRUCTIVE: state-changing methods permitted — requires explicit "
@@ -528,7 +527,7 @@ def build_plan(
             pages = 1 + len(scoped) + (cfg.crawl_max_pages if run_crawl else 0)
             signed_in = getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE)
             attack = attacks.page_reads(pages, signed_in) + sum(
-                destructive_checks.request_bound(d) for d in runnable
+                destructive_checks.request_bound(d, scoped=bool(scoped)) for d in runnable
             )
             notes.append(
                 f"Destructive: {len(runnable)} authorized attack class(es) — "
@@ -545,9 +544,22 @@ def build_plan(
             if done_to_it:
                 notes.append(
                     "Destructive: the attacks show that a weakness is there (a condition, a "
-                    "pause, an echo, a default password, a marker file) and read or remove no "
-                    "data; a form or link named for what it does (delete, add, cancel) is "
+                    "pause, an echo, a default password, a marker file, an answer given to the "
+                    "wrong asker); they read nothing out of a database and remove nothing, and "
+                    "a form, link or function named for what it does (delete, add, cancel) is "
                     "left alone. What they do to the target all the same — " + "; ".join(done_to_it)
+                )
+            if scoped:
+                # A scan scoped to functions attacks them as an API's: the
+                # placeholders of a path are filled in, which no page check does.
+                functions = api_attacks.functions_of(scoped)
+                reads = sum(1 for f in functions if f.method == "GET")
+                notes.append(
+                    f"Destructive: the {len(functions)} approved function(s) are attacked as an "
+                    f"API's — the {reads} that are read (GET) in the placeholders of their path "
+                    "and in their query parameters, a sign-in among the others with the default "
+                    "passwords; the other functions that write (POST, PUT, PATCH, DELETE) are "
+                    "not sent at all"
                 )
             est += attack
         if stubs:

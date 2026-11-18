@@ -27,6 +27,12 @@ more:
 
 A check is called once for each address the run looks at: the target's base
 URL, each approved function of a Focus scan, each page a crawl found.
+
+An API has functions rather than pages, and a class has a second function for
+those (``API_CHECKS``, ``api_attacks.py``): called once for each function a
+scan is scoped to, placeholders in its path and all. A class that only has
+that one (``api_attacks.API_ONLY``) is planned and run only in a scan that is
+scoped to functions.
 """
 
 from __future__ import annotations
@@ -34,11 +40,13 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 
 from app.enums import DestructiveClass
-from app.scanning import attacks
+from app.scanning import api_attacks, attacks
+from app.scanning.api_attacks import ApiFunction
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import ScopedHttpClient
 
 Check = Callable[[ScopedHttpClient, str], Iterator[RawFinding]]
+ApiCheck = Callable[[ScopedHttpClient, str, ApiFunction], Iterator[RawFinding]]
 
 # The registered functions that do nothing (see :func:`stub`).
 _STUBS: set[Check] = set()
@@ -69,6 +77,14 @@ DESTRUCTIVE_CHECKS: dict[DestructiveClass, Check] = {
     DestructiveClass.FILE_UPLOAD_ABUSE: attacks.check_file_upload_abuse,
 }
 
+# What a class sends to one function of an API, beside what it sends to pages.
+API_CHECKS: dict[DestructiveClass, ApiCheck] = {
+    DestructiveClass.ACTIVE_SQL_INJECTION: api_attacks.check_sql_injection,
+    DestructiveClass.COMMAND_INJECTION: api_attacks.check_command_injection,
+    DestructiveClass.BRUTE_FORCE: api_attacks.check_brute_force,
+    DestructiveClass.API_ACCESS_CONTROL: api_attacks.check_access_control,
+}
+
 # What a stage or a plan says of a class that is still a stub.
 NOT_IMPLEMENTED = "not implemented in this build — nothing was sent"
 
@@ -77,7 +93,15 @@ def is_implemented(test_class: DestructiveClass) -> bool:
     """Whether this build has a check for ``test_class`` that does anything:
     one is registered, and it is not marked as a stub."""
     fn = DESTRUCTIVE_CHECKS.get(test_class)
-    return fn is not None and fn not in _STUBS
+    if fn is None:
+        return test_class in API_CHECKS
+    return fn not in _STUBS
+
+
+def planned(scoped: bool) -> list[DestructiveClass]:
+    """The classes a destructive scan plans: all of them, less those that
+    work on an API's functions alone when the scan is scoped to none."""
+    return [d for d in DestructiveClass if scoped or d not in api_attacks.API_ONLY]
 
 
 def run_destructive_check(
@@ -94,14 +118,42 @@ def run_destructive_check(
         yield rf
 
 
-def request_bound(test_class: DestructiveClass) -> int:
+def _built_in(test_class: DestructiveClass) -> bool:
+    """Whether ``test_class`` is this build's own: not switched off, and not
+    replaced by a deployment's function. What a deployment registered for a
+    class is all that class does there — its Rules of Engagement decided it —
+    so the functions of an API are attacked only by a class left as it came."""
+    fn = DESTRUCTIVE_CHECKS.get(test_class)
+    if fn is None:
+        return test_class in API_CHECKS
+    return getattr(fn, "__module__", "") == attacks.__name__
+
+
+def run_api_check(
+    test_class: DestructiveClass, client: ScopedHttpClient, base_url: str, function: ApiFunction
+) -> Iterator[RawFinding]:
+    """Run one destructive class on one function of an API, as
+    :func:`run_destructive_check` runs it on a page. A class a deployment
+    switched off (a stub) or replaced sends nothing to functions."""
+    fn = API_CHECKS.get(test_class)
+    if fn is None or not _built_in(test_class):
+        return
+    for rf in fn(client, base_url, function):
+        rf.test_class = test_class.value
+        yield rf
+
+
+def request_bound(test_class: DestructiveClass, scoped: bool = False) -> int:
     """The most ``test_class`` sends in one run, for the plan's estimate: the
     built-in class's own bound, a nominal figure for a deployment's own
-    function (what it sends is the deployment's to say)."""
-    fn = DESTRUCTIVE_CHECKS.get(test_class)
-    if getattr(fn, "__module__", "") == attacks.__name__:
-        return attacks.RUN_BOUND[test_class]
-    return _NOMINAL_REQUESTS.get(test_class, 1)
+    function (what it sends is the deployment's to say). ``scoped`` adds what
+    the class sends to the functions of a scan that is scoped to some."""
+    if not is_implemented(test_class):
+        return 0
+    if not _built_in(test_class):
+        return _NOMINAL_REQUESTS.get(test_class, 1)
+    on_functions = api_attacks.RUN_BOUND.get(test_class, 0) if scoped else 0
+    return attacks.RUN_BOUND.get(test_class, 0) + on_functions
 
 
 _NOMINAL_REQUESTS: dict[DestructiveClass, int] = {
@@ -116,6 +168,8 @@ def effects(test_class: DestructiveClass) -> str:
     """What the built-in class does to the target beside showing a weakness,
     for the plan ("" for a deployment's own function: that is its to say)."""
     fn = DESTRUCTIVE_CHECKS.get(test_class)
+    if fn is None:
+        return api_attacks.EFFECTS.get(test_class, "") if test_class in API_CHECKS else ""
     if getattr(fn, "__module__", "") != attacks.__name__:
         return ""
     return attacks.EFFECTS.get(test_class, "")

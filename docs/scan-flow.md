@@ -111,6 +111,16 @@ in its stage's detail. With both keys Nuclei also
 runs the templates that send POST, PUT, PATCH or DELETE and those marked
 `intrusive`.
 
+A scan that is scoped to approved functions — a Focus scan, as of the paths
+an analysed mobile app names — gives each class the functions as well
+(`api/app/scanning/api_attacks.py`): the placeholders of a path are filled in
+and attacked like a form's field, a function that signs in is sent the
+default passwords, and a fifth class, *API access control*, asks each
+function that is read with the scan's session, without it, for the object
+numbers after the first, and once with the scan's token forged. That class is
+planned only for a scan that has functions. A function that writes is not
+sent at all, a sign-in excepted.
+
 Three rules hold the sequence together:
 
 - **One broken part does not sink the rest.** A check, the crawl, an engine or
