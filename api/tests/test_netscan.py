@@ -829,3 +829,38 @@ def test_a_services_check_that_is_stopped_keeps_what_it_had_found(services) -> N
     assert found and found[0].param == "tcp/open-ports"
     assert f"{ssh.port}/tcp  SSH" in found[0].evidence
     assert found[0].test_class == "network_services"
+
+
+def test_a_report_gives_a_network_finding_its_own_advice() -> None:
+    """Not a guide written for a web application with the same CWE."""
+    from app.reporting.mitigation import mitigation_for
+
+    [_, telnet] = list(netscan.findings_for("10.0.0.5", [_open(23, b"\xff\xfd\x18")], 1))
+    as_filed = {
+        "title": telnet.title,
+        "severity": telnet.severity.value,
+        "cwe": telnet.cwe,
+        "cve": "",
+        "param": telnet.param,
+        "endpoint": telnet.endpoint,
+        "remediation": telnet.remediation,
+        "references": [],
+        "engine": "baseline",
+        "test_class": "network_services",
+        "base_url": "10.0.0.0/24",
+        "target_hostname": "10.0.0.0/24",
+    }
+    web_guide = {
+        "title": "Use HTTPS",
+        "summary": "",
+        "short_term": "Redirect HTTP to HTTPS.",
+        "permanent_fix": "Serve every page over TLS.",
+        "code_example": "",
+        "code_language": "",
+        "references": [],
+    }
+    advice = mitigation_for(as_filed, web_guide, "en")
+    assert advice["source"] == "engine"
+    assert "use SSH" in advice["permanent_fix"]
+    # A network finding is not re-run on its own: a scan asks the port again.
+    assert advice["verify"] == []

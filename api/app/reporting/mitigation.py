@@ -43,7 +43,7 @@ import shlex
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
-from app.enums import BASELINE_TEST_CLASSES
+from app.enums import BASELINE_TEST_CLASSES, NETWORK_TEST_CLASSES
 from app.reporting import remediation_snippets as snippets
 from app.reporting.i18n import t
 
@@ -107,6 +107,7 @@ _WEAK_HEADER_RE = re.compile(r"^Weak security header:\s*([a-z0-9-]+)", re.I)
 _COMPONENT_RE = re.compile(r"^Known-vulnerable version:\s*(.+?)\s*\(CVE-", re.I)
 _JS_LIBRARY_RE = re.compile(r"^Known-vulnerable JavaScript library:\s*(.+?)\s*$", re.I)
 _RETESTABLE = {tc.value for tc in BASELINE_TEST_CLASSES}
+_NETWORK = {tc.value for tc in NETWORK_TEST_CLASSES}
 
 
 def _first_sentence(text: str) -> str:
@@ -1084,6 +1085,11 @@ def _choose(f: dict, guide: dict | None, lang: str, stack: str) -> dict:
         return _engine(f, lang)
     if f["cve"]:
         return _component(f, lang)
+    if f.get("test_class") in _NETWORK and f["remediation"]:
+        # A port scan's finding says what to do about that service. The CWE
+        # guides are about a web application ("serve the page over HTTPS"),
+        # which a Telnet daemon or an open database port is not.
+        return _engine(f, lang)
     if p := _playbook(f, lang, stack):
         return p
     if guide is not None and f["severity"] != "info":
