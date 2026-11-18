@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowLeft, ListChecks, Radar, ShieldAlert, ShieldCheck, Smartphone, X } from "lucide-react";
+import { ArrowLeft, ListChecks, Network, Radar, ShieldAlert, ShieldCheck, Smartphone, X } from "lucide-react";
 import { useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
@@ -80,6 +80,9 @@ export function TargetPage() {
   // A mobile app is a file that was analysed, not an address: it has builds
   // where another target has scans, and no gate, ownership check or login.
   const app = t.type === "mobile_app";
+  // A network range has hosts, not an application: it passes the gate and is
+  // verified like another target, but has no login, catalog or web settings.
+  const range = t.type === "network_range";
 
   return (
     <div>
@@ -115,6 +118,7 @@ export function TargetPage() {
               )}
               <Badge tone="outline">
                 {app && <Smartphone />}
+                {range && <Network />}
                 {TARGET_TYPE[t.type]}
               </Badge>
               {app ? (
@@ -159,8 +163,8 @@ export function TargetPage() {
             : can("targets:read") && (
                 <>
                   <ScansPanel targetId={t.id} />
-                  <SchedulesPanel targetId={t.id} />
-                  <EarlierApkBuilds key={t.id} target={t} />
+                  <SchedulesPanel targetId={t.id} range={range} />
+                  {!range && <EarlierApkBuilds key={t.id} target={t} />}
                 </>
               )}
           {can("findings:read") && <FindingsPanel targetId={t.id} app={app} />}
@@ -174,10 +178,11 @@ export function TargetPage() {
           ) : (
             <>
               <GatePanel target={t} />
+              {range && <RangePanel />}
               <TargetVerificationPanel target={t} />
-              {can("targets:manage") && <TargetAuthPanel target={t} />}
+              {!range && can("targets:manage") && <TargetAuthPanel target={t} />}
               {can("targets:read") && <TargetScanSettingsPanel target={t} />}
-              {can("scans:run") && <CatalogPanel target={t} />}
+              {!range && can("scans:run") && <CatalogPanel target={t} />}
             </>
           )}
           {can("targets:manage") && (
@@ -210,6 +215,28 @@ function AppPanel() {
           Nothing is sent over the network for it, so there is no ownership check, authorization gate,
           scan or schedule. Its backends are tested as the project's web and API targets: the paths
           the app names can be sent to their Function Catalog from a build's analysis.
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
+/** What a network range target is, and why it has no login or catalog. */
+function RangePanel() {
+  return (
+    <Panel>
+      <PanelHeader eyebrow="Network range" title="How it is tested" />
+      <div className="space-y-2 px-3.5 py-3 text-xs text-fg-muted">
+        <p>
+          This target is a range of addresses. A scan finds the hosts in it, then asks each host
+          found on a list of TCP ports: a connection is opened, what the service says first is read
+          for a moment, and it is closed. Nothing is sent and no login is tried.
+        </p>
+        <p>
+          A range has no application, so there is no login, function catalog, Focus scan, crawl or
+          external engine for it. Scanning it needs <span className="font-medium text-fg">Allow port scans</span>{" "}
+          on the project, and <span className="font-medium text-fg">Allow private and internal addresses</span>{" "}
+          when the range is inside a private network.
         </p>
       </div>
     </Panel>

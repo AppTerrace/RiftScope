@@ -35,8 +35,10 @@ export interface RoleInfo {
 export type Criticality = "low" | "medium" | "high" | "critical";
 export type ProjectStatus = "draft" | "active" | "closed";
 /** "mobile_app" is an Android app: added by uploading its APK, analysed from
- *  that file, and never scanned over the network. */
-export type TargetType = "web_app" | "api" | "host" | "mobile_app";
+ *  that file, and never scanned over the network. "network_range" is a CIDR
+ *  (10.0.0.0/24): its `base_url` and `hostname` are that text, not a URL, and
+ *  it is scanned for its hosts and their services only. */
+export type TargetType = "web_app" | "api" | "host" | "mobile_app" | "network_range";
 export type TargetStatus = "draft" | "ready" | "retired";
 export type VerificationStatus =
   | "unverified"
@@ -81,6 +83,10 @@ export interface Project {
   allow_destructive: boolean;
   destructive_authorized_by: string | null;
   destructive_authorized_at: string | null;
+  /** The RoE authorizes scanning private, internal and loopback addresses. */
+  allow_private_ips: boolean;
+  /** The RoE authorizes a port scan of the targets' hosts. */
+  allow_port_scan: boolean;
   window_open: boolean;
   created_at: string;
 }
@@ -270,6 +276,8 @@ export type TestClass =
   | "api_exposure"
   | "client_scripts"
   | "host_header"
+  | "host_discovery"
+  | "network_services"
   | "nuclei"
   | "zap";
 
@@ -310,6 +318,8 @@ export interface Scan {
       /** The "crawl" entry only: paths handed to the per-page checks, and whether the page cap cut it short. */
       pages?: string[];
       truncated?: boolean;
+      /** The network checks of a range's scan only: the hosts discovery found. */
+      hosts?: string[];
     }
   >;
   requests_made: number;
@@ -400,6 +410,8 @@ export interface ScanPlan {
   crawl?: boolean;
   crawl_max_pages?: number;
   crawl_max_depth?: number;
+  /** The TCP ports a port scan asks (absent on a plan without one). */
+  ports?: number[];
 }
 
 export interface ScanRow extends Scan {

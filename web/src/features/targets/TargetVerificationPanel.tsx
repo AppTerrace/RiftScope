@@ -36,10 +36,13 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
   const qc = useQueryClient();
   const canVerify = can("targets:verify");
   const canManage = can("targets:manage");
+  // A range is many hosts: only a letter that names it speaks for all of them.
+  const range = target.type === "network_range";
   const ipHost = isIpHost(target.hostname);
-  const [method, setMethod] = useState<VerificationMethod>(
+  const [chosen, setMethod] = useState<VerificationMethod>(
     target.verification_method ?? (ipHost ? "signed_letter" : "dns_txt"),
   );
+  const method = range ? "signed_letter" : chosen;
   const fileRef = useRef<HTMLInputElement>(null);
 
   const instructions = useQuery({
@@ -120,16 +123,23 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
 
         {!verified && !pendingReview && canVerify && (
           <div className="space-y-3">
-            <Segmented<VerificationMethod>
-              label="Verification method"
-              value={method}
-              onChange={setMethod}
-              options={[
-                ...(ipHost ? [] : [{ value: "dns_txt" as const, label: "DNS TXT" }]),
-                { value: "well_known", label: "Well-known" },
-                { value: "signed_letter", label: "Letter" },
-              ]}
-            />
+            {range ? (
+              <p className="text-xs text-fg-muted">
+                A range is verified by a signed authorization letter that names it: a DNS record or a
+                file on one host says nothing about the others.
+              </p>
+            ) : (
+              <Segmented<VerificationMethod>
+                label="Verification method"
+                value={method}
+                onChange={setMethod}
+                options={[
+                  ...(ipHost ? [] : [{ value: "dns_txt" as const, label: "DNS TXT" }]),
+                  { value: "well_known", label: "Well-known" },
+                  { value: "signed_letter", label: "Letter" },
+                ]}
+              />
+            )}
 
             {instructions.isPending ? (
               <LoadingState label="Loading instructions" />
@@ -186,7 +196,7 @@ export function TargetVerificationPanel({ target }: { target: Target }) {
                 {uploadLetter.isPending && <LoadingState label="Uploading" />}
               </div>
             )}
-            {ipHost && (
+            {ipHost && !range && (
               <p className="text-2xs text-fg-subtle">DNS TXT isn't offered: a bare IP has no DNS name to hold the record.</p>
             )}
           </div>

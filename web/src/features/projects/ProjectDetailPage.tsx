@@ -186,6 +186,7 @@ export function ProjectDetailPage() {
 
           <RoePanel project={e} />
           <DestructiveAuthPanel project={e} />
+          <NetworkAuthPanel project={e} />
           <TrackerPanel projectId={e.id} />
         </div>
       </PageBody>
@@ -408,6 +409,78 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
             Authorized on <span className="text-fg">{absoluteTime(e.destructive_authorized_at)}</span>.
           </p>
         )}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+type NetworkGrant = "allow_private_ips" | "allow_port_scan";
+
+const NETWORK_GRANT: Record<NetworkGrant, { label: string; hint: string; on: string; off: string }> = {
+  allow_private_ips: {
+    label: "Allow private and internal addresses",
+    hint: "Needed to scan anything inside your own network: 10.x, 172.16–31.x, 192.168.x and loopback addresses.",
+    on: "Private and internal addresses allowed",
+    off: "Private and internal addresses no longer allowed",
+  },
+  allow_port_scan: {
+    label: "Allow port scans",
+    hint: "A scan may then ask a target's host on a list of TCP ports, and a network range can be scanned at all.",
+    on: "Port scans allowed",
+    off: "Port scans no longer allowed",
+  },
+};
+
+/** What the Rules of Engagement authorize on the network: addresses inside a
+ *  private network, and a port scan of the targets' hosts. Both are off until
+ *  a manager switches them on. */
+function NetworkAuthPanel({ project: e }: { project: Project }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const canManage = can("projects:manage");
+  const editable = canManage && e.status !== "closed";
+
+  const toggle = useMutation({
+    mutationFn: ({ grant, on }: { grant: NetworkGrant; on: boolean }) =>
+      api.patch<Project>(`/projects/${e.id}`, { [grant]: on }),
+    onSuccess: (_data, { grant, on }) => {
+      // Whether a target passes the gate, and what a scan may ask, depend on these.
+      invalidateProject(qc, e.id);
+      toast(on ? NETWORK_GRANT[grant].on : NETWORK_GRANT[grant].off, { tone: on ? "success" : "default" });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+
+  return (
+    <Panel>
+      <PanelHeader eyebrow="Authorization" title="Network" />
+      <PanelBody className="space-y-3">
+        <p className="text-sm text-fg-muted">
+          Both are off by default. Switch one on only when the signed RoE authorizes it.
+        </p>
+        {(Object.keys(NETWORK_GRANT) as NetworkGrant[]).map((grant) => (
+          <div
+            key={grant}
+            className="flex items-start justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2.5"
+          >
+            <span>
+              <span className="block text-sm text-fg">{NETWORK_GRANT[grant].label}</span>
+              <span className="mt-0.5 block text-xs text-fg-muted">{NETWORK_GRANT[grant].hint}</span>
+            </span>
+            <Switch
+              checked={e[grant]}
+              onCheckedChange={(on) => toggle.mutate({ grant, on })}
+              disabled={!editable || toggle.isPending}
+              aria-label={NETWORK_GRANT[grant].label}
+              className="mt-0.5"
+            />
+          </div>
+        ))}
+        {!canManage ? (
+          <p className="text-xs text-fg-subtle">Only a manager can change what is authorized on the network.</p>
+        ) : !editable ? (
+          <p className="text-xs text-fg-subtle">A closed project can&apos;t be changed.</p>
+        ) : null}
       </PanelBody>
     </Panel>
   );

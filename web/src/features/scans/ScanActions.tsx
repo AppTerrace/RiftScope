@@ -6,6 +6,7 @@ import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { toast } from "@/lib/toast";
 import type { Scan } from "@/lib/types";
+import { portsSpec } from "./ports";
 import { approvedToast, WAITING } from "./queue";
 
 /** Inline approve/reject actions, reused in the dashboard and detail. */
@@ -116,9 +117,9 @@ export function ScanActions({ scan, size = "sm" }: { scan: Scan; size?: "sm" }) 
 
 const ENDED = new Set(["completed", "failed", "killed", "cancelled"]);
 
-/** Plan the same scan again (same profile, intensity, engine and Focus scope).
- *  It is a new plan and waits for approval like any other. A destructive
- *  opt-in is never carried over: that choice is made fresh each time. */
+/** Plan the same scan again (same profile, intensity, engine, port scan and
+ *  Focus scope). It is a new plan and waits for approval like any other. A
+ *  destructive opt-in is never carried over: that choice is made fresh each time. */
 export function PlanAgainButton({ scan }: { scan: Scan }) {
   const qc = useQueryClient();
   const { can } = useAuth();
@@ -129,6 +130,9 @@ export function PlanAgainButton({ scan }: { scan: Scan }) {
         intensity: scan.intensity,
         use_nuclei: (scan.plan.test_classes ?? []).includes("nuclei"),
         use_zap: (scan.plan.test_classes ?? []).includes("zap"),
+        // A port scan asks the same ports again; for a network range they are the whole plan.
+        port_scan: (scan.plan.test_classes ?? []).includes("network_services"),
+        ...(scan.plan.ports?.length ? { ports: portsSpec(scan.plan.ports) } : {}),
         function_ids: (scan.plan.scoped_endpoints ?? []).map((ep) => ep.function_id),
       }),
     onSuccess: () => {

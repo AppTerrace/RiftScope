@@ -58,6 +58,9 @@ function entryLines(text: string): string[] {
  *  every line first (a dry run) so the preview shows exactly what will be added
  *  and what will be skipped.
  *
+ *  A network range is pasted the same way, as a CIDR per line; it has no
+ *  scheme, so none is asked.
+ *
  *  A mobile app has no address: it is added by uploading its APK, which is
  *  analysed on the spot and becomes a target named after the app's package. */
 export function AddTargetsDialog({ project }: { project: Project }) {
@@ -71,6 +74,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
   const navigate = useNavigate();
   const timer = useRef<number | undefined>(undefined);
   const mobile = type === "mobile_app";
+  const range = type === "network_range";
   const ent = useEntitlements();
   // A mobile app is analysed only with Enterprise or the Mobile add-on.
   const mobileNeeds = ent.needs("mobile");
@@ -160,7 +164,9 @@ export function AddTargetsDialog({ project }: { project: Project }) {
         description={
           mobile
             ? "Upload the app's APK. It is analysed here — never installed or run — and becomes a target named after its package."
-            : "Paste one target per line. Each starts unverified: nothing can act on it until ownership is proven."
+            : range
+              ? "Paste one range per line. Each starts unverified: nothing can act on it until a signed authorization letter that names it is approved."
+              : "Paste one target per line. Each starts unverified: nothing can act on it until ownership is proven."
         }
         footer={
           <>
@@ -215,7 +221,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
                 </Select>
               </div>
             </Field>
-            {!mobile && (
+            {!mobile && !range && (
             <div className="space-y-1.5">
               <div className="text-sm font-medium text-fg">Scheme for bare IPs and hosts</div>
               <Segmented<Scheme>
@@ -257,15 +263,23 @@ export function AddTargetsDialog({ project }: { project: Project }) {
           <>
           <Field
             id="bt-lines"
-            label="Targets"
-            hint="An IP, IP:port, hostname or full URL per line, optionally followed by a label. Lines starting with # are ignored."
+            label={range ? "Ranges" : "Targets"}
+            hint={
+              range
+                ? "One IPv4 range in CIDR form per line, optionally followed by a label: the network's own address, /22 or longer (at most 1024 addresses). Lines starting with # are ignored."
+                : "An IP, IP:port, hostname or full URL per line, optionally followed by a label. Lines starting with # are ignored."
+            }
           >
             <textarea
               id="bt-lines"
               rows={8}
               spellCheck={false}
               className={cn(inputClass, "h-auto min-h-40 resize-y py-2 font-mono text-xs leading-5")}
-              placeholder={"10.0.0.5  db-server\n10.0.0.6:8443\n203.0.113.9  Edge proxy\nhttps://api.example.com"}
+              placeholder={
+                range
+                  ? "10.0.0.0/24  Office LAN\n192.168.10.0/26"
+                  : "10.0.0.5  db-server\n10.0.0.6:8443\n203.0.113.9  Edge proxy\nhttps://api.example.com"
+              }
               value={text}
               onChange={(ev) => setText(ev.target.value)}
             />

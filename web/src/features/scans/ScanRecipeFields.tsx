@@ -7,23 +7,31 @@ import { cn } from "@/lib/cn";
 import { SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
 import type { ScanIntensity, ScanProfile, TestClass } from "@/lib/types";
 import type { ScanSettingsPayload } from "@/lib/types_ext";
-import type { RecipeDraft } from "./recipe";
+import { DEFAULT_PORTS } from "./ports";
+import { PortsField } from "./PortsField";
+import { draftPorts, withPortScan, type RecipeDraft } from "./recipe";
 
 /** The "what to run" part of a preset or a schedule: profile, intensity, an
  *  optional check selection, an optional rate, and Nuclei. Destructive testing
  *  is deliberately not here — it is decided per scan, never saved. What the
  *  edition lacks is marked, not refused: a recipe is saved as configuration,
- *  and the license is checked when a scan runs. */
+ *  and the license is checked when a scan runs.
+ *
+ *  `range` is for a target that is a network range: its scan is host discovery
+ *  and the services of the hosts found, so only the profile, the ports and the
+ *  rate are asked. */
 export function ScanRecipeFields({
   idPrefix,
   value,
   onChange,
   profiles = ["quick", "full", "focus"],
+  range = false,
 }: {
   idPrefix: string;
   value: RecipeDraft;
   onChange: (next: RecipeDraft) => void;
   profiles?: ScanProfile[];
+  range?: boolean;
 }) {
   // The check list comes from the server, so checks added later appear here too.
   const settings = useQuery({
@@ -42,21 +50,65 @@ export function ScanRecipeFields({
     set({ checks: cur.includes(id) ? cur.filter((c) => c !== id) : [...cur, id] });
   }
 
+  const portScan = value.options.port_scan === true;
+  const rateField = (
+    <Field
+      id={`${idPrefix}-rate`}
+      label={range ? "Connection attempts per second" : "Requests per second"}
+      hint={range ? "For the whole range. Leave empty for the configured rate." : "Leave empty for the intensity's configured rate."}
+      error={rateInvalid ? "Between 0.1 and 50" : undefined}
+    >
+      <Input
+        id={`${idPrefix}-rate`}
+        type="number"
+        min={0.1}
+        max={50}
+        step={0.5}
+        value={value.rate}
+        aria-invalid={rateInvalid}
+        onChange={(e) => set({ rate: e.target.value })}
+        placeholder="default"
+        className="w-28 font-mono text-xs"
+      />
+    </Field>
+  );
+  const profileField = (
+    <div>
+      <Label className="mb-1.5 block">Profile</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented<ScanProfile>
+          label="Scan profile"
+          value={value.profile}
+          onChange={(profile) => set({ profile })}
+          options={profiles.map((p) => ({ value: p, label: SCAN_PROFILE[p].label }))}
+        />
+        {profiles.includes("focus") && <EditionBadge feature="focus" />}
+      </div>
+      <p className="mt-1 text-xs text-fg-subtle">{SCAN_PROFILE[value.profile].hint}</p>
+    </div>
+  );
+
+  if (range) {
+    return (
+      <div className="space-y-3">
+        {profileField}
+        <p className="text-xs text-fg-muted">
+          Each run finds the hosts in the range, then asks each host found on these TCP ports. Nothing is
+          sent and no login is tried. Quick leaves out the lists of hosts and open ports.
+        </p>
+        <PortsField
+          id={`${idPrefix}-ports`}
+          value={draftPorts(value.options)}
+          onChange={(ports) => set({ options: withPortScan(value.options, ports) })}
+        />
+        {rateField}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
-      <div>
-        <Label className="mb-1.5 block">Profile</Label>
-        <div className="flex flex-wrap items-center gap-2">
-          <Segmented<ScanProfile>
-            label="Scan profile"
-            value={value.profile}
-            onChange={(profile) => set({ profile })}
-            options={profiles.map((p) => ({ value: p, label: SCAN_PROFILE[p].label }))}
-          />
-          {profiles.includes("focus") && <EditionBadge feature="focus" />}
-        </div>
-        <p className="mt-1 text-xs text-fg-subtle">{SCAN_PROFILE[value.profile].hint}</p>
-      </div>
+      {profileField}
       <div>
         <Label className="mb-1.5 block">Intensity</Label>
         <Segmented<ScanIntensity>
@@ -110,30 +162,12 @@ export function ScanRecipeFields({
             })}
           </div>
         )}
-        {custom && (value.checks?.length ?? 0) === 0 && !value.useNuclei && value.options.zap !== true && (
+        {custom && (value.checks?.length ?? 0) === 0 && !value.useNuclei && value.options.zap !== true && !portScan && (
           <p className="mt-2 text-xs text-danger">Select at least one check.</p>
         )}
       </div>
 
-      <Field
-        id={`${idPrefix}-rate`}
-        label="Requests per second"
-        hint="Leave empty for the intensity's configured rate."
-        error={rateInvalid ? "Between 0.1 and 50" : undefined}
-      >
-        <Input
-          id={`${idPrefix}-rate`}
-          type="number"
-          min={0.1}
-          max={50}
-          step={0.5}
-          value={value.rate}
-          aria-invalid={rateInvalid}
-          onChange={(e) => set({ rate: e.target.value })}
-          placeholder="default"
-          className="w-28 font-mono text-xs"
-        />
-      </Field>
+      {rateField}
 
       <div className="flex items-center gap-2 text-sm text-fg">
         <Switch
@@ -176,6 +210,26 @@ export function ScanRecipeFields({
         <span className="text-xs text-fg-subtle">
           bounded, same-origin; the caps are set in Scan configuration
         </span>
+      </div>
+
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-2 text-sm text-fg">
+          <Switch
+            checked={portScan}
+            // Stored as options, like the crawl; absent means off.
+            onCheckedChange={(on) => set({ options: withPortScan(value.options, on ? DEFAULT_PORTS : null) })}
+            aria-label="Include network services (port scan)"
+          />
+          <span>Include network services (port scan)</span>
+          <span className="text-xs text-fg-subtle">when the project authorizes port scans</span>
+        </div>
+        {portScan && (
+          <PortsField
+            id={`${idPrefix}-ports`}
+            value={draftPorts(value.options)}
+            onChange={(ports) => set({ options: withPortScan(value.options, ports) })}
+          />
+        )}
       </div>
     </div>
   );

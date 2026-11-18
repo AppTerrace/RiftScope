@@ -23,6 +23,8 @@ const project = (over: Partial<Project>): Project => ({
   allow_destructive: false,
   destructive_authorized_by: null,
   destructive_authorized_at: null,
+  allow_private_ips: false,
+  allow_port_scan: false,
   window_open: true,
   created_at: "2026-01-01T00:00:00Z",
   ...over,

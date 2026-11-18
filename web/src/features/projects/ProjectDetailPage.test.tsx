@@ -26,6 +26,8 @@ const project = (over: Partial<Project> = {}): Project => ({
   allow_destructive: false,
   destructive_authorized_by: null,
   destructive_authorized_at: null,
+  allow_private_ips: false,
+  allow_port_scan: false,
   window_open: true,
   created_at: "2026-01-01T00:00:00Z",
   ...over,
@@ -103,6 +105,98 @@ describe("ProjectDetailPage", () => {
       ),
     );
     expect(screen.getByRole("dialog", { name: "Close project?" })).toBeInTheDocument();
+  });
+});
+
+describe("ProjectDetailPage · what the RoE authorizes on the network", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** The project page with a PATCH that is applied and recorded. */
+  function serveGrants(initial: Project) {
+    let current = initial;
+    const sent: unknown[] = [];
+    const calls = stubApi((method, path, body) => {
+      if (path === "/projects/p1" && method === "PATCH") {
+        sent.push(body);
+        return (current = { ...current, ...(body as Partial<Project>) });
+      }
+      if (path === "/projects/p1" && method === "GET") return current;
+      if (path === "/projects/p1/targets") return [];
+      return undefined;
+    });
+    return { sent, calls };
+  }
+
+  it("switches port scans on with a PATCH, says so, and reads the project again", async () => {
+    const { sent, calls } = serveGrants(project());
+    renderPage(["projects:read", "projects:manage", "targets:read"]);
+    expect(await screen.findByRole("heading", { name: "Network" })).toBeInTheDocument();
+    const portScans = screen.getByRole("switch", { name: "Allow port scans" });
+    expect(portScans).not.toBeChecked();
+
+    await userEvent.click(portScans);
+    await vi.waitFor(() => expect(sent).toEqual([{ allow_port_scan: true }]));
+    await vi.waitFor(() => expect(screen.getByRole("switch", { name: "Allow port scans" })).toBeChecked());
+    expect(toastStore.getSnapshot()).toContainEqual(
+      expect.objectContaining({ title: "Port scans allowed", tone: "success" }),
+    );
+    // A target's gate depends on what the project allows.
+    await vi.waitFor(() => expect(count(calls, "GET /projects/p1/targets")).toBe(2));
+  });
+
+  it("switches private and internal addresses off with a PATCH of that field alone", async () => {
+    const { sent } = serveGrants(project({ allow_private_ips: true }));
+    renderPage(["projects:read", "projects:manage"]);
+    const internal = await screen.findByRole("switch", { name: "Allow private and internal addresses" });
+    expect(internal).toBeChecked();
+    await userEvent.click(internal);
+    await vi.waitFor(() => expect(sent).toEqual([{ allow_private_ips: false }]));
+    await vi.waitFor(() =>
+      expect(toastStore.getSnapshot()).toContainEqual(
+        expect.objectContaining({ title: "Private and internal addresses no longer allowed" }),
+      ),
+    );
+  });
+
+  it("does not wait for the RoE: a draft project without one can be changed", async () => {
+    serveGrants(project({ status: "draft", roe_document: null, roe_signed_by: "", roe_signed_on: null }));
+    renderPage(["projects:read", "projects:manage"]);
+    expect(await screen.findByRole("switch", { name: "Allow port scans" })).toBeEnabled();
+    // The destructive grant still does.
+    expect(screen.getByText("Complete the signed Rules of Engagement first.")).toBeInTheDocument();
+  });
+
+  it("shows someone who is not a manager what is allowed, and why they cannot change it", async () => {
+    const { sent } = serveGrants(project({ allow_port_scan: true }));
+    renderPage(["projects:read"]);
+    const portScans = await screen.findByRole("switch", { name: "Allow port scans" });
+    expect(portScans).toBeChecked();
+    expect(portScans).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Allow private and internal addresses" })).toBeDisabled();
+    expect(screen.getByText("Only a manager can change what is authorized on the network.")).toBeInTheDocument();
+    expect(sent).toEqual([]);
+  });
+
+  it("leaves a closed project as it is", async () => {
+    serveGrants(project({ status: "closed" }));
+    renderPage(["projects:read", "projects:manage"]);
+    const panel = within((await screen.findByRole("heading", { name: "Network" })).closest("section")!);
+    expect(panel.getByRole("switch", { name: "Allow port scans" })).toBeDisabled();
+    expect(panel.getByText("A closed project can't be changed.")).toBeInTheDocument();
+  });
+
+  it("says so when the change is refused, and leaves the switch where it was", async () => {
+    serve(project(), (method, path) =>
+      path === "/projects/p1" && method === "PATCH" ? apiError(409, "A closed project cannot be changed") : undefined,
+    );
+    renderPage(["projects:read", "projects:manage"]);
+    await userEvent.click(await screen.findByRole("switch", { name: "Allow port scans" }));
+    await vi.waitFor(() =>
+      expect(toastStore.getSnapshot()).toContainEqual(
+        expect.objectContaining({ title: "Couldn't update", description: "A closed project cannot be changed" }),
+      ),
+    );
+    expect(screen.getByRole("switch", { name: "Allow port scans" })).not.toBeChecked();
   });
 });
 

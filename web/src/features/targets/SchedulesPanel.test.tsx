@@ -192,4 +192,32 @@ describe("SchedulesPanel", () => {
     await userEvent.type(within(dialog).getByLabelText("Name"), "Weekly light");
     expect(within(dialog).getByRole("button", { name: "Create schedule" })).toBeEnabled();
   });
+
+  it("offers a port scan with its ports, and saves both as options", async () => {
+    renderPanel([], "u1");
+    await userEvent.click(await screen.findByRole("button", { name: /New schedule/ }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.type(dialog.getByLabelText("Name"), "Weekly perimeter");
+    // No ports to choose until a port scan is asked for.
+    expect(dialog.queryByRole("combobox", { name: "Ports" })).not.toBeInTheDocument();
+    await userEvent.click(dialog.getByRole("switch", { name: "Include network services (port scan)" }));
+    expect(dialog.getByRole("combobox", { name: "Ports" })).toHaveTextContent("Common ports");
+
+    // "Custom" with nothing listed cannot be saved.
+    await userEvent.click(dialog.getByRole("combobox", { name: "Ports" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Custom" }));
+    expect(dialog.getByRole("button", { name: "Create schedule" })).toBeDisabled();
+    await userEvent.type(dialog.getByRole("textbox", { name: "Custom port list" }), "22,80,8000-8100");
+    await userEvent.click(dialog.getByRole("button", { name: "Create schedule" }));
+
+    const posted = await vi.waitFor(() => {
+      const call = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+      expect(call).toBeDefined();
+      return JSON.parse(String(call![1]!.body));
+    });
+    expect(posted).toMatchObject({
+      name: "Weekly perimeter",
+      options: { port_scan: true, ports: "22,80,8000-8100" },
+    });
+  });
 });

@@ -1,4 +1,4 @@
-import { Braces, Globe, Server, Smartphone, type LucideIcon } from "lucide-react";
+import { Braces, Globe, Network, Server, Smartphone, type LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { TARGET_TYPE } from "@/lib/labels";
@@ -9,10 +9,11 @@ const ICON: Record<TargetType, LucideIcon> = {
   api: Braces,
   host: Server,
   mobile_app: Smartphone,
+  network_range: Network,
 };
 
-/** What kind of target it is — web app, API, host or mobile app — for a
- *  table's Type column. */
+/** What kind of target it is — web app, API, host, mobile app or network
+ *  range — for a table's Type column. */
 export function TargetTypeLabel({ type, className }: { type: TargetType; className?: string }) {
   const Icon = ICON[type];
   return (

@@ -3,6 +3,7 @@ import {
   Ban,
   Check,
   ChevronDown,
+  EthernetPort,
   ListChecks,
   Network,
   Radar,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import {
   Badge,
@@ -46,6 +48,8 @@ import type {
 } from "@/lib/types";
 import type { ScanSettingsPayload } from "@/lib/types_ext";
 import type { ScanPreset } from "@/lib/types_scans";
+import { DEFAULT_PORTS, portsFrom, portsProblem } from "./ports";
+import { PortsField } from "./PortsField";
 import { PresetPicker } from "./PresetPicker";
 import { approvedToast } from "./queue";
 
@@ -98,6 +102,12 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
   const [rate, setRate] = useState("");
   // Opt in to a bounded same-origin crawl; a Focus scan stays on its functions.
   const [crawl, setCrawl] = useState(false);
+  // Opt in to a port scan of the target's host, and the ports it asks.
+  const [portScan, setPortScan] = useState(false);
+  const [ports, setPorts] = useState<string>(DEFAULT_PORTS);
+  // A network range has hosts, not an application: its scan is host discovery
+  // and the services of the hosts found, whatever else is asked.
+  const range = target.type === "network_range";
 
   // What the edition includes. Unknown counts as included: the server decides.
   const ent = useEntitlements();
@@ -135,6 +145,12 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     enabled: open,
   });
   const destructiveAuthorized = project.data?.allow_destructive ?? false;
+  // A port scan needs the project's authorization, as a destructive scan does.
+  const portScanAuthorized = project.data?.allow_port_scan ?? false;
+  // Known to be off (not merely still loading): said, with where to change it.
+  const portScanRefused = project.data !== undefined && !portScanAuthorized;
+  const withPortScan = portScan && portScanAuthorized;
+  const portsMissing = (range || withPortScan) && portsProblem(ports) !== "";
 
   const engines = useQuery({
     queryKey: ["scan-engines"],
@@ -166,21 +182,30 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setFunctionIds(profile === "focus" && catalog.data ? catalog.data.map((f) => f.id) : []);
   }
 
+  const rateBody = rateNumber !== null && !rateInvalid ? { rate_per_second: rateNumber } : {};
   const plan = useMutation({
     mutationFn: () =>
-      api.post<Scan>(`/targets/${target.id}/scans`, {
-        profile,
-        intensity,
-        function_ids: profile === "focus" ? functionIds : [],
-        destructive: destructive && destructiveAuthorized && destructiveLicensed,
-        use_nuclei: withNuclei,
-        use_zap: withZap,
-        // Only sent when the selection differs from the preset, so an ordinary
-        // scan keeps following the intensity.
-        ...(customChecks ? { checks: selectedChecks } : {}),
-        ...(rateNumber !== null && !rateInvalid ? { rate_per_second: rateNumber } : {}),
-        crawl: crawl && profile !== "focus",
-      }),
+      api.post<Scan>(
+        `/targets/${target.id}/scans`,
+        range
+          ? // Only these matter for a range; the plan is the same whatever else is said.
+            { profile, ports: ports.trim(), ...rateBody }
+          : {
+              profile,
+              intensity,
+              function_ids: profile === "focus" ? functionIds : [],
+              destructive: destructive && destructiveAuthorized && destructiveLicensed,
+              use_nuclei: withNuclei,
+              use_zap: withZap,
+              // Only sent when the selection differs from the preset, so an ordinary
+              // scan keeps following the intensity.
+              ...(customChecks ? { checks: selectedChecks } : {}),
+              ...rateBody,
+              crawl: crawl && profile !== "focus",
+              port_scan: withPortScan,
+              ports: withPortScan ? ports.trim() : null,
+            },
+      ),
     onSuccess: (s) => {
       setScan(s);
       setPhase("review");
@@ -240,6 +265,8 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setCustomChecks(null);
     setRate("");
     setCrawl(false);
+    setPortScan(false);
+    setPorts(DEFAULT_PORTS);
     setSyncedPool("");
     plan.reset();
   }
@@ -256,6 +283,9 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
     setUseNuclei(p.use_nuclei && nucleiLicensed);
     setCrawl(p.options?.crawl === true);
     setUseZap(p.options?.zap === true && zapLicensed);
+    // Without the project's authorization the switch stays off (withPortScan).
+    setPortScan(p.options?.port_scan === true);
+    setPorts(portsFrom(p.options?.ports));
     // Show what the preset changed from the plain intensity.
     setAdvanced(p.checks !== null || p.rate_per_second !== null);
   }
@@ -275,7 +305,7 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
   const focusUnselected = profile === "focus" && functionIds.length === 0;
   const focusBlocked = profile === "focus" && !focusLicensed;
 
-  const nothingToRun = selectedChecks.length === 0 && !withNuclei && !withZap;
+  const nothingToRun = !range && selectedChecks.length === 0 && !withNuclei && !withZap && !withPortScan;
 
   const blocked = plan.error instanceof ApiError && plan.error.status === 409;
   const blockReasons = blocked ? errorReasons(plan.error) : [];
@@ -336,7 +366,9 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
                   focusBlocked ||
                   authBlocked ||
                   nothingToRun ||
-                  rateInvalid
+                  rateInvalid ||
+                  portsMissing ||
+                  (range && portScanRefused)
                 }
                 onClick={() => plan.mutate()}
               >
@@ -361,6 +393,26 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
             canApprove={canApprove}
             needsOther={needsOther}
           />
+        ) : range ? (
+          <RangeScanForm
+            projectId={target.project_id}
+            refused={portScanRefused}
+            profile={profile}
+            setProfile={setProfile}
+            ports={ports}
+            setPorts={setPorts}
+            rate={rate}
+            setRate={setRate}
+            rateInvalid={rateInvalid}
+            defaultRate={defaultRate}
+          >
+            {blocked && (
+              <PlanRefusal
+                title={gateRefused ? "The gate refused this scan" : "This scan was not planned"}
+                reasons={blockReasons}
+              />
+            )}
+          </RangeScanForm>
         ) : (
           <div className="space-y-4">
             <PresetPicker onPick={applyPreset} />
@@ -604,6 +656,36 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
               </div>
             )}
 
+            <div className="rounded-[var(--radius-md)] border border-border p-3">
+              <div className="flex items-start gap-2.5">
+                <Switch
+                  checked={withPortScan}
+                  onCheckedChange={setPortScan}
+                  disabled={!canApprove || !portScanAuthorized}
+                  aria-label="Include network services (port scan)"
+                  className="mt-0.5"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
+                    <EthernetPort className="size-3.5 text-fg-muted" /> Include network services (port scan)
+                  </span>
+                  <span className="mt-1 block text-xs text-fg-muted">
+                    For each listed TCP port of this target&apos;s host a connection is opened, what the
+                    service says first is read for a moment, and it is closed. Nothing is sent and no
+                    login is tried. Reports the open ports, services that should not be reachable
+                    (Telnet, FTP, databases, remote desktop, container control ports) and
+                    known-vulnerable versions a service announces.
+                  </span>
+                  {portScanRefused && <PortScanNotAuthorized projectId={target.project_id} className="mt-1.5" />}
+                </span>
+              </div>
+              {withPortScan && (
+                <div className="mt-3 border-t border-border pt-3">
+                  <PortsField id="scan-ports" value={ports} onChange={setPorts} />
+                </div>
+              )}
+            </div>
+
             <DestructiveOptIn
               authorized={destructiveAuthorized}
               licensed={destructiveLicensed}
@@ -628,6 +710,127 @@ export function RunScanDialog({ target, trigger }: { target: Target; trigger: Re
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Said where a port scan is offered but the project has not authorized one. */
+function PortScanNotAuthorized({ projectId, className }: { projectId: string; className?: string }) {
+  return (
+    <span className={cn("flex items-start gap-1.5 text-xs text-fg-subtle", className)}>
+      <Ban className="mt-0.5 size-3 shrink-0" aria-hidden />
+      <span>
+        Not authorized for this project — switch on Allow port scans in{" "}
+        <Link to={`/projects/${projectId}`} className="text-fg-muted underline hover:text-fg">
+          the project
+        </Link>
+        .
+      </span>
+    </span>
+  );
+}
+
+const RANGE_PROFILE_HINT: Record<"quick" | "full", string> = {
+  quick: "Report High/Critical findings only; the lists of hosts and of open ports are left out",
+  full: "Report findings at every severity, with the lists of hosts and of open ports",
+};
+
+/** What is asked for a scan of a network range: the profile, the ports and the
+ *  rate. Intensity, checks, the crawl, the engines, Focus and destructive tests
+ *  are about an application, and a range has none. */
+function RangeScanForm({
+  projectId,
+  refused,
+  profile,
+  setProfile,
+  ports,
+  setPorts,
+  rate,
+  setRate,
+  rateInvalid,
+  defaultRate,
+  children,
+}: {
+  projectId: string;
+  /** The project has not authorized port scans, so the range cannot be scanned. */
+  refused: boolean;
+  profile: ScanProfile;
+  setProfile: (p: ScanProfile) => void;
+  ports: string;
+  setPorts: (p: string) => void;
+  rate: string;
+  setRate: (r: string) => void;
+  rateInvalid: boolean;
+  defaultRate: number | null;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1.5 rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3 text-xs text-fg-muted">
+        <p>
+          <span className="font-medium text-fg">Host discovery.</span> Each address of the range is
+          asked for a TCP connection on ports 22, 80, 135, 443, 445 and 3389. An address that accepts
+          or refuses any of them is taken as a host. A host that drops them all is not found; ICMP is
+          not used.
+        </p>
+        <p>
+          <span className="font-medium text-fg">Network services.</span> Each host found is then asked
+          on the ports chosen below: a connection is opened, what the service says first is read for a
+          moment, and it is closed. Nothing is sent and no login is tried.
+        </p>
+      </div>
+
+      {refused && (
+        <div className="rounded-[var(--radius-md)] border border-dashed border-border-strong/60 bg-bg-subtle p-3">
+          <PortScanNotAuthorized projectId={projectId} />
+        </div>
+      )}
+
+      <div>
+        <Label className="mb-2 block">Profile</Label>
+        <Segmented<ScanProfile>
+          label="Scan profile"
+          value={profile}
+          onChange={setProfile}
+          options={(["quick", "full"] as ScanProfile[]).map((p) => ({ value: p, label: SCAN_PROFILE[p].label }))}
+        />
+        <p className="mt-1.5 text-xs text-fg-subtle">{RANGE_PROFILE_HINT[profile === "quick" ? "quick" : "full"]}</p>
+      </div>
+
+      <PortsField id="scan-ports" value={ports} onChange={setPorts} />
+
+      <div>
+        <Label htmlFor="scan-rate" className="mb-1.5 block">
+          Connection attempts per second
+        </Label>
+        <div className="flex items-center gap-2.5">
+          <div className="w-24 shrink-0">
+            <Input
+              id="scan-rate"
+              type="number"
+              min={0.1}
+              max={50}
+              step={0.5}
+              value={rate}
+              aria-invalid={rateInvalid}
+              onChange={(e) => setRate(e.target.value)}
+              placeholder={defaultRate !== null ? String(defaultRate) : "default"}
+              className="font-mono text-xs"
+            />
+          </div>
+          <span className={cn("text-xs", rateInvalid ? "text-danger" : "text-fg-subtle")}>
+            {rateInvalid
+              ? "Between 0.1 and 50"
+              : "For the whole range. Leave empty for the configured rate; lower it for a fragile network."}
+          </span>
+        </div>
+      </div>
+
+      {children}
+
+      <p className="border-t border-border pt-3 font-mono text-2xs text-fg-subtle uppercase">
+        Non-destructive · TCP connections only · nothing is sent · scope-enforced · awaits your approval
+      </p>
+    </div>
   );
 }
 
@@ -670,6 +873,9 @@ function PlanReview({
 }) {
   const checks = scan.plan.test_classes ?? [];
   const destructiveClasses = scan.plan.destructive_classes ?? [];
+  // A range's plan: its intensity says nothing, its ports do, and what it
+  // counts are connection attempts.
+  const range = checks.includes("host_discovery");
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -687,12 +893,16 @@ function PlanReview({
 
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-md)] border border-border bg-border">
         <Stat label="Profile" value={SCAN_PROFILE[scan.profile].label} />
-        <Stat label="Intensity" value={SCAN_INTENSITY[scan.intensity].label} />
+        {range ? (
+          <Stat label="Ports per host" value={String(scan.plan.ports?.length ?? "—")} />
+        ) : (
+          <Stat label="Intensity" value={SCAN_INTENSITY[scan.intensity].label} />
+        )}
         <Stat
-          label="Est. requests"
+          label={range ? "Est. attempts" : "Est. requests"}
           value={`≤ ${scan.plan.estimated_requests ?? "—"}`}
         />
-        <Stat label="Rate" value={`${scan.plan.rate_per_second ?? "—"} req/s`} />
+        <Stat label="Rate" value={`${scan.plan.rate_per_second ?? "—"} ${range ? "attempts/s" : "req/s"}`} />
       </div>
 
       <div className="flex flex-wrap gap-1">

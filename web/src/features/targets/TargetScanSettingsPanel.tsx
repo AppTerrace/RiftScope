@@ -50,12 +50,15 @@ function parseHeaderLines(text: string): { headers: Record<string, string>; erro
 
 /** What every scan of this one target must respect: paths to leave alone, a
  *  rate ceiling, extra request headers, and whether its certificate is accepted
- *  unverified. Everyone who sees the target sees these; managers change them. */
+ *  unverified. Everyone who sees the target sees these; managers change them.
+ *  A network range has no paths, headers or certificate: only the rate ceiling
+ *  applies to it. */
 export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
   const { can } = useAuth();
   const qc = useQueryClient();
   const canManage = can("targets:manage");
   const saved = target.scan_settings;
+  const range = target.type === "network_range";
 
   const [form, setForm] = useState<FormState>(() => toForm(saved));
   // Re-seed when the stored settings change (saved here or elsewhere); the key
@@ -93,7 +96,10 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["target", target.id] });
       qc.invalidateQueries({ queryKey: ["audit", "target", target.id] });
-      toast("Scan settings saved", { tone: "success", description: "They apply to the next scan, retest and test login." });
+      toast("Scan settings saved", {
+        tone: "success",
+        description: range ? "They apply to the next scan." : "They apply to the next scan, retest and test login.",
+      });
     },
     onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
   });
@@ -113,9 +119,12 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
       />
       <div className="space-y-4 px-3.5 py-3">
         <p className="text-xs text-fg-muted">
-          What every scan of this target must respect. A retest and a test login follow them too.
+          {range
+            ? "What every scan of this range must respect. Paths, request headers and certificates are about an application, and a range has none."
+            : "What every scan of this target must respect. A retest and a test login follow them too."}
         </p>
 
+        {!range && (
         <Field
           id="ts-excluded"
           label="Excluded paths"
@@ -134,11 +143,16 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
             onChange={(e) => set("excluded", e.target.value)}
           />
         </Field>
+        )}
 
         <Field
           id="ts-rate"
-          label="Maximum requests per second"
-          hint="Caps every plan's rate for this target (and Nuclei's). Empty = no ceiling."
+          label={range ? "Maximum connection attempts per second" : "Maximum requests per second"}
+          hint={
+            range
+              ? "Caps every plan's rate for the whole range. Empty = no ceiling."
+              : "Caps every plan's rate for this target (and Nuclei's). Empty = no ceiling."
+          }
           error={rateError}
         >
           <div className="w-28">
@@ -158,6 +172,8 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
           </div>
         </Field>
 
+        {!range && (
+        <>
         <Field
           id="ts-headers"
           label="Extra request headers"
@@ -207,6 +223,8 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
             </span>
           </div>
         </div>
+        </>
+        )}
 
         {canManage && (
           <div className="flex flex-wrap items-center gap-2 pt-1">

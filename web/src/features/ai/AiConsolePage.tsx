@@ -848,9 +848,10 @@ function computeOptions(
   }
   if (selected.subject_type === "project")
     return (projects ?? []).map((e) => ({ id: e.id, label: e.name }));
-  // A mobile app is not scanned: there is no scan to plan for it.
+  // A mobile app is not scanned, and a network range's plan is fixed (its
+  // hosts, then their services): there is no scan to propose for either.
   return (targets ?? [])
-    .filter((t) => t.type !== "mobile_app")
+    .filter((t) => t.type !== "mobile_app" && t.type !== "network_range")
     .map((t) => ({ id: t.id, label: t.label || t.hostname }));
 }
 

@@ -218,3 +218,86 @@ describe("scan detail · the findings of a run", () => {
     expect(within(dialog).queryByRole("navigation", { name: "Pagination" })).not.toBeInTheDocument();
   });
 });
+
+describe("scan detail · a network range's scan", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const tcp = (seq: number, port: number, over: Partial<ScanRequest>): ScanRequest => ({
+    ...request(seq),
+    check: "host_discovery",
+    method: "TCP",
+    url: `tcp://10.0.0.5:${port}`,
+    ...over,
+  });
+  const LOG = [
+    tcp(1, 22, { status: 0, reasons: [] }),
+    tcp(2, 80, { status: null, reasons: ["closed"] }),
+    tcp(3, 443, { status: null, reasons: ["no answer"] }),
+    tcp(4, 445, { allowed: false, status: null, reasons: ["10.0.0.5 is outside the authorized scope"] }),
+  ];
+  const RANGE_SCAN = {
+    ...SCAN,
+    status: "completed",
+    finished_at: "2026-10-27T12:05:00Z",
+    findings_total: 2,
+    plan: { test_classes: ["host_discovery", "network_services"], ports: [22, 80, 443] },
+    engines: {
+      host_discovery: { available: true, requests: 1524, findings: 1, detail: "", complete: true, hosts: ["10.0.0.5", "10.0.0.9"] },
+      // No host answered on a listed port: nothing was reused, nothing fetched.
+      network_services: { available: true, requests: 0, findings: 1, detail: "", complete: true, hosts: ["10.0.0.5", "10.0.0.9"] },
+    },
+  } as unknown as Scan;
+
+  function open() {
+    stubApi((_method, path) => {
+      if (path === "/scans/s1") return RANGE_SCAN;
+      if (path.startsWith("/scans/s1/requests")) return serve(LOG, path);
+      if (path === "/scans/s1/findings")
+        return [
+          { ...finding(1), title: "Telnet is reachable", endpoint: "10.0.0.5:23/tcp", param: "tcp/23:telnet" },
+          { ...finding(2), title: "2 host(s) answer in 10.0.0.0/24", endpoint: "10.0.0.0/24", param: "hosts" },
+        ];
+      return undefined;
+    });
+    renderApp(<ScanDetailDialog scan={RANGE_SCAN} open onOpenChange={() => {}} />, { permissions: ["targets:read"] });
+    return screen.findByRole("dialog");
+  }
+
+  it("names its two checks and says how many hosts were found and asked", async () => {
+    const dialog = within(await open());
+    const discovery = await dialog.findByRole("button", { name: /^Host discovery/ });
+    expect(discovery).toHaveTextContent("2 hosts found");
+    expect(within(discovery).getByTitle("10.0.0.5, 10.0.0.9")).toBeInTheDocument();
+    const services = dialog.getByRole("button", { name: /^Network services/ });
+    expect(services).toHaveTextContent("2 hosts asked");
+    // That is about a page a web check shares; a port scan fetches none.
+    expect(services).not.toHaveTextContent("reused the page already fetched");
+  });
+
+  it("logs a connection attempt by its host and port, and how it ended, not as a failed request", async () => {
+    const dialog = within(await open());
+    const row = async (port: number) => (await dialog.findByTitle(`tcp://10.0.0.5:${port}`)).parentElement!;
+
+    const accepted = await row(22);
+    expect(accepted).toHaveTextContent("TCP 10.0.0.5:22");
+    expect(within(accepted).getByText("open")).toHaveClass("text-fg");
+    // A refused connection is an answer: said once, and not in the colour of an error.
+    const refused = await row(80);
+    expect(within(refused).getByText("closed")).toHaveClass("text-fg-muted");
+    expect(within(refused).getAllByText("closed")).toHaveLength(1);
+    const silent = await row(443);
+    expect(within(silent).getByText("no answer")).toHaveClass("text-fg-subtle");
+    expect(silent).not.toHaveTextContent("error");
+    // One the scope refused is still a refusal.
+    const blocked = await row(445);
+    expect(within(blocked).getByText("blocked")).toHaveClass("text-danger");
+    expect(within(blocked).getByText(/outside the authorized scope/)).toHaveClass("text-danger");
+  });
+
+  it("lists its findings at a host, a port or the range, as written", async () => {
+    const dialog = within(await open());
+    expect(await dialog.findByText("CWE-693 · 10.0.0.5:23/tcp")).toBeInTheDocument();
+    expect(dialog.getByText("CWE-693 · 10.0.0.0/24")).toBeInTheDocument();
+    expect(dialog.queryByText(/\?tcp\/|\?hosts/)).not.toBeInTheDocument();
+  });
+});
