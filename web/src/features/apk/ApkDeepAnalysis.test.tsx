@@ -155,6 +155,16 @@ describe("the endpoints an app names", () => {
     await userEvent.click(await within(own).findByRole("button", { name: "Send to its catalog" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toEqual({ target_id: "t-api", host: "api.example.test", include_host: true, include_relative: false });
+
+    // From there to the attack on that backend: the target's own scan dialog,
+    // where a plan is made and approved before anything is sent.
+    expect(within(own).getByRole("link", { name: "Attack scan" })).toHaveAttribute(
+      "href",
+      "/projects/p1/targets/t-api?scan=attack",
+    );
+    // A host that is not a target of the project is not attacked from here.
+    const other = within(section).getAllByRole("listitem").filter((li) => li !== own);
+    for (const li of other) expect(within(li).queryByRole("link", { name: "Attack scan" })).not.toBeInTheDocument();
   });
 
   it("lets another host's paths, or the API client's, be tested on a target a person picks", async () => {
@@ -191,6 +201,7 @@ describe("the endpoints an app names", () => {
     const { unmount } = renderApp(<ApkEndpoints analysis={analysis()} />, { permissions: ["findings:read"] });
     expect(screen.getByText("api.example.test")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send to its catalog" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Attack scan" })).not.toBeInTheDocument();
     expect(calls).toEqual([]);
     unmount();
 

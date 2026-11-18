@@ -181,10 +181,14 @@ class RunState:
     # forms left alone, a login that began to refuse.
     notes: dict[str, list[str]] = field(default_factory=dict)
 
-    def claim(self, test_class: DestructiveClass, key: tuple[str, ...], limit: int) -> bool:
+    def claim(
+        self, test_class: DestructiveClass, key: tuple[str, ...], limit: int, kind: str = ""
+    ) -> bool:
         """Whether ``key`` is this class's to attack now: not attacked before
-        in this run, and the run's allowance for the class not yet spent."""
-        seen = self.done.setdefault(test_class.value, set())
+        in this run, and the run's allowance for the class not yet spent.
+        ``kind`` names an allowance of its own beside the class's first (a
+        sign-in function of an API beside a login form)."""
+        seen = self.done.setdefault(f"{test_class.value} {kind}".strip(), set())
         if key in seen:
             return False
         if len(seen) >= limit:
@@ -465,10 +469,13 @@ def _points(
 # ── Reading an answer against the page as it is ──────────────────────────────
 
 _PIECES = re.compile(r"(?<=>)|\n")
+# An API's answer is one line of JSON: its pieces are its members.
+_JSON_PIECES = re.compile(r"(?<=[,{\[])|(?=[}\]])|\n")
 
 
 def _pieces(text: str) -> Counter[str]:
-    return Counter(p.strip() for p in _PIECES.split(text) if p.strip())
+    pieces = _JSON_PIECES if text.lstrip()[:1] in ("{", "[") else _PIECES
+    return Counter(p.strip() for p in pieces.split(text) if p.strip())
 
 
 def _written_back(body: str, sent: str, plain: str) -> str:

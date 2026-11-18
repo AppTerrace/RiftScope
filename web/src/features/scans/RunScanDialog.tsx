@@ -85,17 +85,29 @@ const PRESET: Record<ScanIntensity, TestClass[]> = {
 };
 const BASELINE = PRESET.thorough;
 
-export function RunScanDialog({ target, trigger }: { target: Target; trigger: React.ReactNode }) {
+export function RunScanDialog({
+  target,
+  trigger,
+  attack = false,
+}: {
+  target: Target;
+  trigger: React.ReactNode;
+  /** Opened from an app's analysis to attack its backend: the dialog starts
+   *  open, on a Focus scan of the approved functions with the destructive
+   *  checks asked for. Nothing is planned until the tester says so, and the
+   *  project's authorization and the reviewer's approval stand as ever. */
+  attack?: boolean;
+}) {
   const { can, user } = useAuth();
   const qc = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(attack);
   const [phase, setPhase] = useState<Phase>("configure");
-  const [profile, setProfile] = useState<ScanProfile>("full");
+  const [profile, setProfile] = useState<ScanProfile>(attack ? "focus" : "full");
   const [intensity, setIntensity] = useState<ScanIntensity>("active");
   const [scan, setScan] = useState<Scan | null>(null);
   const [note, setNote] = useState("");
   const [functionIds, setFunctionIds] = useState<string[]>([]);
-  const [destructive, setDestructive] = useState(false);
+  const [destructive, setDestructive] = useState(attack);
   // Advanced: a custom check selection (null = the intensity's preset) and rate.
   const [advanced, setAdvanced] = useState(false);
   const [customChecks, setCustomChecks] = useState<TestClass[] | null>(null);
@@ -1012,8 +1024,11 @@ function DestructiveOptIn({
             Attacks run on top of the baseline: SQL and command injection on the target&apos;s
             parameters and forms, default passwords on its login, script files sent to its upload
             forms (they stay on the target), and Nuclei templates that post or are marked
-            intrusive. Still scope-, window- and kill-switch-enforced, and a reviewer must approve
-            the plan.
+            intrusive. A Focus scan also attacks its approved functions as an API&apos;s — a
+            mobile app&apos;s backend: injection in the placeholders of a path, default passwords
+            on a sign-in function, and who is answered (without the session, for another
+            account&apos;s object numbers, with a forged token). Still scope-, window- and
+            kill-switch-enforced, and a reviewer must approve the plan.
           </span>
         </span>
       </div>

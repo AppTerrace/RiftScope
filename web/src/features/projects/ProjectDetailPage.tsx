@@ -383,7 +383,8 @@ function DestructiveAuthPanel({ project: e }: { project: Project }) {
       <PanelBody className="space-y-3">
         <p className="text-sm text-fg-muted">
           Attacks on the target (SQL and command injection, default passwords on its login, script
-          files sent to its upload forms, Nuclei templates marked intrusive) are off by default.
+          files sent to its upload forms, Nuclei templates marked intrusive, and on an API&apos;s
+          functions who is answered for whose objects) are off by default.
           Enable only when the signed RoE authorizes destructive testing — each scan still opts in
           and a reviewer approves the plan.
         </p>

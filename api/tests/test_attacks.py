@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.enums import Confidence, DestructiveClass, Severity, TargetAuthKind
-from app.scanning import attacks, destructive, markup
+from app.scanning import api_attacks, attacks, destructive, markup
 from app.scanning.auth import AuthSession, AuthSpec
 from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
@@ -52,7 +52,8 @@ def quick_pauses(monkeypatch) -> None:
 
 def test_every_destructive_class_of_this_build_does_something() -> None:
     assert all(destructive.is_implemented(d) for d in DestructiveClass)
-    assert set(attacks.RUN_BOUND) == set(DestructiveClass)
+    # Each is bounded, on pages or on an API's functions (test_api_attacks.py).
+    assert set(attacks.RUN_BOUND) | api_attacks.API_ONLY == set(DestructiveClass)
 
 
 def test_a_class_a_deployment_leaves_out_is_a_stub_again(monkeypatch) -> None:
@@ -230,7 +231,8 @@ def test_a_class_stays_inside_what_the_plan_counted_for_it() -> None:
             before = len(target.requests)
             _run(test_class, client, target.url + "/")
             sent = len(target.requests) - before
-            assert sent <= attacks.page_reads(1) + attacks.RUN_BOUND[test_class], test_class
+            bound = destructive.request_bound(test_class)
+            assert sent <= attacks.page_reads(1) + bound, test_class
 
 
 def test_the_request_budget_ends_a_class_and_keeps_what_it_found() -> None:

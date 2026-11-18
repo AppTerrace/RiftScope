@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ArrowLeft, ListChecks, Network, Radar, ShieldAlert, ShieldCheck, Smartphone, X } from "lucide-react";
 import { useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { PageBody } from "@/components/layout/PageHeader";
 import {
@@ -39,6 +39,8 @@ import { TargetVerificationPanel } from "./TargetVerificationPanel";
  *  and everything that has happened to it (scans, findings, audit trail). */
 export function TargetPage() {
   const { projectId = "", targetId = "" } = useParams();
+  const [params] = useSearchParams();
+  const attack = params.get("scan") === "attack";
   const { can } = useAuth();
   const navigate = useNavigate();
 
@@ -142,6 +144,8 @@ export function TargetPage() {
           {t.actionable && can("scans:run") && (
             <RunScanDialog
               target={t}
+              // From an app's analysis: "attack this backend" (ApkEndpoints).
+              attack={attack}
               trigger={
                 <DialogPrimitive.Trigger asChild>
                   <Button variant="primary">

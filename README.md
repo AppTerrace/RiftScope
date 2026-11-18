@@ -667,6 +667,19 @@ approved scan, a schedule) is checked again when it starts.
   requests each of them once). Requests only ever go to the target's own
   verified address.
 
+  **Attacking the app's backend**: beside a host that is a target of the
+  project stands **Attack scan**. It opens that target's scan dialog on a
+  Focus scan of its approved functions with the destructive checks asked for,
+  and from there it is a scan like any other: the gate of the *backend* target
+  (ownership verified, RoE on file, inside the window), the project's **Allow
+  destructive scans**, a plan that says what will be sent and what it does to
+  the target, and a person's approval before the first request. The app's
+  paths are then attacked as an API's functions — injection in the
+  placeholders of a path, default passwords on its sign-in, who is answered
+  without a session, for another account's objects and with a forged token
+  (see **Destructive classes**, *On an API's functions*). Nothing is ever sent
+  to a host the app merely names, and the app itself is still only read.
+
   **APK rules** (`api/app/apk/rules.py`): each finding comes from one rule,
   and a rule's CWE and OWASP Mobile category are data. On **System → Scan
   configuration → APK rules** an admin can change either, switch a rule off,
@@ -676,7 +689,8 @@ approved scan, a schedule) is checked again when it starts.
 
   What it is not: no decompilation or data-flow analysis (a code finding names
   a class to read, with a confidence, not a proven exploit), no dynamic
-  analysis, native code is searched for strings only, and an App Bundle
+  analysis (the app is never installed or run: what is attacked is its
+  backend), native code is searched for strings only, and an App Bundle
   (`.aab`) or split set must be turned into an APK first. iOS apps are not
   supported. The checks' advice is in English.
 - **Crawl** *(done)*: a scan can opt in to a bounded, same-origin crawl — GET
@@ -734,6 +748,44 @@ approved scan, a schedule) is checked again when it starts.
   finding is the one kept. A deployment whose RoE covers less registers
   `destructive.not_implemented` for a class; one whose RoE covers more
   registers its own function (`scanning/destructive.py`).
+
+  **On an API's functions** (`scanning/api_attacks.py`): a page shows forms
+  and links, and an API shows neither — what a mobile app talks to is a list
+  of functions, and a path with a placeholder (`/users/{id}/orders`) is not an
+  address a page check can ask for. A Focus scan with both keys therefore
+  attacks each approved function as what it is, the placeholders of its path
+  filled in (a number for `{id}`, a UUID for `{uuid}`, a word for `{slug}`):
+  - *Active SQL injection* and *command injection* in each placeholder and
+    each query parameter of a function that is read (GET), with the same
+    conditions, pauses and echoes as a form's field, out of the same
+    allowance for the run. A JSON answer is compared member by member.
+  - *Brute force* on a function that signs in (`POST /auth/login`, `/token`,
+    `/session`…, not one that refreshes, registers or resets): the same dozen
+    default credentials, as JSON (as a form where JSON is refused), sent by
+    someone who is not signed in. A sign-in that answers every attempt alike
+    with no word of a wrong password reads its credentials from names the
+    scan does not know, and the stage says so rather than calling it sound.
+  - *API access control*, a fifth class that is planned only for a scan that
+    is scoped to functions. Each function that is read is asked for with the
+    scan's session and without it: one that gives both the same answer, and
+    that its specification guards or whose answer holds what belongs to
+    someone (an e-mail address, a phone number, a balance), *answers without
+    authentication*. One that needs the session is asked for the object
+    numbers after the first: different objects handed to the scan's one
+    account are *objects of other accounts served by number* — high
+    confidence when the objects themselves name different owners, low and
+    for a human to confirm when they do not. And the first function that
+    refuses a caller with no token is sent the scan's own token twice more,
+    its signature replaced by random bytes and its header declared unsigned
+    (`"alg": "none"`): accepted, either is a *forged session token*.
+
+  A function that writes (POST, PUT, PATCH, DELETE) is not sent at all,
+  sign-ins excepted: what it takes in its body is not known, and every probe
+  would write once more. A function named for what asking for it does
+  (`/orders/{id}/cancel`) is left alone. The stage says how many were left.
+  An answer that held another account's object is compared and dropped: a
+  finding names the fields that came back, never their values, and a forged
+  token says only what the scan's own token says.
 - **Scan queue and concurrency** *(done)*: an approved scan starts through a
   dispatcher (`scanning/dispatch.py`): at most *Max concurrent scans* (Scan
   configuration, default 2) run at once and never two on one target. The rest
