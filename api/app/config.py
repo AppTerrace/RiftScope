@@ -19,6 +19,8 @@ _DEVELOPMENT_ENVS = frozenset({"development", "dev", "local", "test", "testing",
 SIGNAL_GRACE_POLLS = 5
 # openssl rand -hex 32 gives 64; anything much shorter was typed, not generated.
 MIN_SECRET_KEY_LENGTH = 32
+# What compose.yaml used for the database when RS_DB_PASSWORD was not set.
+KNOWN_DATABASE_PASSWORD = "riftscope"  # noqa: S105  (the published default, to warn about)
 
 
 class Settings(BaseSettings):
@@ -267,6 +269,33 @@ class Settings(BaseSettings):
             return "RS_SECRET_KEY must be set outside development"
         if len(key) < MIN_SECRET_KEY_LENGTH:
             return f"RS_SECRET_KEY must be at least {MIN_SECRET_KEY_LENGTH} characters"
+        return None
+
+    @property
+    def database_password_warning(self) -> str | None:
+        """What is wrong with the database password outside development
+        (None = nothing known). The password the example files and the compose
+        files once fell back to is in the repository, and everything RiftScope
+        knows is in that database: findings, the stored target credentials
+        (encrypted with the secret key) and the audit log. It is a warning and
+        not a refusal to start, because changing it on a running install is a
+        step in the database first (deploy/README.md), not in this file."""
+        if self.is_development:
+            return None
+        from sqlalchemy.engine import make_url
+        from sqlalchemy.exc import ArgumentError
+
+        try:
+            password = make_url(self.database_url).password
+        except ArgumentError:
+            return None
+        if password is None:
+            return None  # a socket, a certificate, a password file: not ours to judge
+        if password == KNOWN_DATABASE_PASSWORD or password.lower().startswith("change-me"):
+            return (
+                "the database password is the one from the example files, which anyone who "
+                'has read them knows. Change it (deploy/README.md, "Database password")'
+            )
         return None
 
     @property

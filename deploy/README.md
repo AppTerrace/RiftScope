@@ -108,13 +108,41 @@ You must set:
   license against it. It **refuses to start** on a placeholder or on the
   development key. See **Which key is trusted** below: an image built with the
   key inside ignores this variable.
-- **`POSTGRES_PASSWORD`**, **`RS_ADMIN_EMAIL`**, **`RS_ADMIN_PASSWORD`**.
+- **`POSTGRES_PASSWORD`** — the database's password, set when the database is
+  first created (`openssl rand -hex 24`). Compose does not start without it;
+  see **Database password** below for an install that already has a database.
+- **`RS_ADMIN_EMAIL`**, **`RS_ADMIN_PASSWORD`**.
 - **`RS_PUBLIC_URL`** / **`RS_COOKIE_SECURE`** — session cookies are marked
   Secure when the public URL is https; set `RS_COOKIE_SECURE` to `true` or
   `false` only to overrule that. A placeholder or short `RS_ADMIN_PASSWORD` is
   not used: a password is generated and printed once instead.
 
 `deploy/offline.env` holds secrets and is gitignored. Keep it `chmod 600`.
+
+### Database password
+
+Neither compose file has a database password of its own any more
+(`RS_DB_PASSWORD` in the root `compose.yaml`, `POSTGRES_PASSWORD` here): the
+one they used to fall back to, `riftscope`, is in the repository.
+
+PostgreSQL sets the password once, when the data volume is first created;
+changing the variable afterwards changes what RiftScope sends, not what the
+database expects. So on an install that already has a database:
+
+1. Put the password the database has now in the env file (`riftscope` if none
+   was ever set) and start as before. The API and the worker log a warning at
+   every start while it is the published one.
+2. Change it in the database, then in the env file, then restart:
+
+   ```bash
+   docker compose exec db psql -U riftscope -d riftscope \
+     -c "ALTER ROLE riftscope PASSWORD 'the-new-password'"
+   # set RS_DB_PASSWORD (or POSTGRES_PASSWORD) to the-new-password in the env file
+   docker compose up -d
+   ```
+
+The database is not published on the host by either compose file; the
+password is what stands between it and anything else on the compose network.
 
 ---
 
@@ -702,7 +730,9 @@ installation, including whether MobSF answers.
   its own network to every service gives MobSF a way out again.
   In an air-gapped install, load the MobSF image
   (`opensecurity/mobile-security-framework-mobsf`) the way you load
-  RiftScope's.
+  RiftScope's. `compose.yaml` names a release of it (`v4.6.6`), not `latest`:
+  an image that analyses what is uploaded should change when you decide it
+  does. `RS_MOBSF_IMAGE` names another.
 - **Resources.** One deep analysis runs at a time per executor. Decompiling a
   large app takes a few minutes and up to `RS_APK_DECOMPILE_MEMORY_MB` (2048)
   of heap; a MobSF scan of a 190 MB app took about a minute and a half on four

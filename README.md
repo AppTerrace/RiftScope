@@ -34,13 +34,20 @@ These hold in every phase of the build:
 
 ```bash
 cp .env.example .env
-# Set a strong RS_SECRET_KEY and RS_MOBSF_API_KEY, each e.g.  openssl rand -hex 32
+# Set RS_SECRET_KEY, RS_DB_PASSWORD and RS_MOBSF_API_KEY, each e.g.  openssl rand -hex 32
 docker compose up --build
 ```
 
 The API (and the worker) refuse to start while `RS_SECRET_KEY` is still the
 placeholder from `.env.example`: it signs every session and derives the key
-that encrypts stored target credentials.
+that encrypts stored target credentials. `docker compose` does not start
+without `RS_DB_PASSWORD`: there is no built-in database password. An install
+whose database was created before this was required sets the password that
+database has (`riftscope`, if none was ever set) and is told at every start to
+change it — `deploy/README.md`, "Database password", says how.
+
+`RS_ENV` is `production` unless `.env` says `development`, which is for a
+developer's own machine.
 
 - Web UI: http://localhost:8080
 - API docs: http://localhost:8080/api/docs
@@ -49,7 +56,8 @@ that encrypts stored target credentials.
 (`worker`: it runs the scans and the deep analysis of uploaded APKs, so
 restarting the api ends neither) and `mobsf` (MobSF, on an internal network
 that only the api and the worker reach). The first start pulls the MobSF
-image, which is large.
+image, which is large; it is a named release (`RS_MOBSF_IMAGE` to use
+another), not `latest`.
 
 On first boot an administrator is seeded from `RS_ADMIN_EMAIL`. If
 `RS_ADMIN_PASSWORD` is blank, a random password is generated and printed **once**
