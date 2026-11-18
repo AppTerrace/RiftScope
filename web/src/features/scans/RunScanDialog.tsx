@@ -1009,8 +1009,10 @@ function DestructiveOptIn({
             <Swords className="size-3.5 text-danger" /> Include destructive checks
           </span>
           <span className="mt-1 block text-xs text-fg-muted">
-            State-changing techniques (injection, brute force, upload abuse) run on top of the
-            baseline. Still scope-, window- and kill-switch-enforced, and a reviewer must approve
+            Attacks run on top of the baseline: SQL and command injection on the target&apos;s
+            parameters and forms, default passwords on its login, script files sent to its upload
+            forms (they stay on the target), and Nuclei templates that post or are marked
+            intrusive. Still scope-, window- and kill-switch-enforced, and a reviewer must approve
             the plan.
           </span>
         </span>

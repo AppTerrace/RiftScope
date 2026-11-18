@@ -1,0 +1,1279 @@
+"""The destructive classes: what a scan sends once it is authorized to attack.
+
+Four classes, each registered in ``destructive.DESTRUCTIVE_CHECKS``:
+
+  - active SQL injection: a condition written into a parameter that the
+    database answers (true and false give different pages), or a pause it
+    takes when told to;
+  - command injection: a command written into a parameter whose output comes
+    back, or whose pause is taken;
+  - brute force: a short list of default credentials tried on a login form;
+  - file-upload abuse: a file with a script's name sent to an upload form,
+    and asked for again to see whether it is served, or run.
+
+They run only behind the two-key authorization (``destructive.py``), through
+the scan's own client: every request passes the scope, the window, the request
+budget, the rate limit and the kill switch, exactly as a read does.
+
+What they do not do. Each proves that a weakness is there and stops:
+
+  - the SQL conditions are ``AND`` conditions. One written with ``OR`` would
+    be true for every row, and in an UPDATE or a DELETE that is every row
+    changed or gone;
+  - no data is read out of the database, no table is named;
+  - the commands are ``echo`` of a sum, ``sleep`` and their Windows
+    counterparts. Nothing is read, written or started;
+  - an uploaded file holds a marker and one multiplication. A file that was
+    sent stays where the application put it: the stage says which, so that
+    they can be removed;
+  - a login that accepts a default password is reported, and nothing is done
+    with the session it gave;
+  - a form or a link that is named for what sending it does (``/cart/add``,
+    ``/account/delete``: ``actions.ACTION_WORDS``), and a form that asks for a
+    password and is not a login, are left alone: an attack class shows that a
+    door opens, it does not press the button behind it.
+
+What they do all the same, and the plan says to whoever approves it
+(:data:`EFFECTS`): a form that is attacked is sent dozens of times, and what
+sending it does — a comment posted, a message mailed — happens each time; a
+login is sent wrong passwords, and an account that locks after a few may lock;
+uploaded files stay.
+
+Everything a class sends is bounded for the run, and the bounds are what the
+plan's estimate counts (:data:`RUN_BOUND`).
+"""
+
+from __future__ import annotations
+
+import html
+import re
+import secrets
+import weakref
+from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urljoin, urlsplit, urlunsplit
+
+from app.enums import Confidence, DestructiveClass, Severity
+from app.scanning import markup, reflection
+from app.scanning.actions import action_word
+from app.scanning.normalize import RawFinding
+from app.scanning.transport import (
+    EgressDenied,
+    NonDestructiveViolation,
+    RequestFailed,
+    ScopedHttpClient,
+    ScopedResponse,
+)
+
+# ── Bounds ───────────────────────────────────────────────────────────────────
+
+# Parameters one class attacks in the whole run. A site shows the same search
+# box and the same links on every page; a parameter is attacked once, where it
+# was first seen, and past this number the class says that it left some.
+MAX_POINTS_PER_RUN = 30
+# How long a pause a time-based probe asks for, in seconds. Long enough to
+# stand out from a page's own time, short enough to stay inside one request's
+# timeout — a probe is left out when the scan's timeout would not cover it.
+DELAY_SECONDS = 3
+# The most one parameter costs: the page twice as it is, the quote, three
+# true and false pairs and the repeat of one, six pauses and the two requests
+# that confirm one.
+SQL_REQUESTS_PER_POINT = 2 + 1 + 6 + 2 + 6 + 2
+# …the page as it is, eight commands that print, the repeat, six that pause
+# and the two that confirm one.
+COMMAND_REQUESTS_PER_POINT = 1 + 8 + 1 + 6 + 2
+# Login forms a run guesses at, and the sign-in addresses it asks for when no
+# page it was given holds one.
+MAX_LOGIN_FORMS = 2
+LOGIN_PATHS = ("/login", "/signin", "/admin/login", "/user/login", "/admin", "/wp-login.php")
+# Upload forms a run sends files to, and where it looks for each file when
+# the answer does not say.
+MAX_UPLOAD_FORMS = 2
+MAX_UPLOAD_LOOKUPS = 3
+
+# The user names and passwords products ship with and people leave in place.
+# A dozen: enough to find the door left open, not a dictionary.
+DEFAULT_CREDENTIALS: tuple[tuple[str, str], ...] = (
+    ("admin", "admin"),
+    ("admin", "password"),
+    ("admin", "admin123"),
+    ("admin", "123456"),
+    ("admin", "changeme"),
+    ("administrator", "administrator"),
+    ("root", "root"),
+    ("root", "toor"),
+    ("test", "test"),
+    ("user", "user"),
+    ("guest", "guest"),
+    ("demo", "demo"),
+)
+# One form: its page read before each attempt (for a fresh token), a wrong
+# password first and last, each guess, and the wrong password again after a
+# guess that looked accepted.
+LOGIN_REQUESTS_PER_FORM = 2 * (len(DEFAULT_CREDENTIALS) + 3)
+# One form: each file sent, and looked for.
+UPLOAD_KINDS = 5
+UPLOAD_REQUESTS_PER_FORM = UPLOAD_KINDS * (1 + MAX_UPLOAD_LOOKUPS)
+
+# The most each class sends in one run, beyond the one read of each page the
+# classes share (:func:`page_reads`). The planner's estimate adds these up.
+RUN_BOUND: dict[DestructiveClass, int] = {
+    DestructiveClass.ACTIVE_SQL_INJECTION: MAX_POINTS_PER_RUN * SQL_REQUESTS_PER_POINT,
+    DestructiveClass.COMMAND_INJECTION: MAX_POINTS_PER_RUN * COMMAND_REQUESTS_PER_POINT,
+    DestructiveClass.BRUTE_FORCE: len(LOGIN_PATHS) + MAX_LOGIN_FORMS * LOGIN_REQUESTS_PER_FORM,
+    DestructiveClass.FILE_UPLOAD_ABUSE: MAX_UPLOAD_FORMS * UPLOAD_REQUESTS_PER_FORM,
+}
+
+
+# What a class does to the target beside showing a weakness, for the plan a
+# reviewer approves: one clause each.
+EFFECTS: dict[DestructiveClass, str] = {
+    DestructiveClass.ACTIVE_SQL_INJECTION: (
+        f"each form and link it attacks is sent up to {SQL_REQUESTS_PER_POINT} times per "
+        "field, and whatever sending it does (a comment posted, a message mailed) happens "
+        "each time"
+    ),
+    DestructiveClass.COMMAND_INJECTION: (
+        f"each form and link it attacks is sent up to {COMMAND_REQUESTS_PER_POINT} times per "
+        "field, with the same effect"
+    ),
+    DestructiveClass.BRUTE_FORCE: (
+        f"a login is sent up to {len(DEFAULT_CREDENTIALS) + 2} wrong sign-ins, "
+        f"{sum(1 for user, _ in DEFAULT_CREDENTIALS if user == 'admin')} of them for the user "
+        "name admin: an account that locks after a few may be locked"
+    ),
+    DestructiveClass.FILE_UPLOAD_ABUSE: (
+        f"up to {UPLOAD_KINDS} small files per upload form are left on the target, named "
+        "in the scan's timeline"
+    ),
+}
+
+
+def page_reads(pages: int, signed_in: bool = False) -> int:
+    """What reading ``pages`` pages for their forms and links costs: one GET
+    each, shared by every class that runs — and one more each in a scan that
+    is signed in, where the brute-force class reads a page again as a visitor
+    who is not (a signed-in visitor is not shown the login form)."""
+    return max(pages, 0) * (2 if signed_in else 1)
+
+
+_CRITICAL = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+_FORM_TYPE = {"Content-Type": "application/x-www-form-urlencoded"}
+
+# ── What a run remembers ─────────────────────────────────────────────────────
+
+
+@dataclass
+class RunState:
+    """What the destructive classes of one run know between pages: the pages
+    read, what was already attacked, and what is to be said beside findings."""
+
+    pages: dict[str, ScopedResponse | None] = field(default_factory=dict)
+    # Per class: the (method, path, parameter) or form already attacked.
+    done: dict[str, set[tuple[str, ...]]] = field(default_factory=dict)
+    looked_for_logins: bool = False
+    # What this run's uploaded files are named by, and how many it has sent:
+    # one name for all of them, so that they can be found and removed.
+    tag: str = field(default_factory=lambda: secrets.token_hex(4))
+    uploaded: int = 0
+    # Per class: sentences for the stage's detail — files left on the target,
+    # forms left alone, a login that began to refuse.
+    notes: dict[str, list[str]] = field(default_factory=dict)
+
+    def claim(self, test_class: DestructiveClass, key: tuple[str, ...], limit: int) -> bool:
+        """Whether ``key`` is this class's to attack now: not attacked before
+        in this run, and the run's allowance for the class not yet spent."""
+        seen = self.done.setdefault(test_class.value, set())
+        if key in seen:
+            return False
+        if len(seen) >= limit:
+            self.note(
+                test_class,
+                f"more than the {limit} this class attacks in one run were found: the "
+                "rest were left",
+            )
+            return False
+        seen.add(key)
+        return True
+
+    def note(self, test_class: DestructiveClass, text: str) -> None:
+        said = self.notes.setdefault(test_class.value, [])
+        if text not in said:
+            said.append(text)
+
+
+# A scan has one client, and the client lives as long as the run.
+_RUNS: weakref.WeakKeyDictionary[ScopedHttpClient, RunState] = weakref.WeakKeyDictionary()
+
+
+def state_of(client: ScopedHttpClient) -> RunState:
+    state = _RUNS.get(client)
+    if state is None:
+        state = _RUNS[client] = RunState()
+    return state
+
+
+def notes_for(client: ScopedHttpClient, test_class: DestructiveClass) -> list[str]:
+    """What ``test_class`` has to say of this run beside its findings."""
+    state = _RUNS.get(client)
+    return list(state.notes.get(test_class.value, ())) if state is not None else []
+
+
+# ── Sending ──────────────────────────────────────────────────────────────────
+
+
+def _send(
+    client: ScopedHttpClient,
+    method: str,
+    url: str,
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+    *,
+    anonymous: bool = False,
+) -> ScopedResponse | None:
+    """One request, or None when it was refused or went unanswered. A halt
+    and a spent request budget are not caught: they end the class."""
+    try:
+        return client.request(method, url, headers, body=body, anonymous=anonymous)
+    except (EgressDenied, RequestFailed, NonDestructiveViolation):
+        return None
+
+
+def _read(client: ScopedHttpClient, url: str) -> ScopedResponse | None:
+    """The page at ``url``, read once per run for every class."""
+    state = state_of(client)
+    if url not in state.pages:
+        state.pages[url] = _send(client, "GET", url)
+    return state.pages[url]
+
+
+def _read_signed_out(client: ScopedHttpClient, url: str) -> ScopedResponse | None:
+    """The page at ``url`` as a visitor who is not signed in is given it, read
+    once per run. A scan without a session reads every page that way."""
+    if getattr(client, "auth", None) is None:
+        return _read(client, url)
+    state = state_of(client)
+    key = f"signed out {url}"
+    if key not in state.pages:
+        state.pages[key] = _send(client, "GET", url, anonymous=True)
+    return state.pages[key]
+
+
+def _document(resp: ScopedResponse | None) -> markup.Document | None:
+    if resp is None or resp.status != 200 or not resp.text:
+        return None
+    if not markup.looks_like_html(resp.headers.get("content-type", ""), resp.text):
+        return None
+    return markup.parse(resp.text)
+
+
+def _origin(url: str) -> tuple[str, str, int]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    return scheme, (parts.hostname or "").lower(), port or (443 if scheme == "https" else 80)
+
+
+def _resolve(page_url: str, doc: markup.Document, ref: str) -> str | None:
+    """The address ``ref`` names on this page when it is on the page's own
+    site, else None."""
+    try:
+        base = urljoin(page_url, doc.base_href) if doc.base_href else page_url
+        target = urljoin(base, ref.strip() or page_url)
+        if urlsplit(target).scheme.lower() not in ("http", "https"):
+            return None
+        return target if _origin(target) == _origin(page_url) else None
+    except ValueError:
+        return None
+
+
+def _without_query(url: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
+
+
+def _cookies(resp: ScopedResponse | None) -> str:
+    """The cookies an answer set, as the header that sends them back: an
+    anonymous scan keeps no session, and a form's token is often bound to the
+    cookie its page came with."""
+    if resp is None:
+        return ""
+    pairs: list[str] = []
+    for line in resp.headers.get("set-cookie", "").split("\n"):
+        pair = line.split(";", 1)[0].strip()
+        if "=" in pair and all(32 < ord(c) < 127 for c in pair):
+            pairs.append(pair)
+    return "; ".join(pairs)
+
+
+# ── Forms and parameters ─────────────────────────────────────────────────────
+
+# Controls a browser does not send, or that are not text to write into.
+_NOT_SENT = frozenset({"file", "image", "reset", "button"})
+_CHOICES = frozenset({"checkbox", "radio"})
+_FILLERS = {
+    "email": "riftscope@example.com",
+    "url": "http://example.com/",
+    "tel": "5550100",
+    "date": "2020-01-01",
+    "color": "#000000",
+}
+# A field that carries a token of the form's own: written into, the form is
+# refused before the value under test is read.
+_TOKEN_NAME = re.compile(r"csrf|xsrf|token|nonce|authenticity|viewstate|eventvalidation", re.I)
+
+
+def _form_fields(form: markup.Form) -> list[tuple[str, str]]:
+    """What a browser sends for ``form`` as the page wrote it: each control
+    once, a text control that is empty filled with something of its kind, and
+    the first submit button (a browser sends the one that was pressed)."""
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    submitted = False
+    for name, kind, value in form.inputs:
+        if kind in _NOT_SENT or name in seen:
+            continue
+        if kind == "submit":
+            if submitted:
+                continue
+            submitted = True
+        elif kind in _CHOICES:
+            value = value or "on"
+        elif kind not in ("hidden", "password") and not value:
+            value = _FILLERS.get(kind, "1")
+        seen.add(name)
+        out.append((name, value))
+    return out
+
+
+def _injectable(form: markup.Form) -> list[str]:
+    """The fields of ``form`` a value can be written into and read by the
+    application: not its tokens, its buttons or its tick boxes."""
+    names: list[str] = []
+    for name, kind, _value in form.inputs:
+        if kind in _NOT_SENT or kind in _CHOICES or kind in ("submit", "password"):
+            continue
+        if _TOKEN_NAME.search(name) or name in names:
+            continue
+        names.append(name)
+    return names
+
+
+def _has_file(form: markup.Form) -> bool:
+    return any(kind == "file" for _name, kind, _value in form.inputs)
+
+
+def _deletes(url: str, fields: list[tuple[str, str]]) -> str | None:
+    """The word that names what sending this would remove, or None: the
+    address (``/account/delete``) or a field (``delete=1``)."""
+    try:
+        return action_word(url + ("&" if "?" in url else "?") + urlencode(fields))
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class Point:
+    """One parameter to attack: where it is sent, with what beside it."""
+
+    method: str  # GET or POST
+    url: str  # where it is sent: without a query for a GET, which brings its own
+    fields: tuple[tuple[str, str], ...]  # every field as it is sent unattacked
+    name: str  # the one under test
+    cookie: str = ""
+
+    @property
+    def value(self) -> str:
+        return next((v for n, v in self.fields if n == self.name), "")
+
+    @property
+    def path(self) -> str:
+        return urlsplit(self.url).path or "/"
+
+    def send(self, client: ScopedHttpClient, value: str) -> ScopedResponse | None:
+        fields = [(n, value if n == self.name else v) for n, v in self.fields]
+        headers = {"Cookie": self.cookie} if self.cookie else {}
+        if self.method == "GET":
+            return _send(client, "GET", f"{self.url}?{urlencode(fields)}", headers or None)
+        return _send(
+            client, "POST", self.url, {**_FORM_TYPE, **headers}, urlencode(fields).encode()
+        )
+
+    def where(self) -> str:
+        return f"{self.method} {self.path}"
+
+
+def _points(
+    client: ScopedHttpClient, page_url: str, test_class: DestructiveClass
+) -> Iterator[Point]:
+    """The parameters of one page that are this class's to attack: those of
+    its own address, of its forms and of the links it offers to its own site."""
+    state = state_of(client)
+    page = _read(client, page_url)
+    found: list[Point] = []
+
+    def add(method: str, url: str, fields: list[tuple[str, str]], names: list[str]) -> None:
+        # A browser sends a GET form's fields in place of its action's query,
+        # and a POST form's beside it.
+        target = _without_query(url) if method == "GET" else url.split("#", 1)[0]
+        if client.would_skip(target) is not None:
+            return
+        word = _deletes(url, fields)
+        if word is not None:
+            state.note(
+                test_class,
+                f'{urlsplit(target).path or "/"} is named for what sending it does ("{word}") '
+                "and was not attacked: each probe would do it again",
+            )
+            return
+        for name in names:
+            if not _TOKEN_NAME.search(name):
+                found.append(Point(method, target, tuple(fields), name, _cookies(page)))
+
+    try:
+        own = parse_qsl(urlsplit(page_url).query, keep_blank_values=True)
+    except ValueError:
+        own = []
+    if own:
+        add("GET", page_url, own, list(dict.fromkeys(n for n, _ in own)))
+    doc = _document(page)
+    if doc is not None:
+        for form in doc.forms:
+            if form.method not in ("GET", "POST") or form.password or _has_file(form):
+                continue  # a login is brute force's, an upload is the upload class's
+            action = _resolve(page_url, doc, form.action)
+            if action is not None:
+                add(form.method, action, _form_fields(form), _injectable(form))
+        for href in doc.links[:500]:
+            link = _resolve(page_url, doc, href)
+            if link is None or "?" not in link:
+                continue
+            try:
+                query = parse_qsl(urlsplit(link).query, keep_blank_values=True)
+            except ValueError:
+                continue
+            add("GET", link, query, list(dict.fromkeys(n for n, _ in query)))
+    for point in found:
+        if state.claim(test_class, (point.method, point.path, point.name), MAX_POINTS_PER_RUN):
+            yield point
+
+
+# ── Reading an answer against the page as it is ──────────────────────────────
+
+_PIECES = re.compile(r"(?<=>)|\n")
+
+
+def _pieces(text: str) -> Counter[str]:
+    return Counter(p.strip() for p in _PIECES.split(text) if p.strip())
+
+
+def _written_back(body: str, sent: str, plain: str) -> str:
+    """``body`` with the value that was sent put back to what the page had
+    there, however the page wrote it out: a page that shows what was searched
+    for differs by that alone, and that is not the database answering."""
+    for form in {sent, html.escape(sent), html.escape(sent, quote=False), quote(sent)} | {
+        quote_plus(sent)
+    }:
+        if form and form != plain:
+            body = body.replace(form, plain)
+    return body
+
+
+@dataclass
+class _Usual:
+    """A page as it answers when nothing is attacked, read twice: what is the
+    same both times is the page, what differs is what it varies by itself."""
+
+    status: int
+    steady: Counter[str]
+    varies: int
+    elapsed_ms: int
+    text: str
+
+    @classmethod
+    def of(cls, first: ScopedResponse, second: ScopedResponse) -> _Usual | None:
+        if first.status != second.status:
+            return None
+        a, b = _pieces(first.text or ""), _pieces(second.text or "")
+        steady = a & b
+        if len(steady) < 2:
+            return None  # nothing that stays put to compare an answer with
+        varies = max(sum((a - steady).values()), sum((b - steady).values()))
+        return cls(
+            first.status,
+            steady,
+            varies,
+            max(first.elapsed_ms, second.elapsed_ms),
+            first.text or "",
+        )
+
+    def missing(self, resp: ScopedResponse, sent: str, plain: str) -> frozenset[str]:
+        """The pieces of the page that this answer lacks."""
+        got = _pieces(_written_back(resp.text or "", sent, plain))
+        return frozenset((self.steady - got).keys())
+
+    def same(self, resp: ScopedResponse, sent: str, plain: str) -> bool:
+        if resp.status != self.status:
+            return False
+        got = _pieces(_written_back(resp.text or "", sent, plain))
+        return not (self.steady - got) and sum((got - self.steady).values()) <= self.varies
+
+
+def _number() -> int:
+    return 10_000 + secrets.randbelow(80_000)
+
+
+def _took_the_pause(resp: ScopedResponse | None, usual_ms: int) -> bool:
+    return resp is not None and resp.elapsed_ms >= usual_ms + DELAY_SECONDS * 900
+
+
+def _did_not_pause(resp: ScopedResponse | None, usual_ms: int) -> bool:
+    return resp is not None and resp.elapsed_ms < usual_ms + DELAY_SECONDS * 500
+
+
+def _can_wait(client: ScopedHttpClient) -> bool:
+    """Whether a request that pauses would be waited for at all."""
+    return float(getattr(client, "timeout", 0) or 0) >= DELAY_SECONDS + 2
+
+
+# ── Active SQL injection ─────────────────────────────────────────────────────
+
+# A pause, per database, written after a text value and after a number. Each
+# is one row's worth: a subquery the database works out once, not a pause for
+# every row of a table.
+_SQL_PAUSES: tuple[tuple[str, str, str], ...] = (
+    ("MySQL", "' AND (SELECT 1 FROM (SELECT SLEEP({d}))riftscope) AND 'a' LIKE 'a", "text"),
+    ("MySQL", " AND (SELECT 1 FROM (SELECT SLEEP({d}))riftscope)", "number"),
+    ("PostgreSQL", "' AND 1=(SELECT 1 FROM pg_sleep({d})) AND 'a' LIKE 'a", "text"),
+    ("PostgreSQL", " AND 1=(SELECT 1 FROM pg_sleep({d}))", "number"),
+    ("SQL Server", "'; WAITFOR DELAY '0:0:{d}'--", "text"),
+    ("SQL Server", "; WAITFOR DELAY '0:0:{d}'--", "number"),
+)
+
+
+def _sql_finding(point: Point, how: str, evidence: str, *, proven: bool) -> RawFinding:
+    return RawFinding(
+        title=f"SQL injection in parameter '{point.name}'"
+        if proven
+        else f"Parameter '{point.name}' causes a database error (possible SQL injection)",
+        description=(
+            f"The value of '{point.name}' is placed into the text of a database query. " + how
+        ),
+        severity=Severity.CRITICAL if proven else Severity.HIGH,
+        confidence=Confidence.HIGH if proven else Confidence.MEDIUM,
+        cwe="CWE-89",
+        owasp_category="A03:2021",
+        # AC:H where it was seen and not made to answer.
+        cvss_vector=_CRITICAL if proven else "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        endpoint=point.path,
+        param=point.name,
+        evidence=evidence,
+    )
+
+
+def _sql_conditions(point: Point) -> list[tuple[str, str]]:
+    """(what is written after the value for a true condition, for a false
+    one), with ``{n}`` and ``{m}`` two different numbers: after a number where
+    the value is one, after a text value, and after a text value the
+    application wraps in wildcards (``LIKE '%value%'``: the value's own
+    closing wildcard is written back, and the query's lands on the condition,
+    which ``LIKE`` still holds with)."""
+    out = [
+        ("' AND '{n}' LIKE '{n}", "' AND '{n}' LIKE '{m}"),
+        ("%' AND '{n}' LIKE '{n}", "%' AND '{n}' LIKE '{m}"),
+    ]
+    if point.value.isascii() and point.value.isdigit():
+        out.insert(0, (" AND {n}={n}", " AND {n}={m}"))
+    return out
+
+
+def check_active_sql_injection(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+    """Per parameter: a quote (does the database complain?), a condition that
+    is true and one that is false (does the page follow it?), and — where
+    neither showed anything — a pause (does the database take it?). Only
+    ``AND`` conditions, and nothing is read out of the database."""
+    for point in _points(client, base_url, DestructiveClass.ACTIVE_SQL_INJECTION):
+        finding = _sql_point(client, point)
+        if finding is not None:
+            yield finding
+
+
+def _sql_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
+    plain = point.value
+    first = point.send(client, plain)
+    second = point.send(client, plain) if first is not None else None
+    if first is None or second is None:
+        return None
+    usual = _Usual.of(first, second)
+
+    # The quote. A database error the page does not show otherwise is a
+    # finding of its own when nothing stronger follows.
+    suspected: RawFinding | None = None
+    broken = plain + "'\"("
+    resp = point.send(client, broken)
+    if resp is not None and reflection.database_error(first.text or "") is None:
+        error = reflection.database_error(resp.text or "")
+        if error is not None:
+            suspected = _sql_finding(
+                point,
+                f"A quote in it made the page show a syntax error from {error[0]}, which it "
+                "does not show otherwise. Conditions and pauses written into the value were "
+                "not followed, so what can be done with it was not shown: a human must confirm.",
+                f"{point.where()} with {point.name}={broken!r} -> HTTP {resp.status}\n{error[1]}",
+                proven=False,
+            )
+
+    # A condition the page follows.
+    if usual is not None:
+        for true, false in _sql_conditions(point):
+            seen = _follows_the_condition(client, point, usual, true, false)
+            if seen is not None:
+                return _sql_finding(
+                    point,
+                    "A condition written into the value is evaluated by the database: with "
+                    "one that is true the page is the one the value alone gives, with one "
+                    "that is false it is another, twice over with different numbers. Whoever "
+                    "can write a condition can ask the database anything, one answer at a "
+                    "time. Nothing was read from it.",
+                    seen,
+                    proven=True,
+                )
+
+    # A pause the database takes.
+    if _can_wait(client):
+        usual_ms = max(first.elapsed_ms, second.elapsed_ms)
+        for database, tail, kind in _SQL_PAUSES:
+            if kind == "number" and not (plain.isascii() and plain.isdigit()):
+                continue
+            slow = point.send(client, plain + tail.format(d=DELAY_SECONDS))
+            if not _took_the_pause(slow, usual_ms):
+                continue
+            quick = point.send(client, plain + tail.format(d=0))
+            again = point.send(client, plain + tail.format(d=DELAY_SECONDS))
+            if _did_not_pause(quick, usual_ms) and _took_the_pause(again, usual_ms):
+                assert slow is not None and quick is not None and again is not None  # noqa: S101
+                return _sql_finding(
+                    point,
+                    f"A pause written into the value in {database}'s syntax is taken by the "
+                    "database: the answer came that much later, twice, and at once when the "
+                    "pause asked for was zero. Whoever can make the database wait can ask it "
+                    "anything, one answer at a time. Nothing was read from it.",
+                    f"{point.where()} with {point.name}={plain + tail.format(d=DELAY_SECONDS)!r}"
+                    f" -> answered after {slow.elapsed_ms} ms and {again.elapsed_ms} ms; with a "
+                    f"pause of 0 after {quick.elapsed_ms} ms; unattacked after {usual_ms} ms",
+                    proven=True,
+                )
+    return suspected
+
+
+def _follows_the_condition(
+    client: ScopedHttpClient, point: Point, usual: _Usual, true: str, false: str
+) -> str | None:
+    """Evidence that the page follows a condition written after the value, or
+    None. Asked twice, with different numbers: the first pair may differ by
+    chance, the second must differ the same way."""
+    plain = point.value
+    before: tuple[int, frozenset[str]] | None = None
+    shown = ""
+    for _round in range(2):
+        n = _number()
+        m = n + 1 + secrets.randbelow(1000)
+        yes, no = plain + true.format(n=n, m=m), plain + false.format(n=n, m=m)
+        with_true = point.send(client, yes)
+        if with_true is None or not usual.same(with_true, yes, plain):
+            return None
+        with_false = point.send(client, no)
+        if with_false is None or usual.same(with_false, no, plain):
+            return None
+        gone = usual.missing(with_false, no, plain)
+        if with_false.status == usual.status and not gone:
+            return None  # it differs, but by nothing of the page that can be named
+        if before is not None and before != (with_false.status, gone):
+            return None
+        before = (with_false.status, gone)
+        shown = (
+            f"{point.where()} with {point.name}={yes!r} -> the page as it is "
+            f"(HTTP {with_true.status}); with {point.name}={no!r} -> "
+            + (
+                f"HTTP {with_false.status}"
+                if with_false.status != usual.status
+                else f"{len(gone)} part(s) of the page gone, e.g. {sorted(gone)[0][:120]!r}"
+            )
+        )
+    return shown
+
+
+# ── Command injection ────────────────────────────────────────────────────────
+
+# A command that prints a sum, written after the value in the ways a shell is
+# given one: after a separator, out of a quoted argument, in a substitution,
+# on a line of its own; and Windows' own. ``{a}`` and ``{b}`` are two numbers;
+# what comes back is their product, which the value itself never holds.
+_PRINTS: tuple[str, ...] = (
+    ";echo $(({a}*{b}))",
+    "|echo $(({a}*{b}))",
+    "&&echo $(({a}*{b}))",
+    "';echo $(({a}*{b}));'",
+    '";echo $(({a}*{b}));"',
+    "$(echo $(({a}*{b})))",
+    "\necho $(({a}*{b}))",
+    "&set /a {a}*{b}&",
+)
+_PAUSES: tuple[str, ...] = (
+    ";sleep {d};",
+    "|sleep {d}",
+    "$(sleep {d})",
+    "';sleep {d};'",
+    '";sleep {d};"',
+    "&ping -n {n} 127.0.0.1&",
+)
+
+
+def _command_finding(point: Point, how: str, evidence: str, sure: bool) -> RawFinding:
+    return RawFinding(
+        title=f"Command injection in parameter '{point.name}'",
+        description=(
+            f"The value of '{point.name}' is placed into a command the server runs. " + how
+        ),
+        severity=Severity.CRITICAL,
+        confidence=Confidence.HIGH if sure else Confidence.MEDIUM,
+        cwe="CWE-78",
+        owasp_category="A03:2021",
+        cvss_vector=_CRITICAL,
+        endpoint=point.path,
+        param=point.name,
+        evidence=evidence,
+    )
+
+
+def check_command_injection(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+    """Per parameter: a command that prints the product of two numbers (does
+    the product come back?), then one that pauses (is the pause taken?). The
+    commands are ``echo``, ``sleep`` and Windows' ``set /a`` and ``ping`` of
+    the machine itself: nothing is read, written or started."""
+    for point in _points(client, base_url, DestructiveClass.COMMAND_INJECTION):
+        finding = _command_point(client, point)
+        if finding is not None:
+            yield finding
+
+
+def _printed(client: ScopedHttpClient, point: Point, tail: str, usual: str) -> str | None:
+    """Evidence that the command in ``tail`` ran and its output came back."""
+    a, b = _number(), _number()
+    product = str(a * b)
+    if product in usual:
+        return None
+    sent = point.value + tail.format(a=a, b=b)
+    resp = point.send(client, sent)
+    if resp is None or product not in (resp.text or ""):
+        return None
+    at = (resp.text or "").find(product)
+    return (
+        f"{point.where()} with {point.name}={sent!r} -> HTTP {resp.status}, and the page "
+        f"holds {product} ({a} × {b}): "
+        f"{(resp.text or '')[max(0, at - 60) : at + len(product) + 60]!r}"
+    )
+
+
+def _command_point(client: ScopedHttpClient, point: Point) -> RawFinding | None:
+    plain = point.value
+    usual = point.send(client, plain)
+    if usual is None:
+        return None
+    for tail in _PRINTS:
+        first = _printed(client, point, tail, usual.text or "")
+        if first is None:
+            continue
+        again = _printed(client, point, tail, usual.text or "")
+        if again is not None:
+            return _command_finding(
+                point,
+                "A command written after the value ran, and what it printed came back in "
+                "the page: the product of two numbers that were sent apart, twice with "
+                "different numbers. Whoever can do that runs commands as the application "
+                "does. The command was an echo; nothing else was run.",
+                first + "\n" + again,
+                sure=True,
+            )
+        break  # it came back once and not again: not a command's doing
+    if not _can_wait(client):
+        return None
+    for tail in _PAUSES:
+        pause = {"d": DELAY_SECONDS, "n": DELAY_SECONDS + 1}
+        none = {"d": 0, "n": 1}
+        slow = point.send(client, plain + tail.format(**pause))
+        if not _took_the_pause(slow, usual.elapsed_ms):
+            continue
+        quick = point.send(client, plain + tail.format(**none))
+        repeat = point.send(client, plain + tail.format(**pause))
+        if _did_not_pause(quick, usual.elapsed_ms) and _took_the_pause(repeat, usual.elapsed_ms):
+            assert slow is not None and quick is not None and repeat is not None  # noqa: S101
+            return _command_finding(
+                point,
+                "A command written after the value that only waits made the answer come "
+                "that much later, twice, and at once when the wait asked for was zero. "
+                "Nothing came back in the page, so this rests on timing alone: a human "
+                "must confirm. The command was a sleep; nothing else was run.",
+                f"{point.where()} with {point.name}={plain + tail.format(**pause)!r} -> "
+                f"answered after {slow.elapsed_ms} ms and {repeat.elapsed_ms} ms; with a wait "
+                f"of 0 after {quick.elapsed_ms} ms; unattacked after {usual.elapsed_ms} ms",
+                sure=False,
+            )
+    return None
+
+
+# ── Brute force ──────────────────────────────────────────────────────────────
+
+_USER_FIELD = re.compile(r"user|login|email|mail|account|name|ident", re.I)
+# What a login says once it has had enough.
+_REFUSING = re.compile(
+    r"too many|locked|temporarily (?:blocked|disabled)|try again (?:later|in)|captcha|rate limit",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class _Login:
+    """A form that signs someone in: where it posts and the two fields."""
+
+    page: str
+    action: str
+    user: str
+    user_kind: str
+    password: str
+
+    @property
+    def path(self) -> str:
+        return urlsplit(self.action).path or "/"
+
+
+def _login_of(page_url: str, doc: markup.Document, form: markup.Form) -> _Login | None:
+    """``form`` as a login, or None: one password field (two are a sign-up or
+    a change of password), a field for the name before it, and sent by POST
+    to this site."""
+    passwords = [name for name, kind, _ in form.inputs if kind == "password"]
+    if len(passwords) != 1 or form.method != "POST":
+        return None
+    before = form.inputs[: [n for n, _k, _v in form.inputs].index(passwords[0])]
+    named = [(n, k) for n, k, _ in before if k in ("text", "email") and _USER_FIELD.search(n)]
+    texts = named or [(n, k) for n, k, _ in before if k in ("text", "email")]
+    action = _resolve(page_url, doc, form.action)
+    if not texts or action is None:
+        return None
+    return _Login(page_url, _without_query(action), texts[-1][0], texts[-1][1], passwords[0])
+
+
+@dataclass(frozen=True)
+class _Answer:
+    """What a login's answer is, as far as accepting and refusing differ:
+    the status, where it sends the visitor, and whether it asks again."""
+
+    status: int
+    location: str
+    asks_again: bool
+    cookies: frozenset[str]
+    refusing: bool
+
+    @property
+    def shape(self) -> tuple[int, str, bool]:
+        return self.status, self.location, self.asks_again
+
+
+def _answer(resp: ScopedResponse) -> _Answer:
+    location = resp.headers.get("location", "")
+    try:
+        location = urlsplit(urljoin(resp.url, location)).path if location else ""
+    except ValueError:
+        location = ""
+    doc = markup.parse(resp.text or "")
+    names = frozenset(pair.split("=", 1)[0] for pair in _cookies(resp).split("; ") if pair)
+    return _Answer(
+        resp.status,
+        location,
+        any(f.password for f in doc.forms),
+        names,
+        resp.status == 429 or bool(_REFUSING.search(resp.text or "")),
+    )
+
+
+def _attempt(
+    client: ScopedHttpClient, login: _Login, user: str, password: str
+) -> ScopedResponse | None:
+    """One sign-in, as a visitor who is not signed in: the form's page read
+    for the token and the cookie it comes with, then the form sent."""
+    page = _send(client, "GET", login.page, anonymous=True)
+    doc = _document(page)
+    if doc is None:
+        return None
+    form = next(
+        (
+            f
+            for f in doc.forms
+            if (found := _login_of(login.page, doc, f)) is not None and found.action == login.action
+        ),
+        None,
+    )
+    if form is None:
+        return None
+    fields = [
+        (n, user if n == login.user else password if n == login.password else v)
+        for n, v in _form_fields(form)
+    ]
+    headers = dict(_FORM_TYPE)
+    if cookie := _cookies(page):
+        headers["Cookie"] = cookie
+    return _send(client, "POST", login.action, headers, urlencode(fields).encode(), anonymous=True)
+
+
+def _own_names(client: ScopedHttpClient) -> set[str]:
+    """What the scan itself signs in with: not guessed at, so that the scan's
+    own account is not the one that gets locked."""
+    spec = getattr(getattr(client, "auth", None), "spec", None)
+    fields = getattr(spec, "login_fields", None) or {}
+    return {str(v).lower() for v in fields.values() if v}
+
+
+def check_brute_force(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+    """Default credentials on a login form: a dozen pairs, each tried once,
+    as a visitor who is not signed in. Stops at the first pair that is
+    accepted and when the login begins to refuse. Nothing is done with a
+    session a guess was given."""
+    state = state_of(client)
+    pages = [base_url]
+    if not state.looked_for_logins:
+        state.looked_for_logins = True
+        root = _without_query(base_url)
+        pages += [urljoin(root, path) for path in LOGIN_PATHS]
+    for page_url in pages:
+        if client.would_skip(page_url) is not None:
+            continue
+        doc = _document(_read_signed_out(client, page_url))
+        if doc is None:
+            continue
+        for form in doc.forms:
+            login = _login_of(page_url, doc, form)
+            if login is None or client.would_skip(login.action) is not None:
+                continue
+            if not state.claim(DestructiveClass.BRUTE_FORCE, ("POST", login.path), MAX_LOGIN_FORMS):
+                continue
+            yield from _guess(client, login)
+
+
+def _guess(client: ScopedHttpClient, login: _Login) -> Iterator[RawFinding]:
+    state = state_of(client)
+    host = (urlsplit(login.action).hostname or "example.com").removeprefix("www.")
+
+    def name(user: str) -> str:
+        return f"{user}@{host}" if login.user_kind == "email" else user
+
+    nobody = f"riftscope{secrets.token_hex(4)}"
+    wrong = secrets.token_urlsafe(12)
+    first = _attempt(client, login, name(nobody), wrong)
+    if first is None:
+        return
+    refused = _answer(first)
+    if refused.refusing:
+        state.note(
+            DestructiveClass.BRUTE_FORCE,
+            f"{login.path} refused the first attempt (HTTP {first.status}): nothing was guessed",
+        )
+        return
+    tried = 0
+    own = _own_names(client)
+    for user, password in DEFAULT_CREDENTIALS:
+        if name(user).lower() in own or user in own:
+            continue
+        resp = _attempt(client, login, name(user), password)
+        if resp is None:
+            return
+        tried += 1
+        got = _answer(resp)
+        if got.refusing:
+            state.note(
+                DestructiveClass.BRUTE_FORCE,
+                f"{login.path} began to refuse after {tried} attempt(s) (HTTP {resp.status}): "
+                "it limits guessing, and the rest of the list was not tried",
+            )
+            return
+        if got.shape == refused.shape:
+            continue
+        # It answered as it does not answer a wrong password. A wrong one
+        # once more: if that is now answered differently too, the login has
+        # changed its mind about everyone, not let this pair in.
+        check = _attempt(client, login, name(nobody), wrong)
+        if check is None or _answer(check).shape != refused.shape:
+            state.note(
+                DestructiveClass.BRUTE_FORCE,
+                f"{login.path} answered differently after {tried} attempt(s), to a wrong "
+                "password as well: taken for a limit on guessing, not for a password accepted",
+            )
+            return
+        yield RawFinding(
+            title=f"Login accepts default credentials ({user})",
+            description=(
+                f"The sign-in form at {login.path} accepted the user name '{name(user)}' with "
+                "a password that products ship with and guessing lists start with. Anyone "
+                "who finds the form can sign in as that account. The scan did nothing with "
+                "the session it was given."
+            ),
+            severity=Severity.CRITICAL,
+            confidence=Confidence.HIGH
+            if got.cookies - refused.cookies or got.location != refused.location
+            else Confidence.MEDIUM,
+            cwe="CWE-1392",
+            owasp_category="A07:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            endpoint=login.path,
+            param=login.user,
+            evidence=(
+                f"POST {login.path} with {login.user}={name(user)!r} and the password "
+                f"{password!r} -> HTTP {resp.status}"
+                + (f", sent on to {got.location}" if got.location else "")
+                + f"; a wrong password before and after it -> HTTP {refused.status}"
+                + (f", sent on to {refused.location}" if refused.location else "")
+                + (", the form shown again" if refused.asks_again else "")
+            ),
+        )
+        return
+    last = _attempt(client, login, name(nobody), wrong)
+    if tried >= 5 and last is not None and _answer(last).shape == refused.shape:
+        yield RawFinding(
+            title="Login does not limit repeated failed attempts",
+            description=(
+                f"The sign-in form at {login.path} answered {tried + 2} wrong sign-ins in a "
+                "row from one address the way it answered the first: none was slowed, "
+                "refused or met with a challenge. Passwords can then be guessed at whatever "
+                "rate the server answers. More attempts than these may still trip a limit: "
+                "a human must confirm where it lies."
+            ),
+            severity=Severity.MEDIUM,
+            confidence=Confidence.LOW,
+            cwe="CWE-307",
+            owasp_category="A07:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+            endpoint=login.path,
+            param=login.user,
+            evidence=(
+                f"{tried + 2} POSTs to {login.path} with wrong passwords (the default list, "
+                f"none accepted) -> each answered HTTP {refused.status}"
+                + (", the form shown again" if refused.asks_again else "")
+            ),
+        )
+
+
+# ── File-upload abuse ────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _Upload:
+    suffix: str
+    mime: str
+    # The file's text, with ``{tag}`` a marker and ``{a}``, ``{b}`` two
+    # numbers: a server that runs the file answers with their product.
+    text: str
+    runs_as: str  # what would run it ("" = nothing: it is markup)
+
+
+_UPLOADS: tuple[_Upload, ...] = (
+    _Upload(".html", "text/html", "<!doctype html><title>{tag}</title><p>{tag}</p>", ""),
+    _Upload(".php", "application/octet-stream", "{tag} <?php echo {a}*{b}; ?>", "PHP"),
+    _Upload(".jsp", "application/octet-stream", "{tag} <%= {a}*{b} %>", "JSP"),
+    _Upload(".aspx", "application/octet-stream", "{tag} <%= {a}*{b} %>", "ASP.NET"),
+    # A script that says it is a picture, to an upload that goes by what the
+    # browser says the file is.
+    _Upload(".php", "image/gif", "GIF89a; {tag} <?php echo {a}*{b}; ?>", "PHP"),
+)
+assert len(_UPLOADS) == UPLOAD_KINDS  # noqa: S101 — the plan's estimate counts them
+_RANK = {Severity.LOW: 1, Severity.MEDIUM: 2, Severity.CRITICAL: 3}
+
+
+def _multipart(
+    fields: list[tuple[str, str]], file_field: str, filename: str, mime: str, content: str
+) -> tuple[dict[str, str], bytes]:
+    boundary = f"----riftscope{secrets.token_hex(12)}"
+    parts: list[bytes] = []
+    for name, value in fields:
+        safe = name.replace('"', "%22").replace("\r", "").replace("\n", "")
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{safe}"\r\n\r\n'
+            f"{value}\r\n".encode()
+        )
+    safe = file_field.replace('"', "%22").replace("\r", "").replace("\n", "")
+    parts.append(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{safe}"; '
+        f'filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n{content}\r\n'.encode()
+    )
+    parts.append(f"--{boundary}--\r\n".encode())
+    return {"Content-Type": f"multipart/form-data; boundary={boundary}"}, b"".join(parts)
+
+
+def _where_it_went(resp: ScopedResponse, action: str, filename: str) -> list[str]:
+    """Where to look for a file that was just sent: what the answer names,
+    then where uploads are commonly kept."""
+    found: list[str] = []
+    named = re.findall(
+        r"""[^\s"'<>()]{0,300}""" + re.escape(filename), resp.headers.get("location", "")
+    ) + re.findall(r"""[^\s"'<>()]{0,300}""" + re.escape(filename), resp.text or "")
+    for ref in named:
+        try:
+            target = urljoin(resp.url, html.unescape(ref))
+        except ValueError:
+            continue
+        if _origin(target) == _origin(action) and target not in found:
+            found.append(target)
+    for guess in (f"uploads/{filename}", f"/uploads/{filename}", filename):
+        target = urljoin(action, guess)
+        if target not in found:
+            found.append(target)
+    return found[:MAX_UPLOAD_LOOKUPS]
+
+
+def check_file_upload_abuse(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:
+    """An upload form is sent a page of markup and small scripts (PHP, JSP,
+    ASP.NET; PHP once more named as a picture), each holding a marker and one
+    multiplication, and each is asked for again: is it served, and does the
+    server run it? The files stay where the application put them; the stage
+    says which were sent."""
+    state = state_of(client)
+    page = _read(client, base_url)
+    doc = _document(page)
+    if doc is None:
+        return
+    for form in doc.forms:
+        file_fields = [name for name, kind, _ in form.inputs if kind == "file"]
+        action = _resolve(base_url, doc, form.action)
+        if not file_fields or action is None or form.method != "POST":
+            continue
+        action = action.split("#", 1)[0]
+        if client.would_skip(action) is not None:
+            continue
+        path = urlsplit(action).path or "/"
+        if not state.claim(DestructiveClass.FILE_UPLOAD_ABUSE, ("POST", path), MAX_UPLOAD_FORMS):
+            continue
+        worst: RawFinding | None = None
+        sent_names: list[str] = []
+        for upload in _UPLOADS:
+            state.uploaded += 1
+            tag = f"riftscope-upload-{state.tag}-{state.uploaded}"
+            a, b = _number(), _number()
+            filename = f"{tag}{upload.suffix}"
+            headers, body = _multipart(
+                _form_fields(form),
+                file_fields[0],
+                filename,
+                upload.mime,
+                upload.text.format(tag=tag, a=a, b=b),
+            )
+            if cookie := _cookies(page):
+                headers["Cookie"] = cookie
+            resp = _send(client, "POST", action, headers, body)
+            if resp is None or resp.status >= 400:
+                continue
+            sent_names.append(filename)
+            finding = _served(
+                client, upload, resp, action, path, file_fields[0], filename, tag, a, b
+            )
+            if finding is not None and (
+                worst is None or _RANK[finding.severity] > _RANK[worst.severity]
+            ):
+                worst = finding
+                if finding.severity == Severity.CRITICAL:
+                    break  # it runs what it is sent: nothing more to show
+        if sent_names:
+            state.note(
+                DestructiveClass.FILE_UPLOAD_ABUSE,
+                f"{len(sent_names)} file(s) named riftscope-upload-{state.tag}-* were sent "
+                f"to {path} and are still there (" + ", ".join(sent_names) + ")",
+            )
+        if worst is not None:
+            yield worst
+
+
+def _served(
+    client: ScopedHttpClient,
+    upload: _Upload,
+    resp: ScopedResponse,
+    action: str,
+    path: str,
+    field_name: str,
+    filename: str,
+    tag: str,
+    a: int,
+    b: int,
+) -> RawFinding | None:
+    """What became of one file: the finding for it, or None when it could not
+    be found again."""
+    for target in _where_it_went(resp, action, filename):
+        got = _send(client, "GET", target)
+        if got is None or got.status != 200 or tag not in (got.text or ""):
+            continue
+        text = got.text or ""
+        served_at = urlsplit(target).path
+        ctype = got.headers.get("content-type", "").split(";")[0].strip().lower()
+        sent_as = f" (sent as {upload.mime})" if upload.mime.startswith("image/") else ""
+        evidence = (
+            f"POST {path} with the file {filename}{sent_as} in '{field_name}' -> "
+            f"HTTP {resp.status}; GET {served_at} -> HTTP 200, {ctype or 'no content type'}"
+        )
+        if upload.runs_as and str(a * b) in text and f"{a}*{b}" not in text:
+            return RawFinding(
+                title="Uploaded script is executed by the server",
+                description=(
+                    f"The upload form at {path} took a {upload.runs_as} file, stored it where "
+                    "the web server serves it, and the server ran it: asked for, it answered "
+                    "with the product of two numbers the file only held apart. Whoever can "
+                    "upload can run code as the application. The file computed that product "
+                    "and nothing else; it is still on the server and should be removed."
+                ),
+                severity=Severity.CRITICAL,
+                confidence=Confidence.HIGH,
+                cwe="CWE-434",
+                owasp_category="A04:2021",
+                cvss_vector=_CRITICAL,
+                endpoint=path,
+                param=field_name,
+                evidence=evidence + f", holding {a * b} ({a} × {b})",
+            )
+        if not upload.runs_as and "html" in ctype:
+            return RawFinding(
+                title="Uploaded HTML is served from the application's own origin",
+                description=(
+                    f"The upload form at {path} took an HTML file and serves it back as a "
+                    "page of this site. Script in such a file runs with the site's own "
+                    "origin in the browser of whoever is sent its address: a stored "
+                    "cross-site scripting hole that needs no flaw in any page. The file "
+                    "held a marker and no script; it is still on the server."
+                ),
+                severity=Severity.MEDIUM,
+                confidence=Confidence.HIGH,
+                cwe="CWE-434",
+                owasp_category="A04:2021",
+                cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+                endpoint=path,
+                param=field_name,
+                evidence=evidence,
+            )
+        if upload.runs_as:
+            return RawFinding(
+                title="Upload accepts and serves files with a script extension",
+                description=(
+                    f"The upload form at {path} took a file named as a {upload.runs_as} "
+                    "script and serves it back under that name. This server showed its "
+                    "text and did not run it; whether it would be run depends on how the "
+                    "server is set up for that folder, which a change of configuration or "
+                    "a second server in front can alter. The file is still on the server."
+                ),
+                severity=Severity.LOW,
+                confidence=Confidence.MEDIUM,
+                cwe="CWE-434",
+                owasp_category="A04:2021",
+                cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                endpoint=path,
+                param=field_name,
+                evidence=evidence,
+            )
+    return None

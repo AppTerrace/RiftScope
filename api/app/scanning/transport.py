@@ -1253,12 +1253,20 @@ class ScopedHttpClient:
         headers: dict[str, str] | None = None,
         *,
         max_body: int = MAX_BODY_BYTES,
+        body: bytes | None = None,
+        anonymous: bool = False,
     ) -> ScopedResponse:
         """Send one probe. ``headers`` are extra request headers a check needs
         (e.g. an ``Origin`` to test a CORS policy); the session's own credentials
         are applied on top, so a probe can never replace them. ``max_body`` lets
         a check that reads a whole file (a script bundle) ask for more of the
-        body than a page needs — never more than MAX_LARGE_BODY_BYTES."""
+        body than a page needs — never more than MAX_LARGE_BODY_BYTES.
+
+        ``body`` is what a state-changing request carries (a form's fields, a
+        file): only a method the destructive authorization allows may have
+        one. ``anonymous`` sends the request without the scan's session — a
+        guessed login is made as someone who is not signed in — and an answer
+        to it is never taken for the session having been lost."""
         method = method.upper()
         self._halt_guard()
         skip = self.would_skip(url)
@@ -1285,10 +1293,12 @@ class ScopedHttpClient:
             raise NonDestructiveViolation(
                 f"{method} is not allowed — RiftScope is non-destructive by default"
             )
-        resp = self._dispatch(method, url, headers, max_body)
+        if body is not None and method not in DESTRUCTIVE_METHODS:
+            raise NonDestructiveViolation(f"{method} with a body is not a request a scan sends")
+        resp = self._dispatch(method, url, headers, max_body, body, anonymous)
         auth = self.auth
-        if auth is not None and self._looks_logged_out(auth, url, resp):
-            resp = self._log_in_again(auth, method, url, headers, max_body, resp)
+        if not anonymous and auth is not None and self._looks_logged_out(auth, url, resp):
+            resp = self._log_in_again(auth, method, url, headers, max_body, resp, body)
         return resp
 
     def _log_in_again(
@@ -1299,6 +1309,7 @@ class ScopedHttpClient:
         headers: dict[str, str] | None,
         max_body: int,
         resp: ScopedResponse,
+        body: bytes | None = None,
     ) -> ScopedResponse:
         """The session was dropped mid-scan: establish it again and send the
         same request once more. When that fails the session is lost, and said
@@ -1321,7 +1332,7 @@ class ScopedHttpClient:
             self._session_lost(f"re-login failed: {e}", seen_at)
             return resp  # couldn't re-establish the session; return as-is
         self._scrub = auth.scrubber()
-        resp = self._dispatch(method, url, headers, max_body)
+        resp = self._dispatch(method, url, headers, max_body, body)
         if self._says_logged_out(auth, url, resp):
             # Fresh session, same answer: this path says so to everyone. The
             # login was not needed, and is not held against the session.
@@ -1473,14 +1484,23 @@ class ScopedHttpClient:
         url: str,
         extra: dict[str, str] | None = None,
         max_body: int = MAX_BODY_BYTES,
+        body: bytes | None = None,
+        anonymous: bool = False,
     ) -> ScopedResponse:
-        """One probe: apply auth, egress-check, rate-limit, send, record."""
-        send_url, headers = self._decorate(url, extra)
+        """One probe: apply auth, egress-check, rate-limit, send, record. An
+        ``anonymous`` one carries the target's extra headers and its own, and
+        nothing of the session: neither its credentials nor what it answers
+        (a cookie it sets belongs to whoever just tried to sign in)."""
+        if anonymous:
+            send_url, headers = url, _merge_headers(self.extra_headers, extra)
+        else:
+            send_url, headers = self._decorate(url, extra)
         status, resp_headers, text, elapsed, ips = self._egress_send(
-            method, send_url, headers or None, None, max_body
+            method, send_url, headers or None, body, max_body
         )
         if (
-            self.auth is not None
+            not anonymous
+            and self.auth is not None
             and "set-cookie" in resp_headers
             and self.auth.carries_to(url)
             and self.auth.absorb(resp_headers)

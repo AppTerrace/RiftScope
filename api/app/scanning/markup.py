@@ -39,6 +39,15 @@ class Form:
     fields: list[str] = field(default_factory=list)
     # Whether it asks for a password (an <input type="password">).
     password: bool = False
+    # How its fields are sent ("multipart/form-data" for one that sends a
+    # file), lower-cased; "" when the form does not say.
+    enctype: str = ""
+    # Its named controls in page order, as (name, kind, value): the kind is an
+    # input's type ("text" when it gives none) or the tag of another control
+    # ("select", "textarea", "button"); the value is the one the page wrote
+    # (a select's first option). Read by the destructive checks, which send a
+    # form the way a browser would, hidden fields included.
+    inputs: list[tuple[str, str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -73,6 +82,9 @@ class _Reader(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.doc = Document()
         self._form: Form | None = None
+        # The select whose first option is still to come: where it is in its
+        # form's inputs.
+        self._select: tuple[Form, int] | None = None
         self._seen = 0
 
     @property
@@ -92,7 +104,11 @@ class _Reader(HTMLParser):
             if a.get("href") and not self.doc.base_href:
                 self.doc.base_href = a["href"]
         elif tag == "form":
-            self._form = Form(action=a.get("action", ""), method=(a.get("method") or "GET").upper())
+            self._form = Form(
+                action=a.get("action", ""),
+                method=(a.get("method") or "GET").upper(),
+                enctype=a.get("enctype", "").lower(),
+            )
             self.doc.forms.append(self._form)
             if a.get("action"):
                 self.doc.resources.append(Resource("form", a["action"], a))
@@ -100,16 +116,28 @@ class _Reader(HTMLParser):
             if a.get("http-equiv") and a.get("content"):
                 self.doc.http_equiv.setdefault(a["http-equiv"].lower(), a["content"])
         elif tag in _FIELD_TAGS and self._form is not None:
+            kind = (a.get("type", "").lower() or "text") if tag == "input" else tag
             if a.get("name"):
                 self._form.fields.append(a["name"])
-            if tag == "input" and a.get("type", "").lower() == "password":
+                self._form.inputs.append((a["name"], kind, a.get("value", "")))
+                if tag == "select":
+                    self._select = (self._form, len(self._form.inputs) - 1)
+            if kind == "password":
                 self._form.password = True
+        elif tag == "option" and self._select is not None and "value" in a:
+            form, at = self._select
+            name, kind, _ = form.inputs[at]
+            form.inputs[at] = (name, kind, a["value"])
+            self._select = None
         if tag in _RESOURCE_ATTR and a.get(_RESOURCE_ATTR[tag]):
             self.doc.resources.append(Resource(tag, a[_RESOURCE_ATTR[tag]], a))
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "form":
             self._form = None
+            self._select = None
+        elif tag == "select":
+            self._select = None
 
 
 def parse(html: str) -> Document:

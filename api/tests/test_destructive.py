@@ -1,6 +1,7 @@
 """Destructive-testing authorization: the two-key gate, the transport method
-guard, and the end-to-end plan/run path. The checks themselves are stubs, so the
-tests assert on authorization and plumbing, never on exploit behavior."""
+guard, and the end-to-end plan/run path. What each class sends and concludes is
+tested in ``test_attacks.py``; here it is who may start them, how they are
+planned and how a run records them."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -132,47 +133,89 @@ def test_destructive_scan_refused_without_project_grant(
     assert "not authorized" in r.json()["detail"].lower()
 
 
+def _leave_out(monkeypatch, *classes: DestructiveClass) -> None:
+    """As a deployment whose Rules of Engagement do not cover ``classes``."""
+    from app.scanning import destructive
+
+    for test_class in classes:
+        monkeypatch.setitem(destructive.DESTRUCTIVE_CHECKS, test_class, destructive.not_implemented)
+
+
 def test_destructive_scan_plans_and_runs_when_authorized(
-    client, make_user, login, make_project, db, vuln_server
+    client, make_user, login, make_project, db, monkeypatch
 ) -> None:
-    target = _destructive_target(db, make_project, vuln_server, granted=True)
-    login(make_user(Role.TESTER))
-    r = client.post(
-        f"/api/targets/{target.id}/scans",
-        json={"profile": "full", "intensity": "active", "destructive": True},
-    )
-    assert r.status_code == 201, r.text
-    scan = r.json()
-    assert scan["destructive"] is True
-    # The plan records the authorized destructive classes…
-    planned = set(scan["plan"]["destructive_classes"])
-    assert planned == {d.value for d in DestructiveClass}
-    # …and says that this build implements none of them: they are not
-    # announced as attacks, and not counted as traffic.
-    notes = [n for n in scan["plan"]["notes"] if n.startswith("Destructive:")]
-    assert len(notes) == 1 and "not implemented in this build" in notes[0]
-    plain = client.post(
-        f"/api/targets/{target.id}/scans", json={"profile": "full", "intensity": "active"}
-    ).json()
-    assert scan["plan"]["estimated_requests"] == plain["plan"]["estimated_requests"]
+    """Both keys, and an application with the weaknesses (``attack_target.py``):
+    the plan says what will be sent, the run sends it through the scan's own
+    client, and the findings and the timeline say what came of it."""
+    from app.scanning import attacks
+    from tests.attack_target import serving
 
-    # Approve and run: the stubs do nothing, so the scan completes cleanly.
-    assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
-    s = _wait(client, scan["id"])
-    assert s["status"] == "completed"
-    assert s["error"] == ""
-    # The timeline shows each class as what it is — not run — and not as a
-    # stage that ended "done" having found the target clean.
-    stages = {st["key"]: st for st in s["timeline"] if st["key"] in planned}
-    assert set(stages) == planned
-    assert {st["state"] for st in stages.values()} == {"skipped"}
-    assert all("not implemented in this build" in st["detail"] for st in stages.values())
+    monkeypatch.setattr(attacks, "DELAY_SECONDS", 1)
+    with serving() as app:
+        target = _destructive_target(db, make_project, app.port, granted=True)
+        login(make_user(Role.TESTER))
+        r = client.post(
+            f"/api/targets/{target.id}/scans",
+            json={"profile": "full", "intensity": "active", "destructive": True},
+        )
+        assert r.status_code == 201, r.text
+        scan = r.json()
+        assert scan["destructive"] is True
+        # The plan records the authorized destructive classes, says what they
+        # send, and counts it.
+        planned = set(scan["plan"]["destructive_classes"])
+        assert planned == {d.value for d in DestructiveClass}
+        notes = [n for n in scan["plan"]["notes"] if n.startswith("Destructive:")]
+        assert len(notes) == 2
+        assert notes[0].startswith("Destructive: 4 authorized attack class(es) — ")
+        # What whoever approves the plan is told the attacks do to the target.
+        assert "read or remove no data" in notes[1]
+        assert "whatever sending it does (a comment posted, a message mailed)" in notes[1]
+        assert "an account that locks after a few may be locked" in notes[1]
+        assert "small files per upload form are left on the target" in notes[1]
+        plain = client.post(
+            f"/api/targets/{target.id}/scans", json={"profile": "full", "intensity": "active"}
+        ).json()
+        assert scan["plan"]["estimated_requests"] - plain["plan"][
+            "estimated_requests"
+        ] == attacks.page_reads(1) + sum(attacks.RUN_BOUND.values())
+
+        assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
+        s = _wait(client, scan["id"], seconds=120)
+        assert s["status"] == "completed", s
+        assert s["error"] == ""
+        stages = {st["key"]: st for st in s["timeline"] if st["key"] in planned}
+        assert {st["state"] for st in stages.values()} == {"done"}
+        assert all(st["requests"] > 0 for st in stages.values())
+        # The stage of the upload class names what it left on the target.
+        assert "are still there" in stages["file_upload_abuse"]["detail"]
+        assert (
+            '/account/delete is named for what sending it does ("delete")'
+            in (stages["active_sql_injection"]["detail"])
+        )
+        findings = client.get(f"/api/targets/{target.id}/findings").json()
+        titles = {f["title"]: f for f in findings}
+        assert set(titles) >= {
+            "SQL injection in parameter 'id'",
+            "SQL injection in parameter 'q'",
+            "Command injection in parameter 'host'",
+            "Login accepts default credentials (admin)",
+            "Uploaded script is executed by the server",
+        }
+        # The reflection check saw the database error at /item first; the
+        # class that made the database answer is the finding that is kept.
+        at_item = [f for f in findings if f["endpoint"] == "/item" and f["cwe"] == "CWE-89"]
+        assert [(f["title"], f["severity"]) for f in at_item] == [
+            ("SQL injection in parameter 'id'", "critical")
+        ]
+        # The form named for deleting was never sent.
+        assert app.deleted == 0
 
 
-def _wait(client, scan_id: str) -> dict:
+def _wait(client, scan_id: str, seconds: float = 20) -> dict:
     import time
 
-    deadline = time.time() + 20
+    deadline = time.time() + seconds
     while time.time() < deadline:
         s = client.get(f"/api/scans/{scan_id}").json()
         if s["status"] in ("completed", "failed", "killed"):
@@ -201,6 +244,12 @@ def test_a_destructive_class_a_deployment_filled_in_is_planned_and_run(
         )
 
     monkeypatch.setitem(destructive.DESTRUCTIVE_CHECKS, DestructiveClass.BRUTE_FORCE, filled)
+    _leave_out(
+        monkeypatch,
+        DestructiveClass.ACTIVE_SQL_INJECTION,
+        DestructiveClass.COMMAND_INJECTION,
+        DestructiveClass.FILE_UPLOAD_ABUSE,
+    )
     target = _destructive_target(db, make_project, vuln_server, granted=True)
     login(make_user(Role.TESTER))
     scan = client.post(
@@ -277,12 +326,6 @@ def test_destructive_scan_refused_at_approval_after_revoke(
     assert "no longer authorized" in r.json()["detail"].lower()
 
 
-def test_every_destructive_class_of_this_build_is_a_stub() -> None:
-    from app.scanning import destructive
-
-    assert not any(destructive.is_implemented(d) for d in DestructiveClass)
-
-
 def test_the_plan_does_not_present_a_stub_as_an_attack_it_will_run(
     make_target, monkeypatch
 ) -> None:
@@ -292,6 +335,9 @@ def test_the_plan_does_not_present_a_stub_as_an_attack_it_will_run(
 
     t = make_target(ready=True)
     plain = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t)
+    # A deployment that runs none of the classes: each is registered as one
+    # that sends nothing.
+    _leave_out(monkeypatch, *DestructiveClass)
     plan = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t, destructive=True)
     # Authorized, and recorded as such — but nothing is counted or announced
     # as traffic for a class that sends none.

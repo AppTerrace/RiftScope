@@ -67,10 +67,12 @@ CWE_NAMES = {
     "CWE-125": "Out-of-bounds read",
     "CWE-200": "Information exposure",
     "CWE-209": "Error message information leak",
+    "CWE-307": "No limit on authentication attempts",
     "CWE-319": "Cleartext transmission",
     "CWE-326": "Inadequate encryption strength",
     "CWE-327": "Broken or risky cryptography",
     "CWE-352": "Cross-site request forgery",
+    "CWE-434": "Unrestricted file upload",
     "CWE-538": "Sensitive file exposure",
     "CWE-540": "Sensitive information in source code",
     "CWE-548": "Directory listing",
@@ -84,6 +86,7 @@ CWE_NAMES = {
     "CWE-1021": "Missing browser hardening header",
     "CWE-1104": "Unmaintained third-party component",
     "CWE-1275": "Cookie sent with cross-site requests (no SameSite)",
+    "CWE-1392": "Default credentials",
     "CWE-1395": "Vulnerable third-party component",
 }
 
