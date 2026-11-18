@@ -89,6 +89,7 @@ jobs:
         run: |
           echo "RS_SECRET_KEY=ci-secret-$(openssl rand -hex 16)" > .env
           echo "RS_ADMIN_PASSWORD=ci-admin-password-123" >> .env
+          echo "RS_DB_PASSWORD=ci-db-$(openssl rand -hex 16)" >> .env
           echo "RS_MOBSF_API_KEY=ci-mobsf-$(openssl rand -hex 16)" >> .env
           docker compose up -d --build
       - name: Wait for the API to become healthy

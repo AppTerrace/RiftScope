@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.apk.scope import ApkScope
 from app.enums import LatestRun, ScanEngine, ScanStatus, Severity, TestClass
 from app.models import Finding, Scan
+from app.scanning import netscan
 from app.urls import endpoint_identity
 
 _SEVERITY_RANK = {
@@ -44,8 +45,11 @@ _HOST_LEVEL = frozenset(
         TestClass.WELL_KNOWN_FILES.value,
         TestClass.API_EXPOSURE.value,
         TestClass.HOST_HEADER.value,
+        TestClass.HOST_DISCOVERY.value,
+        TestClass.NETWORK_SERVICES.value,
     }
 )
+_NETWORK_CLASSES = frozenset({TestClass.HOST_DISCOVERY.value, TestClass.NETWORK_SERVICES.value})
 _ENGINES = frozenset({TestClass.NUCLEI.value, TestClass.ZAP.value})
 
 
@@ -162,6 +166,18 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         )
         if template in not_run:
             return False
+    # A port scan asks the ports its plan lists. A port that was not on this
+    # run's list was not looked at, whatever the list before it held; and in a
+    # network range, neither was a host this run's discovery did not find
+    # (down, or now dropping everything: not the same as its port closed).
+    if tc in _NETWORK_CLASSES:
+        port = netscan.port_of(f.param or "")
+        if port is not None and port not in set((scan.plan or {}).get("ports") or ()):
+            return False
+        if (scan.plan or {}).get("network") and tc == TestClass.NETWORK_SERVICES.value:
+            host = netscan.host_of(f.endpoint or "")
+            if host not in set(entry.get("hosts") or ()):
+                return False
     # The profile's severity floor is applied to what the engine says, before
     # anything is stored. A person may since have rated the finding higher:
     # the engine's Low was still dropped by a High-and-up scan.

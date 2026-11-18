@@ -248,9 +248,19 @@ def _line_patch(base: bytes, target: bytes) -> bytes:
     return out.getvalue()
 
 
-def delta(base: bytes, target: bytes) -> bytes:
+def delta(
+    base: bytes,
+    target: bytes,
+    *,
+    also: dict[str, bytes] | None = None,
+    patches: dict[str, bytes] | None = None,
+    sizes: dict[str, int] | None = None,
+) -> bytes:
     """A signed-manifest delta between two packages, as the Update Server's
-    ``riftdefs.delta.build`` lays one out."""
+    ``riftdefs.delta.build`` lays one out. The rest is for deltas the server
+    would not build: ``also`` adds files the target's manifest does not list,
+    ``patches`` puts other bytes in the place of a file's patch, and ``sizes``
+    states another size for an operation than its piece has."""
     base_files = _package_files(base)
     target_files = _package_files(target)
     with tarfile.open(fileobj=io.BytesIO(target), mode="r:gz") as tar:
@@ -263,12 +273,17 @@ def delta(base: bytes, target: bytes) -> bytes:
         if base_files.get(path) == body:
             ops.append({"path": path, "op": "keep", "size": 0})
         elif path.endswith(".jsonl") and path in base_files:
-            patch = _line_patch(base_files[path], body)
+            patch = (patches or {}).get(path) or _line_patch(base_files[path], body)
             ops.append({"path": path, "op": "patch", "size": len(patch)})
             pieces.append((f"patch/{path}", patch))
         else:
             ops.append({"path": path, "op": "add", "size": len(body)})
             pieces.append((f"add/{path}", body))
+    for path, body in sorted((also or {}).items()):
+        ops.append({"path": path, "op": "add", "size": len(body)})
+        pieces.append((f"add/{path}", body))
+    for op in ops:
+        op["size"] = (sizes or {}).get(op["path"], op["size"])
     doc = {
         "format": "riftdelta/1",
         "package": target_m["package"],

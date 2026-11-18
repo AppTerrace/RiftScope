@@ -22,7 +22,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsp
 
 from app import secret_patterns
 from app.enums import Confidence, Severity, TestClass
-from app.scanning import jslibs, markup, reflection
+from app.scanning import jslibs, markup, netscan, reflection
 from app.scanning.actions import action_word
 from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveFeed, CveHit
@@ -34,6 +34,7 @@ from app.scanning.transport import (
     MAX_LARGE_BODY_BYTES,
     EgressDenied,
     RequestFailed,
+    ScanHalted,
     ScopedHttpClient,
     ScopedResponse,
     url_port,
@@ -124,6 +125,13 @@ class CheckContext:
     # Per check: the first page it judged, and the site-wide facts found there.
     site_first: dict[str, str] = dc_field(default_factory=dict, compare=False)
     site_facts: dict[str, set] = dc_field(default_factory=dict, compare=False)
+    # The network checks (netscan.py). The TCP ports the plan lists; for a
+    # target that is a network range, the range; and what host discovery
+    # found in it ("live": the hosts) — absent until it has run, which the
+    # services check reads as "nobody looked", not as "nobody there".
+    ports: tuple[int, ...] = ()
+    network: str = ""
+    discovered: dict[str, list[str]] = dc_field(default_factory=dict, compare=False)
 
 
 # How often a page that does not answer is asked for in one run (the planner's
@@ -134,7 +142,11 @@ MAX_PAGE_ATTEMPTS = 2
 # check asks the host over the other scheme, and a closed port is what a site
 # that serves one scheme only looks like. For every other check an unanswered
 # request is something it could not look at.
-SILENCE_IS_AN_ANSWER = frozenset({TestClass.TRANSPORT_SECURITY})
+# The network checks likewise: a port that drops packets is filtered, which is
+# what most ports of most hosts are.
+SILENCE_IS_AN_ANSWER = frozenset(
+    {TestClass.TRANSPORT_SECURITY, TestClass.HOST_DISCOVERY, TestClass.NETWORK_SERVICES}
+)
 
 # Checks whose probes are host-wide (fixed paths under the origin, or a property
 # of the site as a whole), so running them again for each Focus-scoped endpoint
@@ -149,6 +161,8 @@ HOST_LEVEL_CHECKS = frozenset(
         TestClass.WELL_KNOWN_FILES,
         TestClass.API_EXPOSURE,
         TestClass.HOST_HEADER,
+        TestClass.HOST_DISCOVERY,
+        TestClass.NETWORK_SERVICES,
     }
 )
 
@@ -3173,7 +3187,138 @@ def check_host_header(
     )
 
 
+def _address_order(host: str) -> tuple:
+    try:
+        return (0, int(netscan.ipaddress.ip_address(host)))
+    except ValueError:
+        return (1, host)
+
+
+def _refused_note(seen: netscan.Sweep) -> str:
+    return (
+        f"{seen.refused} connection attempt(s) were refused by the egress policy "
+        f"({seen.why_refused[:160]})"
+    )
+
+
+def check_host_discovery(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """Which addresses of a network range have a host behind them: each is
+    asked on a few ports most hosts answer one way or the other, and is there
+    if any of them is accepted or actively refused."""
+    if not ctx.network:
+        return  # a target with an address of its own: there is nothing to find
+    network = netscan.parse_network(ctx.network)
+    hosts = netscan.range_hosts(network)
+    seen = netscan.Sweep(open={}, answered=set())
+    halt: ScanHalted | None = None
+    try:
+        netscan.sweep(
+            client, hosts, netscan.DISCOVERY_PORTS, rate_key=f"net:{ctx.network}", into=seen
+        )
+    except ScanHalted as e:
+        halt = e  # what was found so far is still filed, then the halt goes on
+    live = sorted(seen.answered, key=_address_order)
+    ctx.discovered["live"] = live
+    if seen.refused:
+        ctx.gaps.append(_refused_note(seen))
+    if not live:
+        if halt is not None:
+            raise halt
+        return
+    lines = []
+    for host in live:
+        accepted = sorted(p.port for p in seen.open.get(host, []))
+        lines.append(
+            f"{host}  "
+            + (
+                f"accepts {', '.join(map(str, accepted))}"
+                if accepted
+                else "refuses, and so is there"
+            )
+        )
+    asked = ", ".join(map(str, netscan.DISCOVERY_PORTS))
+    yield RawFinding(
+        title=f"{len(live)} host(s) answer in {ctx.network}",
+        description=(
+            f"Each of the {len(hosts)} address(es) of {ctx.network} was asked for a TCP "
+            f"connection on ports {asked}. These answered on at least one of them — by "
+            "accepting it or by refusing it. A host that drops every one of these is not "
+            "on this list, so the list is a lower bound."
+        ),
+        severity=Severity.INFO,
+        confidence=Confidence.HIGH,
+        cwe="CWE-200",
+        owasp_category="A05:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+        endpoint=ctx.network,
+        param="hosts",
+        evidence="\n".join(lines[:400])
+        + (f"\n… and {len(lines) - 400} more" if len(lines) > 400 else ""),
+        remediation=(
+            "Compare the list with the inventory of this network: a host nobody "
+            "knows of is the first thing to look into."
+        ),
+    )
+    if halt is not None:
+        raise halt
+
+
+def _service_cves(ctx: CheckContext) -> Callable[[str], list[CveHit]]:
+    """The versions known by heart, then the imported feed — as for a web
+    server's banner."""
+
+    def match(software: str) -> list[CveHit]:
+        hits = _BUILTIN_FEED.match(software)
+        if ctx.cve_matcher is not None:
+            hits = hits + ctx.cve_matcher(software)
+        return hits
+
+    return match
+
+
+def check_network_services(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """Which of the plan's TCP ports accept a connection — on the target's
+    host or, for a network range, on each host discovery found — and what
+    answers there. A connection is opened, listened to and closed: nothing
+    is sent."""
+    if not ctx.ports:
+        ctx.gaps.append("the plan lists no ports to ask")
+        return
+    if ctx.network:
+        if "live" not in ctx.discovered:
+            ctx.gaps.append("host discovery did not run, so no host was asked")
+            return
+        hosts, rate_key = list(ctx.discovered["live"]), f"net:{ctx.network}"
+    else:
+        host = urlsplit(base_url).hostname or ""
+        hosts, rate_key = [host], host
+    if not hosts:
+        return
+    seen = netscan.Sweep(open={}, answered=set())
+    halt: ScanHalted | None = None
+    try:
+        netscan.sweep(client, hosts, ctx.ports, rate_key=rate_key, into=seen)
+    except ScanHalted as e:
+        # A run that is cut short keeps what it found: the ports seen open by
+        # then are filed (as "of the ports asked", which was fewer), and the
+        # halt goes on from here.
+        halt = e
+    if seen.refused:
+        ctx.gaps.append(_refused_note(seen))
+    matcher = _service_cves(ctx)
+    for host in sorted(seen.open, key=_address_order):
+        yield from netscan.findings_for(host, seen.open[host], len(ctx.ports), matcher)
+    if halt is not None:
+        raise halt
+
+
 CHECKS = {
+    TestClass.HOST_DISCOVERY: check_host_discovery,
+    TestClass.NETWORK_SERVICES: check_network_services,
     TestClass.SECURITY_HEADERS: check_security_headers,
     TestClass.BANNER_DISCLOSURE: check_banner_disclosure,
     TestClass.VERBOSE_ERRORS: check_verbose_errors,

@@ -108,6 +108,8 @@ def main() -> None:
         raise SystemExit(f"{problem}. Generate one with: openssl rand -hex 32")
     if problem := get_settings().scan_executor_problem:
         raise SystemExit(problem)
+    if warning := get_settings().database_password_warning:
+        logging.getLogger("riftscope").warning("%s", warning)
     owner = dispatch.owner_id(worker=True)
     # Before startup(): that closes out the scans "this" worker left running,
     # which are the other one's if somebody else is using the id.

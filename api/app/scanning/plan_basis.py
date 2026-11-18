@@ -56,7 +56,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.enums import CatalogFunctionStatus, TargetAuthKind, TestClass
+from app.enums import NETWORK_TEST_CLASSES, CatalogFunctionStatus, TargetAuthKind, TestClass
 from app.models import CatalogFunction, Scan, Target
 from app.scanning import header_rules, nuclei, target_settings, wordlists
 from app.scanning import settings as scan_settings
@@ -214,6 +214,13 @@ class Basis:
             "network": {
                 "private": bool(project.allow_private_ips),
                 "metadata": bool(project.allow_metadata_ip),
+                # Only for a plan that asks for one: a plan made before this
+                # authorization existed keeps the fingerprint it was given.
+                **(
+                    {"port_scan": bool(project.allow_port_scan)}
+                    if set(classes) & {t.value for t in NETWORK_TEST_CLASSES}
+                    else {}
+                ),
             },
         }
         lists = self._probe_lists(classes)

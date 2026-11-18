@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -249,5 +249,24 @@ describe("FindingsTable", () => {
     renderApp(table, { permissions: ["findings:read"] });
     expect(screen.getByText("shop.example")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "shop.example" })).not.toBeInTheDocument();
+  });
+
+  it("shows a network finding at its host and port, as written, and a web finding with its parameter", () => {
+    const rows = [
+      { ...ROW, id: "f2", title: "Telnet is reachable", is_manual: false, endpoint: "10.0.0.5:23/tcp", param: "tcp/23:telnet" },
+      { ...ROW, id: "f3", title: "5 host(s) answer in 10.0.0.0/24", is_manual: false, endpoint: "10.0.0.0/24", param: "hosts" },
+      { ...ROW, id: "f4", title: "Reflected input", is_manual: false, endpoint: "/search", param: "q" },
+    ] as FindingRow[];
+    renderApp(<FindingsTable rows={rows} isPending={false} isError={false} />, { permissions: ["findings:read"] });
+
+    const port = screen.getByRole("row", { name: "Open finding: Telnet is reachable" });
+    expect(within(port).getByText("· 10.0.0.5:23/tcp")).toBeInTheDocument();
+    const range = screen.getByRole("row", { name: "Open finding: 5 host(s) answer in 10.0.0.0/24" });
+    expect(within(range).getByText("· 10.0.0.0/24")).toBeInTheDocument();
+    // Neither is made to look like a URL, and neither is a link out.
+    expect(screen.queryByText(/\?tcp\/|\?hosts/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /10\.0\.0\./ })).not.toBeInTheDocument();
+    // A path still carries the parameter the finding is about.
+    expect(within(screen.getByRole("row", { name: "Open finding: Reflected input" })).getByText("· /search?q")).toBeInTheDocument();
   });
 });

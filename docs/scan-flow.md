@@ -90,6 +90,15 @@ flowchart TD
     halt(["kill switch · Stop · window closed ·<br/>authorization withdrawn · executor stopping ·<br/>executor cannot hear the kill switch"]) -. "ends the stage at work" .-> store
 ```
 
+A plan that asks for a **port scan** has one more check among the built-in
+ones, *network services*: the target's host is asked on the plan's list of TCP
+ports through the same client — a connection opened, listened to and closed,
+nothing sent. A target that is a **network range** has only two stages before
+*store*: *host discovery* over the range, then *network services* on each host
+found; no login, crawl, web check or engine. Both need the project's
+**Allow port scans**, asked when the plan is made, at approval (the plan's
+fingerprint carries it) and when the stage is about to run.
+
 Three rules hold the sequence together:
 
 - **One broken part does not sink the rest.** A check, the crawl, an engine or
@@ -126,6 +135,12 @@ flowchart LR
 
 A refusal at any box is logged as a refused request with its reason; a halt
 ends the scan at that point.
+
+A TCP connection attempt of a port scan passes the same chain, with two
+differences: the port must be on the plan's list (or one the scan may reach
+anyway), and it is counted against the plan's own bound of attempts instead of
+the request budget. In a sweep, an attempt the policy refuses is logged and the
+sweep goes on — a range may hold addresses the project is not authorized for.
 
 Two things are kept from one request to the next, so that a request costs one
 round trip to the target rather than several:

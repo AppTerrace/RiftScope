@@ -341,7 +341,8 @@ def _verify_dir(path: str, public_key_pem: bytes) -> Verified:
     """Verify a package laid out as files — ``manifest.json``,
     ``manifest.sig`` and ``content/<path>`` — as applying a delta leaves one.
     Exactly the checks the archive verifier makes: the signature over the
-    manifest bytes, then each listed file against its declared size and hash.
+    manifest bytes, then each listed file against its declared size and hash
+    — and, since nothing was unpacked here, that no other file is there.
     The ``Verified`` does not own the directory: the caller made it and
     cleans it up."""
 
@@ -378,4 +379,13 @@ def _verify_dir(path: str, public_key_pem: bytes) -> Verified:
             raise ContentTampered(f"Package is missing content file {rel}") from e
         if size != entry["size"] or digest.hexdigest() != entry["sha256"]:
             raise ContentTampered(f"Content hash mismatch for {rel}")
+    # An archive is unpacked file by listed file; a directory is whatever was
+    # put there. A file the manifest does not list is one the signature does
+    # not cover, and whatever reads the directory next would read it too.
+    for root, dirs, files in os.walk(content_dir):
+        for name in sorted([*dirs, *files]):
+            full = os.path.join(root, name)
+            rel = os.path.relpath(full, content_dir).replace(os.sep, "/")
+            if os.path.islink(full) or (name in files and rel not in entries):
+                raise ContentTampered(f"Package holds {rel}, which its manifest does not list")
     return Verified(document=doc, content_dir=content_dir, _root="")

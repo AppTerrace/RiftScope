@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Badge, Dialog, DialogContent, Pagination, SeverityBadge, Spinner, StatusDot } from "@/components/ui";
 import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
-import { absoluteTime } from "@/lib/format";
+import { absoluteTime, isNetworkFinding } from "@/lib/format";
 import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/labels";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -172,8 +172,15 @@ function Coverage({
                   {c.truncated ? " (page cap reached)" : ""}
                 </span>
               )}
+              {/* A range's scan: the hosts discovery found, whose services were then asked. */}
+              {c?.hosts && (
+                <span className="ml-1.5 text-fg-subtle" title={c.hosts.join(", ")}>
+                  · {c.hosts.length} host{c.hosts.length === 1 ? "" : "s"}{" "}
+                  {tc === "host_discovery" ? "found" : "asked"}
+                </span>
+              )}
               {/* The header-reading checks share one fetch of the page. */}
-              {tc !== "crawl" && c && c.complete !== false && !c.detail && c.requests === 0 && (
+              {tc !== "crawl" && !isNetworkCheck(tc) && c && c.complete !== false && !c.detail && c.requests === 0 && (
                 <span className="ml-1.5 text-fg-subtle">· reused the page already fetched</span>
               )}
             </span>
@@ -193,18 +200,30 @@ function Coverage({
   );
 }
 
+/** Host discovery and the port scan: they open TCP connections, they request no page. */
+const isNetworkCheck = (tc: string) => TEST_CLASS[tc as TestClass]?.network === true;
+
 /** A TLS handshake the TLS check made: logged like a request, without an HTTP status. */
 const isTlsProbe = (r: ScanRequest) => r.method.startsWith("TLS");
+
+/** A TCP connection a port scan tried: logged like a request, as tcp://host:port,
+ *  without an HTTP status. One that was accepted logs status 0; a refused one
+ *  says "closed", and one with no answer says why. */
+const isTcpProbe = (r: ScanRequest) => r.method === "TCP";
+const tcpClosed = (r: ScanRequest) => r.status === null && r.reasons[0] === "closed";
 
 function statusText(r: ScanRequest): string | number {
   if (!r.allowed) return "blocked";
   if (isTlsProbe(r)) return r.status === null ? "refused" : "ok";
+  if (isTcpProbe(r)) return r.status !== null ? "open" : tcpClosed(r) ? "closed" : "—";
   return r.status ?? "error";
 }
 
 function statusTone(r: ScanRequest): string {
   // A server refusing a legacy protocol version is the good outcome, not an error.
   if (isTlsProbe(r) && r.allowed) return r.status === null ? "text-fg-muted" : "text-fg";
+  // A closed or silent port is what a port scan mostly finds: an answer, not an error.
+  if (isTcpProbe(r) && r.allowed) return r.status === null ? "text-fg-muted" : "text-fg";
   if (!r.allowed || r.status === null || r.status >= 500) return "text-danger";
   if (r.status >= 400) return "text-fg-subtle";
   if (r.status >= 300) return "text-fg-muted";
@@ -301,9 +320,15 @@ function RequestLog({
                   <span className="min-w-0 font-mono break-all text-fg" title={r.url}>
                     <span className="block font-sans text-fg-muted sm:hidden">{checkLabel(r.check)}</span>
                     <span className="text-fg-subtle">{r.method} </span>
-                    {readable(u.pathname + u.search)}
-                    {r.reasons.length > 0 && (
-                      <span className={cn("block", isTlsProbe(r) && r.allowed ? "text-fg-subtle" : "text-danger")}>
+                    {/* A connection attempt has a host and a port, no path. */}
+                    {isTcpProbe(r) ? u.host : readable(u.pathname + u.search)}
+                    {r.reasons.length > 0 && !tcpClosed(r) && (
+                      <span
+                        className={cn(
+                          "block",
+                          (isTlsProbe(r) || isTcpProbe(r)) && r.allowed ? "text-fg-subtle" : "text-danger",
+                        )}
+                      >
                         {r.reasons.join("; ")}
                       </span>
                     )}
@@ -360,7 +385,8 @@ function ScanFindings({ scan }: { scan: Scan }) {
                     <span className="block truncate font-mono text-xs text-fg-subtle">
                       {f.cwe}
                       {f.cve && ` · ${f.cve}`}
-                      {f.endpoint && ` · ${f.endpoint}${f.param && f.param !== f.cve ? `?${f.param}` : ""}`}
+                      {f.endpoint &&
+                        ` · ${f.endpoint}${f.param && f.param !== f.cve && !isNetworkFinding(f) ? `?${f.param}` : ""}`}
                     </span>
                   </span>
                 </button>

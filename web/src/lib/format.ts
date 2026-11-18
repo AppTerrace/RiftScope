@@ -102,8 +102,17 @@ export function initials(nameOrEmail: string): string {
   return chars.toUpperCase();
 }
 
+/** Whether a finding came from host discovery or a port scan. Its endpoint is
+ *  then a host, a port of one (`10.0.0.5:22/tcp`) or a range — never a path —
+ *  and its param is what the check keys it by (`tcp/22:telnet`, `hosts`), not
+ *  a query parameter: it is shown as written, with nothing joined to it. */
+export function isNetworkFinding(f: { endpoint: string; param: string }): boolean {
+  return !f.endpoint.startsWith("/") && (f.param.startsWith("tcp/") || f.param === "hosts");
+}
+
 /** A target's base URL without the default https:// scheme, so IPs and ports read at a glance.
- *  A mobile app's address (android://com.example.app) reads as its package name. */
+ *  A mobile app's address (android://com.example.app) reads as its package name; a network
+ *  range (10.0.0.0/24) has no scheme and reads as it is. */
 export function displayAddress(baseUrl: string): string {
   return baseUrl.replace(/^(https|android):\/\//, "");
 }

@@ -34,6 +34,7 @@ export const TARGET_TYPE: Record<TargetType, string> = {
   api: "API",
   host: "Host",
   mobile_app: "Mobile app",
+  network_range: "Network range",
 };
 
 export const VERIFICATION_STATUS: Record<
@@ -276,7 +277,10 @@ export const APK_CHECK_ORDER = [
   "apk_ai_review",
 ];
 
-export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine?: boolean }> = {
+export const TEST_CLASS: Record<
+  TestClass,
+  { label: string; hint: string; engine?: boolean; network?: boolean }
+> = {
   security_headers: { label: "Security headers", hint: "Missing or weak HSTS, CSP, nosniff, …" },
   banner_disclosure: { label: "Version disclosure", hint: "Server / X-Powered-By banners" },
   verbose_errors: { label: "Verbose errors", hint: "Stack traces on error paths" },
@@ -294,15 +298,27 @@ export const TEST_CLASS: Record<TestClass, { label: string; hint: string; engine
   api_exposure: { label: "API exposure", hint: "Swagger / OpenAPI docs, GraphQL introspection" },
   client_scripts: { label: "JavaScript files", hint: "Outdated libraries, credentials in scripts, exposed source maps" },
   host_header: { label: "Forwarded host", hint: "Links and redirects built from X-Forwarded-Host" },
+  host_discovery: {
+    label: "Host discovery",
+    hint: "Which addresses of a network range have a host behind them",
+    network: true,
+  },
+  network_services: {
+    label: "Network services",
+    hint: "Which TCP ports of a host accept a connection, and what answers there",
+    network: true,
+  },
   nuclei: { label: "Nuclei", hint: "External engine (non-destructive templates)", engine: true },
   zap: { label: "ZAP baseline", hint: "External engine (passive scan)", engine: true },
 };
 
 /** The built-in checks. Only a finding from one of these can be retested
  *  automatically (the API's `is_retestable`); manual findings and those from an
- *  external engine are verified by hand. */
+ *  external engine are verified by hand. The two network checks are not among
+ *  them: a port scan is asked for as its own option, never chosen as a check
+ *  or switched off in Scan configuration. */
 export const BASELINE_TEST_CLASSES = (Object.keys(TEST_CLASS) as TestClass[]).filter(
-  (t) => !TEST_CLASS[t].engine,
+  (t) => !TEST_CLASS[t].engine && !TEST_CLASS[t].network,
 );
 
 

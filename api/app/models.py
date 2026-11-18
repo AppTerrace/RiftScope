@@ -159,6 +159,12 @@ class Project(TimestampMixin, Base):
     # The RoE may authorize otherwise-blocked destinations; default deny.
     allow_private_ips: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     allow_metadata_ip: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The RoE authorizes a port scan of the targets' hosts (and, for a target
+    # that is a network range, finding the hosts in it), not only tests of the
+    # applications named. Default deny; a scan must still ask for one.
+    allow_port_scan: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     roe_document_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("documents.id"), nullable=True
     )

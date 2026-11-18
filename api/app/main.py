@@ -57,6 +57,8 @@ def create_app() -> FastAPI:
         raise RuntimeError(problem)
     if problem := settings.capacity_problem:
         raise RuntimeError(problem)
+    if warning := settings.database_password_warning:
+        log.warning("%s", warning)
 
     app = FastAPI(
         title="RiftScope API",

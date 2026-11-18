@@ -26,7 +26,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: riftscope
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-riftscope}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/offline.env}
       POSTGRES_DB: riftscope
     volumes:
       - db-data:/var/lib/postgresql/data
@@ -49,7 +49,7 @@ services:
     environment:
       RS_ENV: production
       RS_AIR_GAPPED: "true"
-      RS_DATABASE_URL: postgresql+psycopg://riftscope:${POSTGRES_PASSWORD:-riftscope}@db:5432/riftscope
+      RS_DATABASE_URL: postgresql+psycopg://riftscope:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/offline.env}@db:5432/riftscope
       RS_PUBLIC_URL: ${RS_PUBLIC_URL:-http://localhost:8080}
       RS_CORS_ORIGINS: '["${RS_PUBLIC_URL:-http://localhost:8080}"]'
       RS_COOKIE_SECURE: ${RS_COOKIE_SECURE:-}

@@ -11,10 +11,16 @@ FROM python:3.13-slim
 # System deps: psql client (migrations wait), and Node + Chromium (from the Debian
 # archive) for HTML->PDF via Playwright.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl gnupg postgresql-client chromium fonts-liberation \
- && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
- && apt-get install -y --no-install-recommends nodejs \
+      ca-certificates curl postgresql-client chromium fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
+
+# Node 22 and npm, taken from Node's official image rather than installed by a
+# script fetched and run as root at build time.
+COPY --from=node:22-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:22-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && node --version && npm --version
 
 # uv (pinned) for reproducible Python deps.
 COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /usr/local/bin/uv
@@ -57,15 +63,24 @@ RUN set -eux; \
 # are Java programs, so a headless JRE comes with them. Best-effort like
 # Nuclei: without build-time egress they are skipped, the decompile stage
 # reports itself unavailable, and the rest of the analysis is unaffected.
+# Each download is held to a checksum, as Nuclei's and ZAP's are; change it
+# with the version. apktool's is the one its release notes publish
+# (apktool.org/blog), and the same file is on GitHub and Bitbucket. jadx
+# publishes none: this is the release asset's as downloaded on 2026-11-17.
 ARG JADX_VERSION=1.5.1
+ARG JADX_SHA256=12fd966431903b8e15c36e5007f19343475be7d8f2a55f082e7a929eeabc937e
 ARG APKTOOL_VERSION=2.11.1
+ARG APKTOOL_SHA256=56d59c524fc764263ba8d345754d8daf55b1887818b15cd3b594f555d249e2db
 RUN set -eux; \
     if apt-get update \
        && apt-get install -y --no-install-recommends default-jre-headless \
        && curl -fsSL -o /tmp/jadx.zip \
             "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip" \
-       && curl -fsSL -o /opt/apktool.jar \
-            "https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_${APKTOOL_VERSION}.jar"; then \
+       && echo "${JADX_SHA256}  /tmp/jadx.zip" | sha256sum -c - \
+       && curl -fsSL -o /tmp/apktool.jar \
+            "https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_${APKTOOL_VERSION}.jar" \
+       && echo "${APKTOOL_SHA256}  /tmp/apktool.jar" | sha256sum -c -; then \
+        mv /tmp/apktool.jar /opt/apktool.jar; \
         mkdir -p /opt/jadx; \
         python3 -c "import zipfile; zipfile.ZipFile('/tmp/jadx.zip').extractall('/opt/jadx')"; \
         chmod +x /opt/jadx/bin/jadx; \
@@ -73,9 +88,9 @@ RUN set -eux; \
         printf '#!/bin/sh\nexec java $JAVA_OPTS -jar /opt/apktool.jar "$@"\n' > /usr/local/bin/apktool; \
         chmod +x /usr/local/bin/apktool; \
     else \
-        echo "WARNING: jadx/apktool were not installed (no build-time egress). The decompile and AI-review stages of an APK analysis will be unavailable until the image is rebuilt with network access."; \
+        echo "WARNING: jadx/apktool were not installed (no build-time egress, or a download that does not match its checksum). The decompile and AI-review stages of an APK analysis will be unavailable until the image is rebuilt with network access."; \
     fi; \
-    rm -rf /tmp/jadx.zip /var/lib/apt/lists/*
+    rm -rf /tmp/jadx.zip /tmp/apktool.jar /var/lib/apt/lists/*
 
 # ZAP (optional): the passive-scan engine a plan can ask for beside Nuclei
 # (app/scanning/zap.py). It is started once per scan as `zap.sh -cmd`, runs a

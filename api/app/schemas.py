@@ -178,6 +178,7 @@ class ProjectOut(BaseModel):
     roe_signed_on: date | None
     allow_private_ips: bool
     allow_metadata_ip: bool
+    allow_port_scan: bool = False
     allow_destructive: bool
     destructive_authorized_by: _uuid.UUID | None
     destructive_authorized_at: datetime | None
@@ -208,6 +209,8 @@ class ProjectUpdateIn(BaseModel):
     roe_signed_on: date | None = None
     allow_private_ips: bool | None = None
     allow_metadata_ip: bool | None = None
+    # The RoE authorizes a port scan of the targets' hosts.
+    allow_port_scan: bool | None = None
 
     # Leaving a field out keeps its value. An explicit null is only meaningful
     # for the one column that can be empty; for the rest it is a client error,
@@ -466,6 +469,25 @@ class ScanStartIn(BaseModel):
     # per-page checks then run on every page it discovers. Not for Focus scans,
     # whose scope is the approved functions.
     crawl: bool = False
+    # Opt in to a port scan of the target's host (its network services).
+    # Honored only when the project's Rules of Engagement authorize one;
+    # rejected otherwise at scan creation. A target that is a network range
+    # is scanned this way whatever is said here.
+    port_scan: bool = False
+    # The ports: a preset (``common``, ``extended``) or a list such as
+    # ``22,80,8000-8100``. Nothing = ``common``.
+    ports: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("ports")
+    @classmethod
+    def _port_list(cls, v: str | None) -> str | None:
+        from app.scanning import netscan
+
+        try:
+            netscan.parse_ports(v)
+        except netscan.InvalidPorts as e:
+            raise ValueError(str(e)) from e
+        return v
 
     @field_validator("checks")
     @classmethod

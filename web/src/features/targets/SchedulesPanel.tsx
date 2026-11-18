@@ -25,7 +25,15 @@ import { useAuth } from "@/features/auth/useAuth";
 import { EditionBadge, FeatureNote } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { isInFlight } from "@/features/scans/queue";
-import { draftFrom, EMPTY_RECIPE, recipeBody, recipeProblem, recipeSummary, type RecipeDraft } from "@/features/scans/recipe";
+import {
+  draftFrom,
+  EMPTY_RECIPE,
+  RANGE_RECIPE,
+  recipeBody,
+  recipeProblem,
+  recipeSummary,
+  type RecipeDraft,
+} from "@/features/scans/recipe";
 import { ScanRecipeFields } from "@/features/scans/ScanRecipeFields";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -47,8 +55,9 @@ import {
 
 /** A target's recurring scans. A schedule runs only under a standing approval,
  *  never runs destructive checks, and each run goes through the queue and the
- *  gate like a scan planned by hand. */
-export function SchedulesPanel({ targetId }: { targetId: string }) {
+ *  gate like a scan planned by hand. `range`: the target is a network range,
+ *  whose schedule asks for the profile, the ports and the rate only. */
+export function SchedulesPanel({ targetId, range = false }: { targetId: string; range?: boolean }) {
   const { can, user } = useAuth();
   const canRun = can("scans:run");
   // Without the edition a schedule can still be paused or deleted, not started.
@@ -117,6 +126,7 @@ export function SchedulesPanel({ targetId }: { targetId: string }) {
               <EditionBadge feature="scan.schedules" />
               <ScheduleDialog
                 targetId={targetId}
+                range={range}
                 onSaved={refresh}
                 trigger={
                   <Button size="sm" disabled={!licensed}>
@@ -196,6 +206,7 @@ export function SchedulesPanel({ targetId }: { targetId: string }) {
                       )}
                       <ScheduleDialog
                         targetId={targetId}
+                        range={range}
                         schedule={s}
                         onSaved={refresh}
                         trigger={
@@ -291,19 +302,22 @@ const CADENCES: { value: ScheduleCadence; label: string }[] = [
 
 function ScheduleDialog({
   targetId,
+  range,
   schedule,
   trigger,
   onSaved,
 }: {
   targetId: string;
+  range: boolean;
   schedule?: ScanSchedule;
   trigger: ReactNode;
   onSaved: () => void;
 }) {
   const editing = schedule !== undefined;
+  const blank = range ? RANGE_RECIPE : EMPTY_RECIPE;
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(schedule?.name ?? "");
-  const [recipe, setRecipe] = useState<RecipeDraft>(schedule ? draftFrom(schedule) : EMPTY_RECIPE);
+  const [recipe, setRecipe] = useState<RecipeDraft>(schedule ? draftFrom(schedule) : blank);
   const [when, setWhen] = useState<CadenceDraft>(schedule ? cadenceFrom(schedule) : EMPTY_CADENCE);
   const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
 
@@ -311,7 +325,7 @@ function ScheduleDialog({
   function onOpenChange(next: boolean) {
     if (next) {
       setName(schedule?.name ?? "");
-      setRecipe(schedule ? draftFrom(schedule) : EMPTY_RECIPE);
+      setRecipe(schedule ? draftFrom(schedule) : blank);
       setWhen(schedule ? cadenceFrom(schedule) : EMPTY_CADENCE);
       setEnabled(schedule?.enabled ?? true);
     }
@@ -433,7 +447,13 @@ function ScheduleDialog({
           </div>
 
           {/* Focus scans need a function selection made per scan, so they are not offered. */}
-          <ScanRecipeFields idPrefix="schedule" value={recipe} onChange={setRecipe} profiles={["quick", "full"]} />
+          <ScanRecipeFields
+            idPrefix="schedule"
+            value={recipe}
+            onChange={setRecipe}
+            profiles={["quick", "full"]}
+            range={range}
+          />
 
           <div className="flex items-center gap-2 text-sm text-fg">
             <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Enabled" />

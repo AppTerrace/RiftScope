@@ -9,9 +9,18 @@ import type { Me, Scan, ScanRow } from "@/lib/types";
 import type { ScanPreset, ScanSummary } from "@/lib/types_scans";
 import { PresetPicker } from "./PresetPicker";
 import { approvedToast, orderForCompare, scanPollInterval, scanStatusLabel } from "./queue";
-import { recipeBody, recipeProblem, recipeSummary, draftFrom } from "./recipe";
+import { isPortPreset, portsFrom, portsSpec } from "./ports";
+import {
+  draftFrom,
+  draftPorts,
+  RANGE_RECIPE,
+  recipeBody,
+  recipeProblem,
+  recipeSummary,
+  withPortScan,
+} from "./recipe";
 import { loadScanPages } from "./scanPages";
-import { ScanActions } from "./ScanActions";
+import { PlanAgainButton, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
 import { ScanCompareDialog } from "./ScanCompareDialog";
 
@@ -175,6 +184,116 @@ describe("recipes", () => {
     expect(recipeSummary({ ...preset, options: { zap: true, crawl: true, later: 1 } }, labels)).toBe(
       "Full · Passive · 2 checks · 1 req/s · Nuclei · ZAP · crawl · + later",
     );
+  });
+
+  it("carries a port scan and its ports as options, like the crawl", () => {
+    const withScan = { ...preset, options: { crawl: true, port_scan: true, ports: "22,80,8000-8100" } } as ScanPreset;
+    const draft = draftFrom(withScan);
+    expect(draftPorts(draft.options)).toBe("22,80,8000-8100");
+    expect(recipeBody(draft).options).toEqual({ crawl: true, port_scan: true, ports: "22,80,8000-8100" });
+    // Switched off, neither key is stored; what the form does not edit stays.
+    expect(withPortScan(draft.options, null)).toEqual({ crawl: true });
+    expect(withPortScan({ crawl: true }, "extended")).toEqual({ crawl: true, port_scan: true, ports: "extended" });
+    // What is typed is sent without the spaces around it.
+    expect(recipeBody({ ...draft, options: withPortScan({}, " 22,80 ") }).options).toEqual({
+      port_scan: true,
+      ports: "22,80",
+    });
+  });
+
+  it("reads stored ports that say nothing as the common preset", () => {
+    expect(draftPorts(draftFrom({ ...preset, options: { port_scan: true } } as ScanPreset).options)).toBe("common");
+    expect(draftFrom({ ...preset, options: { port_scan: true, ports: "" } } as ScanPreset).options.ports).toBe("common");
+    expect(draftFrom({ ...preset, options: { port_scan: true, ports: "Extended" } } as ScanPreset).options.ports).toBe(
+      "extended",
+    );
+  });
+
+  it("refuses a port scan with no ports listed, and counts one as something to run", () => {
+    const draft = draftFrom(preset);
+    expect(recipeProblem({ ...draft, options: withPortScan({}, "") })).toMatch(/List the ports/);
+    expect(recipeProblem({ ...draft, options: withPortScan({}, "22,80") })).toBe("");
+    // Ports left behind by a port scan that is off are not asked about.
+    expect(recipeProblem({ ...draft, options: { ports: "" } })).toBe("");
+    // A port scan alone is something to run, like Nuclei alone.
+    expect(recipeProblem({ ...draft, checks: [], useNuclei: false, options: withPortScan({}, "common") })).toBe("");
+    expect(recipeProblem(RANGE_RECIPE)).toBe("");
+  });
+
+  it("names a port scan in the summary, with its ports when they are not the common ones", () => {
+    const base = { ...preset, checks: null, rate_per_second: null, use_nuclei: false };
+    expect(recipeSummary({ ...base, options: { port_scan: true } }, labels)).toBe("Full · Passive · Port scan");
+    expect(recipeSummary({ ...base, options: { port_scan: true, ports: "common" } }, labels)).toBe(
+      "Full · Passive · Port scan",
+    );
+    expect(recipeSummary({ ...base, options: { crawl: true, port_scan: true, ports: "extended" } }, labels)).toBe(
+      "Full · Passive · crawl · Port scan (extended)",
+    );
+    expect(recipeSummary({ ...base, options: { port_scan: true, ports: "22,80,8000-8100" } }, labels)).toBe(
+      "Full · Passive · Port scan (custom ports)",
+    );
+    // Not listed as options the form does not know, and not named while off.
+    expect(recipeSummary({ ...base, options: { ports: "extended", later: 1 } }, labels)).toBe(
+      "Full · Passive · + later",
+    );
+  });
+});
+
+describe("the ports of a port scan", () => {
+  it("writes a plan's ports as a list the API reads back, runs as ranges", () => {
+    expect(portsSpec([22, 80, 81, 82, 443])).toBe("22,80-82,443");
+    expect(portsSpec([443, 22, 22, 23])).toBe("22-23,443");
+    expect(portsSpec(Array.from({ length: 1024 }, (_, i) => i + 1))).toBe("1-1024");
+    expect(portsSpec([])).toBe("");
+  });
+
+  it("knows a preset by its name and nothing else", () => {
+    expect(isPortPreset("common")).toBe(true);
+    expect(isPortPreset("extended")).toBe(true);
+    expect(isPortPreset("22,80")).toBe(false);
+    expect(isPortPreset("toString")).toBe(false);
+    expect(portsFrom(undefined)).toBe("common");
+    expect(portsFrom("  ")).toBe("common");
+    expect(portsFrom(" 22,80 ")).toBe("22,80");
+  });
+});
+
+describe("PlanAgainButton", () => {
+  const ENDED_SCAN = {
+    ...SCAN,
+    status: "completed",
+    profile: "full",
+    intensity: "active",
+    target_id: "t1",
+    plan: { test_classes: ["host_discovery", "network_services"], ports: [22, 80, 81, 82, 443] },
+  } as unknown as Scan;
+
+  function plansAgain(scan: Scan) {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return json({ ...scan, id: "s2", status: "awaiting_approval" });
+      }),
+    );
+    wrap(<PlanAgainButton scan={scan} />);
+    return bodies;
+  }
+
+  it("asks the same ports again, which for a network range are the whole plan", async () => {
+    const bodies = plansAgain(ENDED_SCAN);
+    await userEvent.click(screen.getByRole("button", { name: /Plan again/ }));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ profile: "full", port_scan: true, ports: "22,80-82,443" });
+  });
+
+  it("asks for no port scan where the scan had none", async () => {
+    const bodies = plansAgain({ ...ENDED_SCAN, plan: { test_classes: ["security_headers", "nuclei"] } } as unknown as Scan);
+    await userEvent.click(screen.getByRole("button", { name: /Plan again/ }));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ port_scan: false, use_nuclei: true });
+    expect(bodies[0]).not.toHaveProperty("ports");
   });
 });
 

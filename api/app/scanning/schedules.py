@@ -50,11 +50,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app import audit
 from app.config import get_settings
-from app.enums import ProjectStatus, ScanStatus, TestClass
+from app.enums import NETWORK_TEST_CLASSES, ProjectStatus, ScanStatus, TestClass
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanSchedule, User
 from app.rbac import Permission, has_permission
-from app.scanning import engines, killswitch, nuclei, plan_basis, wordlists
+from app.scanning import engines, killswitch, netscan, nuclei, plan_basis, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.planner import ScanPlan, build_plan
 
@@ -277,7 +277,19 @@ def planned(db: Session, sched: ScanSchedule) -> ScanPlan:
         # Like the crawl, ZAP is an option of the recipe.
         use_zap=bool((sched.options or {}).get("zap")),
         zap_available=engines.zap_available(),
+        # And so is a port scan, with its ports (a preset or a list).
+        port_scan=bool((sched.options or {}).get("port_scan")),
+        ports=_ports_of(sched),
     )
+
+
+def _ports_of(sched: ScanSchedule) -> tuple[int, ...]:
+    """The ports a schedule's port scan asks; the common preset when what is
+    stored cannot be read (it is checked when the schedule is saved)."""
+    try:
+        return netscan.parse_ports(str((sched.options or {}).get("ports") or ""))
+    except netscan.InvalidPorts:
+        return netscan.COMMON_PORTS
 
 
 def basis_of(db: Session, sched: ScanSchedule, plan: ScanPlan) -> dict[str, Any]:
@@ -416,6 +428,10 @@ def fire(
             + "); edit the schedule's checks and approve it again"
         )
     plan = planned(db, sched)
+    if set(plan.test_classes) & set(NETWORK_TEST_CLASSES) and not target.project.allow_port_scan:
+        # The second key of a port scan, asked at every run as it is when a
+        # person plans one.
+        return skipped("A port scan is not authorized for this project")
     if not plan.test_classes:
         return skipped("Nothing to run: every selected check is switched off in Scan configuration")
     # Is this still the plan the standing approval was given for? The

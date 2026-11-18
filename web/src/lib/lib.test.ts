@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { csvCell, toCsv } from "./csv";
-import { relativeTime, utcTime, windowPhase, zonedTime, zoneName } from "./format";
+import { displayAddress, isNetworkFinding, relativeTime, utcTime, windowPhase, zonedTime, zoneName } from "./format";
 import { score } from "./fuzzy";
-import { summarizeAuditDetails } from "./labels";
+import { BASELINE_TEST_CLASSES, summarizeAuditDetails, TARGET_TYPE, TEST_CLASS } from "./labels";
 import { inAppPath, NAV, navFor, returnPath, stashSsoReturn, takeSsoReturn } from "./nav";
 import { oneOf } from "./useQueryState";
 
@@ -187,5 +187,39 @@ describe("oneOf", () => {
   it("keeps allowed values and replaces anything else", () => {
     expect(oneOf("high", ["all", "high"], "all")).toBe("high");
     expect(oneOf("bogus", ["all", "high"], "all")).toBe("all");
+  });
+});
+
+describe("the network test classes", () => {
+  it("have labels wherever a test class is shown", () => {
+    expect(TEST_CLASS.host_discovery.label).toBe("Host discovery");
+    expect(TEST_CLASS.network_services.label).toBe("Network services");
+    expect(TARGET_TYPE.network_range).toBe("Network range");
+  });
+
+  it("are not baseline checks: they cannot be chosen as checks or switched off", () => {
+    expect(BASELINE_TEST_CLASSES).not.toContain("host_discovery");
+    expect(BASELINE_TEST_CLASSES).not.toContain("network_services");
+    // The engines stay out as before, and the built-in checks stay in.
+    expect(BASELINE_TEST_CLASSES).not.toContain("nuclei");
+    expect(BASELINE_TEST_CLASSES).toContain("security_headers");
+  });
+});
+
+describe("where a network finding is", () => {
+  it("is a host, a port or a range, with a key that is not a query parameter", () => {
+    expect(isNetworkFinding({ endpoint: "10.0.0.5:22/tcp", param: "tcp/22:telnet" })).toBe(true);
+    expect(isNetworkFinding({ endpoint: "10.0.0.5", param: "tcp/open-ports" })).toBe(true);
+    expect(isNetworkFinding({ endpoint: "10.0.0.0/24", param: "hosts" })).toBe(true);
+  });
+
+  it("is not a path, whatever its parameter is called", () => {
+    expect(isNetworkFinding({ endpoint: "/search", param: "q" })).toBe(false);
+    expect(isNetworkFinding({ endpoint: "/inventory", param: "hosts" })).toBe(false);
+    expect(isNetworkFinding({ endpoint: "/", param: "" })).toBe(false);
+  });
+
+  it("leaves a range's address as it is written", () => {
+    expect(displayAddress("10.0.0.0/24")).toBe("10.0.0.0/24");
   });
 });

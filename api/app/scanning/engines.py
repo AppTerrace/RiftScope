@@ -526,6 +526,10 @@ class NucleiEngine(Engine):
                 # refuse is not run at all.
                 ports=scope_ports(base_url),
                 host=urlsplit(base_url).hostname,
+                # Over HTTPS the scope proxy sees no path: a template written
+                # to one the target excludes is held back before it runs.
+                base_path=urlsplit(base_url).path,
+                excluded_paths=tuple(excluded_paths),
             )
             held: dict[str, Any] = {
                 "held_back": screened.note(),

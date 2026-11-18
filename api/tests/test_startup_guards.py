@@ -87,3 +87,41 @@ def test_session_cookies_are_secure_behind_https_unless_told_otherwise() -> None
     assert _settings(public_url="http://lab.internal", cookie_secure=True).secure_cookies is True
     # A compose file hands an unset variable through as an empty string.
     assert _settings(public_url="https://scope.example", cookie_secure="").secure_cookies is True
+
+
+URL = "postgresql+psycopg://riftscope:{password}@db:5432/riftscope"
+
+
+@pytest.mark.parametrize("password", ["riftscope", "change-me-strong-db-password", "CHANGE-ME"])
+def test_the_published_database_password_is_warned_about_outside_development(password) -> None:
+    """compose.yaml used to fall back to ``riftscope``; the offline example
+    file holds a placeholder. Both are in the repository."""
+    url = URL.format(password=password)
+    warning = _settings(env="production", database_url=url).database_password_warning
+    assert warning and "example files" in warning
+    assert _settings(env="development", database_url=url).database_password_warning is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        URL.format(password="4f1c9a7e2b8d4c06a1f3e5d7"),
+        "postgresql+psycopg://riftscope@/riftscope?host=/var/run/postgresql",  # no password
+        "not a database url",
+    ],
+)
+def test_another_database_password_is_not_judged(url) -> None:
+    assert _settings(env="production", database_url=url).database_password_warning is None
+
+
+def test_the_compose_files_carry_no_database_password_of_their_own() -> None:
+    """A fallback in a compose file is a password in the repository."""
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    for name in ("compose.yaml", "deploy/docker-compose.offline.yml"):
+        text = (root / name).read_text()
+        assert not re.search(r"PASSWORD:-\w", text), name
+        assert "mobsf:latest" not in text, name
+    assert re.search(r"^RS_DB_PASSWORD=$", (root / ".env.example").read_text(), re.MULTILINE)

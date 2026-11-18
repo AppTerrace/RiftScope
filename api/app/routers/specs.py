@@ -19,7 +19,7 @@ from app import api_tokens, audit
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
 from app.enums import CatalogFunctionStatus, TargetType
-from app.gate import MOBILE_APP_REASON
+from app.gate import MOBILE_APP_REASON, NETWORK_RANGE_REASON
 from app.models import CatalogFunction, SpecDocument, Target, User
 from app.rbac import Permission
 from app.schemas import (
@@ -57,6 +57,8 @@ def _ingest(
     if target.type == TargetType.MOBILE_APP:
         # A function catalog scopes a Focus scan; a mobile app is never scanned.
         raise HTTPException(status.HTTP_409_CONFLICT, MOBILE_APP_REASON)
+    if target.type == TargetType.NETWORK_RANGE:
+        raise HTTPException(status.HTTP_409_CONFLICT, NETWORK_RANGE_REASON)
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded spec is empty")
     if len(data) > MAX_BYTES:

@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -94,6 +94,70 @@ describe("TargetVerificationPanel", () => {
     expect(input.value).toBe("");
     await userEvent.upload(input, letter);
     await vi.waitFor(() => expect(count(calls, "PUT /targets/t1/verify/letter")).toBe(2));
+  });
+
+  it("offers a network range the signed letter only, and says why", async () => {
+    const calls = stubApi((method, path) => {
+      if (path === "/targets/t1/verification") return { ...INSTRUCTIONS, dns_record_name: null, well_known_url: null };
+      if (path === "/targets/t1/attempts") return [];
+      if (path === "/targets/t1/verify/letter" && method === "PUT") return target({ verification_status: "pending_review" });
+      return undefined;
+    });
+    renderApp(
+      <TargetVerificationPanel
+        target={target({ type: "network_range", base_url: "10.0.0.0/24", hostname: "10.0.0.0/24" })}
+      />,
+      { permissions: ["targets:read", "targets:verify"] },
+    );
+    const letter = await screen.findByLabelText("Authorization letter");
+    expect(
+      screen.getByText(
+        "A range is verified by a signed authorization letter that names it: a DNS record or a file on one host says nothing about the others.",
+      ),
+    ).toBeInTheDocument();
+    // No choice of method, and neither check that the API would refuse.
+    expect(screen.queryByRole("radiogroup", { name: "Verification method" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check DNS record" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fetch and check file" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/a bare IP has no DNS name/)).not.toBeInTheDocument();
+
+    await userEvent.upload(letter, new File(["signed"], "letter.pdf", { type: "application/pdf" }));
+    await vi.waitFor(() => expect(count(calls, "PUT /targets/t1/verify/letter")).toBe(1));
+    expect(calls.some((c) => /verify\/(dns|well-known)/.test(c))).toBe(false);
+  });
+
+  it("offers the letter only even when a range's record names another method", async () => {
+    stubApi((_method, path) => {
+      if (path === "/targets/t1/verification") return INSTRUCTIONS;
+      if (path === "/targets/t1/attempts") return [];
+      return undefined;
+    });
+    renderApp(
+      <TargetVerificationPanel
+        target={target({
+          type: "network_range",
+          base_url: "10.0.0.0/24",
+          hostname: "10.0.0.0/24",
+          verification_status: "pending",
+          verification_method: "dns_txt",
+        })}
+      />,
+      { permissions: ["targets:read", "targets:verify"] },
+    );
+    expect(await screen.findByLabelText("Authorization letter")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check DNS record" })).not.toBeInTheDocument();
+  });
+
+  it("still offers an ordinary target every method", async () => {
+    stubApi((_method, path) => {
+      if (path === "/targets/t1/verification") return INSTRUCTIONS;
+      if (path === "/targets/t1/attempts") return [];
+      return undefined;
+    });
+    renderApp(<TargetVerificationPanel target={target()} />, { permissions: ["targets:read", "targets:verify"] });
+    const methods = within(await screen.findByRole("radiogroup", { name: "Verification method" })).getAllByRole("radio");
+    expect(methods.map((m) => m.textContent)).toEqual(["DNS TXT", "Well-known", "Letter"]);
+    expect(screen.queryByText(/A range is verified by a signed authorization letter/)).not.toBeInTheDocument();
   });
 
   it("says so when revoking fails", async () => {

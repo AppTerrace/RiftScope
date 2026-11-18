@@ -34,13 +34,20 @@ These hold in every phase of the build:
 
 ```bash
 cp .env.example .env
-# Set a strong RS_SECRET_KEY and RS_MOBSF_API_KEY, each e.g.  openssl rand -hex 32
+# Set RS_SECRET_KEY, RS_DB_PASSWORD and RS_MOBSF_API_KEY, each e.g.  openssl rand -hex 32
 docker compose up --build
 ```
 
 The API (and the worker) refuse to start while `RS_SECRET_KEY` is still the
 placeholder from `.env.example`: it signs every session and derives the key
-that encrypts stored target credentials.
+that encrypts stored target credentials. `docker compose` does not start
+without `RS_DB_PASSWORD`: there is no built-in database password. An install
+whose database was created before this was required sets the password that
+database has (`riftscope`, if none was ever set) and is told at every start to
+change it — `deploy/README.md`, "Database password", says how.
+
+`RS_ENV` is `production` unless `.env` says `development`, which is for a
+developer's own machine.
 
 - Web UI: http://localhost:8080
 - API docs: http://localhost:8080/api/docs
@@ -49,7 +56,8 @@ that encrypts stored target credentials.
 (`worker`: it runs the scans and the deep analysis of uploaded APKs, so
 restarting the api ends neither) and `mobsf` (MobSF, on an internal network
 that only the api and the worker reach). The first start pulls the MobSF
-image, which is large.
+image, which is large; it is a named release (`RS_MOBSF_IMAGE` to use
+another), not `latest`.
 
 On first boot an administrator is seeded from `RS_ADMIN_EMAIL`. If
 `RS_ADMIN_PASSWORD` is blank, a random password is generated and printed **once**
@@ -388,13 +396,52 @@ approved scan, a schedule) is checked again when it starts.
   connects only to the vetted address. Behind an outbound HTTP proxy a direct
   handshake is impossible, and the check is reported as not finished rather
   than clean.
+- **Network scan** *(done)*: a scan can look at the network around an
+  application, not only the application (`api/app/scanning/netscan.py`).
+  - **Network services**: opt in when planning a scan (**Include network
+    services**) and the target's host is asked on a list of TCP ports — the
+    `common` preset, `extended` (1–1024 as well) or a list such as
+    `22,80,8000-8100`, frozen in the plan a person approves. It reports the
+    ports that accept a connection, the services that should not be reachable
+    from where the scanner sits (Telnet, rsh and FTP; databases, caches and
+    queues; remote desktop and management; container and cluster control
+    ports) and the known-vulnerable versions a service announces, through the
+    same CVE feed as the web banner check.
+  - **Network ranges and host discovery**: a target can be a range
+    (`10.0.0.0/24`, IPv4, up to 1,024 addresses). Its scan finds the hosts in
+    it, then lists the services of each. A range is verified by a signed
+    authorization letter only, and nothing of a web scan (crawl, login,
+    engines, Focus, destructive) applies to it.
+  - **What it does to a port**: a TCP connection is opened, what the service
+    says first is read for a moment, and it is closed. Nothing is sent: no
+    probe, no login attempt. A service that speaks first (SSH, FTP, SMTP,
+    MySQL, VNC, Telnet) is named by its own words; a silent one by the port it
+    is on, and the finding says which. A host is "there" if it accepts or
+    refuses a connection on one of six ports; one that drops everything is
+    not found, and ICMP is not used.
+  - **Authorization**: two keys, like destructive testing. The project must
+    carry **Allow port scans** (its Rules of Engagement authorize scanning the
+    hosts' ports), and the scan must ask. Internal addresses also need
+    **Allow private and internal addresses**. Withdrawing either blocks plans
+    waiting for approval and is asked again at every scheduled run.
+  - **Scope**: every attempt passes the same egress policy as a request (the
+    host or, for a range, an address inside it; the window; the address
+    rules; the kill switch; the plan's rate) plus the plan's port list, and is
+    written to the request log. Connection attempts have their own bound —
+    hosts times ports, in the plan — and do not use the request budget.
+  - **Not covered**: UDP, services behind a host that drops unsolicited TCP,
+    authenticated checks of a service (whether Redis really has no password
+    is said as something to verify, not tested), Active Directory, endpoints
+    and cloud configuration.
 - **Per-target scan settings** *(done)*: each target has its own settings on
   its page (`targets:manage`, audited): path prefixes the scanner never
   requests, a request-rate ceiling that caps any plan, non-secret extra headers
   sent on every request, and **Accept this target's certificate** for targets
   with a self-signed or internal-CA certificate (the TLS check still reports
   what is wrong with it). A scan, a retest and a test login honour them alike.
-  Excluded paths do not bind Nuclei, and a plan that includes it says so.
+  A Nuclei template written to an excluded path is not run; one that builds
+  its path only while it runs cannot be read beforehand, and a plan that
+  includes Nuclei says so.
 - **ZAP passive scan** *(done)*: a plan can include ZAP beside Nuclei
   (**Include ZAP passive scan** when planning a scan, and in the recipe of a
   preset or schedule). ZAP is started once for the scan, headless, runs a plan

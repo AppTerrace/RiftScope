@@ -23,11 +23,31 @@ scan carries the destructive authorization. So is one that is not about the
 target at all (``self-contained``), one marked intrusive, dos or fuzz, and one
 that reads a payload or helper file, which is not handed over with it.
 
+What Nuclei is told to do is read here as Nuclei reads it, not more
+generously. A raw request is cut into lines at line feeds only, as Nuclei
+cuts it: a carriage return or another character that only some readers take
+for a line break could show this screen one request and Nuclei another, so a
+raw request with one is held back. A request block may carry only the keys
+listed here (``BLOCK_KEYS``); ``pipeline`` is not among them, because Nuclei
+sends pipelined requests on connections it opens itself, past the scope proxy,
+and neither is a template that asks for a DNS lookup of its own (``resolve``)
+or pulls in another file (``!include``). A header that asks the server to
+treat a GET as another method is a state-changing request like any other.
+
+A path the target's settings exclude is not asked for by an engine either.
+Over HTTPS the scope proxy cannot see paths, so a template whose request is
+written to an excluded path is held back here.
+
 A template that writes a port after the target's host (``{{Host}}:43800``) is
 about a service on that port. Where the port is not one the scan may reach,
 the scope proxy would refuse the request, so the template is left out — as
 one the scan did not ask for, like a template below its severity: no request,
-no refusal, and nothing held against the run.
+no refusal, and nothing held against the run. The same goes for one written to
+another host. Both are read from where a request is sent (its path, and for
+the port a raw request's ``Host`` header), not from a comment
+or from a value sent to the target (``?next=http://{{Host}}:1337/``), and both
+are the last reasons looked for: a template held back for what it does is
+said to be held back, whatever port it names.
 
 Last, what Nuclei itself would not run. It does not load a template without a
 name, an author, a severity it knows or an id of the form it takes, and of two
@@ -113,6 +133,8 @@ NOT_LOADABLE = (
 )
 DUPLICATE = "have the id of another template that runs (Nuclei runs one template for an id)"
 BELOW_FLOOR = "are below the severity this scan reports"
+OFF_PROXY = "would reach the network past the scope proxy (pipelined requests, a DNS lookup)"
+EXCLUDED_PATH = "request a path this target excludes"
 OTHER_PORT = "address a port of the host that is not in this scan's scope"
 OTHER_HOST = "address a host that is not in this scan's scope"
 # Left out, and no news: the scan never asked for what these would report.
@@ -130,17 +152,82 @@ _KEY = re.compile(
 _ID = re.compile(r"""^id\s*:\s*["']?([A-Za-z0-9][A-Za-z0-9_.-]*)["']?\s*(?:#.*)?$""", re.MULTILINE)
 # A helper that reads a file into a request, wherever in the template it is.
 _FILE_HELPER = re.compile(r"\{\{\s*file\b", re.IGNORECASE)
-# A port written out after the target's host or URL: ``{{Host}}:43800``.
-# (``{{Host}}:{{Port}}`` is the target's own and is not matched.)
-_OWN_PORT = re.compile(r"\{\{\s*(?:Host|Hostname|RootURL|BaseURL)\s*\}\}:(\d{1,5})(?!\d)")
+# A request written from the target's own address: ``{{BaseURL}}…``.
+_OWN_URL = re.compile(r"\{\{\s*(BaseURL|RootURL)\s*\}\}")
 # A path that is a URL of its own, up to the end of its authority:
 # ``https://host``, ``{{Scheme}}://host``, and ``//host``, which Nuclei asks
 # for over HTTPS. A path that starts with ``{{BaseURL}}`` or ``{{RootURL}}``
 # is the target's and is not matched; neither is a URL further into a path
 # (``{{BaseURL}}/?next=https://…``), which is a value sent to the target.
-_URL_START = re.compile(r"(?:https?:|\{\{\s*Scheme\s*\}\}:)?//([^/?#]*)")
-# The target's host, as a template writes it into such a URL.
-_TARGET_HOST = re.compile(r"\{\{\s*(?:Host|Hostname)\s*\}\}")
+_URL_START = re.compile(r"(?:https?:|\{\{\s*Scheme\s*\}\}:)?//([^/?#]*)", re.IGNORECASE)
+# The target's host, as a template writes it into such a URL. ``{{Hostname}}``
+# is the host with the target's own port, where it has one.
+_TARGET_HOST = re.compile(r"\{\{\s*(?:Host|Hostname|FQDN)\s*\}\}")
+# The target's own port, written as a variable.
+_TARGET_PORT = re.compile(r"\{\{\s*Port\s*\}\}")
+# A character that ends a line for some readers and not for Nuclei, which
+# reads a raw request up to each line feed: a carriage return that is not
+# part of CRLF, and the other breaks ``str.splitlines`` knows.
+_STRAY_BREAK = re.compile("\r(?!\n)|[\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+# The ``Host`` header of a raw request.
+_HOST_HEADER = re.compile(r"^Host:[ \t]*(\S+)", re.IGNORECASE | re.MULTILINE)
+# Headers many frameworks take for the request's real method.
+METHOD_OVERRIDE_HEADERS = frozenset(
+    {"x-http-method-override", "x-http-method", "x-method-override"}
+)
+_OVERRIDE_LINE = re.compile(
+    r"^[ \t]*(?:" + "|".join(sorted(METHOD_OVERRIDE_HEADERS)) + r")[ \t]*:[ \t]*(\S*)",
+    re.IGNORECASE | re.MULTILINE,
+)
+# A DNS lookup the Nuclei process would make itself, wherever it is written.
+_RESOLVE = re.compile(r"(?<![\w.])resolve\s*\(")
+# Nuclei's preprocessor splices another file in where a comment asks for it.
+_INCLUDE = re.compile(r"#\s*!include\b", re.IGNORECASE)
+# The keys of a request block this screen has an answer for. One it does not
+# know may be an option of a later Nuclei that changes what is sent or how.
+BLOCK_KEYS = frozenset(
+    {
+        "id",
+        "name",
+        "path",
+        "raw",
+        "method",
+        "body",
+        "headers",
+        "attack",
+        "payloads",
+        "threads",
+        "matchers",
+        "matchers-condition",
+        "extractors",
+        "global-matchers",
+        "redirects",
+        "host-redirects",
+        "max-redirects",
+        "max-size",
+        "read-all",
+        "cookie-reuse",
+        "disable-cookie",
+        "req-condition",
+        "stop-at-first-match",
+        "skip-variables-check",
+        "iterate-all",
+        "disable-path-automerge",
+        "digest-username",
+        "digest-password",
+        "race",
+        "race_count",
+        "pre-condition",
+        # Read below: each is refused unless it is off.
+        "unsafe",
+        "fuzzing",
+        "analyzer",
+        "self-contained",
+        "pipeline",
+        "pipeline-concurrent-connections",
+        "pipeline-requests-per-connection",
+    }
+)
 
 
 @dataclass
@@ -229,21 +316,46 @@ def _top_level(text: str) -> tuple[str | None, set[str]]:
     return None, found
 
 
+def _raw_lines(raw: str) -> list[str]:
+    """A raw request's lines as Nuclei cuts them: at line feeds, and nowhere
+    else."""
+    return [line.rstrip("\r") for line in raw.split("\n")]
+
+
+def _request_line(raw: str) -> list[str]:
+    """The words of a raw request's first line, [] when it has none. Lines
+    that start with ``@`` are Nuclei's own annotations, not the request."""
+    for line in _raw_lines(raw):
+        if line.startswith("@") or not line.strip():
+            continue
+        return line.split()
+    return []
+
+
 def _raw_method(raw: str) -> str:
-    """The method of a raw request as it is written, "" when there is none.
-    Lines that start with ``@`` are Nuclei's own annotations, not the request."""
-    for line in raw.splitlines():
-        line = line.strip()
-        if line and not line.startswith("@"):
-            return line.split(None, 1)[0]
-    return ""
+    """The method of a raw request as it is written, "" when there is none."""
+    return (_request_line(raw) or [""])[0]
+
+
+def _off(value: Any) -> bool:
+    return value is None or value is False
 
 
 def _block_refusal(block: Any, allow_unsafe_methods: bool) -> str | None:
     """Why one request block of a template may not run, or None."""
     if not isinstance(block, dict):
         return UNSURE
-    if block.get("fuzzing") is not None:
+    if not all(isinstance(key, str) for key in block):
+        return UNSURE
+    if set(block) - BLOCK_KEYS:
+        return UNKNOWN
+    if not _off(block.get("pipeline")):
+        # Nuclei sends these on connections it opens itself, not through the
+        # proxy it was given: no scope, no window, no kill switch.
+        return OFF_PROXY
+    if not _off(block.get("self-contained")):
+        return SELF_CONTAINED
+    if block.get("fuzzing") is not None or block.get("analyzer") is not None:
         return MARKED  # it rewrites the target's own parameters
     payloads = block.get("payloads")
     if payloads is not None:
@@ -252,18 +364,27 @@ def _block_refusal(block: Any, allow_unsafe_methods: bool) -> str | None:
         # A list is the values themselves; anything else names a file.
         if any(not isinstance(values, list) for values in payloads.values()):
             return HELPER_FILE
-    if allow_unsafe_methods:
-        return None
-    methods: list[str] = []
     raw = block.get("raw")
     if raw is not None:
         if not isinstance(raw, list) or not raw or not all(isinstance(r, str) for r in raw):
             return UNSURE
-        if block.get("unsafe") not in (None, False):
+        if any(_STRAY_BREAK.search(r) for r in raw):
+            # Where this request's lines end depends on who reads it.
+            return UNSURE
+    headers = block.get("headers")
+    if headers is not None and not isinstance(headers, dict):
+        return UNSURE
+    if allow_unsafe_methods:
+        return None
+    methods: list[str] = []
+    if raw is not None:
+        if not _off(block.get("unsafe")):
             # Written out byte by byte: what follows its first line need not
             # be the rest of one request.
             return UNSAFE_METHOD
         methods += [_raw_method(r) for r in raw]
+        if any(v.upper() not in SAFE_METHODS for r in raw for v in _OVERRIDE_LINE.findall(r)):
+            return UNSAFE_METHOD
     if raw is None or "method" in block:
         method = block.get("method")
         if not isinstance(method, str):
@@ -271,37 +392,144 @@ def _block_refusal(block: Any, allow_unsafe_methods: bool) -> str | None:
         methods.append(method.strip().upper())
     if any(m not in SAFE_METHODS for m in methods):
         return UNSAFE_METHOD
+    for name, value in (headers or {}).items():
+        if (
+            str(name).strip().lower() in METHOD_OVERRIDE_HEADERS
+            and str(value).strip().upper() not in SAFE_METHODS
+        ):
+            return UNSAFE_METHOD  # the server is asked to take this GET for a DELETE
     return None
 
 
-def _host_of(path: str, own: str) -> str | None:
-    """The host a path names where it is a URL of its own; None where it is
-    not one, or where the host is not known before the template runs (a
-    variable, a payload). ``own`` is the target's host, which ``{{Host}}``
-    stands for: ``https://{{Host}}.s3.amazonaws.com`` names another host."""
+def _authority(path: str, own_has_path: bool) -> str | None:
+    """The authority a path names where it is not simply the target's own
+    address; None where it is. Each form is what Nuclei 3.11.1 was seen to do
+    with it, behind a proxy that logs what it is asked:
+
+    - ``https://host…``, ``{{Scheme}}://host…``, ``//host…``: that host;
+    - ``{{Host}}:8443/…``: that port of the target's host, over HTTPS;
+    - ``{{BaseURL}}:8443/…``, ``{{RootURL}}:8443/…``: that port;
+    - ``{{RootURL}}@other.example/…``: the other host, the target's address
+      having become the user name — and so with ``{{BaseURL}}`` when the
+      target's address has no path of its own for the rest to continue."""
+    path = path.strip()
+    m = _OWN_URL.match(path)
+    if m is not None:
+        rest = re.split(r"[/?#]", path[m.end() :], maxsplit=1)[0]
+        if re.fullmatch(r":\d+", rest):
+            return "{{Host}}" + rest
+        if "@" in rest and not (m.group(1) == "BaseURL" and own_has_path):
+            return rest.rsplit("@", 1)[-1]
+        return None
+    if _TARGET_HOST.match(path):
+        return re.split(r"[/?#]", path, maxsplit=1)[0]
     m = _URL_START.match(path)
-    if m is None:
-        return None
-    authority = _TARGET_HOST.sub(own, m.group(1)).rsplit("@", 1)[-1]
-    if "{{" in authority or "}}" in authority or "§" in authority:
-        return None
+    return m.group(1) if m is not None else None
+
+
+def _host_and_port(authority: str, own: str) -> tuple[str | None, int | None]:
+    """(the host, the port) an authority names; None for what it does not
+    name or what is not known before the template runs (a variable, a
+    payload). ``own`` is the target's host, which ``{{Host}}`` stands for:
+    ``https://{{Host}}.s3.amazonaws.com`` names another host."""
+    literal = f"[{own}]" if ":" in own else own  # an IPv6 address, as a URL writes it
+    authority = _TARGET_HOST.sub(literal, authority).rsplit("@", 1)[-1]
     if authority.startswith("["):
-        host = authority[1:].partition("]")[0]
+        host, _, rest = authority[1:].partition("]")
+        port = rest[1:] if rest.startswith(":") else ""
     else:
-        host = authority.partition(":")[0]
-    return normalize_host(host) or None
+        host, _, port = authority.partition(":")
+    # ``{{Hostname}}:22``: the target's own port, then another one.
+    port = port.rsplit(":", 1)[-1]
+    unknown = ("{{", "}}", "§")
+    named_host = None if any(u in host for u in unknown) else normalize_host(host) or None
+    named_port = int(port) if port.isascii() and port.isdigit() and len(port) <= 5 else None
+    return named_host, named_port
 
 
-def _names_another_host(doc: dict, own: str) -> bool:
-    """Whether a request of this template is written to a host other than the
-    target's. (Its request blocks are lists of mappings: ``judge`` has been
-    through them.)"""
-    for key in HTTP_KEYS & set(doc):
-        for block in doc[key]:
-            paths = block.get("path")
-            for path in paths if isinstance(paths, list) else ():
-                if isinstance(path, str) and _host_of(path, own) not in (None, own):
-                    return True
+def _blocks(doc: dict) -> list[dict]:
+    """A template's request blocks. They are lists of mappings: ``judge`` has
+    been through them."""
+    return [block for key in sorted(HTTP_KEYS & set(doc)) for block in doc[key]]
+
+
+def _paths(doc: dict) -> list[str]:
+    out: list[str] = []
+    for block in _blocks(doc):
+        paths = block.get("path")
+        out += [p for p in (paths if isinstance(paths, list) else ()) if isinstance(p, str)]
+    return out
+
+
+def _names(doc: dict, own: str, own_has_path: bool) -> tuple[set[str], set[int]]:
+    """(the hosts other than the target's, the ports) a template's requests
+    are written to: by a path that is an address of its own, and — the port
+    only — by the ``Host`` header of a raw request, which names the service
+    the template is about. The first line of a raw request names neither:
+    whatever address is written there, Nuclei asks the target for its path
+    (3.11.1, as above), and ``@Host`` changes nothing behind a proxy."""
+    hosts: set[str] = set()
+    ports: set[int] = set()
+    for path in _paths(doc):
+        authority = _authority(path, own_has_path)
+        if authority is None:
+            continue
+        host, port = _host_and_port(authority, own)
+        if host is not None and own and host != own:
+            hosts.add(host)
+        if port is not None:
+            ports.add(port)
+    for block in _blocks(doc):
+        for raw in block.get("raw") or ():
+            for authority in _HOST_HEADER.findall(raw):
+                port = _host_and_port(authority, own)[1]
+                if port is not None:
+                    ports.add(port)
+    return hosts, ports
+
+
+def _excluded(doc: dict, base_path: str, excluded_paths: tuple[str, ...]) -> bool:
+    """Whether a request of this template is written to a path the target's
+    settings exclude. A path is read from the target's root and from the
+    target's own path, since Nuclei joins a request to either; what a
+    variable stands for is not known here, and what precedes it is compared
+    as it is written."""
+    if not excluded_paths:
+        return False
+    from app.scanning.transport import path_is_excluded  # it pulls in the HTTP stack
+
+    base = "/" + base_path.strip("/") if base_path.strip("/") else ""
+
+    def excluded(*paths: str) -> bool:
+        return any(path_is_excluded(f"http://target{p or '/'}", excluded_paths) for p in paths)
+
+    for target in _paths(doc):
+        target = target.strip()
+        own_url, other_url = _OWN_URL.match(target), _URL_START.match(target)
+        if own_url is not None:
+            rest = target[own_url.end() :]
+            if rest and not rest.startswith(("/", "?", "#")):
+                continue  # an authority of its own: the host check's
+            if excluded((base if own_url.group(1) == "BaseURL" else "") + rest):
+                return True
+        elif other_url is not None:
+            if excluded("/" + target[other_url.end() :].lstrip("/")):
+                return True
+        else:
+            path = target if target.startswith("/") else "/" + target
+            if excluded(path, base + path):
+                return True
+    for block in _blocks(doc):
+        for raw in block.get("raw") or ():
+            words = _request_line(raw)
+            if len(words) < 2:
+                continue
+            # Whatever address the line carries, its path is what is asked for.
+            m = re.match(r"https?://[^/?#]*", words[1], re.IGNORECASE)
+            path = words[1][m.end() :] if m else words[1]
+            path = path if path.startswith("/") else "/" + path
+            if excluded(path, base + path):
+                return True
     return False
 
 
@@ -343,6 +571,8 @@ def judge(
     severities: frozenset[str] | None = None,
     ports: frozenset[int] | None = None,
     host: str | None = None,
+    base_path: str = "",
+    excluded_paths: tuple[str, ...] = (),
 ) -> tuple[str | None, str]:
     """(why this template may not run — None when it may —, its id or "").
 
@@ -352,7 +582,10 @@ def judge(
     ``ports`` are the ports of the target's host in scope (None = not
     checked); a template that names another one is left out. ``host`` is the
     target's host, the one host in scope (None = not checked); a template
-    that would otherwise run and writes a request to another is left out."""
+    that would otherwise run and writes a request to another is left out.
+    ``base_path`` is the path of the target's own address and
+    ``excluded_paths`` the prefixes its settings exclude: a template written
+    to one of them is held back."""
     why, keys = _top_level(text)
     if why is not None:
         return why, template_id(text)
@@ -373,14 +606,16 @@ def judge(
         return NOT_LOADABLE, found
     if severities is not None and _severity(info) not in severities:
         return BELOW_FLOOR, found
-    if ports is not None and any(int(p) not in ports for p in _OWN_PORT.findall(text)):
-        return OTHER_PORT, found
+    if _INCLUDE.search(text):
+        return UNSURE, found  # what Nuclei reads is this file and another
     if doc.get("self-contained") not in (None, False):
         return SELF_CONTAINED, found
     if _tags(info) & set(EXCLUDED_TAGS):
         return MARKED, found
     if _FILE_HELPER.search(text):
         return HELPER_FILE, found
+    if _RESOLVE.search(text):
+        return OFF_PROXY, found
     for key in sorted(HTTP_KEYS & set(doc)):
         blocks = doc[key]
         if not isinstance(blocks, list):
@@ -389,8 +624,15 @@ def judge(
             why = _block_refusal(block, allow_unsafe_methods)
             if why is not None:
                 return why, found
+    if _excluded(doc, base_path, excluded_paths):
+        return EXCLUDED_PATH, found
+    # Last, where it is sent. A template held back for what it does has been
+    # said by now; one that only looks elsewhere is not news.
     own = normalize_host(host or "")
-    if own and _names_another_host(doc, own):
+    hosts, named_ports = _names(doc, own, bool(base_path.strip("/")))
+    if ports is not None and named_ports - ports:
+        return OTHER_PORT, found
+    if own and hosts:
         return OTHER_HOST, found
     return None, found
 
@@ -424,6 +666,8 @@ def screen(
     copy_to: str | None = None,
     ports: frozenset[int] | None = None,
     host: str | None = None,
+    base_path: str = "",
+    excluded_paths: tuple[str, ...] = (),
 ) -> Screened:
     """Walk a template directory and sort its templates.
 
@@ -450,6 +694,8 @@ def screen(
                         severities=severities,
                         ports=ports,
                         host=host,
+                        base_path=base_path,
+                        excluded_paths=excluded_paths,
                     )
             except (OSError, UnicodeDecodeError):
                 why = UNSURE

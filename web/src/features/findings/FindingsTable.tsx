@@ -17,7 +17,7 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { targetPath } from "@/lib/nav";
-import { dateTime } from "@/lib/format";
+import { dateTime, isNetworkFinding } from "@/lib/format";
 import { CONFIDENCE, FINDING_STATUS, PRIORITY } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
 import type { SortState } from "@/lib/useSort";
@@ -169,8 +169,9 @@ export function FindingsTable({
                   {f.endpoint && (
                     <span className="min-w-0 font-mono [overflow-wrap:anywhere]">
                       · {f.endpoint}
-                      {/* An APK finding's param is the rule it came from, not a query parameter. */}
-                      {f.param && f.param !== f.cve && f.engine !== "apk" && `?${f.param}`}
+                      {/* An APK finding's param is the rule it came from, and a network
+                          finding's the port it is about: neither is a query parameter. */}
+                      {f.param && f.param !== f.cve && f.engine !== "apk" && !isNetworkFinding(f) && `?${f.param}`}
                     </span>
                   )}
                   <span>· {CONFIDENCE[f.confidence]} confidence</span>

@@ -12,9 +12,12 @@ Nuclei's place; this is the real one, started by RiftScope's own
   - its stats lines arrived, and say it loaded every template it was handed;
   - a GET template matched and was filed, at every address in the targets file;
   - the templates the screen holds back were not run: one that also speaks
-    tcp, one that sends a POST, one that reads a payload file, one below the
-    scan's severity, one without an author and a second one with the id of
-    the first — the server saw no request of theirs;
+    tcp, one that sends a POST, one whose raw request shows a GET to a reader
+    that takes a carriage return for a line break and is a POST to Nuclei,
+    one that asks for pipelined requests (Nuclei sends those past its proxy),
+    one written to a path the target excludes, one that reads a payload file,
+    one below the scan's severity, one without an author and a second one
+    with the id of the first — the server saw no request of theirs;
   - the header given in a file arrived with every request, and the User-Agent
     was the plan's;
   - every request came through the scope proxy, which refused none.
@@ -128,6 +131,34 @@ LIBRARY = {
         '    body: "username=admin&password=admin"\n'
         "    matchers:\n      - type: status\n        status:\n          - 404\n",
     ),
+    # Held back: Nuclei reads a raw request line by line at line feeds, so
+    # its first line here is an annotation ("@x\rGET …") and the request is
+    # the POST. Run, the server receives that POST (seen with 3.11.1).
+    "cr.yaml": template(
+        "smoke-cr",
+        "high",
+        'http:\n  - raw:\n      - "@x\\rGET /smoke-cr HTTP/1.1\\nPOST /smoke-cr HTTP/1.1\\n'
+        'Host: {{Hostname}}\\n\\n"\n'
+        "    matchers:\n      - type: status\n        status:\n          - 404\n",
+    ),
+    # Held back: Nuclei opens the connections of a pipelined request itself.
+    # Run, the server receives the request and the proxy is never asked
+    # (seen with 3.11.1).
+    "pipeline.yaml": template(
+        "smoke-pipeline",
+        "low",
+        'http:\n  - method: GET\n    path:\n      - "{{BaseURL}}/smoke-pipeline"\n'
+        "    pipeline: true\n"
+        "    matchers:\n      - type: status\n        status:\n          - 404\n",
+    ),
+    # Held back: the target's settings exclude the path. Over HTTPS the proxy
+    # could not see it.
+    "excluded.yaml": template(
+        "smoke-excluded",
+        "low",
+        'http:\n  - method: GET\n    path:\n      - "{{BaseURL}}/Smoke-Excluded/page"\n'
+        "    matchers:\n      - type: status\n        status:\n          - 404\n",
+    ),
     # Held back: the file it reads is not handed to Nuclei with it.
     "payload.yaml": template(
         "smoke-payload",
@@ -192,6 +223,7 @@ with tempfile.TemporaryDirectory(prefix="smoke-nuclei-") as library:
             rate_limit=10,
             # A second address, so that the targets file is read as a list.
             urls=[f"{target}/also"],
+            excluded_paths=("/smoke-excluded",),
             auth_headers={HEADER: HEADER_VALUE},
             user_agent=USER_AGENT,
             request_timeout=5,
@@ -226,7 +258,15 @@ if result.templates != 2:
 if result.incomplete:
     # Among others: "Nuclei loaded 1 of the 2 templates it was handed".
     problems.append(f"the run reads as incomplete: {result.incomplete}")
-held_back = ("smoke-mixed", "smoke-no-author", "smoke-payload", "smoke-post")
+held_back = (
+    "smoke-cr",
+    "smoke-excluded",
+    "smoke-mixed",
+    "smoke-no-author",
+    "smoke-payload",
+    "smoke-pipeline",
+    "smoke-post",
+)
 if result.held_back_templates != held_back:
     problems.append(f"held back: {result.held_back_templates}")
 filed = {(f.param.split(":", 1)[0], f.endpoint) for f in result.findings}
@@ -243,6 +283,9 @@ for method, path, headers in received:
         for part in (
             "smoke-mixed",
             "smoke-post",
+            "smoke-cr",
+            "smoke-pipeline",
+            "smoke-excluded",
             "smoke-payload",
             "smoke-info",
             "smoke-again",

@@ -10,7 +10,7 @@ from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature
-from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus
+from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus, TargetType
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
 from app.rbac import Permission
@@ -21,6 +21,7 @@ from app.scanning import (
     engines,
     killswitch,
     monitor,
+    netscan,
     nuclei,
     plan_basis,
     runner,
@@ -107,6 +108,22 @@ def plan_scan(
             "project (after the RoE authorizes destructive testing) before requesting it",
         )
 
+    # And for a port scan: the project's Rules of Engagement must authorize
+    # one. A target that is a network range is nothing but a port scan.
+    is_range = target.type == TargetType.NETWORK_RANGE
+    if (body.port_scan or is_range) and not target.project.allow_port_scan:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A port scan is not authorized for this project; switch it on in the project "
+            "(when the Rules of Engagement authorize scanning the hosts' ports) first",
+        )
+    if is_range and (body.destructive or body.profile == ScanProfile.FOCUS):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "A network range is scanned for its hosts and their services only: it has no "
+            "application for a Focus or a destructive scan",
+        )
+
     scoped = _scoped_endpoints(db, target, body)
     plan = build_plan(
         body.profile,
@@ -123,6 +140,8 @@ def plan_scan(
         crawl=body.crawl,
         use_zap=body.use_zap,
         zap_available=engines.zap_available(),
+        port_scan=body.port_scan,
+        ports=netscan.parse_ports(body.ports),
     )
     if not plan.test_classes and not plan.destructive_classes:
         raise HTTPException(

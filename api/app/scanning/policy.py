@@ -5,8 +5,9 @@ pure and deterministic so it can be exhaustively tested; the transport layer and
 the forward proxy both consult it before a byte leaves the host.
 
 Deny-by-default:
-  - the host must be in the project's scope allowlist, and — when the context
-    names the ports in scope — so must the port;
+  - the host must be in the project's scope allowlist — or, for a target that
+    is a network range, an address inside that range, written as an address —
+    and, when the context names the ports in scope, so must the port;
   - the current time must be inside the authorization window;
   - any resolved IP in a private / loopback / link-local / reserved range is
     refused unless the project records that the RoE authorizes it;
@@ -59,6 +60,10 @@ class EgressContext:
     # None = not restricted (contexts built by hand, e.g. in tests); the runner
     # always sets it.
     allowed_ports: frozenset[int] | None = None
+    # A target that is a network range (a verified CIDR): its addresses are in
+    # scope as addresses. Only a literal address is matched against a range —
+    # a name that resolves into one is not the range's, whoever answers for it.
+    allowed_networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
 
     def __post_init__(self) -> None:
         # One spelling per host: lower-case, no trailing dot. ``evaluate`` reads
@@ -83,6 +88,19 @@ def scope_ports(base_url: str) -> frozenset[int]:
 def normalize_host(host: str) -> str:
     """A hostname as the policy compares it: lower-case, without the root dot."""
     return host.strip().lower().rstrip(".")
+
+
+def in_networks(
+    host: str, networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
+) -> bool:
+    """Whether ``host`` is a literal address inside one of ``networks``."""
+    if not networks:
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(address.version == net.version and address in net for net in networks)
 
 
 @dataclass(frozen=True)
@@ -137,8 +155,15 @@ def evaluate(
     reasons: list[str] = []
     host_l = normalize_host(host)
 
-    if host_l not in ctx.allowed_hosts:
+    by_name = host_l in ctx.allowed_hosts
+    if not by_name and not in_networks(host_l, ctx.allowed_networks):
         reasons.append(f"{host} is not in the project scope")
+    elif not by_name:
+        # In scope as an address of the range: what is dialled must be that
+        # address, not something a resolver made of it.
+        for ip in resolved_ips:
+            if not in_networks(ip, ctx.allowed_networks):
+                reasons.append(f"{ip} is outside the network range in scope")
     if ctx.allowed_ports is not None and port is not None and port not in ctx.allowed_ports:
         reasons.append(f"port {port} on {host} is not in the project scope")
     if not (ctx.window_start <= now < ctx.window_end):

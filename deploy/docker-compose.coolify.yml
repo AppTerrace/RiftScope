@@ -110,7 +110,7 @@ services:
   # you mean MobSF to make those requests.
   #
   # mobsf:
-  #   image: opensecurity/mobile-security-framework-mobsf:latest
+  #   image: opensecurity/mobile-security-framework-mobsf:v4.6.6
   #   environment:
   #     MOBSF_API_KEY: ${RS_MOBSF_API_KEY:?set RS_MOBSF_API_KEY in Coolify}
   #     MOBSF_DOMAIN_MALWARE_SCAN: "0"

@@ -124,6 +124,7 @@ def update_project(
         "roe_signed_on",
         "allow_private_ips",
         "allow_metadata_ip",
+        "allow_port_scan",
     ):
         if field in data:
             setattr(eng, field, data[field])

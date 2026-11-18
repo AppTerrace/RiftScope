@@ -194,7 +194,8 @@ export function ApkEndpoints({ analysis: a }: { analysis: ApkAnalysisDetail }) {
     queryFn: () => api.get<Target[]>(`/projects/${a.project_id}/targets`),
     enabled: canImport && named,
   });
-  const backends = (targets.data ?? []).filter((t) => t.type !== "mobile_app");
+  // A function catalog belongs to an application: not another app, not a network range.
+  const backends = (targets.data ?? []).filter((t) => t.type !== "mobile_app" && t.type !== "network_range");
 
   const send = useMutation({
     mutationFn: (v: { target: Target; host?: string; relative?: boolean }) =>

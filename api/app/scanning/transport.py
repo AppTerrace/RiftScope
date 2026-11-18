@@ -35,10 +35,13 @@ from __future__ import annotations
 
 import codecs
 import contextlib
+import errno
 import functools
 import ipaddress
+import os
 import posixpath
 import re
+import selectors
 import socket
 import ssl
 import threading
@@ -46,8 +49,8 @@ import time
 import urllib.request
 import warnings
 import zlib
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -231,6 +234,52 @@ def _resolve(host: str) -> list[str]:
         if ip not in ips:
             ips.append(ip)
     return ips
+
+
+# What one TCP connection attempt showed (``ScopedHttpClient.tcp_sweep``).
+TCP_OPEN = "open"  # the connection was accepted
+TCP_CLOSED = "closed"  # it was actively refused: a host is there, the port is not served
+TCP_FILTERED = "filtered"  # no answer in time, or the network said unreachable
+TCP_REFUSED = "refused"  # the egress policy refused it: nothing was sent
+# The most a sweep keeps open at once, and the most it reads of what a service
+# says first.
+TCP_MAX_IN_FLIGHT = 64
+TCP_BANNER_BYTES = 512
+# How long a sweep waits for a connection, and then for a service to speak.
+# Shorter than a request's timeout: a port that drops packets is the common
+# case, and a sweep that waited ten seconds for each would take hours.
+TCP_CONNECT_TIMEOUT = 3.0
+TCP_BANNER_WAIT = 1.5
+
+
+@dataclass
+class TcpProbe:
+    """One port of one host, as a TCP connection attempt found it."""
+
+    host: str
+    port: int
+    state: str
+    banner: bytes = b""  # what the service said first, unasked; nothing is sent
+    address: str = ""  # the vetted address that was dialled
+    detail: str = ""  # why it is filtered or refused
+
+
+# (vetted address, port, connect timeout, banner wait) -> (state, banner).
+# Production opens the connection itself; tests inject a stand-in.
+TcpSender = Callable[[str, int, float, float], tuple[str, bytes]]
+
+
+@dataclass
+class _Flight:
+    """A connection attempt of a sweep that has not ended yet."""
+
+    host: str
+    port: int
+    address: str
+    logged: str
+    started: float
+    deadline: float
+    connected: bool = False
 
 
 # Tests inject a fake with this shape; production uses :func:`pinned_send`, which
@@ -1035,6 +1084,23 @@ def _merge_headers(*layers: dict[str, str] | None) -> dict[str, str]:
     return out
 
 
+def _tcp_begin(address: str, port: int) -> tuple[socket.socket | None, str]:
+    """Start a TCP connection to ``address`` without waiting for it. Returns
+    (the socket, "") or (None, why it could not even be started)."""
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.setblocking(False)
+        error = sock.connect_ex((address, port))
+    except OSError as e:
+        sock.close()
+        return None, str(e)
+    if error not in (0, errno.EINPROGRESS, errno.EWOULDBLOCK):
+        sock.close()
+        return None, os.strerror(error)
+    return sock, ""
+
+
 class ScopedHttpClient:
     def __init__(
         self,
@@ -1055,6 +1121,7 @@ class ScopedHttpClient:
         verify_tls: bool = True,
         tls_sender: TlsSender | None = None,
         keep_connections: bool = False,
+        tcp_sender: TcpSender | None = None,
     ) -> None:
         self.ctx = ctx
         self.rate_limiter = rate_limiter
@@ -1075,6 +1142,12 @@ class ScopedHttpClient:
         self.verify_tls = verify_tls
         # None = the built-in handshake, pinned to the vetted address.
         self.tls_sender = tls_sender
+        # None = the built-in connection attempt, to the vetted address.
+        self.tcp_sender = tcp_sender
+        # TCP connection attempts made by sweeps. They have a bound of their
+        # own (hosts times ports, in the plan) and are not counted against
+        # ``max_requests``, which is about requests.
+        self.probes = 0
         self.halt_check = halt_check
         self.on_record = on_record  # e.g. a scan's live request log
         self.auth = auth
@@ -1591,6 +1664,172 @@ class ScopedHttpClient:
                 )
             )
         return result
+
+    def _vet_tcp(
+        self, host: str, port: int, ports: frozenset[int], rate_key: str | None
+    ) -> tuple[str, str, list[str]]:
+        """The checks a TCP connection attempt passes before it is made: kill
+        switch / stop, the egress policy — scope, window, resolved addresses,
+        and the port, which must be one the plan lists (``ports``) or one the
+        scan may reach anyway — then the rate limiter. Returns (the address
+        to dial or "", the address as logged, why it was refused)."""
+        self._halt_guard()
+        logged = f"tcp://{f'[{host}]' if ':' in host else host}:{port}"
+        ips = self._addresses(host)
+        ctx = self.ctx
+        if ctx.allowed_ports is not None:
+            ctx = replace(ctx, allowed_ports=ctx.allowed_ports | ports)
+        decision = evaluate(ctx, host, ips, self.now(), port)
+        if not decision.allowed:
+            self._record(RequestRecord(logged, "TCP", False, None, decision.reasons))
+            return "", logged, decision.reasons
+        # One clock for the whole sweep when the caller names one: a sweep of
+        # a range is paced as a whole, not once per address.
+        self.rate_limiter.acquire(rate_key or host, interrupt=self.halt_check)
+        self._halt_guard()
+        self.probes += 1
+        return ips[0], logged, []
+
+    def tcp_sweep(
+        self,
+        pairs: Iterable[tuple[str, int]],
+        *,
+        ports: frozenset[int],
+        rate_key: str | None = None,
+        connect_timeout: float = TCP_CONNECT_TIMEOUT,
+        banner_wait: float = TCP_BANNER_WAIT,
+    ) -> Iterator[TcpProbe]:
+        """Try a TCP connection to each (host, port) and say how each ended,
+        as it ends (not in the order asked).
+
+        A connection is opened and closed. Where it is accepted, what the
+        service says first is read for a moment; **nothing is ever sent**.
+        Every attempt passes :meth:`_vet_tcp` first and is written to the
+        request log (method ``TCP``): one the policy refuses is reported as
+        ``TCP_REFUSED`` and the sweep goes on, since a range may hold addresses
+        the project is not authorized for. A halt ends the sweep and closes
+        what it had open.
+
+        ``ports`` are the ports the plan lists for this sweep; the attempts are
+        made one after another at the plan's rate and wait for their answers
+        together, so a host that drops packets costs the sweep no time."""
+        if self.tcp_sender is None and self.sender is not None:
+            # A client given a stand-in HTTP sender (a test double) must not
+            # reach the real network through the side door.
+            raise RuntimeError("no TCP sender is configured for this client")
+        todo = iter(pairs)
+        flights: dict[socket.socket, _Flight] = {}
+        selector = selectors.DefaultSelector()
+        exhausted = False
+        try:
+            while not exhausted or flights:
+                if not exhausted and len(flights) < TCP_MAX_IN_FLIGHT:
+                    pair = next(todo, None)
+                    if pair is None:
+                        exhausted = True
+                    else:
+                        host, port = pair
+                        address, logged, why = self._vet_tcp(host, port, ports, rate_key)
+                        if not address:
+                            yield TcpProbe(host, port, TCP_REFUSED, detail="; ".join(why))
+                        elif self.tcp_sender is not None:
+                            t0 = time.monotonic()
+                            state, banner = self.tcp_sender(
+                                address, port, connect_timeout, banner_wait
+                            )
+                            yield self._tcp_done(
+                                _Flight(host, port, address, logged, t0, t0), state, banner
+                            )
+                        else:
+                            now = time.monotonic()
+                            flight = _Flight(
+                                host, port, address, logged, now, now + connect_timeout
+                            )
+                            sock, failed = _tcp_begin(address, port)
+                            if sock is None:
+                                yield self._tcp_done(flight, TCP_FILTERED, b"", failed)
+                            else:
+                                flights[sock] = flight
+                                selector.register(sock, selectors.EVENT_WRITE)
+                # Wait only while there is nothing new to start.
+                waiting = exhausted or len(flights) >= TCP_MAX_IN_FLIGHT
+                yield from self._tcp_poll(selector, flights, banner_wait, waiting)
+                if flights:
+                    self._halt_guard()
+        finally:
+            for sock in flights:
+                with contextlib.suppress(OSError):
+                    sock.close()
+            selector.close()
+
+    def _tcp_poll(
+        self,
+        selector: selectors.BaseSelector,
+        flights: dict[socket.socket, _Flight],
+        banner_wait: float,
+        wait: bool,
+    ) -> list[TcpProbe]:
+        """What became of the attempts in flight since the last look."""
+        if not flights:
+            return []
+        done: list[TcpProbe] = []
+
+        def end(sock: socket.socket, state: str, banner: bytes = b"", why: str = "") -> None:
+            flight = flights.pop(sock)
+            with contextlib.suppress(KeyError, ValueError):
+                selector.unregister(sock)
+            with contextlib.suppress(OSError):
+                sock.close()
+            done.append(self._tcp_done(flight, state, banner, why))
+
+        now = time.monotonic()
+        timeout = max(0.0, min(f.deadline for f in flights.values()) - now) if wait else 0.0
+        for key, _events in selector.select(min(timeout, 0.25)):
+            sock = key.fileobj
+            assert isinstance(sock, socket.socket)  # noqa: S101  (what was registered)
+            flight = flights[sock]
+            if not flight.connected:
+                error = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                if error == 0:
+                    # Accepted. Now listen for a moment; say nothing.
+                    flight.connected = True
+                    flight.deadline = time.monotonic() + banner_wait
+                    selector.modify(sock, selectors.EVENT_READ)
+                elif error == errno.ECONNREFUSED:
+                    end(sock, TCP_CLOSED)
+                else:
+                    end(sock, TCP_FILTERED, why=os.strerror(error))
+            else:
+                try:
+                    banner = sock.recv(TCP_BANNER_BYTES)
+                except OSError:
+                    banner = b""
+                end(sock, TCP_OPEN, banner)
+        now = time.monotonic()
+        for sock, flight in list(flights.items()):
+            if flight.deadline <= now:
+                if flight.connected:
+                    end(sock, TCP_OPEN)  # it accepted and waits for the client to speak
+                else:
+                    end(sock, TCP_FILTERED, why="no answer")
+        return done
+
+    def _tcp_done(self, flight: _Flight, state: str, banner: bytes, why: str = "") -> TcpProbe:
+        """Write one finished attempt to the request log. A refused connection
+        is an answer (a host is there); silence is not."""
+        elapsed = int((time.monotonic() - flight.started) * 1000)
+        self._record(
+            RequestRecord(
+                flight.logged,
+                "TCP",
+                True,
+                0 if state == TCP_OPEN else None,
+                [] if state == TCP_OPEN else [why or state],
+                elapsed,
+                answered=state in (TCP_OPEN, TCP_CLOSED),
+            )
+        )
+        return TcpProbe(flight.host, flight.port, state, banner, flight.address, why)
 
     @property
     def answered(self) -> bool:
