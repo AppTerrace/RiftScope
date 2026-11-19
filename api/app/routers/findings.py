@@ -583,18 +583,42 @@ def retest_finding_endpoint(
 ) -> FindingOut:
     """Re-run only the check behind this finding to verify a fix. Gate- and
     kill-switch-checked; runs in the background and resolves to Closed/Reopened."""
+    return _start_retest(finding_id, actor, db, request, verify=False)
+
+
+@router.post("/findings/{finding_id}/verify", response_model=FindingOut)
+def verify_finding_endpoint(
+    finding_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+) -> FindingOut:
+    """Look at a finding again without deciding about it: re-run only its
+    check — or, for a Nuclei finding, its one template — and record whether it
+    was seen again, when, and what was sent and answered. The finding goes
+    back to the status it had; confirming it, or marking it a false positive,
+    stays a person's decision. Held to everything a retest is held to."""
+    return _start_retest(finding_id, actor, db, request, verify=True)
+
+
+def _start_retest(
+    finding_id: uuid.UUID, actor: User, db: DbSession, request: Request, *, verify: bool
+) -> FindingOut:
     if killswitch.is_halted():
         raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     finding = _get_finding(db, actor, finding_id, to_change=True)
     if finding.is_manual or not retest_mod.is_retestable(finding):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            "This finding has no automated check to retest (manual or engine finding)",
+            "This finding has no automated check to retest (a manual finding, or one of "
+            "an engine that has no check to run for one finding)",
         )
     if not triage.is_active(finding.status):
         raise HTTPException(status.HTTP_409_CONFLICT, "Only an open finding can be retested")
+    if verify and finding.status == FindingStatus.RETEST:
+        # Its status is what a verification gives back: "retest" would stay.
+        raise HTTPException(status.HTTP_409_CONFLICT, "A retest of this finding is under way")
     target = get_target_or_404(db, actor, finding.target_id)
-    entitlements.assert_feature(entitlements.current(db), *entitlements.target_features(target))
+    entitlements.assert_feature(
+        entitlements.current(db), *retest_mod.features_needed(finding, target)
+    )
     try:
         assert_actionable(target)
     except TargetNotActionable as e:
@@ -619,7 +643,11 @@ def retest_finding_endpoint(
         project_id=finding.project_id,
         target_id=finding.target_id,
         ip=client_ip(request),
-        details={"test_class": finding.test_class, "endpoint": finding.endpoint},
+        details={
+            "test_class": finding.test_class,
+            "endpoint": finding.endpoint,
+            **({"verify": True} if verify else {}),
+        },
     )
     db.commit()
 
@@ -642,11 +670,13 @@ def retest_finding_endpoint(
                 ip=ip,
                 details={"reproduced": reproduced, "status": done.status.value},
             )
-            if reproduced:
+            if reproduced and not verify:
                 notify.finding_reopened(adb, done)  # notification: a regression
             adb.commit()
 
-    retest_mod.launch_retest(finding.id, prior, get_sessionmaker(), on_done=_audit_done)
+    retest_mod.launch_retest(
+        finding.id, prior, get_sessionmaker(), on_done=_audit_done, verify=verify
+    )
     return finding_out(db.get(Finding, finding.id))
 
 

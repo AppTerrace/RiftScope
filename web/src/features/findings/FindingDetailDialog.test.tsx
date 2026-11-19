@@ -101,11 +101,74 @@ describe("FindingDetailDialog lifecycle", () => {
     expect(await screen.findByText("Closed")).toBeInTheDocument();
   });
 
-  it("treats a Nuclei finding as manual: the server refuses to retest an external engine's finding", async () => {
-    serve(finding({ is_manual: false, engine: "nuclei", test_class: "nuclei" }));
+  it("treats a ZAP finding as manual: the server has no one check to re-run for it", async () => {
+    serve(finding({ is_manual: false, engine: "zap", test_class: "zap", param: "10020" }));
     open([...TRIAGE, "scans:run"]);
     expect(await screen.findByRole("button", { name: "Send to manual retest" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retest" })).not.toBeInTheDocument();
+  });
+
+  it("retests a Nuclei finding by its template", async () => {
+    const calls = serve(
+      finding({ is_manual: false, engine: "nuclei", test_class: "nuclei", param: "exposed-file" }),
+    );
+    open(TESTER);
+    await userEvent.click(await screen.findByRole("button", { name: "Retest" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /findings/f1/retest"));
+    expect(screen.queryByRole("button", { name: "Send to manual retest" })).not.toBeInTheDocument();
+  });
+
+  it("verifies an open finding without deciding about it, and shows what was answered", async () => {
+    const nuclei = finding({
+      is_manual: false,
+      engine: "nuclei",
+      test_class: "nuclei",
+      param: "exposed-file",
+      status: "open",
+      allowed_transitions: ["confirmed", "false_positive", "risk_accepted"],
+    });
+    let current = nuclei;
+    const calls = stubApi((method, path) => {
+      if (path === "/findings/f1" && method === "GET") return current;
+      if (path === "/findings/f1/verify" && method === "POST") {
+        // The verification is over by the time the dialog asks again.
+        current = {
+          ...nuclei,
+          last_retest_at: "2026-11-19T02:00:00Z",
+          retest_reproduced: true,
+          retest_evidence: "The Nuclei template exposed-file matched again at /exposed.txt.\n\nGET /exposed.txt HTTP/1.1",
+        };
+        return { ...nuclei, status: "retest" };
+      }
+      return undefined;
+    });
+    open([...TRIAGE, "scans:run"]);
+    // Not a retest: nothing is there to close or reopen yet.
+    expect(await screen.findByRole("button", { name: "Verify" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retest" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await vi.waitFor(() => expect(calls).toContain("POST /findings/f1/verify"));
+    expect(await screen.findByText("still present")).toBeInTheDocument();
+    expect(screen.getByText(/GET \/exposed\.txt HTTP\/1\.1/)).toBeInTheDocument();
+    // Still for a person to confirm.
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeInTheDocument();
+  });
+
+  it("does not call a verification that found nothing a fix", async () => {
+    serve(
+      finding({
+        is_manual: false,
+        test_class: "security_headers",
+        param: "x-frame-options",
+        status: "open",
+        allowed_transitions: ["confirmed", "false_positive"],
+        last_retest_at: "2026-11-19T02:00:00Z",
+        retest_reproduced: false,
+      }),
+    );
+    open(TESTER);
+    expect(await screen.findByText("not reproduced")).toBeInTheDocument();
+    expect(screen.queryByText(/fixed/)).not.toBeInTheDocument();
   });
 
   it("offers the automated Retest for a built-in check to someone who can run scans but not triage", async () => {

@@ -305,6 +305,18 @@ approved scan, a schedule) is checked again when it starts.
     saw);
   - a **retest** uses the same probe lists and header rules as a scan, and is
     inconclusive (not "fixed") when the target did not answer;
+  - a **Nuclei finding** can be retested too (`api/app/scanning/nuclei_retest.py`):
+    its one template is run again — from the library as it is now, through
+    the same screen and the scope proxy, at the addresses the finding's scan
+    gave Nuclei — and the request it made and what the target answered are
+    kept on the finding, with credentials masked. It is inconclusive when the
+    template has left the library or needs the destructive authorization
+    (a retest never carries it), and when the target answered 429 or 5xx;
+  - **Verify** (`POST /findings/{id}/verify`, the button on an open finding)
+    is the same look before anyone has decided: it records whether the
+    finding was seen again and what was answered, and leaves the finding
+    open — confirming it, or marking it a false positive, stays a person's
+    decision;
 - **Authenticated scanning** *(done)*: a target's owner can give the scanner
   credentials so it reaches the target's authenticated surface, not just what a
   logged-out visitor sees. Four shapes (`api/app/scanning/auth.py`): a static

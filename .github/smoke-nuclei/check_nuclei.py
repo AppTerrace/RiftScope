@@ -21,7 +21,10 @@ Nuclei's place; this is the real one, started by RiftScope's own
     with the id of the first — the server saw no request of theirs;
   - the header given in a file arrived with every request, and the User-Agent
     was the plan's;
-  - every request came through the scope proxy, which refused none.
+  - every request came through the scope proxy, which refused none;
+  - run as a retest of one finding runs it (``raw``), it printed the request
+    and the response with a match, and a result with what the target answered
+    for a template that did not match.
 """
 
 import http.server
@@ -239,6 +242,37 @@ with tempfile.TemporaryDirectory(prefix="smoke-nuclei-") as library:
             severity_floor=Severity.LOW,
         )
         denials = list(proxy.denials)
+
+    # A retest of one finding (app/scanning/nuclei_retest.py): a library of one
+    # template, run with ``raw``. Nuclei must then print the request and the
+    # response with a match, and a result for a template that did not match
+    # too, with what the target answered — that is how a retest tells "gone"
+    # from "the target was not answering".
+    seen_before = len(received)
+    retests: dict[str, engines.EngineResult] = {}
+    for name, text in (
+        ("get", LIBRARY["get.yaml"]),
+        ("miss", template("smoke-miss", "low", GET.replace("/smoke-get", "/smoke-miss"))),
+    ):
+        with tempfile.TemporaryDirectory(prefix="smoke-nuclei-one-") as one:
+            with open(os.path.join(one, "template.yaml"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+            with ProxyThread(ctx) as proxy:
+                retests[name] = engine.run(
+                    target,
+                    proxy.proxy_url,
+                    templates_dir=one,
+                    timeout=LIMIT,
+                    rate_limit=10,
+                    auth_headers={HEADER: HEADER_VALUE},
+                    user_agent=USER_AGENT,
+                    request_timeout=5,
+                    raw=True,
+                )
+                denials += list(proxy.denials)
+    # Kept apart: what follows about ``received`` is about the scan's run.
+    retest_requests = received[seen_before:]
+    del received[seen_before:]
 server.shutdown()
 
 print(f"took {time.monotonic() - started:.0f} s; detail: {result.detail!r}")
@@ -320,6 +354,37 @@ if len(proxied) < len(received):
     )
 if denials:
     problems.append(f"Nuclei asked for something out of scope: {denials[:5]}")
+
+# The retest runs.
+for name, again in retests.items():
+    print(f"retest {name}: detail {again.detail!r}; incomplete {again.incomplete!r}")
+    for e in again.exchanges:
+        print(
+            f"  exchange: matched={e.matched} status={e.status} at={e.matched_at!r} "
+            f"request={e.request[:40]!r} response={e.response[:30]!r}"
+        )
+    if again.timed_out or again.incomplete or "exited with code" in again.detail:
+        problems.append(f"the retest run '{name}' did not go through: {again.detail}")
+hit, miss = retests["get"], retests["miss"]
+if [f.endpoint for f in hit.findings] != ["/smoke-get"]:
+    problems.append(f"the retest of a template that matches filed {hit.findings}")
+if [(e.matched, e.status, e.matched_at) for e in hit.exchanges] != [
+    (True, 200, f"{target}/smoke-get")
+]:
+    problems.append(f"a match did not come with its one exchange: {hit.exchanges}")
+elif not hit.exchanges[0].request.startswith("GET /smoke-get HTTP/1.1") or (
+    MARKER not in hit.exchanges[0].response
+):
+    problems.append("a match came without the request and the response")
+if miss.findings:
+    problems.append(f"a template that did not match was filed as a finding: {miss.findings}")
+if [(e.matched, e.status, e.matched_at) for e in miss.exchanges] != [(False, 404, "")]:
+    problems.append(
+        "a template that did not match was not reported with what the target answered "
+        f"(-matcher-status): {miss.exchanges}"
+    )
+if sorted(path for _method, path, _headers in retest_requests) != ["/smoke-get", "/smoke-miss"]:
+    problems.append(f"the retest runs asked for {[p for _m, p, _h in retest_requests]}")
 
 for problem in dict.fromkeys(problems):
     print(f"FAILED: {problem}", file=sys.stderr)

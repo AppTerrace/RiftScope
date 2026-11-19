@@ -23,7 +23,12 @@ scope proxy that allows the server and nothing else, and fails unless:
 - the header given in a file (`-H <file>`, which is how a scan's session is
   kept off the command line) arrived with every request, and the User-Agent
   was the one the plan names;
-- every request came through the scope proxy, and it refused none.
+- every request came through the scope proxy, and it refused none;
+- run the way a retest of one finding runs it (`raw`: without `-omit-raw`,
+  with `-matcher-status`), it printed the request and the response with a
+  match, and for a template that did not match a result with
+  `"matcher-status": false` and what the target answered — which is how a
+  retest tells "gone" from "the target was not answering".
 
 A failure here is about Nuclei's behaviour, not about the screen. The options
 in `NucleiEngine.command` and what the screen expects Nuclei to load were
