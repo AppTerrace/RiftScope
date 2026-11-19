@@ -327,13 +327,22 @@ approved scan, a schedule) is checked again when it starts.
   redirect is asked about hop by hop. Nothing is clicked; scripts from other
   hosts are not fetched. The target's scripts run in a browser inside the
   scanner — see `deploy/README.md`, "Rendering crawl", for its sandbox.
+- **Reflected XSS, confirmed** *(done)*: where a scan renders pages, its
+  browser is asked whether a script placed in a reflecting parameter runs
+  (`api/app/scanning/xss_confirm.py`): a few values, each made for a context,
+  and the first that sets its one variable turns "may be exploitable" into
+  "confirmed in a browser". The script runs in the scanner's browser only; a
+  reflection it could not run (a content security policy, a context that
+  needs a click) stays as filed and says what was tried.
 - **Injection probes** *(done)*: the parameters a page is *known* to take —
   its address's, its forms' and links', those a crawl saw requested — are each
   sent a multiplication in template syntax (server-side template injection), a
   line break (response header injection), and, where the parameter names a
   file, a climbing path to `/etc/passwd` and `win.ini` (path traversal). GET
   only; one line of the file is kept as evidence
-  (`api/app/scanning/active_probes.py`).
+  (`api/app/scanning/active_probes.py`). On a Focus scan the query parameters
+  a specification gives an approved function are asked about at that
+  function, by these probes and by the reflection and redirect checks.
 - **Out-of-band check** *(done)*: parameters that name an address, and two
   request headers, are handed an address of RiftScope's **callback listener**
   (`api/app/oast`, `python -m app.oast`); a request arriving there shows
@@ -347,8 +356,14 @@ approved scan, a schedule) is checked again when it starts.
   Queries only, never a mutation, and by GET; an endpoint that takes only POST
   is asked by POST — and about batching — when the scan carries the
   destructive authorization, and is otherwise reported as not looked at.
-- **Logins in steps** *(done)*: a form login may ask for the password on a
-  second page and for a one-time code (TOTP) with the password or after it;
+  An endpoint that keeps its schema (introspection off) is read from its
+  validation errors instead: asked for a list of common field and argument
+  names in queries that cannot run, it says which exist — and that it does is
+  a finding of its own. (The wording of graphql-js and what follows it, in
+  both its spellings; checked against graphql-core 3.3.)
+- **Logins in steps** *(done)*: a login — an HTML form's or a JSON API's —
+  may ask for the password in a second step and for a one-time code (TOTP)
+  with the password or after it;
   the scanner is enrolled like an authenticator app and its shared secret is
   stored encrypted beside the password. The tokens an application reads from
   a header (`XSRF-TOKEN`, `csrftoken`, a `csrf-token` meta tag) are repeated

@@ -56,6 +56,8 @@ def _config_for(body: TargetAuthIn) -> dict:
         )
         if body.two_page_login:
             config["two_page_login"] = True
+            if (body.password_url or "").strip():
+                config["password_url"] = (body.password_url or "").strip()
         if body.totp_field.strip():
             config.update(
                 {

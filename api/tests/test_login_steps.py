@@ -286,7 +286,8 @@ def test_what_a_login_in_steps_needs_is_asked_for() -> None:
             {"password": "pw", "totp_secret": SECRET},
             "enter the address",
         ),
-        ({"two_page_login": True, "login_format": "json"}, None, "an HTML form"),
+        ({"two_page_login": True, "login_format": "json"}, None, "enter the address"),
+        ({"two_page_login": True, "login_method": "GET"}, None, "sent with POST"),
         (
             {"totp_field": "code", "totp_digits": 7},
             {"password": "pw", "totp_secret": SECRET},
@@ -340,3 +341,48 @@ def test_the_second_factor_s_secret_is_stored_and_never_shown(
         json={k: v for k, v in body.items() if k != "totp_secret"},
     )
     assert r.status_code in (400, 422) and "one-time-code secret" in r.text
+
+
+def test_a_json_login_in_two_steps_sends_the_password_to_its_own_address() -> None:
+    calls: list[tuple[str, dict, dict]] = []
+
+    def send(method, url, headers, body):
+        sent = json.loads(body) if body else {}
+        calls.append((url.replace(SITE, ""), dict(headers), sent))
+        json_type = {"content-type": "application/json"}
+        if url.endswith("/api/login/identify"):
+            return 200, json_type, json.dumps({"next": "password", "token": "flow-token-0123"})
+        if url.endswith("/api/login/password"):
+            ok = headers.get("Authorization") == "Bearer flow-token-0123" and sent == {
+                "password": "pw"
+            }
+            if ok:
+                return 200, json_type, json.dumps({"access_token": "the-real-session-token"})
+            return 401, json_type, json.dumps({"error": "bad password"})
+        return 200, {}, "{}"
+
+    config = {
+        "login_url": f"{SITE}/api/login/identify",
+        "login_format": "json",
+        "username": "u",
+        "two_page_login": True,
+        "password_url": f"{SITE}/api/login/password",
+    }
+    session, _ = _session(config, {"password": "pw"})
+    session.login(send)
+    assert session.bearer_token() == "the-real-session-token"
+    # The username alone, then the password with the token the first answer gave.
+    assert [(c[0], c[2]) for c in calls] == [
+        ("/api/login/identify", {"username": "u"}),
+        ("/api/login/password", {"password": "pw"}),
+    ]
+    wrong, _ = _session(config, {"password": "nope"})
+    with pytest.raises(AuthError, match="the password was rejected"):
+        wrong.login(send)
+    # Without an address there is nowhere to send it.
+    with pytest.raises(ValueError, match="enter the address the second step"):
+        build_auth_spec(
+            kind=TargetAuthKind.FORM,
+            config={**config, "password_url": ""},
+            secret={"password": "pw"},
+        )

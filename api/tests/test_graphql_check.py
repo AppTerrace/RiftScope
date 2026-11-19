@@ -6,6 +6,8 @@ import re
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
 from app.enums import ScanIntensity, ScanProfile, Severity, TestClass
 from app.scanning import graphql_check as gql
 from app.scanning import wordlists
@@ -86,11 +88,93 @@ class Endpoint:
     """A GraphQL endpoint at /api/graphql. ``by`` is what it takes: "GET"
     (and POST), or "POST" alone."""
 
-    def __init__(self, by: str = "GET", *, introspection: bool = True, batching: bool = True):
+    def __init__(
+        self,
+        by: str = "GET",
+        *,
+        introspection: bool = True,
+        batching: bool = True,
+        modern: bool = False,
+    ):
+        # ``modern``: the wording of graphql-js 17 and graphql-core 3.3
+        # (single quotes, an argument written as 'Query.user(name:)').
+        self.modern = modern
         self.by = by
         self.introspection = introspection
         self.batching = batching
         self.asked: list[tuple[str, str]] = []  # (method, query)
+
+    # What the endpoint has when it keeps its schema: as graphql-js would
+    # validate a query against it. (argument -> type), and whether the field
+    # returns an object.
+    HIDDEN = {
+        "user": ({"name": "String!"}, True),
+        "search": ({"term": "String", "limit": "Int"}, True),
+        "lookup": ({"code": "ID!"}, True),
+        "version": ({}, False),
+        "deleteDraft": ({"id": "ID!"}, False),
+    }
+
+    def _validate(self, query: str) -> list[dict] | None:
+        """The validation errors of ``query``, the way graphql-js words them;
+        None for a query this does not take apart (it is run)."""
+        errors: list[dict] = []
+        bare = re.fullmatch(r"\{ ((?:\w+ ?)+) \}", query)
+        if bare:
+            for name in bare.group(1).split():
+                if name not in self.HIDDEN:
+                    hint = ' Did you mean "lookup" or "search"?' if name == "item" else ""
+                    errors.append(
+                        {"message": f'Cannot query field "{name}" on type "Query".{hint}'}
+                    )
+                    continue
+                args, is_object = self.HIDDEN[name]
+                for arg, kind in args.items():
+                    if kind.endswith("!") and self.modern:
+                        errors.append(
+                            {
+                                "message": f'Argument "Query.{name}({arg}:)" of type "{kind}" '
+                                "is required, but it was not provided."
+                            }
+                        )
+                    elif kind.endswith("!"):
+                        errors.append(
+                            {
+                                "message": f'Field "{name}" argument "{arg}" of type "{kind}" '
+                                "is required, but it was not provided."
+                            }
+                        )
+                if is_object:
+                    errors.append(
+                        {
+                            "message": f'Field "{name}" of type "Thing" must have a selection '
+                            f'of subfields. Did you mean "{name} {{ ... }}"?'
+                        }
+                    )
+            return errors
+        if "\n" not in query:
+            return None
+        lines = query.split("\n")
+        name = re.match(r"\{ (\w+)\(", lines[0]).group(1)
+        args, _is_object = self.HIDDEN[name]
+        for number, line in enumerate(lines[1:-1], start=2):
+            arg, value = line.rstrip(",").split(": ", 1)
+            where = [{"line": number, "column": 1}]
+            if arg not in args:
+                errors.append(
+                    {
+                        "message": f'Unknown argument "{arg}" on field "Query.{name}".',
+                        "locations": where,
+                    }
+                )
+            elif args[arg].strip("!") == "Int" and value.startswith('"'):
+                errors.append(
+                    {
+                        "message": f"Int cannot represent non-integer value: {value}",
+                        "locations": where,
+                    }
+                )
+        return errors
 
     def _answer(self, query: str) -> dict:
         if "__schema" in query:
@@ -99,6 +183,14 @@ class Endpoint:
             return {"data": {"__schema": SCHEMA}}
         if query.replace(" ", "") == "{__typename}":
             return {"data": {"__typename": "Query"}}
+        if not self.introspection:
+            errors = self._validate(query)
+            if errors and self.modern:
+                for error in errors:
+                    if "cannot represent" not in error["message"]:
+                        error["message"] = error["message"].replace('"', "'")
+            if errors:
+                return {"errors": errors}
         found = re.match(r"\{ (\w+)\((.*)\)", query)
         name, args = (found.group(1), found.group(2)) if found else ("", "")
         if name == "user" and "'" in args:
@@ -200,11 +292,49 @@ def test_with_the_authorization_it_is_asked_by_post_and_about_batching() -> None
     assert "batching" not in {f.param for f in _run(quiet, destructive=True)[0]}
 
 
-def test_an_endpoint_that_keeps_its_schema_is_not_guessed_at() -> None:
-    endpoint = Endpoint(introspection=False)
+@pytest.mark.parametrize("modern", [False, True])
+def test_an_endpoint_that_keeps_its_schema_is_read_from_its_errors(modern: bool) -> None:
+    endpoint = Endpoint(introspection=False, modern=modern)
+    found, client, ctx = _run(endpoint)
+    by_param = {f.param: f for f in found}
+    # The fields its errors gave away were asked like any other…
+    assert set(by_param) == {"field-names", "user.name", "errors"}
+    assert by_param["user.name"].cwe == "CWE-89"
+    # …and that the errors give them away is a finding of its own.
+    names = by_param["field-names"]
+    assert names.cwe == "CWE-200" and names.severity == Severity.LOW
+    # "lookup" is on no list of likely names: the endpoint suggested it.
+    assert "these exist: lookup, search, user" in names.evidence
+    assert _fields_asked(endpoint) >= {"user", "search", "lookup"}
+    probed = {
+        m.group(1) for _h, q in endpoint.asked if "rs'" in q and (m := re.match(r"\{ (\w+)\(", q))
+    }
+    assert probed == {"user", "search", "lookup"}
+    # An argument the endpoint refused, or of another type, is not probed.
+    assert not any("rs'" in q and ("limit:" in q or "email:" in q) for _h, q in endpoint.asked)
+    assert "deleteDraft" not in " ".join(q for _h, q in endpoint.asked if "(" in q)
+    assert ctx.gaps == []
+    assert client.request_count <= gql.request_bound(len(GRAPHQL_PATHS))
+
+
+def test_errors_that_name_no_field_are_not_read_into() -> None:
+    class Silent(Endpoint):
+        def _validate(self, query: str):
+            # Another server's wording, or none: nothing says which name exists.
+            return [{"message": "Validation failed."}]
+
+    endpoint = Silent(introspection=False)
     found, _client, ctx = _run(endpoint)
     assert found == [] and _fields_asked(endpoint) == set()
-    assert any("introspection is off" in g for g in ctx.gaps)
+    assert any("its errors do not say which fields exist" in g for g in ctx.gaps)
+
+    class Lenient(Endpoint):
+        def _validate(self, query: str):
+            return None  # answers anything, with nothing
+
+    found, _client, ctx = _run(Lenient(introspection=False))
+    assert found == []
+    assert any("none of the common field names" in g for g in ctx.gaps)
 
 
 def test_a_site_without_graphql_costs_the_usual_paths_and_no_more() -> None:
@@ -229,6 +359,7 @@ def test_what_can_be_written_decides_what_is_asked() -> None:
     status = fields[-1]
     assert status.query(q="x'") == '{ status(kind: OPEN, q: "x\'") }'
     assert fields[0].query() == '{ user(name: "rs") { __typename } }'
+    assert fields[1].query() == "{ search { __typename } }"  # no argument, no brackets
     assert gql.fields_of({"types": "not a list"}) == ([], 0) and gql.fields_of(None) == ([], 0)
 
 

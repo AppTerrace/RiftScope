@@ -124,8 +124,10 @@ class AuthSpec:
     # tokens) and any session-seed cookie it sets. On by default for form login.
     prefetch_login: bool = True
     # A login in two pages: the username is sent first, and the password in
-    # the form the answer shows.
+    # the form the answer shows — or, where there is no page to show one (a
+    # JSON login) or it does not say, to ``password_url``.
     two_page: bool = False
+    password_url: str = ""
     # A second factor: the shared secret of a time-based one-time password
     # ("" = none), the field the code goes in, and when it is sent — with the
     # password ("with_password"), or in the form on the page after it
@@ -338,7 +340,13 @@ class AuthSession:
         # What goes on a page of its own, in the order it is asked for.
         later: list[tuple[str, dict[str, str], str]] = []
         if spec.two_page:
-            later.append(("password", {spec.password_field: fields.pop(spec.password_field)}, ""))
+            later.append(
+                (
+                    "password",
+                    {spec.password_field: fields.pop(spec.password_field)},
+                    spec.password_url,
+                )
+            )
         if spec.totp_secret:
             if spec.totp_step == "next":
                 later.append(("one-time code", {spec.totp_field: ""}, spec.totp_url))
@@ -1504,9 +1512,15 @@ def build_auth_spec(
         if login_format == "json" and method != "POST":
             raise ValueError("a JSON login is sent with POST")
         two_page = bool(config.get("two_page_login"))
-        if two_page and (login_format == "json" or method != "POST"):
+        password_url = (config.get("password_url") or "").strip() if two_page else ""
+        if two_page and method != "POST":
             raise ValueError(
-                "a login that asks for the password on a second page is an HTML form sent with POST"
+                "a login that asks for the password in a second step is sent with POST"
+            )
+        if two_page and login_format == "json" and not password_url:
+            raise ValueError(
+                "a JSON login has no page that says where the password goes: enter the "
+                "address the second step is sent to"
             )
         # A second factor: only where a field is named for its code.
         totp_field = (config.get("totp_field") or "").strip()
@@ -1542,6 +1556,7 @@ def build_auth_spec(
             login_format=login_format,
             prefetch_login=bool(config.get("prefetch_login", True)),
             two_page=two_page,
+            password_url=password_url,
             totp_secret=totp_secret,
             totp_field=totp_field,
             totp_step=totp_step,

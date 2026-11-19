@@ -343,6 +343,9 @@ class TargetAuthIn(BaseModel):
     # A login in two pages: the username first, the password in the form the
     # answer shows.
     two_page_login: bool = False
+    # Where the password is sent in that second step, when the page after the
+    # username does not say (always, for a JSON login).
+    password_url: str | None = Field(default=None, max_length=2048)
     # A second factor (TOTP). ``totp_field`` names the field the code goes in
     # and switches it on; ``totp_secret`` is the shared secret of the
     # enrolment (base32, or the otpauth:// address) — like ``secret``, leave

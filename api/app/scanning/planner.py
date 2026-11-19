@@ -29,9 +29,11 @@ from app.scanning import (
     active_probes,
     api_attacks,
     attacks,
+    focus,
     graphql_check,
     netscan,
     target_settings,
+    xss_confirm,
 )
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
@@ -278,6 +280,9 @@ def estimate_requests(
         total += crawl_pages + crawling.SEED_REQUESTS  # the crawl's own fetches
         if render:
             total += crawl_pages * rendering.MAX_REQUESTS_PER_PAGE  # what each page asks for
+            if TestClass.INPUT_REFLECTION in present:
+                # The browser is asked whether a reflection it finds runs.
+                total += xss_confirm.request_bound()
         total += per_url * crawl_pages  # the per-page checks on what it found
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
         total += probes * crawling.MAX_PARAMS_PER_PAGE * crawl_pages  # discovered parameters
@@ -486,6 +491,12 @@ def build_plan(
         login=login,
         render=run_render,
     )
+    # The query parameters a specification names for a scoped function join
+    # that function's reflection and redirect probes, as a crawl's do a page's.
+    spec_names = sum(len(focus.query_names(ep)) for ep in scoped)
+    est += spec_names * (
+        (TestClass.INPUT_REFLECTION in checks) + (TestClass.OPEN_REDIRECT in checks)
+    )
     if port_scan:
         # Run with the built-in checks, before the engines: it goes through
         # the scan's own client, not the scope proxy.
@@ -620,6 +631,13 @@ def build_plan(
             "the estimate allows for. Nothing is clicked. The target's scripts run in a "
             "browser inside the scanner"
         )
+        if TestClass.INPUT_REFLECTION in checks:
+            notes.append(
+                "Reflected XSS is confirmed in that browser: for up to "
+                f"{xss_confirm.MAX_FINDINGS} reflections the page is loaded with a script in "
+                "the parameter (a few variations) to see whether it runs. The script sets one "
+                "variable in the scanner's own browser; nothing is stored on the target"
+            )
     elif render and run_crawl:
         notes.append("Crawl: pages are not rendered — no browser is installed on this host")
     elif render and not crawl:

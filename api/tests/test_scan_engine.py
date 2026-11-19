@@ -814,6 +814,44 @@ def test_focus_scan_does_not_repeat_host_wide_probes(db, make_project, vuln_serv
     assert scan.requests_made <= plan.estimated_requests
 
 
+def test_focus_scan_probes_the_parameters_the_specification_names(
+    db, make_project, vuln_server
+) -> None:
+    from app.models import ScanRequest
+    from app.scanning.runner import execute
+
+    target = _ready_scannable_target(db, make_project, vuln_server)
+    cfg = scan_settings.ScanSettings(rate_active=50)
+    scoped = [
+        {
+            "function_id": None,
+            "path": "/account",
+            "method": "GET",
+            "name": "a",
+            "params": [{"name": "report_ref", "in": "query"}, {"name": "id", "in": "path"}],
+        }
+    ]
+    plan = build_plan(
+        ScanProfile.FOCUS,
+        ScanIntensity.ACTIVE,
+        target,
+        scoped,
+        settings=cfg,
+        only_checks=[TestClass.INPUT_REFLECTION, TestClass.INJECTION_PROBES],
+    )
+    scan = _approved_scan(db, target, plan)
+    execute(db, scan)
+    db.commit()
+
+    assert scan.status == ScanStatus.COMPLETED
+    urls = [u for (u,) in db.query(ScanRequest.url).filter(ScanRequest.scan_id == scan.id)]
+    # The name a page would never show is asked about — at the function it
+    # belongs to, by both checks, and nowhere else.
+    asked = [u for u in urls if "report_ref=" in u]
+    assert len(asked) >= 3 and all("/account?" in u for u in asked)
+    assert scan.requests_made <= plan.estimated_requests
+
+
 def test_rescan_keeps_confirmed_severity_and_reopens_regressions(
     client, make_user, login, make_project, db, vuln_server
 ) -> None:

@@ -8,11 +8,17 @@
 // made. Lines of JSON on stdin and stdout; nothing else is written to stdout.
 //
 //   in:   {"cmd":"render","url":"…"}   {"cmd":"quit"}
+//         {"cmd":"confirm","url":"…","token":123456}
 //         {"answer":<id>,"allow":true,"url":"…","headers":{…}}   or  {"answer":<id>,"allow":false}
 //   out:  {"ready":true}   {"fatal":"…"}
 //         {"ask":<id>,"method":"GET","url":"…","type":"fetch","nav":false}
 //         {"done":<id>,"status":200,"ms":12}   or  {"done":<id>,"status":null,"error":"…"}
-//         {"result":{…}}
+//         {"result":{…}}   (for "confirm": {"result":{"ran":true|false,…}})
+//
+// "confirm" loads one address and says whether a script in it ran: the scan
+// put a value in a parameter that, if the page writes it back unencoded,
+// sets window.__rsx to the token. Only the document and its own scripts are
+// fetched for it, and far fewer of them.
 //
 // The page decides nothing about what is sent, and neither does Chromium.
 //
@@ -95,9 +101,10 @@ async function serve(route) {
     return route.abort("blockedbyclient");
   }
   if (NOT_FETCHED.has(type)) return route.abort("blockedbyclient");
+  if (page.only && !page.only.has(type)) return route.abort("blockedbyclient");
   const ownHeaders = await request.allHeaders().catch(() => request.headers());
   for (let hop = 0; hop <= MAX_HOPS; hop += 1) {
-    if (page.asked >= config.maxRequestsPerPage) {
+    if (page.asked >= page.cap) {
       page.overCap += 1;
       return route.abort("blockedbyclient");
     }
@@ -209,11 +216,37 @@ async function settle(page, ms) {
   await page.waitForLoadState("networkidle", { timeout: ms }).catch(() => {});
 }
 
-async function render(context, url) {
-  tally = {
+function freshTally(cap, only) {
+  return {
     asked: 0, refused: 0, offOrigin: 0, offOriginScripts: 0, overCap: 0,
-    writes: [], writesTotal: 0, requests: [], redirects: [],
+    writes: [], writesTotal: 0, requests: [], redirects: [], cap, only,
   };
+}
+
+// Load one address and say whether the script the scan put in it ran.
+async function confirm(context, url, token) {
+  tally = freshTally(config.maxConfirmRequests, new Set(["document", "script"]));
+  const page = tally;
+  const result = { url, ran: false, status: null, error: "" };
+  const tab = await context.newPage();
+  tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  try {
+    const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
+    result.status = response ? response.status() : null;
+    // An event handler (onerror, onfocus) fires a moment after the load.
+    await tab.waitForTimeout(config.confirmWaitMs);
+    result.ran = await tab.evaluate((wanted) => window.__rsx === wanted, token);
+  } catch (error) {
+    result.error = String(error.message || error).split("\n")[0].slice(0, 300);
+  } finally {
+    tally = null;
+    await tab.close().catch(() => {});
+  }
+  return { ...result, requests: page.requests.length, refused: page.refused };
+}
+
+async function render(context, url) {
+  tally = freshTally(config.maxRequestsPerPage, null);
   const page = tally;
   const result = { url, final_url: url, status: null, links: [], forms: [], routes: 0, error: "" };
   const tab = await context.newPage();
@@ -240,7 +273,7 @@ async function render(context, url) {
       .filter((link) => link.split("#")[0] === here && /#[!/]/.test(link))
       .map((link) => link.slice(link.indexOf("#")));
     for (const route of [...new Set(routes)].slice(0, config.maxHashRoutes)) {
-      if (page.asked >= config.maxRequestsPerPage) break;
+      if (page.asked >= page.cap) break;
       await tab.evaluate((hash) => { location.hash = hash; }, route).catch(() => {});
       await tab.waitForTimeout(150);
       await settle(tab, config.routeSettleMs);
@@ -335,6 +368,10 @@ async function render(context, url) {
       if (resolve) resolve(message);
     } else if (message.cmd === "render") {
       busy = busy.then(async () => out({ result: await render(context, message.url) }));
+    } else if (message.cmd === "confirm") {
+      busy = busy.then(async () =>
+        out({ result: await confirm(context, message.url, message.token) }),
+      );
     } else if (message.cmd === "quit") {
       // Whatever still waits for an answer is refused, so the page can end.
       for (const resolve of waiting.values()) resolve({ allow: false });

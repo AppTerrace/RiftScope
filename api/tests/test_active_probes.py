@@ -503,3 +503,50 @@ def test_the_engines_endpoint_says_what_is_available(
     }
     store.beat(db, 8787)
     assert client.get("/api/system/scan-engines").json()["out_of_band"]["listening"] is True
+
+
+# ── A specification's parameter names ────────────────────────────────────────
+
+
+def test_a_scoped_function_is_probed_for_the_parameters_its_specification_names(
+    make_target,
+) -> None:
+    from app.scanning import focus
+
+    endpoint = {
+        "function_id": None,
+        "path": "/api/report",
+        "method": "GET",
+        "params": [
+            {"name": "template", "in": "query"},
+            {"name": "id", "in": "path"},
+            {"name": "X-Trace", "in": "header"},
+            {"name": "bad name", "in": "query"},
+            {"name": "format"},  # no place given: a query parameter
+            {"name": "template", "in": "query"},
+        ],
+    }
+    # The query parameters, as names a probe can carry — not a path's or a header's.
+    assert focus.query_names(endpoint) == ("template", "format")
+    assert focus.query_names({"path": "/x"}) == () and focus.query_names("/x") == ()
+
+    # A function's page shows nothing: without the names, nothing is asked.
+    def reads_template(m, u, h):
+        value = _q(u, "template")
+        if value.endswith("etc/passwd"):
+            return 200, {"Content-Type": "text/plain"}, _PASSWD
+        return 200, {"Content-Type": "application/json"}, "{}"
+
+    url = f"{BASE}/api/report"
+    assert _run(TestClass.INJECTION_PROBES, reads_template, url)[0] == []
+    found, _client = _run(
+        TestClass.INJECTION_PROBES, reads_template, url, found_params=focus.query_names(endpoint)
+    )
+    assert [(f.cwe, f.param) for f in found] == [("CWE-22", "template")]
+
+    # The plan allows for them in the reflection and redirect probes.
+    t = make_target(ready=True)
+    bare = dict(endpoint, params=[])
+    with_names = build_plan(ScanProfile.FOCUS, ScanIntensity.ACTIVE, t, [endpoint])
+    without = build_plan(ScanProfile.FOCUS, ScanIntensity.ACTIVE, t, [bare])
+    assert with_names.estimated_requests == without.estimated_requests + 2 * 2

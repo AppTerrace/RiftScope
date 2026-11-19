@@ -86,6 +86,11 @@ SETTLE = 2.5
 ROUTE_SETTLE = 1.5
 PAGE_DEADLINE = PAGE_TIMEOUT + SETTLE + MAX_HASH_ROUTES * (ROUTE_SETTLE + 0.5) + 15.0
 START_TIMEOUT = 40.0
+# A load that only asks whether a script ran (:meth:`Renderer.confirm`): the
+# document and its own scripts, this many requests at most, and this long for
+# an event handler to fire after the load.
+MAX_CONFIRM_REQUESTS = 5
+CONFIRM_WAIT = 0.4
 
 
 class _DeadEnd:
@@ -163,6 +168,8 @@ class RenderStats:
     # What Chromium tried to fetch by itself, past the interception: none of
     # it was sent.
     unasked: int = 0
+    # Loads made to see whether a reflected script runs (not pages of the crawl).
+    confirm_loads: int = 0
     error: str = ""  # why rendering stopped ("" = it did not)
 
     def note(self) -> str:
@@ -298,6 +305,8 @@ class Renderer:
                 "settleMs": int(SETTLE * 1000),
                 "routeSettleMs": int(ROUTE_SETTLE * 1000),
                 "maxRequestsPerPage": MAX_REQUESTS_PER_PAGE,
+                "maxConfirmRequests": MAX_CONFIRM_REQUESTS,
+                "confirmWaitMs": int(CONFIRM_WAIT * 1000),
                 "maxHashRoutes": MAX_HASH_ROUTES,
             }
             # The session's cookies are in it: this user's alone.
@@ -414,12 +423,17 @@ class Renderer:
         for logged, method, _started in self._open.values():
             self.client.settle(logged, method, None, error="the browser was stopped")
         self._open.clear()
+        self.refresh()
+        self._cleanup.close()
+
+    def refresh(self) -> None:
+        """Bring the counts that others keep (the dead end's, the scope
+        proxy's) up to date, for an account given while the browser is up."""
         if self._dead_end is not None:
             self.stats.unasked = self._dead_end.attempts
         if self._proxy is not None:
             # Connections the scope proxy opened for the admitted requests.
             self.proxied = int(getattr(self._proxy, "allowed", 0) or 0)
-        self._cleanup.close()
 
     # ── one page ─────────────────────────────────────────────────────────────
 
@@ -470,13 +484,35 @@ class Renderer:
             error=str(message.get("error") or "no answer"),
         )
 
+    @property
+    def alive(self) -> bool:
+        return not self._dead and self._proc is not None
+
     def render(self, url: str) -> Rendered | None:
         """Open ``url`` in the browser and say what the rendered page shows.
         None once the browser has failed (:attr:`stats` says why). Raises what
         the scan's client raises when the run is halted or its budget spent."""
+        result = self._ask_browser({"cmd": "render", "url": url})
+        return self._rendered(url, result) if result is not None else None
+
+    def confirm(self, url: str, token: int) -> bool | None:
+        """Load ``url`` and say whether the script the scan placed in it ran
+        (it sets ``window.__rsx`` to ``token``, and does nothing else). None
+        when the browser could not load it. Only the document and its own
+        scripts are fetched, each asked of the scan's client like any other
+        request of a page."""
+        result = self._ask_browser({"cmd": "confirm", "url": url, "token": token})
+        if not isinstance(result, dict) or result.get("error"):
+            return None
+        self.stats.confirm_loads += 1
+        return bool(result.get("ran"))
+
+    def _ask_browser(self, command: dict) -> Any:
+        """Send one command and answer the browser's questions until its
+        result comes. None once the browser has failed."""
         if self._dead or self._proc is None:
             return None
-        self._send({"cmd": "render", "url": url})
+        self._send(command)
         deadline = time.monotonic() + PAGE_DEADLINE
         try:
             while True:
@@ -495,7 +531,7 @@ class Renderer:
                 elif "done" in message:
                     self._done(message)
                 elif "result" in message:
-                    return self._rendered(url, message["result"])
+                    return message["result"]
         except (ScanHalted, RequestBudgetExhausted):
             self.close()
             raise

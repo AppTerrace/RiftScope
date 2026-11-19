@@ -25,17 +25,19 @@ import pytest
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.enums import (
+    Confidence,
     ProjectStatus,
     ScanIntensity,
     ScanProfile,
     TargetStatus,
+    TestClass,
     VerificationMethod,
     VerificationStatus,
 )
 from app.models import Target, User
 from app.oast import listener as oast_listener
 from app.rbac import Role
-from app.scanning import render
+from app.scanning import render, xss_confirm
 from app.scanning.crawl import Crawler
 from app.scanning.planner import build_plan
 from app.scanning.policy import EgressContext
@@ -138,10 +140,23 @@ def test_rendering_is_planned_with_a_crawl_where_a_browser_is(make_target) -> No
     )
     assert plan.crawl_render is True and plan.as_dict()["crawl_render"] is True
     assert any("rendered in a browser" in n and "GET only" in n for n in plan.notes)
-    # Each page may ask for a bounded number of requests of its own.
+    # Each page may ask for a bounded number of requests of its own, and the
+    # browser is asked whether a reflection the scan finds runs.
+    assert any(n.startswith("Reflected XSS is confirmed in that browser") for n in plan.notes)
     assert plan.estimated_requests == plain.estimated_requests + (
-        plan.crawl_max_pages * render.MAX_REQUESTS_PER_PAGE
+        plan.crawl_max_pages * render.MAX_REQUESTS_PER_PAGE + xss_confirm.request_bound()
     )
+    # Without the reflection check there is nothing to confirm.
+    headers_only = build_plan(
+        ScanProfile.FULL,
+        ScanIntensity.ACTIVE,
+        t,
+        crawl=True,
+        render=True,
+        render_available=True,
+        only_checks=[TestClass.SECURITY_HEADERS],
+    )
+    assert not any("Reflected XSS" in n for n in headers_only.notes)
 
     # Asked for where it cannot be: said, and not planned.
     none = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, t, crawl=True, render=True)
@@ -180,6 +195,7 @@ fetch('/api/items?page=1').then(r => r.json()).then(j => {
 });
 fetch('/api/track', {method: 'POST', body: 'x'}).catch(() => {});
 fetch('/admin/stats').catch(() => {});
+fetch('/api/guarded?name=x').catch(() => {});
 fetch('/old-items').catch(() => {});
 try { new WebSocket('ws://' + location.host + '/socket'); } catch (e) {}
 window.addEventListener('hashchange', () => {
@@ -225,6 +241,16 @@ def spa():
                     query.get("name", [""])[0],
                 )
                 ctype, body = "text/html", f"<html>Hello {name}</html>"
+            elif parts.path == "/api/guarded":
+                # Writes the value back as it came, under a policy that lets
+                # no inline script run.
+                ctype, body = "text/html", f"<html>Hello {query.get('name', [''])[0]}</html>"
+                extra = {"Content-Security-Policy": "default-src 'none'"}
+            elif parts.path == "/api/encoded":
+                import html as html_lib
+
+                shown = html_lib.escape(query.get("name", [""])[0])
+                ctype, body = "text/html", f"<html>Hello {shown}</html>"
             elif parts.path == "/api/file":
                 name = query.get("name", [""])[0]
                 ctype = "text/plain"
@@ -361,6 +387,51 @@ def test_a_rendered_page_shows_what_its_scripts_do(spa, browser) -> None:
     assert renderer.stats.unasked >= 1
 
 
+def test_a_script_placed_in_a_parameter_is_seen_to_run_or_not(spa, browser) -> None:
+    client = _scan_client(spa)
+    renderer = browser(client, spa.url + "/")
+    ran = xss_confirm.confirm(renderer, spa.url + "/api/greet?name=bob", "name")
+    assert ran.ran and ran.tried == 1 and ran.context == "markup"
+    # Written back encoded, or under a policy that runs no inline script:
+    # every variation was loaded, and none ran.
+    for path in ("/api/encoded?name=bob", "/api/guarded?name=bob"):
+        tried = xss_confirm.confirm(renderer, spa.url + path, "name")
+        assert not tried.ran and tried.tried == xss_confirm.VARIATIONS
+    # A load is the document (and its scripts): nothing else, each admitted.
+    paths = {urlsplit(r.url).path for r in client.records}
+    assert paths == {"/api/greet", "/api/encoded", "/api/guarded"}
+    assert all(r.allowed for r in client.records)
+    assert renderer.stats.confirm_loads == 1 + 2 * xss_confirm.VARIATIONS
+
+    from app.scanning.normalize import RawFinding
+
+    def filed() -> RawFinding:
+        return RawFinding(
+            title="Unescaped reflection of parameter 'name'",
+            description="… This may be exploitable as reflected XSS — a human must confirm.",
+            severity="medium",
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-79",
+            owasp_category="A03:2021",
+            cvss_vector="",
+            endpoint="/api/greet",
+            param="name",
+            evidence="Sent name=…",
+        )
+
+    confirmed, not_confirmed = filed(), filed()
+    xss_confirm.apply(confirmed, ran)
+    assert confirmed.title == "Reflected XSS in parameter 'name' (confirmed in a browser)"
+    assert confirmed.confidence == Confidence.HIGH and "a human must confirm" not in (
+        confirmed.description
+    )
+    assert "Confirmed in a browser" in confirmed.evidence
+    xss_confirm.apply(not_confirmed, tried)
+    assert not_confirmed.title.startswith("Unescaped reflection")
+    assert "Not confirmed in a browser: 5 variation(s)" in not_confirmed.evidence
+    assert "not the same as safe" in not_confirmed.evidence
+
+
 def test_a_page_is_held_to_the_scans_request_budget(spa, browser) -> None:
     client = _scan_client(spa, max_requests=2)
     renderer = browser(client, spa.url + "/")
@@ -467,7 +538,7 @@ def test_a_single_page_application_is_crawled_probed_and_heard(
         json={
             "profile": "full",
             "intensity": "active",
-            "checks": ["injection_probes", "out_of_band"],
+            "checks": ["input_reflection", "injection_probes", "out_of_band"],
             "crawl": True,
             "render": True,
             "rate_per_second": 50,
@@ -476,7 +547,7 @@ def test_a_single_page_application_is_crawled_probed_and_heard(
     assert r.status_code == 201, r.text
     scan = r.json()
     assert scan["plan"]["crawl_render"] is True
-    assert scan["plan"]["test_classes"] == ["injection_probes", "out_of_band"]
+    assert scan["plan"]["test_classes"] == ["input_reflection", "injection_probes", "out_of_band"]
     assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
     deadline = time.time() + 120
     while time.time() < deadline:
@@ -499,6 +570,19 @@ def test_a_single_page_application_is_crawled_probed_and_heard(
     assert ("CWE-22", "/api/file", "name") in found  # a file read by a climbing path
     assert ("CWE-1336", "/api/greet", "name") in found  # a template that ran the value
     assert ("CWE-918", "/api/preview", "url") in found  # a fetch the listener heard
+    # A reflection the browser ran is filed as confirmed; one a policy stopped
+    # stays as the reflection check filed it, and says what was tried.
+    reflected = {
+        f["endpoint"]: client.get(f"/api/findings/{f['id']}").json()
+        for f in client.get(f"/api/targets/{target.id}/findings").json()
+        if f["cwe"] == "CWE-79"
+    }
+    ran = reflected["/api/greet"]
+    assert ran["title"] == "Reflected XSS in parameter 'name' (confirmed in a browser)"
+    assert ran["confidence"] == "high" and "Confirmed in a browser" in ran["evidence"]
+    held = reflected["/api/guarded"]
+    assert held["title"].startswith("Unescaped reflection")
+    assert "Not confirmed in a browser" in held["evidence"]
 
     # What reached the target: GET only, never the excluded path, and every
     # request within the plan's estimate.

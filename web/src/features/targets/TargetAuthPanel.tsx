@@ -51,6 +51,8 @@ interface FormState {
   extra_fields: string; // "name=value" per line
   /** The password is asked for on the page after the username. */
   two_page_login: boolean;
+  /** Where that second step is sent, when no page says. */
+  password_url: string;
   /** A second factor: the field its code goes in ("" = none), when it is
    *  sent, where, and the shared secret — kept apart like the password. */
   totp_field: string;
@@ -85,6 +87,7 @@ function initialForm(auth: TargetAuth | undefined): FormState {
       .map(([name, value]) => `${name}=${String(value)}`)
       .join("\n"),
     two_page_login: c.two_page_login === true,
+    password_url: str(c.password_url),
     totp_field: str(c.totp_field),
     totp_step: c.totp_step === "with_password" ? "with_password" : "next",
     totp_url: str(c.totp_url),
@@ -229,8 +232,10 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
         prefetch_login: form.prefetch_login,
         extra_fields: extra.fields,
       });
-      // Two pages are a form's; a JSON login has none.
-      if (form.two_page_login && form.login_format !== "json") p.two_page_login = true;
+      if (form.two_page_login) {
+        p.two_page_login = true;
+        if (form.password_url.trim()) p.password_url = form.password_url.trim();
+      }
       if (form.totp_field.trim()) {
         Object.assign(p, {
           totp_field: form.totp_field.trim(),
@@ -472,22 +477,41 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     </span>
                   </div>
                 )}
-                {!asJson && (
-                  <div className="flex items-start gap-2 text-sm text-fg">
-                    <Switch
-                      checked={form.two_page_login}
-                      disabled={!canManage}
-                      onCheckedChange={(v) => set("two_page_login", v)}
-                      aria-label="The password is asked for on a second page"
-                    />
-                    <span>
-                      The password is asked for on a second page
-                      <span className="block text-xs text-fg-subtle">
-                        The username is sent first; the password goes into the form the answer shows,
-                        with that form&apos;s hidden fields.
-                      </span>
+                <div className="flex items-start gap-2 text-sm text-fg">
+                  <Switch
+                    checked={form.two_page_login}
+                    disabled={!canManage}
+                    onCheckedChange={(v) => set("two_page_login", v)}
+                    aria-label="The password is asked for on a second page"
+                  />
+                  <span>
+                    The password is asked for on a second page
+                    <span className="block text-xs text-fg-subtle">
+                      {asJson
+                        ? "The username is sent first, then the password in a request of its own."
+                        : "The username is sent first; the password goes into the form the answer shows, with that form's hidden fields."}
                     </span>
-                  </div>
+                  </span>
+                </div>
+                {form.two_page_login && (
+                  <Field
+                    id="auth-password-url"
+                    label={asJson ? "Address the password is sent to" : "Address the password is sent to (optional)"}
+                    hint={
+                      asJson
+                        ? "A JSON login has no page that says where the second step goes."
+                        : "Only when the page after the username does not show a form with the password field."
+                    }
+                  >
+                    <Input
+                      id="auth-password-url"
+                      value={form.password_url}
+                      disabled={!canManage}
+                      onChange={(e) => set("password_url", e.target.value)}
+                      placeholder="https://app.example.com/login/password"
+                      autoComplete="off"
+                    />
+                  </Field>
                 )}
                 <Field
                   id="auth-totp-field"
