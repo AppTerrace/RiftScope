@@ -166,6 +166,9 @@ def login_requests(target: Target) -> int:
         legs += 1  # the login page, read first
     if (config.get("logged_in_url") or "").strip():
         legs += 1  # the logged-in check
+    # A password on a page of its own, and a one-time code on one.
+    legs += bool(config.get("two_page_login"))
+    legs += bool(config.get("totp_field")) and (config.get("totp_step") or "next") == "next"
     return legs * (MAX_LOGIN_REDIRECTS + 1)
 
 

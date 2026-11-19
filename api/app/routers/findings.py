@@ -12,9 +12,10 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import String, case, cast, func, or_, select
 
-from app import audit, entitlements, notify, triage
+from app import audit, entitlements, notify, sarif, triage
 from app.apk.scope import ApkScope
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
@@ -284,6 +285,67 @@ def list_scan_findings(scan_id: uuid.UUID, user: Reader, db: DbSession) -> list[
             (Finding.first_scan_id == scan.id) | (Finding.last_scan_id == scan.id)
         )
     return _rows(db, list(db.scalars(stmt)))
+
+
+def _sarif(
+    db: DbSession, findings: list[Finding], min_severity: Severity, name: str
+) -> JSONResponse:
+    from app.config import get_settings
+
+    target_ids = {f.target_id for f in findings}
+    targets = (
+        {t.id: t for t in db.scalars(select(Target).where(Target.id.in_(target_ids)))}
+        if target_ids
+        else {}
+    )
+    document = sarif.build(
+        findings, targets, public_url=get_settings().public_url, min_severity=min_severity
+    )
+    return JSONResponse(
+        document,
+        media_type="application/sarif+json",
+        headers={"Content-Disposition": f'attachment; filename="{name}.sarif"'},
+    )
+
+
+@router.get("/scans/{scan_id}/findings.sarif")
+def scan_findings_sarif(
+    scan_id: uuid.UUID,
+    user: Reader,
+    db: DbSession,
+    min_severity: Severity = Severity.INFO,
+) -> JSONResponse:
+    """The findings one scan run produced or re-observed, as SARIF 2.1.0 — for
+    a CI job or a code-scanning dashboard (app/sarif.py). Evidence is left
+    out; each result links to the finding."""
+    scan = db.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan not found")
+    get_target_or_404(db, user, scan.target_id)  # scope check
+    if scan.finding_ids:
+        stmt = select(Finding).where(Finding.id.in_([uuid.UUID(i) for i in scan.finding_ids]))
+    else:
+        stmt = select(Finding).where(
+            (Finding.first_scan_id == scan.id) | (Finding.last_scan_id == scan.id)
+        )
+    return _sarif(db, list(db.scalars(stmt)), min_severity, f"riftscope-scan-{scan.id}")
+
+
+@router.get("/targets/{target_id}/findings.sarif")
+def target_findings_sarif(
+    target_id: uuid.UUID,
+    user: Reader,
+    db: DbSession,
+    min_severity: Severity = Severity.INFO,
+    unresolved: bool = True,
+) -> JSONResponse:
+    """A target's findings as SARIF 2.1.0: those that still need work, or with
+    ``unresolved=false`` all of them (the decided ones marked as suppressed)."""
+    get_target_or_404(db, user, target_id)
+    stmt = select(Finding).where(Finding.target_id == target_id)
+    if unresolved:
+        stmt = stmt.where(Finding.status.in_(UNRESOLVED))
+    return _sarif(db, list(db.scalars(stmt)), min_severity, f"riftscope-target-{target_id}")
 
 
 @router.get("/assignees", response_model=list[AssigneeOut])
