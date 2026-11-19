@@ -119,6 +119,37 @@ describe("TargetAuthPanel", () => {
     });
   });
 
+  it("adds a one-time code to a login, and asks for its secret once", async () => {
+    const calls = renderPanel(FORM_LOGIN);
+    await userEvent.type(await screen.findByLabelText("One-time code field (two-factor)"), "code");
+    // A code nobody can make: not saved until the authenticator's secret is there.
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Authenticator secret"), "JBSWY3DPEHPK3PXP");
+    await userEvent.click(screen.getByRole("switch", { name: "The password is asked for on a second page" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(saves(calls)[0]?.body).toMatchObject({
+      kind: "form",
+      two_page_login: true,
+      totp_field: "code",
+      totp_step: "next",
+      totp_secret: "JBSWY3DPEHPK3PXP",
+    });
+  });
+
+  it("keeps a stored authenticator secret when an edit does not type a new one", async () => {
+    const calls = renderPanel({
+      ...FORM_LOGIN,
+      config: { ...FORM_LOGIN.config, totp_field: "otp", totp_step: "with_password", totp_digits: 8 },
+    });
+    expect(await screen.findByLabelText("One-time code field (two-factor)")).toHaveValue("otp");
+    expect(screen.getByRole("switch", { name: "Send the code together with the password" })).toBeChecked();
+    await userEvent.type(screen.getByLabelText("Expected text on that page"), "Sign out");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const body = saves(calls)[0]?.body as Record<string, unknown>;
+    expect(body).toMatchObject({ totp_field: "otp", totp_step: "with_password", totp_digits: 8 });
+    expect(body).not.toHaveProperty("totp_secret");
+  });
+
   it("adds an extra form field, to a save and to a test of the unsaved edit", async () => {
     const calls = renderPanel(FORM_LOGIN);
     const extra = await screen.findByLabelText("Extra form fields");

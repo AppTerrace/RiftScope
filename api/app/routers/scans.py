@@ -13,6 +13,7 @@ from app.entitlements import Feature
 from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus, TargetType
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
+from app.oast import tokens as oast_tokens
 from app.rbac import Permission
 from app.scan_schemas import ScanCompareOut
 from app.scanning import changes as scan_changes
@@ -24,6 +25,7 @@ from app.scanning import (
     netscan,
     nuclei,
     plan_basis,
+    render,
     runner,
     wordlists,
 )
@@ -142,6 +144,9 @@ def plan_scan(
         zap_available=engines.zap_available(),
         port_scan=body.port_scan,
         ports=netscan.parse_ports(body.ports),
+        oob_available=bool(oast_tokens.public_url()),
+        render=body.render,
+        render_available=render.available(),
     )
     if not plan.test_classes and not plan.destructive_classes:
         raise HTTPException(
@@ -183,6 +188,7 @@ def plan_scan(
             "checks": [t.value for t in plan.test_classes],
             "rate_per_second": plan.rate_per_second,
             "crawl": plan.crawl,
+            **({"crawl_render": True} if plan.crawl_render else {}),
         },
     )
     notify.scan_awaiting_approval(db, scan)  # notification: a plan is waiting

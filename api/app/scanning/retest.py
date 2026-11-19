@@ -41,10 +41,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit, entitlements
+from app.db import get_sessionmaker
 from app.enums import BASELINE_TEST_CLASSES, FindingStatus, ScanStatus, TestClass
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Finding, Project, Scan, ScanRequest, Target
+from app.oast import session as oob_session
 from app.scanning import (
+    active_probes,
     checks,
     cve_feed,
     header_rules,
@@ -78,6 +81,11 @@ MAX_REQUESTS = 60
 _SESSION_ALLOWANCE = 8
 # The checks that probe for one parameter at a time.
 _PARAM_CHECKS = frozenset({TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT})
+# …and those that ask about the parameters a page is known to take: a retest
+# gives them the finding's own, and nothing else.
+_FOUND_PARAM_CHECKS = frozenset(
+    {TestClass.INJECTION_PROBES, TestClass.OUT_OF_BAND, TestClass.GRAPHQL}
+)
 # Host-wide checks whose finding is a path that answered: the probe list each
 # reads, narrowed for a retest to the finding's own entry.
 _PATH_LISTS: dict[TestClass, str] = {
@@ -92,8 +100,18 @@ _NOT_THERE = frozenset({404, 410})
 # How far back in a scan's request log the finding's page is looked for.
 _LOG_ROWS = 400
 _REDACTED = "[REDACTED"
-# What the parameter probes send (app/scanning/checks.py), as it shows in a URL.
-_PROBE_MARKERS = ("rsRefl", checks._REDIRECT_MARKER)
+# What the parameter probes send (app/scanning/checks.py, active_probes.py),
+# as it shows in a URL.
+_PROBE_MARKERS = (
+    "rsRefl",
+    "rsrefl",
+    checks._REDIRECT_MARKER,
+    "{{",
+    "X-Rs-Probe",
+    "etc/passwd",
+    "win.ini",
+    "/c/",
+)
 
 # Targets a retest of this process is sending to right now, and how many.
 _IN_FLIGHT: Counter[uuid.UUID] = Counter()
@@ -183,7 +201,7 @@ def observed_url(db: Session, finding: Finding, target: Target) -> str:
     base = urlsplit(target.base_url)
     path = finding.endpoint
     plain = urlunsplit((base.scheme, base.netloc, path, "", ""))
-    probing = [c.value for c in _PARAM_CHECKS]
+    probing = [c.value for c in (*_PARAM_CHECKS, *_FOUND_PARAM_CHECKS)]
     seen: list[uuid.UUID] = []
     for scan_id in (finding.last_scan_id, finding.first_scan_id):
         if scan_id is None or scan_id in seen:
@@ -442,6 +460,17 @@ def retest_finding(
         cve_feed=feed,
         # The finding's own parameter, not every name its page shows.
         page_params=False,
+        found_params=(
+            (finding.param,)
+            if tc in _FOUND_PARAM_CHECKS and finding.param and ":" not in finding.param
+            else ()
+        ),
+        # A callback has to be heard again for the finding to be seen again.
+        oob=(
+            oob_session.from_database(get_sessionmaker(), halted=_halted)
+            if tc == TestClass.OUT_OF_BAND
+            else None
+        ),
     )
     urls = _where_to_ask(db, tc, finding, target)
     budget = _budget(tc, lists, len(urls))
@@ -471,6 +500,9 @@ def retest_finding(
             client.prepare()
         for url in urls:
             for raw in checks.iter_check(tc, client, url, check_ctx):
+                seen.append(normalize(raw, str(target_id)))
+        if tc == TestClass.OUT_OF_BAND:
+            for raw in active_probes.settle(check_ctx):
                 seen.append(normalize(raw, str(target_id)))
     except RequestBudgetExhausted:
         spent = True

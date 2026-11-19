@@ -53,8 +53,9 @@ from app.config import get_settings
 from app.enums import NETWORK_TEST_CLASSES, ProjectStatus, ScanStatus, TestClass
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanSchedule, User
+from app.oast import tokens as oast_tokens
 from app.rbac import Permission, has_permission
-from app.scanning import engines, killswitch, netscan, nuclei, plan_basis, wordlists
+from app.scanning import engines, killswitch, netscan, nuclei, plan_basis, render, wordlists
 from app.scanning import settings as scan_settings
 from app.scanning.planner import ScanPlan, build_plan
 
@@ -280,6 +281,10 @@ def planned(db: Session, sched: ScanSchedule) -> ScanPlan:
         # And so is a port scan, with its ports (a preset or a list).
         port_scan=bool((sched.options or {}).get("port_scan")),
         ports=_ports_of(sched),
+        oob_available=bool(oast_tokens.public_url()),
+        # Rendering the crawl's pages is an option of the recipe too.
+        render=bool((sched.options or {}).get("render")),
+        render_available=render.available(),
     )
 
 

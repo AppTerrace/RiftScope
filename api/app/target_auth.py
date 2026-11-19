@@ -54,6 +54,19 @@ def _config_for(body: TargetAuthIn) -> dict:
                 "extra_fields": body.extra_fields,
             }
         )
+        if body.two_page_login:
+            config["two_page_login"] = True
+            if (body.password_url or "").strip():
+                config["password_url"] = (body.password_url or "").strip()
+        if body.totp_field.strip():
+            config.update(
+                {
+                    "totp_field": body.totp_field.strip(),
+                    "totp_step": body.totp_step,
+                    "totp_url": (body.totp_url or "").strip(),
+                    "totp_digits": body.totp_digits,
+                }
+            )
     return config
 
 
@@ -71,14 +84,22 @@ def to_storage(body: TargetAuthIn, target: Target) -> tuple[TargetAuthKind, dict
 
     config = _config_for(body)
     field = _SECRET_FIELD[kind]
+    existing = _stored_secret(target) if kind == target.auth_kind else {}
     if body.secret is not None:
         secret = {field: body.secret}
+    elif field in existing:
+        secret = {field: existing[field]}
     else:
-        existing = _stored_secret(target)
-        if kind == target.auth_kind and field in existing:
-            secret = {field: existing[field]}
+        raise ValueError("a secret value is required")
+    if config.get("totp_field"):
+        # The second factor's shared secret: a second secret, kept beside the
+        # first and, like it, kept as it is when an edit does not send it.
+        if body.totp_secret is not None:
+            secret["totp_secret"] = body.totp_secret
+        elif "totp_secret" in existing:
+            secret["totp_secret"] = existing["totp_secret"]
         else:
-            raise ValueError("a secret value is required")
+            raise ValueError("a one-time-code secret is required")
 
     # Validate by building the spec the scanner will actually use.
     build_auth_spec(kind=kind, config=config, secret=secret)

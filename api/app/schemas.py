@@ -340,6 +340,23 @@ class TargetAuthIn(BaseModel):
     # Fetch the login page first to pick up hidden fields (CSRF tokens) + cookies.
     prefetch_login: bool = True
     extra_fields: dict[str, str] = Field(default_factory=dict)
+    # A login in two pages: the username first, the password in the form the
+    # answer shows.
+    two_page_login: bool = False
+    # Where the password is sent in that second step, when the page after the
+    # username does not say (always, for a JSON login).
+    password_url: str | None = Field(default=None, max_length=2048)
+    # A second factor (TOTP). ``totp_field`` names the field the code goes in
+    # and switches it on; ``totp_secret`` is the shared secret of the
+    # enrolment (base32, or the otpauth:// address) — like ``secret``, leave
+    # it unset on an edit to keep the stored one. The code is sent with the
+    # password or in the form on the page after it; ``totp_url`` says where
+    # that form posts when the page does not (always, for a JSON login).
+    totp_field: str = Field(default="", max_length=128)
+    totp_secret: str | None = Field(default=None, max_length=512)
+    totp_step: Literal["with_password", "next"] = "next"
+    totp_url: str | None = Field(default=None, max_length=2048)
+    totp_digits: Literal[6, 8] = 6
     logout_markers: list[str] = Field(default_factory=list, max_length=32)
     logged_out_statuses: list[int] = Field(default_factory=list, max_length=16)
 
@@ -469,6 +486,10 @@ class ScanStartIn(BaseModel):
     # per-page checks then run on every page it discovers. Not for Focus scans,
     # whose scope is the approved functions.
     crawl: bool = False
+    # With a crawl: also render each page in a browser, so that links and
+    # requests a page only makes from its scripts are found (a single-page
+    # app). Honored only when a browser is installed; ignored without a crawl.
+    render: bool = False
     # Opt in to a port scan of the target's host (its network services).
     # Honored only when the project's Rules of Engagement authorize one;
     # rejected otherwise at scan creation. A target that is a network range

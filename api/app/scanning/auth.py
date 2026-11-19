@@ -12,6 +12,10 @@ shapes are supported, from simplest to most involved:
   * ``FORM``    — replay a login once — an HTML form, or the JSON API a
     JavaScript sign-in page calls — capture the session (``Set-Cookie``, or a
     bearer token in the response), and re-login mid-scan if it is dropped.
+    The login may take more than one request: a password asked for on the
+    page after the username, and a one-time code (TOTP) sent with the
+    password or on the page after it. Each step reads the form it is shown
+    for its hidden fields, as the first does.
 
 Whatever the shape, a target may name a logged-in check — a URL only a
 signed-in user is served, and text that page then holds. It is asked before a
@@ -29,14 +33,16 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
-from urllib.parse import quote, quote_plus, urlencode, urljoin, urlsplit
+from urllib.parse import quote, quote_plus, unquote, urlencode, urljoin, urlsplit
 
 from app.enums import TargetAuthKind
+from app.scanning import totp
 
 log = logging.getLogger("riftscope.auth")
 
@@ -117,6 +123,21 @@ class AuthSpec:
     # GET the login page before posting, to pick up hidden form fields (CSRF
     # tokens) and any session-seed cookie it sets. On by default for form login.
     prefetch_login: bool = True
+    # A login in two pages: the username is sent first, and the password in
+    # the form the answer shows — or, where there is no page to show one (a
+    # JSON login) or it does not say, to ``password_url``.
+    two_page: bool = False
+    password_url: str = ""
+    # A second factor: the shared secret of a time-based one-time password
+    # ("" = none), the field the code goes in, and when it is sent — with the
+    # password ("with_password"), or in the form on the page after it
+    # ("next"). ``totp_url`` names where that form posts when the page does
+    # not say (and always for a JSON login, which has no page).
+    totp_secret: str = ""
+    totp_field: str = ""
+    totp_step: str = "next"
+    totp_url: str = ""
+    totp_digits: int = 6
     # 401 is the unambiguous "unauthenticated" signal. 403 is deliberately NOT a
     # default: many legitimate probes (forbidden files, blocked paths) answer 403
     # and would otherwise trigger a needless re-login on every one.
@@ -132,6 +153,13 @@ class AuthSpec:
     @property
     def is_form(self) -> bool:
         return self.kind == TargetAuthKind.FORM
+
+    @property
+    def login_steps(self) -> int:
+        """How many requests carry credentials: the login itself, and one for
+        each of a password and a code that go on a page of their own."""
+        steps = 1 + self.two_page
+        return steps + bool(self.totp_secret and self.totp_step == "next")
 
 
 # A captured cookie shorter than this is a flag or a preference ("consent=true",
@@ -222,6 +250,13 @@ class AuthSession:
         # Cookies a response set that were not kept, by name (a value that
         # cannot be put in a request header).
         self._dropped_cookies: list[str] = []
+        # The 30-second step of the last one-time code that was sent: a server
+        # accepts a code once, so a login that follows closely waits for the
+        # next step rather than send the same one again.
+        self._totp_counter = -1
+        # How a wait for the next code is made (a test passes its own).
+        self.sleep: Callable[[float], None] = time.sleep
+        self.clock: Callable[[], float] = time.time
 
     # ── request decoration ────────────────────────────────────────────────
     def decorate(self, url: str, headers: dict[str, str]) -> tuple[str, dict[str, str]]:
@@ -302,20 +337,39 @@ class AuthSession:
         fields win over scraped ones."""
         spec = self.spec
         fields = dict(spec.login_fields)
+        # What goes on a page of its own, in the order it is asked for.
+        later: list[tuple[str, dict[str, str], str]] = []
+        if spec.two_page:
+            later.append(
+                (
+                    "password",
+                    {spec.password_field: fields.pop(spec.password_field)},
+                    spec.password_url,
+                )
+            )
+        if spec.totp_secret:
+            if spec.totp_step == "next":
+                later.append(("one-time code", {spec.totp_field: ""}, spec.totp_url))
+            else:
+                # With the password, wherever that goes.
+                (later[-1][1] if later else fields)[spec.totp_field] = ""
         post_url = spec.login_url
         as_json = spec.login_format == "json"
         prefetched = 0
+        csrf: dict[str, str] = {}
         page_has_form: bool | None = None  # None: the login page was not looked at
         # An API endpoint has no page to read: a JSON login is sent as configured.
         if spec.prefetch_login and not as_json:
-            hidden, action_url, page_has_form, page_url = self._prefetch_login_form(send)
+            hidden, action_url, page_has_form, page_url, page_text = self._prefetch_login_form(send)
             prefetched = len(hidden)
             fields = {**hidden, **fields}  # operator-supplied values take precedence
+            csrf = _csrf_headers(self._cookies, page_text)
             post_url = action_url or post_url
             # The page that showed the form and the address the form posts to
             # are "the login" as much as the configured URL is.
             known = (page_url if page_has_form else "", action_url)
             self._login_paths |= {urlsplit(u).path for u in known if u}
+        self._fill_code(fields)
         body: bytes | None
         if spec.login_method == "GET":
             # A GET has no body a server reads: the fields go where a browser
@@ -325,10 +379,10 @@ class AuthSession:
             body, headers = None, {}
         elif as_json:
             body = json.dumps(fields).encode("utf-8")
-            headers = {"Content-Type": "application/json", "Accept": "application/json"}
+            headers = {"Content-Type": "application/json", "Accept": "application/json", **csrf}
         else:
             body = urlencode(fields).encode("utf-8")
-            headers = {"Content-Type": "application/x-www-form-urlencoded"}
+            headers = {"Content-Type": "application/x-www-form-urlencoded", **csrf}
         # A token from an earlier login must not ride on the login itself.
         self._token = ""
         self.verified, self.unverified_reason = False, ""
@@ -339,6 +393,16 @@ class AuthSession:
         # 401/403 is a rejected credential.
         if status in spec.logged_out_statuses:
             raise AuthError(f"login rejected (HTTP {status})")
+        for what, step_fields, step_url in later:
+            if status >= 400:
+                break  # said below, as for a login of one request
+            # A token the first answer gave (an API's "now send the code")
+            # rides on the next request.
+            if as_json and not _json_reports_failure(resp_headers, text):
+                self._token = find_bearer_token(resp_headers, text)
+            status, resp_headers, text, final_url, hops = self._next_step(
+                send, what, step_fields, step_url, text, final_url
+            )
         # A 200 on the login URL itself is normal (the app set the cookie there);
         # only a redirect that lands *back* on the login page means it was rejected.
         if hops > 0 and self._is_login_url(final_url):
@@ -376,6 +440,80 @@ class AuthSession:
                 f"; not kept: cookie(s) {', '.join(sorted(set(self._dropped_cookies))[:5])}, "
                 "whose value cannot be sent in a request header"
             )
+
+    def _fill_code(self, fields: dict[str, str]) -> None:
+        """Put the current one-time code where ``fields`` asks for one. A code
+        is good once: when the last one sent was this same 30-second step's,
+        the next step is waited for."""
+        spec = self.spec
+        if not spec.totp_secret or spec.totp_field not in fields:
+            return
+        now = self.clock()
+        if totp.counter(now) == self._totp_counter:
+            self.sleep(totp.seconds_left(now) + 0.5)
+            now = self.clock()
+        self._totp_counter = totp.counter(now)
+        fields[spec.totp_field] = totp.code(spec.totp_secret, now, spec.totp_digits)
+
+    def _next_step(
+        self,
+        send: LoginSender,
+        what: str,
+        fields: dict[str, str],
+        url: str,
+        page: str,
+        page_url: str,
+    ) -> tuple[int, dict[str, str], str, str, int]:
+        """Send what a login asks for on a page of its own — the password
+        after the username, a one-time code after the password — into the form
+        the previous answer showed, with that form's hidden fields. For a JSON
+        login there is no page: the fields go to ``url`` as they are.
+
+        Raises :class:`AuthError` when the answer shows no such form (and no
+        address was configured for it), or shows the same form again."""
+        spec = self.spec
+        fields = dict(fields)
+        wanted = next(iter(fields))
+        as_json = spec.login_format == "json"
+        post_url = url
+        if not as_json:
+            form = _form_with(_read_forms(page), wanted)
+            if form is not None:
+                fields = {**_submitted_fields(form.inputs), **fields}
+                post_url = url or _form_action(form, page_url, spec.login_url) or page_url
+                self._login_paths.add(urlsplit(post_url).path)
+            elif not url:
+                raise AuthError(
+                    f"the login did not lead to a form that asks for the {what}: the page at "
+                    f"{urlsplit(page_url).path or '/'} has no field named '{wanted}'. Check the "
+                    "step before it (were its values accepted?), the field's name, or set the "
+                    "address this step is sent to."
+                )
+        if not post_url:
+            raise AuthError(f"no address is configured to send the {what} to")
+        self._fill_code(fields)
+        csrf = _csrf_headers(self._cookies, page)
+        if as_json:
+            body = json.dumps(fields).encode("utf-8")
+            headers = {"Content-Type": "application/json", "Accept": "application/json", **csrf}
+        else:
+            body = urlencode(fields).encode("utf-8")
+            headers = {"Content-Type": "application/x-www-form-urlencoded", **csrf}
+        status, resp_headers, text, final_url, hops = self._send_following(
+            send, "POST", post_url, headers, body
+        )
+        if status in spec.logged_out_statuses:
+            raise AuthError(f"the {what} was rejected (HTTP {status})")
+        if not as_json and status < 400 and _form_with(_read_forms(text), wanted) is not None:
+            # Asked for again: it was not taken.
+            hint = (
+                " Check the secret, and that this machine's clock is right: a code is only "
+                "good for the half-minute it was made in."
+                if what == "one-time code"
+                else ""
+            )
+            raise AuthError(f"the {what} was not accepted — the page asks for it again.{hint}")
+        return status, resp_headers, text, final_url, hops
 
     def _weigh_login(
         self,
@@ -468,11 +606,11 @@ class AuthSession:
 
     def _prefetch_login_form(
         self, send: LoginSender
-    ) -> tuple[dict[str, str], str, bool | None, str]:
+    ) -> tuple[dict[str, str], str, bool | None, str, str]:
         """GET the login page; return its hidden form fields, the URL its login
         form submits to ("" to keep the configured one), whether the page
-        holds a login form at all (None when the page could not be fetched)
-        and the address the page was served from.
+        holds a login form at all (None when the page could not be fetched),
+        the address the page was served from, and the page itself.
 
         Cookies the page sets are captured along the way. A failure here is not
         fatal — the POST still runs and surfaces the real error."""
@@ -482,14 +620,26 @@ class AuthSession:
                 send, "GET", login_url, {}, None
             )
         except AuthError:
-            return {}, "", None, ""
+            return {}, "", None, "", ""
         spec = self.spec
+        if spec.two_page:
+            # The first page asks for the username alone: its form is the one
+            # with that field, not one with a password.
+            first = _form_with(_read_forms(text), spec.username_field)
+            return (
+                _submitted_fields(first.inputs) if first is not None else {},
+                _form_action(first, final_url, login_url),
+                first is not None,
+                final_url,
+                text,
+            )
         names = (spec.username_field, spec.password_field)
         return (
             extract_hidden_fields(text, login_url, final_url, *names),
             login_form_action(text, final_url, login_url, *names),
             any(form.passwords for form in _read_forms(text).forms),
             final_url,
+            text,
         )
 
     def _verify(self, send: LoginSender) -> None:
@@ -1099,6 +1249,43 @@ def _read_forms(html: str) -> _FormReader:
     return reader
 
 
+def _form_with(page: _FormReader, field_name: str) -> _PageForm | None:
+    """The form of a page that has an input named ``field_name`` — the only
+    one, or none: between two nothing says which is meant."""
+    found = [form for form in page.forms if field_name and field_name in form.names]
+    return found[0] if len(found) == 1 else None
+
+
+# Where an application puts a token that a request must repeat in a header:
+# the cookie it sets, and the header it reads it from (Angular and Axios, then
+# Django's default).
+_CSRF_COOKIES = (("XSRF-TOKEN", "X-XSRF-TOKEN"), ("csrftoken", "X-CSRFToken"))
+_CSRF_META = re.compile(
+    r"""<meta\s[^>]*name=["']csrf-token["'][^>]*content=["']([^"'<>\s]{8,512})["']"""
+    r"""|<meta\s[^>]*content=["']([^"'<>\s]{8,512})["'][^>]*name=["']csrf-token["']""",
+    re.IGNORECASE,
+)
+
+
+def _csrf_headers(cookies: dict[str, str], page: str) -> dict[str, str]:
+    """The headers a login request has to repeat a token in, where the
+    application uses one of the common schemes: a cookie whose value a script
+    copies into a header (double submit), or a ``<meta name="csrf-token">``
+    (Rails, Laravel). A browser's own scripts would send them; a replayed
+    login has to."""
+    headers: dict[str, str] = {}
+    for cookie, header in _CSRF_COOKIES:
+        value = cookies.get(cookie, "")
+        if value and _header_safe(unquote(value)):
+            headers[header] = unquote(value)
+    found = _CSRF_META.search(page or "")
+    if found is not None:
+        token = found.group(1) or found.group(2)
+        if _header_safe(token):
+            headers["X-CSRF-Token"] = token
+    return headers
+
+
 def _action_path(form: _PageForm, page_url: str) -> str:
     """The path ``form`` posts to, as a browser resolves it ("" if it cannot)."""
     try:
@@ -1324,6 +1511,41 @@ def build_auth_spec(
         method = (config.get("login_method") or "POST").upper()
         if login_format == "json" and method != "POST":
             raise ValueError("a JSON login is sent with POST")
+        two_page = bool(config.get("two_page_login"))
+        password_url = (config.get("password_url") or "").strip() if two_page else ""
+        if two_page and method != "POST":
+            raise ValueError(
+                "a login that asks for the password in a second step is sent with POST"
+            )
+        if two_page and login_format == "json" and not password_url:
+            raise ValueError(
+                "a JSON login has no page that says where the password goes: enter the "
+                "address the second step is sent to"
+            )
+        # A second factor: only where a field is named for its code.
+        totp_field = (config.get("totp_field") or "").strip()
+        totp_secret = totp_step = totp_url = ""
+        totp_digits = 6
+        if totp_field:
+            totp_secret = totp.normalize_secret(secret.get("totp_secret", ""))
+            totp_step = config.get("totp_step") or "next"
+            if totp_step not in ("with_password", "next"):
+                raise ValueError(
+                    "the one-time code is sent with the password or on the page after it"
+                )
+            totp_url = (config.get("totp_url") or "").strip()
+            totp_digits = int(config.get("totp_digits") or 6)
+            if totp_digits not in totp.DIGITS:
+                raise ValueError("a one-time code has 6 or 8 digits")
+            if totp_step == "next" and login_format == "json" and not totp_url:
+                raise ValueError(
+                    "a JSON login has no page that says where the one-time code goes: "
+                    "enter the address it is sent to"
+                )
+            if totp_step == "next" and method != "POST":
+                raise ValueError("a login with a one-time code on a second page is sent with POST")
+            if totp_field in fields:
+                raise ValueError(f"'{totp_field}' is already one of the login's fields")
         return AuthSpec(
             kind=kind,
             login_url=login_url,
@@ -1333,10 +1555,18 @@ def build_auth_spec(
             password_field=password_field,
             login_format=login_format,
             prefetch_login=bool(config.get("prefetch_login", True)),
+            two_page=two_page,
+            password_url=password_url,
+            totp_secret=totp_secret,
+            totp_field=totp_field,
+            totp_step=totp_step,
+            totp_url=totp_url,
+            totp_digits=totp_digits,
             # The password is the secret. The username is not: masked wherever
             # it appears, "admin" took every /admin path and "wp-admin" cookie
-            # out of the evidence with it.
-            secrets=(password,),
+            # out of the evidence with it. The shared secret of the second
+            # factor never leaves this process, but is one all the same.
+            secrets=(password, *((totp_secret,) if totp_secret else ())),
             **common,
         )
 

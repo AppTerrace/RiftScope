@@ -409,6 +409,38 @@ class Scan(TimestampMixin, Base):
     target: Mapped[Target] = relationship(lazy="joined")
 
 
+class OobHit(Base):
+    """One request the callback listener received for a token of ours
+    (app/oast): proof that something fetched an address a probe handed it."""
+
+    __tablename__ = "oob_hits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    token: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # Who asked, as the listener saw the connection.
+    remote_addr: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    method: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    path: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    user_agent: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+
+
+class OobListener(Base):
+    """The callback listener, as it last reported itself: one row. A scan
+    plants no callback address while nobody is there to hear it."""
+
+    __tablename__ = "oob_listener"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    hostname: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    port: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Written with the database's clock, and compared against it.
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ScanExecutor(Base):
     """A process that executes scans, as it last reported itself.
 

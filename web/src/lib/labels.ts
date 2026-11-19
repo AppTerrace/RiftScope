@@ -298,6 +298,18 @@ export const TEST_CLASS: Record<
   api_exposure: { label: "API exposure", hint: "Swagger / OpenAPI docs, GraphQL introspection" },
   client_scripts: { label: "JavaScript files", hint: "Outdated libraries, credentials in scripts, exposed source maps" },
   host_header: { label: "Forwarded host", hint: "Links and redirects built from X-Forwarded-Host" },
+  injection_probes: {
+    label: "Injection probes",
+    hint: "Template injection, header injection and path traversal in the parameters a page takes",
+  },
+  out_of_band: {
+    label: "Out of band (SSRF)",
+    hint: "Hands the target an address of the callback listener and hears whether it is fetched",
+  },
+  graphql: {
+    label: "GraphQL fields",
+    hint: "Query fields asked with a quote in a string argument: database errors, stack traces, batching",
+  },
   host_discovery: {
     label: "Host discovery",
     hint: "Which addresses of a network range have a host behind them",

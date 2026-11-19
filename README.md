@@ -317,6 +317,70 @@ approved scan, a schedule) is checked again when it starts.
     finding was seen again and what was answered, and leaves the finding
     open — confirming it, or marking it a false positive, stays a person's
     decision;
+- **Rendering crawl** *(done)*: a crawl can open each page in Chromium too
+  (`api/app/scanning/render.py`, `render_page.cjs`), so a single-page
+  application's links and the calls its scripts make to its own API are found
+  — with their parameter names, which the checks then probe. Chromium has no
+  way out of its own: every request a page makes is intercepted, asked of the
+  scan's client (same origin, GET/HEAD/OPTIONS, excluded paths, the rate, the
+  request budget), and only then made through the scope proxy and logged. A
+  redirect is asked about hop by hop. Nothing is clicked; scripts from other
+  hosts are not fetched. The target's scripts run in a browser inside the
+  scanner — see `deploy/README.md`, "Rendering crawl", for its sandbox.
+- **Reflected XSS, confirmed** *(done)*: where a scan renders pages, its
+  browser is asked whether a script placed in a reflecting parameter runs
+  (`api/app/scanning/xss_confirm.py`): a few values, each made for a context,
+  and the first that sets its one variable turns "may be exploitable" into
+  "confirmed in a browser". The script runs in the scanner's browser only; a
+  reflection it could not run (a content security policy, a context that
+  needs a click) stays as filed and says what was tried.
+- **Injection probes** *(done)*: the parameters a page is *known* to take —
+  its address's, its forms' and links', those a crawl saw requested — are each
+  sent a multiplication in template syntax (server-side template injection), a
+  line break (response header injection), and, where the parameter names a
+  file, a climbing path to `/etc/passwd` and `win.ini` (path traversal). GET
+  only; one line of the file is kept as evidence
+  (`api/app/scanning/active_probes.py`). On a Focus scan the query parameters
+  a specification gives an approved function are asked about at that
+  function, by these probes and by the reflection and redirect checks.
+- **Out-of-band check** *(done)*: parameters that name an address, and two
+  request headers, are handed an address of RiftScope's **callback listener**
+  (`api/app/oast`, `python -m app.oast`); a request arriving there shows
+  server-side request forgery that the response itself never would. Planned
+  only while `RS_OAST_PUBLIC_URL` is set and the listener is running; HTTP
+  only, no DNS (`deploy/README.md`, "Callback listener").
+- **GraphQL fields** *(done)*: where a GraphQL endpoint gives its schema, the
+  fields of its query type that take a string are each asked once as intended
+  and once with a quote in the value; a database's syntax error or a stack
+  trace in the answer is reported (`api/app/scanning/graphql_check.py`).
+  Queries only, never a mutation, and by GET; an endpoint that takes only POST
+  is asked by POST — and about batching — when the scan carries the
+  destructive authorization, and is otherwise reported as not looked at.
+  An endpoint that keeps its schema (introspection off) is read from its
+  validation errors instead: asked for a list of common field and argument
+  names in queries that cannot run, it says which exist — and that it does is
+  a finding of its own. (The wording of graphql-js and what follows it, in
+  both its spellings; checked against graphql-core 3.3.)
+- **Logins in steps** *(done)*: a login — an HTML form's or a JSON API's —
+  may ask for the password in a second step and for a one-time code (TOTP)
+  with the password or after it;
+  the scanner is enrolled like an authenticator app and its shared secret is
+  stored encrypted beside the password. The tokens an application reads from
+  a header (`XSRF-TOKEN`, `csrftoken`, a `csrf-token` meta tag) are repeated
+  on the login (`api/app/scanning/auth.py`, `totp.py`).
+- **SARIF** *(done)*: `GET /api/scans/{id}/findings.sarif` and
+  `GET /api/targets/{id}/findings.sarif` give findings as SARIF 2.1.0
+  (`?min_severity=high`, `?unresolved=false`), without evidence and with a
+  link to each finding. A CI job reads them with an API token:
+
+  ```bash
+  curl -fsS -H "Authorization: Bearer $RIFTSCOPE_TOKEN" \
+    "$RIFTSCOPE_URL/api/targets/$TARGET_ID/findings.sarif?min_severity=high" -o riftscope.sarif
+  test "$(jq '.runs[0].results | length' riftscope.sarif)" -eq 0
+  ```
+
+  A token reads results; it does not start a scan. Running a schedule, like
+  approving a plan, is held to a person.
 - **Authenticated scanning** *(done)*: a target's owner can give the scanner
   credentials so it reaches the target's authenticated surface, not just what a
   logged-out visitor sees. Four shapes (`api/app/scanning/auth.py`): a static

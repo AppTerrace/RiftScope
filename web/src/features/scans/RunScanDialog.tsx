@@ -76,6 +76,9 @@ const ACTIVE: TestClass[] = [
   "http_methods",
   "api_exposure",
   "host_header",
+  "injection_probes",
+  "out_of_band",
+  "graphql",
 ];
 const PRESET: Record<ScanIntensity, TestClass[]> = {
   passive: PASSIVE,
@@ -114,6 +117,8 @@ export function RunScanDialog({
   const [rate, setRate] = useState("");
   // Opt in to a bounded same-origin crawl; a Focus scan stays on its functions.
   const [crawl, setCrawl] = useState(false);
+  // With the crawl: open each page in a browser too (a single-page app).
+  const [render, setRender] = useState(false);
   // Opt in to a port scan of the target's host, and the ports it asks.
   const [portScan, setPortScan] = useState(false);
   const [ports, setPorts] = useState<string>(DEFAULT_PORTS);
@@ -135,7 +140,26 @@ export function RunScanDialog({
     queryFn: () => api.get<ScanSettingsPayload>("/system/scan-settings"),
     enabled: open,
   });
+  const engines = useQuery({
+    queryKey: ["scan-engines"],
+    queryFn: () =>
+      api.get<{
+        nuclei: { available: boolean; templates: boolean };
+        zap?: { available: boolean };
+        render?: { available: boolean };
+        out_of_band?: { available: boolean; listening: boolean };
+      }>(
+        "/system/scan-engines",
+      ),
+    enabled: open,
+  });
   const disabledChecks = new Set(settings.data?.settings.disabled_checks ?? []);
+  // The out-of-band check needs a callback address the target can reach. Until
+  // one is configured the server leaves the check out of every plan, so it is
+  // shown as unavailable rather than counted.
+  const oobAvailable = engines.data?.out_of_band?.available ?? false;
+  if (!oobAvailable) disabledChecks.add("out_of_band");
+  const renderAvailable = engines.data?.render?.available ?? false;
   const defaultRate = settings.data
     ? { passive: settings.data.settings.rate_passive, thorough: settings.data.settings.rate_thorough }[
         intensity as "passive" | "thorough"
@@ -164,14 +188,6 @@ export function RunScanDialog({
   const withPortScan = portScan && portScanAuthorized;
   const portsMissing = (range || withPortScan) && portsProblem(ports) !== "";
 
-  const engines = useQuery({
-    queryKey: ["scan-engines"],
-    queryFn: () =>
-      api.get<{ nuclei: { available: boolean; templates: boolean }; zap?: { available: boolean } }>(
-        "/system/scan-engines",
-      ),
-    enabled: open,
-  });
   const nucleiAvailable = engines.data?.nuclei.available ?? false;
   const [useNuclei, setUseNuclei] = useState(false);
   const zapAvailable = engines.data?.zap?.available ?? false;
@@ -214,6 +230,7 @@ export function RunScanDialog({
               ...(customChecks ? { checks: selectedChecks } : {}),
               ...rateBody,
               crawl: crawl && profile !== "focus",
+              render: crawl && render && renderAvailable && profile !== "focus",
               port_scan: withPortScan,
               ports: withPortScan ? ports.trim() : null,
             },
@@ -294,6 +311,7 @@ export function RunScanDialog({
     // An engine the edition lacks stays off; the preset is still usable.
     setUseNuclei(p.use_nuclei && nucleiLicensed);
     setCrawl(p.options?.crawl === true);
+    setRender(p.options?.render === true);
     setUseZap(p.options?.zap === true && zapLicensed);
     // Without the project's authorization the switch stays off (withPortScan).
     setPortScan(p.options?.port_scan === true);
@@ -533,7 +551,13 @@ export function RunScanDialog({
                       return (
                         <label
                           key={c}
-                          title={off ? "Switched off in Scan configuration" : TEST_CLASS[c].hint}
+                          title={
+                            off
+                              ? c === "out_of_band" && !oobAvailable
+                                ? "Needs the callback listener: set RS_OAST_PUBLIC_URL and run it"
+                                : "Switched off in Scan configuration"
+                              : TEST_CLASS[c].hint
+                          }
                           className={cn(
                             "flex items-center gap-2 rounded-[var(--radius-sm)] px-1 py-0.5 text-xs",
                             off ? "cursor-not-allowed text-fg-subtle line-through" : "cursor-pointer text-fg hover:bg-surface-hover",
@@ -615,6 +639,25 @@ export function RunScanDialog({
                     </span>
                   </span>
                 </div>
+                {crawl && renderAvailable && (
+                  <div className="mt-3 flex items-start gap-2.5 border-t border-border pt-3">
+                    <Switch
+                      checked={render}
+                      onCheckedChange={setRender}
+                      aria-label="Render pages in a browser"
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="text-sm font-medium text-fg">Render pages in a browser</span>
+                      <span className="mt-1 block text-xs text-fg-muted">
+                        For JavaScript applications: each page is also opened in Chromium, so links and
+                        API calls its scripts make are found. The browser sends nothing by itself — every
+                        request a page makes is held to this scan&apos;s scope, rate and budget, and only
+                        GET requests are sent. Nothing is clicked. Adds requests to the estimate.
+                      </span>
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 

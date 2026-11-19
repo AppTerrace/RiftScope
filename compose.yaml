@@ -71,6 +71,13 @@ services:
       RS_APK_MAX_MB: ${RS_APK_MAX_MB:-200}
       RS_APK_DECOMPILE: ${RS_APK_DECOMPILE:-true}
       RS_APK_REVIEW_HOSTED: ${RS_APK_REVIEW_HOSTED:-false}
+      # The callback listener's address as targets reach it (the `callback`
+      # service below). Unset: no out-of-band check is planned.
+      RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
+      # A rendering crawl starts Chromium on the target's pages. Its sandbox
+      # needs user namespaces, which a container usually lacks: true runs it
+      # without (deploy/README.md, "Rendering crawl").
+      RS_RENDER_NO_SANDBOX: ${RS_RENDER_NO_SANDBOX:-false}
     volumes:
       - content-data:/data/offline
     networks: [default, mobsf]
@@ -118,9 +125,47 @@ services:
       RS_MOBSF_TIMEOUT_SECONDS: ${RS_MOBSF_TIMEOUT_SECONDS:-1800}
       RS_APK_DECOMPILE: ${RS_APK_DECOMPILE:-true}
       RS_APK_REVIEW_HOSTED: ${RS_APK_REVIEW_HOSTED:-false}
+      # The callback listener's address as targets reach it (the `callback`
+      # service below). Unset: no out-of-band check is planned.
+      RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
+      # A rendering crawl starts Chromium on the target's pages. Its sandbox
+      # needs user namespaces, which a container usually lacks: true runs it
+      # without (deploy/README.md, "Rendering crawl").
+      RS_RENDER_NO_SANDBOX: ${RS_RENDER_NO_SANDBOX:-false}
     volumes:
       - content-data:/data/offline
     networks: [default, mobsf]
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+
+  # The callback listener of the out-of-band check (api/app/oast): targets are
+  # handed its address, and a request arriving here shows that a target
+  # fetches what it is handed. It is the one service a *target* has to reach,
+  # so it is published, and it is off unless asked for:
+  #
+  #   docker compose --profile callback up -d
+  #
+  # with RS_OAST_PUBLIC_URL set to its address as the targets see it (e.g.
+  # http://10.20.0.5:8787). It serves nothing: every request gets the same two
+  # bytes, and only a request for a token this installation made is written
+  # down. It needs the database and the secret key (to recognise its tokens),
+  # and no way to the targets.
+  callback:
+    build: ./api
+    command: ["python", "-m", "app.oast"]
+    profiles: ["callback"]
+    restart: unless-stopped
+    environment:
+      RS_DATABASE_URL: postgresql+psycopg://riftscope:${RS_DB_PASSWORD:?set RS_DB_PASSWORD in .env}@db:5432/riftscope
+      RS_SECRET_KEY: ${RS_SECRET_KEY:?set RS_SECRET_KEY in .env}
+      RS_ENV: ${RS_ENV:-production}
+      RS_OAST_PUBLIC_URL: ${RS_OAST_PUBLIC_URL:-}
+      RS_OAST_PORT: "8787"
+    ports:
+      - "${RS_OAST_PORT:-8787}:8787"
     depends_on:
       db:
         condition: service_healthy

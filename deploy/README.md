@@ -701,6 +701,69 @@ JRE the images already carry for jadx (Java 17 or later).
 
 ---
 
+## Rendering crawl
+
+A crawl can open each page in Chromium as well (`Render pages in a browser` in
+the Run scan dialog), so that a JavaScript application's links and the calls
+its scripts make are found. Both api images already carry Node, Playwright and
+Chromium for PDF reports; nothing is installed for this.
+
+- **What is sent.** Chromium is given no way out: its only proxy accepts a
+  connection and closes it. Every request a page makes is intercepted, asked of
+  the scan (same origin, GET/HEAD/OPTIONS only, excluded paths, rate, request
+  budget), and — when allowed — made through the scan's scope proxy and logged
+  in the scan's request log. Scripts a page loads from another host are not
+  fetched, so a page that depends on a CDN may not come up; the crawl says how
+  many were held back.
+- **The sandbox.** The pages are the target's and their scripts run in a
+  browser inside the executor's container. Chromium's own sandbox needs user
+  namespaces, which Docker's default seccomp profile does not allow, so out of
+  the box the browser does not start and the crawl says so (it goes on without
+  rendering). Either allow them for the executor (a seccomp profile that
+  permits `clone`/`unshare` with `CLONE_NEWUSER`, or
+  `--security-opt seccomp=unconfined`), or set `RS_RENDER_NO_SANDBOX=true` to
+  run Chromium without its sandbox. Without it, a flaw in the browser is a
+  flaw in that container — which holds the database address and the secret
+  key. Prefer the separate worker (`RS_SCAN_WORKER=external`) for it, with
+  `deploy/worker-egress.sh` in place.
+- **Cost.** A rendered page may make up to 40 requests of its own; the plan's
+  estimate allows for all of them and they count against the request budget.
+  Allow about 400 MB of memory for the browser while a crawl renders.
+
+## Callback listener (out-of-band checks)
+
+The out-of-band check hands the target an address and listens for a request
+to it: that is how a server that fetches what it is handed (server-side
+request forgery) is found when its answer gives nothing away. The address is
+the callback listener's — `python -m app.oast`, the `callback` service of
+`compose.yaml`:
+
+```bash
+docker compose --profile callback up -d
+```
+
+| Variable | Default | What it does |
+|---|---|---|
+| `RS_OAST_PUBLIC_URL` | *(unset)* | The listener's address **as the targets reach it**, e.g. `http://10.20.0.5:8787`. Set it for the api, the worker and the listener. Unset, no out-of-band check is planned. |
+| `RS_OAST_PORT` | `8787` | The port the listener is published on. |
+| `RS_OAST_BIND_HOST` | `0.0.0.0` | Where the listener binds, when it is run outside compose. |
+| `RS_OAST_GRACE_SECONDS` | `6` | How long a scan waits after its last probe for a callback. |
+
+- **It must be reachable from the targets**, not from the testers: put it on
+  the network the targets are on, and open that one port to them. It needs the
+  database and `RS_SECRET_KEY` (its tokens are signed with a key derived from
+  it), and no route to the targets itself.
+- **What it does.** Every request is answered with the same two bytes. A
+  request whose path carries a token this installation made is written down
+  (time, source address, method, path, User-Agent); anything else is answered
+  and forgotten. It reads no body and serves no file. A token keeps five hits,
+  hits are kept a week, and at most 600 are written a minute.
+- **What it does not hear.** HTTP only. A server that resolves the name it was
+  handed but is kept from connecting out is not heard: that takes a DNS
+  listener on a delegated domain, which this is not.
+- A scan plants an address only while the listener has reported in the last
+  75 seconds; otherwise the check says it did not run, and why.
+
 ## APK deep analysis: MobSF, jadx, apktool
 
 Uploading an APK runs the built-in checks in the request. Three further stages

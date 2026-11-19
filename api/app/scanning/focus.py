@@ -17,6 +17,28 @@ from app.models import CatalogFunction, Target
 
 # Parameters of one path a plan carries.
 MAX_PARAMS = 40
+# Of those, the query parameters a function's page checks are told about —
+# as many as a crawl keeps for a page, which is what a plan's estimate allows.
+MAX_QUERY_NAMES = 10
+_NAME_OK = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.[]")
+
+
+def query_names(endpoint: object) -> tuple[str, ...]:
+    """The query parameters the specification gives a scoped function, as
+    names a probe can carry. The checks that ask about a page's parameters
+    are given these for the function's address: a specification knows the
+    names, where a page would have to show them."""
+    params = endpoint.get("params") if isinstance(endpoint, dict) else None
+    out: list[str] = []
+    for p in params if isinstance(params, list) else []:
+        if not isinstance(p, dict) or str(p.get("in") or "query") != "query":
+            continue
+        name = str(p.get("name") or "")
+        if name and len(name) <= 100 and set(name) <= _NAME_OK and name not in out:
+            out.append(name)
+    return tuple(out[:MAX_QUERY_NAMES])
+
+
 _METHOD_ORDER = {"GET": 0, "HEAD": 1, "OPTIONS": 2, "POST": 3, "PUT": 4, "PATCH": 5, "DELETE": 6}
 
 

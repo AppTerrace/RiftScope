@@ -49,6 +49,16 @@ interface FormState {
   logged_in_contains: string;
   prefetch_login: boolean;
   extra_fields: string; // "name=value" per line
+  /** The password is asked for on the page after the username. */
+  two_page_login: boolean;
+  /** Where that second step is sent, when no page says. */
+  password_url: string;
+  /** A second factor: the field its code goes in ("" = none), when it is
+   *  sent, where, and the shared secret — kept apart like the password. */
+  totp_field: string;
+  totp_step: "with_password" | "next";
+  totp_url: string;
+  totp_secret: string;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -76,6 +86,12 @@ function initialForm(auth: TargetAuth | undefined): FormState {
     extra_fields: Object.entries(isRecord(c.extra_fields) ? c.extra_fields : {})
       .map(([name, value]) => `${name}=${String(value)}`)
       .join("\n"),
+    two_page_login: c.two_page_login === true,
+    password_url: str(c.password_url),
+    totp_field: str(c.totp_field),
+    totp_step: c.totp_step === "with_password" ? "with_password" : "next",
+    totp_url: str(c.totp_url),
+    totp_secret: "",
   };
 }
 
@@ -216,6 +232,21 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
         prefetch_login: form.prefetch_login,
         extra_fields: extra.fields,
       });
+      if (form.two_page_login) {
+        p.two_page_login = true;
+        if (form.password_url.trim()) p.password_url = form.password_url.trim();
+      }
+      if (form.totp_field.trim()) {
+        Object.assign(p, {
+          totp_field: form.totp_field.trim(),
+          totp_step: form.totp_step,
+          totp_url: form.totp_url,
+        });
+        // Like the password: only sent when one was typed.
+        if (form.totp_secret) p.totp_secret = form.totp_secret;
+        // An option this panel has no input for is sent back as stored.
+        if (stored.totp_digits === 8) p.totp_digits = 8;
+      }
     }
     return p;
   };
@@ -224,7 +255,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     mutationFn: () => api.putJson<TargetAuth>(`/targets/${target.id}/auth`, payload()),
     onSuccess: (data) => {
       invalidate();
-      setForm((f) => ({ ...f, secret: "" }));
+      setForm((f) => ({ ...f, secret: "", totp_secret: "" }));
       toast(data.kind === "none" ? "Authentication cleared" : "Authentication saved", {
         tone: "success",
       });
@@ -244,6 +275,11 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   // the method is unchanged (a cookie is not a password).
   const secretKept = !!authQ.data?.secret_set && form.kind === authQ.data.kind;
   const needsSecret = form.kind !== "none" && !secretKept;
+  // The second factor's secret is kept the same way, while a code was already
+  // configured for this login.
+  const storedConfig = (authQ.data?.config ?? {}) as Record<string, unknown>;
+  const totpKept = secretKept && typeof storedConfig.totp_field === "string" && !!storedConfig.totp_field;
+  const needsTotpSecret = form.kind === "form" && !!form.totp_field.trim() && !totpKept && !form.totp_secret;
   // Edits not saved yet. The secret field starts empty, so typing one counts.
   const dirty = JSON.stringify(form) !== JSON.stringify(initialForm(authQ.data));
 
@@ -441,6 +477,112 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     </span>
                   </div>
                 )}
+                <div className="flex items-start gap-2 text-sm text-fg">
+                  <Switch
+                    checked={form.two_page_login}
+                    disabled={!canManage}
+                    onCheckedChange={(v) => set("two_page_login", v)}
+                    aria-label="The password is asked for on a second page"
+                  />
+                  <span>
+                    The password is asked for on a second page
+                    <span className="block text-xs text-fg-subtle">
+                      {asJson
+                        ? "The username is sent first, then the password in a request of its own."
+                        : "The username is sent first; the password goes into the form the answer shows, with that form's hidden fields."}
+                    </span>
+                  </span>
+                </div>
+                {form.two_page_login && (
+                  <Field
+                    id="auth-password-url"
+                    label={asJson ? "Address the password is sent to" : "Address the password is sent to (optional)"}
+                    hint={
+                      asJson
+                        ? "A JSON login has no page that says where the second step goes."
+                        : "Only when the page after the username does not show a form with the password field."
+                    }
+                  >
+                    <Input
+                      id="auth-password-url"
+                      value={form.password_url}
+                      disabled={!canManage}
+                      onChange={(e) => set("password_url", e.target.value)}
+                      placeholder="https://app.example.com/login/password"
+                      autoComplete="off"
+                    />
+                  </Field>
+                )}
+                <Field
+                  id="auth-totp-field"
+                  label="One-time code field (two-factor)"
+                  hint="The name of the field a 6-digit authenticator code goes in. Leave empty when the login has no second factor."
+                >
+                  <Input
+                    id="auth-totp-field"
+                    value={form.totp_field}
+                    disabled={!canManage}
+                    onChange={(e) => set("totp_field", e.target.value)}
+                    placeholder="code"
+                    autoComplete="off"
+                  />
+                </Field>
+                {form.totp_field.trim() && (
+                  <>
+                    <Field
+                      id="auth-totp-secret"
+                      label="Authenticator secret"
+                      hint={
+                        totpKept
+                          ? "A secret is stored. Leave blank to keep it, or enter a new one."
+                          : "Enrol the scanner as an authenticator and paste the key shown (base32, or the otpauth:// address). Stored encrypted; never shown again."
+                      }
+                    >
+                      <Input
+                        id="auth-totp-secret"
+                        type="password"
+                        value={form.totp_secret}
+                        disabled={!canManage}
+                        onChange={(e) => set("totp_secret", e.target.value)}
+                        autoComplete="off"
+                      />
+                    </Field>
+                    <div className="flex items-start gap-2 text-sm text-fg">
+                      <Switch
+                        checked={form.totp_step === "with_password"}
+                        disabled={!canManage}
+                        onCheckedChange={(v) => set("totp_step", v ? "with_password" : "next")}
+                        aria-label="Send the code together with the password"
+                      />
+                      <span>
+                        Send the code together with the password
+                        <span className="block text-xs text-fg-subtle">
+                          Off: the code goes into the form on the page after the password.
+                        </span>
+                      </span>
+                    </div>
+                    {form.totp_step === "next" && (
+                      <Field
+                        id="auth-totp-url"
+                        label={asJson ? "Address the code is sent to" : "Address the code is sent to (optional)"}
+                        hint={
+                          asJson
+                            ? "A JSON login has no page that says where the code goes."
+                            : "Only when the page after the password does not show a form with that field."
+                        }
+                      >
+                        <Input
+                          id="auth-totp-url"
+                          value={form.totp_url}
+                          disabled={!canManage}
+                          onChange={(e) => set("totp_url", e.target.value)}
+                          placeholder="https://app.example.com/login/verify"
+                          autoComplete="off"
+                        />
+                      </Field>
+                    )}
+                  </>
+                )}
                 <Field
                   id="auth-extra-fields"
                   label="Extra form fields"
@@ -497,7 +639,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                   variant="primary"
                   size="sm"
                   loading={saveJson.isPending}
-                  disabled={!licensed || invalid || (needsSecret && !form.secret)}
+                  disabled={!licensed || invalid || (needsSecret && !form.secret) || needsTotpSecret}
                   onClick={() => saveJson.mutate()}
                 >
                   <ShieldCheck /> Save
@@ -507,7 +649,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     variant="secondary"
                     size="sm"
                     loading={test.isPending}
-                    disabled={!licensed || invalid || (needsSecret && !form.secret)}
+                    disabled={!licensed || invalid || (needsSecret && !form.secret) || needsTotpSecret}
                     onClick={() => test.mutate()}
                   >
                     <LogIn /> Test login

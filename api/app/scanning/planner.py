@@ -25,9 +25,19 @@ from app.enums import (
     TestClass,
 )
 from app.models import Target
-from app.scanning import api_attacks, attacks, netscan, target_settings
+from app.scanning import (
+    active_probes,
+    api_attacks,
+    attacks,
+    focus,
+    graphql_check,
+    netscan,
+    target_settings,
+    xss_confirm,
+)
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
+from app.scanning import render as rendering
 from app.scanning import settings as scan_settings
 from app.scanning.auth import MAX_LOGIN_REDIRECTS
 from app.scanning.checks import (
@@ -80,6 +90,15 @@ _ACTIVE_CHECKS = [
     TestClass.API_EXPOSURE,
     # One GET with forwarded-host headers naming a host of ours.
     TestClass.HOST_HEADER,
+    # The parameters a page is known to take: arithmetic in template syntax,
+    # a line break, a path to a world-readable file.
+    TestClass.INJECTION_PROBES,
+    # An address of the callback listener handed to the target. Planned only
+    # while a callback address is configured.
+    TestClass.OUT_OF_BAND,
+    # The fields of a GraphQL endpoint's query type, each with a quote in a
+    # string argument. Queries only, by GET.
+    TestClass.GRAPHQL,
 ]
 # Thorough = active plus wider enumeration (directories, sensitive files).
 _THOROUGH_CHECKS = [
@@ -128,6 +147,15 @@ _LANDING_CHECKS = frozenset(
 _PLAIN_PAGE_CHECKS = frozenset(
     {TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT, TestClass.VERBOSE_ERRORS}
 )
+# The checks that probe a page's parameters, and read the page for their names.
+_PARAM_CHECKS = frozenset(
+    {
+        TestClass.INPUT_REFLECTION,
+        TestClass.OPEN_REDIRECT,
+        TestClass.INJECTION_PROBES,
+        TestClass.OUT_OF_BAND,
+    }
+)
 
 
 def login_requests(target: Target) -> int:
@@ -150,6 +178,9 @@ def login_requests(target: Target) -> int:
         legs += 1  # the login page, read first
     if (config.get("logged_in_url") or "").strip():
         legs += 1  # the logged-in check
+    # A password on a page of its own, and a one-time code on one.
+    legs += bool(config.get("two_page_login"))
+    legs += bool(config.get("totp_field")) and (config.get("totp_step") or "next") == "next"
     return legs * (MAX_LOGIN_REDIRECTS + 1)
 
 
@@ -159,6 +190,7 @@ def estimate_requests(
     urls: int,
     crawl_pages: int = 0,
     login: int = 0,
+    render: bool = False,
 ) -> int:
     """An upper bound on the requests the built-in checks send.
 
@@ -174,7 +206,10 @@ def estimate_requests(
     ``login`` is what one form login may take (:func:`login_requests`; 0 for
     a scan that does not log in through a form). The scan logs in once before
     it starts, and again each time the target answers as logged out — up to
-    MAX_RELOGINS times, each followed by the request that was answered so."""
+    MAX_RELOGINS times, each followed by the request that was answered so.
+
+    ``render`` says the crawl's pages are opened in a browser too: each may
+    then make a bounded number of requests of its own."""
     present = set(checks)
     per_url = 0
     if present & _PAGE_CHECKS:
@@ -193,9 +228,13 @@ def estimate_requests(
         per_url += len(wordlists.redirect_params) + MAX_PAGE_PARAMS
         # A parameter that steers a redirect is asked again, in two more forms.
         per_url += 2 * MAX_REDIRECT_BYPASS_PARAMS
-    if present & {TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT} and not (
-        present & _PAGE_CHECKS
-    ):
+    if TestClass.INJECTION_PROBES in present:
+        # Each parameter the page is known to take (a bounded number): the
+        # template value, the line break, and two paths where it names a file.
+        per_url += active_probes.MAX_INJECTION_PARAMS * active_probes.INJECTION_REQUESTS_PER_PARAM
+    if TestClass.OUT_OF_BAND in present:
+        per_url += active_probes.MAX_OOB_PARAMS  # each parameter that names an address
+    if present & _PARAM_CHECKS and not (present & _PAGE_CHECKS):
         # The page without the probe, to see what the parameter changed (an
         # error, a database message, a redirect). Shared between the two.
         per_url += MAX_PAGE_ATTEMPTS
@@ -208,6 +247,11 @@ def estimate_requests(
         host += MAX_SCRIPT_FETCHES + MAX_SOURCE_MAP_PROBES
     if TestClass.HOST_HEADER in present:
         host += 2  # a plain request (is the page cached?), then the probe
+    if TestClass.OUT_OF_BAND in present:
+        host += active_probes.OOB_HOST_REQUESTS  # the request headers, once per run
+    if TestClass.GRAPHQL in present:
+        # The usual paths, the schema, and a bounded number of query fields.
+        host += graphql_check.request_bound(len(GRAPHQL_PATHS))
     if TestClass.VERBOSE_ERRORS in present:
         host += 2  # the probe, and a made-up path when the probe was answered 200
         if not present & (_PAGE_CHECKS | _PLAIN_PAGE_CHECKS - {TestClass.VERBOSE_ERRORS}):
@@ -234,6 +278,11 @@ def estimate_requests(
     total = per_url * max(urls, 1) + host
     if crawl_pages > 0:
         total += crawl_pages + crawling.SEED_REQUESTS  # the crawl's own fetches
+        if render:
+            total += crawl_pages * rendering.MAX_REQUESTS_PER_PAGE  # what each page asks for
+            if TestClass.INPUT_REFLECTION in present:
+                # The browser is asked whether a reflection it finds runs.
+                total += xss_confirm.request_bound()
         total += per_url * crawl_pages  # the per-page checks on what it found
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
         total += probes * crawling.MAX_PARAMS_PER_PAGE * crawl_pages  # discovered parameters
@@ -282,6 +331,8 @@ class ScanPlan:
     crawl: bool = False
     crawl_max_pages: int = scan_settings.DEFAULTS.crawl_max_pages
     crawl_max_depth: int = scan_settings.DEFAULTS.crawl_max_depth
+    # The crawl's pages are rendered in a browser as well.
+    crawl_render: bool = False
     # A port scan: the TCP ports it asks, frozen here; and, for a target that
     # is a network range, the range whose hosts are found first.
     ports: list[int] = field(default_factory=list)
@@ -308,6 +359,8 @@ class ScanPlan:
             "crawl": self.crawl,
             "crawl_max_pages": self.crawl_max_pages,
             "crawl_max_depth": self.crawl_max_depth,
+            # Only where it is so: a plan without it reads as it always has.
+            **({"crawl_render": True} if self.crawl_render else {}),
             # Only where there is one: a plan without a port scan reads as it
             # always has.
             **({"ports": self.ports} if self.ports else {}),
@@ -378,8 +431,17 @@ def build_plan(
     zap_available: bool = False,
     port_scan: bool = False,
     ports: tuple[int, ...] | None = None,
+    oob_available: bool = False,
+    render: bool = False,
+    render_available: bool = False,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
+
+    ``oob_available`` says a callback address is configured (app/oast):
+    without one the out-of-band check has nothing to hand the target and is
+    left out of the plan. ``render`` asks for the crawl's pages to be rendered
+    in a browser as well (app/scanning/render.py); it is honoured for a plan
+    that crawls, where a browser is installed (``render_available``).
 
     ``only_checks`` narrows the run to those built-in checks (a custom
     selection instead of the intensity's preset); ``rate_per_second`` overrides
@@ -402,6 +464,11 @@ def build_plan(
     else:
         # Copy: _INTENSITY_CHECKS holds shared module lists we must not mutate.
         selected = list(_INTENSITY_CHECKS[intensity])
+    # Out of band needs somewhere for the target to call. Without it the
+    # check is not part of the plan — said below when it was asked for by name.
+    oob_left_out = TestClass.OUT_OF_BAND in selected and not oob_available
+    if oob_left_out:
+        selected = [c for c in selected if c != TestClass.OUT_OF_BAND]
     skipped = [c for c in selected if c in cfg.disabled]
     checks = [c for c in selected if c not in cfg.disabled]
     # The Nuclei engine is added only when requested AND actually runnable
@@ -413,6 +480,8 @@ def build_plan(
     scoped = scoped_endpoints or []
     # A Focus scan stays on the functions a human approved; a crawl would widen it.
     run_crawl = crawl and profile != ScanProfile.FOCUS
+    # Rendering is a way of crawling: without a crawl there are no pages to render.
+    run_render = render and run_crawl and render_available
     login = login_requests(target)
     est = estimate_requests(
         checks,
@@ -420,6 +489,13 @@ def build_plan(
         urls=1 + len(scoped),
         crawl_pages=cfg.crawl_max_pages if run_crawl else 0,
         login=login,
+        render=run_render,
+    )
+    # The query parameters a specification names for a scoped function join
+    # that function's reflection and redirect probes, as a crawl's do a page's.
+    spec_names = sum(len(focus.query_names(ep)) for ep in scoped)
+    est += spec_names * (
+        (TestClass.INPUT_REFLECTION in checks) + (TestClass.OPEN_REDIRECT in checks)
     )
     if port_scan:
         # Run with the built-in checks, before the engines: it goes through
@@ -494,6 +570,41 @@ def build_plan(
         )
     if profile == ScanProfile.FOCUS and scoped:
         notes.append(f"Focus: scoped to {len(scoped)} approved spec function(s)")
+    if TestClass.INJECTION_PROBES in checks:
+        notes.append(
+            "Injection probes: each parameter a page is known to take (up to "
+            f"{active_probes.MAX_INJECTION_PARAMS} a page) is sent a multiplication in "
+            "template syntax and a line break; one that names a file is also asked for "
+            "/etc/passwd and win.ini by a climbing path — files every user of their system "
+            "may read, of which one line is kept as evidence. GET only; nothing is changed"
+        )
+    if TestClass.OUT_OF_BAND in checks:
+        notes.append(
+            "Out of band: parameters that name an address (up to "
+            f"{active_probes.MAX_OOB_PARAMS} a page), and two request headers once, are "
+            "handed an address of RiftScope's callback listener; a request arriving there "
+            "shows that the server fetches what it is handed. The listener answers every "
+            "request with two bytes and serves nothing else"
+        )
+    if TestClass.GRAPHQL in checks:
+        notes.append(
+            "GraphQL: where an endpoint gives its schema, up to "
+            f"{graphql_check.MAX_FIELDS} fields of its query type are asked with a quote in a "
+            "string argument, and the answer read for a database error or a stack trace. "
+            "Queries only — never a mutation — "
+            + (
+                "by GET, or by POST where the endpoint takes nothing else (this scan is "
+                "authorized for it)"
+                if destructive
+                else "and by GET only: an endpoint that takes only POST is reported as not "
+                "looked at"
+            )
+        )
+    if oob_left_out and only_checks is not None and TestClass.OUT_OF_BAND not in checks:
+        notes.append(
+            "Out of band not included: no callback address is configured "
+            "(RS_OAST_PUBLIC_URL), so there is nothing to hand the target to fetch"
+        )
     if port_scan:
         notes.append(
             f"Network services: a TCP connection to {netscan.describe_ports(port_list)} of "
@@ -510,6 +621,27 @@ def build_plan(
         )
     elif crawl:
         notes.append("Crawl not included: a Focus scan stays on its approved functions")
+    if run_render:
+        notes.append(
+            "Crawl: each page is also rendered in a browser (Chromium), so that links and "
+            "requests a page only makes from its scripts are found. The browser sends "
+            "nothing by itself: every request a page makes is asked of this scan first — "
+            "same origin, GET only, the excluded paths, the rate and the request budget "
+            f"apply — and a page may make {rendering.MAX_REQUESTS_PER_PAGE} at most, which "
+            "the estimate allows for. Nothing is clicked. The target's scripts run in a "
+            "browser inside the scanner"
+        )
+        if TestClass.INPUT_REFLECTION in checks:
+            notes.append(
+                "Reflected XSS is confirmed in that browser: for up to "
+                f"{xss_confirm.MAX_FINDINGS} reflections the page is loaded with a script in "
+                "the parameter (a few variations) to see whether it runs. The script sets one "
+                "variable in the scanner's own browser; nothing is stored on the target"
+            )
+    elif render and run_crawl:
+        notes.append("Crawl: pages are not rendered — no browser is installed on this host")
+    elif render and not crawl:
+        notes.append("Rendering not included: it is part of a crawl, and this plan has none")
     if login:
         notes.append(
             f"Login: the estimate allows for logging in (up to {login} request(s)) and "
@@ -663,6 +795,7 @@ def build_plan(
         crawl=run_crawl,
         crawl_max_pages=cfg.crawl_max_pages,
         crawl_max_depth=cfg.crawl_max_depth,
+        crawl_render=run_render,
         ports=list(port_list) if port_scan else [],
     )
 
