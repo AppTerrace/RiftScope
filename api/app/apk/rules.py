@@ -178,7 +178,7 @@ DEFAULT_RULES: tuple[ApkRule, ...] = (
     ApkRule(
         "hardcoded_crypto_key",
         CODE,
-        "Possible encryption key written into the code",
+        "Encryption key written into the code",
         "CWE-321",
         "M10:2024",
     ),

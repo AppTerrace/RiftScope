@@ -331,10 +331,12 @@ class DexFile:
         units = min(units, MAX_CODE_UNITS, (len(self.data) - off - 16) // 2)
         return struct.unpack_from(f"<{units}H", self.data, off + 16)
 
-    def code_spans(self, check: Callable[[], None] = lambda: None) -> list[tuple[int, int, str]]:
+    def code_spans(
+        self, check: Callable[[], None] = lambda: None
+    ) -> list[tuple[int, int, str, int]]:
         """Where each method body the file defines is: (first byte of its
-        instructions, the byte past the last, the descriptor of its class),
-        in file order. It is what says which class an instruction found by
+        instructions, the byte past the last, the descriptor of its class,
+        the method's index), in file order. It is what says which class an instruction found by
         its bytes belongs to. ``check`` is called as the classes are walked
         (the analysis time limit).
 
@@ -342,7 +344,7 @@ class DexFile:
         :meth:`methods` keeps: a caller that opens some classes a second time
         must not find it spent here."""
         data = self.data
-        spans: list[tuple[int, int, str]] = []
+        spans: list[tuple[int, int, str, int]] = []
         kept, self._members_left = self._members_left, self._field_count + self._method_count
         try:
             for n, cls in enumerate(self.classes()):
@@ -355,21 +357,32 @@ class DexFile:
                     (units,) = struct.unpack_from("<I", data, off + 12)
                     end = min(off + 16 + units * 2, len(data))
                     if end > off + 16:
-                        spans.append((off + 16, end, cls.name))
+                        spans.append((off + 16, end, cls.name, method.index))
         finally:
             self._members_left = kept
         spans.sort()
         return spans
 
-    def const_strings(self, start: int, end: int) -> list[str]:
-        """The string constants the instructions in ``data[start:end]`` load
-        (``const-string`` and its jumbo form), in order. The instructions are
-        stepped through by their widths, so an operand that happens to hold
-        the opcode's byte is not read as one; the first
-        ``MAX_CODE_UNITS`` units are read."""
+    def method_name(self, index: int) -> str:
+        return self._method_name(index)
+
+    def frame(self, start: int) -> tuple[int, int]:
+        """(registers, of them parameters) of the method whose instructions
+        start at ``start`` (a span of :meth:`code_spans`). The parameters are
+        the last registers, ``this`` first."""
+        if start < 16 or start > len(self.data):
+            return 0, 0
+        registers, ins = struct.unpack_from("<HH", self.data, start - 16)
+        return registers, min(ins, registers)
+
+    def instructions(self, start: int, end: int) -> Iterator[tuple[int, int]]:
+        """(where, opcode) of each instruction in ``data[start:end]``, stepped
+        through by their widths, so an operand that happens to hold an
+        opcode's byte is not read as one. The tables a switch or an array
+        keeps in the code are stepped over. The first ``MAX_CODE_UNITS``
+        units are read, and an instruction cut off by the end is left out."""
         data = self.data
         end = min(end, len(data), start + MAX_CODE_UNITS * 2)
-        out: list[str] = []
         pos = start
         while pos + 2 <= end:
             op = data[pos]
@@ -385,14 +398,81 @@ class DexFile:
                     width = (min(count, MAX_CODE_UNITS * 2) * size + 1) // 2 + 4
             else:
                 width = _WIDTHS[op]
-                if op == 0x1A and pos + 4 <= end:
-                    (index,) = struct.unpack_from("<H", data, pos + 2)
-                    out.append(self.string(index))
-                elif op == 0x1B and pos + 6 <= end:
-                    (index,) = struct.unpack_from("<I", data, pos + 2)
-                    out.append(self.string(index))
+                if pos + width * 2 <= end:
+                    yield pos, op
             pos += width * 2
+
+    def const_strings(self, start: int, end: int) -> list[str]:
+        """The string constants the instructions in ``data[start:end]`` load
+        (``const-string`` and its jumbo form), in order."""
+        out: list[str] = []
+        for pos, op in self.instructions(start, end):
+            if op == 0x1A:
+                out.append(self.string(struct.unpack_from("<H", self.data, pos + 2)[0]))
+            elif op == 0x1B:
+                out.append(self.string(struct.unpack_from("<I", self.data, pos + 2)[0]))
         return out
+
+    def array_data(self, pos: int) -> bytes | None:
+        """The bytes a ``fill-array-data`` instruction at ``pos`` writes into
+        a byte array; None when it fills another kind of array, or points
+        outside the file."""
+        data = self.data
+        if pos + 6 > len(data):
+            return None
+        (offset,) = struct.unpack_from("<i", data, pos + 2)
+        at = pos + offset * 2
+        if at < 0 or at + 8 > len(data) or data[at] != 0x00 or data[at + 1] != 3:
+            return None
+        width, count = struct.unpack_from("<HI", data, at + 2)
+        if width != 1 or count > 4096 or at + 8 + count > len(data):
+            return None
+        return data[at + 8 : at + 8 + count]
+
+    def invoke_arguments(self, pos: int, op: int) -> tuple[int, list[int]]:
+        """(the method's index, the registers passed) of the invoke
+        instruction at ``pos``: ``this`` first where there is one."""
+        first, index, last = struct.unpack_from("<HHH", self.data, pos)
+        if op >= 0x74:  # the /range forms: a count, and the first register
+            return index, list(range(last, last + min(first >> 8, 32)))
+        count = first >> 12
+        registers = [
+            last & 0xF,
+            (last >> 4) & 0xF,
+            (last >> 8) & 0xF,
+            last >> 12,
+            (first >> 8) & 0xF,
+        ]
+        return index, registers[: min(count, 5)]
+
+    def written_register(self, pos: int, op: int) -> int | None:
+        """The register the instruction at ``pos`` writes, for the
+        instructions that write one (a wide value's second half is not
+        counted); None for the rest."""
+        unit = self.data[pos + 1]
+        if op in _WRITES_NIBBLE:
+            return unit & 0xF
+        if op in _WRITES_BYTE:
+            return unit
+        if op in (0x03, 0x06, 0x09):  # move/16 and its kin: vAAAA, vBBBB
+            return struct.unpack_from("<H", self.data, pos + 2)[0]
+        return None
+
+
+def _ops(*ranges: tuple[int, int]) -> frozenset[int]:
+    return frozenset(op for first, last in ranges for op in range(first, last + 1))
+
+
+# Instructions whose destination is the low four bits of their second byte…
+_WRITES_NIBBLE = _ops(
+    (0x01, 0x01), (0x04, 0x04), (0x07, 0x07), (0x12, 0x12), (0x20, 0x21), (0x23, 0x23),
+    (0x52, 0x58), (0x7B, 0x8F), (0xB0, 0xCF), (0xD0, 0xD7),
+)  # fmt: skip
+# …and the ones whose destination is that whole byte.
+_WRITES_BYTE = _ops(
+    (0x02, 0x02), (0x05, 0x05), (0x08, 0x08), (0x0A, 0x0D), (0x13, 0x1C), (0x22, 0x22),
+    (0x2D, 0x31), (0x44, 0x4A), (0x60, 0x66), (0x90, 0xAF), (0xD8, 0xE2),
+)  # fmt: skip
 
 
 def _widths() -> bytes:

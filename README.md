@@ -570,20 +570,28 @@ approved scan, a schedule) is checked again when it starts.
     Kotlin compiler writes them: parameter null-checks and nothing else), a
     WebView that proceeds past TLS errors, JavaScript bridges (with the
     classes that call them, and whether any is the app's own), file-URL
-    access, weak ciphers. A **key written into the code**: a string constant
-    as long as an AES key, or one in hexadecimal, in a class that builds a
-    `SecretKeySpec` — shown masked, low confidence, a place to look. And what
-    **the app's own classes** do, which every app's libraries do too and
-    which therefore says something only of the app's code: switch JavaScript
-    on in a WebView, ask for shared external storage (Medium while the app
-    still installs on Android 9 or earlier), write to the system log. The
-    app's own are the classes under its package and the packages of the
-    components it declares (`apk/owncode.py`); an app whose package looks
-    like a library's (`com.android.…`) is still the app, here and in the
-    code review. These read the calls in the DEX, not a decompiled source,
-    and do not follow a value: a developer backdoor, a password that reaches
-    the log, a WebView that loads a file from shared storage are for the
-    review stage and a person.
+    access, weak ciphers. A **key written into the code**: in a class that
+    builds a `SecretKeySpec` or a `PBEKeySpec`, each constant — a string, or
+    the bytes an array is filled with — is followed to that call: through
+    `getBytes`, a Base64 or hexadecimal decoder or a copy, into a field of
+    the class and out again, and into another of its methods as an argument.
+    One that arrives as the key (or as the password a key is derived from)
+    is reported with high confidence, whatever its length, shown masked.
+    Only where nothing arrives is a string as long as an AES key reported,
+    as a place to look. And what **the app's own classes** do, which every
+    app's libraries do too and which therefore says something only of the
+    app's code: switch JavaScript on in a WebView (the value is read at the
+    call: switched off is not reported), ask for shared external storage
+    (Medium while the app still installs on Android 9 or earlier), write to
+    the system log — with the strings in the logging methods that name a
+    password, a token or an account, where there are any. The app's own are
+    the classes under its package and the packages of the components it
+    declares (`apk/owncode.py`); an app whose package looks like a library's
+    (`com.android.…`) is still the app, here and in the code review. These
+    read the instructions in the DEX in the order they are written, not a
+    decompiled source: a branch is not followed, and a value is not followed
+    out of its class. A developer backdoor, or a WebView that loads a file
+    from shared storage, is for the review stage and a person.
 
   An archive that lists `AndroidManifest.xml`, `resources.arsc` or a
   `classes*.dex` more than once — which copy a device loads is not which copy

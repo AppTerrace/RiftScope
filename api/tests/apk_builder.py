@@ -289,7 +289,8 @@ class DexClass:
     superclass: str = "Ljava/lang/Object;"
     interfaces: tuple[str, ...] = ()
     # method name -> code units; an item ("invoke", class, method) becomes that
-    # method's index and ("string", value) that string's. None = abstract.
+    # method's index, ("field", class, name) that field's and ("string", value)
+    # that string's. None = abstract.
     methods: dict[str, tuple | None] = field(default_factory=dict)
 
 
@@ -338,6 +339,18 @@ def dex(
             methods.append((owner, name))
         return methods.index((owner, name))
 
+    def f(owner: str, name: str) -> int:
+        t(owner)
+        s(name)
+        if (owner, name) not in fields:
+            fields.append((owner, name))
+        return fields.index((owner, name))
+
+    def operand(unit: tuple) -> int:
+        if unit[0] == "string":
+            return s(unit[1])
+        return f(unit[1], unit[2]) if unit[0] == "field" else m(unit[1], unit[2])
+
     for v in strings or []:
         s(v)
     for v in types or []:
@@ -356,10 +369,8 @@ def dex(
         for name, code in c.methods.items():
             m(c.name, name)
             for unit in code or ():
-                if isinstance(unit, tuple) and unit[0] == "string":
-                    s(unit[1])
-                elif isinstance(unit, tuple):
-                    m(unit[1], unit[2])
+                if isinstance(unit, tuple):
+                    operand(unit)
 
     header = 0x70
     string_ids_off = header
@@ -392,14 +403,7 @@ def dex(
         for name, code in c.methods.items():
             code_off = 0
             if code is not None:
-                units = [
-                    u
-                    if not isinstance(u, tuple)
-                    else s(u[1])
-                    if u[0] == "string"
-                    else m(u[1], u[2])
-                    for u in code
-                ]
+                units = [operand(u) if isinstance(u, tuple) else u for u in code]
                 code_off = place(
                     struct.pack("<HHHHII", 1, 1, 0, 0, 0, len(units))
                     + b"".join(struct.pack("<H", u) for u in units),

@@ -201,7 +201,26 @@ _KEY_SPEC = "Ljavax/crypto/spec/SecretKeySpec;"
 _ENVIRONMENT = "Landroid/os/Environment;"
 _SHARED_STORAGE = frozenset({"getExternalStorageDirectory", "getExternalStoragePublicDirectory"})
 _WEB_SETTINGS = "Landroid/webkit/WebSettings;"
-_CALLED_CLASSES = frozenset({_LOG, _KEY_SPEC, _ENVIRONMENT, _WEB_SETTINGS})
+_PBE_SPEC = "Ljavax/crypto/spec/PBEKeySpec;"
+_CALLED_CLASSES = frozenset({_LOG, _KEY_SPEC, _PBE_SPEC, _ENVIRONMENT, _WEB_SETTINGS})
+# Calls that hand on what they are given in another form: a string's bytes,
+# what Base64 or hexadecimal text decodes to, a copy of an array. What comes
+# out of one is still the constant that went in.
+_SAME_VALUE = frozenset(
+    {
+        "getBytes", "toCharArray", "toString", "valueOf", "trim", "intern", "decode",
+        "decodeBase64", "decodeHex", "parseHexBinary", "hexStringToByteArray", "copyOf",
+        "copyOfRange", "clone",
+    }
+)  # fmt: skip
+# In a method that writes to the log, a string that says what is written.
+_SENSITIVE_WORD = re.compile(
+    r"(?i)passw|passphrase|pwd\b|secret|token|credential|api[_-]?key|session|cookie|"
+    r"authori[sz]ation|bearer|login|account|card ?(?:number|no)|cvv|\bpin\b|\bssn\b|\botp\b"
+)
+# Passes over the methods of one class while a constant is followed through
+# its fields and from one of its methods into another.
+MAX_FOLLOW_ROUNDS = 5
 # Call sites looked at in one DEX file, over all the questions.
 MAX_CALL_SITES = 400_000
 # Classes that build a key whose string constants are read.
@@ -235,12 +254,16 @@ class SecretHit:
 
 @dataclass
 class KeyHit:
-    """One string constant that may be an encryption key: never its value."""
+    """One constant that is, or may be, an encryption key: never its value."""
 
     masked: str
     digest: str
     classes: list[str] = field(default_factory=list)
     source: str = ""  # the DEX file
+    # How it is known: "key" — followed to the key of a SecretKeySpec;
+    # "password" — followed to the password of a PBEKeySpec; "" — not
+    # followed: a string as long as a key in a class that builds one.
+    followed: str = ""
 
 
 def secret_digest(kind: str, value: bytes) -> str:
@@ -297,6 +320,11 @@ class Corpus:
     log_classes: list[str] = field(default_factory=list)
     shared_storage_classes: list[str] = field(default_factory=list)
     js_enabled_classes: list[str] = field(default_factory=list)
+    # Of those, the ones seen to switch it on (the rest: a value not read).
+    js_on_classes: list[str] = field(default_factory=list)
+    # In the methods that log: the strings that name something sensitive, as
+    # "class: 'string'".
+    log_sensitive: list[str] = field(default_factory=list)
     # The classes that call addJavascriptInterface, whoever's they are.
     js_interface_callers: list[str] = field(default_factory=list)
     # String constants as long as a key, in a class that builds a
@@ -632,11 +660,14 @@ def _scan_calls(
     the bytes lie in says whose class it is. Bytes that only look like a call
     and lie in no method body are thereby left out."""
     questions: dict[int, str] = dict.fromkeys(js_interface, "js_interface")
+    key_sinks: set[int] = set()
+    password_sinks: set[int] = set()
     for (owner, method), indexes in dex.methods_of(_CALLED_CLASSES).items():
         if owner == _LOG and method in _LOG_METHODS:
             question = "log"
-        elif owner == _KEY_SPEC and method == "<init>":
+        elif owner in (_KEY_SPEC, _PBE_SPEC) and method == "<init>":
             question = "key"
+            (key_sinks if owner == _KEY_SPEC else password_sinks).update(indexes)
         elif owner == _ENVIRONMENT and method in _SHARED_STORAGE:
             question = "storage"
         elif owner == _WEB_SETTINGS and method == "setJavaScriptEnabled":
@@ -676,44 +707,236 @@ def _scan_calls(
         (index,) = struct.unpack_from("<H", data, at + 2)
         callers.setdefault(questions[index], set()).add(spans[k][2])
 
-    for question, into in (
-        ("log", corpus.log_classes),
-        ("storage", corpus.shared_storage_classes),
-        ("js_enabled", corpus.js_enabled_classes),
-    ):
-        for cls in sorted(callers.get(question, ())):
-            if _is_own(corpus, cls):
-                _add_unique(into, pretty(cls))
+    def bodies_of(classes: list[str]) -> dict[str, list[tuple[int, int, int]]]:
+        out: dict[str, list[tuple[int, int, int]]] = {cls: [] for cls in classes}
+        for start, end, cls, index in spans:
+            if cls in out:
+                out[cls].append((start, end, index))
+        return out
+
+    def own(question: str) -> list[str]:
+        return sorted(c for c in callers.get(question, ()) if _is_own(corpus, c))[:200]
+
+    for cls in own("storage"):
+        _add_unique(corpus.shared_storage_classes, pretty(cls))
+
+    # JavaScript: what the call is given. A WebView the code switches it off
+    # in is not one that runs it.
+    switch = {i for i, q in questions.items() if q == "js_enabled"}
+    for cls, bodies in bodies_of(own("js_enabled")).items():
+        check_deadline()
+        given = _boolean_arguments(dex, bodies, switch)
+        if given == {False}:
+            continue
+        _add_unique(corpus.js_enabled_classes, pretty(cls))
+        if True in given:
+            _add_unique(corpus.js_on_classes, pretty(cls))
+
+    # The log: which classes, and what the methods that write to it say they
+    # are writing.
+    logs = {i for i, q in questions.items() if q == "log"}
+    for cls, bodies in bodies_of(own("log")).items():
+        check_deadline()
+        _add_unique(corpus.log_classes, pretty(cls), 200)
+        for text in _logged_words(dex, bodies, logs):
+            _add_unique(corpus.log_sensitive, f"{pretty(cls)}: {text!r}", 12)
     for cls in sorted(callers.get("js_interface", ())):
         _add_unique(corpus.js_interface_callers, pretty(cls))
 
-    # A key written into the code: the string constants, as long as a key, of
-    # a class that builds one. The app's own classes and any that are not a
-    # known library's (an obfuscator moves the app's code out of its package).
+    # A key written into the code. In each class that builds one — the app's
+    # own, and any that is not a known library's (an obfuscator moves the
+    # app's code out of its package) — the constants are followed to the call
+    # that makes the key. Where none arrives there, the class's strings that
+    # are as long as a key are kept as places to look.
     builders = sorted(
         cls for cls in callers.get("key", ()) if _is_own(corpus, cls) or not is_library(cls[1:])
     )[:MAX_KEY_CLASSES]
     if not builders:
         return
-    wanted = set(builders)
-    for n, (start, end, cls) in enumerate(spans):
-        if n % _DEADLINE_EVERY == 0:
-            check_deadline()
-        if cls not in wanted:
-            continue
-        for value in dex.const_strings(start, end):
-            if not _may_be_key(value):
-                continue
-            raw = value.encode("utf-8", "replace")
+    for cls, bodies in bodies_of(builders).items():
+        check_deadline()
+        followed = _follow_constants(dex, bodies, key_sinks, password_sinks)
+        found: dict[bytes, str] = dict(followed)
+        if not found:
+            for start, end, _index in bodies:
+                for text in dex.const_strings(start, end):
+                    if _may_be_key(text):
+                        found.setdefault(text.encode("utf-8", "replace"), "")
+        for raw, how in found.items():
             digest = secret_digest("crypto_key", raw)
             hit = corpus.hardcoded_keys.get(digest)
             if hit is None:
                 if len(corpus.hardcoded_keys) >= MAX_HARDCODED_KEYS:
                     continue
-                hit = corpus.hardcoded_keys[digest] = KeyHit(
-                    secret_patterns.mask(raw), digest, source=name
-                )
+                hit = corpus.hardcoded_keys[digest] = KeyHit(_mask_key(raw), digest, source=name)
+            hit.followed = hit.followed or how
             _add_unique(hit.classes, pretty(cls), 10)
+
+
+def _boolean_arguments(
+    dex: DexFile, bodies: list[tuple[int, int, int]], methods: set[int]
+) -> set[bool | None]:
+    """What ``methods`` (which take one boolean) are called with in these
+    method bodies: True, False, or None where the value is not a constant
+    loaded just before the call."""
+    data = dex.data
+    given: set[bool | None] = set()
+    for start, end, _index in bodies:
+        constants: dict[int, int] = {}
+        for pos, op in dex.instructions(start, end):
+            second = data[pos + 1]
+            if op == 0x12:  # const/4 vA, #+B
+                constants[second & 0xF] = second >> 4
+            elif op == 0x13:  # const/16 vAA, #+BBBB
+                constants[second] = struct.unpack_from("<H", data, pos + 2)[0]
+            elif 0x6E <= op <= 0x72 or 0x74 <= op <= 0x78:
+                called, passed = dex.invoke_arguments(pos, op)
+                if called in methods:
+                    value = constants.get(passed[1]) if len(passed) > 1 else None
+                    given.add(None if value is None else value != 0)
+            else:
+                written = dex.written_register(pos, op)
+                if written is not None:
+                    constants.pop(written, None)
+    return given
+
+
+def _logged_words(
+    dex: DexFile, bodies: list[tuple[int, int, int]], log_methods: set[int]
+) -> list[str]:
+    """The string constants, in the methods that write to the log, that name
+    something which should not be there (a password, a token, an account)."""
+    out: list[str] = []
+    for start, end, _index in bodies:
+        logs = any(
+            (0x6E <= op <= 0x72 or 0x74 <= op <= 0x78)
+            and dex.invoke_arguments(pos, op)[0] in log_methods
+            for pos, op in dex.instructions(start, end)
+        )
+        if not logs:
+            continue
+        for text in dex.const_strings(start, end):
+            if 3 <= len(text) <= 200 and _SENSITIVE_WORD.search(text) and text[:80] not in out:
+                out.append(text[:80])
+    return out[:12]
+
+
+def _mask_key(raw: bytes) -> str:
+    """Enough of a key to find it again in the code, and no more."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = ""
+    if text and text.isprintable():
+        return secret_patterns.mask(raw)
+    return f"a byte array of {len(raw)} bytes, starting {raw[:2].hex()}…"
+
+
+def _follow_constants(
+    dex: DexFile,
+    bodies: list[tuple[int, int, int]],
+    key_sinks: set[int],
+    password_sinks: set[int],
+) -> dict[bytes, str]:
+    """The constants of one class that reach the call that makes a key: the
+    value, and whether it arrives as the key of a ``SecretKeySpec`` ("key")
+    or as the password of a ``PBEKeySpec`` ("password").
+
+    A constant is a string, or the bytes an array is filled with. It is
+    followed from register to register through the calls that hand it on in
+    another form (``getBytes``, a Base64 or hexadecimal decoder, a copy),
+    into a field of the class and out again, and into another method of the
+    class as its argument — which is how such code is written: the key in a
+    field, turned into bytes in one method, made a key in the next.
+
+    The instructions are read in the order they are written, not in the order
+    they run: a branch is not followed. A register is forgotten as soon as
+    anything else is written to it, so a constant that reaches the call was
+    put there for it."""
+    data = dex.data
+    own = {index for _start, _end, index in bodies}
+    fields: dict[int, set[bytes]] = {}
+    parameters: dict[tuple[int, int], set[bytes]] = {}
+    found: dict[bytes, str] = {}
+
+    def learn(known: dict, key, values: set[bytes]) -> bool:
+        have = known.setdefault(key, set())
+        if values <= have or len(have) > 16:
+            return False
+        have |= values
+        return True
+
+    for _round in range(MAX_FOLLOW_ROUNDS):
+        changed = False
+        for start, end, index in bodies:
+            registers, ins = dex.frame(start)
+            held: dict[int, set[bytes]] = {}
+            for slot in range(ins):
+                given = parameters.get((index, slot))
+                if given:
+                    held[registers - ins + slot] = set(given)
+            result: set[bytes] | None = None  # what the call just made hands back
+            for pos, op in dex.instructions(start, end):
+                came, result = result, None
+                second = data[pos + 1]
+                if op in (0x1A, 0x1B):  # const-string
+                    (at,) = struct.unpack_from("<H" if op == 0x1A else "<I", data, pos + 2)
+                    text = dex.string(at)
+                    if text:
+                        held[second] = {text.encode("utf-8", "replace")}
+                    else:
+                        held.pop(second, None)
+                elif op in (0x07, 0x08):  # move-object
+                    to = second & 0xF if op == 0x07 else second
+                    source = (
+                        second >> 4 if op == 0x07 else struct.unpack_from("<H", data, pos + 2)[0]
+                    )
+                    if held.get(source):
+                        held[to] = set(held[source])
+                    else:
+                        held.pop(to, None)
+                elif op == 0x0C:  # move-result-object
+                    if came:
+                        held[second] = came
+                    else:
+                        held.pop(second, None)
+                elif 0x6E <= op <= 0x72 or 0x74 <= op <= 0x78:  # invoke
+                    called, passed = dex.invoke_arguments(pos, op)
+                    if called in key_sinks or called in password_sinks:
+                        # (this, the key or the password, …)
+                        for value in held.get(passed[1], ()) if len(passed) > 1 else ():
+                            found.setdefault(value, "key" if called in key_sinks else "password")
+                    elif called in own:
+                        for slot, register in enumerate(passed):
+                            if held.get(register):
+                                changed |= learn(parameters, (called, slot), held[register])
+                    elif passed and held.get(passed[0]) and dex.method_name(called) in _SAME_VALUE:
+                        result = set(held[passed[0]])
+                elif op == 0x26:  # fill-array-data
+                    values = dex.array_data(pos)
+                    if values is not None and len(values) in _KEY_LENGTHS:
+                        held[second] = {values}
+                    else:
+                        held.pop(second, None)
+                elif op in (0x54, 0x62):  # iget-object, sget-object
+                    to = second & 0xF if op == 0x54 else second
+                    (which,) = struct.unpack_from("<H", data, pos + 2)
+                    if fields.get(which):
+                        held[to] = set(fields[which])
+                    else:
+                        held.pop(to, None)
+                elif op in (0x5B, 0x69):  # iput-object, sput-object
+                    source = second & 0xF if op == 0x5B else second
+                    (which,) = struct.unpack_from("<H", data, pos + 2)
+                    if held.get(source):
+                        changed |= learn(fields, which, held[source])
+                elif op != 0x1F:  # check-cast leaves its register what it was
+                    written = dex.written_register(pos, op)
+                    if written is not None:
+                        held.pop(written, None)
+        if not changed:
+            break
+    return found
 
 
 def _cipher_arguments(

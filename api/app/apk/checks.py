@@ -1840,27 +1840,62 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
             references=[f"{_DOCS}/privacy-and-security/cryptography", _cwe(327)],
         )
 
-    for hit in sorted(corpus.hardcoded_keys.values(), key=lambda h: h.digest)[:MAX_KEY_FINDINGS]:
+    # The ones followed to the key first: they are what the cap must not cut.
+    keys = sorted(corpus.hardcoded_keys.values(), key=lambda h: (not h.followed, h.digest))
+    for hit in keys[:MAX_KEY_FINDINGS]:
+        if hit.followed == "password":
+            title = "Password an encryption key is derived from is written into the code"
+            what = (
+                "A constant in the code is passed to PBEKeySpec as the password an encryption "
+                "key is derived from. The key is therefore the same in every copy of the app, "
+                "and anyone who downloads the APK can derive it"
+            )
+        elif hit.followed:
+            title = "Encryption key is written into the code"
+            what = (
+                "A constant in the code is what the app makes its encryption key from: it "
+                "reaches new SecretKeySpec() as the key. The key is therefore the same in "
+                "every copy of the app and can be read out of the APK by anyone who downloads "
+                "it"
+            )
+        else:
+            title = "Possible encryption key written into the code"
+            what = (
+                "A class that builds an encryption key (new SecretKeySpec) holds a string "
+                "constant as long as a key, and no constant could be followed to the call that "
+                "makes the key. If that string is the key, it is the same in every copy of the "
+                "app and can be read out of the APK by anyone who downloads it"
+            )
         yield _finding(
             ctx,
             CODE,
             f"hardcoded_crypto_key:{hit.digest}",
-            title="Possible encryption key written into the code",
+            title=title,
             description=(
-                "A class that builds an encryption key (new SecretKeySpec) holds a string "
-                "constant as long as a key. If that string is the key, it is the same in every "
-                "copy of the app and can be read out of the APK by anyone who downloads it: "
-                "whatever the app encrypts with it — stored passwords, tokens, files — is "
-                "readable by whoever has the data and the app. This was judged by the string's "
-                "length and where it is, not by following it to the call: read the class to see "
-                "what the constant is used for."
+                f"{what}: whatever the app encrypts with it — stored passwords, tokens, files "
+                "— is readable by whoever has the data and the app. "
+                + (
+                    "The constant was followed through the class to that call (its fields, "
+                    "its own methods, and conversions such as getBytes or a Base64 decoder). "
+                    "What the key protects is what to establish next."
+                    if hit.followed
+                    else "This was judged by the string's length and where it is: read the "
+                    "class to see what the constant is used for."
+                )
             ),
             severity=Severity.MEDIUM,
-            # A place to look: the string was not followed to the key.
-            confidence=Confidence.LOW,
+            # Followed to the key, or only a place to look.
+            confidence=Confidence.HIGH if hit.followed else Confidence.LOW,
             cvss="CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
             # Masked, like every other secret: the evidence says where to look.
-            evidence=f"{hit.masked}\nin {hit.source}, class " + _listed(hit.classes, 6),
+            evidence=f"{hit.masked}\nin {hit.source}, class "
+            + _listed(hit.classes, 6)
+            + (
+                "\nPassed to "
+                + ("PBEKeySpec as the password" if hit.followed == "password" else "SecretKeySpec")
+                if hit.followed
+                else ""
+            ),
             where="code",
             remediation=(
                 "Do not ship the key. Generate it on the device in the Android Keystore "
@@ -1879,30 +1914,48 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
         ctx.capped.setdefault(CODE, []).append("hardcoded_crypto_key:")
         ctx.note(
             CODE,
-            f"{len(corpus.hardcoded_keys)} strings as long as a key were found in classes that "
-            f"build one; the first {MAX_KEY_FINDINGS} are reported",
+            f"{len(corpus.hardcoded_keys)} constants that are or may be a key were found in "
+            f"classes that build one; the first {MAX_KEY_FINDINGS} are reported",
         )
 
     if corpus.js_enabled_classes:
+        on = corpus.js_on_classes
         yield _finding(
             ctx,
             CODE,
             "webview_javascript_enabled",
             title="The app's own WebView runs JavaScript",
             description=(
-                "Code under the app's own packages calls WebSettings.setJavaScriptEnabled(). "
-                "Set to true, script in whatever the WebView shows runs inside the app. That is "
+                "Code under the app's own packages "
+                + (
+                    "switches JavaScript on in a WebView (setJavaScriptEnabled(true)). "
+                    if on
+                    else "calls WebSettings.setJavaScriptEnabled() with a value that was not "
+                    "read here; if it is true, JavaScript is on. "
+                )
+                + "Script in whatever the WebView shows then runs inside the app. That is "
                 "safe for the app's own HTTPS pages and nothing else: a page fetched over "
                 "http://, a link the user followed, or a file another app can write (shared "
                 "storage) lets an attacker run script there, with the page's cookies and any "
-                "JavaScript bridge. The call may also be switching it off: read the classes "
-                "named to see what each WebView loads."
+                "JavaScript bridge. What each WebView loads is what to check: read the "
+                "classes named."
             ),
             severity=Severity.LOW,
-            confidence=Confidence.LOW,
+            # Switched on, as read at the call; what the WebView loads is not known.
+            confidence=Confidence.MEDIUM if on else Confidence.LOW,
             cvss="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
-            evidence="setJavaScriptEnabled() is called in:\n"
-            + "\n".join(corpus.js_enabled_classes[:20]),
+            evidence="\n".join(
+                f"{c}: setJavaScriptEnabled("
+                + ("true)" if c in on else "…) — the value was not read")
+                for c in corpus.js_enabled_classes[:20]
+            )
+            + (
+                "\nOf these, shared external storage is used in: "
+                + _listed([c for c in corpus.js_enabled_classes if c in storage_users], 6)
+                if (storage_users := set(corpus.shared_storage_classes))
+                & set(corpus.js_enabled_classes)
+                else ""
+            ),
             where="code",
             remediation=(
                 "Leave JavaScript off in a WebView that does not need it. Where it is needed, "
@@ -1967,18 +2020,35 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
         )
 
     if corpus.log_classes:
+        named = corpus.log_sensitive
         yield _finding(
             ctx,
             CODE,
             "logging",
-            title="The app's own code writes to the system log",
+            title=(
+                "The app's own code logs what looks like sensitive data"
+                if named
+                else "The app's own code writes to the system log"
+            ),
             description=(
-                "Code under the app's own packages calls android.util.Log. What is logged can "
-                "be read with adb from a computer the device trusts, by apps holding READ_LOGS "
-                "(on Android before 4.1, by any app), and it ends up in bug reports. A user "
-                "name, a password, a session token or a server's answer written there has "
-                "left the app. Whether anything sensitive is logged is what to check: read the "
-                "calls in the classes named."
+                "Code under the app's own packages calls android.util.Log"
+                + (
+                    ", and the methods that do carry strings that name what they write: a "
+                    "password, a token, an account, a login. "
+                    if named
+                    else ". "
+                )
+                + "What is logged can be read with adb from a computer the device trusts, by "
+                "apps holding READ_LOGS (on Android before 4.1, by any app), and it ends up in "
+                "bug reports. A user name, a password, a session token or a server's answer "
+                "written there has left the app. "
+                + (
+                    "The strings are in the same methods as the log calls; that they are what "
+                    "is logged was not followed. Read those methods."
+                    if named
+                    else "Nothing in those methods names anything sensitive; whether anything "
+                    "sensitive is logged is what to check."
+                )
                 + (
                     " The app is debuggable, so its log is the first place an attacker with "
                     "the device looks."
@@ -1987,9 +2057,10 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
                 )
             ),
             severity=Severity.LOW,
-            confidence=Confidence.LOW,
+            confidence=Confidence.MEDIUM if named else Confidence.LOW,
             cvss="CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N",
-            evidence="android.util.Log is called in:\n"
+            evidence=("In the methods that log:\n" + "\n".join(named) + "\n" if named else "")
+            + "android.util.Log is called in:\n"
             + "\n".join(corpus.log_classes[:20])
             + (
                 f"\n… and {len(corpus.log_classes) - 20} more"

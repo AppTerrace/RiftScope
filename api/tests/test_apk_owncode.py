@@ -118,7 +118,7 @@ def test_string_constants_are_read_by_stepping_through_the_instructions():
         strings=["zero"],
     )
     d = dex.DexFile(code)
-    ((start, end, cls),) = d.code_spans()
+    ((start, end, cls, _index),) = d.code_spans()
     assert cls == f"{OWN}C;"
     assert d.const_strings(start, end) == ["first", "second"]
 
@@ -136,11 +136,101 @@ def test_a_string_as_long_as_a_key_in_a_class_that_builds_one_is_reported(run):
     )
     report = run(app(dex_files=[code]))
     (f,) = [f for f in report.findings if f.param.startswith("hardcoded_crypto_key:")]
+    # Not followed to the call (the builder's methods share nothing): a place to look.
+    assert f.title == "Possible encryption key written into the code"
     assert (f.severity, f.confidence, f.cwe) == (Severity.MEDIUM, Confidence.LOW, "CWE-321")
     assert "com.example.app.CryptoClass" in f.evidence and "Texts" not in f.evidence
     # Masked like every other secret: the evidence is not a second copy of it.
     assert KEY not in f.evidence + f.description and "(32 characters)" in f.evidence
     assert report.checks["apk_code"]["complete"]
+
+
+SPEC = "Ljavax/crypto/spec/SecretKeySpec;"
+GET_BYTES = (0x106E, ("invoke", "Ljava/lang/String;", "getBytes"), 0x0000, 0x000C)  # → v0
+NEW_SPEC = (0x2070, ("invoke", SPEC, "<init>"), 0x0000, 0x000E)  # new SecretKeySpec(v0, …)
+
+
+def _keys(report) -> list:
+    return [f for f in report.findings if f.param.startswith("hardcoded_crypto_key:")]
+
+
+def test_a_constant_followed_to_the_key_is_a_key_whatever_its_length(run):
+    # "s3cret".getBytes() made a key: six characters, and a key all the same.
+    code = b.dex(
+        [b.DexClass(f"{OWN}Crypto;", methods={"m": (*string("s3cret"), *GET_BYTES, *NEW_SPEC)})]
+    )
+    (f,) = _keys(run(app(dex_files=[code])))
+    assert f.title == "Encryption key is written into the code"
+    assert (f.severity, f.confidence) == (Severity.MEDIUM, Confidence.HIGH)
+    assert "Passed to SecretKeySpec" in f.evidence and "s3cret" not in f.evidence
+
+
+def test_a_key_is_followed_through_a_field_and_into_another_method(run):
+    # As InsecureBankv2 writes it: the key in a field, its bytes taken in one
+    # method and handed to the next, which makes the key.
+    field = ("field", f"{OWN}CryptoClass;", "key")
+    cls = b.DexClass(
+        f"{OWN}CryptoClass;",
+        methods={
+            "<init>": (*string(KEY), 0x0069, field, 0x000E),  # sput-object v0, key
+            "aesEncryptedString": (
+                0x0062,  # sget-object v0, key
+                field,
+                *GET_BYTES,
+                0x1071,  # invoke-static {v0}, aes256encrypt
+                ("invoke", f"{OWN}CryptoClass;", "aes256encrypt"),
+                0x0000,
+                0x000E,
+            ),
+            "aes256encrypt": NEW_SPEC,
+            # A message of a key's length in the same class is not reported
+            # beside the key that was found.
+            "fail": (*string("Invalid key size"), 0x000E),
+        },
+    )
+    (f,) = _keys(run(app(dex_files=[b.dex([cls])])))
+    assert f.confidence == Confidence.HIGH and "(32 characters)" in f.evidence
+
+
+def test_a_register_written_again_no_longer_holds_the_constant(run):
+    code = b.dex(
+        [
+            b.DexClass(
+                f"{OWN}Crypto;",
+                methods={
+                    # v0 = "a message"; v0 = (something else); new SecretKeySpec(v0, …)
+                    "m": (*string("only a message"), 0x0022, 0x0000, *NEW_SPEC),
+                },
+            )
+        ],
+        types=["Ljava/lang/Object;"],
+    )
+    assert _keys(run(app(dex_files=[code]))) == []
+
+
+def test_a_password_a_key_is_derived_from_is_reported_as_one(run):
+    pbe = (0x2070, ("invoke", "Ljavax/crypto/spec/PBEKeySpec;", "<init>"), 0x0000, 0x000E)
+    to_chars = (0x106E, ("invoke", "Ljava/lang/String;", "toCharArray"), 0x0000, 0x000C)
+    code = b.dex([b.DexClass(f"{OWN}Kdf;", methods={"m": (*string("hunter2"), *to_chars, *pbe)})])
+    (f,) = _keys(run(app(dex_files=[code])))
+    assert f.title.startswith("Password an encryption key is derived from")
+    assert "PBEKeySpec as the password" in f.evidence and f.confidence == Confidence.HIGH
+
+
+def test_a_byte_array_written_out_in_the_code_is_a_key(run):
+    # new-array is not modelled by the builder: fill-array-data v0, +3 and its
+    # table of sixteen bytes, then new SecretKeySpec(v0, …).
+    table = (0x0300, 0x0001, 16, 0, *([0x9F01] * 8))
+    code = b.dex(
+        [
+            b.DexClass(
+                f"{OWN}Crypto;",
+                methods={"m": (0x0026, 0x0007, 0x0000, *NEW_SPEC[:3], 0x000E, *table)},
+            )
+        ]
+    )
+    (f,) = _keys(run(app(dex_files=[code])))
+    assert "a byte array of 16 bytes" in f.evidence and f.confidence == Confidence.HIGH
 
 
 @pytest.mark.parametrize(
@@ -226,6 +316,50 @@ def test_what_the_apps_own_classes_do_is_reported_with_the_classes(run):
     assert by_param(run(app(dex_files=[_doing(f"{OWN}V;")], min_sdk=29)))[
         "shared_storage"
     ].severity == (Severity.LOW)
+
+
+def _js(value: int) -> tuple:
+    # const/4 v0, #value; invoke-virtual {v0, v0}, setJavaScriptEnabled
+    return (
+        0x0012 | value << 12,
+        0x206E,
+        ("invoke", "Landroid/webkit/WebSettings;", "setJavaScriptEnabled"),
+        0x0000,
+        0x000E,
+    )
+
+
+def test_javascript_switched_off_is_not_reported_and_switched_on_is_said(run):
+    off = b.dex([b.DexClass(f"{OWN}Web;", methods={"m": _js(0)})])
+    assert "webview_javascript_enabled" not in by_param(run(app(dex_files=[off])))
+    on = b.dex([b.DexClass(f"{OWN}Web;", methods={"m": _js(1)})])
+    f = by_param(run(app(dex_files=[on])))["webview_javascript_enabled"]
+    assert f.confidence == Confidence.MEDIUM
+    assert "com.example.app.Web: setJavaScriptEnabled(true)" in f.evidence
+
+
+def test_a_method_that_logs_and_names_a_password_is_said_to(run):
+    log = call("Landroid/util/Log;", "d", static=True)
+    code = b.dex(
+        [
+            b.DexClass(
+                f"{OWN}Login;",
+                methods={
+                    "ok": (*string(", account="), *log),
+                    # Named where nothing is logged: not what is written.
+                    "other": (*string("password"), 0x000E),
+                },
+            )
+        ]
+    )
+    f = by_param(run(app(dex_files=[code])))["logging"]
+    assert f.title == "The app's own code logs what looks like sensitive data"
+    assert f.confidence == Confidence.MEDIUM
+    assert "com.example.app.Login: ', account='" in f.evidence
+    assert "'password'" not in f.evidence
+    plain = b.dex([b.DexClass(f"{OWN}Login;", methods={"ok": (*string("starting"), *log)})])
+    f = by_param(run(app(dex_files=[plain])))["logging"]
+    assert f.confidence == Confidence.LOW and "sensitive" not in f.title
 
 
 def test_what_a_library_does_is_not_the_apps(run):
