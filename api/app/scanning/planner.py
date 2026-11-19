@@ -25,7 +25,14 @@ from app.enums import (
     TestClass,
 )
 from app.models import Target
-from app.scanning import active_probes, api_attacks, attacks, netscan, target_settings
+from app.scanning import (
+    active_probes,
+    api_attacks,
+    attacks,
+    graphql_check,
+    netscan,
+    target_settings,
+)
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
 from app.scanning import render as rendering
@@ -87,6 +94,9 @@ _ACTIVE_CHECKS = [
     # An address of the callback listener handed to the target. Planned only
     # while a callback address is configured.
     TestClass.OUT_OF_BAND,
+    # The fields of a GraphQL endpoint's query type, each with a quote in a
+    # string argument. Queries only, by GET.
+    TestClass.GRAPHQL,
 ]
 # Thorough = active plus wider enumeration (directories, sensitive files).
 _THOROUGH_CHECKS = [
@@ -237,6 +247,9 @@ def estimate_requests(
         host += 2  # a plain request (is the page cached?), then the probe
     if TestClass.OUT_OF_BAND in present:
         host += active_probes.OOB_HOST_REQUESTS  # the request headers, once per run
+    if TestClass.GRAPHQL in present:
+        # The usual paths, the schema, and a bounded number of query fields.
+        host += graphql_check.request_bound(len(GRAPHQL_PATHS))
     if TestClass.VERBOSE_ERRORS in present:
         host += 2  # the probe, and a made-up path when the probe was answered 200
         if not present & (_PAGE_CHECKS | _PLAIN_PAGE_CHECKS - {TestClass.VERBOSE_ERRORS}):
@@ -562,7 +575,21 @@ def build_plan(
             "shows that the server fetches what it is handed. The listener answers every "
             "request with two bytes and serves nothing else"
         )
-    elif oob_left_out and only_checks is not None:
+    if TestClass.GRAPHQL in checks:
+        notes.append(
+            "GraphQL: where an endpoint gives its schema, up to "
+            f"{graphql_check.MAX_FIELDS} fields of its query type are asked with a quote in a "
+            "string argument, and the answer read for a database error or a stack trace. "
+            "Queries only — never a mutation — "
+            + (
+                "by GET, or by POST where the endpoint takes nothing else (this scan is "
+                "authorized for it)"
+                if destructive
+                else "and by GET only: an endpoint that takes only POST is reported as not "
+                "looked at"
+            )
+        )
+    if oob_left_out and only_checks is not None and TestClass.OUT_OF_BAND not in checks:
         notes.append(
             "Out of band not included: no callback address is configured "
             "(RS_OAST_PUBLIC_URL), so there is nothing to hand the target to fetch"

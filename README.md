@@ -340,6 +340,32 @@ approved scan, a schedule) is checked again when it starts.
   server-side request forgery that the response itself never would. Planned
   only while `RS_OAST_PUBLIC_URL` is set and the listener is running; HTTP
   only, no DNS (`deploy/README.md`, "Callback listener").
+- **GraphQL fields** *(done)*: where a GraphQL endpoint gives its schema, the
+  fields of its query type that take a string are each asked once as intended
+  and once with a quote in the value; a database's syntax error or a stack
+  trace in the answer is reported (`api/app/scanning/graphql_check.py`).
+  Queries only, never a mutation, and by GET; an endpoint that takes only POST
+  is asked by POST — and about batching — when the scan carries the
+  destructive authorization, and is otherwise reported as not looked at.
+- **Logins in steps** *(done)*: a form login may ask for the password on a
+  second page and for a one-time code (TOTP) with the password or after it;
+  the scanner is enrolled like an authenticator app and its shared secret is
+  stored encrypted beside the password. The tokens an application reads from
+  a header (`XSRF-TOKEN`, `csrftoken`, a `csrf-token` meta tag) are repeated
+  on the login (`api/app/scanning/auth.py`, `totp.py`).
+- **SARIF** *(done)*: `GET /api/scans/{id}/findings.sarif` and
+  `GET /api/targets/{id}/findings.sarif` give findings as SARIF 2.1.0
+  (`?min_severity=high`, `?unresolved=false`), without evidence and with a
+  link to each finding. A CI job reads them with an API token:
+
+  ```bash
+  curl -fsS -H "Authorization: Bearer $RIFTSCOPE_TOKEN" \
+    "$RIFTSCOPE_URL/api/targets/$TARGET_ID/findings.sarif?min_severity=high" -o riftscope.sarif
+  test "$(jq '.runs[0].results | length' riftscope.sarif)" -eq 0
+  ```
+
+  A token reads results; it does not start a scan. Running a schedule, like
+  approving a plan, is held to a person.
 - **Authenticated scanning** *(done)*: a target's owner can give the scanner
   credentials so it reaches the target's authenticated surface, not just what a
   logged-out visitor sees. Four shapes (`api/app/scanning/auth.py`): a static

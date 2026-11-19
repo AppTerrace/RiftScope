@@ -128,6 +128,9 @@ class TestClass(StrEnum):
     # …and what only shows somewhere else: an address handed to the target
     # and fetched by it (server-side request forgery), heard by app/oast.
     OUT_OF_BAND = "out_of_band"
+    # The fields of a GraphQL endpoint's query type, asked one by one
+    # (app/scanning/graphql_check.py).
+    GRAPHQL = "graphql"
     NUCLEI = "nuclei"
     ZAP = "zap"
     # The network around the application (app/scanning/netscan.py): which
@@ -161,6 +164,7 @@ BASELINE_TEST_CLASSES = (
     TestClass.HOST_HEADER,
     TestClass.INJECTION_PROBES,
     TestClass.OUT_OF_BAND,
+    TestClass.GRAPHQL,
 )
 
 

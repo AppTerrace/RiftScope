@@ -306,6 +306,10 @@ export const TEST_CLASS: Record<
     label: "Out of band (SSRF)",
     hint: "Hands the target an address of the callback listener and hears whether it is fetched",
   },
+  graphql: {
+    label: "GraphQL fields",
+    hint: "Query fields asked with a quote in a string argument: database errors, stack traces, batching",
+  },
   host_discovery: {
     label: "Host discovery",
     hint: "Which addresses of a network range have a host behind them",

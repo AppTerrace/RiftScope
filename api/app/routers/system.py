@@ -685,6 +685,7 @@ _CHECK_LABELS = {
     "host_header": "Forwarded host header",
     "injection_probes": "Injection probes (template, header, path traversal)",
     "out_of_band": "Out-of-band (server-side request forgery, needs the callback listener)",
+    "graphql": "GraphQL fields (database errors, stack traces, batching)",
 }
 
 

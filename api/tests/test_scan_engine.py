@@ -320,6 +320,10 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     # and their source maps, and the forwarded-host probe after a plain request
     host += checks.CORS_LOOKALIKE_REQUESTS + checks.MAX_SCRIPT_FETCHES
     host += checks.MAX_SOURCE_MAP_PROBES + 2
+    # and what the GraphQL check may ask of an endpoint's fields
+    from app.scanning import graphql_check
+
+    host += graphql_check.request_bound(len(checks.GRAPHQL_PATHS))
     assert base.estimated_requests == per_url + host
     # Three more URLs for the per-page checks; the host-wide probes are not repeated.
     assert focus.estimated_requests == per_url * 4 + host

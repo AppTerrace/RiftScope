@@ -45,6 +45,7 @@ _HOST_LEVEL = frozenset(
         TestClass.WELL_KNOWN_FILES.value,
         TestClass.API_EXPOSURE.value,
         TestClass.HOST_HEADER.value,
+        TestClass.GRAPHQL.value,
         TestClass.HOST_DISCOVERY.value,
         TestClass.NETWORK_SERVICES.value,
     }

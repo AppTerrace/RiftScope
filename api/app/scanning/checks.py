@@ -23,7 +23,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsp
 
 from app import secret_patterns
 from app.enums import Confidence, Severity, TestClass
-from app.scanning import active_probes, jslibs, markup, netscan, reflection
+from app.scanning import active_probes, graphql_check, jslibs, markup, netscan, reflection
 from app.scanning.actions import action_word
 from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveFeed, CveHit
@@ -173,6 +173,7 @@ HOST_LEVEL_CHECKS = frozenset(
         TestClass.WELL_KNOWN_FILES,
         TestClass.API_EXPOSURE,
         TestClass.HOST_HEADER,
+        TestClass.GRAPHQL,
         TestClass.HOST_DISCOVERY,
         TestClass.NETWORK_SERVICES,
     }
@@ -3350,6 +3351,7 @@ CHECKS = {
     TestClass.HOST_HEADER: check_host_header,
     TestClass.INJECTION_PROBES: active_probes.check_injection_probes,
     TestClass.OUT_OF_BAND: active_probes.check_out_of_band,
+    TestClass.GRAPHQL: graphql_check.check_graphql,
 }
 
 

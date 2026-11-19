@@ -83,7 +83,9 @@ _SESSION_ALLOWANCE = 8
 _PARAM_CHECKS = frozenset({TestClass.INPUT_REFLECTION, TestClass.OPEN_REDIRECT})
 # …and those that ask about the parameters a page is known to take: a retest
 # gives them the finding's own, and nothing else.
-_FOUND_PARAM_CHECKS = frozenset({TestClass.INJECTION_PROBES, TestClass.OUT_OF_BAND})
+_FOUND_PARAM_CHECKS = frozenset(
+    {TestClass.INJECTION_PROBES, TestClass.OUT_OF_BAND, TestClass.GRAPHQL}
+)
 # Host-wide checks whose finding is a path that answered: the probe list each
 # reads, narrowed for a retest to the finding's own entry.
 _PATH_LISTS: dict[TestClass, str] = {

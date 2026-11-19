@@ -78,6 +78,7 @@ const ACTIVE: TestClass[] = [
   "host_header",
   "injection_probes",
   "out_of_band",
+  "graphql",
 ];
 const PRESET: Record<ScanIntensity, TestClass[]> = {
   passive: PASSIVE,

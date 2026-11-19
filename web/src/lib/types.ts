@@ -278,6 +278,7 @@ export type TestClass =
   | "host_header"
   | "injection_probes"
   | "out_of_band"
+  | "graphql"
   | "host_discovery"
   | "network_services"
   | "nuclei"
