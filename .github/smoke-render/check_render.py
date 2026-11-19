@@ -129,7 +129,9 @@ for method, path, headers in received:
     if path.startswith(("/excluded", "/socket", "/favicon")):
         problems.append(f"the server was asked for {path}")
     if headers.get("x-riftscope-smoke") != "1" or headers.get("user-agent") != USER_AGENT:
-        problems.append(f"{path} came without the scan's header or as {headers.get('user-agent')!r}")
+        problems.append(
+            f"{path} came without the scan's header or as {headers.get('user-agent')!r}"
+        )
 if renderer.stats.writes != 1:
     problems.append(f"the script's POST was counted {renderer.stats.writes} times, not once")
 if renderer.proxied < 1:

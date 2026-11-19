@@ -301,6 +301,11 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     # the names the page itself shows, for both parameter probes, and the
     # reflection check's one request with a made-up parameter
     per_url += 2 * checks.MAX_PAGE_PARAMS + 1
+    # the injection probes: a bounded number of the page's known parameters,
+    # each with the template value, the line break and two traversal paths
+    from app.scanning.active_probes import INJECTION_REQUESTS_PER_PARAM, MAX_INJECTION_PARAMS
+
+    per_url += MAX_INJECTION_PARAMS * INJECTION_REQUESTS_PER_PARAM
     # error page (and its catch-all probe) + transport (and where a cleartext
     # redirect leads) + directories + files (and a bounded number of catch-all
     # probes shaped like them), the most handshakes the TLS check makes,
