@@ -887,6 +887,8 @@ class FindingOut(BaseModel):
     is_manual: bool
     last_retest_at: datetime | None
     retest_reproduced: bool | None
+    # What the last retest saw (a Nuclei finding's request and answer), or "".
+    retest_evidence: str = ""
     risk_accepted_until: date | None
     risk_accepted_by: _uuid.UUID | None
     # Set while a false-positive rule (not a person) holds this finding as

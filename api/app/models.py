@@ -632,6 +632,11 @@ class Finding(TimestampMixin, Base):
     is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     last_retest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retest_reproduced: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # What the last retest saw, where it keeps that: for a Nuclei finding the
+    # request its template made and the answer, credentials masked.
+    retest_evidence: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
     # Risk acceptance requires an expiry and an approver.
     risk_accepted_until: Mapped[date | None] = mapped_column(Date, nullable=True)
     risk_accepted_by: Mapped[uuid.UUID | None] = mapped_column(

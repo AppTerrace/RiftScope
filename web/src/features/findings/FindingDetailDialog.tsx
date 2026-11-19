@@ -46,10 +46,13 @@ const ACTION_LABEL: Partial<Record<FindingStatus, string>> = {
 };
 
 /** Whether the scanner can re-run the check behind this finding. Mirrors the
- *  API's `is_retestable`: a built-in check, not a manual or external-engine
- *  finding. Everything else is retested by hand and closed manually. */
-function isAutoRetestable(f: Pick<Finding, "is_manual" | "test_class">): boolean {
-  return !f.is_manual && (BASELINE_TEST_CLASSES as string[]).includes(f.test_class);
+ *  API's `is_retestable`: a built-in check, or a Nuclei finding that names its
+ *  template (which is run again, alone). Everything else — a manual finding,
+ *  one of ZAP's — is retested by hand and closed manually. */
+function isAutoRetestable(f: Pick<Finding, "is_manual" | "test_class" | "param">): boolean {
+  if (f.is_manual) return false;
+  if (f.test_class === "nuclei") return !!f.param;
+  return (BASELINE_TEST_CLASSES as string[]).includes(f.test_class);
 }
 
 function invalidateFindings(qc: ReturnType<typeof useQueryClient>, id: string) {
@@ -335,6 +338,9 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
   // The retest endpoint asks for scans:run, not findings:triage.
   const retestable = canRun && autoRetest &&
     ["confirmed", "assigned", "in_progress", "fix_claimed", "reopened"].includes(f.status);
+  // Before anyone has decided about it, the same look decides nothing: the
+  // finding stays open, with whether it was seen again and what was answered.
+  const verifiable = canRun && autoRetest && f.status === "open";
 
   const patch = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.patch<Finding>(`/findings/${f.id}`, body),
@@ -348,6 +354,14 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
       if (e instanceof ApiError && e.status === 409) setAutoRefused(true);
       toast("Couldn't retest", { tone: "error", description: (e as ApiError).message });
     },
+  });
+  const verify = useMutation({
+    mutationFn: () => api.post<Finding>(`/findings/${f.id}/verify`, {}),
+    onSuccess: () => {
+      invalidateFindings(qc, f.id);
+      toast("Verification started", { tone: "success", description: "Re-running only this check. The finding stays open." });
+    },
+    onError: (e) => toast("Couldn't verify", { tone: "error", description: (e as ApiError).message }),
   });
   const riskAccept = useMutation({
     mutationFn: () => api.post<Finding>(`/findings/${f.id}/risk-accept`, { until, reason }),
@@ -392,14 +406,25 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
       {f.last_retest_at && f.retest_reproduced !== null && f.status !== "retest" && (
         <p className="mt-2 text-xs text-fg-muted">
           Last retest {dateTime(f.last_retest_at)} —{" "}
-          {f.retest_reproduced ? <span className="text-danger">still present</span> : <span className="text-accent-text">not reproduced (fixed)</span>}
+          {f.retest_reproduced
+            ? <span className="text-danger">still present</span>
+            : <span className="text-accent-text">{/* Only a retest that closed it says "fixed": a verification decides nothing. */}
+              {f.status === "closed" ? "not reproduced (fixed)" : "not reproduced"}</span>}
         </p>
+      )}
+      {f.retest_evidence && f.status !== "retest" && (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-xs text-fg-muted">What the last retest sent and was answered (redacted)</summary>
+          <pre className="mt-1.5 max-h-64 overflow-auto rounded-[var(--radius-md)] border border-border bg-bg-subtle p-3 font-mono text-xs whitespace-pre-wrap text-fg-muted">
+            {f.retest_evidence}
+          </pre>
+        </details>
       )}
       {f.status === "risk_accepted" && f.risk_accepted_until && (
         <p className="mt-2 text-xs text-fg-muted">Risk accepted until <span className="text-fg">{f.risk_accepted_until}</span>.</p>
       )}
 
-      {(canTriage || retestable) && (
+      {(canTriage || retestable || verifiable) && (
         <>
           {noteShown && (
             <div className="mt-2.5">
@@ -441,6 +466,17 @@ function LifecycleCard({ finding: f, canTriage, canRun, qc }: { finding: Finding
             {retestable && (
               <Button size="sm" variant="secondary" loading={retest.isPending} onClick={() => retest.mutate()}>
                 <RotateCw /> Retest
+              </Button>
+            )}
+            {verifiable && (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={verify.isPending}
+                title="Re-run only this check and show what was answered. The finding stays open: confirming it is your decision."
+                onClick={() => verify.mutate()}
+              >
+                <RotateCw /> Verify
               </Button>
             )}
             {canTriage && ["open", "confirmed", "assigned", "in_progress", "reopened"].includes(f.status) && (

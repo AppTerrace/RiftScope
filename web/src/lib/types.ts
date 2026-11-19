@@ -486,6 +486,9 @@ export interface Finding {
   is_manual: boolean;
   last_retest_at: string | null;
   retest_reproduced: boolean | null;
+  /** What the last retest or verification saw — for a Nuclei finding the
+   *  request and the answer, credentials masked — or "". */
+  retest_evidence?: string;
   risk_accepted_until: string | null;
   risk_accepted_by: string | null;
   /** Set while a false-positive rule (not a person) holds this as false positive. */

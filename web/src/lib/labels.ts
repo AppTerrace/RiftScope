@@ -312,9 +312,10 @@ export const TEST_CLASS: Record<
   zap: { label: "ZAP baseline", hint: "External engine (passive scan)", engine: true },
 };
 
-/** The built-in checks. Only a finding from one of these can be retested
- *  automatically (the API's `is_retestable`); manual findings and those from an
- *  external engine are verified by hand. The two network checks are not among
+/** The built-in checks. A finding from one of these can be retested
+ *  automatically (the API's `is_retestable`), and so can a Nuclei finding, by
+ *  its template; manual findings and ZAP's are verified by hand. The two
+ *  network checks are not among
  *  them: a port scan is asked for as its own option, never chosen as a check
  *  or switched off in Scan configuration. */
 export const BASELINE_TEST_CLASSES = (Object.keys(TEST_CLASS) as TestClass[]).filter(

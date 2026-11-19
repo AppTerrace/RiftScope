@@ -49,6 +49,7 @@ from app.scanning import (
     cve_feed,
     header_rules,
     killswitch,
+    nuclei_retest,
     planner,
     runner,
     target_rate,
@@ -102,8 +103,12 @@ _NOTE_RE = re.compile(r"(?m)^\[retest [^\]\n]*\][^\n]*\n?")
 
 
 def is_retestable(finding: Finding) -> bool:
-    """Only engine findings from a baseline check can be auto-retested."""
-    return bool(finding.test_class) and finding.test_class in _BASELINE_VALUES
+    """A finding of a built-in check, whose check is run again, or of a Nuclei
+    template, which is (app/scanning/nuclei_retest.py). Not a manual finding,
+    and not ZAP's: its passive scan has no one check to run for one finding."""
+    if not finding.test_class:
+        return False
+    return finding.test_class in _BASELINE_VALUES or nuclei_retest.is_retestable(finding)
 
 
 class RetestInconclusive(Exception):
@@ -133,7 +138,17 @@ def _halted() -> bool:
     return killswitch.is_halted() or runner.shutting_down()
 
 
-def _refusal(db: Session, target: Target) -> str:
+def features_needed(finding: Finding, target: Target) -> list[entitlements.Feature]:
+    """What the license has to include for this finding's retest: what any
+    traffic to its target needs, and the Nuclei engine where that is what
+    runs."""
+    needed = entitlements.target_features(target)
+    if nuclei_retest.is_retestable(finding):
+        needed.append(entitlements.Feature.SCAN_NUCLEI)
+    return needed
+
+
+def _refusal(db: Session, target: Target, finding: Finding | None = None) -> str:
     """Why this retest may not send anything right now ("" = it may). The
     request that started it asked the same; this is the moment traffic begins."""
     if killswitch.engaged(db):
@@ -143,7 +158,10 @@ def _refusal(db: Session, target: Target) -> str:
     except TargetNotActionable as e:
         return "the gate refused the target: " + "; ".join(e.reasons)
     refused = entitlements.plan_refusal(
-        entitlements.current(db), entitlements.target_features(target)
+        entitlements.current(db),
+        features_needed(finding, target)
+        if finding is not None
+        else entitlements.target_features(target),
     )
     if refused:
         return "; ".join(refused)
@@ -344,6 +362,19 @@ class Sent:
     statuses: dict[str, int] = field(default_factory=dict)
     urls: list[str] = field(default_factory=list)
     budget: int = 0
+    # What the retest saw, for the finding itself (``Finding.retest_evidence``):
+    # the request and the answer, credentials masked. A Nuclei retest's; a
+    # built-in check's finding is its own account of what it saw.
+    proof: str = ""
+
+    def note_engine(self, outcome: nuclei_retest.Outcome) -> None:
+        """The same for a retest that an engine sent, as the engine and the
+        scope proxy counted it."""
+        self.requests = outcome.requests
+        self.refused = outcome.refused
+        self.statuses = dict(outcome.statuses)
+        self.urls = outcome.asked[:4]
+        self.proof = outcome.proof
 
     def note(self, records: list[RequestRecord], asked: list[str], budget: int) -> None:
         self.requests = len(records)
@@ -382,7 +413,7 @@ def retest_finding(
     project = db.get(Project, finding.project_id)
     if target is None or project is None:
         raise RuntimeError("finding references a missing target or project")
-    if why := _refusal(db, target):
+    if why := _refusal(db, target, finding):
         raise RetestInconclusive(f"not started: {why}")
 
     ctx = build_context(target, project)
@@ -393,6 +424,10 @@ def retest_finding(
     # rate ceiling, excluded paths, extra headers and certificate acceptance.
     tsettings = target_settings.load(target)
     tc = TestClass(finding.test_class)
+    if tc == TestClass.NUCLEI:
+        return _retest_nuclei(
+            db, finding, target, ctx, auth_session, cfg, tsettings, release=release, sent=sent
+        )
 
     # The same probe lists and header rules the scans use. With the built-in
     # defaults instead, a finding from an operator-added path or an edited rule
@@ -477,6 +512,80 @@ def retest_finding(
     return False
 
 
+def _retest_nuclei(
+    db: Session,
+    finding: Finding,
+    target: Target,
+    ctx: Any,
+    auth_session: Any | None,
+    cfg: Any,
+    tsettings: Any,
+    *,
+    release: bool,
+    sent: Sent | None,
+) -> bool:
+    """The same for a Nuclei finding: its one template, run again through the
+    scope proxy (app/scanning/nuclei_retest.py). What it sent and saw goes to
+    ``sent``, whatever the verdict."""
+    target_id = target.id
+    rate = tsettings.cap_rate(cfg.rate_active)
+
+    def sign_in() -> None:
+        # The session Nuclei is given is one this process signs in for, at the
+        # target's own rate and under the same policy as everything else.
+        client = ScopedHttpClient(
+            ctx,
+            rate_limiter=target_rate.limiter(target_id, rate),
+            halt_check=_halted,
+            auth=auth_session,
+            timeout=cfg.request_timeout_seconds,
+            user_agent=cfg.user_agent,
+            max_requests=_SESSION_ALLOWANCE,
+            **tsettings.client_options(),
+        )
+        try:
+            client.prepare()
+        except RequestBudgetExhausted as e:
+            raise RetestInconclusive(
+                f"signing in took more than the {_SESSION_ALLOWANCE} requests a retest allows it"
+            ) from e
+        finally:
+            client.close()
+
+    with _IN_FLIGHT_LOCK:
+        _IN_FLIGHT[target_id] += 1
+    try:
+        outcome = nuclei_retest.run(
+            db,
+            finding,
+            target,
+            ctx,
+            auth=auth_session,
+            prepare=sign_in if auth_session is not None else None,
+            extra_headers=dict(tsettings.extra_headers),
+            excluded_paths=tuple(tsettings.excluded_paths),
+            # Whole requests a second, and never more than a retest's own
+            # clock would allow the target.
+            rate_limit=max(1, min(tsettings.cap_engine_rate(cfg.nuclei_rate_limit), int(rate))),
+            request_timeout=cfg.request_timeout_seconds,
+            user_agent=cfg.user_agent,
+            halt_check=_halted,
+            release=db.commit if release else None,
+        )
+    except nuclei_retest.CouldNotLook as e:
+        if sent is not None:
+            sent.note_engine(e.outcome)
+        raise RetestInconclusive(str(e)) from e
+    finally:
+        with _IN_FLIGHT_LOCK:
+            _IN_FLIGHT[target_id] -= 1
+            if _IN_FLIGHT[target_id] <= 0:
+                del _IN_FLIGHT[target_id]
+    if sent is not None:
+        sent.note_engine(outcome)
+    return outcome.reproduced
+
+
 def _is_the_finding(tc: TestClass, seen: NormalizedFinding, finding: Finding) -> bool:
     """Whether what the check reported now is the finding being retested."""
     if seen.fingerprint == finding.fingerprint:
@@ -519,10 +628,17 @@ def _finish(
     reproduced: bool | None,
     reason: str,
     sent: Sent,
+    *,
+    verify: bool = False,
 ) -> dict[str, Any]:
     """Write the retest's verdict to the finding — unless somebody has decided
     about it meanwhile — and its own account of itself to the audit log, in
     one transaction.
+
+    ``verify`` is a look at a finding nobody has asked to have closed: the
+    verdict, when it was looked at and what was seen are written, and the
+    finding goes back to the status it had. Whether it is confirmed, or a
+    false positive, stays a person's decision.
 
     Under the finding's row lock, so that "meanwhile" has an order: a decision
     that got there first stands, and one that comes after judges the status
@@ -531,6 +647,8 @@ def _finish(
     belong to no scan, so no request log holds them). Returns that account."""
     verdict = "inconclusive" if reproduced is None else ("reproduced" if reproduced else "fixed")
     out: dict[str, Any] = {"verdict": verdict, "applied": False}
+    if verify:
+        out["verify"] = True
     if reason:
         out["reason"] = reason[:600]
     with sessionmaker() as db:
@@ -546,12 +664,17 @@ def _finish(
             now = datetime.now(UTC)
             finding.last_retest_at = now
             finding.retest_reproduced = reproduced
+            # This retest's, or none: what an earlier one saw is not this one's.
+            finding.retest_evidence = sent.proof
             if reproduced is None:
                 # No verdict: back to where it was, and say why where it is read.
                 finding.status = prior_status
                 finding.triage_note = _with_note(finding.triage_note, now, reason)
             else:
-                finding.status = FindingStatus.REOPENED if reproduced else FindingStatus.CLOSED
+                if verify:
+                    finding.status = prior_status
+                else:
+                    finding.status = FindingStatus.REOPENED if reproduced else FindingStatus.CLOSED
                 finding.triage_note = _without_note(finding.triage_note)
                 if reproduced:
                     finding.times_seen += 1
@@ -574,9 +697,12 @@ def _finish(
     return out
 
 
-def launch_retest(finding_id, prior_status: FindingStatus, sessionmaker, on_done=None):
+def launch_retest(
+    finding_id, prior_status: FindingStatus, sessionmaker, on_done=None, *, verify: bool = False
+):
     """Run a retest in the background. Sets REOPENED/CLOSED, or — with no
-    verdict — puts the finding back where it was with the reason.
+    verdict, or when asked only to ``verify`` — puts the finding back where it
+    was, with the reason or the verdict.
 
     ``on_done(finding_id, reproduced)`` is called when it is over, with the
     verdict that was written to the finding: None when there was none, and
@@ -607,7 +733,9 @@ def launch_retest(finding_id, prior_status: FindingStatus, sessionmaker, on_done
         applied = False
         try:
             applied = bool(
-                _finish(sessionmaker, finding_id, prior_status, reproduced, reason, sent)["applied"]
+                _finish(
+                    sessionmaker, finding_id, prior_status, reproduced, reason, sent, verify=verify
+                )["applied"]
             )
         except Exception:
             log.exception("could not record the retest of finding %s", finding_id)

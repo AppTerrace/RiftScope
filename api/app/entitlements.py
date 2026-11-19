@@ -655,6 +655,7 @@ HANDLER_GATED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/targets/{target_id}/scans"),
         ("POST", "/scans/{scan_id}/approve"),
         ("POST", "/findings/{finding_id}/retest"),
+        ("POST", "/findings/{finding_id}/verify"),
         ("POST", "/projects/{project_id}/targets"),
         ("POST", "/projects/{project_id}/targets/bulk"),
         ("POST", "/organizations"),

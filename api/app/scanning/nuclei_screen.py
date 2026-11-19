@@ -744,3 +744,35 @@ def screen(
             out.allowed_ids.append(found)
             taken.add(found)
     return out
+
+
+def find(templates_dir: str, wanted: str, **options: Any) -> tuple[bytes | None, str]:
+    """The one template with the id ``wanted``, as a run would be handed it.
+
+    Returns (its bytes, "") for the first file in the library's order that has
+    the id and may run — the one :func:`screen` hands over — or (None, why):
+    the reason the screen holds it back, or "" when no file in the library has
+    the id at all. ``options`` are :func:`judge`'s."""
+    needle = wanted.encode("utf-8", "replace")
+    why_not = ""
+    if not wanted:
+        return None, ""
+    for root, dirs, files in os.walk(templates_dir):
+        dirs.sort()
+        for name in sorted(files):
+            if not name.endswith(TEMPLATE_SUFFIXES):
+                continue
+            try:
+                data = _read(os.path.join(root, name))
+                if data is None or needle not in data:
+                    continue
+                text = data.decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if template_id(text) != wanted:
+                continue
+            why, _found = judge(text, **options)
+            if why is None:
+                return data, ""
+            why_not = why_not or why
+    return None, why_not

@@ -62,6 +62,13 @@ MAX_OUTPUT_LINE = 4 * 1024 * 1024
 # How much of what an engine wrote beside its results is kept: enough to say
 # why it failed.
 KEPT_OUTPUT_LINES = 400
+# A retest of one finding asks Nuclei for the request and the response too
+# (``raw``): a line may then hold a whole page, and so may be this long. How
+# much of each is kept, and of how many results.
+MAX_RAW_OUTPUT_LINE = 32 * 1024 * 1024
+MAX_KEPT_REQUEST = 4000
+MAX_KEPT_RESPONSE = 16_000
+MAX_EXCHANGES = 40
 
 # Characters that end a line, or that no URL holds: in a file of targets, one
 # address with any of them would read as more than one.
@@ -78,6 +85,30 @@ _NUCLEI_SEVERITY = {
     "critical": Severity.CRITICAL,
     "unknown": Severity.INFO,
 }
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """One result of a run that kept what was sent and answered (``raw``): the
+    request Nuclei made for a template and what came back, each cut to a
+    length that can be kept. ``matched`` is the template's own verdict; where
+    it did not match, this is the last request it made at that address."""
+
+    template: str  # ``template-id`` or ``template-id:matcher``, as a finding's param
+    matched: bool
+    matched_at: str = ""
+    request: str = ""
+    response: str = ""
+
+    @property
+    def status(self) -> int | None:
+        """The status the response begins with, or None when there is none to
+        read (no response was kept, or it is not one of HTTP's)."""
+        found = _STATUS_LINE.match(self.response)
+        return int(found.group(1)) if found else None
+
+
+_STATUS_LINE = re.compile(r"HTTP/\d(?:\.\d)? (\d{3})\b")
 
 
 @dataclass
@@ -107,6 +138,9 @@ class EngineResult:
     # Why a run that ended by itself still did not look at, or report,
     # everything it was to ("" = no sign of that).
     incomplete: str = ""
+    # With ``raw``: what was sent and answered, for each result Nuclei printed
+    # — the templates that matched, and those that did not.
+    exchanges: tuple[Exchange, ...] = ()
 
 
 class Addresses(list[str]):
@@ -233,8 +267,11 @@ class _NucleiOutput:
     """What Nuclei prints, read a line at a time as it arrives: results become
     findings, stats lines the run's counters, and nothing else is kept."""
 
-    def __init__(self, on_progress: Callable[[dict], None] | None) -> None:
+    def __init__(self, on_progress: Callable[[dict], None] | None, raw: bool = False) -> None:
         self.findings: list[RawFinding] = []
+        # With ``raw``: the request and response of each result, matched or not.
+        self.exchanges: list[Exchange] = []
+        self._raw = raw
         self.stats: dict[str, int] = {}
         self.dropped = 0  # results past MAX_NUCLEI_FINDINGS
         self.unread = 0  # result lines that could not be read
@@ -256,6 +293,13 @@ class _NucleiOutput:
             if self._on_progress is not None:
                 self._on_progress(stats)
         elif "info" in item or "template-id" in item:
+            # Asked to (-matcher-status), Nuclei also prints a result for a
+            # template that did not match. That is not a finding.
+            missed = item.get("matcher-status") is False
+            if self._raw and len(self.exchanges) < MAX_EXCHANGES:
+                self.exchanges.append(_exchange_of(item, matched=not missed))
+            if missed:
+                return
             if len(self.findings) >= MAX_NUCLEI_FINDINGS:
                 self.dropped += 1
                 return
@@ -288,6 +332,20 @@ def _stats_of(item: dict) -> dict[str, int]:
         with contextlib.suppress(ValueError):
             out[key] = int(str(item.get(key, "")).strip())
     return out
+
+
+def _exchange_of(item: dict, *, matched: bool) -> Exchange:
+    def kept(value: Any, most: int) -> str:
+        text = value if isinstance(value, str) else ""
+        return text if len(text) <= most else text[:most] + "\n…[cut]"
+
+    return Exchange(
+        template=_template_key(item),
+        matched=matched,
+        matched_at=_text(item.get("matched-at")),
+        request=kept(item.get("request"), MAX_KEPT_REQUEST),
+        response=kept(item.get("response"), MAX_KEPT_RESPONSE),
+    )
 
 
 _CWE = re.compile(r"CWE-?(\d+)", re.IGNORECASE)
@@ -375,11 +433,14 @@ class NucleiEngine(Engine):
         request_timeout: float | None = None,
         severities: tuple[str, ...] | None = None,
         allow_intrusive: bool = False,
+        raw: bool = False,
     ) -> list[str]:
         """``templates_dir``: a directory — as ``run`` passes it, the run's own
         copy of the screened templates (nuclei_screen.py). ``allow_intrusive``
         is the scan's two-key destructive authorization: only then are the
-        templates tagged intrusive not excluded.
+        templates tagged intrusive not excluded. ``raw`` is a retest's: the
+        request and the response stay in each result, and a template that did
+        not match is reported as well.
 
         Every flag here was run against Nuclei 3.11.1, the version the images
         pin, and does what its comment says. The CI smoke (.github/smoke-nuclei)
@@ -441,7 +502,15 @@ class NucleiEngine(Engine):
             # outputs (for findings only)", "-ot, -omit-template  omit encoded
             # template in the JSON, JSONL output". (A line still carries a
             # ``curl-command`` with the headers; it is not read either.)
-            "-omit-raw",
+            # A retest of one finding keeps them (``raw``): they are what shows
+            # a person that the finding is there, or what was answered instead.
+            # And it asks for a result where the template did not match too —
+            # `nuclei -h`: "-ms, -matcher-status  display match failure
+            # status" — which is how it learns what the target answered (seen
+            # with 3.11.1: one line for the template and address, with the
+            # last request made, ``"matcher-status": false`` and no
+            # ``matched-at``).
+            *(["-matcher-status"] if raw else ["-omit-raw"]),
             "-omit-template",
             # Periodic JSON stats lines: the request and template counts for coverage.
             "-stats",
@@ -489,7 +558,12 @@ class NucleiEngine(Engine):
         allow_unsafe_methods: bool = False,
         request_timeout: float | None = None,
         severity_floor: Severity | None = None,
+        raw: bool = False,
     ) -> EngineResult:
+        """``raw`` keeps what was sent and answered for each result
+        (:attr:`EngineResult.exchanges`), matched or not: a retest's, for a
+        library of one template — never a scan's, whose results would each
+        carry a page."""
         if not self.is_available():
             return EngineResult(self.engine, False, [], "nuclei is not installed on this host")
         if not templates_dir:
@@ -578,6 +652,7 @@ class NucleiEngine(Engine):
                         request_timeout=request_timeout,
                         severities=severities,
                         allow_intrusive=allow_unsafe_methods,
+                        raw=raw,
                     ),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -599,7 +674,7 @@ class NucleiEngine(Engine):
             except OSError as e:
                 return EngineResult(self.engine, True, [], f"nuclei failed to start: {e}", **held)
 
-            output = _NucleiOutput(on_progress)
+            output = _NucleiOutput(on_progress, raw)
             # Results are read as they are printed and only the end of the
             # rest is kept: an hour of output is not held to be parsed after.
             _stdout, stderr, stopped = _wait(
@@ -610,7 +685,7 @@ class NucleiEngine(Engine):
                 group=True,
                 on_stdout_line=output.line,
                 keep_lines=KEPT_OUTPUT_LINES,
-                max_line=MAX_OUTPUT_LINE,
+                max_line=MAX_RAW_OUTPUT_LINE if raw else MAX_OUTPUT_LINE,
             )
 
         stats = output.stats
@@ -660,6 +735,7 @@ class NucleiEngine(Engine):
             stopped == "timeout",
             errors=stats.get("errors"),
             incomplete="; ".join(gaps),
+            exchanges=tuple(output.exchanges),
             **ran,
             **held,
         )
