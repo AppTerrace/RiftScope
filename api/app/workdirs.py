@@ -19,12 +19,12 @@ import tempfile
 
 log = logging.getLogger("riftscope.workdirs")
 
-_NAME_RE = re.compile(r"^rs-(nuclei|zap|decompile)-(\d+)-")
+_NAME_RE = re.compile(r"^rs-(nuclei|zap|decompile|render)-(\d+)-")
 
 
 def prefix(kind: str) -> str:
     """The ``prefix`` of a working directory of this process (``kind`` is
-    nuclei, zap or decompile)."""
+    nuclei, zap, decompile or render)."""
     return f"rs-{kind}-{os.getpid()}-"
 
 

@@ -317,6 +317,29 @@ approved scan, a schedule) is checked again when it starts.
     finding was seen again and what was answered, and leaves the finding
     open — confirming it, or marking it a false positive, stays a person's
     decision;
+- **Rendering crawl** *(done)*: a crawl can open each page in Chromium too
+  (`api/app/scanning/render.py`, `render_page.cjs`), so a single-page
+  application's links and the calls its scripts make to its own API are found
+  — with their parameter names, which the checks then probe. Chromium has no
+  way out of its own: every request a page makes is intercepted, asked of the
+  scan's client (same origin, GET/HEAD/OPTIONS, excluded paths, the rate, the
+  request budget), and only then made through the scope proxy and logged. A
+  redirect is asked about hop by hop. Nothing is clicked; scripts from other
+  hosts are not fetched. The target's scripts run in a browser inside the
+  scanner — see `deploy/README.md`, "Rendering crawl", for its sandbox.
+- **Injection probes** *(done)*: the parameters a page is *known* to take —
+  its address's, its forms' and links', those a crawl saw requested — are each
+  sent a multiplication in template syntax (server-side template injection), a
+  line break (response header injection), and, where the parameter names a
+  file, a climbing path to `/etc/passwd` and `win.ini` (path traversal). GET
+  only; one line of the file is kept as evidence
+  (`api/app/scanning/active_probes.py`).
+- **Out-of-band check** *(done)*: parameters that name an address, and two
+  request headers, are handed an address of RiftScope's **callback listener**
+  (`api/app/oast`, `python -m app.oast`); a request arriving there shows
+  server-side request forgery that the response itself never would. Planned
+  only while `RS_OAST_PUBLIC_URL` is set and the listener is running; HTTP
+  only, no DNS (`deploy/README.md`, "Callback listener").
 - **Authenticated scanning** *(done)*: a target's owner can give the scanner
   credentials so it reaches the target's authenticated surface, not just what a
   logged-out visitor sees. Four shapes (`api/app/scanning/auth.py`): a static

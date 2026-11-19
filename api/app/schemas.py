@@ -469,6 +469,10 @@ class ScanStartIn(BaseModel):
     # per-page checks then run on every page it discovers. Not for Focus scans,
     # whose scope is the approved functions.
     crawl: bool = False
+    # With a crawl: also render each page in a browser, so that links and
+    # requests a page only makes from its scripts are found (a single-page
+    # app). Honored only when a browser is installed; ignored without a crawl.
+    render: bool = False
     # Opt in to a port scan of the target's host (its network services).
     # Honored only when the project's Rules of Engagement authorize one;
     # rejected otherwise at scan creation. A target that is a network range

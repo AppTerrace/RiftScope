@@ -276,6 +276,8 @@ export type TestClass =
   | "api_exposure"
   | "client_scripts"
   | "host_header"
+  | "injection_probes"
+  | "out_of_band"
   | "host_discovery"
   | "network_services"
   | "nuclei"

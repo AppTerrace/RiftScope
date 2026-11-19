@@ -152,6 +152,15 @@ jobs:
           # templates the screen holds back send nothing, and the header and
           # User-Agent it is given in a file arrive.
           docker compose exec -T worker python - < .github/smoke-nuclei/check_nuclei.py
+      - name: The worker renders a page in Chromium
+        run: |
+          # The image's own Node, Playwright and Chromium, as its service user,
+          # started by RiftScope's Renderer against a single-page application in
+          # the same container (.github/smoke-render): the script's requests are
+          # seen, the server receives only what the scan admitted, and Chromium
+          # itself reaches nothing. Without its sandbox: this container allows
+          # no user namespaces, which is the case RS_RENDER_NO_SANDBOX is for.
+          docker compose exec -T -e RS_RENDER_NO_SANDBOX=true worker python - < .github/smoke-render/check_render.py
       - name: Tear down
         if: always()
         run: docker compose down -v

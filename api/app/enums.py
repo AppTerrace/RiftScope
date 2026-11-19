@@ -122,6 +122,12 @@ class TestClass(StrEnum):
     # The scripts a page loads: outdated libraries, credentials, source maps.
     CLIENT_SCRIPTS = "client_scripts"
     HOST_HEADER = "host_header"  # links built from a forwarded-host header
+    # The parameters a page is known to take (app/scanning/active_probes.py):
+    # template injection, header injection, path traversal.
+    INJECTION_PROBES = "injection_probes"
+    # …and what only shows somewhere else: an address handed to the target
+    # and fetched by it (server-side request forgery), heard by app/oast.
+    OUT_OF_BAND = "out_of_band"
     NUCLEI = "nuclei"
     ZAP = "zap"
     # The network around the application (app/scanning/netscan.py): which
@@ -153,6 +159,8 @@ BASELINE_TEST_CLASSES = (
     TestClass.API_EXPOSURE,
     TestClass.CLIENT_SCRIPTS,
     TestClass.HOST_HEADER,
+    TestClass.INJECTION_PROBES,
+    TestClass.OUT_OF_BAND,
 )
 
 

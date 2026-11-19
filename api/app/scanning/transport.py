@@ -1611,6 +1611,45 @@ class ScopedHttpClient:
     ) -> ScopedResponse:
         return self.request("GET", url, headers, max_body=max_body)
 
+    def admit(self, method: str, url: str) -> tuple[str, dict[str, str], str]:
+        """Vet a request that something else will send for this scan — the
+        browser of a rendering crawl (app/scanning/render.py) — as one of the
+        client's own is vetted, and count it as one.
+
+        Everything :meth:`request` asks before it sends is asked here: the
+        kill switch, a logout or state-changing link, the method (GET, HEAD
+        and OPTIONS only: a page's own scripts do not get the destructive
+        authorization), the excluded paths, the egress policy, the request
+        budget, and the target's rate. Returns (the URL to send, the headers
+        the scan adds — the target's extra ones and the session —, the URL as
+        it is logged); raises as :meth:`request` does when the request may
+        not be sent. Whoever sends it then says how it ended (:meth:`settle`)."""
+        method = method.upper()
+        self._halt_guard()
+        skip = self.would_skip(url)
+        if skip is not None and skip != "excluded path":
+            said = "logout link skipped" if skip == "logout link" else ACTION_LINK_SKIPPED
+            self._record(RequestRecord(self._scrub(url), method, False, None, [said]))
+            raise EgressDenied(url, [skip])
+        if method not in SAFE_METHODS:
+            raise NonDestructiveViolation(f"{method} is not a request a rendered page may send")
+        send_url, headers = self._decorate(url, None)
+        _ips, logged_url = self._vet(send_url, method)
+        return send_url, headers, logged_url
+
+    def settle(
+        self,
+        logged_url: str,
+        method: str,
+        status: int | None,
+        elapsed_ms: int | None = None,
+        error: str = "",
+    ) -> None:
+        """Write down how an admitted request ended: its status, or why it
+        got no answer."""
+        reasons = [self._scrub(error)[:200]] if error and status is None else []
+        self._record(RequestRecord(logged_url, method.upper(), True, status, reasons, elapsed_ms))
+
     def tls_probe(
         self,
         url: str,

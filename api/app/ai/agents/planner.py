@@ -31,6 +31,7 @@ from app.gate import (
     assert_actionable,
 )
 from app.models import CatalogFunction, Finding, Scan, Target
+from app.oast import tokens as oast_tokens
 from app.rbac import Permission
 from app.scanning import killswitch, plan_basis, wordlists
 from app.scanning import settings as scan_settings
@@ -178,6 +179,7 @@ class PlannerAgent(Agent):
             scoped,
             wordlists=wordlists.load(db),
             settings=scan_settings.load(db),
+            oob_available=bool(oast_tokens.public_url()),
         )
         if not plan.test_classes:
             raise AgentError(

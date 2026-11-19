@@ -48,6 +48,7 @@ from sqlalchemy import ColumnElement, and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit, suppressions, triage
+from app.db import get_sessionmaker
 from app.enums import (
     BASELINE_TEST_CLASSES,
     NETWORK_TEST_CLASSES,
@@ -62,7 +63,9 @@ from app.enums import (
     TestClass,
 )
 from app.models import Finding, Project, Scan, ScanLiveProgress, ScanRequest, Target
+from app.oast import session as oob_session
 from app.scanning import (
+    active_probes,
     api_attacks,
     checks,
     cve_feed,
@@ -73,6 +76,7 @@ from app.scanning import (
     killswitch,
     netscan,
     nuclei,
+    render,
     target_settings,
     wordlists,
 )
@@ -1110,6 +1114,13 @@ def _run_scan(
         # range as the target has it (which is also what the policy allows).
         ports=tuple(int(p) for p in scan.plan.get("ports") or ()),
         network=target.base_url if target.type == TargetType.NETWORK_RANGE else "",
+        # Addresses of the callback listener to hand the target, when the plan
+        # has the out-of-band check and a callback address is (still) set.
+        oob=(
+            oob_session.from_database(get_sessionmaker(), halted=halted_now)
+            if TestClass.OUT_OF_BAND in baseline_classes
+            else None
+        ),
     )
     nuclei_templates_dir: str | None = None
     if any(t == TestClass.NUCLEI for t in engine_classes):
@@ -1209,6 +1220,7 @@ def _run_scan(
     # crawl is scope-checked, rate-limited, budgeted and logged like a check,
     # and a page it read is not fetched again by the header-reading checks.
     crawler: Crawler | None = None
+    renderer: render.Renderer | None = None
     crawl_requests = 0
     crawl_detail = ""
     if scan.plan.get("crawl"):
@@ -1217,6 +1229,34 @@ def _run_scan(
         def crawl_progress(pages: int) -> None:
             _touch(scan_id, pages=pages)
 
+        if scan.plan.get("crawl_render"):
+            # The crawl's pages are opened in a browser too. It is started
+            # when the crawl begins, and stopped however the run ends.
+            renderer = render.Renderer(
+                client,
+                target.base_url,
+                user_agent=user_agent,
+                verify_tls=not tsettings.accept_invalid_certificate,
+                halt_check=halted_now,
+                request_timeout=timeout,
+            )
+            cleanup.callback(renderer.close)
+
+        def rendered(url: str) -> render.Rendered | None:
+            """One page as the browser shows it. A browser that breaks is the
+            end of rendering, not of the crawl."""
+            if renderer is None:
+                return None
+            try:
+                return renderer.render(url)
+            except (ScanHalted, RequestBudgetExhausted):
+                raise
+            except Exception as e:
+                log.exception("rendering failed in scan %s", scan_id)
+                renderer.stats.error = f"{type(e).__name__}: {str(e)[:200]}"
+                renderer.close()
+                return None
+
         crawler = Crawler(
             target.base_url,
             lambda url: checks._page(client, url, check_ctx),
@@ -1224,6 +1264,7 @@ def _run_scan(
             max_depth=int(scan.plan.get("crawl_max_depth", d.crawl_max_depth)),
             skip=client.would_skip,
             on_page=crawl_progress,
+            render=rendered if renderer is not None else None,
         )
     # Per-page contexts: the scan's own, plus the parameter names the crawl saw
     # on that page added to its reflection and redirect probes.
@@ -1237,6 +1278,9 @@ def _run_scan(
             wl = check_ctx.wordlists
             page_contexts[path] = replace(
                 check_ctx,  # the page cache is carried over, not copied
+                # What the crawl saw this page take: the active probes ask
+                # about these names, not about a list.
+                found_params=tuple(found),
                 wordlists=replace(
                     wl,
                     reflection_params=(
@@ -1274,6 +1318,10 @@ def _run_scan(
         for page in crawler.checkable() if crawler is not None else ():
             given.append(page.url)
             for rf in checks.iter_check(tc, client, page.url, context_for(page.path)):
+                raw_pairs.append((rf, None))
+        if tc == TestClass.OUT_OF_BAND:
+            # The last probe is given its time to be answered, once per run.
+            for rf in active_probes.settle(check_ctx):
                 raw_pairs.append((rf, None))
 
     def attack_pages() -> Iterator[tuple[str, uuid.UUID | None]]:
@@ -1318,6 +1366,12 @@ def _run_scan(
             before = client.request_count
             crawl_state = stage.DONE
             try:
+                if renderer is not None:
+                    try:
+                        renderer.start()
+                    except render.RenderUnavailable as e:
+                        renderer.stats.error = str(e)
+                        crawler._render = None
                 crawler.run()
             except RequestBudgetExhausted as e:
                 budget_spent = True
@@ -1335,6 +1389,12 @@ def _run_scan(
                 partial.append("the crawl failed")
             finally:
                 crawl_requests = client.request_count - before
+                if renderer is not None:
+                    # The browser is not kept past the crawl.
+                    renderer.close()
+                    crawl_detail = "; ".join(p for p in (crawl_detail, renderer.stats.note()) if p)
+                    if renderer.stats.error:
+                        partial.append("the crawl's pages were not all rendered in a browser")
                 stages.end(
                     stage.CRAWL_KEY, crawl_state, requests=crawl_requests, detail=crawl_detail
                 )
@@ -1708,6 +1768,8 @@ def _run_scan(
             # The page cap was reached with links still unvisited.
             "truncated": crawler.truncated,
             "skipped": dict(crawler.skipped),
+            # A rendering crawl: how many pages a browser opened.
+            **({"rendered": renderer.stats.pages} if renderer is not None else {}),
         }
 
     requests_blocked = sum(1 for r in client.records if not r.allowed)

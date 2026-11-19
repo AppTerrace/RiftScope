@@ -1,0 +1,532 @@
+"""A crawl that renders: the pages a browser shows, not only the ones the
+HTML names.
+
+A single-page application's first answer is a shell: its links, and the
+requests it makes to its own API, exist only once its scripts have run. The
+plain crawl (app/scanning/crawl.py) reads addresses out of markup and sees
+none of that. With this, each page the crawl fetches is also opened in
+Chromium, and what the *rendered* page links to, the fields of its forms, and
+the requests its scripts made are handed back to the crawl as links — and the
+parameter names among them to the checks.
+
+What is sent is decided here, not in the page:
+
+  - The browser (app/scanning/render_page.cjs) intercepts every request the
+    page makes and sends none by itself. One to another origin, one that is
+    not GET, HEAD or OPTIONS, an image, a font, a stylesheet or a media file
+    is dropped there. For each of the others it asks this process, and the
+    answer is :meth:`ScopedHttpClient.admit`'s: the scan's kill switch, its
+    excluded paths, logout and state-changing links, the egress policy, the
+    request budget and the target's rate bind a page's script as they bind a
+    check. A redirect is asked about hop by hop.
+  - Every request so admitted is written to the scan's request log and counts
+    against its budget; a page may make :data:`MAX_REQUESTS_PER_PAGE` at most,
+    which is what the plan's estimate allows for.
+  - Chromium itself has no way out. The one proxy it is given accepts a
+    connection and closes it (:class:`_DeadEnd`): what a browser asks for on
+    its own — a favicon, a WebSocket, a prefetch — ends there and is counted.
+    The requests that were admitted are made by the script that drives it,
+    through the scope proxy, and their answers handed to the page.
+
+What it does not do: click. A view that only appears after a button is
+pressed is not found. Scripts a page loads from another host are not fetched
+(that host is out of scope), so a page that needs one does not come up; how
+many were held back is in the crawl's account of itself.
+
+The pages are the target's, and they run in a browser inside the scanner.
+Chromium's sandbox is kept unless ``RS_RENDER_NO_SANDBOX`` says otherwise; in
+a container that does not allow it the browser does not start, and the crawl
+goes on without rendering and says why.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import queue
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlsplit
+
+from app import workdirs
+from app.config import get_settings
+from app.scanning.proxy_thread import ProxyThread
+from app.scanning.transport import (
+    EgressDenied,
+    NonDestructiveViolation,
+    RequestBudgetExhausted,
+    ScanHalted,
+    ScopedHttpClient,
+    url_port,
+)
+
+log = logging.getLogger("riftscope.render")
+
+_SCRIPT = os.path.join(os.path.dirname(__file__), "render_page.cjs")
+
+# The most one rendered page may send (the plan's estimate counts this), and
+# how many of its fragment routes (#/users) are opened.
+MAX_REQUESTS_PER_PAGE = 40
+MAX_HASH_ROUTES = 6
+# Times, in seconds: for the document to load, for its requests to die down,
+# for a route's, and — the outer bound — for one page start to finish.
+PAGE_TIMEOUT = 20.0
+SETTLE = 2.5
+ROUTE_SETTLE = 1.5
+PAGE_DEADLINE = PAGE_TIMEOUT + SETTLE + MAX_HASH_ROUTES * (ROUTE_SETTLE + 0.5) + 15.0
+START_TIMEOUT = 40.0
+
+
+class _DeadEnd:
+    """The proxy Chromium is given: it accepts a connection, counts it and
+    closes it. Nothing the browser sends by itself goes anywhere."""
+
+    def __init__(self) -> None:
+        self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.listen(64)
+        self.port = self._socket.getsockname()[1]
+        self.attempts = 0
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def __enter__(self) -> _DeadEnd:
+        self._thread.start()
+        return self
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                conn, _peer = self._socket.accept()
+            except OSError:
+                return  # closed
+            self.attempts += 1
+            with contextlib.suppress(OSError):
+                conn.close()
+
+    def __exit__(self, *exc: object) -> None:
+        with contextlib.suppress(OSError):
+            self._socket.close()
+
+
+class RenderUnavailable(Exception):
+    """The browser could not be started. Says why, for the crawl's account."""
+
+
+def available() -> bool:
+    """Whether a rendering crawl can be asked for on this host: Node and the
+    script are there. (Whether Chromium starts is known when it is tried.)"""
+    return shutil.which("node") is not None and os.path.exists(_SCRIPT)
+
+
+@dataclass
+class Rendered:
+    """What one rendered page showed."""
+
+    url: str
+    final_url: str = ""
+    status: int | None = None
+    links: list[str] = field(default_factory=list)
+    # (method, action, field names) of each form.
+    forms: list[tuple[str, str, list[str]]] = field(default_factory=list)
+    # (method, url, resource type) of each request the page made and was
+    # allowed: its scripts' calls to the application's own API among them.
+    requests: list[tuple[str, str, str]] = field(default_factory=list)
+    error: str = ""
+
+
+@dataclass
+class RenderStats:
+    pages: int = 0
+    failed: int = 0
+    requests: int = 0
+    refused: int = 0  # asked for, and not allowed by the scan's client
+    writes: int = 0  # POST, PUT, …: never sent
+    off_origin: int = 0
+    off_origin_scripts: int = 0
+    over_cap: int = 0
+    routes: int = 0
+    # What Chromium tried to fetch by itself, past the interception: none of
+    # it was sent.
+    unasked: int = 0
+    error: str = ""  # why rendering stopped ("" = it did not)
+
+    def note(self) -> str:
+        """One sentence for the crawl's stage."""
+        if self.error and not self.pages:
+            return f"pages were not rendered — {self.error}"
+        parts = [f"{self.pages} page(s) rendered in a browser ({self.requests} request(s))"]
+        held = []
+        if self.writes:
+            held.append(f"{self.writes} that would change something (POST, PUT, …)")
+        if self.off_origin:
+            scripts = (
+                f", {self.off_origin_scripts} of them scripts a page may need to come up"
+                if self.off_origin_scripts
+                else ""
+            )
+            held.append(f"{self.off_origin} to other hosts{scripts}")
+        if self.refused:
+            held.append(f"{self.refused} the scan's own rules refuse")
+        if self.over_cap:
+            held.append(f"{self.over_cap} past a page's allowance of {MAX_REQUESTS_PER_PAGE}")
+        if self.unasked:
+            held.append(f"{self.unasked} the browser tried by itself (a favicon, a socket)")
+        if held:
+            parts.append("requests the pages wanted and were not sent: " + ", ".join(held))
+        if self.failed:
+            parts.append(f"{self.failed} page(s) did not render")
+        if self.error:
+            parts.append(f"rendering stopped — {self.error}")
+        return "; ".join(parts)
+
+
+def _environment(home: str, tmp: str) -> dict[str, str]:
+    """What the browser is started with: nothing of this process's own
+    environment but what Node needs to find Playwright and Chromium. The pages
+    it opens are the target's; the database address and the secret key are not
+    for a process that runs them."""
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": home,
+        "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+        "XDG_CACHE_HOME": os.path.join(home, ".cache"),
+        "LANG": "C.UTF-8",
+        "TMPDIR": tmp,
+    }
+    for name in ("NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH"):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    return env
+
+
+def _cookies_of(headers: dict[str, str]) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for name, value in headers.items():
+        if name.lower() != "cookie":
+            continue
+        for part in value.split(";"):
+            key, sep, val = part.strip().partition("=")
+            if sep and key:
+                out.append({"name": key, "value": val})
+    return out
+
+
+class Renderer:
+    """One browser for one crawl. :meth:`start` it, :meth:`render` pages,
+    :meth:`close` it — however the crawl ends."""
+
+    def __init__(
+        self,
+        client: ScopedHttpClient,
+        base_url: str,
+        *,
+        user_agent: str,
+        verify_tls: bool = True,
+        halt_check: Callable[[], bool] | None = None,
+        request_timeout: float = 10.0,
+    ) -> None:
+        self.client = client
+        self.base_url = base_url
+        parts = urlsplit(base_url)
+        self._origin = (parts.scheme.lower(), (parts.hostname or "").lower(), url_port(base_url))
+        self.user_agent = user_agent
+        self.verify_tls = verify_tls
+        self.halt_check = halt_check
+        self.request_timeout = request_timeout
+        self.stats = RenderStats()
+        self.proxied = 0
+        self._proc: subprocess.Popen | None = None
+        self._messages: queue.Queue[dict | None] = queue.Queue()
+        self._stderr: deque[str] = deque(maxlen=40)
+        self._cleanup = contextlib.ExitStack()
+        # Requests admitted and not yet reported back: id -> (url as logged, method, started).
+        self._open: dict[int, tuple[str, str, float]] = {}
+        self._dead = False
+        self._proxy: Any = None
+        self._dead_end: _DeadEnd | None = None
+
+    # ── the process ──────────────────────────────────────────────────────────
+
+    def start(self) -> None:
+        node = shutil.which("node")
+        if node is None or not os.path.exists(_SCRIPT):
+            raise RenderUnavailable("Node or the rendering script is not installed on this host")
+        settings = get_settings()
+        try:
+            work = self._cleanup.enter_context(
+                tempfile.TemporaryDirectory(prefix=workdirs.prefix("render"))
+            )
+            home, tmp = os.path.join(work, "home"), os.path.join(work, "tmp")
+            os.mkdir(home, 0o700)
+            os.mkdir(tmp, 0o700)
+            proxy = self._cleanup.enter_context(
+                ProxyThread(
+                    self.client.ctx,
+                    halt_check=self.halt_check,
+                    excluded_paths=self.client.excluded_paths,
+                )
+            )
+            self._proxy = proxy
+            self._dead_end = self._cleanup.enter_context(_DeadEnd())
+            _url, headers = self.client._decorate(self.base_url, None)
+            config = {
+                "origin": self.base_url,
+                "proxy": proxy.proxy_url,
+                "deadProxy": self._dead_end.url,
+                "userAgent": self.user_agent,
+                "ignoreHTTPSErrors": not self.verify_tls,
+                "cookies": _cookies_of(headers),
+                "noSandbox": bool(settings.render_no_sandbox),
+                "chromiumPath": os.environ.get("RS_CHROMIUM_PATH", ""),
+                "pageTimeoutMs": int(PAGE_TIMEOUT * 1000),
+                "requestTimeoutMs": int(max(1.0, self.request_timeout) * 1000),
+                "settleMs": int(SETTLE * 1000),
+                "routeSettleMs": int(ROUTE_SETTLE * 1000),
+                "maxRequestsPerPage": MAX_REQUESTS_PER_PAGE,
+                "maxHashRoutes": MAX_HASH_ROUTES,
+            }
+            # The session's cookies are in it: this user's alone.
+            config_path = os.path.join(work, "config.json")
+            fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(config, fh)
+            self._proc = subprocess.Popen(  # noqa: S603  (fixed argv, no shell)
+                [node, _SCRIPT, config_path],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=_environment(home, tmp),
+                cwd=work,
+                start_new_session=True,
+            )
+        except RenderUnavailable:
+            self.close()
+            raise
+        except Exception as e:
+            self.close()
+            raise RenderUnavailable(f"the browser could not be started ({e})") from e
+        threading.Thread(target=self._read_stdout, daemon=True).start()
+        threading.Thread(target=self._read_stderr, daemon=True).start()
+        first = self._next(START_TIMEOUT)
+        if first is None or not first.get("ready"):
+            why = (first or {}).get("fatal") or self._last_error() or "it gave no sign of life"
+            self.close()
+            hint = (
+                " — its sandbox may not be allowed in this container: allow user namespaces, "
+                "or set RS_RENDER_NO_SANDBOX=true to run it without"
+                if "sandbox" in why.lower() and not settings.render_no_sandbox
+                else ""
+            )
+            raise RenderUnavailable(f"Chromium did not start: {why[:400]}{hint}")
+
+    def _read_stdout(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stdout is None:
+            return
+        try:
+            for line in proc.stdout:
+                line = line.strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(message, dict):
+                    self._messages.put(message)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._messages.put(None)  # the process has gone quiet for good
+
+    def _read_stderr(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stderr is None:
+            return
+        with contextlib.suppress(OSError, ValueError):
+            for line in proc.stderr:
+                if line.strip():
+                    self._stderr.append(line.strip()[:300])
+
+    def _last_error(self) -> str:
+        return " | ".join(list(self._stderr)[-3:])
+
+    def _next(self, timeout: float) -> dict | None:
+        try:
+            return self._messages.get(timeout=max(0.05, timeout))
+        except queue.Empty:
+            return None
+
+    def _send(self, message: dict) -> None:
+        proc = self._proc
+        if proc is None or proc.stdin is None:
+            return
+        with contextlib.suppress(OSError, ValueError):
+            proc.stdin.write(json.dumps(message) + "\n")
+            proc.stdin.flush()
+
+    def close(self) -> None:
+        """Stop the browser and everything it started; write down the requests
+        it was allowed and never reported on."""
+        proc, self._proc = self._proc, None
+        self._dead = True
+        if proc is not None:
+            with contextlib.suppress(OSError, ValueError):
+                if proc.stdin is not None:
+                    proc.stdin.write('{"cmd":"quit"}\n')
+                    proc.stdin.flush()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(proc.pid, sig)
+                    try:
+                        proc.wait(timeout=3)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+            # A browser that outlived Node is in the same process group.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                with contextlib.suppress(Exception):
+                    if stream is not None:
+                        stream.close()
+        for logged, method, _started in self._open.values():
+            self.client.settle(logged, method, None, error="the browser was stopped")
+        self._open.clear()
+        if self._dead_end is not None:
+            self.stats.unasked = self._dead_end.attempts
+        if self._proxy is not None:
+            # Connections the scope proxy opened for the admitted requests.
+            self.proxied = int(getattr(self._proxy, "allowed", 0) or 0)
+        self._cleanup.close()
+
+    # ── one page ─────────────────────────────────────────────────────────────
+
+    def _same_origin(self, url: str) -> bool:
+        try:
+            parts = urlsplit(url)
+            return (
+                parts.scheme.lower(),
+                (parts.hostname or "").lower(),
+                url_port(url),
+            ) == self._origin
+        except ValueError:
+            return False
+
+    def _answer(self, message: dict) -> None:
+        """Decide one request the page wants to make."""
+        ident = message.get("ask")
+        url, method = str(message.get("url") or ""), str(message.get("method") or "GET")
+        if not self._same_origin(url):
+            self.stats.off_origin += 1
+            self._send({"answer": ident, "allow": False})
+            return
+        try:
+            send_url, headers, logged = self.client.admit(method, url)
+        except (EgressDenied, NonDestructiveViolation):
+            self.stats.refused += 1
+            self._send({"answer": ident, "allow": False})
+            return
+        except (ScanHalted, RequestBudgetExhausted):
+            self._send({"answer": ident, "allow": False})
+            raise
+        if isinstance(ident, int):
+            self._open[ident] = (logged, method, time.monotonic())
+        self.stats.requests += 1
+        self._send({"answer": ident, "allow": True, "url": send_url, "headers": headers})
+
+    def _done(self, message: dict) -> None:
+        opened = self._open.pop(message.get("done"), None)  # type: ignore[arg-type]
+        if opened is None:
+            return
+        logged, method, started = opened
+        status = message.get("status")
+        self.client.settle(
+            logged,
+            method,
+            status if isinstance(status, int) else None,
+            int((time.monotonic() - started) * 1000),
+            error=str(message.get("error") or "no answer"),
+        )
+
+    def render(self, url: str) -> Rendered | None:
+        """Open ``url`` in the browser and say what the rendered page shows.
+        None once the browser has failed (:attr:`stats` says why). Raises what
+        the scan's client raises when the run is halted or its budget spent."""
+        if self._dead or self._proc is None:
+            return None
+        self._send({"cmd": "render", "url": url})
+        deadline = time.monotonic() + PAGE_DEADLINE
+        try:
+            while True:
+                message = self._next(deadline - time.monotonic())
+                if message is None:
+                    gone = self._proc is None or self._proc.poll() is not None
+                    self.stats.error = (
+                        f"the browser ended unexpectedly ({self._last_error()[:200]})"
+                        if gone
+                        else f"a page took longer than {PAGE_DEADLINE:.0f} s to render"
+                    )
+                    self.close()
+                    return None
+                if "ask" in message:
+                    self._answer(message)
+                elif "done" in message:
+                    self._done(message)
+                elif "result" in message:
+                    return self._rendered(url, message["result"])
+        except (ScanHalted, RequestBudgetExhausted):
+            self.close()
+            raise
+
+    def _rendered(self, url: str, result: Any) -> Rendered:
+        if not isinstance(result, dict):
+            result = {}
+        out = Rendered(url=url, final_url=str(result.get("final_url") or url))
+        status = result.get("status")
+        out.status = status if isinstance(status, int) else None
+        out.error = str(result.get("error") or "")[:300]
+        out.links = [str(u) for u in result.get("links") or [] if isinstance(u, str)][:3000]
+        out.links += [str(u) for u in result.get("redirects") or [] if isinstance(u, str)][:50]
+        for form in result.get("forms") or []:
+            if isinstance(form, dict) and isinstance(form.get("action"), str):
+                fields = [str(f) for f in form.get("fields") or [] if isinstance(f, str)][:50]
+                out.forms.append((str(form.get("method") or "GET").upper(), form["action"], fields))
+        for request in result.get("requests") or []:
+            if isinstance(request, dict) and isinstance(request.get("url"), str):
+                out.requests.append(
+                    (
+                        str(request.get("method") or "GET").upper(),
+                        request["url"],
+                        str(request.get("type") or ""),
+                    )
+                )
+        self.stats.pages += 1
+        self.stats.failed += bool(out.error)
+        self.stats.routes += int(result.get("routes") or 0)
+        self.stats.writes += int(result.get("writes_total") or 0)
+        self.stats.off_origin += int(result.get("off_origin") or 0)
+        self.stats.off_origin_scripts += int(result.get("off_origin_scripts") or 0)
+        self.stats.over_cap += int(result.get("over_cap") or 0)
+        return out

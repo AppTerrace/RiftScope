@@ -17,7 +17,11 @@ def test_planner_profiles_and_intensity(make_target) -> None:
     assert len(quick.test_classes) == 9
     full = build_plan(ScanProfile.FULL, ScanIntensity.THOROUGH, t)
     assert full.severity_floor == Severity.INFO
-    assert len(full.test_classes) == 17  # thorough adds active probes + enumeration
+    # Thorough adds the active probes and enumeration. The out-of-band check
+    # is the nineteenth, and is only planned where a callback address is set.
+    assert len(full.test_classes) == 18
+    with_callback = build_plan(ScanProfile.FULL, ScanIntensity.THOROUGH, t, oob_available=True)
+    assert len(with_callback.test_classes) == 19
     # passive is a strict subset of thorough, which probes strictly more.
     assert set(quick.test_classes) < set(full.test_classes)
     assert full.estimated_requests > quick.estimated_requests

@@ -18,11 +18,12 @@ from dataclasses import dataclass
 from dataclasses import field as dc_field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 from app import secret_patterns
 from app.enums import Confidence, Severity, TestClass
-from app.scanning import jslibs, markup, netscan, reflection
+from app.scanning import active_probes, jslibs, markup, netscan, reflection
 from app.scanning.actions import action_word
 from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveFeed, CveHit
@@ -132,6 +133,17 @@ class CheckContext:
     ports: tuple[int, ...] = ()
     network: str = ""
     discovered: dict[str, list[str]] = dc_field(default_factory=dict, compare=False)
+    # The parameter names this page is known to take, beyond those it shows
+    # itself: what a crawl saw (a link, a form, a request the rendered page
+    # made), or — in a retest — the finding's own. The active probes
+    # (active_probes.py) ask about these and the page's own, not about a list.
+    found_params: tuple[str, ...] = ()
+    # The run's out-of-band session (app/oast/session.py): addresses to hand
+    # the target and what was heard at them. None: no callback is configured.
+    oob: Any = dc_field(default=None, compare=False)
+    # The addresses the target's host answered from, for telling whether a
+    # callback came from the target itself.
+    target_ips: set[str] = dc_field(default_factory=set, compare=False)
 
 
 # How often a page that does not answer is asked for in one run (the planner's
@@ -3336,6 +3348,8 @@ CHECKS = {
     TestClass.API_EXPOSURE: check_api_exposure,
     TestClass.CLIENT_SCRIPTS: check_client_scripts,
     TestClass.HOST_HEADER: check_host_header,
+    TestClass.INJECTION_PROBES: active_probes.check_injection_probes,
+    TestClass.OUT_OF_BAND: active_probes.check_out_of_band,
 }
 
 

@@ -212,6 +212,23 @@ export function ScanRecipeFields({
         </span>
       </div>
 
+      <div className="flex items-center gap-2 text-sm text-fg">
+        <Switch
+          checked={value.options.render === true}
+          onCheckedChange={(render) => {
+            // Stored as an option, like the crawl it belongs to; absent means off.
+            const rest = Object.fromEntries(Object.entries(value.options).filter(([k]) => k !== "render"));
+            set({ options: render ? { ...rest, render: true } : rest });
+          }}
+          disabled={value.profile === "focus" || value.options.crawl !== true}
+          aria-label="Render pages in a browser"
+        />
+        <span>Render pages in a browser</span>
+        <span className="text-xs text-fg-subtle">
+          with the crawl, for JavaScript applications; when a browser is installed
+        </span>
+      </div>
+
       <div className="space-y-2.5">
         <div className="flex items-center gap-2 text-sm text-fg">
           <Switch

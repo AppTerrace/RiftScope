@@ -167,9 +167,23 @@ def _wordlists_payload(db: DbSession) -> WordlistsOut:
 @router.get("/scan-engines")
 def get_scan_engines(_: Operator, db: DbSession) -> dict:
     """Which optional scan engines can actually run here (binary + content)."""
-    from app.scanning import engines, nuclei
+    from app.oast import store as oast_store
+    from app.oast import tokens as oast_tokens
+    from app.scanning import engines, nuclei, render
 
-    return {"nuclei": nuclei.availability(db), "zap": {"available": engines.zap_available()}}
+    configured = bool(oast_tokens.public_url())
+    return {
+        "nuclei": nuclei.availability(db),
+        "zap": {"available": engines.zap_available()},
+        # A crawl can render its pages in a browser where Node and Chromium are.
+        "render": {"available": render.available()},
+        # The out-of-band check: a callback address is configured, and its
+        # listener (python -m app.oast) has reported lately.
+        "out_of_band": {
+            "available": configured,
+            "listening": configured and oast_store.listening(db),
+        },
+    }
 
 
 @router.post("/nuclei-templates", dependencies=[require_feature(Feature.SCAN_NUCLEI)])
@@ -669,6 +683,8 @@ _CHECK_LABELS = {
     "api_exposure": "API documentation & GraphQL introspection",
     "client_scripts": "JavaScript files (outdated libraries, credentials, source maps)",
     "host_header": "Forwarded host header",
+    "injection_probes": "Injection probes (template, header, path traversal)",
+    "out_of_band": "Out-of-band (server-side request forgery, needs the callback listener)",
 }
 
 

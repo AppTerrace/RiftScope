@@ -99,6 +99,18 @@ found; no login, crawl, web check or engine. Both need the project's
 **Allow port scans**, asked when the plan is made, at approval (the plan's
 fingerprint carries it) and when the stage is about to run.
 
+A crawl that **renders** (`api/app/scanning/render.py`) opens each page it
+reads in Chromium as well, and queues what the rendered page shows: its links
+once its scripts have run, and the requests those scripts made to the target.
+The browser sends nothing of its own accord — its only proxy is a dead end —
+and every request a page makes passes the same chain as a check's request
+(section 3) before the script that drives the browser makes it through the
+scope proxy. The parameter names the crawl saw on a page go to that page's
+checks; the **injection probes** and the **out-of-band** check
+(`api/app/scanning/active_probes.py`) ask about exactly those. The out-of-band
+check's last probe is given a few seconds for its callback
+(`api/app/oast`) before the check ends.
+
 The **destructive classes** (`api/app/scanning/attacks.py`) run last, and only
 in a scan that carries both keys: active SQL injection, brute force, command
 injection and file-upload abuse, each given the base URL, the approved

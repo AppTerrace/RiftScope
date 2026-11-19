@@ -30,6 +30,13 @@ method is GET (their field names become parameter names), ``Sitemap:`` and
 index's entries are read as sitemaps). A redirect to the same origin is followed
 as a link; one to the page's own path under another query is followed at once.
 ``Disallow:`` lines are not followed.
+
+With ``render`` (a rendering crawl, app/scanning/render.py) each page that is
+read for its links is also opened in a browser, and what the rendered page
+shows is added: its links and GET forms once its scripts have run, and the
+requests those scripts made to the target — a single-page application's calls
+to its own API, with their parameter names. They are queued like any link:
+same origin, the same caps, the same things left alone.
 """
 
 from __future__ import annotations
@@ -39,6 +46,7 @@ import re
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 from app.scanning import markup
@@ -80,6 +88,12 @@ _UUID_RE = re.compile(
 _ROBOTS_LINE_RE = re.compile(r"^\s*(sitemap|allow)\s*:\s*(\S+)", re.IGNORECASE)
 
 Fetch = Callable[[str], ScopedResponse | None]
+# What a browser showed of a page (app/scanning/render.py: ``Rendered``), or
+# None when it showed nothing. Typed loosely: the crawl reads three lists.
+Render = Callable[[str], Any]
+# The requests of a rendered page that are queued as pages: a document (a
+# frame), and what its scripts asked for.
+_REQUESTED_AS_PAGES = frozenset({"document", "xhr", "fetch", "eventsource"})
 
 
 @dataclass
@@ -116,6 +130,7 @@ class Crawler:
         max_depth: int,
         skip: Callable[[str], str | None] | None = None,
         on_page: Callable[[int], None] | None = None,
+        render: Render | None = None,
     ) -> None:
         parts = urlsplit(base_url)
         self.base_url = base_url
@@ -126,6 +141,7 @@ class Crawler:
         self.max_depth = max(0, max_depth)
         self._skip = skip
         self._on_page = on_page
+        self._render = render
         # Pages by path, in the order they were discovered (the base URL first).
         self.pages: dict[str, DiscoveredPage] = {}
         self._queue: deque[DiscoveredPage] = deque()
@@ -241,6 +257,23 @@ class Crawler:
             if form.method != "GET":
                 continue  # submitting it would be a state-changing request
             self._consider(_join(base, form.action or page.url), page.depth + 1, form.fields)
+        if self._render is not None:
+            self._add_rendered(page)
+
+    def _add_rendered(self, page: DiscoveredPage) -> None:
+        """Queue what the page shows in a browser, beyond what its HTML names."""
+        assert self._render is not None  # noqa: S101
+        shown = self._render(page.url)
+        if shown is None:
+            return
+        for href in shown.links:
+            self._consider(href, page.depth + 1)
+        for method, action, fields in shown.forms:
+            if method == "GET":
+                self._consider(action, page.depth + 1, list(fields))
+        for method, url, kind in shown.requests:
+            if method == "GET" and kind in _REQUESTED_AS_PAGES:
+                self._consider(url, page.depth + 1)
 
     def _seed(self) -> None:
         """robots.txt (Sitemap and Allow lines) and sitemap.xml, as depth-1 links."""

@@ -94,6 +94,25 @@ class Settings(BaseSettings):
     # Heap for ZAP's JVM, in megabytes.
     zap_memory_mb: int = Field(default=1024, ge=256, le=16_384)
 
+    # ── Out-of-band callbacks (app/oast) ────────────────────────────────────
+    # The address of the callback listener as the *targets* reach it, e.g.
+    # http://10.20.0.5:8787 — what a probe hands a target to fetch. Empty: no
+    # out-of-band check is planned. The listener itself is `python -m app.oast`.
+    oast_public_url: str = ""
+    # Where the listener binds.
+    oast_bind_host: str = "0.0.0.0"  # noqa: S104  (it is there to be reached)
+    oast_port: int = Field(default=8787, ge=1, le=65_535)
+    # How long a scan waits, after its last probe, for a callback to arrive.
+    oast_grace_seconds: float = Field(default=6.0, ge=0.0, le=120.0)
+
+    # ── Rendering crawl (app/scanning/render.py) ────────────────────────────
+    # A crawl that renders pages starts Chromium on pages the target wrote.
+    # Chromium's own sandbox needs user namespaces, which a container often
+    # does not allow; without it a flaw in the browser is a flaw in this
+    # container. False (the default) keeps the sandbox, and a rendering crawl
+    # says so when the browser cannot start with it; true runs it without.
+    render_no_sandbox: bool = False
+
     # ── Scan execution ──────────────────────────────────────────────────────
     # Where approved scans run. "embedded": in threads of the API process (the
     # single-process default). "external": the API only queues them and a

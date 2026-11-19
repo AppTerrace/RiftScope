@@ -70,3 +70,57 @@ describe("RunScanDialog · a plan the server refuses", () => {
     expect(toastStore.getSnapshot().some((t) => t.title === "Couldn't plan scan")).toBe(false);
   });
 });
+
+describe("RunScanDialog · rendering the crawl's pages", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Opens the dialog; returns the bodies of the plans it asks for. */
+  async function opened(engines: Record<string, unknown>) {
+    const bodies: Record<string, unknown>[] = [];
+    stubApi((method, path, body) => {
+      if (method === "POST" && path === "/targets/t1/scans") {
+        bodies.push(body as Record<string, unknown>);
+        return apiError(409, "not planned in this test");
+      }
+      if (path === "/system/scan-state") return { scanning_halted: false, halted_at: null, halt_reason: "" };
+      if (path === "/system/scan-engines") return { nuclei: { available: false, templates: false }, ...engines };
+      if (path === "/system/scan-presets") return [];
+      if (path === "/projects/p1") return { id: "p1", allow_destructive: false };
+      return undefined;
+    });
+    renderApp(
+      <RunScanDialog
+        target={TARGET}
+        trigger={
+          <DialogTrigger asChild>
+            <Button>Run scan</Button>
+          </DialogTrigger>
+        }
+      />,
+      { permissions: ["scans:run"] },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Run scan" }));
+    await screen.findByRole("button", { name: "Build plan" });
+    return bodies;
+  }
+
+  it("offers it with the crawl, where a browser is installed, and asks for both", async () => {
+    const bodies = await opened({ render: { available: true } });
+    // Part of the crawl: not offered until there is one.
+    expect(screen.queryByRole("switch", { name: "Render pages in a browser" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: "Crawl the site first" }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Render pages in a browser" }));
+    await userEvent.click(screen.getByRole("button", { name: "Build plan" }));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ crawl: true, render: true });
+  });
+
+  it("does not offer it where there is no browser", async () => {
+    const bodies = await opened({});
+    await userEvent.click(screen.getByRole("switch", { name: "Crawl the site first" }));
+    expect(screen.queryByRole("switch", { name: "Render pages in a browser" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Build plan" }));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ crawl: true, render: false });
+  });
+});

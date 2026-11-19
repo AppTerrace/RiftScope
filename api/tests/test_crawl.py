@@ -310,6 +310,7 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     wl = wordlists.DEFAULTS
     # the page (asked again once if unanswered, and its redirects followed by
     # the header check), 2 CORS probes, 1 OPTIONS, then the parameter probes
+    from app.scanning.active_probes import INJECTION_REQUESTS_PER_PARAM, MAX_INJECTION_PARAMS
     from app.scanning.checks import (
         MAX_PAGE_ATTEMPTS,
         MAX_PAGE_PARAMS,
@@ -323,6 +324,8 @@ def test_plan_records_the_crawl_and_its_caps(make_target) -> None:
     # The names the page itself shows, for both probes, and the reflection
     # check's one request with a made-up parameter.
     per_url += 2 * MAX_PAGE_PARAMS + 1
+    # The injection probes: a bounded number of the page's known parameters.
+    per_url += MAX_INJECTION_PARAMS * INJECTION_REQUESTS_PER_PARAM
     # The crawl's fetches, the per-page checks on every page it may find, and
     # up to ten discovered parameter names on each for both parameter probes.
     extra = (12 + SEED_REQUESTS) + per_url * 12 + 2 * MAX_PARAMS_PER_PAGE * 12
