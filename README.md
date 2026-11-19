@@ -568,8 +568,22 @@ approved scan, a schedule) is checked again when it starts.
   - **Code** — a trust manager whose `checkServerTrusted` is empty, a hostname
     verifier that always returns true (lambdas included, and both as the
     Kotlin compiler writes them: parameter null-checks and nothing else), a
-    WebView that proceeds past TLS errors, JavaScript bridges, file-URL
-    access, weak ciphers.
+    WebView that proceeds past TLS errors, JavaScript bridges (with the
+    classes that call them, and whether any is the app's own), file-URL
+    access, weak ciphers. A **key written into the code**: a string constant
+    as long as an AES key, or one in hexadecimal, in a class that builds a
+    `SecretKeySpec` — shown masked, low confidence, a place to look. And what
+    **the app's own classes** do, which every app's libraries do too and
+    which therefore says something only of the app's code: switch JavaScript
+    on in a WebView, ask for shared external storage (Medium while the app
+    still installs on Android 9 or earlier), write to the system log. The
+    app's own are the classes under its package and the packages of the
+    components it declares (`apk/owncode.py`); an app whose package looks
+    like a library's (`com.android.…`) is still the app, here and in the
+    code review. These read the calls in the DEX, not a decompiled source,
+    and do not follow a value: a developer backdoor, a password that reaches
+    the log, a WebView that loads a file from shared storage are for the
+    review stage and a person.
 
   An archive that lists `AndroidManifest.xml`, `resources.arsc` or a
   `classes*.dex` more than once — which copy a device loads is not which copy
@@ -623,7 +637,15 @@ approved scan, a schedule) is checked again when it starts.
     manifest, code, certificate, network, Firebase and binary findings are
     filed with the app's target, grouped (forty exported activities are one
     finding) and without what MobSF marks as secure; possible secrets are
-    named and measured, never quoted. Set `RS_MOBSF_URL` and
+    named and measured, never quoted. What MobSF says that a built-in check
+    already said — a debuggable app, an exported component, cleartext
+    traffic, an old `minSdkVersion`, the Janus flaw of a v1 signature, a
+    debug or weakly hashed certificate — is not a second finding at another
+    severity: the built-in finding says *Also reported by MobSF*. MobSF names
+    no weakness for its manifest and certificate findings; the ones known
+    here are given theirs (StrandHogg CWE-1021, Janus CWE-347, …) and the
+    rest are shown as *Unclassified*, which is how a stored `CWE-0` reads
+    everywhere in the app. Set `RS_MOBSF_URL` and
     `RS_MOBSF_API_KEY`; the root `compose.yaml` runs MobSF as its `mobsf`
     service (the Coolify file under `deploy/` carries it as an optional block).
     MobSF is another program with its own behaviour: it is not behind the

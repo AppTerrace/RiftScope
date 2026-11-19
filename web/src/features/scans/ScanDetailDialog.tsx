@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Badge, Dialog, DialogContent, Pagination, SeverityBadge, Spinner, StatusDot } from "@/components/ui";
 import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
 import { absoluteTime, isNetworkFinding } from "@/lib/format";
-import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS } from "@/lib/labels";
+import { SCAN_INTENSITY, SCAN_PROFILE, SCAN_STATUS, TEST_CLASS, cweLabel } from "@/lib/labels";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { FindingRow, Scan, ScanProgress, ScanRequest, TestClass } from "@/lib/types";
@@ -383,7 +383,7 @@ function ScanFindings({ scan }: { scan: Scan }) {
                   <span className="min-w-0">
                     <span className="block text-sm text-fg">{f.title}</span>
                     <span className="block truncate font-mono text-xs text-fg-subtle">
-                      {f.cwe}
+                      {cweLabel(f.cwe)}
                       {f.cve && ` · ${f.cve}`}
                       {f.endpoint &&
                         ` · ${f.endpoint}${f.param && f.param !== f.cve && !isNetworkFinding(f) ? `?${f.param}` : ""}`}

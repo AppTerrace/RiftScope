@@ -90,7 +90,55 @@ _MANIFEST_TWINS = {
     "explicitly_exported": "exported",
     "exported_intent_filter_exists": "exported",
     "exported_provider": "exported",
+    "vulnerable_os_version": "min_sdk",
+    "vulnerable_os_version2": "min_sdk",
 }
+
+# The same for its certificate analysis, which has no rule ids: by what the
+# title says, the built-in rules that say it too (app/apk/checks.py reports
+# the Janus flaw under ``v1_only`` or under ``janus``, by what else signs the
+# file).
+_CERTIFICATE_TWINS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("janus", ("v1_only", "janus")),
+    ("debug cert", ("known_key",)),
+    ("hash collision", ("weak_cert_hash",)),
+    ("missing code signing", ("unsigned",)),
+)
+
+# The weakness a finding of MobSF's manifest analysis is, by the start of its
+# rule id: MobSF names none there. What is not listed stays unclassified.
+_MANIFEST_CWE: tuple[tuple[str, str], ...] = (
+    ("task_hijacking", "CWE-1021"),
+    ("task_affinity_set", "CWE-1021"),
+    ("vulnerable_os_version", "CWE-1104"),
+    ("clear_text_traffic", "CWE-319"),
+    ("app_is_debuggable", "CWE-489"),
+    ("app_in_test_mode", "CWE-489"),
+    ("app_allowbackup", "CWE-530"),
+    ("allowbackup_not_set", "CWE-530"),
+    ("well_known_assetlinks", "CWE-939"),
+    ("dialer_code_found", "CWE-912"),
+    ("improper_provider_permission", "CWE-926"),
+    ("explicitly_exported", "CWE-926"),
+    ("exported_", "CWE-926"),
+)
+# And of its certificate analysis, by what the title says.
+_CERTIFICATE_CWE: tuple[tuple[str, str], ...] = (
+    ("janus", "CWE-347"),
+    ("debug cert", "CWE-321"),
+    ("hash collision", "CWE-328"),
+    ("missing code signing", "CWE-347"),
+)
+UNCLASSIFIED = "CWE-0"
+
+
+def _by_start(table: tuple[tuple[str, str], ...], rule: str) -> str:
+    return next((cwe for start, cwe in table if rule.startswith(start)), UNCLASSIFIED)
+
+
+def _by_wording(table: tuple[tuple[str, Any], ...], title: str, default: Any) -> Any:
+    text = title.lower()
+    return next((value for words, value in table if words in text), default)
 
 
 def _network_twin(description: str) -> str:
@@ -137,7 +185,7 @@ def _text(value: Any, limit: int = 4000) -> str:
 
 def _cwe(value: Any) -> str:
     m = _CWE.search(value) if isinstance(value, str) else None
-    return f"CWE-{int(m.group(1))}" if m else "CWE-0"
+    return f"CWE-{int(m.group(1))}" if m else UNCLASSIFIED
 
 
 def _mask(value: str) -> str:
@@ -311,7 +359,7 @@ class _Reader:
         severity: Severity,
         where: str,
         evidence: str = "",
-        cwe: str = "CWE-0",
+        cwe: str = UNCLASSIFIED,
         confidence: Confidence = Confidence.MEDIUM,
         references: list[str] | None = None,
     ) -> None:
@@ -385,7 +433,7 @@ class _Reader:
                 where="AndroidManifest.xml",
                 evidence="\n".join(names[:MAX_GROUPED])
                 + (f"\n… and {len(names) - MAX_GROUPED} more" if len(names) > MAX_GROUPED else ""),
-                cwe="CWE-0",
+                cwe=_by_start(_MANIFEST_CWE, rule),
             )
 
     def code(self) -> None:
@@ -446,6 +494,10 @@ class _Reader:
             if severity in (None, Severity.INFO):
                 continue  # "Signed Application" is not a finding
             title = _text(item[2], 300)
+            twins = _by_wording(_CERTIFICATE_TWINS, title, ())
+            # Every built-in rule that reported it is told that MobSF agrees.
+            if [t for t in twins if self._same_as_builtin(t, [title])]:
+                continue
             self._add(
                 "certificate",
                 re.sub(r"[^a-z0-9]+", "-", title.lower())[:80] or str(n),
@@ -453,7 +505,7 @@ class _Reader:
                 description=_text(item[1]),
                 severity=severity,
                 where="META-INF",
-                cwe="CWE-0",
+                cwe=_by_wording(_CERTIFICATE_CWE, title, UNCLASSIFIED),
             )
 
     def network(self) -> None:

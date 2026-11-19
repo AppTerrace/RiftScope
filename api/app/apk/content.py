@@ -24,6 +24,7 @@ depend on it then report themselves as incomplete instead of clean.
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import io
 import re
@@ -39,6 +40,7 @@ from app.apk.arsc import ResourceTable
 from app.apk.components import Libraries
 from app.apk.container import MB, ApkArchive, Incomplete, count_entries
 from app.apk.dex import ClassDef, DexError, DexFile, pretty
+from app.apk.owncode import is_library
 
 _DEX_NAME = re.compile(r"^classes\d*\.dex$")
 # Media and fonts: large, and never where a credential is kept.
@@ -190,6 +192,34 @@ _ALLOW_ALL_TYPES = frozenset(
 )
 _APACHE_SSL_FACTORY = frozenset({"Lorg/apache/http/conn/ssl/SSLSocketFactory;"})
 
+# Calls that are asked "which class makes them?", by the class and method
+# called: the question each answers. A WebView subclass is not listed by name,
+# so addJavascriptInterface is asked for by its name alone, below.
+_LOG = "Landroid/util/Log;"
+_LOG_METHODS = frozenset({"v", "d", "i", "w", "e", "wtf", "println"})
+_KEY_SPEC = "Ljavax/crypto/spec/SecretKeySpec;"
+_ENVIRONMENT = "Landroid/os/Environment;"
+_SHARED_STORAGE = frozenset({"getExternalStorageDirectory", "getExternalStoragePublicDirectory"})
+_WEB_SETTINGS = "Landroid/webkit/WebSettings;"
+_CALLED_CLASSES = frozenset({_LOG, _KEY_SPEC, _ENVIRONMENT, _WEB_SETTINGS})
+# Call sites looked at in one DEX file, over all the questions.
+MAX_CALL_SITES = 400_000
+# Classes that build a key whose string constants are read.
+MAX_KEY_CLASSES = 60
+MAX_HARDCODED_KEYS = 40
+# A string as long as an AES key (16, 24 or 32 bytes), or as one written in
+# hexadecimal.
+_KEY_LENGTHS = frozenset({16, 24, 32})
+_HEX_KEY = re.compile(r"^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{48}|[0-9a-fA-F]{64})$")
+# Of that length and plainly something else: a path, a media type, a dotted
+# or underscored name, a camel-case one. Words with spaces are not left out:
+# a passphrase is a key, and reads like a sentence.
+_NOT_A_KEY = re.compile(
+    r"^[A-Za-z]+(?:[./_:-][A-Za-z0-9]+)+$|^[A-Za-z][a-z0-9]+(?:[A-Z][a-z0-9]+)+$|^[A-Z]+$|^[a-z]+$"
+    # An algorithm's name, which a class that builds a key is full of.
+    r"|^(?i:PBE|PBKDF|Hmac|SHA|AES|DES|RSA|EC)[A-Za-z0-9]*$"
+)
+
 
 @dataclass
 class SecretHit:
@@ -201,6 +231,16 @@ class SecretHit:
     digest: str
     sources: list[str] = field(default_factory=list)  # the files it was found in
     count: int = 0
+
+
+@dataclass
+class KeyHit:
+    """One string constant that may be an encryption key: never its value."""
+
+    masked: str
+    digest: str
+    classes: list[str] = field(default_factory=list)
+    source: str = ""  # the DEX file
 
 
 def secret_digest(kind: str, value: bytes) -> str:
@@ -249,6 +289,19 @@ class Corpus:
     ssl_proceed_classes: list[str] = field(default_factory=list)
     js_interface_receivers: list[str] = field(default_factory=list)
     file_access_methods: list[str] = field(default_factory=list)
+    # Path prefixes of the packages the manifest says are the app's own
+    # ("com/example/shop/"); see app/apk/owncode.py.
+    own_prefixes: tuple[str, ...] = ()
+    # The app's own classes that write to the system log, that ask for shared
+    # external storage, and that switch JavaScript on in a WebView.
+    log_classes: list[str] = field(default_factory=list)
+    shared_storage_classes: list[str] = field(default_factory=list)
+    js_enabled_classes: list[str] = field(default_factory=list)
+    # The classes that call addJavascriptInterface, whoever's they are.
+    js_interface_callers: list[str] = field(default_factory=list)
+    # String constants as long as a key, in a class that builds a
+    # SecretKeySpec: by digest.
+    hardcoded_keys: dict[str, KeyHit] = field(default_factory=dict)
     weak_ciphers: dict[str, str] = field(default_factory=dict)  # transformation -> dex file
     # Of those, the ones read at a call of Cipher.getInstance (the rest are
     # strings of a file that calls it somewhere).
@@ -519,6 +572,9 @@ def _scan_dex(
 
     for _index, owner in named.get("addJavascriptInterface", ()):
         _add_unique(corpus.js_interface_receivers, pretty(owner))
+    _scan_calls(
+        corpus, name, dex, {i for i, _ in named.get("addJavascriptInterface", ())}, check_deadline
+    )
     for setting in ("setAllowUniversalAccessFromFileURLs", "setAllowFileAccessFromFileURLs"):
         if named.get(setting):
             _add_unique(corpus.file_access_methods, setting)
@@ -543,6 +599,121 @@ def _scan_dex(
             if _is_weak_cipher(transformation) and len(corpus.weak_ciphers) < 30:
                 corpus.weak_ciphers.setdefault(transformation, name)
     return list(dex.problems)
+
+
+def _is_own(corpus: Corpus, descriptor: str) -> bool:
+    """Is this class under one of the packages the manifest names?"""
+    return bool(corpus.own_prefixes) and descriptor[1:].startswith(corpus.own_prefixes)
+
+
+def _may_be_key(value: str) -> bool:
+    """Could this string constant be an encryption key? By its length alone,
+    less what is plainly something else. It says where to look."""
+    if _HEX_KEY.match(value):
+        return True
+    if len(value) not in _KEY_LENGTHS or len(value.encode("utf-8", "replace")) != len(value):
+        return False
+    return not _NOT_A_KEY.match(value) and len(set(value)) >= 6
+
+
+def _scan_calls(
+    corpus: Corpus,
+    name: str,
+    dex: DexFile,
+    js_interface: set[int],
+    check_deadline: Callable[[], None] = _no_deadline,
+) -> None:
+    """Which classes make the calls worth knowing the caller of: writing to
+    the log, asking for shared storage, switching JavaScript on, building a
+    key, exposing an object to a page.
+
+    As with the ciphers, the calls are found by their bytes — the method's
+    index is part of an invoke instruction — and then placed: the method body
+    the bytes lie in says whose class it is. Bytes that only look like a call
+    and lie in no method body are thereby left out."""
+    questions: dict[int, str] = dict.fromkeys(js_interface, "js_interface")
+    for (owner, method), indexes in dex.methods_of(_CALLED_CLASSES).items():
+        if owner == _LOG and method in _LOG_METHODS:
+            question = "log"
+        elif owner == _KEY_SPEC and method == "<init>":
+            question = "key"
+        elif owner == _ENVIRONMENT and method in _SHARED_STORAGE:
+            question = "storage"
+        elif owner == _WEB_SETTINGS and method == "setJavaScriptEnabled":
+            question = "js_enabled"
+        else:
+            continue
+        for index in indexes:
+            questions[index] = question
+    if not questions:
+        return
+    spans = dex.code_spans(check_deadline)
+    if not spans:
+        return
+    starts = [span[0] for span in spans]
+    data = dex.data
+    called = b"|".join(re.escape(struct.pack("<H", i)) for i in sorted(questions))
+    # Any invoke (virtual, super, direct, static, interface) and its /range form.
+    call = re.compile(rb"[\x6e-\x72\x74-\x78][\x00-\xff](?:" + called + rb")", re.DOTALL)
+    callers: dict[str, set[str]] = {}
+    for n, m in enumerate(call.finditer(data)):
+        if n % _DEADLINE_EVERY == 0:
+            check_deadline()
+        if n >= MAX_CALL_SITES:
+            _add_unique(
+                corpus.skipped_code,
+                f"{name} makes more than {MAX_CALL_SITES:,} of the calls that are looked at: "
+                "the rest were not placed",
+                10,
+            )
+            break
+        at = m.start()
+        if at % 2:
+            continue  # instructions are 16-bit units: not one
+        k = bisect.bisect_right(starts, at) - 1
+        if k < 0 or at + 6 > spans[k][1]:
+            continue  # in no method body
+        (index,) = struct.unpack_from("<H", data, at + 2)
+        callers.setdefault(questions[index], set()).add(spans[k][2])
+
+    for question, into in (
+        ("log", corpus.log_classes),
+        ("storage", corpus.shared_storage_classes),
+        ("js_enabled", corpus.js_enabled_classes),
+    ):
+        for cls in sorted(callers.get(question, ())):
+            if _is_own(corpus, cls):
+                _add_unique(into, pretty(cls))
+    for cls in sorted(callers.get("js_interface", ())):
+        _add_unique(corpus.js_interface_callers, pretty(cls))
+
+    # A key written into the code: the string constants, as long as a key, of
+    # a class that builds one. The app's own classes and any that are not a
+    # known library's (an obfuscator moves the app's code out of its package).
+    builders = sorted(
+        cls for cls in callers.get("key", ()) if _is_own(corpus, cls) or not is_library(cls[1:])
+    )[:MAX_KEY_CLASSES]
+    if not builders:
+        return
+    wanted = set(builders)
+    for n, (start, end, cls) in enumerate(spans):
+        if n % _DEADLINE_EVERY == 0:
+            check_deadline()
+        if cls not in wanted:
+            continue
+        for value in dex.const_strings(start, end):
+            if not _may_be_key(value):
+                continue
+            raw = value.encode("utf-8", "replace")
+            digest = secret_digest("crypto_key", raw)
+            hit = corpus.hardcoded_keys.get(digest)
+            if hit is None:
+                if len(corpus.hardcoded_keys) >= MAX_HARDCODED_KEYS:
+                    continue
+                hit = corpus.hardcoded_keys[digest] = KeyHit(
+                    secret_patterns.mask(raw), digest, source=name
+                )
+            _add_unique(hit.classes, pretty(cls), 10)
 
 
 def _cipher_arguments(
@@ -924,10 +1095,13 @@ def scan(
     table: ResourceTable | None,
     target_hosts: tuple[str, ...] = (),
     manifest_text: bytes = b"",
+    own_prefixes: tuple[str, ...] = (),
 ) -> Corpus:
     """``manifest_text`` is the manifest's own string values (the file itself
-    is UTF-16 and binary): searched for credentials like any other file."""
-    corpus = Corpus(target_hosts=target_hosts)
+    is UTF-16 and binary): searched for credentials like any other file.
+    ``own_prefixes`` are the packages the manifest says are the app's own
+    (app/apk/owncode.py)."""
+    corpus = Corpus(target_hosts=target_hosts, own_prefixes=own_prefixes)
     dex_files, other = _select(apk, corpus)
     corpus.libraries.read_markers(apk)
 

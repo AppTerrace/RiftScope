@@ -42,6 +42,8 @@ from typing import Any
 
 from app import workdirs
 from app.apk.endpoints import EndpointSet
+from app.apk.owncode import is_library as _is_library
+from app.apk.owncode import own_prefixes as _own_prefixes
 from app.config import get_settings
 from app.redaction import redact
 
@@ -53,24 +55,6 @@ MAX_SOURCE_BYTES = 2 * MB  # one source file; a larger one is generated code
 MAX_SCANNED_BYTES = 400 * MB  # all the source read for one analysis
 CONTEXT_LINES = 12
 
-# Packages that are libraries in every app. A class under one of these is not
-# the app's own code unless the app's package says otherwise.
-_LIBRARY_PREFIXES = (
-    "android/", "androidx/", "kotlin/", "kotlinx/", "java/", "javax/", "dalvik/",
-    "com/google/", "com/android/", "com/facebook/", "com/squareup/", "com/bumptech/",
-    "com/airbnb/", "com/fasterxml/", "com/microsoft/", "com/amazonaws/", "com/crashlytics/",
-    "okhttp3/", "okio/", "retrofit2/", "io/reactivex/", "io/grpc/", "io/ktor/", "io/netty/",
-    "io/flutter/", "io/sentry/", "io/realm/", "org/apache/", "org/json/", "org/jetbrains/",
-    "org/intellij/", "org/slf4j/", "org/bouncycastle/", "org/chromium/", "org/koin/",
-    "org/kodein/", "org/greenrobot/", "org/xmlpull/", "org/w3c/", "org/joda/", "org/jsoup/",
-    "coil/", "coil3/", "dagger/", "javassist/", "timber/", "rx/", "bolts/", "butterknife/",
-    "com/unity3d/", "com/onesignal/", "com/adjust/", "com/appsflyer/", "com/braze/",
-    "com/stripe/", "com/paypal/", "com/tencent/", "com/huawei/", "com/samsung/",
-    "com/github/", "com/jakewharton/", "com/swmansion/", "com/reactnativecommunity/",
-    "com/segment/", "com/amplitude/", "com/mixpanel/", "com/bugsnag/", "com/nimbusds/",
-    "com/auth0/", "io/jsonwebtoken/", "io/branch/", "net/sqlcipher/", "org/conscrypt/",
-    "org/webrtc/", "expo/",
-)  # fmt: skip
 # What a file under the manifest's own packages gets on top of its signals.
 # Not a condition: R8 moves an app's code out of its package (a2/b.java), and
 # a multi-module app's code was never all under its application id.
@@ -427,28 +411,6 @@ def decompile(apk_path: str, *, seconds: float | None = None) -> Iterator[Decomp
 
 
 # ── Reading what was decompiled ──────────────────────────────────────────────
-
-
-def _is_library(rel: str) -> bool:
-    return rel.startswith(_LIBRARY_PREFIXES)
-
-
-def _own_prefixes(package: str, components: list[str]) -> tuple[str, ...]:
-    """Directory prefixes the manifest says are the app's own: its package, and
-    the packages of the components it declares (an app's code is often not
-    under its application id). Code elsewhere may be the app's too."""
-    names = [package, *components]
-    prefixes: list[str] = []
-    for name in names:
-        parts = [p for p in name.split(".") if p]
-        if len(parts) < 2:
-            continue
-        # com.example.shop.ui.Main -> com/example/shop/ ; two segments at least.
-        depth = min(len(parts) - (0 if name == package else 1), 3)
-        prefix = "/".join(parts[: max(2, depth)]) + "/"
-        if prefix not in prefixes and not _is_library(prefix):
-            prefixes.append(prefix)
-    return tuple(prefixes)
 
 
 def _walk_sources(sources: str) -> Iterator[tuple[str, str, int]]:

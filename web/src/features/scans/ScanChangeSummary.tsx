@@ -5,6 +5,7 @@ import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
 import { absoluteTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import type { ScanFindingBrief, ScanSummary } from "@/lib/types_scans";
+import { cweLabel } from "@/lib/labels";
 
 const GROUPS: {
   key: "new" | "reopened" | "no_longer_observed";
@@ -107,7 +108,7 @@ export function ScanChangeSummary({
                 <span className="min-w-0">
                   <span className="block text-sm text-fg">{f.title}</span>
                   <span className="block truncate font-mono text-xs text-fg-subtle">
-                    {[f.cwe, f.endpoint].filter(Boolean).join(" · ")}
+                    {[cweLabel(f.cwe), f.endpoint].filter(Boolean).join(" · ")}
                   </span>
                 </span>
               </button>

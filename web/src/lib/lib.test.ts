@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { csvCell, toCsv } from "./csv";
 import { displayAddress, isNetworkFinding, relativeTime, utcTime, windowPhase, zonedTime, zoneName } from "./format";
 import { score } from "./fuzzy";
-import { BASELINE_TEST_CLASSES, summarizeAuditDetails, TARGET_TYPE, TEST_CLASS } from "./labels";
+import { BASELINE_TEST_CLASSES, cweLabel, summarizeAuditDetails, TARGET_TYPE, TEST_CLASS } from "./labels";
 import { inAppPath, NAV, navFor, returnPath, stashSsoReturn, takeSsoReturn } from "./nav";
 import { oneOf } from "./useQueryState";
 
@@ -221,5 +221,14 @@ describe("where a network finding is", () => {
 
   it("leaves a range's address as it is written", () => {
     expect(displayAddress("10.0.0.0/24")).toBe("10.0.0.0/24");
+  });
+});
+
+describe("cweLabel", () => {
+  it("does not show the placeholder for 'no weakness named' as a CWE", () => {
+    expect(cweLabel("CWE-0")).toBe("Unclassified");
+    expect(cweLabel("CWE-321")).toBe("CWE-321");
+    expect(cweLabel("")).toBe("");
+    expect(cweLabel(null)).toBe("");
   });
 });

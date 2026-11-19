@@ -64,7 +64,7 @@ function asTicket(f: Finding, r: FindingRemediation): string {
     "",
     `**Severity:** ${f.severity}${f.cvss4_score > 0 ? ` (CVSS 4.0 ${f.cvss4_score.toFixed(1)})` : ""}  `,
     `**Where:** ${where || "—"}  `,
-    [f.cwe, f.cve].filter(Boolean).join(" · "),
+    [f.cwe === "CWE-0" ? "" : f.cwe, f.cve].filter(Boolean).join(" · "),
     "",
     f.description,
     "",

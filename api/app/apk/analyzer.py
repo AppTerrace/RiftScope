@@ -20,7 +20,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.apk import arsc, axml, checks, content, manifest, signing
+from app.apk import arsc, axml, checks, content, manifest, owncode, signing
 from app.apk import rules as apk_rules
 from app.apk.container import ApkArchive, ApkError, Incomplete, Limits
 from app.scanning.cve_feed import CveFeed
@@ -302,7 +302,13 @@ def analyze(
             ctx.unfinished(checks.SIGNING, f"the signature could not be read ({type(e).__name__})")
         checks.load_network_config(ctx)
         try:
-            ctx.corpus = content.scan(apk, table, ctx.target_hosts, manifest_text)
+            ctx.corpus = content.scan(
+                apk,
+                table,
+                ctx.target_hosts,
+                manifest_text,
+                owncode.own_prefixes(model.package, [c.name for c in model.components]),
+            )
         except Exception as e:  # noqa: BLE001
             log.exception("could not scan the contents of %s", model.package)
             for name in (checks.NETWORK, checks.SECRETS, checks.CODE, checks.COMPONENTS):

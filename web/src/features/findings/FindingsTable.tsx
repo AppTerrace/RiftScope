@@ -18,7 +18,7 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { targetPath } from "@/lib/nav";
 import { dateTime, isNetworkFinding } from "@/lib/format";
-import { CONFIDENCE, FINDING_STATUS, PRIORITY } from "@/lib/labels";
+import { CONFIDENCE, FINDING_STATUS, PRIORITY, cweLabel } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
 import type { SortState } from "@/lib/useSort";
 import { FindingDetailDialog } from "./FindingDetailDialog";
@@ -164,7 +164,7 @@ export function FindingsTable({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-fg-subtle">
-                  <span className="font-mono whitespace-nowrap">{f.cwe}</span>
+                  <span className="font-mono whitespace-nowrap">{cweLabel(f.cwe)}</span>
                   {f.cve && <span className="font-mono whitespace-nowrap">· {f.cve}</span>}
                   {f.endpoint && (
                     <span className="min-w-0 font-mono [overflow-wrap:anywhere]">

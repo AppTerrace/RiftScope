@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import struct
 from array import array
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 NO_INDEX = 0xFFFFFFFF
@@ -209,6 +209,21 @@ class DexFile:
                 out.setdefault(hit, []).append((i, self.type_name(class_idx)))
         return out
 
+    def methods_of(self, owners: frozenset[str]) -> dict[tuple[str, str], list[int]]:
+        """(class descriptor, method name) -> the method indexes, for every
+        method of ``owners`` the code refers to. Only the class is decoded per
+        row, and the name of the rows that are theirs."""
+        out: dict[tuple[str, str], list[int]] = {}
+        table = self.data[self._method_off : self._method_off + self._method_count * 8]
+        theirs: dict[int, str] = {}
+        for i, (class_idx, _proto, name_idx) in enumerate(struct.iter_unpack("<HHI", table)):
+            owner = theirs.get(class_idx)
+            if owner is None:
+                owner = theirs[class_idx] = self.type_name(class_idx)
+            if owner in owners:
+                out.setdefault((owner, self.string(name_idx)), []).append(i)
+        return out
+
     def field_refs_of(self, classes: frozenset[str]) -> set[tuple[str, str]]:
         """(class descriptor, field name) for every field of ``classes`` the
         code refers to."""
@@ -315,3 +330,88 @@ class DexFile:
         (units,) = struct.unpack_from("<I", self.data, off + 12)
         units = min(units, MAX_CODE_UNITS, (len(self.data) - off - 16) // 2)
         return struct.unpack_from(f"<{units}H", self.data, off + 16)
+
+    def code_spans(self, check: Callable[[], None] = lambda: None) -> list[tuple[int, int, str]]:
+        """Where each method body the file defines is: (first byte of its
+        instructions, the byte past the last, the descriptor of its class),
+        in file order. It is what says which class an instruction found by
+        its bytes belongs to. ``check`` is called as the classes are walked
+        (the analysis time limit).
+
+        The walk has a member budget of its own, the size of the one
+        :meth:`methods` keeps: a caller that opens some classes a second time
+        must not find it spent here."""
+        data = self.data
+        spans: list[tuple[int, int, str]] = []
+        kept, self._members_left = self._members_left, self._field_count + self._method_count
+        try:
+            for n, cls in enumerate(self.classes()):
+                if n % 256 == 0:
+                    check()
+                for method in self.methods(cls):
+                    off = method.code_off
+                    if off <= 0 or off + 16 > len(data):
+                        continue
+                    (units,) = struct.unpack_from("<I", data, off + 12)
+                    end = min(off + 16 + units * 2, len(data))
+                    if end > off + 16:
+                        spans.append((off + 16, end, cls.name))
+        finally:
+            self._members_left = kept
+        spans.sort()
+        return spans
+
+    def const_strings(self, start: int, end: int) -> list[str]:
+        """The string constants the instructions in ``data[start:end]`` load
+        (``const-string`` and its jumbo form), in order. The instructions are
+        stepped through by their widths, so an operand that happens to hold
+        the opcode's byte is not read as one; the first
+        ``MAX_CODE_UNITS`` units are read."""
+        data = self.data
+        end = min(end, len(data), start + MAX_CODE_UNITS * 2)
+        out: list[str] = []
+        pos = start
+        while pos + 2 <= end:
+            op = data[pos]
+            if op == 0x00 and data[pos + 1] in (1, 2, 3) and pos + 8 <= end:
+                # Data in the code: a switch table, or an array's values.
+                (size,) = struct.unpack_from("<H", data, pos + 2)
+                if data[pos + 1] == 1:
+                    width = size * 2 + 4
+                elif data[pos + 1] == 2:
+                    width = size * 4 + 2
+                else:
+                    (count,) = struct.unpack_from("<I", data, pos + 4)
+                    width = (min(count, MAX_CODE_UNITS * 2) * size + 1) // 2 + 4
+            else:
+                width = _WIDTHS[op]
+                if op == 0x1A and pos + 4 <= end:
+                    (index,) = struct.unpack_from("<H", data, pos + 2)
+                    out.append(self.string(index))
+                elif op == 0x1B and pos + 6 <= end:
+                    (index,) = struct.unpack_from("<I", data, pos + 2)
+                    out.append(self.string(index))
+            pos += width * 2
+        return out
+
+
+def _widths() -> bytes:
+    """How many 16-bit units each Dalvik instruction takes, by its opcode
+    (https://source.android.com/docs/core/runtime/dalvik-bytecode). An opcode
+    that is not one takes one."""
+    w = [1] * 256
+    for first, last, units in (
+        (0x02, 0x02, 2), (0x03, 0x03, 3), (0x05, 0x05, 2), (0x06, 0x06, 3),
+        (0x08, 0x08, 2), (0x09, 0x09, 3), (0x13, 0x13, 2), (0x14, 0x14, 3),
+        (0x15, 0x16, 2), (0x17, 0x17, 3), (0x18, 0x18, 5), (0x19, 0x1A, 2),
+        (0x1B, 0x1B, 3), (0x1C, 0x1C, 2), (0x1F, 0x20, 2), (0x22, 0x23, 2),
+        (0x24, 0x26, 3), (0x29, 0x29, 2), (0x2A, 0x2C, 3), (0x2D, 0x3D, 2),
+        (0x44, 0x6D, 2), (0x6E, 0x72, 3), (0x74, 0x78, 3), (0x90, 0xAF, 2),
+        (0xD0, 0xE2, 2), (0xFA, 0xFB, 4), (0xFC, 0xFD, 3), (0xFE, 0xFF, 2),
+    ):  # fmt: skip
+        for op in range(first, last + 1):
+            w[op] = units
+    return bytes(w)
+
+
+_WIDTHS = _widths()

@@ -5,7 +5,7 @@ import { Badge, Dialog, DialogContent, ErrorState, SeverityBadge, Spinner } from
 import { FindingDetailDialog } from "@/features/findings/FindingDetailDialog";
 import { api } from "@/lib/api";
 import { absoluteTime } from "@/lib/format";
-import { FINDING_STATUS, SCAN_INTENSITY, SCAN_PROFILE } from "@/lib/labels";
+import { FINDING_STATUS, SCAN_INTENSITY, SCAN_PROFILE, cweLabel } from "@/lib/labels";
 import type { ScanRow } from "@/lib/types";
 import type { ScanComparison, ScanFindingBrief } from "@/lib/types_scans";
 import { orderForCompare } from "./queue";
@@ -59,7 +59,7 @@ function Group({
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm text-fg">{f.title}</span>
                   <span className="block truncate font-mono text-xs text-fg-subtle">
-                    {[f.cwe, f.endpoint].filter(Boolean).join(" · ")}
+                    {[cweLabel(f.cwe), f.endpoint].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 <Badge tone="outline" mono>

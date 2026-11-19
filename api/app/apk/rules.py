@@ -175,6 +175,22 @@ DEFAULT_RULES: tuple[ApkRule, ...] = (
         "M4:2024",
     ),
     ApkRule("weak_cipher", CODE, "Weak cipher or cipher mode", "CWE-327", "M10:2024"),
+    ApkRule(
+        "hardcoded_crypto_key",
+        CODE,
+        "Possible encryption key written into the code",
+        "CWE-321",
+        "M10:2024",
+    ),
+    ApkRule(
+        "webview_javascript_enabled",
+        CODE,
+        "The app's own WebView runs JavaScript",
+        "CWE-79",
+        "M4:2024",
+    ),
+    ApkRule("shared_storage", CODE, "The app's own code uses shared storage", "CWE-922", "M9:2024"),
+    ApkRule("logging", CODE, "The app's own code writes to the system log", "CWE-532", "M9:2024"),
     # Its findings carry the CVE's own CWE from the feed; this one is used when
     # the feed gives none (or when an operator sets another here).
     ApkRule(

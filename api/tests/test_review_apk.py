@@ -981,6 +981,10 @@ def _band(score: float) -> Severity:
     return Severity.LOW if score > 0 else Severity.INFO
 
 
+def _call(owner: str, method: str) -> tuple:
+    return (0x106E, ("invoke", owner, method), 0x0000, 0x000E)
+
+
 def test_every_rule_rates_each_of_its_findings_inside_the_band_of_its_own_vector(run, monkeypatch):
     res = b.Resources()
     nsc_ref = res.add("xml", "nsc", "res/xml/nsc.xml")
@@ -1055,6 +1059,16 @@ def test_every_rule_rates_each_of_its_findings_inside_the_band_of_its_own_vector
                 },
             ),
             b.DexClass("Lcom/example/app/C;", methods={"m": b.cipher_call("AES")}),
+            b.DexClass(
+                "Lcom/example/app/Own;",
+                methods={
+                    "key": (0x001A, ("string", "a passphrase of 24 chars"), 0x000E),
+                    "spec": _call("Ljavax/crypto/spec/SecretKeySpec;", "<init>"),
+                    "js": _call("Landroid/webkit/WebSettings;", "setJavaScriptEnabled"),
+                    "sd": _call("Landroid/os/Environment;", "getExternalStorageDirectory"),
+                    "log": _call("Landroid/util/Log;", "d"),
+                },
+            ),
         ],
         strings=["http://cdn.example.io/x", "http://other.vendor.io/x"],
         method_refs=[
@@ -1114,6 +1128,7 @@ def test_every_rule_rates_each_of_its_findings_inside_the_band_of_its_own_vector
 
     monkeypatch.setattr(signing, "read", sha1_signed)
     builds.append((app(files={"assets/store.jks": b"x"}), {}))
+    builds.append((app(dex_files=[code], min_sdk=29), {}))  # shared storage is scoped
 
     seen: set[tuple[str, Severity]] = set()
     wrong: list[str] = []
@@ -1168,6 +1183,11 @@ def test_every_rule_rates_each_of_its_findings_inside_the_band_of_its_own_vector
         ("webview_javascript_interface", low),
         ("webview_file_access", medium),
         ("weak_cipher", medium),
+        ("hardcoded_crypto_key", medium),
+        ("webview_javascript_enabled", low),
+        ("shared_storage", medium),
+        ("shared_storage", low),
+        ("logging", low),
     }
     # Nothing that rates is missing from the walk: the rest give no vector
     # (information), take theirs from the credential catalogue, or from a CVE.

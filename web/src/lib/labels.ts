@@ -350,3 +350,9 @@ export const SPEC_FORMAT: Record<SpecFormat, string> = {
   docx: "DOCX",
   pdf: "PDF",
 };
+
+/** A finding's weakness class as shown. "CWE-0" is how a finding is stored
+ * when its engine named no weakness: it is not a CWE, and is not shown as one. */
+export function cweLabel(cwe: string | null | undefined): string {
+  return cwe === "CWE-0" ? "Unclassified" : (cwe ?? "");
+}

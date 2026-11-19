@@ -21,7 +21,7 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, dateTime } from "@/lib/format";
-import { BASELINE_TEST_CLASSES, CONFIDENCE, ENGINE_LABEL, FINDING_STATUS, PRIORITY } from "@/lib/labels";
+import { BASELINE_TEST_CLASSES, CONFIDENCE, ENGINE_LABEL, FINDING_STATUS, PRIORITY, cweLabel } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Assignee, Finding, FindingStatus, Priority } from "@/lib/types";
 import { Cvss4Builder } from "./Cvss4Builder";
@@ -92,7 +92,7 @@ export function FindingDetailDialog({
             <span className="flex flex-wrap items-center gap-1.5">
               <SeverityBadge severity={f.severity} />
               {f.priority && <Badge tone={PRIORITY[f.priority].tone === "danger" ? "danger" : "outline"} mono>{PRIORITY[f.priority].label}</Badge>}
-              <Badge tone="outline" mono>{f.cwe}</Badge>
+              <Badge tone="outline" mono>{cweLabel(f.cwe)}</Badge>
               {cveList(f.cve).map((c) => <Badge key={c} tone="outline" mono>{c}</Badge>)}
               {f.owasp_category && <Badge tone="outline" mono>{f.owasp_category}</Badge>}
               <Badge tone="outline" mono>{ENGINE_LABEL[f.engine]}</Badge>

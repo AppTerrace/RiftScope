@@ -10,7 +10,9 @@ Six checks, each a ``Finding.test_class``:
   ``apk_signing``   signature schemes and the signing certificate;
   ``apk_secrets``   credentials and key files shipped inside the app;
   ``apk_code``      TLS validation that was switched off, WebView bridges,
-                    weak ciphers;
+                    weak ciphers, a key written into the code, and what the
+                    app's own classes do with a WebView, shared storage and
+                    the log;
   ``apk_components`` bundled libraries with a known CVE, by the imported
                     CVE feed.
 
@@ -53,6 +55,8 @@ MAX_NSC_BYTES = 1024 * 1024
 # Distinct credentials of one kind reported one by one; the rest are counted
 # in one finding.
 MAX_SECRET_FINDINGS = 20
+# Strings that may be an encryption key reported one by one.
+MAX_KEY_FINDINGS = 10
 
 # The API level a new release must target to be accepted by Google Play (its
 # "target API level requirement", which moves up by one level every year). An
@@ -1754,7 +1758,8 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
                 else "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
             ),
             evidence="addJavascriptInterface() is called on: "
-            + _listed(corpus.js_interface_receivers, 10),
+            + _listed(corpus.js_interface_receivers, 10)
+            + _js_interface_callers(corpus),
             where="code",
             remediation=(
                 "Load only your own HTTPS content in a WebView that has a bridge, and check the "
@@ -1834,6 +1839,189 @@ def check_code(ctx: Context) -> Iterator[RawFinding]:
             ),
             references=[f"{_DOCS}/privacy-and-security/cryptography", _cwe(327)],
         )
+
+    for hit in sorted(corpus.hardcoded_keys.values(), key=lambda h: h.digest)[:MAX_KEY_FINDINGS]:
+        yield _finding(
+            ctx,
+            CODE,
+            f"hardcoded_crypto_key:{hit.digest}",
+            title="Possible encryption key written into the code",
+            description=(
+                "A class that builds an encryption key (new SecretKeySpec) holds a string "
+                "constant as long as a key. If that string is the key, it is the same in every "
+                "copy of the app and can be read out of the APK by anyone who downloads it: "
+                "whatever the app encrypts with it — stored passwords, tokens, files — is "
+                "readable by whoever has the data and the app. This was judged by the string's "
+                "length and where it is, not by following it to the call: read the class to see "
+                "what the constant is used for."
+            ),
+            severity=Severity.MEDIUM,
+            # A place to look: the string was not followed to the key.
+            confidence=Confidence.LOW,
+            cvss="CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            # Masked, like every other secret: the evidence says where to look.
+            evidence=f"{hit.masked}\nin {hit.source}, class " + _listed(hit.classes, 6),
+            where="code",
+            remediation=(
+                "Do not ship the key. Generate it on the device in the Android Keystore "
+                "(KeyGenParameterSpec), where it cannot be exported, or derive it from "
+                "something only the user knows; Jetpack Security or Tink does this for stored "
+                "data. Data already encrypted with the shipped key has to be re-encrypted: the "
+                "builds already published still contain it."
+            ),
+            references=[
+                f"{_DOCS}/privacy-and-security/keystore",
+                f"{_DOCS}/privacy-and-security/cryptography",
+                _cwe(321),
+            ],
+        )
+    if len(corpus.hardcoded_keys) > MAX_KEY_FINDINGS:
+        ctx.capped.setdefault(CODE, []).append("hardcoded_crypto_key:")
+        ctx.note(
+            CODE,
+            f"{len(corpus.hardcoded_keys)} strings as long as a key were found in classes that "
+            f"build one; the first {MAX_KEY_FINDINGS} are reported",
+        )
+
+    if corpus.js_enabled_classes:
+        yield _finding(
+            ctx,
+            CODE,
+            "webview_javascript_enabled",
+            title="The app's own WebView runs JavaScript",
+            description=(
+                "Code under the app's own packages calls WebSettings.setJavaScriptEnabled(). "
+                "Set to true, script in whatever the WebView shows runs inside the app. That is "
+                "safe for the app's own HTTPS pages and nothing else: a page fetched over "
+                "http://, a link the user followed, or a file another app can write (shared "
+                "storage) lets an attacker run script there, with the page's cookies and any "
+                "JavaScript bridge. The call may also be switching it off: read the classes "
+                "named to see what each WebView loads."
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.LOW,
+            cvss="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+            evidence="setJavaScriptEnabled() is called in:\n"
+            + "\n".join(corpus.js_enabled_classes[:20]),
+            where="code",
+            remediation=(
+                "Leave JavaScript off in a WebView that does not need it. Where it is needed, "
+                "load only your own HTTPS content, refuse other URLs in "
+                "shouldOverrideUrlLoading(), and never load a file from shared storage."
+            ),
+            references=[f"{_DOCS}/reference/android/webkit/WebSettings", _RISKS, _cwe(79)],
+        )
+
+    if corpus.shared_storage_classes:
+        scoped = minimum >= 29
+        yield _finding(
+            ctx,
+            CODE,
+            "shared_storage",
+            title="The app's own code uses shared external storage",
+            description=(
+                "Code under the app's own packages asks for the shared storage directory "
+                "(Environment.getExternalStorageDirectory or "
+                "getExternalStoragePublicDirectory). "
+                + (
+                    f"With minSdkVersion {minimum} the app also runs on Android 9 and "
+                    "earlier, where every app holding the storage permission can read and "
+                    "change what is put there. "
+                    if not scoped
+                    else "What is put there outlives the app and can be read by apps the user "
+                    "lets into shared storage. "
+                )
+                + "A statement, an export or a log written there is not private, and a file "
+                "read back from there may have been changed by another app. Read the classes "
+                "named to see what is written and what is read."
+            ),
+            severity=Severity.LOW if scoped else Severity.MEDIUM,
+            confidence=Confidence.LOW,
+            cvss=(
+                "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N"
+                if scoped
+                else "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N"
+            ),
+            evidence="Shared storage is asked for in:\n"
+            + "\n".join(corpus.shared_storage_classes[:20])
+            + (
+                "\nThe manifest requests "
+                + ", ".join(
+                    p.rsplit(".", 1)[-1]
+                    for p in ctx.manifest.uses_permissions
+                    if p.endswith(("READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE"))
+                )
+                if any(
+                    p.endswith(("READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE"))
+                    for p in ctx.manifest.uses_permissions
+                )
+                else ""
+            ),
+            where="code",
+            remediation=(
+                "Keep the app's files in its private directory (Context.getFilesDir()), "
+                "encrypted where they are sensitive. Hand a file to another app through a "
+                "FileProvider, and treat anything read from shared storage as untrusted input."
+            ),
+            references=[f"{_DOCS}/training/data-storage", _RISKS, _cwe(922)],
+        )
+
+    if corpus.log_classes:
+        yield _finding(
+            ctx,
+            CODE,
+            "logging",
+            title="The app's own code writes to the system log",
+            description=(
+                "Code under the app's own packages calls android.util.Log. What is logged can "
+                "be read with adb from a computer the device trusts, by apps holding READ_LOGS "
+                "(on Android before 4.1, by any app), and it ends up in bug reports. A user "
+                "name, a password, a session token or a server's answer written there has "
+                "left the app. Whether anything sensitive is logged is what to check: read the "
+                "calls in the classes named."
+                + (
+                    " The app is debuggable, so its log is the first place an attacker with "
+                    "the device looks."
+                    if ctx.manifest.debuggable
+                    else ""
+                )
+            ),
+            severity=Severity.LOW,
+            confidence=Confidence.LOW,
+            cvss="CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N",
+            evidence="android.util.Log is called in:\n"
+            + "\n".join(corpus.log_classes[:20])
+            + (
+                f"\n… and {len(corpus.log_classes) - 20} more"
+                if len(corpus.log_classes) > 20
+                else ""
+            ),
+            where="code",
+            remediation=(
+                "Log nothing a user or an attacker should not read: no credentials, tokens, "
+                "personal data or full server responses. Remove debug logging from release "
+                "builds (a logging wrapper that is a no-op outside debug builds, or R8's "
+                "-assumenosideeffects for android.util.Log)."
+            ),
+            references=[_RISKS, _MASVS, _cwe(532)],
+        )
+
+
+def _js_interface_callers(corpus: Corpus) -> str:
+    """Who calls addJavascriptInterface, for the evidence: a bridge in a
+    bundled library's WebView is not the app's own WebView."""
+    callers = corpus.js_interface_callers
+    if not callers:
+        return ""
+    text = "\nCalled from: " + _listed(callers, 10)
+    prefixes = corpus.own_prefixes
+    if prefixes and not any(c.replace(".", "/").startswith(prefixes) for c in callers):
+        text += (
+            "\nNone of these is under the app's own packages ("
+            + ", ".join(p.rstrip("/").replace("/", ".") for p in prefixes[:3])
+            + "): the bridge may belong to a bundled library."
+        )
+    return text
 
 
 # ── apk_components ───────────────────────────────────────────────────────────
