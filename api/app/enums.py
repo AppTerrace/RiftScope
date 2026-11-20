@@ -131,6 +131,11 @@ class TestClass(StrEnum):
     # The fields of a GraphQL endpoint's query type, asked one by one
     # (app/scanning/graphql_check.py).
     GRAPHQL = "graphql"
+    # An approved input-test plan (app/scanning/input_tests.py): each form
+    # sent once valid, then once per test with one field breaking a rule the
+    # page states. Never part of an intensity: planned only with the tests
+    # a person approved for the target's inputs.
+    INPUT_VALIDATION = "input_validation"
     NUCLEI = "nuclei"
     ZAP = "zap"
     # The network around the application (app/scanning/netscan.py): which
@@ -143,6 +148,9 @@ class TestClass(StrEnum):
 
 # In the order they run: the services of the hosts discovery found.
 NETWORK_TEST_CLASSES = (TestClass.HOST_DISCOVERY, TestClass.NETWORK_SERVICES)
+# Run among the built-in checks, through the same client, only where the plan
+# carries approved input tests.
+INPUT_TEST_CLASSES = (TestClass.INPUT_VALIDATION,)
 
 BASELINE_TEST_CLASSES = (
     TestClass.SECURITY_HEADERS,

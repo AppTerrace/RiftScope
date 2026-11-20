@@ -279,6 +279,7 @@ export type TestClass =
   | "injection_probes"
   | "out_of_band"
   | "graphql"
+  | "input_validation"
   | "host_discovery"
   | "network_services"
   | "nuclei"
@@ -323,6 +324,11 @@ export interface Scan {
       truncated?: boolean;
       /** The network checks of a range's scan only: the hosts discovery found. */
       hosts?: string[];
+      /** The "crawl" entry: every input its pages ask a visitor to fill in. */
+      inputs?: ScanInput[];
+      inputs_truncated?: boolean;
+      /** The "input_validation" entry: each test, and how the server answered it. */
+      cases?: InputTestCase[];
     }
   >;
   requests_made: number;
@@ -354,6 +360,61 @@ export interface Scan {
   timeline?: import("./types_scans").ScanStage[];
   /** Which executor claimed the run: "api", or a worker's id. */
   claimed_by?: string | null;
+}
+
+/** One input of a scan's inventory (api/app/scanning/inputs.py). Every word
+ *  of it was written by the target's pages. */
+export interface ScanInput {
+  key: string;
+  /** The first page that showed it. */
+  page: string;
+  /** What it is sent as ("" for a control without a name). */
+  name: string;
+  tag: string;
+  /** An input's type, or the tag (select, textarea). */
+  kind: string;
+  form_method: string;
+  form_action: string;
+  /** How it can be tested: its form is sent by the engine ("http"), by the
+   *  page's own script ("script"), or to another site ("elsewhere"). */
+  submit: "http" | "script" | "elsewhere";
+  label: string;
+  placeholder: string;
+  required: boolean;
+  pattern: string;
+  minlength: number | null;
+  maxlength: number | null;
+  min: string;
+  max: string;
+  step: string;
+  readonly: boolean;
+  disabled: boolean;
+  /** Whether a visitor sees it; null when only the HTML was read. */
+  visible: boolean | null;
+  autocomplete: string;
+  inputmode: string;
+  options: string[];
+  /** "html", "browser", or both. */
+  source: string;
+  /** How many of the crawl's pages showed it. */
+  pages: number;
+}
+
+export type InputTestOutcome = "accepted" | "refused" | "server_error" | "reflected" | "inconclusive" | "not_sent";
+
+/** One input test as a run recorded it (api/app/scanning/input_tests.py). */
+export interface InputTestCase {
+  key: string;
+  name: string;
+  test: string;
+  method: string;
+  /** The path the form sends to. */
+  action: string;
+  /** What was sent, as the evidence shows it (a long value by its length). */
+  value: string;
+  outcome: InputTestOutcome;
+  why: string;
+  status?: number;
 }
 
 export interface ScanProgress {
@@ -415,6 +476,12 @@ export interface ScanPlan {
   crawl_max_depth?: number;
   /** The TCP ports a port scan asks (absent on a plan without one). */
   ports?: number[];
+  /** Approved input tests: the forms and the tests of their fields; those
+   *  the plan cannot run, and why (absent on a plan without any). */
+  input_tests?: {
+    forms: { page: string; method: string; action: string; cases: { key: string; name: string; test: string }[] }[];
+    left_out?: { key: string; name: string; test: string; reason: string }[];
+  };
 }
 
 export interface ScanRow extends Scan {

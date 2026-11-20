@@ -10,7 +10,7 @@ from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature
-from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus, TargetType
+from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus, TargetType, TestClass
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
 from app.oast import tokens as oast_tokens
@@ -126,6 +126,17 @@ def plan_scan(
             "application for a Focus or a destructive scan",
         )
 
+    # The input tests of an earlier scan, run again: those and nothing else.
+    input_plan: dict | None = None
+    if body.input_tests_from is not None:
+        earlier = db.get(Scan, body.input_tests_from)
+        input_plan = (earlier.plan or {}).get("input_tests") if earlier is not None else None
+        if earlier is None or earlier.target_id != target.id or not input_plan:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "That scan of this target carries no input tests to run again",
+            )
+    again = input_plan is not None
     scoped = _scoped_endpoints(db, target, body)
     plan = build_plan(
         body.profile,
@@ -134,20 +145,33 @@ def plan_scan(
         scoped,
         destructive=body.destructive,
         wordlists=wordlists.load(db),
-        use_nuclei=body.use_nuclei,
+        use_nuclei=body.use_nuclei and not again,
         nuclei_available=nuclei.availability(db)["available"],
         settings=scan_settings.load(db),
-        only_checks=body.checks,
+        only_checks=[] if again else body.checks,
         rate_per_second=body.rate_per_second,
-        crawl=body.crawl,
-        use_zap=body.use_zap,
+        crawl=body.crawl and not again,
+        use_zap=body.use_zap and not again,
         zap_available=engines.zap_available(),
-        port_scan=body.port_scan,
+        port_scan=body.port_scan and not again,
         ports=netscan.parse_ports(body.ports),
         oob_available=bool(oast_tokens.public_url()),
-        render=body.render,
+        render=body.render and not again,
         render_available=render.available(),
+        input_test_plan=input_plan,
+        # The destructive authorization of a run of input tests is for their
+        # POST forms: it attacks nothing else.
+        attack_classes=not again,
     )
+    if again and TestClass.INPUT_VALIDATION not in plan.test_classes:
+        left = "; ".join(
+            dict.fromkeys(str(x.get("reason", "")) for x in plan.input_tests.get("left_out") or [])
+        )
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "The input tests of that scan cannot run in this plan"
+            + (f": {left}" if left else ": input validation is switched off"),
+        )
     if not plan.test_classes and not plan.destructive_classes:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -189,6 +213,7 @@ def plan_scan(
             "rate_per_second": plan.rate_per_second,
             "crawl": plan.crawl,
             **({"crawl_render": True} if plan.crawl_render else {}),
+            **({"input_tests_from": str(body.input_tests_from)} if again else {}),
         },
     )
     notify.scan_awaiting_approval(db, scan)  # notification: a plan is waiting

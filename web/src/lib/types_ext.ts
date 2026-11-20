@@ -290,7 +290,8 @@ export type AgentKind =
   | "reporter"
   | "remediation"
   | "apk_review"
-  | "compliance";
+  | "compliance"
+  | "input_tests";
 export type ProposalStatus = "pending" | "applied" | "approved" | "rejected";
 
 export interface AiStatus {

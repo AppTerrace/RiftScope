@@ -114,7 +114,9 @@ export function auditActionLabel(action: string): string {
 import type {
   Confidence,
   FindingStatus,
+  InputTestOutcome,
   ScanEngine,
+  ScanInput,
   ScanIntensity,
   ScanStatus,
   Severity,
@@ -279,7 +281,9 @@ export const APK_CHECK_ORDER = [
 
 export const TEST_CLASS: Record<
   TestClass,
-  { label: string; hint: string; engine?: boolean; network?: boolean }
+  /** `approved`: planned only with the input tests a person approved, never
+   *  chosen as a check or part of an intensity. */
+  { label: string; hint: string; engine?: boolean; network?: boolean; approved?: boolean }
 > = {
   security_headers: { label: "Security headers", hint: "Missing or weak HSTS, CSP, nosniff, …" },
   banner_disclosure: { label: "Version disclosure", hint: "Server / X-Powered-By banners" },
@@ -310,6 +314,11 @@ export const TEST_CLASS: Record<
     label: "GraphQL fields",
     hint: "Query fields asked with a quote in a string argument: database errors, stack traces, batching",
   },
+  input_validation: {
+    label: "Input tests",
+    hint: "The approved tests of the inputs a crawl found: what the server takes that the page refuses",
+    approved: true,
+  },
   host_discovery: {
     label: "Host discovery",
     hint: "Which addresses of a network range have a host behind them",
@@ -331,8 +340,45 @@ export const TEST_CLASS: Record<
  *  them: a port scan is asked for as its own option, never chosen as a check
  *  or switched off in Scan configuration. */
 export const BASELINE_TEST_CLASSES = (Object.keys(TEST_CLASS) as TestClass[]).filter(
-  (t) => !TEST_CLASS[t].engine && !TEST_CLASS[t].network,
+  (t) => !TEST_CLASS[t].engine && !TEST_CLASS[t].network && !TEST_CLASS[t].approved,
 );
+
+/** The input-test catalog (api/app/scanning/input_tests.py, `TESTS`), as a
+ *  person reads it: what each test sends. */
+export const INPUT_TEST: Record<string, string> = {
+  required_empty: "Empty required field",
+  too_long: "Longer than allowed",
+  too_short: "Shorter than allowed",
+  pattern_mismatch: "Breaks the pattern",
+  wrong_type: "Wrong type",
+  below_min: "Below the minimum",
+  above_max: "Above the maximum",
+  negative_number: "Negative number",
+  not_an_option: "Choice not offered",
+  special_characters: "Quotes and brackets",
+  oversized: "5,000 characters",
+};
+
+/** How the server answered an input test. "Accepted" is the bad one: it took
+ *  a value the page refuses. */
+export const INPUT_TEST_OUTCOME: Record<
+  InputTestOutcome,
+  { label: string; tone: "danger" | "outline" | "neutral" }
+> = {
+  accepted: { label: "Accepted", tone: "danger" },
+  server_error: { label: "Server error", tone: "danger" },
+  reflected: { label: "Written back", tone: "danger" },
+  refused: { label: "Refused", tone: "neutral" },
+  inconclusive: { label: "Inconclusive", tone: "outline" },
+  not_sent: { label: "Not sent", tone: "outline" },
+};
+
+/** How an input can be tested. */
+export const INPUT_SUBMIT: Record<ScanInput["submit"], { label: string; hint: string }> = {
+  http: { label: "form", hint: "Its form sends it: the engine can send it too" },
+  script: { label: "script", hint: "The page's own script sends it: the engine does not drive a page" },
+  elsewhere: { label: "other site", hint: "Its form sends it to another site: out of scope" },
+};
 
 
 // ── Phase 4 ──────────────────────────────────────────────────────────────

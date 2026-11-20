@@ -23,7 +23,15 @@ from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsp
 
 from app import secret_patterns
 from app.enums import Confidence, Severity, TestClass
-from app.scanning import active_probes, graphql_check, jslibs, markup, netscan, reflection
+from app.scanning import (
+    active_probes,
+    graphql_check,
+    input_tests,
+    jslibs,
+    markup,
+    netscan,
+    reflection,
+)
 from app.scanning.actions import action_word
 from app.scanning.auth import split_set_cookie
 from app.scanning.cve_feed import CveFeed, CveHit
@@ -126,6 +134,13 @@ class CheckContext:
     # Per check: the first page it judged, and the site-wide facts found there.
     site_first: dict[str, str] = dc_field(default_factory=dict, compare=False)
     site_facts: dict[str, set] = dc_field(default_factory=dict, compare=False)
+    # An approved input-test plan (app/scanning/input_tests.py), and what
+    # running it found: each test's outcome, and the inputs whose tests were
+    # sent and judged ("path name") — what a later run's "no longer
+    # observed" rests on.
+    input_tests: dict = dc_field(default_factory=dict, compare=False)
+    input_results: list = dc_field(default_factory=list, compare=False)
+    input_asked: list = dc_field(default_factory=list, compare=False)
     # The network checks (netscan.py). The TCP ports the plan lists; for a
     # target that is a network range, the range; and what host discovery
     # found in it ("live": the hosts) — absent until it has run, which the
@@ -176,6 +191,8 @@ HOST_LEVEL_CHECKS = frozenset(
         TestClass.GRAPHQL,
         TestClass.HOST_DISCOVERY,
         TestClass.NETWORK_SERVICES,
+        # Its tests name their own forms: run once, from the base URL.
+        TestClass.INPUT_VALIDATION,
     }
 )
 
@@ -3329,6 +3346,20 @@ def check_network_services(
         raise halt
 
 
+def check_input_validation(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """The approved input tests of the plan (app/scanning/input_tests.py)."""
+    yield from input_tests.check_input_validation(
+        client,
+        base_url,
+        ctx.input_tests,
+        ctx.wordlists.error_signatures,
+        ctx.input_results,
+        ctx.input_asked,
+    )
+
+
 CHECKS = {
     TestClass.HOST_DISCOVERY: check_host_discovery,
     TestClass.NETWORK_SERVICES: check_network_services,
@@ -3352,6 +3383,7 @@ CHECKS = {
     TestClass.INJECTION_PROBES: active_probes.check_injection_probes,
     TestClass.OUT_OF_BAND: active_probes.check_out_of_band,
     TestClass.GRAPHQL: graphql_check.check_graphql,
+    TestClass.INPUT_VALIDATION: check_input_validation,
 }
 
 

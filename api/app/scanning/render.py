@@ -151,6 +151,10 @@ class Rendered:
     # (method, url, resource type) of each request the page made and was
     # allowed: its scripts' calls to the application's own API among them.
     requests: list[tuple[str, str, str]] = field(default_factory=list)
+    # Each control the rendered page shows (render_page.cjs, ``collect``),
+    # as the browser read it: what app/scanning/inputs.py makes the input
+    # inventory of. Untrusted: the page wrote every word of it.
+    controls: list[dict[str, Any]] = field(default_factory=list)
     error: str = ""
 
 
@@ -549,6 +553,7 @@ class Renderer:
             if isinstance(form, dict) and isinstance(form.get("action"), str):
                 fields = [str(f) for f in form.get("fields") or [] if isinstance(f, str)][:50]
                 out.forms.append((str(form.get("method") or "GET").upper(), form["action"], fields))
+        out.controls = [c for c in result.get("controls") or [] if isinstance(c, dict)][:300]
         for request in result.get("requests") or []:
             if isinstance(request, dict) and isinstance(request.get("url"), str):
                 out.requests.append(

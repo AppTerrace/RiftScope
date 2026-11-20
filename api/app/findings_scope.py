@@ -48,6 +48,8 @@ _HOST_LEVEL = frozenset(
         TestClass.GRAPHQL.value,
         TestClass.HOST_DISCOVERY.value,
         TestClass.NETWORK_SERVICES.value,
+        # Its tests name their own fields; which were asked is in its coverage.
+        TestClass.INPUT_VALIDATION.value,
     }
 )
 _NETWORK_CLASSES = frozenset({TestClass.HOST_DISCOVERY.value, TestClass.NETWORK_SERVICES.value})
@@ -193,6 +195,11 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         return False
     if not _asked_about(scan, entry, f):
         return False
+    if tc == TestClass.INPUT_VALIDATION.value:
+        # Its tests name their own fields: only a field this run's tests were
+        # sent to and judged was asked about again.
+        asked = entry.get("asked")
+        return asked is not None and f"{_path(f.endpoint or '/')} {f.param}" in asked
     if tc in _HOST_LEVEL:
         return True
     if tc in _ENGINES:

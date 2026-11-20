@@ -498,6 +498,11 @@ class ScanStartIn(BaseModel):
     # The ports: a preset (``common``, ``extended``) or a list such as
     # ``22,80,8000-8100``. Nothing = ``common``.
     ports: str | None = Field(default=None, max_length=4000)
+    # Run again the input tests a person approved for an earlier scan of this
+    # target (app/scanning/input_tests.py) — those and nothing else: the
+    # checks, crawl, engines and port scan asked for here are not added. Its
+    # POST forms still need ``destructive`` (and the project's grant).
+    input_tests_from: _uuid.UUID | None = None
 
     @field_validator("ports")
     @classmethod

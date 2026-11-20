@@ -51,6 +51,7 @@ from app import audit, suppressions, triage
 from app.db import get_sessionmaker
 from app.enums import (
     BASELINE_TEST_CLASSES,
+    INPUT_TEST_CLASSES,
     NETWORK_TEST_CLASSES,
     Confidence,
     DestructiveClass,
@@ -74,6 +75,7 @@ from app.scanning import (
     engines,
     focus,
     header_rules,
+    input_tests,
     killswitch,
     netscan,
     nuclei,
@@ -829,6 +831,10 @@ def _keys_in_force(tc: TestClass, ctx: checks.CheckContext) -> dict[str, list[st
         keys["params"] = list(wl.reflection_params)
     elif tc == TestClass.OPEN_REDIRECT:
         keys["params"] = list(wl.redirect_params)
+    elif tc == TestClass.INPUT_VALIDATION:
+        # The inputs whose tests were sent and judged ("path name"): a field
+        # the run did not get to says nothing of its earlier findings.
+        keys["asked"] = list(ctx.input_asked)
     return {k: v for k, v in keys.items() if len(v) <= MAX_RECORDED_KEYS}
 
 
@@ -1060,7 +1066,9 @@ def _run_scan(
     requested = [TestClass(t) for t in scan.test_classes]
     # The network checks run among the built-in ones, through the same client.
     baseline_classes: list[TestClass] = [
-        t for t in requested if t in BASELINE_TEST_CLASSES or t in NETWORK_TEST_CLASSES
+        t
+        for t in requested
+        if t in BASELINE_TEST_CLASSES or t in NETWORK_TEST_CLASSES or t in INPUT_TEST_CLASSES
     ]
     # The second key of a port scan, as it stands now: the plan was approved
     # under the project's authorization, and runs only while it lasts.
@@ -1123,6 +1131,8 @@ def _run_scan(
             if TestClass.OUT_OF_BAND in baseline_classes
             else None
         ),
+        # The input tests a person approved with this plan (app/scanning/input_tests.py).
+        input_tests=dict(scan.plan.get("input_tests") or {}),
     )
     nuclei_templates_dir: str | None = None
     if any(t == TestClass.NUCLEI for t in engine_classes):
@@ -1765,6 +1775,9 @@ def _run_scan(
         }
         if tc.value in check_failed:
             coverage[tc.value]["failed"] = True
+        if tc == TestClass.INPUT_VALIDATION:
+            # Each test and how the server answered it, for the scan's view.
+            coverage[tc.value]["cases"] = check_ctx.input_results[: input_tests.MAX_CASES]
         if tc in NETWORK_TEST_CLASSES and check_ctx.network:
             # The hosts discovery found: the ones whose services were asked,
             # which is what "no longer observed" may be said about.
@@ -1806,6 +1819,10 @@ def _run_scan(
             # page's reflection and redirect probes.
             "params": {p.path: list(p.params) for p in crawler.pages.values() if p.params},
             "discovered": len(crawler.pages),
+            # What the pages ask a visitor to fill in (app/scanning/inputs.py):
+            # what the AI input-test designer and the Inputs view read.
+            "inputs": crawler.inputs.as_list(),
+            "inputs_truncated": crawler.inputs.truncated,
             "fetched": crawler.fetched,
             # The page cap was reached with links still unvisited.
             "truncated": crawler.truncated,

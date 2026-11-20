@@ -37,6 +37,10 @@ shows is added: its links and GET forms once its scripts have run, and the
 requests those scripts made to the target — a single-page application's calls
 to its own API, with their parameter names. They are queued like any link:
 same origin, the same caps, the same things left alone.
+
+Every page it reads also adds to the scan's input inventory
+(app/scanning/inputs.py): the controls its forms — and, when rendering, its
+scripts — ask a visitor to fill in. Nothing is typed into them here.
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
-from app.scanning import markup
+from app.scanning import inputs, markup
 from app.scanning.transport import ScopedResponse, url_port
 
 # robots.txt, and at most four sitemap documents: /sitemap.xml, the ones
@@ -154,6 +158,8 @@ class Crawler:
         self.finished = False
         # Pages queued per kind of page (see :func:`path_template`).
         self._per_template: dict[str, int] = {}
+        # Every control the pages ask a visitor to fill in (app/scanning/inputs.py).
+        self.inputs = inputs.Inventory(base_url)
 
     # ── results ──────────────────────────────────────────────────────────────
 
@@ -243,14 +249,17 @@ class Crawler:
                 return
         if resp is None:
             return
-        if (
-            resp.status != 200
-            or page.depth >= self.max_depth
-            or not markup.looks_like_html(resp.headers.get("content-type", ""), resp.text)
+        if resp.status != 200 or not markup.looks_like_html(
+            resp.headers.get("content-type", ""), resp.text
         ):
             return
         doc = markup.parse(resp.text)
         base = (_join(page.url, doc.base_href) if doc.base_href else None) or page.url
+        # What the page asks a visitor to fill in is taken in at every depth:
+        # it costs no request, and the deepest pages hold many of the forms.
+        self.inputs.add_document(page.url, doc, base)
+        if page.depth >= self.max_depth:
+            return
         for href in doc.links:
             self._consider(_join(base, href), page.depth + 1)
         for form in doc.forms:
@@ -266,6 +275,7 @@ class Crawler:
         shown = self._render(page.url)
         if shown is None:
             return
+        self.inputs.add_rendered(page.url, getattr(shown, "controls", None) or [])
         for href in shown.links:
             self._consider(href, page.depth + 1)
         for method, action, fields in shown.forms:

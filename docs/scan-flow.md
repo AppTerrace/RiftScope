@@ -111,6 +111,23 @@ checks; the **injection probes** and the **out-of-band** check
 check's last probe is given a few seconds for its callback
 (`api/app/oast`) before the check ends.
 
+Every page the crawl reads also adds to the scan's **input inventory**
+(`api/app/scanning/inputs.py`): each control a visitor fills in, with the
+rules its page states and where its form sends it, from the HTML and — when
+rendering — from what the browser shows. Nothing is typed in and no value is
+kept; the inventory is stored with the crawl's coverage.
+
+An **input-test** scan is planned from that inventory: the AI input-test
+designer (`api/app/ai/agents/input_tests.py`) proposes, input by input, tests
+of a fixed catalog; a person approves the proposal, which plans a scan with
+the one check *input validation* (`api/app/scanning/input_tests.py`); a
+person approves the scan. The check sends each form once with valid values,
+then once per test with one field broken, and judges each answer against the
+valid one. The engine makes every value it sends. A POST form is planned only
+in a scan that carries both keys of the destructive authorization (the plan
+then authorizes state-changing requests and attacks nothing else); a GET form
+needs no more than an active scan.
+
 The **destructive classes** (`api/app/scanning/attacks.py`) run last, and only
 in a scan that carries both keys: active SQL injection, brute force, command
 injection and file-upload abuse, each given the base URL, the approved

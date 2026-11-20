@@ -32,6 +32,42 @@ class Resource:
         return self.tag == "link" and "stylesheet" in self.attrs.get("rel", "").lower().split()
 
 
+# Text read from a control or a label is kept to this many characters: enough
+# to say what a field is for, and a page cannot make an inventory large.
+MAX_CONTROL_TEXT = 120
+# A select's options kept, in page order.
+MAX_OPTIONS = 20
+
+
+@dataclass
+class Control:
+    """One control a visitor types into or chooses from, with what the page
+    asks of it (app/scanning/inputs.py makes the scan's inventory of them).
+
+    The constraints are the page's own — HTML's ``required``, ``pattern``,
+    ``minlength``/``maxlength``, ``min``/``max``/``step`` — as written; they
+    say what the browser refuses, not what the server does."""
+
+    name: str
+    kind: str  # an input's type ("text" when it gives none), or the tag
+    tag: str = "input"
+    id: str = ""
+    label: str = ""
+    placeholder: str = ""
+    required: bool = False
+    pattern: str = ""
+    minlength: int | None = None
+    maxlength: int | None = None
+    min: str = ""
+    max: str = ""
+    step: str = ""
+    readonly: bool = False
+    disabled: bool = False
+    autocomplete: str = ""
+    inputmode: str = ""
+    options: list[str] = field(default_factory=list)
+
+
 @dataclass
 class Form:
     action: str
@@ -48,6 +84,9 @@ class Form:
     # (a select's first option). Read by the destructive checks, which send a
     # form the way a browser would, hidden fields included.
     inputs: list[tuple[str, str, str]] = field(default_factory=list)
+    # The same controls with what the page asks of each (buttons left out),
+    # and those without a name as well: what the scan's input inventory reads.
+    controls: list[Control] = field(default_factory=list)
 
 
 @dataclass
@@ -59,6 +98,8 @@ class Document:
     # <meta http-equiv="…" content="…">, by the lower-cased http-equiv name:
     # what the page says in place of a response header.
     http_equiv: dict[str, str] = field(default_factory=dict)
+    # Controls outside any form: a page whose script sends what is typed.
+    loose: list[Control] = field(default_factory=list)
 
 
 # tag -> the attribute that names what it loads
@@ -75,6 +116,43 @@ _RESOURCE_ATTR = {
     "source": "src",
 }
 _FIELD_TAGS = frozenset({"input", "select", "textarea", "button"})
+# Inputs that are buttons: pressed, not typed into.
+_BUTTON_KINDS = frozenset({"submit", "button", "reset", "image"})
+# Controls kept per page, in and out of forms together.
+MAX_CONTROLS = 300
+
+
+def _text(value: str, cap: int = MAX_CONTROL_TEXT) -> str:
+    return " ".join(value.split())[:cap]
+
+
+def _length(value: str) -> int | None:
+    value = value.strip()
+    if not value.isdigit() or len(value) > 9:
+        return None
+    return int(value)
+
+
+def _control(tag: str, kind: str, a: dict[str, str]) -> Control:
+    return Control(
+        name=a.get("name", "")[:100],
+        kind=kind[:30],
+        tag=tag,
+        id=a.get("id", "")[:100],
+        label=_text(a.get("aria-label", "") or a.get("title", "")),
+        placeholder=_text(a.get("placeholder", "")),
+        required="required" in a,
+        pattern=a.get("pattern", "")[:200],
+        minlength=_length(a.get("minlength", "")),
+        maxlength=_length(a.get("maxlength", "")),
+        min=a.get("min", "")[:40],
+        max=a.get("max", "")[:40],
+        step=a.get("step", "")[:40],
+        readonly="readonly" in a,
+        disabled="disabled" in a,
+        autocomplete=a.get("autocomplete", "")[:60],
+        inputmode=a.get("inputmode", "")[:30],
+    )
 
 
 class _Reader(HTMLParser):
@@ -85,6 +163,14 @@ class _Reader(HTMLParser):
         # The select whose first option is still to come: where it is in its
         # form's inputs.
         self._select: tuple[Form, int] | None = None
+        # The select whose options are being read (all of them, for its
+        # control), wherever it is.
+        self._options: Control | None = None
+        # A <label> being read: what it is for, its text so far, and the
+        # controls inside it (a label that wraps its control names no id).
+        self._label: tuple[str, list[str], list[Control]] | None = None
+        self._label_for: dict[str, str] = {}
+        self._controls = 0
         self._seen = 0
 
     @property
@@ -115,22 +201,42 @@ class _Reader(HTMLParser):
         elif tag == "meta":
             if a.get("http-equiv") and a.get("content"):
                 self.doc.http_equiv.setdefault(a["http-equiv"].lower(), a["content"])
-        elif tag in _FIELD_TAGS and self._form is not None:
+        elif tag == "label":
+            self._label = (a.get("for", ""), [], [])
+        elif tag in _FIELD_TAGS:
             kind = (a.get("type", "").lower() or "text") if tag == "input" else tag
-            if a.get("name"):
-                self._form.fields.append(a["name"])
-                self._form.inputs.append((a["name"], kind, a.get("value", "")))
+            if self._form is not None:
+                if a.get("name"):
+                    self._form.fields.append(a["name"])
+                    self._form.inputs.append((a["name"], kind, a.get("value", "")))
+                    if tag == "select":
+                        self._select = (self._form, len(self._form.inputs) - 1)
+                if kind == "password":
+                    self._form.password = True
+            if tag != "button" and kind not in _BUTTON_KINDS and self._controls < MAX_CONTROLS:
+                self._controls += 1
+                control = _control(tag, kind, a)
+                (self._form.controls if self._form is not None else self.doc.loose).append(control)
                 if tag == "select":
-                    self._select = (self._form, len(self._form.inputs) - 1)
-            if kind == "password":
-                self._form.password = True
-        elif tag == "option" and self._select is not None and "value" in a:
-            form, at = self._select
-            name, kind, _ = form.inputs[at]
-            form.inputs[at] = (name, kind, a["value"])
-            self._select = None
+                    self._options = control
+                if self._label is not None and not self._label[0]:
+                    self._label[2].append(control)
+        elif tag == "option":
+            if self._select is not None and "value" in a:
+                form, at = self._select
+                name, kind, _ = form.inputs[at]
+                form.inputs[at] = (name, kind, a["value"])
+                self._select = None
+            if self._options is not None and len(self._options.options) < MAX_OPTIONS:
+                # An option without a value is sent as its text, which is not
+                # read here: it is listed as it would be sent, as far as known.
+                self._options.options.append(a.get("value", "")[:100])
         if tag in _RESOURCE_ATTR and a.get(_RESOURCE_ATTR[tag]):
             self.doc.resources.append(Resource(tag, a[_RESOURCE_ATTR[tag]], a))
+
+    def handle_data(self, data: str) -> None:
+        if self._label is not None and sum(len(t) for t in self._label[1]) < MAX_CONTROL_TEXT:
+            self._label[1].append(data)
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "form":
@@ -138,6 +244,28 @@ class _Reader(HTMLParser):
             self._select = None
         elif tag == "select":
             self._select = None
+            self._options = None
+        elif tag == "label" and self._label is not None:
+            target, pieces, inside = self._label
+            text = _text(" ".join(pieces))
+            if text:
+                if target:
+                    self._label_for.setdefault(target, text)
+                for control in inside:
+                    control.label = control.label or text
+            self._label = None
+
+    def name_controls(self) -> None:
+        """Give each control the text of the label that names it by id."""
+        if not self._label_for:
+            return
+        for form in self.doc.forms:
+            for control in form.controls:
+                if not control.label and control.id in self._label_for:
+                    control.label = self._label_for[control.id]
+        for control in self.doc.loose:
+            if not control.label and control.id in self._label_for:
+                control.label = self._label_for[control.id]
 
 
 def parse(html: str) -> Document:
@@ -155,6 +283,7 @@ def parse(html: str) -> Document:
             reader.close()
     except Exception:  # noqa: BLE001, S110 — hostile or broken markup is expected input
         pass
+    reader.name_controls()
     return reader.doc
 
 

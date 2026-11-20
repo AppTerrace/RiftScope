@@ -327,6 +327,55 @@ approved scan, a schedule) is checked again when it starts.
   redirect is asked about hop by hop. Nothing is clicked; scripts from other
   hosts are not fetched. The target's scripts run in a browser inside the
   scanner — see `deploy/README.md`, "Rendering crawl", for its sandbox.
+- **AI input testing** *(done)*: does the server keep the rules its pages
+  state? Three steps, each a person's decision:
+  1. **The input inventory.** A crawl records every control its pages ask a
+     visitor to fill in (`api/app/scanning/inputs.py`): from each page's HTML
+     and, on a crawl that renders, from what the browser shows once the
+     page's scripts have run — type, label, placeholder, the rules the page
+     states (`required`, `pattern`, `minlength`/`maxlength`, `min`/`max`,
+     `step`, the options offered) and where its form sends it. No value is
+     kept (a hidden field's token least of all), and nothing is typed in.
+     It is stored with the crawl's coverage and listed under the scan's
+     **Inputs**: an input whose form the engine can send is marked *form*;
+     one its page's script sends, *script*; one sent to another site,
+     *other site*.
+  2. **The design.** **Propose input tests** asks the input-test designer
+     (`api/app/ai/agents/input_tests.py`), a propose-only agent: for each
+     input the engine can send it says what the field holds ("an amount of
+     money", "a postal code"), how much a broken rule there would matter,
+     and which tests of a fixed catalog to send — an empty required field,
+     one character past `maxlength`/`minlength`, a value the pattern
+     refuses, the wrong type, past `min`/`max`, a negative amount, a choice
+     the page does not offer, quotes and angle brackets, an oversized value
+     (`api/app/scanning/input_tests.py`, `TESTS`). The page's words reach the
+     model only fenced as data. What a model answers is checked: a test
+     outside the catalog or that does not apply to the field is dropped, and
+     a value it proposes (a pattern breaker, a choice not offered, a valid
+     sample) is kept only when the engine's own check finds it breaks — or
+     keeps — exactly that rule. Without a model the built-in proposer gives
+     every input every test its rules call for, amounts and choices first.
+  3. **The scan.** Approving the proposal plans a scan of input tests only,
+     which waits for approval like any other. The engine sends each form
+     once with valid values, then once per test with one field broken —
+     reading the form's page before each, for a fresh token — and holds the
+     answer up against the valid one: refused (a 4xx, words of refusal the
+     valid answer did not have, a redirect elsewhere), accepted, or worse (a
+     server error, a database's error message, the value written back
+     unencoded). It files *Server accepts values the page refuses* (CWE-602;
+     Medium where the broken rule is a business rule — an amount, a choice),
+     *Unexpected input makes the server fail* (CWE-20) or a query broken by
+     a quote (CWE-89), and *written back unencoded* (CWE-79); every test and
+     its answer is listed under the scan's **Input tests**. A GET form is
+     read like any page with a query. A POST form is a state-changing
+     request: it is planned only where the project authorizes destructive
+     testing (both keys), and each submission does what the form does, once
+     valid and once per test — the plan says so. A form named for what it
+     does (delete, cancel), a login and a file upload are left alone; a run
+     sends at most 20 forms and 80 tests, two requests each.
+  The AI never sends anything: the engine makes every value it sends, a
+  person approves the design and the scan, and the scope proxy, the rate,
+  the request budget and the kill switch bind every request.
 - **Reflected XSS, confirmed** *(done)*: where a scan renders pages, its
   browser is asked whether a script placed in a reflecting parameter runs
   (`api/app/scanning/xss_confirm.py`): a few values, each made for a context,
@@ -933,7 +982,8 @@ approved scan, a schedule) is checked again when it starts.
     installation rather than by a hosted model. These are counted from stored
     proposals. *Time saved* is an estimate and says so: accepted proposals
     times the minutes each agent's card shows. The defaults (triage, planner
-    and compliance 10, remediation 20, spec 30, reporter 45, APK review 60)
+    and compliance 10, remediation 20, spec 30, reporter and input tests 45,
+    APK review 60)
     are a starting point; an installation sets what its own team measures with
     `RS_AI_MINUTES_SAVED='{"triage": 6, "reporter": 60}'`.
   - **A whole project at once** (`POST /ai/batch`): triage proposes for every
