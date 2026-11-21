@@ -209,7 +209,63 @@ function collect() {
       fields,
     });
   }
-  return { links: [...links], forms, title: document.title.slice(0, 200) };
+  // Every control a visitor types into or chooses from, in a form or not,
+  // with what the page asks of it — the scan's input inventory
+  // (app/scanning/inputs.py). Read, never typed into.
+  const text = (value, cap = 120) => String(value || "").replace(/\s+/g, " ").trim().slice(0, cap);
+  const labelOf = (element) => {
+    if (element.getAttribute("aria-label")) return text(element.getAttribute("aria-label"));
+    const by = (element.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean);
+    const named = text(by.map((id) => (document.getElementById(id) || {}).textContent || "").join(" "));
+    if (named) return named;
+    if (element.labels && element.labels.length) return text(element.labels[0].textContent);
+    return text(element.getAttribute("title"));
+  };
+  const length = (value) => (typeof value === "number" && value >= 0 ? value : null);
+  const controls = [];
+  for (const element of document.querySelectorAll("input, textarea, select")) {
+    if (controls.length >= 300) break;
+    const tag = element.tagName.toLowerCase();
+    const kind = tag === "input" ? (element.getAttribute("type") || "text").toLowerCase() : tag;
+    if (["submit", "button", "reset", "image"].includes(kind)) continue;
+    const form = element.form;
+    let visible = kind !== "hidden";
+    if (visible) {
+      const style = window.getComputedStyle(element);
+      visible = style.display !== "none" && style.visibility !== "hidden" && element.getClientRects().length > 0;
+    }
+    controls.push({
+      tag,
+      kind: kind.slice(0, 30),
+      name: text(element.getAttribute("name"), 100),
+      id: text(element.id, 100),
+      label: labelOf(element),
+      placeholder: text(element.getAttribute("placeholder")),
+      required: element.required === true,
+      pattern: text(element.getAttribute("pattern"), 200),
+      minlength: length(element.minLength),
+      maxlength: length(element.maxLength),
+      min: text(element.getAttribute("min"), 40),
+      max: text(element.getAttribute("max"), 40),
+      step: text(element.getAttribute("step"), 40),
+      readonly: element.readOnly === true,
+      disabled: element.disabled === true,
+      visible,
+      autocomplete: text(element.getAttribute("autocomplete"), 60),
+      inputmode: text(element.getAttribute("inputmode"), 30),
+      options: tag === "select" ? [...element.options].slice(0, 20).map((option) => text(option.value, 100)) : [],
+      form: form
+        ? {
+            method: (form.getAttribute("method") || "get").toUpperCase(),
+            action: absolute(form.getAttribute("action") || document.baseURI),
+            // A form that names no address is sent, if a script lets it, to
+            // the page itself; one handled by a script may never be.
+            has_action: form.hasAttribute("action"),
+          }
+        : null,
+    });
+  }
+  return { links: [...links], forms, controls, title: document.title.slice(0, 200) };
 }
 
 async function settle(page, ms) {
@@ -248,16 +304,24 @@ async function confirm(context, url, token) {
 async function render(context, url) {
   tally = freshTally(config.maxRequestsPerPage, null);
   const page = tally;
-  const result = { url, final_url: url, status: null, links: [], forms: [], routes: 0, error: "" };
+  const result = {
+    url, final_url: url, status: null, links: [], forms: [], controls: [], routes: 0, error: "",
+  };
   const tab = await context.newPage();
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
   try {
     const links = new Set();
     const forms = new Map();
+    const controls = new Map();
     const merge = (found) => {
       for (const link of found.links) if (links.size < 3000) links.add(link);
       for (const form of found.forms) {
         forms.set(`${form.method} ${form.action} ${form.fields.join(",")}`, form);
+      }
+      for (const control of found.controls || []) {
+        const where = control.form ? `${control.form.method} ${control.form.action}` : "";
+        const key = `${where} ${control.tag} ${control.kind} ${control.name} ${control.id}`;
+        if (!controls.has(key) && controls.size < 300) controls.set(key, control);
       }
     };
     const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
@@ -278,11 +342,12 @@ async function render(context, url) {
       await tab.waitForTimeout(150);
       await settle(tab, config.routeSettleMs);
       if (tab.url().split("#")[0] !== here) break; // the view navigated away
-      merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [] })));
+      merge(await tab.evaluate(collect).catch(() => ({ links: [], forms: [], controls: [] })));
       result.routes += 1;
     }
     result.links = [...links];
     result.forms = [...forms.values()];
+    result.controls = [...controls.values()];
   } catch (error) {
     result.error = String(error.message || error).split("\n")[0].slice(0, 300);
   } finally {

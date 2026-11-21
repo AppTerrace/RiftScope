@@ -416,22 +416,106 @@ def test_a_form_is_sent_the_way_a_browser_sends_it() -> None:
     doc = markup.parse(
         '<form method="post" action="/order" enctype="multipart/form-data">'
         '<input type="hidden" name="csrf" value="abc"><input name="qty">'
-        '<input type="email" name="mail"><select name="size"><option value="m">M</option>'
-        '<option value="l">L</option></select><input type="checkbox" name="gift">'
+        '<input type="email" name="mail">'
+        '<select name="size"><option value="m">M</option><option value="l" selected>L</option>'
+        '</select><select name="colour"><option value="">Choose</option>'
+        '<option value="red">Red</option></select>'
+        '<input type="checkbox" name="gift"><input type="checkbox" name="wrap" value="yes" checked>'
+        '<label><input type="checkbox" name="terms"> I agree to the terms</label>'
+        '<input type="radio" name="post" value="slow"><input type="radio" name="post" value="fast">'
+        '<input type="radio" name="when" value="am">'
+        '<input type="radio" name="when" value="pm" checked>'
         '<input type="file" name="note"><textarea name="text"></textarea>'
-        '<input type="submit" name="buy" value="Buy"><input type="submit" name="save" value="Save">'
-        "</form>"
+        '<textarea name="memo">\nTwo\nlines</textarea>'
+        '<div hidden><input name="website"></div><input name="total" value="9" disabled>'
+        '<button name="buy" value="now">Buy</button>'
+        '<input type="submit" name="save" value="Save"></form>'
     )
     form = doc.forms[0]
     assert form.enctype == "multipart/form-data"
     assert attacks._form_fields(form) == [
         ("csrf", "abc"),
+        # A text field the page leaves empty: something of its kind.
         ("qty", "1"),
         ("mail", "riftscope@example.com"),
-        ("size", "m"),
-        ("gift", "on"),
+        # The option the page shows as chosen; the first real one, where it shows none.
+        ("size", "l"),
+        ("colour", "red"),
+        # The boxes the page ticks — and the consent to its terms — and no other.
+        ("wrap", "yes"),
+        ("terms", "on"),
+        # The button of a group the page chose; the first, where it chose none.
+        ("post", "slow"),
+        ("when", "pm"),
         ("text", "1"),
-        ("buy", "Buy"),
+        ("memo", "Two\r\nlines"),
+        # A field no visitor sees is left as it is: filled in, it gives a robot away.
+        ("website", ""),
+        # The button it is sent with, a <button> as well. Nothing for a file,
+        # a box that is not ticked, or a field the page disables.
+        ("buy", "now"),
     ]
     # Written into: what the application reads as text, and not its token.
-    assert attacks._injectable(form) == ["qty", "mail", "size", "text"]
+    assert attacks._injectable(form) == [
+        "qty",
+        "mail",
+        "size",
+        "colour",
+        "text",
+        "memo",
+        "website",
+        "total",
+    ]
+
+
+def test_a_form_is_attacked_one_field_at_a_time_and_otherwise_as_its_page_has_it() -> None:
+    usual = {
+        "csrf_token": "t0k3n",
+        "nick": "ada",
+        "digest": "1",
+        "theme": "dark",
+        "lang": "id",
+        "about": "Line one\r\nLine two",
+        "website": "",
+        "save": "yes",
+    }
+    with serving() as target:
+        page = target.url + "/preferences"
+        _run(DestructiveClass.ACTIVE_SQL_INJECTION, _client(timeout=2.0), page)
+        sent, trapped, came_from = list(target.preferences), target.trapped, set(target.came_from)
+    attacked: set[str] = set()
+    for pairs in sent:
+        got = dict(pairs)
+        assert len(got) == len(pairs)  # nothing twice
+        changed = {name for name in usual.keys() | got.keys() if usual.get(name) != got.get(name)}
+        # One field differs from what a browser would send, or none (the form
+        # as it is, which each field's probes are held up against).
+        assert len(changed) <= 1, pairs
+        attacked |= changed
+    # Every field a value can be written into — the one the page disables
+    # too, which only its own probes send.
+    assert attacked == {"nick", "lang", "about", "website", "frozen"}
+    assert not any("newsletter" in dict(pairs) for pairs in sent)  # never ticked
+    # Only the probes of the field no visitor sees filled it in.
+    assert trapped == sum(1 for pairs in sent if dict(pairs)["website"])
+    assert 0 < trapped < len(sent)
+    # Each said where it came from: the site, and the page the form is on.
+    assert came_from == {("/preferences", target.url, page)}
+
+
+def test_a_form_that_guards_against_forged_requests_is_reached_all_the_same() -> None:
+    """A framework's guard refuses a request that does not say it comes from
+    the site's own pages, before it reads a field. Sent as a browser sends
+    it, the form is read, and what is wrong behind it is found."""
+    with serving(Target(checks_origin=True)) as target:
+        commands = _run(DestructiveClass.COMMAND_INJECTION, _client(timeout=2.0), target.url + "/")
+        assert {(f.endpoint, f.param) for f in commands} == {("/lookup", "host")}
+        logins = _run(DestructiveClass.BRUTE_FORCE, _client(), target.url + "/")
+        assert [f.title for f in logins] == ["Login accepts default credentials (admin)"]
+        files = _run(DestructiveClass.FILE_UPLOAD_ABUSE, _client(), target.url + "/")
+        assert [f.title for f in files] == ["Uploaded script is executed by the server"]
+        assert target.forged == 0
+        came_from = {path: (origin, referer) for path, origin, referer in target.came_from}
+    assert came_from["/lookup"] == (target.url, target.url + "/")
+    assert came_from["/upload"] == (target.url, target.url + "/")
+    assert came_from["/login"] == (target.url, target.url + "/login")

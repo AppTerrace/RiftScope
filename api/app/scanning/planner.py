@@ -31,6 +31,7 @@ from app.scanning import (
     attacks,
     focus,
     graphql_check,
+    input_tests,
     netscan,
     target_settings,
     xss_confirm,
@@ -337,6 +338,9 @@ class ScanPlan:
     # is a network range, the range whose hosts are found first.
     ports: list[int] = field(default_factory=list)
     network: str = ""
+    # Approved input tests (app/scanning/input_tests.py): the forms, and the
+    # tests each of their fields is sent; those the plan cannot run, and why.
+    input_tests: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {
@@ -365,6 +369,7 @@ class ScanPlan:
             # always has.
             **({"ports": self.ports} if self.ports else {}),
             **({"network": self.network} if self.network else {}),
+            **({"input_tests": self.input_tests} if self.input_tests else {}),
         }
 
 
@@ -434,6 +439,8 @@ def build_plan(
     oob_available: bool = False,
     render: bool = False,
     render_available: bool = False,
+    input_test_plan: dict | None = None,
+    attack_classes: bool = True,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -452,7 +459,15 @@ def build_plan(
     (the common preset when none are given). The caller has checked that the
     project's Rules of Engagement authorize one. A target that is a network
     range gets nothing else: its plan is host discovery and the services of
-    the hosts found (:func:`_range_plan`)."""
+    the hosts found (:func:`_range_plan`).
+
+    ``input_test_plan`` is a set of input tests a person approved for the
+    target's inputs (app/scanning/input_tests.py): it adds the input
+    validation check, which sends them. Its POST forms are kept only in a
+    ``destructive`` plan. ``attack_classes`` False keeps the destructive
+    classes out of a ``destructive`` plan: it is authorized for
+    state-changing requests (an input-test plan's POST forms) and attacks
+    nothing."""
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
@@ -497,6 +512,16 @@ def build_plan(
     est += spec_names * (
         (TestClass.INPUT_REFLECTION in checks) + (TestClass.OPEN_REDIRECT in checks)
     )
+    # Approved input tests: what the plan may send of them is what it runs.
+    input_plan = (
+        input_tests.for_destructive(input_test_plan, destructive) if input_test_plan else {}
+    )
+    input_forms, input_cases = input_tests.counts(input_plan)
+    input_left_out = len(input_plan.get("left_out") or []) if input_plan else 0
+    run_inputs = input_cases > 0 and TestClass.INPUT_VALIDATION not in cfg.disabled
+    if run_inputs:
+        checks.append(TestClass.INPUT_VALIDATION)
+        est += input_tests.request_bound(input_plan)
     if port_scan:
         # Run with the built-in checks, before the engines: it goes through
         # the scan's own client, not the scope proxy.
@@ -515,7 +540,9 @@ def build_plan(
     nuclei_rate = tsettings.cap_engine_rate(cfg.nuclei_rate_limit)
     # Destructive classes ride on top of the baseline plan and are only ever added
     # here when the caller has already verified the two-key authorization.
-    destructive_classes = destructive_checks.planned(bool(scoped)) if destructive else []
+    destructive_classes = (
+        destructive_checks.planned(bool(scoped)) if destructive and attack_classes else []
+    )
     if destructive:
         method_note = (
             "DESTRUCTIVE: state-changing methods permitted — requires explicit "
@@ -598,6 +625,62 @@ def build_plan(
                 if destructive
                 else "and by GET only: an endpoint that takes only POST is reported as not "
                 "looked at"
+            )
+        )
+    if run_inputs:
+        posted = sum(1 for f in input_plan.get("forms") or [] if input_tests.is_post(f))
+        own_values = sum(
+            len(f.get("samples") or {}) + sum(1 for c in f.get("cases") or [] if "value" in c)
+            for f in input_plan.get("forms") or []
+        )
+        notes.append(
+            f"Input tests: {input_cases} test(s) on {input_forms} form(s), chosen for this "
+            "target's inputs and approved with this plan. Each form's page is read and the "
+            "form sent as a browser would send it, once with valid values and then once per "
+            "test with one field breaking a rule the page states (required, length, pattern, "
+            "type, range, the choices it offers); where a submission redirects on the "
+            f"target's own site, that is followed (up to {input_tests.MAX_FOLLOW} steps). At "
+            f"most {input_tests.request_bound(input_plan):,} request(s). A form named for what "
+            "it does (delete, cancel, purchase), a login and a file upload are left alone, and "
+            "the tests of a form whose valid submission is refused are not sent"
+        )
+        notes.append(
+            "Input tests: the engine makes the values it sends from the page's own rules"
+            + (
+                f"; {own_values} value(s) are the plan's own — each at most "
+                f"{input_tests.MAX_PROPOSED_CHARS} letters, digits and plain separators, checked "
+                "against the rule it is for, and listed with the plan's tests"
+                if own_values
+                else ""
+            )
+        )
+        if posted:
+            notes.append(
+                f"Input tests: {posted} of the forms are sent by POST — each submission does "
+                "what the form does, once with valid values and once per test. A form that "
+                "makes something new (an account registered, a message sent) makes one each "
+                "time, and what that leaves on the target stays there. A form whose page "
+                "shows what is kept (a profile, settings) is sent back as its page shows it, "
+                "without a password or another secret in it, and once more when its tests "
+                "are done, to put back what they changed — which a scan stopped in between "
+                "cannot do"
+            )
+        if getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE):
+            notes.append(
+                "Input tests: this scan signs in, and what a form does it does to the account "
+                "it signs in with — so no password is sent with a form (one that sets a "
+                "password is not tested), and a field that holds the name the scan signs in "
+                "with is left as it is"
+            )
+    elif input_cases and TestClass.INPUT_VALIDATION in cfg.disabled:
+        notes.append(
+            "Input tests not included: input validation is switched off in Scan configuration"
+        )
+    if input_left_out:
+        notes.append(
+            f"Input tests: {input_left_out} test(s) left out of this plan — "
+            + "; ".join(
+                dict.fromkeys(str(x.get("reason", "")) for x in input_plan.get("left_out") or [])
             )
         )
     if oob_left_out and only_checks is not None and TestClass.OUT_OF_BAND not in checks:
@@ -797,6 +880,7 @@ def build_plan(
         crawl_max_depth=cfg.crawl_max_depth,
         crawl_render=run_render,
         ports=list(port_list) if port_scan else [],
+        input_tests=input_plan if (run_inputs or input_left_out) else {},
     )
 
 

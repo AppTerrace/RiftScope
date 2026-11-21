@@ -204,6 +204,11 @@ describe("the network test classes", () => {
     expect(BASELINE_TEST_CLASSES).not.toContain("nuclei");
     expect(BASELINE_TEST_CLASSES).toContain("security_headers");
   });
+
+  it("leave out the input tests: they run only as a person approved them, and are not retested alone", () => {
+    expect(TEST_CLASS.input_validation.label).toBe("Input tests");
+    expect(BASELINE_TEST_CLASSES).not.toContain("input_validation");
+  });
 });
 
 describe("where a network finding is", () => {

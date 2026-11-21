@@ -159,6 +159,7 @@ def test_ai_status_and_agents(client, make_user, login) -> None:
         "remediation",
         "apk_review",
         "compliance",
+        "input_tests",
     }
 
 

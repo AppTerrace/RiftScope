@@ -33,6 +33,18 @@ What they do not do. Each proves that a weakness is there and stops:
     password and is not a login, are left alone: an attack class shows that a
     door opens, it does not press the button behind it.
 
+How a form is sent. As its page has it and as a browser sends it
+(app/scanning/forms.py): the boxes the page ticks and no others, the option
+a list shows as chosen, the text in a text area, the button the form is sent
+with; the cookies its page set, the page it is sent from (``Referer``) and
+the site (``Origin``), in the page's encoding. One field holds what the
+class writes; a text field the page leaves empty is filled with something of
+its kind, a field the page keeps from its visitor is left as it is. Sent any
+other way, an application that guards its forms against forged requests, or
+catches robots with a field no visitor sees, refuses the form before it
+reads the value under test — and a form sent with every box ticked changes
+more than the field that is attacked.
+
 What they do all the same, and the plan says to whoever approves it
 (:data:`EFFECTS`): a form that is attacked is sent dozens of times, and what
 sending it does — a comment posted, a message mailed — happens each time; a
@@ -55,7 +67,7 @@ from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
-from app.scanning import markup, reflection
+from app.scanning import forms, markup, reflection
 from app.scanning.actions import action_word
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
@@ -318,7 +330,6 @@ def _cookies(resp: ScopedResponse | None) -> str:
 
 # Controls a browser does not send, or that are not text to write into.
 _NOT_SENT = frozenset({"file", "image", "reset", "button"})
-_CHOICES = frozenset({"checkbox", "radio"})
 _FILLERS = {
     "email": "riftscope@example.com",
     "url": "http://example.com/",
@@ -332,25 +343,53 @@ _TOKEN_NAME = re.compile(r"csrf|xsrf|token|nonce|authenticity|viewstate|eventval
 
 
 def _form_fields(form: markup.Form) -> list[tuple[str, str]]:
-    """What a browser sends for ``form`` as the page wrote it: each control
-    once, a text control that is empty filled with something of its kind, and
-    the first submit button (a browser sends the one that was pressed)."""
+    """What a browser sends for ``form`` as its page has it — the values the
+    page wrote, the boxes it ticks, the option a list shows as chosen, the
+    text in a text area (app/scanning/forms.py) — once a visitor has done
+    what the form needs to be taken at all: a text control that is empty
+    filled with something of its kind, a box ticked where the page requires
+    it or it is the consent to the page's terms, the first of a group of
+    radio buttons with none chosen, the first real choice of a list that
+    shows none. A field that is the page's own — hidden, read-only, kept from
+    its visitor — is left as it is, and so is a password. Last, the button
+    the form is sent with (a browser sends the one that was pressed)."""
+    items = forms.items(form)
+    groups: dict[str, list[int]] = {}
+    for at, item in enumerate(items):
+        if item.control.kind == "radio":
+            groups.setdefault(item.control.name, []).append(at)
+    first_of_none = {
+        members[0] for members in groups.values() if not any(items[at].on for at in members)
+    }
     out: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    submitted = False
-    for name, kind, value in form.inputs:
-        if kind in _NOT_SENT or name in seen:
-            continue
-        if kind == "submit":
-            if submitted:
-                continue
-            submitted = True
-        elif kind in _CHOICES:
-            value = value or "on"
-        elif kind not in ("hidden", "password") and not value:
-            value = _FILLERS.get(kind, "1")
-        seen.add(name)
-        out.append((name, value))
+    for at, item in enumerate(items):
+        control, values, on = item.control, item.values, item.on
+        if forms.pages_own(control) or control.kind == "password":
+            pass
+        elif control.kind == "checkbox":
+            on = on or control.required or forms.consent(control)
+        elif control.kind == "radio":
+            on = on or at in first_of_none
+        elif not on or not any(values):
+            if control.tag == "select":
+                choice = next((option for option in control.options if option), "")
+                if choice:
+                    values, on = [choice], True
+            else:
+                values, on = [_FILLERS.get(control.kind, "1")], True
+        if on:
+            out.extend((control.name, value) for value in values)
+    if form.cut:
+        # More controls than a page's are read in full: the rest go as they
+        # are written, each once, rather than not at all.
+        seen = {control.name for control in form.controls}
+        for name, kind, value in form.inputs:
+            if name not in seen and kind not in _NOT_SENT and kind != "submit":
+                seen.add(name)
+                filled = value or ("" if kind in ("hidden", "password") else "1")
+                out.append((name, filled))
+    if form.submitter is not None:
+        out.append(form.submitter)
     return out
 
 
@@ -359,7 +398,7 @@ def _injectable(form: markup.Form) -> list[str]:
     application: not its tokens, its buttons or its tick boxes."""
     names: list[str] = []
     for name, kind, _value in form.inputs:
-        if kind in _NOT_SENT or kind in _CHOICES or kind in ("submit", "password"):
+        if kind in _NOT_SENT or kind in forms.CHOICES or kind in ("submit", "password"):
             continue
         if _TOKEN_NAME.search(name) or name in names:
             continue
@@ -389,6 +428,10 @@ class Point:
     fields: tuple[tuple[str, str], ...]  # every field as it is sent unattacked
     name: str  # the one under test
     cookie: str = ""
+    # The page it was found on: what a browser names as where the request
+    # comes from. And the encoding a form on that page is sent in.
+    page: str = ""
+    charset: str = "utf-8"
 
     @property
     def value(self) -> str:
@@ -400,12 +443,14 @@ class Point:
 
     def send(self, client: ScopedHttpClient, value: str) -> ScopedResponse | None:
         fields = [(n, value if n == self.name else v) for n, v in self.fields]
+        post = self.method != "GET"
         headers = {"Cookie": self.cookie} if self.cookie else {}
-        if self.method == "GET":
-            return _send(client, "GET", f"{self.url}?{urlencode(fields)}", headers or None)
-        return _send(
-            client, "POST", self.url, {**_FORM_TYPE, **headers}, urlencode(fields).encode()
-        )
+        if self.page:
+            headers.update(forms.sent_from(self.page, post=post))
+        sent = forms.encoded(fields, self.charset)
+        if not post:
+            return _send(client, "GET", f"{self.url}?{sent}", headers or None)
+        return _send(client, "POST", self.url, {**_FORM_TYPE, **headers}, sent.encode())
 
     def where(self) -> str:
         return f"{self.method} {self.path}"
@@ -420,7 +465,14 @@ def _points(
     page = _read(client, page_url)
     found: list[Point] = []
 
-    def add(method: str, url: str, fields: list[tuple[str, str]], names: list[str]) -> None:
+    def add(
+        method: str,
+        url: str,
+        fields: list[tuple[str, str]],
+        names: list[str],
+        charset: str = "utf-8",
+        unsent: dict[str, str] | None = None,
+    ) -> None:
         # A browser sends a GET form's fields in place of its action's query,
         # and a POST form's beside it.
         target = _without_query(url) if method == "GET" else url.split("#", 1)[0]
@@ -434,9 +486,16 @@ def _points(
                 "and was not attacked: each probe would do it again",
             )
             return
+        sent = {n for n, _v in fields}
         for name in names:
-            if not _TOKEN_NAME.search(name):
-                found.append(Point(method, target, tuple(fields), name, _cookies(page)))
+            if _TOKEN_NAME.search(name):
+                continue
+            # A field a browser sends nothing for as the page stands (one the
+            # page disables) is attacked all the same — whoever attacks sends
+            # it — beside the form as it is otherwise sent, with what the
+            # page has in it.
+            its = fields if name in sent else [*fields, (name, (unsent or {}).get(name, ""))]
+            found.append(Point(method, target, tuple(its), name, _cookies(page), page_url, charset))
 
     try:
         own = parse_qsl(urlsplit(page_url).query, keep_blank_values=True)
@@ -451,7 +510,14 @@ def _points(
                 continue  # a login is brute force's, an upload is the upload class's
             action = _resolve(page_url, doc, form.action)
             if action is not None:
-                add(form.method, action, _form_fields(form), _injectable(form))
+                add(
+                    form.method,
+                    action,
+                    _form_fields(form),
+                    _injectable(form),
+                    forms.page_charset(page),  # a form is sent in the encoding of its page
+                    {name: value for name, _kind, value in reversed(form.inputs)},
+                )
         for href in doc.links[:500]:
             link = _resolve(page_url, doc, href)
             if link is None or "?" not in link:
@@ -933,7 +999,9 @@ def _attempt(
     headers = dict(_FORM_TYPE)
     if cookie := _cookies(page):
         headers["Cookie"] = cookie
-    return _send(client, "POST", login.action, headers, urlencode(fields).encode(), anonymous=True)
+    headers.update(forms.sent_from(login.page, post=True))
+    sent = forms.encoded(fields, forms.page_charset(page))
+    return _send(client, "POST", login.action, headers, sent.encode(), anonymous=True)
 
 
 def _own_names(client: ScopedHttpClient) -> set[str]:
@@ -1099,15 +1167,23 @@ _RANK = {Severity.LOW: 1, Severity.MEDIUM: 2, Severity.CRITICAL: 3}
 
 
 def _multipart(
-    fields: list[tuple[str, str]], file_field: str, filename: str, mime: str, content: str
+    fields: list[tuple[str, str]],
+    file_field: str,
+    filename: str,
+    mime: str,
+    content: str,
+    charset: str = "utf-8",
 ) -> tuple[dict[str, str], bytes]:
+    """The form's fields and one file, as a browser writes them: in the
+    encoding of the form's page (``charset``), a character that encoding
+    lacks as a numeric reference."""
     boundary = f"----riftscope{secrets.token_hex(12)}"
     parts: list[bytes] = []
     for name, value in fields:
         safe = name.replace('"', "%22").replace("\r", "").replace("\n", "")
         parts.append(
             f'--{boundary}\r\nContent-Disposition: form-data; name="{safe}"\r\n\r\n'
-            f"{value}\r\n".encode()
+            f"{value}\r\n".encode(charset, "xmlcharrefreplace")
         )
     safe = file_field.replace('"', "%22").replace("\r", "").replace("\n", "")
     parts.append(
@@ -1174,9 +1250,11 @@ def check_file_upload_abuse(client: ScopedHttpClient, base_url: str) -> Iterator
                 filename,
                 upload.mime,
                 upload.text.format(tag=tag, a=a, b=b),
+                forms.page_charset(page),
             )
             if cookie := _cookies(page):
                 headers["Cookie"] = cookie
+            headers.update(forms.sent_from(base_url, post=True))
             resp = _send(client, "POST", action, headers, body)
             if resp is None or resp.status >= 400:
                 continue

@@ -16,6 +16,9 @@ class AgentKind(StrEnum):
     REMEDIATION = "remediation"
     APK_REVIEW = "apk_review"  # decompiled Android code, reviewed for vulnerabilities
     COMPLIANCE = "compliance"  # a finding, mapped to the controls it bears on
+    # The inputs a scan found, each given a purpose and the validation tests
+    # of the catalog to send it (app/scanning/input_tests.py).
+    INPUT_TESTS = "input_tests"
 
 
 class ProposalStatus(StrEnum):

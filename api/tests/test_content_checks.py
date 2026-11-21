@@ -437,13 +437,17 @@ NEW = (TestClass.WELL_KNOWN_FILES, TestClass.PAGE_CONTENT, TestClass.API_EXPOSUR
 def test_every_built_in_check_is_registered_everywhere() -> None:
     from app import findings_scope
 
-    # The built-in checks, and the two of a port scan: run by the same loop,
-    # but never part of an intensity, a custom selection or Scan configuration.
-    from app.enums import NETWORK_TEST_CLASSES
+    # The built-in checks, the two of a port scan and the approved input
+    # tests: run by the same loop, but the last three never part of an
+    # intensity, a custom selection or Scan configuration.
+    from app.enums import INPUT_TEST_CLASSES, NETWORK_TEST_CLASSES
     from app.routers.system import _CHECK_LABELS
 
-    assert set(checks.CHECKS) == set(BASELINE_TEST_CLASSES) | set(NETWORK_TEST_CLASSES)
+    assert set(checks.CHECKS) == (
+        set(BASELINE_TEST_CLASSES) | set(NETWORK_TEST_CLASSES) | set(INPUT_TEST_CLASSES)
+    )
     assert not set(NETWORK_TEST_CLASSES) & set(BASELINE_TEST_CLASSES)
+    assert not set(INPUT_TEST_CLASSES) & set(BASELINE_TEST_CLASSES)
     assert set(_CHECK_LABELS) == {t.value for t in BASELINE_TEST_CLASSES}
     assert {t.value for t in HOST_LEVEL_CHECKS} == findings_scope._HOST_LEVEL
     # Thorough runs everything; each preset contains the one before it.

@@ -51,6 +51,7 @@ from app import audit, suppressions, triage
 from app.db import get_sessionmaker
 from app.enums import (
     BASELINE_TEST_CLASSES,
+    INPUT_TEST_CLASSES,
     NETWORK_TEST_CLASSES,
     Confidence,
     DestructiveClass,
@@ -74,6 +75,7 @@ from app.scanning import (
     engines,
     focus,
     header_rules,
+    input_tests,
     killswitch,
     netscan,
     nuclei,
@@ -369,6 +371,9 @@ class ScanOutcome:
     partial_reason: str = ""
     # The stages the run went through (app/scanning/stages.py).
     timeline: list[dict] = field(default_factory=list)
+    # The input inventory of a run that crawled (app/scanning/inputs.py); None
+    # for a run that did not.
+    inputs: dict | None = None
     # New findings a false-positive rule marked, and new High or Critical ones
     # a rule matched but left open for a person (app/suppressions.py).
     findings_suppressed: int = 0
@@ -1060,7 +1065,9 @@ def _run_scan(
     requested = [TestClass(t) for t in scan.test_classes]
     # The network checks run among the built-in ones, through the same client.
     baseline_classes: list[TestClass] = [
-        t for t in requested if t in BASELINE_TEST_CLASSES or t in NETWORK_TEST_CLASSES
+        t
+        for t in requested
+        if t in BASELINE_TEST_CLASSES or t in NETWORK_TEST_CLASSES or t in INPUT_TEST_CLASSES
     ]
     # The second key of a port scan, as it stands now: the plan was approved
     # under the project's authorization, and runs only while it lasts.
@@ -1123,6 +1130,8 @@ def _run_scan(
             if TestClass.OUT_OF_BAND in baseline_classes
             else None
         ),
+        # The input tests a person approved with this plan (app/scanning/input_tests.py).
+        input_tests=dict(scan.plan.get("input_tests") or {}),
     )
     nuclei_templates_dir: str | None = None
     if any(t == TestClass.NUCLEI for t in engine_classes):
@@ -1765,6 +1774,16 @@ def _run_scan(
         }
         if tc.value in check_failed:
             coverage[tc.value]["failed"] = True
+        if tc == TestClass.INPUT_VALIDATION:
+            # Each test and how the server answered it, for the scan's view;
+            # and, per field ("path name"), the tests that were sent and
+            # judged: a test the run did not get to says nothing of what an
+            # earlier one found with it (app/findings_scope.py).
+            coverage[tc.value]["cases"] = check_ctx.input_results[: input_tests.MAX_CASES]
+            coverage[tc.value]["asked"] = dict(check_ctx.input_asked)
+            # The forms that keep something (a profile, settings) and got
+            # their page's own values back once their tests were done.
+            coverage[tc.value]["put_back"] = list(check_ctx.input_put_back)
         if tc in NETWORK_TEST_CLASSES and check_ctx.network:
             # The hosts discovery found: the ones whose services were asked,
             # which is what "no longer observed" may be said about.
@@ -1806,6 +1825,11 @@ def _run_scan(
             # page's reflection and redirect probes.
             "params": {p.path: list(p.params) for p in crawler.pages.values() if p.params},
             "discovered": len(crawler.pages),
+            # How many inputs the pages ask a visitor to fill in, and how each
+            # is sent (app/scanning/inputs.py). The inventory itself is stored
+            # on the scan by itself: this entry is returned with every scan.
+            "inputs": crawler.inputs.counts(),
+            "inputs_truncated": crawler.inputs.truncated,
             "fetched": crawler.fetched,
             # The page cap was reached with links still unvisited.
             "truncated": crawler.truncated,
@@ -1836,6 +1860,8 @@ def _run_scan(
         findings_suppressed=stored.suppressed,
         findings_rule_suggested=stored.suggested,
         audit_events=stored.audit_events,
+        # What a crawl found to fill in — also of one that was cut short.
+        inputs=_storable(crawler.inputs.as_document()) if crawler is not None else None,
     )
 
 
@@ -2408,6 +2434,8 @@ def execute(
     scan.findings_total = outcome.findings_total
     scan.findings_reopened = outcome.findings_reopened
     scan.engines = outcome.engines
+    if outcome.inputs is not None:
+        scan.inputs = outcome.inputs
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
     scan.timeline = outcome.timeline

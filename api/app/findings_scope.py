@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.apk.scope import ApkScope
 from app.enums import LatestRun, ScanEngine, ScanStatus, Severity, TestClass
 from app.models import Finding, Scan
-from app.scanning import netscan
+from app.scanning import input_tests, netscan
 from app.urls import endpoint_identity
 
 _SEVERITY_RANK = {
@@ -48,6 +48,8 @@ _HOST_LEVEL = frozenset(
         TestClass.GRAPHQL.value,
         TestClass.HOST_DISCOVERY.value,
         TestClass.NETWORK_SERVICES.value,
+        # Its tests name their own fields; which were asked is in its coverage.
+        TestClass.INPUT_VALIDATION.value,
     }
 )
 _NETWORK_CLASSES = frozenset({TestClass.HOST_DISCOVERY.value, TestClass.NETWORK_SERVICES.value})
@@ -193,6 +195,17 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         return False
     if not _asked_about(scan, entry, f):
         return False
+    if tc == TestClass.INPUT_VALIDATION.value:
+        # Its tests name their own fields, and a finding rests on the tests
+        # whose answers it was filed for (its evidence names them). Only a
+        # run that sent and judged all of those asked about it again: one
+        # with other tests of the same field, or with fewer, did not.
+        asked = entry.get("asked")
+        if not isinstance(asked, dict):
+            return False
+        judged = asked.get(f"{_path(f.endpoint or '/')} {f.param}")
+        behind = input_tests.tests_behind(f.evidence or "", f.cwe or "")
+        return bool(behind) and isinstance(judged, list) and behind <= set(judged)
     if tc in _HOST_LEVEL:
         return True
     if tc in _ENGINES:

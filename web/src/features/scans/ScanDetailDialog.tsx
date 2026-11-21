@@ -13,6 +13,7 @@ import { usePagination } from "@/lib/usePagination";
 import { isInFlight, scanStatusLabel } from "./queue";
 import { PlanAgainButton, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
+import { InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
 import { ScanStages } from "./ScanStages";
 import { engineAtWork, progressTitle, stageLabel } from "./stages";
 
@@ -597,9 +598,11 @@ export function ScanDetailDialog({
           )}
 
           {ran && <ScanFindings key={scan.id} scan={scan} />}
+          {ran && <InputTestResults key={`input-tests-${scan.id}`} scan={scan} />}
           {ran && Object.keys(scan.engines).length > 0 && (
             <Coverage scan={scan} selected={checkFilter} onSelect={setCheckFilter} />
           )}
+          {ran && <ScanInputs key={`inputs-${scan.id}`} scan={scan} />}
           {sent && (
             <RequestLog
               requests={requests.data?.rows}
@@ -657,6 +660,22 @@ export function ScanDetailDialog({
                         <li key={ep.function_id} className="flex items-center gap-1.5 text-xs">
                           <Badge tone="outline" mono>{ep.method}</Badge>
                           <span className="font-mono text-fg">{ep.path}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <PlannedInputTests plan={plan} />
+                {/* What the plan says of itself, for whoever is asked to approve
+                    it: a plan made elsewhere (an AI proposal, a schedule) was
+                    never shown to them in the Run-scan dialog. */}
+                {scan.status === "awaiting_approval" && (plan.notes ?? []).length > 0 && (
+                  <div className="border-t border-border px-3 py-2">
+                    <div className="label-mono mb-1.5">What this plan does</div>
+                    <ul aria-label="Plan notes" className="space-y-1">
+                      {(plan.notes ?? []).map((n) => (
+                        <li key={n} className="text-xs text-fg-muted">
+                          — {n}
                         </li>
                       ))}
                     </ul>

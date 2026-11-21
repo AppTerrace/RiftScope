@@ -76,6 +76,7 @@ LISTS_READ_BY: dict[TestClass, tuple[str, ...]] = {
     TestClass.OPEN_REDIRECT: ("redirect_params",),
     TestClass.INPUT_REFLECTION: ("reflection_params",),
     TestClass.VERBOSE_ERRORS: ("error_signatures",),
+    TestClass.INPUT_VALIDATION: ("error_signatures",),
 }
 
 # Scan configuration values that never reach a plan.

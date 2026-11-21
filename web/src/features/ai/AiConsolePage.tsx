@@ -18,6 +18,7 @@ import {
   WifiOff,
   Wrench,
   X,
+  TextCursorInput,
 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
@@ -63,7 +64,7 @@ import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { dateTime } from "@/lib/format";
-import { CATALOG_STATUS, DATA_SENSITIVITY } from "@/lib/labels";
+import { CATALOG_STATUS, DATA_SENSITIVITY, INPUT_TEST } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import { useDebounced } from "@/lib/useDebounced";
 import { byFramework } from "@/features/findings/compliance";
@@ -88,6 +89,7 @@ const AGENT_ICON: Record<AgentKind, typeof Bot> = {
   remediation: Wrench,
   apk_review: Smartphone,
   compliance: ClipboardCheck,
+  input_tests: TextCursorInput,
 };
 
 const STATUS_META: Record<
@@ -365,6 +367,92 @@ function ProposedCodeFindings({ proposed }: { proposed: Record<string, unknown> 
   );
 }
 
+interface ProposedInput {
+  key?: string;
+  name?: string;
+  label?: string;
+  kind?: string;
+  method?: string;
+  path?: string;
+  purpose?: string;
+  risk?: "low" | "medium" | "high";
+  sample?: string | null;
+  tests?: string[];
+  values?: Record<string, string>;
+  why?: string;
+}
+
+const RISK_TONE = { high: "danger", medium: "neutral", low: "outline" } as const;
+
+/** What an input-test design proposes, input by input: what each field holds,
+ *  how much a broken rule there matters, and the tests of the catalog to send
+ *  it. What was not in the catalog, or did not apply, was dropped before the
+ *  proposal was stored; approving it plans a scan that still waits for a
+ *  person's approval before anything is sent. */
+function ProposedInputTests({ proposed }: { proposed: Record<string, unknown> }) {
+  const items = (Array.isArray(proposed.inputs) ? proposed.inputs : []) as ProposedInput[];
+  if (items.length === 0) return <p className="text-sm text-fg-muted">The design proposes no tests.</p>;
+  return (
+    <div className="space-y-1.5">
+      <ul aria-label="Proposed input tests" className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
+        {items.map((i) => (
+          <li key={i.key} className="space-y-1 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={RISK_TONE[i.risk ?? "low"]} mono>
+                {i.risk ?? "low"}
+              </Badge>
+              <span className="font-mono text-sm text-fg">{i.name}</span>
+              {i.purpose && <span className="text-sm text-fg-muted">{i.purpose}</span>}
+              <span className="font-mono text-2xs text-fg-subtle">
+                {i.method} {i.path}
+                {i.kind ? ` · ${i.kind}` : ""}
+                {i.label ? ` · “${i.label}”` : ""}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {(i.tests ?? []).map((t) => (
+                <Badge key={t} tone="outline" mono>
+                  {INPUT_TEST[t] ?? t}
+                </Badge>
+              ))}
+            </div>
+            {/* What of the proposal's own would reach the target: shown, not tucked away. */}
+            {(i.sample || Object.keys(i.values ?? {}).length > 0) && (
+              <p className="text-xs text-fg [overflow-wrap:anywhere]">
+                Proposed values, sent as written:{" "}
+                <span className="font-mono">
+                  {[
+                    ...(i.sample ? [`“${i.sample}” as the valid value`] : []),
+                    ...Object.entries(i.values ?? {}).map(([t, v]) => `“${v}” for ${INPUT_TEST[t] ?? t}`),
+                  ].join("; ")}
+                </span>
+              </p>
+            )}
+            {i.why && <p className="text-xs text-fg-muted">{i.why}</p>}
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-fg-subtle">
+        The engine makes the values it sends from the page's own rules; a proposal's own values are listed above,
+        each checked against the rule it is for. Approving plans a scan, which waits for a person's approval before
+        anything is sent.
+      </p>
+      {Number(proposed.post_forms) > 0 &&
+        (proposed.post_forms_authorized ? (
+          <p role="note" className="border-l-2 border-danger bg-danger-weak px-2.5 py-1.5 text-xs text-fg">
+            {String(proposed.post_forms)} of the forms {Number(proposed.post_forms) === 1 ? "is" : "are"} sent by
+            POST: the scan this plans submits them — once with valid values, once per test — and each submission
+            does what the form does.
+          </p>
+        ) : (
+          <p className="text-xs text-fg-subtle">
+            Forms sent by POST are left out: the project does not authorize destructive testing.
+          </p>
+        ))}
+    </div>
+  );
+}
+
 interface ProposedControl {
   framework?: string;
   framework_label?: string;
@@ -633,6 +721,7 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
           {p.agent === "apk_review" && <ProposedCodeFindings proposed={p.proposed} />}
           {p.agent === "spec" && <ProposedDispositions proposal={p} />}
           {p.agent === "compliance" && <ProposedControls proposed={p.proposed} />}
+          {p.agent === "input_tests" && <ProposedInputTests proposed={p.proposed} />}
           <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
             {Object.entries(p.proposed)
               .filter(
@@ -640,7 +729,8 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
                   k !== "rationale" &&
                   !(p.agent === "apk_review" && k === "findings") &&
                   !(p.agent === "spec" && k === "dispositions") &&
-                  !(p.agent === "compliance" && (k === "controls" || k === "not_in_catalog")),
+                  !(p.agent === "compliance" && (k === "controls" || k === "not_in_catalog")) &&
+                  !(p.agent === "input_tests" && k === "inputs"),
               )
               .map(([k, v]) => (
                 <div key={k} className={`min-w-0 ${isLongValue(v) ? "sm:col-span-2" : ""}`}>

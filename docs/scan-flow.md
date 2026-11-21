@@ -111,6 +111,70 @@ checks; the **injection probes** and the **out-of-band** check
 check's last probe is given a few seconds for its callback
 (`api/app/oast`) before the check ends.
 
+Every page the crawl reads also adds to the scan's **input inventory**
+(`api/app/scanning/inputs.py`): each control a visitor fills in, with the
+rules its page states, where its form sends it and whether a visitor sees it,
+from the HTML and — when rendering — from what the browser shows. Nothing is
+typed in and no value is kept. The inventory is stored on the scan by itself
+(`scans.inputs`, `GET /api/scans/{id}/inputs`); the crawl's coverage carries
+its counts.
+
+An **input-test** scan is planned from that inventory: the AI input-test
+designer (`api/app/ai/agents/input_tests.py`) proposes, input by input, tests
+of a fixed catalog; a person approves the proposal, which plans a scan with
+the one check *input validation* (`api/app/scanning/input_tests.py`); a
+person approves the scan. The check runs as one stage:
+
+```mermaid
+flowchart TD
+    form["For each form of the plan<br/>(20 at most)"] --> page["Read its page<br/>find the form as it is now"]
+    page -- "gone, a login, an upload, only passwords,<br/>named for what it does, not read whole" --> skip["Its tests: not sent"]
+    page --> valid["Send it once, valid<br/>as a browser would; follow where it leads<br/>(a form that shows what is kept:<br/>as its page shows it)"]
+    valid -- "refused: 4xx, form again<br/>with errors, JSON says so" --> incon["Its validation tests:<br/>inconclusive, not sent"]
+    valid --> case["For each test of each field<br/>(80 at most)"]
+    case --> fresh["Read the page again<br/>where the form carries a token"]
+    fresh --> probe["Send it with one field broken,<br/>the others as first read;<br/>follow where it leads"]
+    probe --> judge{"How does the answer<br/>stand against the valid one?"}
+    judge -- "database error, stack trace,<br/>5xx the valid one did not get" --> fail["server error"]
+    judge -- "the marked value came back<br/>where it is markup or script" --> echo["reflected"]
+    judge -- "4xx, led elsewhere, form again,<br/>field marked, words of refusal" --> refused["refused"]
+    judge -- "nothing sets it apart" --> accepted["accepted"]
+    fail --> file["Findings, field by field<br/>as each field's tests are done"]
+    echo --> file
+    accepted --> file
+    file --> back["Read its page again: where it shows<br/>something else than at first,<br/>send what it first had, and look again"]
+```
+
+The engine makes the values it sends from the rules the page states *now*; a
+plan may carry three kinds of its own (a valid sample for a field with a
+pattern, a pattern breaker, a choice not offered), each plain text of at
+most 64 characters, checked against the rule it is for and shown to the
+approver. A POST form is planned only in a scan that carries both keys of
+the destructive authorization (the plan then authorizes state-changing
+requests and attacks nothing else); a GET form needs no more than an active
+scan. Each request passes the chain in section 3; at most eight are sent for
+a form and four for a test, which is what the plan's estimate counts.
+
+A form is sent as its page has it: the values the page wrote, the boxes it
+ticked, the options it shows as chosen, the text of its text areas, in the
+page's encoding. One whose page shows values of its own — a profile,
+settings, a record being edited — goes back with exactly that (what the page
+leaves empty stays empty), so that the valid submission changes nothing;
+each test then breaks one field and sends the others as they were first
+read. When the tests are done the form's page is read again: if it shows
+something other than it first did — the form keeps what it is sent, whether
+or not its page showed values to begin with — what it first had is sent once
+more, and the page read again to see it there. The scan's coverage names the
+forms that were put back (`put_back`), and a run that could not — refused,
+or stopped in between — says so among its gaps. A form that makes something
+new each time shows the same page afterwards, and is sent nothing more. No
+password is sent with a form that shows what is kept, nor by a scan that
+signs in to its target — nor a value in a field named for another secret —
+and a scan that signs in leaves the field that holds its own login name as
+it is: the account a form acts on is then the scan's own. On such a scan the
+cookies a form's page sets are sent beside the session's (`transport.py`),
+never in their place.
+
 The **destructive classes** (`api/app/scanning/attacks.py`) run last, and only
 in a scan that carries both keys: active SQL injection, brute force, command
 injection and file-upload abuse, each given the base URL, the approved
@@ -119,8 +183,12 @@ shows that a weakness is there and nothing that reads or removes data. They
 are not without effect — a form is sent many times, a login is sent wrong
 passwords, uploaded files stay — and the plan says so to whoever approves it;
 what a class left on the target or left alone (a form named for deleting) is
-in its stage's detail. With both keys Nuclei also
-runs the templates that send POST, PUT, PATCH or DELETE and those marked
+in its stage's detail. A form is sent as its page has it and as a browser
+sends it (`api/app/scanning/forms.py`, which the input tests share): the
+boxes the page ticks, the options it shows as chosen, its text areas' text
+and the button it is sent with, with the page's cookies, `Origin` and
+`Referer` — one field holding what the class writes. With both keys Nuclei
+also runs the templates that send POST, PUT, PATCH or DELETE and those marked
 `intrusive`.
 
 A scan that is scoped to approved functions — a Focus scan, as of the paths

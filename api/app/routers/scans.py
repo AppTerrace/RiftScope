@@ -10,7 +10,14 @@ from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature
-from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus, TargetType
+from app.enums import (
+    TERMINAL_SCAN_STATUSES,
+    ScanProfile,
+    ScanStatus,
+    TargetAuthKind,
+    TargetType,
+    TestClass,
+)
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
 from app.oast import tokens as oast_tokens
@@ -20,6 +27,7 @@ from app.scanning import changes as scan_changes
 from app.scanning import (
     dispatch,
     engines,
+    input_tests,
     killswitch,
     monitor,
     netscan,
@@ -29,11 +37,19 @@ from app.scanning import (
     runner,
     wordlists,
 )
+from app.scanning import inputs as inventory
 from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
 from app.scanning.runner import launch_background
-from app.schemas import ScanDecisionIn, ScanOut, ScanRequestOut, ScanRowOut, ScanStartIn
+from app.schemas import (
+    ScanDecisionIn,
+    ScanInputsOut,
+    ScanOut,
+    ScanRequestOut,
+    ScanRowOut,
+    ScanStartIn,
+)
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import scan_out, scan_row_out
 
@@ -126,6 +142,17 @@ def plan_scan(
             "application for a Focus or a destructive scan",
         )
 
+    # The input tests of an earlier scan, run again: those and nothing else.
+    input_plan: dict | None = None
+    if body.input_tests_from is not None:
+        earlier = db.get(Scan, body.input_tests_from)
+        input_plan = (earlier.plan or {}).get("input_tests") if earlier is not None else None
+        if earlier is None or earlier.target_id != target.id or not input_plan:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "That scan of this target carries no input tests to run again",
+            )
+    again = input_plan is not None
     scoped = _scoped_endpoints(db, target, body)
     plan = build_plan(
         body.profile,
@@ -134,20 +161,33 @@ def plan_scan(
         scoped,
         destructive=body.destructive,
         wordlists=wordlists.load(db),
-        use_nuclei=body.use_nuclei,
+        use_nuclei=body.use_nuclei and not again,
         nuclei_available=nuclei.availability(db)["available"],
         settings=scan_settings.load(db),
-        only_checks=body.checks,
+        only_checks=[] if again else body.checks,
         rate_per_second=body.rate_per_second,
-        crawl=body.crawl,
-        use_zap=body.use_zap,
+        crawl=body.crawl and not again,
+        use_zap=body.use_zap and not again,
         zap_available=engines.zap_available(),
-        port_scan=body.port_scan,
+        port_scan=body.port_scan and not again,
         ports=netscan.parse_ports(body.ports),
         oob_available=bool(oast_tokens.public_url()),
-        render=body.render,
+        render=body.render and not again,
         render_available=render.available(),
+        input_test_plan=input_plan,
+        # The destructive authorization of a run of input tests is for their
+        # POST forms: it attacks nothing else.
+        attack_classes=not again,
     )
+    if again and TestClass.INPUT_VALIDATION not in plan.test_classes:
+        left = "; ".join(
+            dict.fromkeys(str(x.get("reason", "")) for x in plan.input_tests.get("left_out") or [])
+        )
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "The input tests of that scan cannot run in this plan"
+            + (f": {left}" if left else ": input validation is switched off"),
+        )
     if not plan.test_classes and not plan.destructive_classes:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -189,6 +229,7 @@ def plan_scan(
             "rate_per_second": plan.rate_per_second,
             "crawl": plan.crawl,
             **({"crawl_render": True} if plan.crawl_render else {}),
+            **({"input_tests_from": str(body.input_tests_from)} if again else {}),
         },
     )
     notify.scan_awaiting_approval(db, scan)  # notification: a plan is waiting
@@ -539,6 +580,31 @@ def list_project_scans(
 @router.get("/scans/{scan_id}", response_model=ScanOut)
 def get_scan(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanOut:
     return scan_out(_get_scan(db, user, scan_id))
+
+
+@router.get("/scans/{scan_id}/inputs", response_model=ScanInputsOut)
+def get_scan_inputs(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanInputsOut:
+    """The scan's input inventory: every control its crawl saw a visitor asked
+    to fill in, the rules each page states, and how each is sent. Kept apart
+    from the scan itself, which every list of scans carries. Empty for a scan
+    that did not crawl."""
+    scan = _get_scan(db, user, scan_id)  # scope-checked
+    entries = inventory.stored(scan)
+    # A password is not tested on a target the scan signs in to: it would be
+    # set for the account the scan itself uses.
+    signed_in = scan.target.auth_kind not in (None, TargetAuthKind.NONE)
+    tests = input_tests.testable(entries, signed_in)
+    left = input_tests.forms_left_alone(entries)
+    return ScanInputsOut(
+        inputs=[e.as_dict() for e in entries],
+        truncated=inventory.truncated(scan),
+        tests=tests,
+        untested={
+            e.key: why
+            for e in entries
+            if e.key not in tests and (why := input_tests.why_untested(e, left, signed_in))
+        },
+    )
 
 
 @router.get("/scans/{a_id}/compare/{b_id}", response_model=ScanCompareOut)
