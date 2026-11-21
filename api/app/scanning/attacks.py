@@ -236,6 +236,31 @@ def notes_for(client: ScopedHttpClient, test_class: DestructiveClass) -> list[st
     return list(state.notes.get(test_class.value, ())) if state is not None else []
 
 
+# The most places a class's coverage entry names: a run's allowance for every
+# class together is well under it.
+MAX_ASKED_PATHS = 200
+
+
+def asked_by(client: ScopedHttpClient, test_class: DestructiveClass) -> dict[str, list[str]]:
+    """Where ``test_class`` attacked in this run: per path, the parameters it
+    tried there, and "" where it took a form or a function as a whole. Read
+    off what the classes claimed (:meth:`RunState.claim`), whose keys are
+    (method, path) or (method, path, parameter) — a deployment's own function
+    claims nothing, and so says nothing here."""
+    state = _RUNS.get(client)
+    if state is None:
+        return {}
+    out: dict[str, set[str]] = {}
+    for allowance, keys in state.done.items():
+        if allowance.split(" ", 1)[0] != test_class.value:
+            continue
+        for key in keys:
+            if len(key) < 2:
+                continue
+            out.setdefault(str(key[1]), set()).add(str(key[2]) if len(key) > 2 else "")
+    return {path: sorted(names) for path, names in sorted(out.items())[:MAX_ASKED_PATHS]}
+
+
 # ── Sending ──────────────────────────────────────────────────────────────────
 
 

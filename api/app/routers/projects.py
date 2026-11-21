@@ -17,6 +17,7 @@ from app.models import (
     Document,
     Finding,
     FindingIssueLink,
+    MethodologyMark,
     Organization,
     Project,
     Report,
@@ -378,6 +379,7 @@ def delete_project(project_id: uuid.UUID, actor: Deleter, db: DbSession, request
     db.execute(delete(VerificationAttempt).where(VerificationAttempt.target_id.in_(target_ids)))
     for model in (
         FindingIssueLink,
+        MethodologyMark,
         Finding,
         Scan,
         ScanSchedule,

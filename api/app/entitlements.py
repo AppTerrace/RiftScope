@@ -588,6 +588,9 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/findings/{finding_id}/confirm-severity"),
         ("POST", "/findings/{finding_id}/risk-accept"),
         ("POST", "/targets/{target_id}/findings"),
+        # What a person records of their own testing, like a manual finding.
+        ("PUT", "/targets/{target_id}/methodology/{item_id}"),
+        ("DELETE", "/targets/{target_id}/methodology/{item_id}"),
         ("DELETE", "/notifications/channels/{channel_id}"),
         ("POST", "/system/license"),
         ("POST", "/system/license/activate-online"),

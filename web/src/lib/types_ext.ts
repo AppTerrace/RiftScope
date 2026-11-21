@@ -544,3 +544,62 @@ export interface ScanConfigImportResult {
   wordlist_entries: number;
   header_rules: number;
 }
+
+/** Where a target stands on one test case of the coverage matrix. */
+export type MethodologyStatus =
+  | "finding"
+  | "incomplete"
+  | "not_tested"
+  | "person"
+  | "partly"
+  | "by_hand"
+  | "tested"
+  | "not_applicable";
+
+/** Something a scan does that tests a case, and what the target's scans say of it. */
+export interface MethodologySource {
+  kind: "check" | "attack" | "input" | "engine" | "crawl";
+  label: string;
+  key: string;
+  depth: "full" | "partly";
+  state: "ran" | "cut_short" | "not_run";
+  scan_id: string | null;
+  at: string | null;
+  detail: string;
+}
+
+export interface MethodologyMark {
+  status: "tested" | "not_applicable";
+  note: string;
+  finding_id: string | null;
+  marked_by: string | null;
+  marked_by_name: string;
+  marked_at: string | null;
+}
+
+export interface MethodologyItem {
+  id: string;
+  framework: string;
+  area: string;
+  area_title: string;
+  title: string;
+  status: MethodologyStatus;
+  status_label: string;
+  /** What a scan leaves for a person, even when its checks ran. */
+  left: string;
+  /** What a scan would have to be for the sources that have not run to the end. */
+  needs: string[];
+  sources: MethodologySource[];
+  finding_count: number;
+  findings: { id: string; title: string; severity: string; status: string }[];
+  mark: MethodologyMark | null;
+}
+
+/** A target's coverage matrix (GET /targets/{id}/methodology). */
+export interface MethodologyMatrix {
+  target_id: string;
+  applies: boolean;
+  frameworks: Record<string, string>;
+  summary: Record<MethodologyStatus | "total", number>;
+  items: MethodologyItem[];
+}

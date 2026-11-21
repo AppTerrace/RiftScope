@@ -175,6 +175,13 @@ def effects(test_class: DestructiveClass) -> str:
     return attacks.EFFECTS.get(test_class, "")
 
 
+def asked(client: ScopedHttpClient, test_class: DestructiveClass) -> dict[str, list[str]]:
+    """The places ``test_class`` attacked in this run, for its coverage entry:
+    per path, the parameters it tried there ("" where it took the form or the
+    function as a whole — a login, an upload, who a function answers)."""
+    return attacks.asked_by(client, test_class)
+
+
 def notes(client: ScopedHttpClient, test_class: DestructiveClass) -> str:
     """What the class has to say of this run beside its findings — files it
     left on the target, forms it left alone, a login that began to refuse —

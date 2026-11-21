@@ -212,6 +212,27 @@ def test_destructive_scan_plans_and_runs_when_authorized(
         ]
         # The form named for deleting was never sent.
         assert app.deleted == 0
+        # Each class has a coverage entry, as a check has: that it ran to the
+        # end, what it sent, and the places it attacked — which is what a
+        # later run is read against (app/findings_scope.py), and what the
+        # coverage matrix counts as tested (app/methodology.py).
+        for name in planned:
+            entry = s["engines"][name]
+            assert entry["complete"] is True and entry["detail"] == "", (name, entry)
+            assert entry["requests"] == stages[name]["requests"]
+        sql = s["engines"]["active_sql_injection"]
+        assert "id" in sql["asked"]["/item"] and sql["findings"] >= 2
+        assert "/account/delete" not in sql["asked"]
+        assert s["engines"]["brute_force"]["asked"] == {"/login": [""]}
+        assert "are still there" in s["engines"]["file_upload_abuse"]["said"]
+        matrix = client.get(f"/api/targets/{target.id}/methodology").json()
+        by_id = {row["id"]: row for row in matrix["items"]}
+        assert by_id["WSTG-INPV-05"]["status"] == "finding"
+        assert by_id["WSTG-INPV-12"]["status"] == "finding"
+        assert by_id["WSTG-ATHN-02"]["status"] == "finding"
+        assert by_id["WSTG-BUSL-08"]["status"] == "finding"
+        # No lock-out finding only where the login locks: here it does not.
+        assert by_id["WSTG-ATHN-03"]["status"] in ("finding", "partly")
 
 
 def _wait(client, scan_id: str, seconds: float = 20) -> dict:

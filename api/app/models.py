@@ -1314,6 +1314,41 @@ class TrackerConnection(TimestampMixin, Base):
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
 
 
+class MethodologyMark(TimestampMixin, Base):
+    """What a person recorded about one test case of a target's coverage
+    matrix (app/methodology.py): that they tested it by hand, or that it does
+    not apply here — with a note, and the finding it led to if any. One row a
+    case; what scans say of a case is not stored, it is read each time."""
+
+    __tablename__ = "methodology_marks"
+    __table_args__ = (
+        UniqueConstraint("target_id", "item_id", name="uq_methodology_mark_target_item"),
+        CheckConstraint(
+            "status IN ('tested', 'not_applicable')", name="ck_methodology_mark_status"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The case's identifier in the catalog ("WSTG-INPV-05", "API1:2023").
+    item_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    finding_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("findings.id", ondelete="SET NULL"), nullable=True
+    )
+    marked_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    marker: Mapped["User | None"] = relationship(lazy="joined")
+
+
 class FindingIssueLink(TimestampMixin, Base):
     """The external issue filed for a finding, and its last known state."""
 

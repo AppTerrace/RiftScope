@@ -1100,6 +1100,41 @@ approved scan, a schedule) is checked again when it starts.
     it and the worst of them, as a column of the CSV and XLSX tracker, and in
     the JSON and SARIF exports. A control that is not listed is not thereby
     met: the appendix counts what was mapped.
+- **Coverage matrix** *(done)*: a penetration test is judged by what was
+  tested as much as by what was found, so each target carries the test cases
+  of a method and where it stands on each (`api/app/methodology.py`,
+  **Test coverage** on a target's page, `GET /api/targets/{id}/methodology`).
+  - **The catalog** is the 97 test cases of the OWASP Web Security Testing
+    Guide v4.2 and, for a target that is an API or has a function catalog, the
+    OWASP API Security Top 10 2023. Each case names what tests it — built-in
+    checks, destructive classes, input tests, the engines, the crawl — each
+    in full or only partly, and what is left for a person. Identifiers are
+    OWASP's; titles are our own words, in English and Bahasa Indonesia
+    (`reporting/methodology_text.py`). A test fails when a check, a class or
+    an input test is named by no case.
+  - **Where a case stands is read, not stored**: *finding*, *tested, nothing
+    found*, *tested by hand*, *partly tested*, *incomplete*, *not tested*
+    (with what a scan would have to be), *needs a person*, *not applicable*.
+    Each source is read from the newest scan that ran it to the end — a
+    narrow later scan says nothing of the checks it left out. A check cut
+    short, one that lost a session the case needs, and one whose findings a
+    Quick scan dropped under its severity floor make a case *incomplete*,
+    never *tested*. A finding stands whatever anyone recorded beside it.
+  - **What a person records** is stored (`methodology_marks`): *tested by
+    hand* or *not applicable*, with a note and the finding it led to. A mark
+    is made by a signed-in person with `findings:write` (never a token), is
+    audited, and stops with the project.
+  - **In the report**: the technical report gains a **Test coverage**
+    appendix, per target (PDF, Word, JSON; both languages). A case that is
+    not listed as tested was not tested: silence there is not a pass.
+  - **Two things this corrected.** A destructive class now leaves a coverage
+    entry like a check's — that it ran to the end, what it sent, and the
+    places it attacked — so a later destructive scan that attacks the same
+    place and finds nothing can say its finding is *no longer observed*;
+    before, every such finding stayed *not re-checked* for ever. And a report
+    says "non-destructive testing" only when none of its scans carried the
+    destructive authorization.
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes

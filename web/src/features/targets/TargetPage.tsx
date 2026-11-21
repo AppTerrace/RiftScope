@@ -18,6 +18,7 @@ import { ApkBuildsPanel, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel"
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
 import { FindingsPanel } from "@/features/findings/FindingsPanel";
+import { CoveragePanel } from "@/features/methodology/CoveragePanel";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { RunScanDialog } from "@/features/scans/RunScanDialog";
@@ -172,6 +173,8 @@ export function TargetPage() {
                 </>
               )}
           {can("findings:read") && <FindingsPanel targetId={t.id} app={app} />}
+          {/* What was tested, beside what was found. Not kept for an app or a range. */}
+          {!app && !range && can("targets:read") && <CoveragePanel target={t} />}
           {can("audit:read") && <ActivityPanel targetId={t.id} />}
         </div>
 

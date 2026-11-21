@@ -1197,6 +1197,9 @@ def _run_scan(
     # Per check: why it did not run to the end ("" = it did).
     check_detail: dict[str, str] = {}
     engines_report: dict = {}
+    # Per destructive class: how its stage ended, what it sent and the places
+    # it attacked — its coverage entry, as a built-in check has one.
+    attack_report: dict[str, dict] = {}
     # Each engine's own result, beside its coverage entry: what the entry does
     # not carry (the ids of the templates Nuclei was allowed to use).
     engine_results: dict = {}
@@ -1602,9 +1605,19 @@ def _run_scan(
                     # A stub sends nothing: shown as what it is, not as a
                     # class that ran and found the target clean.
                     stages.skip(dc.value, destructive.NOT_IMPLEMENTED)
+                    attack_report[dc.value] = {
+                        "available": False,
+                        "requests": 0,
+                        "detail": destructive.NOT_IMPLEMENTED,
+                    }
                     continue
                 if budget_spent:
                     stages.skip(dc.value, "not run — the request budget was reached")
+                    attack_report[dc.value] = {
+                        "available": True,
+                        "requests": 0,
+                        "detail": "not run — the request budget was reached",
+                    }
                     continue
                 request_log.check = dc.value
                 stages.begin(dc.value, stage.DESTRUCTIVE)
@@ -1651,6 +1664,18 @@ def _run_scan(
                         requests=client.request_count - before,
                         detail="; ".join(part for part in (dc_detail, said) if part),
                     )
+                    # ``detail`` is why the class did not run to the end ("" when
+                    # it did); what it says beside its findings is kept apart,
+                    # and does not make the run incomplete.
+                    attack_report[dc.value] = {
+                        "available": True,
+                        "requests": client.request_count - before,
+                        "detail": dc_detail,
+                        "said": said,
+                        # The places it attacked: a finding at one of them is
+                        # what this run asked about again (app/findings_scope.py).
+                        "asked": destructive.asked(client, dc),
+                    }
     except ScanHalted:
         halted = True
         # The kill switch outranks the rest: if it is set, the scan was killed.
@@ -1678,6 +1703,11 @@ def _run_scan(
             engines_report.setdefault(
                 tc.value, {"available": True, "findings": 0, "detail": f"not run — {why}"}
             )
+        if allow_destructive:
+            for dc in _destructive_classes(scan):
+                attack_report.setdefault(
+                    dc.value, {"available": True, "requests": 0, "detail": f"not run — {why}"}
+                )
 
     # What is left is the run's own work: fit what was found to the profile,
     # fold duplicates, and store it.
@@ -1808,6 +1838,17 @@ def _run_scan(
             # Templates behind this target's earlier findings that this run
             # did not have: their silence is not "no longer observed".
             coverage[name]["absent_templates"] = absent
+    for name, entry in attack_report.items():
+        # A destructive class, recorded as a check is: without this entry its
+        # findings could never be "no longer observed", and nothing could say
+        # which weaknesses a run had attacked and not found.
+        coverage[name] = {
+            **entry,
+            "findings": kept.get(name, 0),
+            "below_floor": below_floor.get(name, 0),
+            "complete": entry.get("available") is not False and not entry.get("detail"),
+            **session,
+        }
     if crawler is not None:
         if halted and not crawler.finished and not crawl_detail:
             crawl_detail = "not run — " + partial[0]

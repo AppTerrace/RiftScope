@@ -38,6 +38,7 @@ from app.models import (
     CatalogFunction,
     Document,
     Finding,
+    MethodologyMark,
     Project,
     Scan,
     ScanSchedule,
@@ -797,6 +798,7 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
     # Children first: findings point at scans and catalog functions, which point at specs.
     # Schedules too: deleting them here keeps row locks ahead of the audit lock.
     for model in (
+        MethodologyMark,
         Finding,
         Scan,
         ScanSchedule,

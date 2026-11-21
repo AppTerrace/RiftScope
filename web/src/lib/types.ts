@@ -319,6 +319,10 @@ export interface Scan {
       refused_example?: string;
       /** Templates an engine left out on purpose, in a sentence: it ran all it was allowed to. */
       held_back?: string;
+      /** A destructive class's entry: what it says beside its findings, and
+       *  the places it attacked — per path, the parameters it tried there. */
+      said?: string;
+      asked?: Record<string, string[]>;
       /** The "crawl" entry only: paths handed to the per-page checks, and whether the page cap cut it short. */
       pages?: string[];
       truncated?: boolean;

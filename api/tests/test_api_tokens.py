@@ -282,6 +282,10 @@ HUMAN_ONLY = {
     # Not an approval either, but it cannot be undone: a leaked token must not
     # be able to erase a project and everything recorded under it.
     ("DELETE", "/api/projects/{project_id}"),
+    # Not an approval, but a statement a report repeats under a person's name:
+    # that a test case was tested by hand, or does not apply to the target.
+    ("PUT", "/api/targets/{target_id}/methodology/{item_id}"),
+    ("DELETE", "/api/targets/{target_id}/methodology/{item_id}"),
 }
 
 

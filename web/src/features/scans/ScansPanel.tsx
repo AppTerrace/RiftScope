@@ -83,6 +83,8 @@ export function ScansPanel({ targetId }: { targetId: string }) {
   useEffect(() => {
     if (hadLive.current && liveRuns === 0) {
       qc.invalidateQueries({ queryKey: ["target", targetId, "findings"] });
+      // …and what it tested, on the coverage matrix.
+      qc.invalidateQueries({ queryKey: ["methodology", targetId] });
       qc.invalidateQueries({ queryKey: ["audit", "target", targetId] });
       qc.invalidateQueries({ queryKey: ["findings"] });
       qc.invalidateQueries({ queryKey: ["project-targets"] });

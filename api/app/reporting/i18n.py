@@ -156,6 +156,24 @@ _STRINGS: dict[str, dict[str, str]] = {
         "mengonfirmasi setiap temuan. AI tidak pernah mengirim lalu lintas, dan semua permintaan "
         "dibatasi ruang lingkupnya pada proksi egress.",
     },
+    # The same, for a report whose scans carried the destructive authorization.
+    "method.text_destructive": {
+        "en": "RiftScope performed authorized testing against ownership-verified targets within "
+        "the authorized window. Tests that change state on a target — the attack classes, and "
+        "forms sent as a visitor sends them — ran only where the Rules of Engagement authorize "
+        "destructive testing and a person approved the scan for it; every other scan was "
+        "non-destructive. The AI assistant proposed checks and ratings; a human reviewer approved "
+        "each scan and confirmed each finding. The AI never sent traffic, and all requests were "
+        "scope-enforced at an egress proxy.",
+        "id": "RiftScope melakukan pengujian yang terotorisasi terhadap target yang kepemilikannya "
+        "terverifikasi dalam jendela yang diotorisasi. Pengujian yang mengubah keadaan target — "
+        "kelas serangan, dan formulir yang dikirim seperti pengunjung mengirimnya — hanya "
+        "dijalankan jika Rules of Engagement mengizinkan pengujian destruktif dan seseorang "
+        "menyetujui pemindaian untuk itu; setiap pemindaian lain tidak merusak. Asisten AI "
+        "mengusulkan pemeriksaan dan penilaian; seorang peninjau manusia menyetujui setiap "
+        "pemindaian dan mengonfirmasi setiap temuan. AI tidak pernah mengirim lalu lintas, dan "
+        "semua permintaan dibatasi ruang lingkupnya pada proksi egress.",
+    },
     # Delta
     "delta.since": {"en": "Changes since", "id": "Perubahan sejak"},
     "delta.new": {"en": "New findings", "id": "Temuan baru"},
@@ -281,6 +299,39 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "sec.definitions": {"en": "Rating definitions", "id": "Definisi penilaian"},
     "sec.compliance": {"en": "Compliance mapping", "id": "Pemetaan kepatuhan"},
+    # The coverage matrix (app/methodology.py).
+    "sec.test_coverage": {"en": "Test coverage", "id": "Cakupan pengujian"},
+    "n.case.one": {"en": "{n} test case", "id": "{n} kasus uji"},
+    "n.case.many": {"en": "{n} test cases", "id": "{n} kasus uji"},
+    "mth.text": {
+        "en": (
+            "The test cases of the OWASP Web Security Testing Guide (and, for an API, the OWASP "
+            "API Security Top 10) and where each target stands on them. A case is tested when "
+            "a check that covers it ran to the end and found nothing, partly tested when the "
+            "checks that ran cover only part of it, and a person's where no scan tests it. "
+            "A case that is not listed as tested was not tested: silence here is not a pass."
+        ),
+        "id": (
+            "Kasus uji dari OWASP Web Security Testing Guide (dan, untuk API, OWASP API Security "
+            "Top 10) beserta posisi setiap target terhadapnya. Suatu kasus dinyatakan diuji bila "
+            "pemeriksaan yang mencakupnya berjalan sampai selesai dan tidak menemukan apa pun, "
+            "diuji sebagian bila pemeriksaan yang berjalan hanya mencakup sebagian, dan menjadi "
+            "tugas orang bila tidak ada pemindaian yang mengujinya. Kasus yang tidak tercantum "
+            "sebagai diuji berarti tidak diuji: tidak disebut di sini bukan berarti lulus."
+        ),
+    },
+    "mth.id": {"en": "ID", "id": "ID"},
+    "mth.case": {"en": "Test case", "id": "Kasus uji"},
+    "mth.status": {"en": "Status", "id": "Status"},
+    "mth.basis": {"en": "Basis", "id": "Dasar"},
+    "mth.tested_by": {"en": "Scan: {checks}", "id": "Pemindaian: {checks}"},
+    "mth.by_hand": {"en": "By hand: {who}", "id": "Manual: {who}"},
+    "mth.findings": {"en": "Findings: {refs}", "id": "Temuan: {refs}"},
+    "mth.left": {"en": "For a person: {text}", "id": "Untuk orang: {text}"},
+    "mth.summary": {
+        "en": "{tested} tested · {partly} partly · {finding} with findings · {open} not tested",
+        "id": "{tested} diuji · {partly} sebagian · {finding} dengan temuan · {open} belum diuji",
+    },
     "compliance.text": {
         "en": (
             "The controls the findings in this report bear on, as the assessment team "
@@ -590,6 +641,14 @@ def t(lang: str, key: str, **fmt) -> str:
         return key
     s = entry.get(lang) or entry.get("en") or key
     return s.format(**fmt) if fmt else s
+
+
+def method_text(dataset: dict, lang: str) -> str:
+    """How the assessment was carried out, in a paragraph. "Non-destructive"
+    is said only of a report none of whose scans carried the destructive
+    authorization."""
+    destructive = (dataset.get("coverage") or {}).get("destructive")
+    return t(lang, "method.text_destructive" if destructive else "method.text")
 
 
 def sev_label(lang: str, severity: str) -> str:

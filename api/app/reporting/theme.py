@@ -80,6 +80,19 @@ PRIORITY: dict[str, tuple[str, str]] = {
 }
 
 # Delta chart, drawn on the dark band: what entered the open set, what left it.
+# The coverage matrix (app/methodology.py): one colour a status — a finding
+# takes the High severity's, what was tested the accent's, the rest are greys.
+METHOD_STATUS: dict[str, str] = {
+    "finding": "#e5484d",
+    "tested": OLIVE,
+    "by_hand": OLIVE,
+    "partly": "#b98900",
+    "incomplete": "#b98900",
+    "not_tested": MUTED,
+    "person": MUTED,
+    "not_applicable": LINE,
+}
+
 DELTA_ADDED = "#ff7a45"
 DELTA_REMOVED = LIME
 DELTA_TOTAL = "#ededea"
