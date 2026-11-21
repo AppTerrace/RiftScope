@@ -628,24 +628,50 @@ def build_plan(
             )
         )
     if run_inputs:
-        posted = sum(
-            1 for f in input_plan.get("forms") or [] if str(f.get("method", "")).upper() == "POST"
+        posted = sum(1 for f in input_plan.get("forms") or [] if input_tests.is_post(f))
+        own_values = sum(
+            len(f.get("samples") or {}) + sum(1 for c in f.get("cases") or [] if "value" in c)
+            for f in input_plan.get("forms") or []
         )
         notes.append(
             f"Input tests: {input_cases} test(s) on {input_forms} form(s), chosen for this "
             "target's inputs and approved with this plan. Each form's page is read and the "
-            "form sent once with valid values, then once per test with one field breaking a "
-            "rule the page states (required, length, pattern, type, range, the choices it "
-            "offers); the values are made by the engine from the page's own rules, at most "
-            f"{input_tests.request_bound(input_plan):,} request(s). A form named for what it "
-            "does (delete, cancel, purchase), a login and a file upload are left alone"
+            "form sent as a browser would send it, once with valid values and then once per "
+            "test with one field breaking a rule the page states (required, length, pattern, "
+            "type, range, the choices it offers); where a submission redirects on the "
+            f"target's own site, that is followed (up to {input_tests.MAX_FOLLOW} steps). At "
+            f"most {input_tests.request_bound(input_plan):,} request(s). A form named for what "
+            "it does (delete, cancel, purchase), a login and a file upload are left alone, and "
+            "the tests of a form whose valid submission is refused are not sent"
+        )
+        notes.append(
+            "Input tests: the engine makes the values it sends from the page's own rules"
             + (
-                f". {posted} of the forms are sent by POST: each submission does what the form "
-                "does (an account registered, a message sent), once valid and once per test"
-                if posted
+                f"; {own_values} value(s) are the plan's own — each at most "
+                f"{input_tests.MAX_PROPOSED_CHARS} letters, digits and plain separators, checked "
+                "against the rule it is for, and listed with the plan's tests"
+                if own_values
                 else ""
             )
         )
+        if posted:
+            notes.append(
+                f"Input tests: {posted} of the forms are sent by POST — each submission does "
+                "what the form does, once with valid values and once per test. A form that "
+                "makes something new (an account registered, a message sent) makes one each "
+                "time, and what that leaves on the target stays there. A form whose page "
+                "shows what is kept (a profile, settings) is sent back as its page shows it, "
+                "without a password or another secret in it, and once more when its tests "
+                "are done, to put back what they changed — which a scan stopped in between "
+                "cannot do"
+            )
+        if getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE):
+            notes.append(
+                "Input tests: this scan signs in, and what a form does it does to the account "
+                "it signs in with — so no password is sent with a form (one that sets a "
+                "password is not tested), and a field that holds the name the scan signs in "
+                "with is left as it is"
+            )
     elif input_cases and TestClass.INPUT_VALIDATION in cfg.disabled:
         notes.append(
             "Input tests not included: input validation is switched off in Scan configuration"

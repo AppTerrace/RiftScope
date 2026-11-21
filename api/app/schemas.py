@@ -588,6 +588,19 @@ class ScanRowOut(ScanOut):
     target_hostname: str
 
 
+class ScanInputsOut(BaseModel):
+    """A scan's input inventory (app/scanning/inputs.py): every control its
+    crawl saw a visitor asked to fill in. ``tests`` names, per input key, the
+    tests of the catalog that apply to it — none for one the engine does not
+    send, or leaves to another class."""
+
+    inputs: list[dict]
+    truncated: bool = False
+    tests: dict[str, list[str]] = Field(default_factory=dict)
+    # Per input key, why an input a form of the target sends has no test.
+    untested: dict[str, str] = Field(default_factory=dict)
+
+
 class ScanRequestOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

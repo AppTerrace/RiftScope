@@ -371,6 +371,9 @@ class ScanOutcome:
     partial_reason: str = ""
     # The stages the run went through (app/scanning/stages.py).
     timeline: list[dict] = field(default_factory=list)
+    # The input inventory of a run that crawled (app/scanning/inputs.py); None
+    # for a run that did not.
+    inputs: dict | None = None
     # New findings a false-positive rule marked, and new High or Critical ones
     # a rule matched but left open for a person (app/suppressions.py).
     findings_suppressed: int = 0
@@ -831,10 +834,6 @@ def _keys_in_force(tc: TestClass, ctx: checks.CheckContext) -> dict[str, list[st
         keys["params"] = list(wl.reflection_params)
     elif tc == TestClass.OPEN_REDIRECT:
         keys["params"] = list(wl.redirect_params)
-    elif tc == TestClass.INPUT_VALIDATION:
-        # The inputs whose tests were sent and judged ("path name"): a field
-        # the run did not get to says nothing of its earlier findings.
-        keys["asked"] = list(ctx.input_asked)
     return {k: v for k, v in keys.items() if len(v) <= MAX_RECORDED_KEYS}
 
 
@@ -1776,8 +1775,15 @@ def _run_scan(
         if tc.value in check_failed:
             coverage[tc.value]["failed"] = True
         if tc == TestClass.INPUT_VALIDATION:
-            # Each test and how the server answered it, for the scan's view.
+            # Each test and how the server answered it, for the scan's view;
+            # and, per field ("path name"), the tests that were sent and
+            # judged: a test the run did not get to says nothing of what an
+            # earlier one found with it (app/findings_scope.py).
             coverage[tc.value]["cases"] = check_ctx.input_results[: input_tests.MAX_CASES]
+            coverage[tc.value]["asked"] = dict(check_ctx.input_asked)
+            # The forms that keep something (a profile, settings) and got
+            # their page's own values back once their tests were done.
+            coverage[tc.value]["put_back"] = list(check_ctx.input_put_back)
         if tc in NETWORK_TEST_CLASSES and check_ctx.network:
             # The hosts discovery found: the ones whose services were asked,
             # which is what "no longer observed" may be said about.
@@ -1819,9 +1825,10 @@ def _run_scan(
             # page's reflection and redirect probes.
             "params": {p.path: list(p.params) for p in crawler.pages.values() if p.params},
             "discovered": len(crawler.pages),
-            # What the pages ask a visitor to fill in (app/scanning/inputs.py):
-            # what the AI input-test designer and the Inputs view read.
-            "inputs": crawler.inputs.as_list(),
+            # How many inputs the pages ask a visitor to fill in, and how each
+            # is sent (app/scanning/inputs.py). The inventory itself is stored
+            # on the scan by itself: this entry is returned with every scan.
+            "inputs": crawler.inputs.counts(),
             "inputs_truncated": crawler.inputs.truncated,
             "fetched": crawler.fetched,
             # The page cap was reached with links still unvisited.
@@ -1853,6 +1860,8 @@ def _run_scan(
         findings_suppressed=stored.suppressed,
         findings_rule_suggested=stored.suggested,
         audit_events=stored.audit_events,
+        # What a crawl found to fill in — also of one that was cut short.
+        inputs=_storable(crawler.inputs.as_document()) if crawler is not None else None,
     )
 
 
@@ -2425,6 +2434,8 @@ def execute(
     scan.findings_total = outcome.findings_total
     scan.findings_reopened = outcome.findings_reopened
     scan.engines = outcome.engines
+    if outcome.inputs is not None:
+        scan.inputs = outcome.inputs
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
     scan.timeline = outcome.timeline

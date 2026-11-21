@@ -10,7 +10,14 @@ from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature
-from app.enums import TERMINAL_SCAN_STATUSES, ScanProfile, ScanStatus, TargetType, TestClass
+from app.enums import (
+    TERMINAL_SCAN_STATUSES,
+    ScanProfile,
+    ScanStatus,
+    TargetAuthKind,
+    TargetType,
+    TestClass,
+)
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Scan, ScanRequest, User
 from app.oast import tokens as oast_tokens
@@ -20,6 +27,7 @@ from app.scanning import changes as scan_changes
 from app.scanning import (
     dispatch,
     engines,
+    input_tests,
     killswitch,
     monitor,
     netscan,
@@ -29,11 +37,19 @@ from app.scanning import (
     runner,
     wordlists,
 )
+from app.scanning import inputs as inventory
 from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
 from app.scanning.runner import launch_background
-from app.schemas import ScanDecisionIn, ScanOut, ScanRequestOut, ScanRowOut, ScanStartIn
+from app.schemas import (
+    ScanDecisionIn,
+    ScanInputsOut,
+    ScanOut,
+    ScanRequestOut,
+    ScanRowOut,
+    ScanStartIn,
+)
 from app.scoping import get_project_or_404, get_target_or_404, visible_projects
 from app.serializers import scan_out, scan_row_out
 
@@ -564,6 +580,31 @@ def list_project_scans(
 @router.get("/scans/{scan_id}", response_model=ScanOut)
 def get_scan(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanOut:
     return scan_out(_get_scan(db, user, scan_id))
+
+
+@router.get("/scans/{scan_id}/inputs", response_model=ScanInputsOut)
+def get_scan_inputs(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanInputsOut:
+    """The scan's input inventory: every control its crawl saw a visitor asked
+    to fill in, the rules each page states, and how each is sent. Kept apart
+    from the scan itself, which every list of scans carries. Empty for a scan
+    that did not crawl."""
+    scan = _get_scan(db, user, scan_id)  # scope-checked
+    entries = inventory.stored(scan)
+    # A password is not tested on a target the scan signs in to: it would be
+    # set for the account the scan itself uses.
+    signed_in = scan.target.auth_kind not in (None, TargetAuthKind.NONE)
+    tests = input_tests.testable(entries, signed_in)
+    left = input_tests.forms_left_alone(entries)
+    return ScanInputsOut(
+        inputs=[e.as_dict() for e in entries],
+        truncated=inventory.truncated(scan),
+        tests=tests,
+        untested={
+            e.key: why
+            for e in entries
+            if e.key not in tests and (why := input_tests.why_untested(e, left, signed_in))
+        },
+    )
 
 
 @router.get("/scans/{a_id}/compare/{b_id}", response_model=ScanCompareOut)

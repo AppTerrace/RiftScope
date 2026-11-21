@@ -745,6 +745,17 @@ def _text_encoding(declared: str | None) -> str:
     return name if name in _TEXT_ENCODINGS else "utf-8"
 
 
+_CHARSET = re.compile(r"charset\s*=\s*[\"']?([A-Za-z0-9._:-]{1,40})", re.I)
+
+
+def body_encoding(headers: dict[str, str]) -> str:
+    """The codec the body of a response with these headers was read with: the
+    charset its ``Content-Type`` names when that is a text encoding, else
+    UTF-8. A browser sends a form in the encoding of the page it is on."""
+    named = _CHARSET.search(headers.get("content-type", ""))
+    return _text_encoding(named.group(1) if named else None)
+
+
 def _read_capped(resp, deadline: _Deadline | None = None, cap: int = MAX_BODY_BYTES) -> str:
     """Read at most ``cap`` bytes of the body (MAX_BODY_BYTES unless the caller
     asked for more), so a huge (or endless) response cannot exhaust the
@@ -1082,6 +1093,25 @@ def _merge_headers(*layers: dict[str, str] | None) -> dict[str, str]:
                 del out[existing]
             out[name] = value
     return out
+
+
+def _cookie_of(headers: dict[str, str] | None) -> str:
+    return next((v for k, v in (headers or {}).items() if k.lower() == "cookie"), "")
+
+
+def _cookies_together(session: str, own: str) -> str:
+    """The session's cookies, and after them those of a request's own that the
+    session holds none of by that name. A page's own cookie — the half of a
+    request-forgery token that travels as one, a message for the next page —
+    goes with the form it came with, as in a browser; a cookie the session
+    holds is never replaced by a request's."""
+    held = {pair.split("=", 1)[0].strip() for pair in session.split(";")}
+    more = [
+        pair.strip()
+        for pair in own.split(";")
+        if pair.strip() and pair.split("=", 1)[0].strip() not in held
+    ]
+    return "; ".join([session, *more]) if more else session
 
 
 def _tcp_begin(address: str, port: int) -> tuple[socket.socket | None, str]:
@@ -1472,11 +1502,18 @@ class ScopedHttpClient:
 
     def _decorate(self, url: str, own: dict[str, str] | None) -> tuple[str, dict[str, str]]:
         """The URL and headers to send: the target's extra headers, then the
-        request's own, then the credentials — each later layer wins."""
+        request's own, then the credentials — each later layer wins. Cookies
+        are the one header both of the last two may have a say in: the
+        session's stand, and the request's own go along where the session has
+        none of that name."""
         if self.auth is None:
             return url, _merge_headers(self.extra_headers, own)
         send_url, creds = self.auth.decorate(url, {})
-        return send_url, _merge_headers(self.extra_headers, own, creds)
+        headers = _merge_headers(self.extra_headers, own, creds)
+        session, mine = _cookie_of(creds), _cookie_of(own)
+        if session and mine:
+            headers = _merge_headers(headers, {"Cookie": _cookies_together(session, mine)})
+        return send_url, headers
 
     def _dispatch(
         self,

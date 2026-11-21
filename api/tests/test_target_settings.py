@@ -233,6 +233,32 @@ def test_extra_headers_ride_on_every_request_and_credentials_win() -> None:
     assert seen[2] == {"X-Pentest": "acme"}
 
 
+def test_a_requests_own_cookies_go_beside_the_sessions_and_never_in_their_place() -> None:
+    seen: list[dict] = []
+
+    def sender(method, url, timeout, headers=None, body=None):
+        seen.append(dict(headers or {}))
+        return 200, {}, ""
+
+    auth = AuthSession(
+        AuthSpec(
+            kind=TargetAuthKind.COOKIE,
+            static_cookie="session=s3ss-of-the-scan; theme=dark",
+            secrets=("s3ss-of-the-scan",),
+        )
+    )
+    client = _client(sender, auth=auth)
+    # A page's own cookie (the half of a token that travels as one) goes with
+    # the form it came with; one named like the session's does not replace it.
+    client.get(f"https://{HOST}/", {"Cookie": "csrftoken=abc; session=forged"})
+    assert seen[0]["Cookie"] == "session=s3ss-of-the-scan; theme=dark; csrftoken=abc"
+    client.get(f"https://{HOST}/")
+    assert seen[1]["Cookie"] == "session=s3ss-of-the-scan; theme=dark"
+    # Sent as someone who is not signed in, a request carries its own alone.
+    client.request("GET", f"https://{HOST}/", {"Cookie": "csrftoken=abc"}, anonymous=True)
+    assert seen[2]["Cookie"] == "csrftoken=abc"
+
+
 def test_extra_headers_reach_the_login_request() -> None:
     seen: list[tuple[str, dict]] = []
 

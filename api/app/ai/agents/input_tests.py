@@ -7,18 +7,26 @@ the target's pages, so all of it fenced as untrusted data. For each input the
 engine can send (``applicable``), it says what the field holds ("an amount of
 money", "a postal code"), how much a broken rule there would matter, and which
 tests of the catalog (app/scanning/input_tests.py, ``TESTS``) are worth
-sending. It may propose a valid sample for a field whose pattern the engine
-cannot satisfy by itself, and the value for a pattern breaker or a choice not
-offered.
+sending.
 
-What it cannot do is decide what is sent. A test outside the catalog, or one
-that does not apply to the field, is dropped; a proposed value is kept only
-when the engine's own check finds it breaks (or, for a sample, keeps) exactly
-the rule in question (:meth:`InputTestsAgent.finalize`). Approving the
-proposal makes a scan plan — input tests only — that still AWAITS HUMAN
-APPROVAL before it runs; the forms sent by POST go into it only where the
-project's destructive authorization allows them (the two keys). The AI never
-starts a scan and never sends traffic.
+What it decides is which tests; what is sent is the engine's. A test outside
+the catalog, or one that does not apply to the field, is dropped. Three kinds
+of value may come from the model, and only these: a valid sample for a field
+with a pattern, a value that breaks a pattern, and a choice the page does not
+offer — each short, written with letters, digits and a few separators only
+(``input_tests.proposable``), kept only when the engine's own check finds it
+keeps, or breaks, exactly the rule in question
+(:meth:`InputTestsAgent.finalize`), checked again when the plan is made and
+again when it runs, and shown to whoever approves. What the model says in
+words (a field's purpose, its reasons) is shown to people and sent nowhere.
+
+A model's answer is read leniently and checked strictly: a slip in one field
+of one input costs that field, not the proposal.
+
+Approving the proposal makes a scan plan — input tests only — that still
+AWAITS HUMAN APPROVAL before it runs; the forms sent by POST go into it only
+where the project's destructive authorization allows them (the two keys). The
+AI never starts a scan and never sends traffic.
 
 Without a model configured (or licensed), the built-in proposer answers: every
 test the page's own rules call for, input by input, business rules first.
@@ -31,7 +39,7 @@ import re
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any
 
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -88,62 +96,159 @@ _TEST_ORDER = {
 # Values a plan may propose: for these tests the value is the point.
 _PROPOSABLE = frozenset({"pattern_mismatch", "not_an_option"})
 
-# What a field is for, read off its name, label and type by the built-in
-# proposer: (pattern, purpose, risk).
+# What a field is for, read off the words of its name, label and placeholder
+# by the built-in proposer: (words, purpose, risk). English and Indonesian;
+# the first that matches is taken, so the specific come before the general.
+_A_CHOICE = "a choice of option"
+_TYPE = re.compile(r"\btype\b")
 _PURPOSES: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
-    (re.compile(p, re.I), purpose, risk)
-    for p, purpose, risk in (
-        (r"price|amount|total|sum|balance|credit|payment|fee|cost", "an amount of money", "high"),
-        (r"qty|quantity|count|units|items|seats", "a quantity", "high"),
-        (r"discount|coupon|voucher|promo", "a discount or voucher code", "high"),
-        (r"plan|tier|role|level|type|category|status", "a choice of option", "medium"),
-        (r"e-?mail", "an e-mail address", "medium"),
-        (r"phone|tel|mobile", "a phone number", "low"),
-        (r"zip|postal|postcode", "a postal code", "low"),
-        (r"birth|dob|date|day", "a date", "low"),
-        (r"\bage\b|^age$|years", "an age", "medium"),
-        (r"url|website|link|homepage|callback|redirect", "a web address", "medium"),
-        (r"search|query|^q$|keyword|term", "search terms", "medium"),
-        (r"comment|message|bio|about|description|note|text|body|content", "free text", "medium"),
-        (r"user|login|handle|nick", "a user name", "medium"),
-        (r"name", "a name", "low"),
-        (r"pass", "a password", "medium"),
-        (r"file|path|dir", "a file name or path", "high"),
+    (re.compile(rf"\b(?:{words})\b"), purpose, risk)
+    for words, purpose, risk in (
+        (
+            "price|prices|amount|total|subtotal|sum|balance|credit|payment|pay|fee|fees|cost|"
+            "harga|jumlah bayar|bayar|pembayaran|biaya|saldo|nominal|tagihan",
+            "an amount of money",
+            "high",
+        ),
+        (
+            "qty|quantity|count|units|items|seats|stock|jumlah|kuantitas|stok|banyak",
+            "a quantity",
+            "high",
+        ),
+        (
+            "discount|coupon|voucher|promo|diskon|kupon|potongan",
+            "a discount or voucher code",
+            "high",
+        ),
+        (
+            "role|roles|permission|permissions|privilege|admin|peran|hak akses|akses",
+            "a role or permission",
+            "high",
+        ),
+        ("file|filename|path|dir|directory|berkas|folder", "a file name or path", "high"),
+        (
+            "api ?key|apikey|secret|token|passphrase|kunci api|rahasia",
+            "a key or secret",
+            "medium",
+        ),
+        # "type" is read in a field's name only (:data:`_TYPE`): a label says
+        # "type your …" of any field.
+        (
+            "plan|tier|level|category|status|paket|jenis|tipe|kategori|tingkat",
+            _A_CHOICE,
+            "medium",
+        ),
+        ("e ?mail|surel", "an e-mail address", "medium"),
+        (
+            "phone|telephone|tel|mobile|whatsapp|telepon|telp|ponsel|hp|no hp|nomor hp",
+            "a phone number",
+            "low",
+        ),
+        ("zip|zipcode|postal|postcode|kode ?pos", "a postal code", "low"),
+        ("age|years|umur|usia", "an age", "medium"),
+        (
+            "birth|birthday|dob|date|day|tanggal|tgl|lahir|waktu|jadwal",
+            "a date",
+            "low",
+        ),
+        (
+            "url|website|link|homepage|callback|redirect|return|next|situs|tautan",
+            "a web address",
+            "medium",
+        ),
+        (
+            "search|query|q|keyword|keywords|term|cari|pencarian|kata kunci",
+            "search terms",
+            "medium",
+        ),
+        (
+            "comment|comments|message|bio|about|description|note|notes|text|body|content|review|"
+            "feedback|komentar|pesan|catatan|keterangan|deskripsi|ulasan|isi|saran",
+            "free text",
+            "medium",
+        ),
+        (
+            "user|username|login|handle|nick|nickname|pengguna|nama pengguna",
+            "a user name",
+            "medium",
+        ),
+        ("pass|password|passwd|kata sandi|sandi", "a password", "medium"),
+        ("id|nik|ktp|npwp|ssn|passport|paspor|account|rekening", "an identifier", "medium"),
+        ("address|street|city|alamat|jalan|kota|provinsi|kecamatan", "an address", "low"),
+        ("name|nama|firstname|lastname|fullname", "a name", "low"),
     )
 )
+_CAMEL = re.compile(r"([a-z0-9])([A-Z])")
+_NOT_WORD = re.compile(r"[^a-z0-9]+")
+# What a model says in words is shown to people: kept to one line of text
+# that is not markup.
+_NOT_TEXT = re.compile(r"[<>`\x00-\x1f\x7f]")
+
+
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _dict(value: Any) -> dict[Any, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _plain(value: Any, cap: int) -> str:
+    """A model's words as they are shown: text, on one line, cut to ``cap``."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(_NOT_TEXT.sub(" ", value).split())[:cap]
 
 
 class ProposedInput(BaseModel):
-    key: str = Field(max_length=64)
-    purpose: str = Field(default="", max_length=160)
-    risk: Literal["low", "medium", "high"] = "low"
-    sample: str | None = Field(default=None, max_length=200)
-    tests: list[str] = Field(default_factory=list, max_length=20)
-    values: dict[str, str] = Field(default_factory=dict)
-    why: str = Field(default="", max_length=500)
+    """One input as a model answers for it. Read leniently — every field is
+    checked, and cut to size, in :meth:`InputTestsAgent.finalize`."""
+
+    id: Any = ""
+    purpose: Any = ""
+    risk: Any = "low"
+    sample: Any = None
+    tests: Any = None
+    values: Any = None
+    why: Any = ""
 
 
 class InputTestsOut(BaseModel):
-    inputs: list[ProposedInput] = Field(default_factory=list, max_length=400)
-    rationale: str = Field(default="", max_length=2000)
-    notes: list[str] = Field(default_factory=list, max_length=20)
+    inputs: list[ProposedInput] = Field(default_factory=list)
+    rationale: Any = ""
+    notes: Any = None
 
 
 @dataclass
 class _Gathered(AgentInput):
     """What the agent gathered, with the inventory it gathered it from: kept
     beside the prompt, never in it, so that what the model answers is checked
-    against what the scan found, not against what the model was told."""
+    against what the scan found, not against what the model was told.
+
+    ``entries`` is by the short id each input is shown under (``i1``, ``i2``
+    …). Not by its key: a key is sixteen hexadecimal digits, which the
+    redaction that runs before any model — rightly — takes for a secret and
+    masks, and an id a model cannot read is an answer nobody can place."""
 
     entries: dict[str, InputEntry] = field(default_factory=dict)
 
 
+# A form's name as a block of the prompt is labelled with it: the path is the
+# target's text, and the label is written beside the fence that holds the data.
+_LABEL_UNSAFE = re.compile(r"[^A-Za-z0-9/_.~%-]")
+
+
 def _form_of(entry: InputEntry) -> str:
-    return f"{entry.form_method} {entry.path}"
+    return f"{entry.form_method} {_LABEL_UNSAFE.sub('?', entry.path)[:100]}"
 
 
-def _shown(entry: InputEntry) -> dict:
-    """One input as the model is shown it: its rules and the tests that apply."""
+def _shown(entry: InputEntry, ref: str) -> dict:
+    """One input as the model is shown it, under the id it answers with: its
+    rules and the tests that apply."""
     rules = {
         k: v
         for k, v in (
@@ -161,13 +266,16 @@ def _shown(entry: InputEntry) -> dict:
         if v is not None
     }
     return {
-        "key": entry.key,
+        "id": ref,
         "name": entry.name,
         "type": entry.kind,
         "label": entry.label,
         "placeholder": entry.placeholder,
         "rules": rules,
         "tests": input_tests.applicable(entry),
+        # Whether a sample may be given: only a pattern is something the
+        # engine's own valid value may fail to fit.
+        "sample": "allowed" if entry.pattern else "not used",
     }
 
 
@@ -187,8 +295,9 @@ class InputTestsAgent(Agent):
         "Each input below comes from a form the scanner found; its page states rules "
         "(required, pattern, length, type, range, the options offered) that the browser "
         "enforces. The question is whether the SERVER enforces them too.\n\n"
-        "For each input: say in a few words what it holds (purpose, e.g. 'an amount of "
-        "money', 'a postal code'), rate how much a broken rule there would matter (risk: "
+        "For each input (answer with its 'id'): say in a few words what it holds (purpose, "
+        "e.g. 'an amount of money', 'a postal code'), rate how much a broken rule there would "
+        "matter (risk: "
         "high for money, quantities, prices, discounts, roles and choices that change what a "
         "user gets; medium for identity and free text shown to others; low otherwise), and "
         "choose the tests worth sending. Choose ONLY from that input's own 'tests' list; "
@@ -204,15 +313,18 @@ class InputTestsAgent(Agent):
         "- oversized: a 5,000-character value where the page gives no maxlength\n"
         "Prefer business rules (amounts, choices) and fields whose value is shown back to "
         "users. Skip tests that would only repeat what another field of the same form "
-        "already shows. You may give 'sample': a VALID value for a field whose pattern a "
-        "generic value would break, and in 'values' the value to send for pattern_mismatch "
-        "or not_an_option. Every value: plain printable text, under 200 characters, nothing "
-        "that reads, deletes or changes data beyond the form's own purpose. The engine makes "
-        "and checks every value itself and drops what does not fit; a person approves the "
+        "already shows. Three values may be given, and no others. 'sample': a VALID value "
+        "for a field that has a pattern (where 'sample' says allowed), for the engine to "
+        "send in that field while it tests the others. In 'values': the value to send for "
+        "pattern_mismatch (one the pattern refuses) and for not_an_option (a choice not "
+        "among the options, e.g. a plan or a role the page does not offer). Each value: at "
+        "most 64 characters, written with letters, digits, spaces and . , : @ + / # - _ "
+        "only — no quotes, brackets or other punctuation; anything else is dropped. The "
+        "engine makes every other value itself, checks these, and a person approves the "
         "plan before anything is sent."
     )
     schema_hint = (
-        '{"inputs": [{"key": "…", "purpose": "…", "risk": "low|medium|high", '
+        '{"inputs": [{"id": "i1", "purpose": "…", "risk": "low|medium|high", '
         '"sample": "… or null", "tests": ["…"], "values": {"pattern_mismatch": "…"}, '
         '"why": "…"}], "rationale": "…", "notes": ["…"]}'
     )
@@ -228,31 +340,36 @@ class InputTestsAgent(Agent):
             raise AgentError(MOBILE_APP_REASON)
         if target.type == TargetType.NETWORK_RANGE:
             raise AgentError(NETWORK_RANGE_REASON)
-        entries = inputs.stored(scan.engines)
+        entries = inputs.stored(scan)
         if not entries:
             raise AgentError(
                 "this scan has no input inventory: run a scan with a crawl (with rendering, "
                 "for a single-page application) and propose from that one"
             )
-        testable = [e for e in entries if input_tests.applicable(e)]
+        # On a target the scan signs in to, a password is not the engine's to
+        # send: it would be set for the account the scan itself uses.
+        with_tests = input_tests.testable(entries, _signs_in(target))
+        testable = [e for e in entries if e.key in with_tests]
         if not testable:
             ways = Counter(e.submit for e in entries)
             raise AgentError(
-                f"none of the {len(entries)} input(s) this scan found can be sent by the "
+                f"none of the {len(entries)} input(s) this scan found can be tested by the "
                 f"engine: {ways.get(inputs.SUBMIT_SCRIPT, 0)} are sent by the page's own "
                 f"script, {ways.get(inputs.SUBMIT_ELSEWHERE, 0)} go to another site, and the "
-                "rest have no rule to test"
+                "rest are hidden or disabled fields, or in a form that is left alone (a "
+                "login, an upload, one named for what it does)"
             )
         settings = get_settings()
         counts: Counter[str] = Counter()
         blocks: list[tuple[str, str]] = []
         # One block per form, its testable inputs one JSON line each: the
         # model sees the fields of a form together, as a visitor does.
-        by_form: dict[str, list[InputEntry]] = {}
-        for e in testable:
-            by_form.setdefault(_form_of(e), []).append(e)
+        refs = {f"i{n}": e for n, e in enumerate(testable, 1)}
+        by_form: dict[str, list[tuple[str, InputEntry]]] = {}
+        for ref, e in refs.items():
+            by_form.setdefault(_form_of(e), []).append((ref, e))
         for form, members in by_form.items():
-            text = "\n".join(json.dumps(_shown(e), ensure_ascii=False) for e in members)
+            text = "\n".join(json.dumps(_shown(e, ref), ensure_ascii=False) for ref, e in members)
             r = redact(text, redact_pii=settings.ai_redact_pii)
             counts.update(r.hits)
             blocks.append((f"form {form}"[:120], r.text))
@@ -264,7 +381,7 @@ class InputTestsAgent(Agent):
             "inputs_testable": len(testable),
             "forms": len(by_form),
             "post_forms_authorized": bool(project.allow_destructive),
-            "signed_in_scan": target.auth_kind not in (None, TargetAuthKind.NONE),
+            "signed_in_scan": _signs_in(target),
         }
         return _Gathered(
             subject_id=scan.id,
@@ -272,7 +389,7 @@ class InputTestsAgent(Agent):
             data_blocks=blocks,
             context=context,
             redaction=dict(counts),
-            entries={e.key: e for e in testable},
+            entries=refs,
         )
 
     # ── asking a model ───────────────────────────────────────────────────────
@@ -304,36 +421,38 @@ class InputTestsAgent(Agent):
 
     def merge(self, parts: list[dict], inp: AgentInput, *, total: int, stopped: str = "") -> dict:
         merged: list[dict] = []
+        notes: list[Any] = []
         for part in parts:
             merged.extend(part.get("inputs") or [])
-        notes = [n for part in parts for n in part.get("notes") or []][:20]
+            if isinstance(part.get("notes"), list):
+                notes.extend(part["notes"])
         if len(parts) < total:
             notes.append(
                 f"{len(parts)} of {total} parts of the inventory were designed for"
                 + (f": {stopped}" if stopped else "")
             )
-        rationale = " ".join(p.get("rationale", "") for p in parts if p.get("rationale"))
-        return {"inputs": merged, "rationale": rationale[:2000], "notes": notes[:20]}
+        rationale = " ".join(_plain(p.get("rationale"), 2000) for p in parts)
+        return {"inputs": merged, "rationale": rationale.strip()[:2000], "notes": notes[:20]}
 
     # ── the built-in proposer ────────────────────────────────────────────────
 
     def heuristic(self, inp: AgentInput) -> dict:
         entries = inp.entries if isinstance(inp, _Gathered) else {}
         proposed: list[dict] = []
-        for entry in entries.values():
+        for ref, entry in entries.items():
             purpose, risk = _purpose(entry)
             tests = input_tests.applicable(entry)
             if any(input_tests.TESTS[t].business for t in tests) and risk == "low":
                 risk = "medium"
             proposed.append(
                 {
-                    "key": entry.key,
+                    "id": ref,
                     "purpose": purpose,
                     "risk": risk,
                     "sample": None,
                     "tests": tests,
                     "values": {},
-                    "why": "Every test the page's own rules call for.",
+                    "why": "",
                 }
             )
         return {
@@ -352,24 +471,26 @@ class InputTestsAgent(Agent):
     def finalize(self, payload: dict, inp: AgentInput) -> dict:
         """Keep what the engine can send: inputs of the inventory, tests of the
         catalog that apply to them, values the engine's own checks accept —
-        within the run's bounds, the riskiest first."""
+        within the run's bounds, the riskiest first. Whatever else an answer
+        holds is dropped here, and counted."""
         entries = inp.entries if isinstance(inp, _Gathered) else {}
         kept: list[dict] = []
         seen: set[str] = set()
         dropped_tests = dropped_inputs = dropped_values = 0
-        for raw in payload.get("inputs") or []:
-            entry = entries.get(str(raw.get("key", "")))
+        for raw in _list(payload.get("inputs")):
+            entry = entries.get(_text(raw.get("id")).strip())
             if entry is None or entry.key in seen:
                 dropped_inputs += 1
                 continue
             seen.add(entry.key)
             can = input_tests.applicable(entry)
-            tests = [t for t in dict.fromkeys(str(t) for t in raw.get("tests") or []) if t in can]
-            dropped_tests += len(raw.get("tests") or []) - len(tests)
+            asked = _list(raw.get("tests"))
+            tests = [t for t in dict.fromkeys(t for t in asked if isinstance(t, str)) if t in can]
+            dropped_tests += len(asked) - len(tests)
             if not tests:
                 continue
             values = {}
-            for test, value in (raw.get("values") or {}).items():
+            for test, value in _dict(raw.get("values")).items():
                 if (
                     test in _PROPOSABLE
                     and test in tests
@@ -380,9 +501,10 @@ class InputTestsAgent(Agent):
                     continue
                 dropped_values += 1
             sample = raw.get("sample")
-            if isinstance(sample, str) and not input_tests.keeps_rules(entry, sample):
-                sample, dropped_values = None, dropped_values + 1
+            if sample is not None and not input_tests.takes_sample(entry, sample):
+                sample, dropped_values = None, dropped_values + (1 if sample else 0)
             tests.sort(key=lambda t: _TEST_ORDER.get(t, 99))
+            risk = _text(raw.get("risk")).lower()
             kept.append(
                 {
                     "key": entry.key,
@@ -393,12 +515,16 @@ class InputTestsAgent(Agent):
                     "action": entry.form_action,
                     "page": entry.page,
                     "path": entry.path,
-                    "purpose": str(raw.get("purpose", ""))[:160],
-                    "risk": raw.get("risk") if raw.get("risk") in _RISK_ORDER else "low",
-                    "sample": sample if isinstance(sample, str) else None,
+                    "purpose": _plain(raw.get("purpose"), 80),
+                    "risk": "high"
+                    if risk == "critical"
+                    else risk
+                    if risk in _RISK_ORDER
+                    else "low",
+                    "sample": sample,
                     "tests": tests,
                     "values": values,
-                    "why": str(raw.get("why", ""))[:500],
+                    "why": _plain(raw.get("why"), 300),
                 }
             )
         kept.sort(key=lambda x: _RISK_ORDER[x["risk"]])
@@ -419,8 +545,16 @@ class InputTestsAgent(Agent):
             if form not in forms:
                 forms.append(form)
             budget -= len(take)
-            bounded.append({**item, "tests": take})
-        notes = [str(n)[:300] for n in payload.get("notes") or []][:10]
+            bounded.append(
+                {
+                    **item,
+                    "tests": take,
+                    "values": {t: v for t, v in item["values"].items() if t in take},
+                }
+            )
+        notes = [
+            text for text in (_plain(n, 300) for n in _list(payload.get("notes"))[:10]) if text
+        ]
         if dropped_inputs:
             notes.append(f"{dropped_inputs} proposed input(s) were not in the inventory: left out")
         if dropped_tests:
@@ -430,8 +564,8 @@ class InputTestsAgent(Agent):
             )
         if dropped_values:
             notes.append(
-                f"{dropped_values} proposed value(s) did not break (or keep) the rule they were "
-                "for: the engine makes its own"
+                f"{dropped_values} proposed value(s) were not ones a plan may carry, or did not "
+                "break (or keep) the rule they were for: the engine makes its own"
             )
         if over:
             notes.append(
@@ -439,10 +573,10 @@ class InputTestsAgent(Agent):
                 f"{input_tests.MAX_FORMS} forms) were left out, the lowest-risk first"
             )
         tests_total = sum(len(i["tests"]) for i in bounded)
-        post_forms = len({f"{i['action']}" for i in bounded if i["method"] == "POST"})
+        post_forms = len({i["action"] for i in bounded if i["method"] == "POST"})
         return {
             "inputs": bounded,
-            "rationale": str(payload.get("rationale", ""))[:2000],
+            "rationale": _plain(payload.get("rationale"), 2000),
             "notes": notes,
             "tests_total": tests_total,
             "forms_total": len(forms),
@@ -456,13 +590,21 @@ class InputTestsAgent(Agent):
             f"Input tests — {payload.get('tests_total', 0)} test(s) on {n_inputs} input(s) "
             f"of {payload.get('forms_total', 0)} form(s)"
         )
-        summary = payload.get("rationale", "")
+        # What approving it comes to. (Its reasons are the proposal's
+        # rationale, shown with it.)
+        summary = "Approving plans a scan of these tests, which waits for approval itself."
         if payload.get("post_forms") and not payload.get("post_forms_authorized"):
             summary += (
                 f" {payload['post_forms']} form(s) are sent by POST: the project does not "
                 "authorize destructive testing, so their tests will be left out of the plan."
             )
-        return title, summary.strip()
+        elif payload.get("post_forms"):
+            summary += (
+                f" {payload['post_forms']} form(s) are sent by POST: that scan submits each "
+                "of them — once with valid values, once per test — and each submission does "
+                "what the form does."
+            )
+        return title, summary
 
     # ── applying ─────────────────────────────────────────────────────────────
 
@@ -477,7 +619,7 @@ class InputTestsAgent(Agent):
             assert_actionable(target)
         except TargetNotActionable as e:
             raise AgentError(f"target is not actionable: {', '.join(e.reasons)}") from e
-        plan_doc = plan_from_proposal(proposal.proposed, inputs.stored(source.engines))
+        plan_doc = plan_from_proposal(proposal.proposed, inputs.stored(source), _signs_in(target))
         if not plan_doc["forms"]:
             raise AgentError("this proposal has no test the engine can send")
         has_post = any(f["method"] == "POST" for f in plan_doc["forms"])
@@ -557,11 +699,19 @@ class InputTestsAgent(Agent):
         return f"scan:{scan.id}"
 
 
+def _words(*texts: str) -> str:
+    """What a field's name and label say, as words: ``orderTotal``,
+    ``order_total`` and "Order total" all read ``order total``."""
+    joined = " ".join(_CAMEL.sub(r"\1 \2", t) for t in texts if t)
+    return _NOT_WORD.sub(" ", joined.lower()).strip()
+
+
 def _purpose(entry: InputEntry) -> tuple[str, str]:
     """What a field holds, read off its name, label, placeholder and type."""
-    words = " ".join((entry.name, entry.label, entry.placeholder, entry.autocomplete))
+    words = _words(entry.name, entry.label, entry.placeholder, entry.autocomplete)
+    named = _words(entry.name)
     for pattern, purpose, risk in _PURPOSES:
-        if pattern.search(words):
+        if pattern.search(words) or (purpose == _A_CHOICE and _TYPE.search(named)):
             return purpose, risk
     by_kind = {
         "email": ("an e-mail address", "medium"),
@@ -573,24 +723,42 @@ def _purpose(entry: InputEntry) -> tuple[str, str]:
         "select": ("a choice of option", "medium"),
         "textarea": ("free text", "medium"),
         "search": ("search terms", "medium"),
+        "password": ("a password", "medium"),
     }
-    return by_kind.get(entry.kind, ("text", "low"))
+    return by_kind.get(entry.kind, ("", "low"))
 
 
-def plan_from_proposal(proposed: dict, inventory: list[InputEntry]) -> dict:
+def _signs_in(target: Any) -> bool:
+    return target.auth_kind not in (None, TargetAuthKind.NONE)
+
+
+def plan_from_proposal(
+    proposed: dict, inventory: list[InputEntry], signed_in: bool = False
+) -> dict:
     """The input-test plan an approved proposal makes: its inputs grouped by
     the form that sends them, each test a case, read against the inventory
-    the scan stored (an input it no longer has is left out, and said so)."""
+    the scan stored (an input it no longer has is left out, and said so).
+
+    A form of the plan: the page it is on, its method and address; ``cases``
+    (``key``, ``name``, ``test`` and, where the plan carries one, ``value``),
+    a field's tests together; ``samples`` and ``purposes`` by field name; and
+    ``conceal``, the fields of the form a browser showed to be kept from the
+    visitor, which the engine leaves as the page has them. ``signed_in``: the
+    scan of this plan signs in to its target, and tests no password."""
     entries = {e.key: e for e in inventory}
+    with_tests = input_tests.testable(inventory, signed_in)
     forms: dict[tuple[str, str], dict] = {}
     left_out: list[dict] = []
-    for item in proposed.get("inputs") or []:
-        entry = entries.get(str(item.get("key", "")))
-        if entry is None or not input_tests.applicable(entry):
+    for item in _list(proposed.get("inputs")):
+        if not isinstance(item, dict):
+            continue
+        entry = entries.get(_text(item.get("key")))
+        can = with_tests.get(entry.key, []) if entry is not None else []
+        if entry is None or not can:
             left_out.append(
                 {
-                    "key": str(item.get("key", "")),
-                    "name": str(item.get("name", "")),
+                    "key": str(item.get("key", ""))[:64],
+                    "name": str(item.get("name", ""))[:100],
                     "test": "",
                     "reason": "the input is not one the engine can send",
                 }
@@ -603,23 +771,34 @@ def plan_from_proposal(proposed: dict, inventory: list[InputEntry]) -> dict:
                 "method": entry.form_method,
                 "action": entry.form_action,
                 "samples": {},
+                "purposes": {},
+                "conceal": sorted(
+                    e.name
+                    for e in inventory
+                    if e.name
+                    and e.visible is False
+                    and e.kind != "hidden"
+                    and (e.form_method, e.form_action) == (entry.form_method, entry.form_action)
+                ),
                 "cases": [],
             },
         )
-        if isinstance(item.get("sample"), str) and input_tests.keeps_rules(entry, item["sample"]):
+        if input_tests.takes_sample(entry, item.get("sample")):
             form["samples"][entry.name] = item["sample"]
-        values = item.get("values") or {}
-        for test in item.get("tests") or []:
-            if test not in input_tests.applicable(entry):
+        if _plain(item.get("purpose"), 80):
+            form["purposes"][entry.name] = _plain(item.get("purpose"), 80)
+        values = _dict(item.get("values"))
+        for test in dict.fromkeys(t for t in _list(item.get("tests")) if isinstance(t, str)):
+            if test not in can:
                 continue
-            case = {
-                "key": entry.key,
-                "name": entry.name,
-                "test": test,
-                "purpose": str(item.get("purpose", ""))[:160],
-            }
-            if isinstance(values.get(test), str):
-                case["value"] = values[test]
+            case = {"key": entry.key, "name": entry.name, "test": test}
+            value = values.get(test)
+            if (
+                test in _PROPOSABLE
+                and isinstance(value, str)
+                and input_tests.case_value(test, entry, value) == value
+            ):
+                case["value"] = value
             form["cases"].append(case)
     return {
         "forms": [f for f in forms.values() if f["cases"]][: input_tests.MAX_FORMS],

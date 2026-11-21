@@ -334,12 +334,14 @@ approved scan, a schedule) is checked again when it starts.
      and, on a crawl that renders, from what the browser shows once the
      page's scripts have run — type, label, placeholder, the rules the page
      states (`required`, `pattern`, `minlength`/`maxlength`, `min`/`max`,
-     `step`, the options offered) and where its form sends it. No value is
-     kept (a hidden field's token least of all), and nothing is typed in.
-     It is stored with the crawl's coverage and listed under the scan's
-     **Inputs**: an input whose form the engine can send is marked *form*;
-     one its page's script sends, *script*; one sent to another site,
-     *other site*.
+     `step`, the options offered), where its form sends it, and whether a
+     visitor sees it at all. No value is kept (a hidden field's token least
+     of all), and nothing is typed in. It is stored on the scan by itself
+     (`scans.inputs`, `GET /api/scans/{id}/inputs`) — the scan's coverage,
+     which every list of scans carries, holds its counts — and listed under
+     the scan's **Inputs** with the tests that apply to each. An input its
+     page's script sends is marked *script*; one sent to another site,
+     *other site*; neither is the engine's to send.
   2. **The design.** **Propose input tests** asks the input-test designer
      (`api/app/ai/agents/input_tests.py`), a propose-only agent: for each
      input the engine can send it says what the field holds ("an amount of
@@ -349,33 +351,81 @@ approved scan, a schedule) is checked again when it starts.
      refuses, the wrong type, past `min`/`max`, a negative amount, a choice
      the page does not offer, quotes and angle brackets, an oversized value
      (`api/app/scanning/input_tests.py`, `TESTS`). The page's words reach the
-     model only fenced as data. What a model answers is checked: a test
-     outside the catalog or that does not apply to the field is dropped, and
-     a value it proposes (a pattern breaker, a choice not offered, a valid
-     sample) is kept only when the engine's own check finds it breaks — or
-     keeps — exactly that rule. Without a model the built-in proposer gives
-     every input every test its rules call for, amounts and choices first.
+     model only fenced as data, each input under a short id. What a model
+     answers is read leniently and checked strictly: a test outside the
+     catalog or that does not apply to the field is dropped. Three kinds of
+     value may be the model's own, and no others — a valid sample for a
+     field with a pattern, a value that breaks a pattern, a choice not
+     offered — each at most 64 characters of letters, digits and plain
+     separators (no quote, bracket or semicolon: nothing that is markup,
+     script or a query), kept only when the engine's own check finds it
+     keeps, or breaks, exactly that rule, and shown to whoever approves.
+     Without a model the built-in proposer gives every input every test its
+     rules call for, amounts and choices first; it reads field names in
+     English and Indonesian.
   3. **The scan.** Approving the proposal plans a scan of input tests only,
-     which waits for approval like any other. The engine sends each form
-     once with valid values, then once per test with one field broken —
-     reading the form's page before each, for a fresh token — and holds the
-     answer up against the valid one: refused (a 4xx, words of refusal the
-     valid answer did not have, a redirect elsewhere), accepted, or worse (a
-     server error, a database's error message, the value written back
-     unencoded). It files *Server accepts values the page refuses* (CWE-602;
-     Medium where the broken rule is a business rule — an amount, a choice),
-     *Unexpected input makes the server fail* (CWE-20) or a query broken by
-     a quote (CWE-89), and *written back unencoded* (CWE-79); every test and
-     its answer is listed under the scan's **Input tests**. A GET form is
-     read like any page with a query. A POST form is a state-changing
-     request: it is planned only where the project authorizes destructive
-     testing (both keys), and each submission does what the form does, once
-     valid and once per test — the plan says so. A form named for what it
-     does (delete, cancel), a login and a file upload are left alone; a run
-     sends at most 20 forms and 80 tests, two requests each.
-  The AI never sends anything: the engine makes every value it sends, a
-  person approves the design and the scan, and the scope proxy, the rate,
-  the request budget and the kill switch bind every request.
+     which waits for approval like any other; the scan's detail shows the
+     approver the fields, the tests, the plan's own values and what the plan
+     says of itself. The engine sends each form as a browser would — the
+     page's cookies (beside the session's, on a scan that signs in),
+     `Origin` and `Referer`, the page's encoding, the button it is sent
+     with, the boxes the page ticks and the options it shows as chosen,
+     nothing typed into a field the page keeps from its visitor — once with
+     valid values (made from the page's rules, a pattern's included), then
+     once per test with one field broken and every other as the page first
+     had it, reading the form's page again where it carries a token, and
+     following where a submission redirects on the target's own site. An
+     answer is refused when it is a 4xx, leads
+     somewhere else, shows the form again where the valid one moved on,
+     marks a field invalid, says so in JSON, or has words of refusal the
+     valid answer does not (English, Indonesian, and the commonest of four
+     more languages); only when nothing sets it apart is it *accepted*. A
+     form whose valid submission is itself refused (a CAPTCHA, a rule the
+     engine could not meet) proves nothing: its tests are not sent. It files
+     *Server accepts values the page refuses* (CWE-602; Medium for a business
+     rule — an amount, a choice — Low for a format on a POST form, Info on a
+     GET one; Medium confidence where the valid submission was seen to be
+     processed), and — titled and rated as the reflection check files the
+     same things, so that either way it is one finding — a database's syntax
+     error (CWE-89), a stack trace (CWE-209), a server error (CWE-20) and a
+     value written back where it would be read as markup or script (CWE-79),
+     also on the page a submission leads to. Every test and its answer is
+     listed under the scan's **Input tests**; one that breaks no rule of the
+     page (quotes and brackets, an oversized value) and changed nothing reads
+     *no effect*, not *accepted*. A GET form is read like any
+     page with a query. A POST form is a state-changing request: it is
+     planned only where the project authorizes destructive testing (both
+     keys), and each submission does what the form does, once valid and once
+     per test — the plan says so; without the authorization the form is kept
+     with the plan, and tested once the plan is made again with it.
+     **What a form keeps is left as it was.** A form whose page shows values
+     of its own (a profile, settings, a record being edited) is sent back as
+     its page shows it — what the page leaves empty stays empty — so that
+     the valid submission changes nothing. When its tests are done its page
+     is read again: if it shows something other than it first did, what it
+     first had is sent once more and the page read again to see it there —
+     also for a form that showed no values and turned out to keep what it
+     was sent. The scan says which forms it put back (or, refused or
+     stopped in between, what it could not). No password is sent with a
+     form that shows what is kept, nor by a scan that signs in — nor a value
+     in a field named for another secret (an API key, a token): it would
+     replace one in use with one nobody knows. A scan that signs in does not
+     test the field that holds the name it signs in with. A form that makes
+     something new (a sign-up, a message) makes one each time it is sent,
+     and that stays on the target. A form named for what it does (delete,
+     cancel), a login, a file upload and a form of nothing but passwords are
+     left alone — not proposed, and the inventory says why — as is a form
+     whose page could not be read whole; a run sends at most 20 forms and 80
+     tests: up to eight requests a form, four a test.
+  What the target's pages say is the target's text, and is read as such: a
+  length or a bound is honoured only within fixed sizes, and a `pattern` is
+  matched only once it is known to be quick to match
+  (`api/app/scanning/pattern_safety.py`) — a page cannot stall a scan, or
+  the request that stores a proposal, with an attribute. A finding counts as
+  "no longer observed" only for a later run that judged the very tests it
+  rests on. The AI never sends anything: a person approves the design and
+  the scan, and the scope proxy, the rate, the request budget and the kill
+  switch bind every request.
 - **Reflected XSS, confirmed** *(done)*: where a scan renders pages, its
   browser is asked whether a script placed in a reflecting parameter runs
   (`api/app/scanning/xss_confirm.py`): a few values, each made for a context,

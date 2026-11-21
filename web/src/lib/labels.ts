@@ -360,7 +360,9 @@ export const INPUT_TEST: Record<string, string> = {
 };
 
 /** How the server answered an input test. "Accepted" is the bad one: it took
- *  a value the page refuses. */
+ *  a value the page refuses. "No effect" is a test that breaks no rule of the
+ *  page (quotes and brackets, an oversized value), taken without a failure
+ *  and without being written back as sent. */
 export const INPUT_TEST_OUTCOME: Record<
   InputTestOutcome,
   { label: string; tone: "danger" | "outline" | "neutral" }
@@ -369,6 +371,7 @@ export const INPUT_TEST_OUTCOME: Record<
   server_error: { label: "Server error", tone: "danger" },
   reflected: { label: "Written back", tone: "danger" },
   refused: { label: "Refused", tone: "neutral" },
+  handled: { label: "No effect", tone: "neutral" },
   inconclusive: { label: "Inconclusive", tone: "outline" },
   not_sent: { label: "Not sent", tone: "outline" },
 };

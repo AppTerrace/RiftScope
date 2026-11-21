@@ -3,9 +3,11 @@ controls a site asks a visitor to fill in — from the HTML of its pages, and
 from what a browser shows once their scripts have run."""
 
 import http.server
+import json
 import os
 import threading
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -56,6 +58,90 @@ def test_the_parser_reads_what_a_page_asks_of_each_control() -> None:
     assert ("plan", "select", "free") in form.inputs
     # A control outside every form is kept too: a script sends what is typed.
     assert [(c.id, c.placeholder) for c in doc.loose] == [("q", "Search the shop")]
+
+
+def test_what_a_page_has_in_a_control_is_read_as_a_browser_would_send_it() -> None:
+    form = markup.parse(
+        """<html><body><form method="post" action="/settings">
+        <input name="site" value="  The  Shop  ">
+        <input type="checkbox" name="maintenance" value="1">
+        <input type="checkbox" name="signups" checked>
+        <input type="radio" name="theme" value="light">
+        <input type="radio" name="theme" value="dark" checked>
+        <select name="currency"><option value="USD">US dollar</option>
+          <option value="IDR" selected>Rupiah</option></select>
+        <select name="first"><option> Plain   text </option><option value="2">Two</option></select>
+        <select name="none"><option value="" disabled selected>Choose</option>
+          <option value="2">Two</option></select>
+        <select name="tags" multiple><option value="a" selected>a</option>
+          <option value="b">b</option><option selected>c</option></select>
+        <textarea name="notes">
+Line one &lt;b&gt; &amp; <i>two</i> <input name="ghost">
+three</textarea>
+        <input name="after" value="x">
+        </form></body></html>"""
+    ).forms[0]
+    by = {c.name + (f"={c.value}" if c.kind == "radio" else ""): c for c in form.controls}
+    assert by["site"].value == "  The  Shop  "  # as written, spaces and all
+    assert (by["maintenance"].checked, by["maintenance"].value) == (False, "1")
+    assert (by["signups"].checked, by["signups"].value) == (True, "")
+    assert by["theme=dark"].checked and not by["theme=light"].checked
+    assert by["currency"].value == "IDR"  # the one the page marks, not the list's first
+    assert by["first"].value == "Plain text"  # the first, sent as its text
+    assert by["none"].value == ""  # a browser sends nothing for a disabled option
+    assert by["tags"].multiple and by["tags"].selected == ["a", "c"]
+    # What is in a text area is text, markup and all — without the line break
+    # that follows its start tag — and no control of its form.
+    assert by["notes"].value == 'Line one <b> & <i>two</i> <input name="ghost">\nthree'
+    assert "ghost" not in by and "after" in by and form.closed
+
+
+def test_markup_in_a_text_area_is_text_whatever_the_parser_makes_of_it() -> None:
+    """An older html.parser hands the tags inside a text area over as tags."""
+    reader = markup._Reader()
+    reader.handle_starttag("form", [("action", "/x")])
+    reader.handle_starttag("textarea", [("name", "notes")])
+    reader.handle_data("a ")
+    reader.handle_starttag("input", [("name", "ghost")])
+    reader.handle_data(" b")
+    reader.handle_endtag("b")
+    reader.handle_comment(" c ")
+    reader.handle_endtag("textarea")
+    reader.handle_endtag("form")
+    reader.finish()
+    form = reader.doc.forms[0]
+    assert [c.name for c in form.controls] == ["notes"]
+    assert form.controls[0].value == "a <input> b</b><!-- c -->"
+
+
+def test_a_page_that_was_not_read_whole_says_so() -> None:
+    whole = markup.parse("<html><body><form action='/a'><input name='x'></form></body></html>")
+    assert whole.ended and not whole.cut and whole.forms[0].closed
+    # Cut off inside a form: its end tag never came, nor the page's.
+    cut = markup.parse("<html><body><form action='/a'><input name='x'><input name='y' val")
+    assert not cut.ended and not cut.forms[0].closed
+    # …or inside a text area or a list, whose content is then not known whole.
+    assert markup.parse("<form action='/a'><textarea name='t'>some text").cut
+    assert markup.parse("<form action='/a'><select name='s'><option>one").cut
+    # More controls than are kept: the form they ran out in is not known in
+    # full — one that was read whole before it is.
+    many = "".join(f"<input name='f{n}'>" for n in range(markup.MAX_CONTROLS))
+    long = markup.parse(
+        f"<form action='/a'>{many}</form><form action='/b'><input name='late'></form>"
+    )
+    assert long.cut and [f.cut for f in long.forms] == [False, True]
+
+
+def test_what_a_page_has_in_its_fields_does_not_go_into_the_inventory() -> None:
+    inv = inputs.Inventory("https://shop.example.test/")
+    page = (
+        "<form action='/p' method='post'><input name='email' value='someone@example.org'>"
+        "<textarea name='bio'>private words</textarea></form>"
+    )
+    inv.add_document("https://shop.example.test/p", markup.parse(page))
+    stored = json.dumps(inv.as_document())
+    assert '"email"' in stored
+    assert "someone@example.org" not in stored and "private words" not in stored
 
 
 def test_the_inventory_says_how_each_input_can_be_sent() -> None:
@@ -159,10 +245,91 @@ def test_the_html_and_the_browser_make_one_entry_between_them() -> None:
 def test_a_stored_inventory_reads_back_and_a_damaged_one_does_not_break() -> None:
     inv = inputs.Inventory(ORIGIN + "/")
     inv.add_document(ORIGIN + "/signup", markup.parse(_SIGNUP))
-    coverage = {"crawl": {"inputs": [*inv.as_list(), {"key": 5}, "junk", {"key": "k", "x": 1}]}}
-    back = inputs.stored(coverage)
-    assert [e.key for e in back[: len(inv.entries)]] == [e.key for e in inv.entries]
-    assert inputs.stored({}) == [] and inputs.stored({"crawl": "?"}) == []
+    document = inv.as_document()
+    assert document["truncated"] is False and len(document["entries"]) == len(inv.entries)
+    assert inv.counts() == {"found": 8, "http": 6, "script": 1, "elsewhere": 1}
+    # Stored on the scan by itself; read back entry by entry.
+    damaged = [{"key": 5}, "junk", {"key": "k", "x": 1}, {"key": "k", "tag": "input"}]
+    scan = SimpleNamespace(inputs={**document, "entries": [*document["entries"], *damaged]})
+    back = inputs.stored(scan)
+    assert [e.key for e in back] == [e.key for e in inv.entries]
+    assert back[0] == inv.entries[0]
+    assert inputs.truncated(scan) is False
+    # What is read back is of the types the engine works with, whatever was stored.
+    odd = dict(document["entries"][0], maxlength="64", options="free", required="yes", pages=-3)
+    (entry,) = inputs.stored(SimpleNamespace(inputs={"entries": [odd]}))
+    assert (entry.maxlength, entry.options, entry.required, entry.pages) == (None, [], False, 1)
+    # A scan made while the inventory still travelled with the crawl's coverage.
+    earlier = SimpleNamespace(
+        inputs=None, engines={"crawl": {"inputs": document["entries"], "inputs_truncated": True}}
+    )
+    assert [e.key for e in inputs.stored(earlier)] == [e.key for e in inv.entries]
+    assert inputs.truncated(earlier) is True
+    # …and one with none, or with only its counts there.
+    assert inputs.stored(SimpleNamespace(inputs=None, engines={})) == []
+    assert (
+        inputs.stored(SimpleNamespace(inputs=None, engines={"crawl": {"inputs": {"found": 3}}}))
+        == []
+    )
+
+
+def test_a_control_outside_any_form_is_one_input_on_every_page() -> None:
+    header = '<input id="site-search" placeholder="Search"><input placeholder="no name, no id">'
+    inv = inputs.Inventory(ORIGIN + "/")
+    for path in ("/", "/a", "/b"):
+        inv.add_document(ORIGIN + path, markup.parse(header))
+    named = [e for e in inv.entries if e.id == "site-search"]
+    # The search box of the site's header: one input, seen on three pages.
+    assert len(named) == 1 and named[0].pages == 3
+    # A control with neither a name nor an id can only be told apart by its page.
+    assert len([e for e in inv.entries if not e.id]) == 3
+    # Two nameless controls of one form are two inputs.
+    two = inputs.Inventory(ORIGIN + "/")
+    two.add_document(
+        ORIGIN + "/", markup.parse('<form action="/f"><input id="a"><input id="b"></form>')
+    )
+    assert len(two.entries) == 2
+
+
+def test_what_the_page_keeps_from_its_visitor_is_marked_so() -> None:
+    page = """<form action="/contact" method="post">
+      <div style="display:none"><input name="website"></div>
+      <input name="fax" class="hp-field"><input name="phone" hidden>
+      <input name="q" class="hidden md:block"><input name="message">
+      <input type="hidden" name="token" value="t">
+    </form>
+    <form method="dialog"><input name="choice"></form>"""
+    inv = inputs.Inventory(ORIGIN + "/")
+    inv.add_document(ORIGIN + "/contact", markup.parse(page))
+    by_name = {e.name: e for e in inv.entries}
+    assert [by_name[n].visible for n in ("website", "fax", "phone")] == [False] * 3
+    # The markup can say "kept back"; that a field is shown, only a browser can.
+    assert by_name["q"].visible is None and by_name["message"].visible is None
+    assert by_name["token"].visible is False
+    # A dialog's form closes its dialog: nothing of it is sent anywhere.
+    assert by_name["choice"].submit == inputs.SUBMIT_SCRIPT
+    # A browser's word on what is shown is the better one.
+    inv.add_rendered(
+        ORIGIN + "/contact",
+        [
+            {
+                "tag": "input",
+                "kind": "text",
+                "name": "message",
+                "visible": False,
+                "form": {"method": "POST", "action": ORIGIN + "/contact", "has_action": True},
+            },
+            {
+                "tag": "input",
+                "kind": "text",
+                "name": "fax",
+                "visible": True,
+                "form": {"method": "POST", "action": ORIGIN + "/contact", "has_action": True},
+            },
+        ],
+    )
+    by_name = {e.name: e for e in inv.entries}
+    assert by_name["message"].visible is False and by_name["fax"].visible is True
 
 
 def test_the_crawl_takes_in_the_inputs_of_every_page_it_reads() -> None:

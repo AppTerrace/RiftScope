@@ -405,6 +405,11 @@ class Scan(TimestampMixin, Base):
     timeline: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, default=list, server_default="[]"
     )
+    # The input inventory of a run that crawled: every control its pages ask
+    # a visitor to fill in (app/scanning/inputs.py), as ``{"entries": […],
+    # "truncated": bool}``. NULL for a run that did not crawl. It can be a few
+    # hundred entries, and is read by few: loaded only when asked for.
+    inputs: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
 
     target: Mapped[Target] = relationship(lazy="joined")
 

@@ -411,22 +411,44 @@ function ProposedInputTests({ proposed }: { proposed: Record<string, unknown> })
             </div>
             <div className="flex flex-wrap gap-1">
               {(i.tests ?? []).map((t) => (
-                <Badge key={t} tone="outline" mono title={i.values?.[t] ? `sends: ${i.values[t]}` : undefined}>
+                <Badge key={t} tone="outline" mono>
                   {INPUT_TEST[t] ?? t}
                 </Badge>
               ))}
             </div>
+            {/* What of the proposal's own would reach the target: shown, not tucked away. */}
+            {(i.sample || Object.keys(i.values ?? {}).length > 0) && (
+              <p className="text-xs text-fg [overflow-wrap:anywhere]">
+                Proposed values, sent as written:{" "}
+                <span className="font-mono">
+                  {[
+                    ...(i.sample ? [`“${i.sample}” as the valid value`] : []),
+                    ...Object.entries(i.values ?? {}).map(([t, v]) => `“${v}” for ${INPUT_TEST[t] ?? t}`),
+                  ].join("; ")}
+                </span>
+              </p>
+            )}
             {i.why && <p className="text-xs text-fg-muted">{i.why}</p>}
           </li>
         ))}
       </ul>
       <p className="text-xs text-fg-subtle">
-        The engine makes every value it sends from the page's own rules; approving plans a scan, which waits for a
-        person's approval before anything is sent.
-        {proposed.post_forms && !proposed.post_forms_authorized
-          ? " Forms sent by POST are left out: the project does not authorize destructive testing."
-          : ""}
+        The engine makes the values it sends from the page's own rules; a proposal's own values are listed above,
+        each checked against the rule it is for. Approving plans a scan, which waits for a person's approval before
+        anything is sent.
       </p>
+      {Number(proposed.post_forms) > 0 &&
+        (proposed.post_forms_authorized ? (
+          <p role="note" className="border-l-2 border-danger bg-danger-weak px-2.5 py-1.5 text-xs text-fg">
+            {String(proposed.post_forms)} of the forms {Number(proposed.post_forms) === 1 ? "is" : "are"} sent by
+            POST: the scan this plans submits them — once with valid values, once per test — and each submission
+            does what the form does.
+          </p>
+        ) : (
+          <p className="text-xs text-fg-subtle">
+            Forms sent by POST are left out: the project does not authorize destructive testing.
+          </p>
+        ))}
     </div>
   );
 }

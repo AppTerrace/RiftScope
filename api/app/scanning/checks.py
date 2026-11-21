@@ -135,12 +135,14 @@ class CheckContext:
     site_first: dict[str, str] = dc_field(default_factory=dict, compare=False)
     site_facts: dict[str, set] = dc_field(default_factory=dict, compare=False)
     # An approved input-test plan (app/scanning/input_tests.py), and what
-    # running it found: each test's outcome, and the inputs whose tests were
-    # sent and judged ("path name") — what a later run's "no longer
+    # running it found: each test's outcome, and per field ("path name") the
+    # tests that were sent and judged — what a later run's "no longer
     # observed" rests on.
     input_tests: dict = dc_field(default_factory=dict, compare=False)
     input_results: list = dc_field(default_factory=list, compare=False)
-    input_asked: list = dc_field(default_factory=list, compare=False)
+    input_asked: dict = dc_field(default_factory=dict, compare=False)
+    # The forms whose page's own values were sent again after their tests.
+    input_put_back: list = dc_field(default_factory=list, compare=False)
     # The network checks (netscan.py). The TCP ports the plan lists; for a
     # target that is a network range, the range; and what host discovery
     # found in it ("live": the hosts) — absent until it has run, which the
@@ -3357,6 +3359,8 @@ def check_input_validation(
         ctx.wordlists.error_signatures,
         ctx.input_results,
         ctx.input_asked,
+        ctx.gaps,
+        ctx.input_put_back,
     )
 
 

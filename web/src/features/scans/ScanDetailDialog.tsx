@@ -666,6 +666,21 @@ export function ScanDetailDialog({
                   </div>
                 )}
                 <PlannedInputTests plan={plan} />
+                {/* What the plan says of itself, for whoever is asked to approve
+                    it: a plan made elsewhere (an AI proposal, a schedule) was
+                    never shown to them in the Run-scan dialog. */}
+                {scan.status === "awaiting_approval" && (plan.notes ?? []).length > 0 && (
+                  <div className="border-t border-border px-3 py-2">
+                    <div className="label-mono mb-1.5">What this plan does</div>
+                    <ul aria-label="Plan notes" className="space-y-1">
+                      {(plan.notes ?? []).map((n) => (
+                        <li key={n} className="text-xs text-fg-muted">
+                          — {n}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </div>
           )}

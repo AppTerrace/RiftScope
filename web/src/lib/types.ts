@@ -324,11 +324,15 @@ export interface Scan {
       truncated?: boolean;
       /** The network checks of a range's scan only: the hosts discovery found. */
       hosts?: string[];
-      /** The "crawl" entry: every input its pages ask a visitor to fill in. */
-      inputs?: ScanInput[];
+      /** The "crawl" entry: how many inputs its pages ask a visitor to fill
+       *  in, and how each is sent. The inventory itself is asked for by
+       *  itself (`GET /scans/{id}/inputs`): this travels with every scan. */
+      inputs?: { found: number; http?: number; script?: number; elsewhere?: number };
       inputs_truncated?: boolean;
       /** The "input_validation" entry: each test, and how the server answered it. */
       cases?: InputTestCase[];
+      /** …and the forms (by path) whose page's own values were sent again after their tests. */
+      put_back?: string[];
     }
   >;
   requests_made: number;
@@ -370,6 +374,8 @@ export interface ScanInput {
   page: string;
   /** What it is sent as ("" for a control without a name). */
   name: string;
+  /** Its id on the page: all a control without a name has. */
+  id?: string;
   tag: string;
   /** An input's type, or the tag (select, textarea). */
   kind: string;
@@ -389,7 +395,8 @@ export interface ScanInput {
   step: string;
   readonly: boolean;
   disabled: boolean;
-  /** Whether a visitor sees it; null when only the HTML was read. */
+  /** Whether a visitor sees it. A browser says so either way; the HTML alone
+   *  can only say no. An input kept from the visitor is not tested. */
   visible: boolean | null;
   autocomplete: string;
   inputmode: string;
@@ -400,7 +407,26 @@ export interface ScanInput {
   pages: number;
 }
 
-export type InputTestOutcome = "accepted" | "refused" | "server_error" | "reflected" | "inconclusive" | "not_sent";
+/** A scan's input inventory, as `GET /scans/{id}/inputs` answers. */
+export interface ScanInputs {
+  inputs: ScanInput[];
+  truncated: boolean;
+  /** Per input key, the tests of the catalog that apply to it (none for an
+   *  input the engine does not send). */
+  tests: Record<string, string[]>;
+  /** Per input key, why an input a form of the target sends has no test. */
+  untested?: Record<string, string>;
+}
+
+export type InputTestOutcome =
+  | "accepted"
+  | "refused"
+  | "server_error"
+  | "reflected"
+  /** A test that breaks no rule of the page, taken without a failure or an echo. */
+  | "handled"
+  | "inconclusive"
+  | "not_sent";
 
 /** One input test as a run recorded it (api/app/scanning/input_tests.py). */
 export interface InputTestCase {
@@ -479,9 +505,23 @@ export interface ScanPlan {
   /** Approved input tests: the forms and the tests of their fields; those
    *  the plan cannot run, and why (absent on a plan without any). */
   input_tests?: {
-    forms: { page: string; method: string; action: string; cases: { key: string; name: string; test: string }[] }[];
+    forms: PlannedInputForm[];
+    /** POST forms kept aside by a plan that may not send them. */
+    held?: PlannedInputForm[];
     left_out?: { key: string; name: string; test: string; reason: string }[];
   };
+}
+
+/** One form of an input-test plan. `samples` and a case's `value` are the
+ *  plan's own values — the only ones the engine did not make itself. */
+export interface PlannedInputForm {
+  page: string;
+  method: string;
+  action: string;
+  cases: { key: string; name: string; test: string; value?: string }[];
+  samples?: Record<string, string>;
+  purposes?: Record<string, string>;
+  conceal?: string[];
 }
 
 export interface ScanRow extends Scan {
