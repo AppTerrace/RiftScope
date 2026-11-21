@@ -13,6 +13,7 @@ the code; each section names the file it is drawn from.
 - [7. Rounds: a pentest as a chain of scans](#7-rounds-a-pentest-as-a-chain-of-scans)
 - [8. Asking as another account](#8-asking-as-another-account)
 - [8a. Wrong sign-ins, on purpose](#8a-wrong-sign-ins-on-purpose)
+- [8b. A recorded flow, run again with one thing wrong](#8b-a-recorded-flow-run-again-with-one-thing-wrong)
 - [9. The browser as a witness: script rules and script-sent forms](#9-the-browser-as-a-witness-script-rules-and-script-sent-forms)
 - [10. Signing in with the scan's browser](#10-signing-in-with-the-scans-browser)
 - [11. ZAP, attacking](#11-zap-attacking)
@@ -579,6 +580,57 @@ The account is the lowest-ranked further account; the scan's own only where
 there is no other, and then the plan says so in capitals. No password that
 could be right is guessed here. The reset test is off until a person names,
 in the target's scan settings, an account whose mailbox they own.
+
+## 8b. A recorded flow, run again with one thing wrong
+
+`api/app/scanning/flows.py`, `flow_steps.py`, `api/app/flows.py`, `routers/flows.py`
+
+Three stages, with a person between each and the next. The first and the
+last are scans like any other: planned, approved, run.
+
+```mermaid
+flowchart TD
+    R[A person records the flow in Chrome and uploads it] --> L
+    L[Scan 1, both keys: the scan's browser walks it once<br/>every request asked of the scan's client first] --> C
+    C[Kept: the chain — the requests that change something,<br/>and where each value came from] --> V
+    V[A person reviews: must not be left out · only once ·<br/>settled value · what success looks like] --> A
+    A[A person approves — never a token] --> P
+    P[Scan 2 is planned: every request of every test is listed] --> T
+    T[Scan 2, both keys: the engine repeats the chain] --> T0
+    T0{Unchanged, does it end in success?}
+    T0 -- no --> X[Said: cannot be tested this way. Nothing is tested]
+    T0 -- yes --> T1[One test at a time, each a run of the flow to its end]
+    T1 --> F{Did the run go through?}
+    F -- no --> B[The flow is brought to its end as recorded]
+    B --> T1
+```
+
+```mermaid
+sequenceDiagram
+    participant E as Engine (scan's client)
+    participant T as Target
+    Note over E,T: a once-only step, sent twice at the same instant
+    E->>T: the flow up to that step — each value from this run's own answers
+    Note over E: waits two intervals of the scan's rate
+    par
+        E->>T: the step
+    and
+        E->>T: the step
+    end
+    E->>T: GET what the step leads to — other figures than after one alone?
+    E->>T: the rest of the flow, so that nothing is left half done
+```
+
+| What | Holds |
+|---|---|
+| A recording | plain steps only; a step that runs script refuses it; every address the target's own. What was typed is kept, but for a password |
+| A walk's request | vetted by `admit_flow`: the target's own origin, never a logout link, and a method that changes something only with both keys |
+| A value an earlier answer gave | is kept as (which request, where in its answer, under which name) — never as what it was. Taken as such only where it looks made up: a digit and some length, or long; a short number only where its place is named for an identifier |
+| A plan | lists every request of every test, and what brings a run to its end if it does not get there. The run reads the list again and sends nothing else |
+| A flow changed after its plan | learned again, reviewed again, approval taken back: the scan ends before it sends anything |
+| "It went through" | the last answer of the run — the flow's last request, or the page *this run's* answer leads to — shows the reviewer's words. What an earlier run was shown says nothing |
+| "Applied again" | read from the figures of the page the step leads to, not from a status: a refusal that answers 302 like a success is not a finding |
+| What a run made | stays. The plan says how often the flow runs to its end |
 
 ## 9. The browser as a witness: script rules and script-sent forms
 

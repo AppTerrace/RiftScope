@@ -1474,6 +1474,56 @@ class TargetIdentity(TimestampMixin, Base):
     )
 
 
+class TargetFlow(TimestampMixin, Base):
+    """A flow of a target's application — a purchase, a transfer, an
+    approval — recorded once by a person, learned by walking it, reviewed,
+    and then tested by running it again with one thing wrong each time
+    (app/scanning/flows.py). ``steps`` are the recording's plain steps;
+    ``chain`` the requests the walk was made of, with the values an earlier
+    answer gave kept as where they came from; ``marks`` what a reviewer said
+    the tests may rest on. ``status`` is ``recorded`` → ``learned`` →
+    ``approved``; learning it again, or saying something else of it, takes
+    the approval back."""
+
+    __tablename__ = "target_flows"
+    __table_args__ = (UniqueConstraint("target_id", "name", name="uq_target_flow_name"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="recorded", server_default="recorded"
+    )
+    steps: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    chain: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    # What the last page said when the flow was walked, masked: for whoever
+    # says what its success looks like.
+    shows: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    marks: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    learned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    learned_by_scan: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class Pentest(TimestampMixin, Base):
     """A pentest of one target: a chain of scans, its rounds
     (``Scan.pentest_id``, ``Scan.round``). The first round looks at the

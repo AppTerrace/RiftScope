@@ -166,9 +166,11 @@ def test_destructive_scan_plans_and_runs_when_authorized(
         # (All but the classes that work on an API's functions: this scan is
         # scoped to none. test_api_attacks.py has the scan that is.)
         planned = set(scan["plan"]["destructive_classes"])
+        # …and the one that runs a recorded flow: this scan was asked for none.
         assert planned == {d.value for d in DestructiveClass} - {
             "api_access_control",
             "api_input_validation",
+            "business_flow",
         }
         notes = [n for n in scan["plan"]["notes"] if n.startswith("Destructive:")]
         assert len(notes) == 3

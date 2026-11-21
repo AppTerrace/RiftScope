@@ -551,6 +551,13 @@ class ScanStartIn(BaseModel):
     # checks, crawl, engines and port scan asked for here are not added. Its
     # POST forms still need ``destructive`` (and the project's grant).
     input_tests_from: _uuid.UUID | None = None
+    # Walk a recorded flow of this target once to learn its requests
+    # (``flow_mode`` "learn"), or run the tests of one that was reviewed and
+    # approved ("test") — that and nothing else: the checks, crawl, engines
+    # and port scan asked for here are not added. Both do what the flow
+    # does: they need ``destructive`` (and the project's grant).
+    flow_id: _uuid.UUID | None = None
+    flow_mode: Literal["learn", "test"] | None = None
 
     @field_validator("ports")
     @classmethod

@@ -210,8 +210,10 @@ async function readStorage(tab) {
 let tally = null; // the page being rendered: what it asked for
 let api = null; // what sends the admitted requests, through the scope proxy
 
-// One request of a page that is signing in. Asked of the scan like every
-// other; unlike every other it may be a POST, and may go to a sign-in host.
+// One request of a page that is signing in, or of a page of a recorded flow
+// that is being walked. Asked of the scan like every other; unlike every
+// other it may be a POST. A login's may also go to a sign-in host; a flow's
+// goes to the target's own origin only, and is kept for the flow's chain.
 async function serveLogin(route, page) {
   const request = route.request();
   let method = request.method();
@@ -222,7 +224,7 @@ async function serveLogin(route, page) {
   const allowed = (address) => {
     try {
       const parts = new URL(address);
-      return parts.origin === ORIGIN || page.login.hosts.has(parts.hostname.toLowerCase());
+      return parts.origin === ORIGIN || (!!page.login && page.login.hosts.has(parts.hostname.toLowerCase()));
     } catch {
       return false;
     }
@@ -237,14 +239,14 @@ async function serveLogin(route, page) {
     }
     // Named for whoever sets the login up: a sign-in host that is missing
     // from its settings shows here.
-    if (host && (nav || type === "fetch" || type === "xhr") && page.login.refused.length < 20) {
+    if (page.login && host && (nav || type === "fetch" || type === "xhr") && page.login.refused.length < 20) {
       if (!page.login.refused.includes(host)) page.login.refused.push(host);
     }
     page.offOrigin += 1;
     return route.abort("blockedbyclient");
   }
   const ownHeaders = await request.allHeaders().catch(() => request.headers());
-  if (ownHeaders.authorization && new URL(url).origin === ORIGIN) {
+  if (page.login && ownHeaders.authorization && new URL(url).origin === ORIGIN) {
     // What the target's own pages send once signed in: the session of an
     // application that keeps its token in the page, not in a cookie.
     page.login.authorization = ownHeaders.authorization;
@@ -255,7 +257,7 @@ async function serveLogin(route, page) {
       return route.abort("blockedbyclient");
     }
     page.asked += 1;
-    const answer = await ask({ method, url, type, nav, login: true });
+    const answer = await ask({ method, url, type, nav, ...(page.flow ? { flow: true } : { login: true }) });
     if (!answer.allow) {
       page.refused += 1;
       return route.abort("blockedbyclient");
@@ -287,6 +289,31 @@ async function serveLogin(route, page) {
       .filter((header) => header.name.toLowerCase() === "set-cookie")
       .map((header) => header.value);
     const location = response.headers()["location"];
+    if (page.flow && (nav || type === "fetch" || type === "xhr" || type === "document") && page.flow.seen.length < 200) {
+      // What the flow's chain is made from: the request as it was sent, and
+      // how it was answered — read here, cut to size, and handed over.
+      const sent = SAFE.has(method) || body === null ? null : body;
+      const entry = {
+        method,
+        url,
+        type,
+        content_type: ownHeaders["content-type"] || "",
+        headers: Object.fromEntries(
+          Object.entries(ownHeaders).filter(([name]) => /csrf|xsrf/i.test(name)).slice(0, 4),
+        ),
+        body: sent === null ? "" : sent.subarray(0, config.maxFlowBody).toString("utf8"),
+        body_cut: sent !== null && sent.length > config.maxFlowBody,
+        status,
+        answer_type: response.headers()["content-type"] || "",
+        location: location || "",
+        answer: "",
+      };
+      if (!(status >= 300 && status < 400)) {
+        const bytes = await response.body().catch(() => Buffer.alloc(0));
+        entry.answer = bytes.subarray(0, config.maxFlowAnswer).toString("utf8");
+      }
+      page.flow.seen.push(entry);
+    }
     if (status >= 300 && status < 400 && location) {
       let next = null;
       try {
@@ -333,7 +360,7 @@ async function serve(route) {
   let url = request.url();
   const page = tally;
   if (page === null) return route.abort("blockedbyclient");
-  if (page.login) return serveLogin(route, page);
+  if (page.login || page.flow) return serveLogin(route, page);
   let origin = "";
   try {
     origin = new URL(url).origin;
@@ -589,7 +616,7 @@ function freshTally(cap, only) {
     asked: 0, refused: 0, offOrigin: 0, offOriginScripts: 0, overCap: 0,
     writes: [], writesTotal: 0, requests: [], redirects: [], cap, only,
     capturing: false, captured: null, navigated: null, pressing: false, attempts: 0,
-    login: null,
+    login: null, flow: null,
   };
 }
 
@@ -972,8 +999,13 @@ async function signInByLooking(tab, wanted, result) {
 // Sign in by repeating recorded steps (a Chrome DevTools Recorder export,
 // checked and reduced when it was imported: app/scanning/login_steps.py).
 async function signInByRecording(tab, wanted, result) {
+  await repeat(tab, wanted, result, 60);
+}
+
+// Repeat recorded steps: a login's, or a flow's.
+async function repeat(tab, wanted, result, most) {
   const typed = { "{{username}}": wanted.username, "{{password}}": wanted.password, "{{otp}}": wanted.code };
-  for (const step of (wanted.steps || []).slice(0, 60)) {
+  for (const step of (wanted.steps || []).slice(0, most)) {
     const said = { did: String(step.type), at: place(tab), ok: true };
     const target = step.selector ? tab.locator(String(step.selector)).first() : null;
     try {
@@ -1059,6 +1091,33 @@ async function login(context, wanted) {
     await tab.close().catch(() => {});
   }
   return { ...result, requests: page.asked, refused: page.refused, off_origin: page.offOrigin };
+}
+
+// Walk a recorded flow once, signed in, and hand back every request its
+// pages made on the way — sent for the scan, each asked of it first — with
+// how each was answered. Only for a scan that may send what a flow sends:
+// the scan's client says so, request by request.
+async function walk(context, wanted) {
+  tally = freshTally(config.maxFlowRequests, null);
+  const page = tally;
+  page.flow = { seen: [] };
+  const result = { error: "", steps: [], seen: [], ended_at: "", shows: "" };
+  const tab = await openTab(context);
+  tab.on("dialog", (dialog) => dialog.accept().catch(() => {}));
+  try {
+    await repeat(tab, wanted, result, 80);
+    await settle(tab, config.settleMs);
+    result.ended_at = place(tab);
+    // What the last page says, for whoever says what success looks like.
+    result.shows = String(await tab.innerText("body").catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 600);
+  } catch (error) {
+    result.error = String(error.message || error).split("\n")[0].slice(0, 300);
+  } finally {
+    tally = null;
+    await tab.close().catch(() => {});
+  }
+  result.seen = page.flow.seen;
+  return { ...result, requests: page.asked, refused: page.refused, off_origin: page.offOrigin, over_cap: page.overCap };
 }
 
 // Load a page, fill one of its forms, and hand back the request its script
@@ -1282,6 +1341,8 @@ async function render(context, url) {
       busy = busy.then(async () => out({ result: await capture(context, message.url, message) }));
     } else if (message.cmd === "login") {
       busy = busy.then(async () => out({ result: await login(context, message) }));
+    } else if (message.cmd === "walk") {
+      busy = busy.then(async () => out({ result: await walk(context, message) }));
     } else if (message.cmd === "storage") {
       // After a new sign-in: what the pages opened from now on are given.
       busy = busy.then(async () => {

@@ -606,6 +606,110 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "A redirect to the code step or to the login: not the signed-in page.",
         "id": "Pengalihan ke langkah kode atau ke halaman masuk: bukan halaman setelah masuk.",
     },
+    "mit.flow.title": {
+        "en": "Make {step} hold on the server what the flow's own pages hold in order",
+        "id": "Buat {step} menegakkan di server apa yang ditegakkan halaman alur secara berurutan",
+    },
+    "mit.flow.short_skipped": {
+        "en": "Until the fix, look through what the flow made — orders, transfers, "
+        "approvals — for ones that never passed this step, and hold those back by hand.",
+        "id": "Sampai diperbaiki, periksa apa yang dihasilkan alur — pesanan, transfer, "
+        "persetujuan — untuk yang tidak pernah melewati langkah ini, dan tahan secara manual.",
+    },
+    "mit.flow.short_repeated": {
+        "en": "Until the fix, look for the step having been taken more than once for one "
+        "order or account, and take back what the extra ones gave.",
+        "id": "Sampai diperbaiki, cari langkah yang dijalankan lebih dari sekali untuk satu "
+        "pesanan atau akun, dan tarik kembali apa yang diberikan oleh yang berlebih.",
+    },
+    "mit.flow.short_raced": {
+        "en": "Confirm it first in what the flow made: figures can differ for other "
+        "reasons. Until the fix, limit this step to one request at a time per session at "
+        "the proxy, and look for it applied twice within the same second.",
+        "id": "Pastikan dulu pada apa yang dihasilkan alur: angka bisa berbeda karena sebab "
+        "lain. Sampai diperbaiki, batasi langkah ini menjadi satu permintaan pada satu waktu "
+        "per sesi di proxy, dan cari penerapan ganda dalam detik yang sama.",
+    },
+    "mit.flow.short_value": {
+        "en": "Until the fix, compare what the flow made with what the application's own "
+        "records say '{field}' should have been, and hold back what does not match.",
+        "id": "Sampai diperbaiki, bandingkan apa yang dihasilkan alur dengan nilai '{field}' "
+        "menurut catatan aplikasi sendiri, dan tahan yang tidak cocok.",
+    },
+    "mit.flow.permanent": {
+        "en": "{permanent}",
+        "id": "{permanent}",
+    },
+    "mit.flow.permanent_skipped": {
+        "en": "Keep, on the server, where each order or session is in the flow, and let a "
+        "step run only from the state the step before it leaves — paid before confirmed, "
+        "approved before sent. Do not infer it from which page the request came from, a "
+        "hidden field or a cookie the browser holds.",
+        "id": "Simpan di server posisi setiap pesanan atau sesi dalam alur, dan izinkan "
+        "sebuah langkah berjalan hanya dari keadaan yang ditinggalkan langkah sebelumnya — "
+        "dibayar sebelum dikonfirmasi, disetujui sebelum dikirim. Jangan menyimpulkannya dari "
+        "halaman asal permintaan, field tersembunyi, atau cookie yang dipegang peramban.",
+    },
+    "mit.flow.permanent_repeated": {
+        "en": "Record that the step was done, against what it may be done once for (the "
+        "order, the account, the voucher), in the same transaction that applies it, and "
+        "refuse it when the record is there.",
+        "id": "Catat bahwa langkah itu sudah dilakukan, terhadap hal yang hanya boleh "
+        "dikenai sekali (pesanan, akun, voucher), dalam transaksi yang sama dengan "
+        "penerapannya, dan tolak bila catatan itu sudah ada.",
+    },
+    "mit.flow.permanent_raced": {
+        "en": "Make “was it done?” and “it is done now” one operation the database cannot "
+        "split: a unique constraint on (what, for whom), a conditional update that changes "
+        "the row only while it is unused, or a row lock held across both. A check in "
+        "application code followed by a write is two operations.",
+        "id": "Jadikan “sudah dilakukan?” dan “sekarang sudah” satu operasi yang tidak dapat "
+        "dipisah basis data: batasan unik pada (apa, untuk siapa), pembaruan bersyarat yang "
+        "mengubah baris hanya selama belum dipakai, atau kunci baris yang dipegang selama "
+        "keduanya. Pemeriksaan di kode aplikasi yang disusul penulisan adalah dua operasi.",
+    },
+    "mit.flow.permanent_value": {
+        "en": "Keep '{field}' on the server from the step that settled it — the price from "
+        "the catalogue, the amount from the quote — and take it from there when the flow "
+        "ends. A request that states it again is either ignored or refused when it differs; "
+        "it is never the source.",
+        "id": "Simpan '{field}' di server sejak langkah yang menetapkannya — harga dari "
+        "katalog, jumlah dari penawaran — dan ambil dari sana saat alur berakhir. Permintaan "
+        "yang menyatakannya lagi diabaikan atau ditolak bila berbeda; permintaan itu tidak "
+        "pernah menjadi sumbernya.",
+    },
+    "mit.flow.action": {
+        "en": "Enforce the flow's order, its once-only steps and its settled values on "
+        "the server, at {step}.",
+        "id": "Tegakkan urutan alur, langkah sekali-saja, dan nilai yang sudah ditetapkan "
+        "di server, pada {step}.",
+    },
+    "mit.flow.expect_skipped": {
+        "en": "Run the flow again from Target → Flows. By hand: send the flow's last "
+        "request in a session that has not passed this step — refused, or sent back to it.",
+        "id": "Jalankan lagi alur dari Target → Flows. Secara manual: kirim permintaan "
+        "terakhir alur dalam sesi yang belum melewati langkah ini — ditolak, atau "
+        "dikembalikan ke langkah itu.",
+    },
+    "mit.flow.expect_repeated": {
+        "en": "Sent a second time in the same session: refused, or taken with nothing "
+        "applied — what it leads to shows the same figures as after the first.",
+        "id": "Dikirim kedua kalinya dalam sesi yang sama: ditolak, atau diterima tanpa "
+        "diterapkan — halaman tujuannya menampilkan angka yang sama seperti setelah yang "
+        "pertama.",
+    },
+    "mit.flow.expect_raced": {
+        "en": "Sent twice at the same instant (two terminals, or `curl … & curl … &`): one "
+        "is applied, the other refused.",
+        "id": "Dikirim dua kali pada saat yang sama (dua terminal, atau `curl … & curl … &`): "
+        "satu diterapkan, yang lain ditolak.",
+    },
+    "mit.flow.expect_value": {
+        "en": "With '{field}' changed: refused, or the flow ends with the figures it shows "
+        "when '{field}' is not changed.",
+        "id": "Dengan '{field}' diubah: ditolak, atau alur berakhir dengan angka yang sama "
+        "seperti saat '{field}' tidak diubah.",
+    },
     "mit.properties.title": {
         "en": "Take only the properties {place} is meant to set",
         "id": "Terima hanya properti yang memang boleh diatur oleh {place}",

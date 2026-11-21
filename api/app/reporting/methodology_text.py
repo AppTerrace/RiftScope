@@ -643,10 +643,16 @@ LEFT: dict[str, dict[str, str]] = {
     ),
     "WSTG-BUSL-02": _t(
         "Identifiers a visitor is not meant to choose, and what a script sends: a scan "
-        "changes the hidden, read-only and disabled fields of the forms in its plan.",
+        "changes the hidden, read-only and disabled fields of the forms in its plan — and, "
+        "in a flow recorded and reviewed for the target, the numbers its reviewer marked "
+        "as settled by an earlier step (two of them, sent lowered, as zero and negative). "
+        "Values that are not numbers, and flows nobody recorded, are a person's.",
         "Pengenal yang tidak semestinya dipilih pengunjung, dan apa yang dikirim skrip: "
         "pemindaian mengubah field tersembunyi, hanya-baca, dan nonaktif pada formulir "
-        "dalam rencananya.",
+        "dalam rencananya — dan, dalam alur yang direkam dan ditinjau untuk target, angka "
+        "yang ditandai peninjaunya sebagai sudah ditetapkan langkah sebelumnya (dua di "
+        "antaranya, dikirim lebih rendah, nol, dan negatif). Nilai yang bukan angka, dan "
+        "alur yang tidak direkam siapa pun, tetap menjadi pekerjaan orang.",
     ),
     "WSTG-BUSL-03": _t(
         "Whether values the application relies on can be changed where they are kept.",
@@ -658,12 +664,28 @@ LEFT: dict[str, dict[str, str]] = {
         "dua langkah.",
     ),
     "WSTG-BUSL-05": _t(
-        "Use a one-time function twice: a voucher, a vote, a transfer.",
-        "Gunakan fungsi sekali pakai dua kali: voucher, suara, transfer.",
+        "Use a one-time function twice: a voucher, a vote, a transfer. A scan does it only "
+        "for the steps a reviewer marked in a recorded flow — twice in a row, and twice at "
+        "the same instant — and reads whether it was applied from the figures the step "
+        "leads to: a step that shows none, a limit of more than one, and one that is "
+        "counted for an account rather than an order are a person's.",
+        "Gunakan fungsi sekali pakai dua kali: voucher, suara, transfer. Pemindaian "
+        "melakukannya hanya untuk langkah yang ditandai peninjau dalam alur yang direkam — "
+        "dua kali berturut-turut, dan dua kali pada saat yang sama — dan membaca apakah "
+        "langkah itu diterapkan dari angka pada halaman tujuannya: langkah yang tidak "
+        "menampilkan angka, batas yang lebih dari satu, dan yang dihitung per akun alih-alih "
+        "per pesanan tetap menjadi pekerjaan orang.",
     ),
     "WSTG-BUSL-06": _t(
-        "Skip, repeat or reorder the steps of a workflow.",
-        "Lewati, ulangi, atau ubah urutan langkah dalam alur kerja.",
+        "Skip, repeat or reorder the steps of a workflow. A scan leaves out the steps a "
+        "reviewer marked in a recorded flow, one at a time (two a scan): reordering, a step "
+        "whose answer a later one needs, and a flow whose requests are made by a page's "
+        "script from something the engine cannot read are a person's.",
+        "Lewati, ulangi, atau ubah urutan langkah dalam alur kerja. Pemindaian melewati "
+        "langkah yang ditandai peninjau dalam alur yang direkam, satu per satu (dua per "
+        "pemindaian): mengubah urutan, langkah yang jawabannya dibutuhkan langkah "
+        "berikutnya, dan alur yang permintaannya dibuat skrip halaman dari sesuatu yang "
+        "tidak dapat dibaca mesin tetap menjadi pekerjaan orang.",
     ),
     "WSTG-BUSL-07": _t(
         "Whether misuse is noticed and answered: beyond sign-in, a scan does not ask.",
@@ -766,8 +788,14 @@ LEFT: dict[str, dict[str, str]] = {
         "meminta objek akun lebih tinggi sebagai akun lebih rendah.",
     ),
     "API6:2023": _t(
-        "Which flows cost the business when automated: buying, booking, inviting.",
-        "Alur mana yang merugikan bisnis jika diotomasi: membeli, memesan, mengundang.",
+        "Which flows cost the business when automated: buying, booking, inviting — and "
+        "whether anything slows a machine down in them. A scan tests the order and the "
+        "repetition of one recorded flow's steps, not how many times a minute it may be "
+        "run.",
+        "Alur mana yang merugikan bisnis jika diotomasi: membeli, memesan, mengundang — dan "
+        "apakah ada yang memperlambat mesin di dalamnya. Pemindaian menguji urutan dan "
+        "pengulangan langkah satu alur yang direkam, bukan berapa kali per menit alur itu "
+        "boleh dijalankan.",
     ),
     "API7:2023": _t(
         "Addresses handed over in a request body, and requests that never reach an address "

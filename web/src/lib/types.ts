@@ -135,6 +135,55 @@ export interface TargetScanSettings {
   reset_json?: boolean;
 }
 
+/** What a reviewer said the tests of a flow may rest on. */
+export interface FlowMarks {
+  /** Requests of the chain (by index) that must not be left out. */
+  must: number[];
+  /** …that may happen only once. */
+  once: number[];
+  /** Numbers an earlier step settled: a request and one of its fields. */
+  values: { link: number; field: string }[];
+  /** A few words the flow's end shows when it went through. */
+  success: string;
+}
+
+/** One request of a flow's chain, as a person reviews it. */
+export interface FlowLink {
+  index: number;
+  /** e.g. "POST /checkout/pay". */
+  request: string;
+  writes: boolean;
+  fields: {
+    name: string;
+    kind: string;
+    /** "" for a value an earlier answer gives, and for a secret. */
+    value: string;
+    comes_from: string;
+    secret: boolean;
+    number: boolean;
+  }[];
+  status: number;
+  led_to: string;
+}
+
+/** A recorded flow of a target: walked, reviewed, approved, tested. */
+export interface Flow {
+  id: string;
+  target_id: string;
+  name: string;
+  status: "recorded" | "learned" | "approved";
+  recording: { steps: number; starts_at: string; clicks: number; typed_into: string[] };
+  chain: FlowLink[];
+  /** What the last page said when the flow was walked. */
+  shows: string;
+  marks: FlowMarks;
+  tests: { kind: string; title: string; sends: string[]; then_if_not_through: string[] }[];
+  left_out: string[];
+  learned_at: string | null;
+  approved_at: string | null;
+  created_at: string;
+}
+
 export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form" | "browser";
 
 /** A target's auth configuration, with every secret value withheld. */

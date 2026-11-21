@@ -37,6 +37,7 @@ from app.scanning import (
     api_objects,
     api_properties,
     attacks,
+    flows,
     focus,
     graphql_check,
     input_tests,
@@ -380,6 +381,9 @@ class ScanPlan:
     # (app/scanning/api_properties.py): ``{"function", "properties"}`` each.
     # What an earlier run noted; nothing that is not listed here is sent.
     unoffered_properties: list[dict] = field(default_factory=list)
+    # The one flow this plan walks or tests (app/flows.py): for a test, every
+    # request of every test, and the print of what it was made for.
+    flow: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {
@@ -426,6 +430,7 @@ class ScanPlan:
                 if self.unoffered_properties
                 else {}
             ),
+            **({"flow": self.flow} if self.flow else {}),
         }
 
 
@@ -607,6 +612,7 @@ def build_plan(
     pages: list[dict] | None = None,
     accounts: Sequence[Any] = (),
     unoffered: Any = None,
+    flow: dict | None = None,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -716,6 +722,11 @@ def build_plan(
     )
     if attack_only is not None:
         destructive_classes = [d for d in destructive_classes if d in attack_only]
+    # A plan for a flow runs that flow and nothing else — and only with both
+    # keys, which the caller holds and the transport holds again.
+    flow_plan = dict(flow) if flow and destructive else {}
+    if flow:
+        destructive_classes = [DestructiveClass.BUSINESS_FLOW] if flow_plan else []
     further = [a for a in accounts if getattr(a, "auth_kind", None) != TargetAuthKind.NONE]
     asks_as_accounts = [c for c in checks if c in ACCOUNT_TEST_CLASSES]
     # The class that sends an API's functions that write as another account
@@ -1123,7 +1134,16 @@ def build_plan(
                 else ". No browser is installed on this host: the scan will not be able to sign in"
             )
         )
-    if destructive_classes:
+    if flow_plan:
+        notes.extend(_flow_notes(flow_plan))
+        est += (
+            rendering.MAX_FLOW_REQUESTS
+            if flow_plan.get("mode") == flows.LEARN
+            # …and the looks the scan's client takes itself, as in every
+            # scan, at where a redirect leads (is it the sign-in?).
+            else flows.request_bound(flow_plan.get("tests") or []) + MAX_LOGIN_PAGE_LOOKUPS
+        )
+    elif destructive_classes:
         # Only what this build can do is presented as something the scan does.
         runnable = [d for d in destructive_classes if destructive_checks.is_implemented(d)]
         stubs = [d for d in destructive_classes if d not in runnable]
@@ -1368,7 +1388,50 @@ def build_plan(
         pages=given_pages,
         accounts=listed,
         unoffered_properties=listed_properties,
+        flow=flow_plan,
     )
+
+
+def _flow_notes(flow: dict) -> list[str]:
+    """What a reviewer is told of a plan that walks or tests a flow: for a
+    test, every request of every test."""
+    name = str(flow.get("name") or "")
+    if flow.get("mode") == flows.LEARN:
+        return [
+            f"Flow: '{name}' is walked once by the scan's browser, signed in as the scan's "
+            f"own account — {flow.get('steps')} recorded step(s), starting at "
+            f"{flow.get('starts_at')}. Every request its pages make is asked of the scan "
+            "first and sent for it, to this target's own origin only; one that changes "
+            "something is sent, which is what walking the flow means: WHAT THE FLOW MAKES — "
+            "an order, a transfer, a booking — IS MADE, ONCE, AND STAYS. At most "
+            f"{rendering.MAX_FLOW_REQUESTS} requests. What is kept is the chain of its "
+            "requests, for a person to review; nothing is tested by this scan"
+        ]
+    tests = [t for t in flow.get("tests") or [] if isinstance(t, dict)]
+    notes = [
+        f"Flow: '{name}' is run {flows.runs_to_end(tests)} time(s), each to its end, by the "
+        "engine itself — once as it was recorded, and once for each test listed below, "
+        f"with one thing wrong. {destructive_checks.FLOW_EFFECTS[0].upper()}"
+        f"{destructive_checks.FLOW_EFFECTS[1:]}. At most {flows.writes_bound(tests)} "
+        f"request(s) that change something, {flows.request_bound(tests)} in all; what "
+        f"counts as the flow having gone through is that its end shows “{flow.get('success')}”. "
+        "Beside what is listed, the scan's client may ask once where an answer leads that "
+        "sends it elsewhere — as it does in every scan, to tell a session that was lost — "
+        f"with GET, at most {MAX_LOGIN_PAGE_LOOKUPS} times"
+    ]
+    for test in tests:
+        said = f"Flow test — {test.get('title')}: " + " → ".join(test.get("sends") or [])
+        if test.get("kind") == flows.PAIR:
+            said += (
+                ". The two are sent in the same instant — the one place a scan sends faster "
+                "than its rate; it waits two intervals first, and they count as two"
+            )
+        if test.get("finish_sends"):
+            said += "; and, only if that did not go through, to bring the flow to its end: "
+            said += " → ".join(test["finish_sends"])
+        notes.append(said)
+    notes.extend(f"Flow: not tested — {why}" for why in flow.get("left_out") or [])
+    return notes
 
 
 def _own_pages(target: Target, pages: list[dict] | None, cap: int) -> list[dict]:

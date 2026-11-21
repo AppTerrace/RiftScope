@@ -1138,6 +1138,44 @@ def _properties(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _flow(f: dict, lang: str, stack: str) -> dict:
+    """What a recorded flow showed when it was run with one thing wrong
+    (app/scanning/flows.py): a step left out, a step taken twice — in a row
+    or at the same instant — or a settled value changed."""
+    title = (f.get("title") or "").lower()
+    if "left out" in title:
+        kind, reference = "skipped", "06-Testing_for_the_Circumvention_of_Work_Flows"
+    elif "same instant" in title:
+        kind, reference = "raced", "05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits"
+    elif "twice" in title:
+        kind, reference = "repeated", "05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits"
+    else:
+        kind, reference = "value", "02-Test_Ability_to_Forge_Requests"
+    method = (f.get("param") or "POST step").partition(" ")[0] if kind != "value" else "POST"
+    path = re.sub(r"\{([^{}/]+)\}", r"<\1>", f.get("endpoint") or "/")
+    sent = f"-d {shlex.quote((f.get('param') or 'amount') + '=0')} " if kind == "value" else ""
+    return _advice(
+        "flow",
+        lang,
+        short_key=f"mit.flow.short_{kind}",
+        references=[
+            f"{_WSTG}/10-Business_Logic_Testing/{reference}",
+            f"{_OWASP_CS}/Transaction_Authorization_Cheat_Sheet.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' -X {method} "
+                "-H 'Cookie: SESSION=<a session in the middle of the flow>' "
+                f"{sent}{shlex.quote(_root(f) + path)}",
+                t(lang, f"mit.flow.expect_{kind}"),
+            )
+        ],
+        permanent=t(lang, f"mit.flow.permanent_{kind}", field=f.get("param") or ""),
+        step=f"{method} {path}",
+        field=f.get("param") or "",
+    )
+
+
 def _session_renewal(f: dict, lang: str, stack: str) -> dict:
     return _advice(
         "sessionfix",
@@ -1297,6 +1335,14 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
         _object,
     ),
     (re.compile(r"^API function sets properties its specification does not", re.I), _properties),
+    (
+        re.compile(
+            r"^(Flow completes with a (step left out|settled value changed)"
+            r"|Step that should happen once is taken twice)",
+            re.I,
+        ),
+        _flow,
+    ),
     (re.compile(r"^Session is not renewed at sign-in", re.I), _session_renewal),
     (re.compile(r"^Session is still accepted after logout", re.I), _logout),
     (re.compile(r"^Signed-in pages are served before the one-time code", re.I), _code_step),

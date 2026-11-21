@@ -18,6 +18,7 @@ import { ApkBuildsPanel, EarlierApkBuilds } from "@/features/apk/ApkBuildsPanel"
 import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
 import { FindingsPanel } from "@/features/findings/FindingsPanel";
+import { FlowsPanel } from "@/features/flows/FlowsPanel";
 import { CoveragePanel } from "@/features/methodology/CoveragePanel";
 import { PentestPanel } from "@/features/pentests/PentestPanel";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
@@ -193,6 +194,7 @@ export function TargetPage() {
               {!range && can("targets:manage") && <TargetAuthPanel target={t} />}
               {can("targets:read") && <TargetScanSettingsPanel target={t} />}
               {!range && can("scans:run") && <CatalogPanel target={t} />}
+              {!range && can("targets:read") && <FlowsPanel target={t} />}
             </>
           )}
           {can("targets:manage") && (

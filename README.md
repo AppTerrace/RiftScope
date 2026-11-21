@@ -1759,6 +1759,70 @@ approved scan, a schedule) is checked again when it starts.
     browser's own jar after a new sign-in (its requests are made by the
     scan's client, which carries the new ones).
 
+- **Flows** *(done)*: the business-logic part of a pentest was a person's
+  in full — whether the last step of a purchase can be had without the one
+  before it, whether a coupon is taken twice, whether the price the first
+  step set is still the price at the last. No single request shows that. A
+  recorded flow, run again with one thing wrong each time, does.
+  - **Record.** A flow is recorded once in Chrome (DevTools → Recorder →
+    export as JSON) and uploaded to a target (**Target → Flows**). It is read
+    as a recorded login is: plain steps only, a step that runs script refuses
+    the file, every address the target's own. What was typed is kept — it is
+    the test's data, a test card included — but for a field named for a
+    password, which is filled from the target's login.
+  - **Learn** (both keys). A scan's browser, signed in, walks the flow once.
+    Every request its pages make is asked of the scan's client first and
+    sent for it, to the target's own origin only; one that changes something
+    is sent, which is what walking means — **what the flow makes is made,
+    once, and stays**, and the plan says so. What is kept is the *chain*:
+    the requests that change something, and the reads a later one takes a
+    value from. A value an earlier answer gave — a form's token, the number
+    of the order — is kept as where it came from, not as what it was.
+  - **Review.** A person reads the chain and marks what the tests may rest
+    on: which request must not be left out, which may happen only once,
+    which number an earlier step settled, and a few words the flow's end
+    shows when it went through. Nothing is guessed where nothing is marked.
+    Approving it is a signed-in person's, never a token's; learning it
+    again or saying something else of it takes the approval back.
+  - **Test** (both keys). The engine repeats the chain itself, with the
+    values each run's own answers give it, and one thing wrong: a marked
+    step **left out** (CWE-841), a once-only step **sent twice** (CWE-837),
+    a settled number sent **lowered, as zero and negative** (CWE-472), and a
+    once-only step sent **twice at the same instant** (CWE-362). First the
+    flow is run unchanged; where that does not end in what the reviewer
+    called success, the flow is one the engine cannot repeat, and it says
+    so and tests nothing.
+  - **What counts.** A step left out, or a value changed, is a finding when
+    the flow still shows its success — and, for a value, when its end shows
+    other figures than unchanged: a server that sets the value aside is not
+    reported. A step sent twice is a finding when the page it leads to
+    shows other figures after the second than after the first; sent at the
+    same instant, when it shows other figures than after one alone — and
+    not judged where the page did not start from what it started from when
+    the flow ran clean.
+  - **The plan lists every request of every test**, in order, and a run
+    sends those and no others (beside the looks the scan's client takes in
+    every scan at where a redirect leads). A flow reviewed again after its
+    plan was made is not what the plan was for: that scan sends nothing.
+  - **The pair** is the one place a scan sends faster than its rate: the two
+    are vetted, counted and logged as two requests, and the scan waits two
+    intervals before they leave together. Three pairs a scan.
+  - **What cannot be put back.** A flow that places an order places one each
+    time it runs: the plan says how often, in capitals, and nothing of it is
+    taken back. A run that does not go through — a sound shop refusing the
+    order that was not paid — is brought to its end as recorded, so that no
+    basket or unpaid order is left half done; where that fails, the run says
+    so in capitals and stops testing.
+  - **Bounds**: eight requests that change something in a flow, one flow a
+    scan, sixty such requests in a scan's tests; what does not fit is named
+    in the plan as left out.
+  - **Not built**: reordering steps; a flow whose requests carry something a
+    page's script computes (a signature, a nonce) — the control run fails
+    and says so; a body that is a file or another format; a value that is
+    not a number; a limit of more than one use; flows across two accounts
+    (an approver and a requester); flows in a pentest's rounds — a flow is a
+    scan a person starts.
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes

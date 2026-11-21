@@ -339,6 +339,10 @@ class DestructiveClass(StrEnum):
     # …and what a function that writes takes in its body: the rules its
     # specification states, asked of the server.
     API_INPUT_VALIDATION = "api_input_validation"
+    # A recorded flow of the target, walked once to learn its requests and
+    # then run again with one thing wrong each time (app/scanning/flows.py).
+    # Only in a scan that was asked for one flow, and then nothing else.
+    BUSINESS_FLOW = "business_flow"
 
 
 DESTRUCTIVE_TEST_CLASSES = tuple(DestructiveClass)

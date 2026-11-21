@@ -366,11 +366,19 @@ CATALOG: tuple[Item, ...] = (
         _a(D.API_INPUT_VALIDATION, PARTLY, "CWE-1284", "CWE-1287"),
         cwes=("CWE-602", "CWE-1284", "CWE-1287"),
     ),
-    _w("BUSL-02", *(_i(kind) for kind in input_tests.KEPT_TESTS), cwes=("CWE-472",)),
+    # A recorded flow, run again with one thing wrong each time
+    # (app/scanning/flows.py): a settled value changed, a step sent twice —
+    # one after the other and at the same instant — and a step left out.
+    _w(
+        "BUSL-02",
+        *(_i(kind) for kind in input_tests.KEPT_TESTS),
+        _a(D.BUSINESS_FLOW, PARTLY, "CWE-472"),
+        cwes=("CWE-472",),
+    ),
     _w("BUSL-03"),
     _w("BUSL-04"),
-    _w("BUSL-05"),
-    _w("BUSL-06", cwes=("CWE-841",)),
+    _w("BUSL-05", _a(D.BUSINESS_FLOW, PARTLY, "CWE-837", "CWE-362"), cwes=("CWE-837",)),
+    _w("BUSL-06", _a(D.BUSINESS_FLOW, PARTLY, "CWE-841"), cwes=("CWE-841",)),
     _w("BUSL-07", _a(D.BRUTE_FORCE, PARTLY, "CWE-307")),
     _w("BUSL-08", _a(D.FILE_UPLOAD_ABUSE), cwes=("CWE-434",)),
     _w("BUSL-09", _a(D.FILE_UPLOAD_ABUSE, PARTLY)),
@@ -415,7 +423,7 @@ CATALOG: tuple[Item, ...] = (
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
         cwes=("CWE-285", "CWE-306", "CWE-862"),
     ),
-    _api(6),
+    _api(6, _a(D.BUSINESS_FLOW, PARTLY, "CWE-841", "CWE-837", "CWE-362")),
     _api(7, _c(T.OUT_OF_BAND, PARTLY), cwes=("CWE-918",)),
     _api(
         8,
@@ -470,6 +478,10 @@ _NEEDS_BY_KEY = {
         "a scan at Active intensity or above of a target with a form login"
     ),
     TestClass.HOST_DISCOVERY.value: "a scan of a network range",
+    DestructiveClass.BUSINESS_FLOW.value: (
+        "a scan that tests a flow of the target — recorded, walked, reviewed and approved "
+        "first — with the destructive authorization"
+    ),
     TestClass.NUCLEI.value: "a scan that includes Nuclei",
     TestClass.ZAP.value: "a scan that includes ZAP",
     DestructiveClass.API_ACCESS_CONTROL.value: (

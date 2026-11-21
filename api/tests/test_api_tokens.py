@@ -279,6 +279,8 @@ HUMAN_ONLY = {
     # Starting a run under a standing approval is using that approval.
     ("POST", "/api/schedules/{schedule_id}/run"),
     ("POST", "/api/specs/{spec_id}/approve"),
+    # Approves a flow for tests that do what the flow does, several times.
+    ("POST", "/api/flows/{flow_id}/approve"),
     ("POST", "/api/ai/proposals/{proposal_id}/promote"),
     # Not an approval, but it answers with a session: a token must not be able
     # to turn itself into a signed-in person by guessing the password.
@@ -340,6 +342,7 @@ def test_a_token_is_refused_on_every_human_only_route(client, db, make_user, log
             "proposal_id",
             "schedule_id",
             "spec_id",
+            "flow_id",
         ):
             url = url.replace("{" + name + "}", str(uuid.uuid4()))
         url = url.replace("{finding_id}", str(uuid.uuid4())).replace("{user_id}", str(admin.id))

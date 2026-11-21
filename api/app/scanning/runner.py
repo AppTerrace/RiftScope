@@ -43,12 +43,14 @@ import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import urlsplit
 
 from sqlalchemy import ColumnElement, and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit, suppressions, target_identities, triage
+from app import flows as target_flows
 from app.db import get_sessionmaker
 from app.enums import (
     ACCOUNT_TEST_CLASSES,
@@ -88,6 +90,7 @@ from app.scanning import (
     destructive,
     engines,
     exchanges,
+    flows,
     focus,
     header_rules,
     input_tests,
@@ -400,6 +403,10 @@ class ScanOutcome:
     # The description of its own API the target served this run (checks.py,
     # ``found_specs``); None when it served none.
     found_spec: dict | None = None
+    # What walking a recorded flow learned (app/scanning/flows.py): the
+    # flow's id, its chain and what its last page said. None for a run that
+    # walked none.
+    flow: dict | None = None
     # New findings a false-positive rule marked, and new High or Critical ones
     # a rule matched but left open for a person (app/suppressions.py).
     findings_suppressed: int = 0
@@ -1174,6 +1181,11 @@ def _run_scan(
         raise
     if auth_session is None and stages.total and target.auth_kind != TargetAuthKind.NONE:
         stages.skip(stage.LOGIN_KEY, "no credentials are active for this target")
+    # The flow this plan walks or tests, read now with everything else: a
+    # flow that is no longer what the plan was made for ends the run here,
+    # before anything is sent.
+    flow_run = target_flows.for_run(db, scan.plan.get("flow")) if allow_destructive else None
+    learned_flow: dict | None = None
     # The target's further accounts, for the checks that ask as an account:
     # read now, with everything else the run reads, and signed in after the
     # scan's own login. A scan without those checks never touches them.
@@ -1837,6 +1849,22 @@ def _run_scan(
                 before = client.request_count
                 dc_state, dc_detail = stage.DONE, ""
                 try:
+                    if dc in destructive.FLOW_ONLY:
+                        # The one flow this plan was made for, walked or
+                        # tested (scanning/flows.py) — and nothing else.
+                        if flow_run is not None:
+                            learned_flow = _flow_stage(
+                                client,
+                                target.base_url,
+                                flow_run,
+                                getattr(auth_session, "spec", None),
+                                keep,
+                                user_agent=user_agent,
+                                verify_tls=not tsettings.accept_invalid_certificate,
+                                halt_check=halted_now,
+                                request_timeout=timeout,
+                            )
+                        continue
                     for url, func_id in attack_pages():
                         for rf in destructive.run_destructive_check(dc, client, url):
                             keep(rf, func_id)
@@ -1883,6 +1911,11 @@ def _run_scan(
                 except ScanHalted:
                     dc_state, dc_detail = stage.STOPPED, "stopped before it finished"
                     raise
+                except flows.NotAFlow as e:
+                    # Walked, and not something these tests can repeat: said
+                    # in the flow's own words, not as a check that broke.
+                    dc_state, dc_detail = stage.FAILED, str(e)[:500]
+                    partial.append("the flow could not be learned")
                 except Exception as e:  # as for a built-in check: the rest is kept
                     log.exception("destructive check %s failed in scan %s", dc.value, scan.id)
                     dc_state = stage.FAILED
@@ -2166,7 +2199,68 @@ def _run_scan(
         inputs=_storable(crawler.inputs.as_document()) if crawler is not None else None,
         site_map=_storable(_site_map(crawler)) if crawler is not None else None,
         found_spec=_found_spec(client, check_ctx.found_specs),
+        flow=learned_flow,
     )
+
+
+def _flow_stage(
+    client: ScopedHttpClient,
+    base_url: str,
+    run: dict[str, Any],
+    spec: Any,
+    keep: Callable[[RawFinding], None],
+    **browser: Any,
+) -> dict | None:
+    """Walk the plan's flow and hand back what was learned of it — or test
+    it, and hand its findings to ``keep``. Raises :class:`flows.NotAFlow`
+    where a walk produced nothing the tests can repeat."""
+    if run["mode"] != flows.LEARN:
+        for rf in flows.run(client, base_url, run["chain"], run["marks"], run["tests"]):
+            keep(rf)
+        return None
+    walker = render.Renderer(client, base_url, **browser)
+    try:
+        walker.start()
+        got = walker.walk(run["steps"], spec)
+    except render.RenderUnavailable as e:
+        raise flows.NotAFlow(
+            f"the scan's browser did not start, so the flow was not walked ({str(e)[:200]})"
+        ) from e
+    finally:
+        walker.close()
+    if got is None:
+        raise flows.NotAFlow(
+            "the scan's browser failed while it walked the flow"
+            + (f" ({walker.stats.error[:200]})" if walker.stats.error else "")
+        )
+    done = [s for s in got.get("steps") or [] if isinstance(s, dict)]
+    if got.get("error"):
+        raise flows.NotAFlow(
+            f"the flow could not be walked to its end: {str(got['error'])[:200]} "
+            f"({len(done)} step(s) were done). What it began on the target may be left "
+            "half done"
+        )
+    chain = flows.chain_of(got.get("seen") or [], base_url)
+    for link in chain:
+        # A literal value that is the session itself is not kept as one.
+        for entry in [*link["query"], *link["fields"]]:
+            if entry.get("value") and client.masked(entry["value"]) != entry["value"]:
+                entry.update(value="", secret=True)
+    writes = sum(1 for link in chain if link["writes"])
+    refused = int(got.get("refused") or 0) + int(got.get("off_origin") or 0)
+    attacks.state_of(client).note(
+        DestructiveClass.BUSINESS_FLOW,
+        f"the flow was walked once, to {str(got.get('ended_at') or 'its end')[:200]}: "
+        f"{writes} request(s) that change something were kept as its chain, with "
+        f"{len(chain) - writes} read(s) they take a value from"
+        + (
+            f"; {refused} request(s) of its pages were not sent (another origin, or refused)"
+            if refused
+            else ""
+        )
+        + ". What it made on the target stays",
+    )
+    return {"id": run["id"], "chain": chain, "shows": client.masked(str(got.get("shows") or ""))}
 
 
 def _found_spec(client: ScopedHttpClient, found: list) -> dict | None:
@@ -2824,6 +2918,10 @@ def execute(
         scan.site_map = outcome.site_map
     if outcome.found_spec is not None:
         scan.found_spec = outcome.found_spec
+    if outcome.flow is not None:
+        # What a walk learned replaces the flow's chain, and what was said
+        # and approved of the earlier one goes with it.
+        target_flows.learned(db, scan, outcome.flow)
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
     scan.timeline = outcome.timeline

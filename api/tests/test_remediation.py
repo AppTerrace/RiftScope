@@ -444,6 +444,35 @@ ACCOUNT_CHECKS = [
         cwe="CWE-915",
         test_class="api_access_control",
     ),
+    # A recorded flow run with one thing wrong (app/scanning/flows.py).
+    _finding(
+        "Flow completes with a step left out",
+        param="POST step",
+        endpoint="/checkout/pay",
+        cwe="CWE-841",
+        test_class="business_flow",
+    ),
+    _finding(
+        "Step that should happen once is taken twice",
+        param="POST step",
+        endpoint="/coupon",
+        cwe="CWE-837",
+        test_class="business_flow",
+    ),
+    _finding(
+        "Step that should happen once is taken twice when sent at the same instant",
+        param="POST step",
+        endpoint="/coupon",
+        cwe="CWE-362",
+        test_class="business_flow",
+    ),
+    _finding(
+        "Flow completes with a settled value changed",
+        param="price",
+        endpoint="/cart/add",
+        cwe="CWE-472",
+        test_class="business_flow",
+    ),
     # The sign-in itself, sent wrong sign-ins (app/scanning/signin_tests.py).
     _finding(
         "Sign-in tells an existing user name from one that does not exist",
@@ -570,6 +599,15 @@ def test_the_advice_for_an_account_finding_follows_what_was_found() -> None:
     assert "take over" in taken["short_term"]
     gone = by_title["API function lets another account remove an object that is not its own"]
     assert "-X DELETE" in gone["verify"][0]["run"]
+    # A flow: four findings, four first steps and four fixes, one playbook.
+    flows = [by_title[t] for t in by_title if t.startswith(("Flow completes", "Step that"))]
+    assert len({m["short_term"] for m in flows}) == 4
+    assert len({m["permanent_fix"] for m in flows}) == 4
+    assert "POST /checkout/pay" in by_title["Flow completes with a step left out"]["title"]
+    changed = by_title["Flow completes with a settled value changed"]
+    assert "-d price=0" in changed["verify"][0]["run"] and "'price'" in changed["permanent_fix"]
+    raced = by_title["Step that should happen once is taken twice when sent at the same instant"]
+    assert "unique constraint" in raced["permanent_fix"]
     filled = by_title["API function sets properties its specification does not offer"]
     assert "-X PUT" in filled["verify"][0]["run"] and "/api/profiles/<id>" in filled["title"]
     assert "an ordinary account" in filled["verify"][0]["run"]

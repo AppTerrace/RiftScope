@@ -86,6 +86,17 @@ API_CHECKS: dict[DestructiveClass, ApiCheck] = {
     DestructiveClass.API_INPUT_VALIDATION: api_attacks.check_input_validation,
 }
 
+# A class that is not sent at pages or at functions: it runs the one flow a
+# scan was asked for (app/scanning/flows.py), and is planned for nothing else.
+FLOW_ONLY: frozenset[DestructiveClass] = frozenset({DestructiveClass.BUSINESS_FLOW})
+
+FLOW_EFFECTS = (
+    "the flow is run to its end once for each test, doing each time what the flow does: "
+    "WHAT IT MAKES — an order, a transfer, a booking — IS MADE EACH TIME AND STAYS; nothing "
+    "of it is taken back. A run that does not go through is brought to its end as recorded, "
+    "so that nothing is left half done"
+)
+
 # What a stage or a plan says of a class that is still a stub.
 NOT_IMPLEMENTED = "not implemented in this build — nothing was sent"
 
@@ -95,14 +106,19 @@ def is_implemented(test_class: DestructiveClass) -> bool:
     one is registered, and it is not marked as a stub."""
     fn = DESTRUCTIVE_CHECKS.get(test_class)
     if fn is None:
-        return test_class in API_CHECKS
+        return test_class in API_CHECKS or test_class in FLOW_ONLY
     return fn not in _STUBS
 
 
 def planned(scoped: bool) -> list[DestructiveClass]:
     """The classes a destructive scan plans: all of them, less those that
-    work on an API's functions alone when the scan is scoped to none."""
-    return [d for d in DestructiveClass if scoped or d not in api_attacks.API_ONLY]
+    work on an API's functions alone when the scan is scoped to none — and
+    never the one that runs a flow, which is a scan of its own."""
+    return [
+        d
+        for d in DestructiveClass
+        if d not in FLOW_ONLY and (scoped or d not in api_attacks.API_ONLY)
+    ]
 
 
 def run_destructive_check(
@@ -126,7 +142,7 @@ def _built_in(test_class: DestructiveClass) -> bool:
     so the functions of an API are attacked only by a class left as it came."""
     fn = DESTRUCTIVE_CHECKS.get(test_class)
     if fn is None:
-        return test_class in API_CHECKS
+        return test_class in API_CHECKS or test_class in FLOW_ONLY
     return getattr(fn, "__module__", "") == attacks.__name__
 
 
@@ -176,6 +192,8 @@ def effects(test_class: DestructiveClass) -> str:
     """What the built-in class does to the target beside showing a weakness,
     for the plan ("" for a deployment's own function: that is its to say)."""
     fn = DESTRUCTIVE_CHECKS.get(test_class)
+    if test_class in FLOW_ONLY:
+        return FLOW_EFFECTS
     if fn is None:
         return api_attacks.EFFECTS.get(test_class, "") if test_class in API_CHECKS else ""
     if getattr(fn, "__module__", "") != attacks.__name__:

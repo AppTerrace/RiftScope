@@ -1961,6 +1961,135 @@ class ScopedHttpClient:
         _ips, logged_url = self._vet(send_url, method)
         return send_url, headers, logged_url
 
+    def admit_flow(self, method: str, url: str) -> tuple[str, dict[str, str], str]:
+        """Vet a request the scan's browser makes while it walks a recorded
+        flow (app/scanning/flows.py) — as :meth:`admit` does, but for a scan
+        that holds the destructive authorization a request that changes
+        something is one a flow may send: that is what walking it means.
+        Still the target's own hosts only, never a logout link, and every
+        other check a request passes."""
+        method = method.upper()
+        self._halt_guard()
+        if self.auth is not None and self.auth.should_skip(url):
+            self._record(
+                RequestRecord(self._scrub(url), method, False, None, ["logout link skipped"])
+            )
+            raise EgressDenied(url, ["logout link"])
+        if method not in SAFE_METHODS and not (
+            method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
+        ):
+            raise NonDestructiveViolation(
+                f"{method} is not allowed — RiftScope is non-destructive by default"
+            )
+        send_url, headers = self._decorate(url, None)
+        _ips, logged_url = self._vet(send_url, method)
+        return send_url, headers, logged_url
+
+    def request_pair(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str] | None = None,
+        *,
+        body: bytes | None = None,
+    ) -> tuple[ScopedResponse | None, ScopedResponse | None]:
+        """The same request twice, sent in the same instant — the one thing
+        a scan sends faster than its rate (app/scanning/flows.py, "two at
+        once"). Each of the two is vetted, counted and logged as a request
+        of its own, and the rate is paid before they leave: the scan waits
+        two intervals, then sends both. Only for a method the destructive
+        authorization allows; never as another account, never anonymous.
+        None for one of the two that got no answer."""
+        method = method.upper()
+        self._halt_guard()
+        if method not in DESTRUCTIVE_METHODS or not self.ctx.allow_destructive:
+            raise NonDestructiveViolation(
+                f"{method} is not sent as a pair — only a request the destructive "
+                "authorization allows is"
+            )
+        if self.would_skip(url) is not None:
+            raise EgressDenied(url, ["not a request a scan sends"])
+        send_url, sent_headers = self._decorate(url, headers, self.auth)
+        vetted = [self._vet(send_url, method) for _ in range(2)]
+        gate = threading.Barrier(2)
+        results: list[tuple[int, dict[str, str], str, int] | Exception | None] = [None, None]
+
+        def one(slot: int, ips: list[str]) -> None:
+            # (Where the other does not come, this one is sent alone.)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                gate.wait(timeout=10)
+            began = time.monotonic()
+            try:
+                if self.sender is not None:
+                    status, resp_headers, text = self.sender(
+                        method, send_url, self.timeout, sent_headers or None, body
+                    )
+                else:
+                    status, resp_headers, text = pinned_send(
+                        method,
+                        send_url,
+                        self.timeout,
+                        sent_headers or None,
+                        body,
+                        ips=ips,
+                        user_agent=self.user_agent,
+                        verify=self.verify_tls,
+                        should_abort=self.halt_check,
+                    )
+                results[slot] = (
+                    status,
+                    {k.lower(): v for k, v in resp_headers.items()},
+                    text,
+                    int((time.monotonic() - began) * 1000),
+                )
+            except Exception as e:  # network error, timeout, TLS failure
+                results[slot] = e
+
+        threads = [
+            threading.Thread(target=one, args=(slot, ips), daemon=True)
+            for slot, (ips, _logged) in enumerate(vetted)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(total_timeout(self.timeout) + 15)
+        out: list[ScopedResponse | None] = []
+        for (ips, logged_url), result in zip(vetted, results, strict=True):
+            if result is None or isinstance(result, Exception):
+                why = str(result)[:200] if result is not None else "no answer"
+                self._record(RequestRecord(logged_url, method, True, None, [why]))
+                out.append(None)
+                continue
+            status, resp_headers, text, elapsed = result
+            self._record(RequestRecord(logged_url, method, True, status, elapsed_ms=elapsed))
+            self.exchange_seq += 1
+            exchange = Exchange(
+                method=method,
+                url=send_url,
+                request_headers={"User-Agent": self.user_agent, **(sent_headers or {})},
+                request_body=body,
+                status=status,
+                response_headers=resp_headers,
+                response_text=text[: exchanges.MAX_REMEMBERED_BODY],
+                elapsed_ms=elapsed,
+                who="",
+                seq=self.exchange_seq,
+                scrub=self._scrub,
+            )
+            self.exchanges.append(exchange)
+            out.append(
+                ScopedResponse(
+                    url=send_url,
+                    status=status,
+                    headers=resp_headers,
+                    text=text,
+                    elapsed_ms=elapsed,
+                    resolved_ips=ips,
+                    exchange=exchange,
+                )
+            )
+        return out[0], out[1]
+
     def settle(
         self,
         logged_url: str,
