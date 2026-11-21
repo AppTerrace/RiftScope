@@ -497,3 +497,76 @@ def test_a_round_of_a_pentest_asks_for_the_objects_of_the_approved_functions(
         assert {m for m, path, _w in api.received if path != "/login"} == {"GET"}
         # What the objects show beside what their writes offer was noted too.
         assert "unoffered" in done["engines"]["access_matrix"]
+
+
+def test_a_pentest_of_an_api_sends_the_injection_classes_at_its_functions(
+    client, make_user, login, make_project, db, monkeypatch
+) -> None:
+    """A pentest of an API found no pages, so the classes that attack pages
+    could not be chosen for a round — though each has a second function for
+    an API's functions. They can be now, and are handed the functions."""
+    import time
+
+    from app.rbac import Role
+    from tests.objects_api import openapi_document
+    from tests.test_destructive import _destructive_target
+
+    monkeypatch.setattr("app.pentests.render.available", lambda: False)
+
+    def finished(scan_id: str) -> dict:
+        deadline = time.time() + 180
+        done: dict = {}
+        while time.time() < deadline:
+            done = client.get(f"/api/scans/{scan_id}").json()
+            if done["status"] in ("completed", "failed", "killed", "blocked", "cancelled"):
+                break
+            time.sleep(0.2)
+        assert done["status"] == "completed", done
+        return done
+
+    with serving() as api:
+        target = _destructive_target(db, make_project, api.port, granted=True)
+        target.base_url, target.hostname = api.url, "127.0.0.1"
+        db.commit()
+        admin = login(make_user(Role.ADMIN, email="admin@example.test"))
+        current = admin.get("/api/system/scan-settings").json()
+        assert (
+            admin.put("/api/system/scan-settings", json={**current, "rate_active": 50}).status_code
+            == 200
+        )
+        r = client.post(
+            f"/api/targets/{target.id}/specs/text",
+            json={"filename": "objects.openapi.json", "content": openapi_document()},
+        )
+        assert r.status_code == 201, r.text
+        assert client.post(f"/api/specs/{r.json()['id']}/approve", json={}).status_code == 200
+
+        r = client.post(f"/api/targets/{target.id}/pentests")
+        assert r.status_code == 201, r.text
+        pentest = r.json()
+        first = pentest["rounds"][0]["scan_id"]
+        assert client.post(f"/api/scans/{first}/approve", json={}).status_code == 200
+        finished(first)
+
+        r = client.post(
+            f"/api/pentests/{pentest['id']}/rounds",
+            json={"families": ["active_sql_injection", "command_injection"]},
+        )
+        assert r.status_code == 201, r.text
+        second = r.json()["rounds"][1]["scan_id"]
+        plan = client.get(f"/api/scans/{second}").json()["plan"]
+        assert set(plan["destructive_classes"]) == {"active_sql_injection", "command_injection"}
+        # Handed the approved functions, which the plan lists.
+        assert {e["path"] for e in plan["scoped_endpoints"]} >= {"/notes/{id}", "/orders/{id}"}
+        before = len(api.received)
+        r = client.post(f"/api/scans/{second}/approve", json={"confirm_destructive": True})
+        assert r.status_code == 200, r.text
+        done = finished(second)
+        # The functions' parameters were sent what the classes send: more than
+        # one value for the placeholder of a path.
+        asked = {path for m, path, _w in api.received[before:] if path.startswith("/notes/")}
+        assert len(asked) > 3, asked
+        assert done["engines"]["active_sql_injection"]["requests"] > 0
+        # A sound API: nothing was found by them.
+        found = client.get(f"/api/scans/{second}/findings").json()
+        assert not [f for f in found if f["cwe"] in ("CWE-89", "CWE-78")]
