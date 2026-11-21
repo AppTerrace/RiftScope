@@ -38,6 +38,7 @@ Beyond the advice itself each result carries:
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from collections.abc import Callable
@@ -1009,6 +1010,30 @@ def _quantity(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _api_field(f: dict, lang: str, stack: str) -> dict:
+    """A field of an API function's body that broke a rule of the function's
+    specification and was taken. The check is the request the scan made: the
+    function, with the field outside its rule."""
+    param = f.get("param") or "field"
+    said = re.match(r"(POST|PUT|PATCH) ", f.get("evidence") or "")
+    method = said.group(1) if said else "POST"
+    body = json.dumps({param.split(".")[-1]: "riftscope-not-valid"})
+    run = (
+        f"curl -s -o /dev/null -w '%{{http_code}}\\n' -X {method} {shlex.quote(_page(f))} "
+        f"-H 'Content-Type: application/json' -d {shlex.quote(body)}"
+    )
+    return _advice(
+        "apifield",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Input_Validation_Cheat_Sheet.html",
+            f"{_OWASP_CS}/REST_Security_Cheat_Sheet.html",
+        ],
+        verify=[_step(run, t(lang, "mit.apifield.expect"))],
+        param=param,
+    )
+
+
 def _kept_field(f: dict, lang: str, stack: str) -> dict:
     param = f.get("param") or "price"
     return _advice(
@@ -1135,6 +1160,7 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     ),
     (re.compile(r"^Field '.*' takes values outside what it holds", re.I), _quantity),
     (re.compile(r"^Server takes a changed value for field", re.I), _kept_field),
+    (re.compile(r"^API function accepts values its specification forbids", re.I), _api_field),
     (re.compile(r"^Parameter '.*' triggers a server error", re.I), _input),
     (re.compile(r"^Parameter '.*' causes a database error", re.I), _sqli),
     (_SECRET_TITLE_RE, _client_secret),

@@ -145,6 +145,10 @@ class CheckContext:
     input_asked: dict = dc_field(default_factory=dict, compare=False)
     # The forms whose page's own values were sent again after their tests.
     input_put_back: list = dc_field(default_factory=list, compare=False)
+    # The machine-readable description of its API the target served the
+    # API-exposure check (``{"path", "text"}``, the first one): kept with the
+    # scan, for a person to send to the Function Catalog.
+    found_specs: list = dc_field(default_factory=list, compare=False)
     # The network checks (netscan.py). The TCP ports the plan lists; for a
     # target that is a network range, the range; and what host discovery
     # found in it ("live": the hosts) — absent until it has run, which the
@@ -2627,6 +2631,28 @@ def _refuses_get_graphql(resp: ScopedResponse, path: str) -> bool:
     return resp.status == 400 and ("graphql" in body or "must provide query" in body)
 
 
+# The most of a served specification that is kept with a scan.
+MAX_FOUND_SPEC_CHARS = 2_000_000
+
+
+def _is_a_specification(body: str) -> bool:
+    """Whether what was served is the API's description itself — an OpenAPI
+    or Swagger document, as JSON — and not the page that shows one: only
+    that can be read for the functions it lists."""
+    if len(body) > MAX_FOUND_SPEC_CHARS or body.lstrip()[:1] != "{":
+        return False
+    try:
+        doc = json.loads(body)
+    except (ValueError, RecursionError):
+        return False
+    return (
+        isinstance(doc, dict)
+        and ("openapi" in doc or "swagger" in doc)
+        and isinstance(doc.get("paths"), dict)
+        and bool(doc["paths"])
+    )
+
+
 def check_api_exposure(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
@@ -2655,6 +2681,8 @@ def check_api_exposure(
         # happens to carry the marker, it is still not documentation at this path.
         if matched is None or catch_all.matches(body, path):
             continue
+        if not ctx.found_specs and _is_a_specification(body):
+            ctx.found_specs.append({"path": path, "text": body})
         yield RawFinding(
             title=f"API documentation exposed: {path}",
             description=(

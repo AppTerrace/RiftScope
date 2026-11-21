@@ -127,7 +127,11 @@ BUNDLE = UploadKind(
     feature="content.updates",
 )
 
-KINDS: dict[str, UploadKind] = {k.name: k for k in (APK, NUCLEI_TEMPLATES, BUNDLE)}
+# A browser's recording of a target's traffic (a HAR file), read for the
+# functions it shows (app/specs/parsers.py). It is parsed in memory, whole.
+MAX_HAR_BYTES = 40 * MB
+HAR = UploadKind("har", Permission.SCANS_RUN, lambda: MAX_HAR_BYTES, "Recording", feature="focus")
+KINDS: dict[str, UploadKind] = {k.name: k for k in (APK, NUCLEI_TEMPLATES, BUNDLE, HAR)}
 
 
 @dataclass

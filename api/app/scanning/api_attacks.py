@@ -29,9 +29,17 @@ budget, the rate limit and the kill switch.
 
 What they do not do:
 
-  - a function that writes (POST, PUT, PATCH, DELETE) is not attacked, except
-    for a sign-in: what it takes in its body is not known, and every probe
-    would write once more. The stage says how many were left;
+  - a function that writes (POST, PUT, PATCH) is sent only where its
+    specification states the fields of its body (app/specs/parsers.py) and
+    its path names no object — which one is the scan's own is not known.
+    Such a function is sent once with a valid body and then, by the class
+    of its own (API input validation), once per rule the specification
+    states with that rule broken; the injection classes write their values
+    into its text fields. Each request does what the function does. Where
+    the same path can be read, the body goes back as it was read when the
+    tests are done. A DELETE is never sent, nor a function with a password
+    or another secret in its body by a scan that signs in. The stage says
+    how many were left;
   - a function named for what asking for it does (``/orders/{id}/cancel``:
     ``actions.ACTION_WORDS``) is left alone, read or not;
   - an answer that held another account's object is compared and dropped. A
@@ -50,16 +58,31 @@ import binascii
 import json
 import re
 import secrets
+import weakref
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
-from app.scanning import attacks
+from app.scanning import attacks, input_tests, reflection
 from app.scanning.auth import find_bearer_token
 from app.scanning.normalize import RawFinding
-from app.scanning.transport import ScopedHttpClient, ScopedResponse
+from app.scanning.transport import (
+    RequestBudgetExhausted,
+    ScanHalted,
+    ScopedHttpClient,
+    ScopedResponse,
+)
+from app.specs.parsers import (
+    BODY_PLACES,
+    FIELD_TYPES,
+    IN_BODY,
+    IN_FORM,
+    MAX_BODY_FIELDS,
+    SECRET_FIELD,
+)
 
 # ── Bounds ───────────────────────────────────────────────────────────────────
 
@@ -78,9 +101,20 @@ ACCESS_REQUESTS_PER_FUNCTION = 2 + NEIGHBOURS
 # The scan's token with its signature replaced, and with none.
 FORGED_TOKENS = 2
 
+# Functions that write which one run sends, the rules of one function's body
+# it breaks, and the text fields of one the injection classes write into.
+MAX_WRITE_FUNCTIONS = 12
+MAX_WRITE_TESTS = 12
+MAX_BODY_POINTS = 2
+# One function: read where it can be, a valid body (twice where the first is
+# refused), each test, and the body put back.
+WRITE_REQUESTS_PER_FUNCTION = 1 + 2 + MAX_WRITE_TESTS + 1
+
 # Classes that have nothing to attack without a list of functions: they are
 # planned and run only in a scan that is scoped to some.
-API_ONLY: frozenset[DestructiveClass] = frozenset({DestructiveClass.API_ACCESS_CONTROL})
+API_ONLY: frozenset[DestructiveClass] = frozenset(
+    {DestructiveClass.API_ACCESS_CONTROL, DestructiveClass.API_INPUT_VALIDATION}
+)
 
 # The most each class sends to an API's functions in one run, on top of what
 # it sends to pages (``attacks.RUN_BOUND``). The injection classes attack a
@@ -91,6 +125,7 @@ RUN_BOUND: dict[DestructiveClass, int] = {
     DestructiveClass.API_ACCESS_CONTROL: (
         MAX_ACCESS_FUNCTIONS * ACCESS_REQUESTS_PER_FUNCTION + FORGED_TOKENS
     ),
+    DestructiveClass.API_INPUT_VALIDATION: MAX_WRITE_FUNCTIONS * WRITE_REQUESTS_PER_FUNCTION,
 }
 
 # What a class does to the target beside showing a weakness, for the plan.
@@ -101,11 +136,22 @@ EFFECTS: dict[DestructiveClass, str] = {
         "— and the scan's own token is sent with a forged signature; an answer that holds "
         "another account's object is compared and not kept, a finding names its fields only"
     ),
+    DestructiveClass.API_INPUT_VALIDATION: (
+        "each function that writes and whose specification states its body (POST, PUT, "
+        f"PATCH; up to {MAX_WRITE_FUNCTIONS}) is sent a valid body and then up to "
+        f"{MAX_WRITE_TESTS} more with one stated rule broken — each does what the function "
+        "does: one that creates something creates one each time, and that stays; one "
+        "whose path can also be read is sent back what was read when the tests are done. "
+        "A function whose path names an object, a DELETE, and — on a scan that signs in — "
+        "one that takes a password are not sent"
+    ),
 }
 
 _ACCESS = DestructiveClass.API_ACCESS_CONTROL
+_VALIDATION = DestructiveClass.API_INPUT_VALIDATION
 _READS = "GET"
 _WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_SENDABLE_WRITES = frozenset({"POST", "PUT", "PATCH"})
 
 # ── Functions ────────────────────────────────────────────────────────────────
 
@@ -114,9 +160,67 @@ _METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 
 
 @dataclass(frozen=True)
+class BodyField:
+    """One field of the body a function takes, as its specification states
+    it: where it is, what it holds, and the rules it is given."""
+
+    name: str  # its path in the body: "qty", "ship.city"
+    place: str = IN_BODY  # a property of a JSON document, or a field of a form
+    type: str = "string"
+    required: bool = False
+    min: float | None = None
+    max: float | None = None
+    min_length: int | None = None
+    max_length: int | None = None
+    enum: tuple[str, ...] = ()
+    format: str = ""
+    example: str = ""
+    # A password, a token: no example of it is kept, and it is never tested.
+    secret: bool = False
+
+
+def _field_of(raw: Mapping[str, Any]) -> BodyField | None:
+    """A body field as a plan carries it — read again, since a plan is a
+    document: only the shapes this module uses are taken."""
+    name, place, kind = str(raw.get("name") or ""), raw.get("in"), raw.get("type")
+    if not name or len(name) > 200 or place not in BODY_PLACES or kind not in FIELD_TYPES:
+        return None
+
+    def number(key: str) -> float | None:
+        value = raw.get(key)
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) < 1e15
+        return value if ok else None
+
+    def length(key: str) -> int | None:
+        value = raw.get(key)
+        ok = isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 1_000_000
+        return value if ok else None
+
+    options = raw.get("enum")
+    example = raw.get("example")
+    return BodyField(
+        name=name,
+        place=str(place),
+        type=str(kind),
+        required=raw.get("required") is True,
+        min=number("min"),
+        max=number("max"),
+        min_length=length("min_length"),
+        max_length=length("max_length"),
+        enum=tuple(str(o)[:100] for o in options[:20] if isinstance(o, str))
+        if isinstance(options, list)
+        else (),
+        format=str(raw.get("format") or "")[:30],
+        example=example[:200] if isinstance(example, str) else "",
+        secret=raw.get("secret") is True or bool(SECRET_FIELD.search(name)),
+    )
+
+
+@dataclass(frozen=True)
 class ApiFunction:
     """One function of an API as the catalog has it: a method, a path that may
-    hold placeholders, and the names of its query parameters."""
+    hold placeholders, the names of its query parameters and — for one that
+    writes, where its specification states them — the fields of its body."""
 
     method: str
     path: str
@@ -125,6 +229,10 @@ class ApiFunction:
     # paths read off an app carry no such word).
     role: str = ""
     function_id: str = ""
+    body: tuple[BodyField, ...] = ()
+    # Whether the same path is also among the functions as one that is read:
+    # what a write changed there can then be read first, and put back.
+    readable: bool = False
 
     @property
     def placeholders(self) -> tuple[str, ...]:
@@ -170,10 +278,20 @@ def functions_of(scoped: Sequence[Any]) -> list[ApiFunction]:
                 if p.get("name") and str(p.get("in") or "query") == "query"
             )
         )
+        bodies = ep.get("bodies")
+        bodies = bodies if isinstance(bodies, Mapping) else {}
         for method in methods:
             if method not in _METHODS or (method, path) in seen:
                 continue
             seen.add((method, path))
+            stated = bodies.get(method)
+            fields = [
+                f
+                for raw in (stated if isinstance(stated, list) else [])[:MAX_BODY_FIELDS]
+                if isinstance(raw, Mapping) and (f := _field_of(raw)) is not None
+            ]
+            # One encoding a body: the first field says which.
+            fields = [f for f in fields if f.place == fields[0].place]
             out.append(
                 ApiFunction(
                     method,
@@ -181,6 +299,8 @@ def functions_of(scoped: Sequence[Any]) -> list[ApiFunction]:
                     query if method == _READS else (),
                     str(ep.get("role") or ""),
                     str(ep.get("function_id") or ""),
+                    tuple(fields) if method in _SENDABLE_WRITES else (),
+                    readable=_READS in methods,
                 )
             )
     return out
@@ -236,8 +356,9 @@ def _note_writes(client: ScopedHttpClient, fn: ApiFunction, test_class: Destruct
 
 
 _WRITES_NOTE = (
-    "function(s) that write (POST, PUT, PATCH, DELETE) were not attacked: what they take in "
-    "their body is not known, and each probe would write once more"
+    "function(s) that write were not attacked: a DELETE, one whose body the specification "
+    "does not state, one whose path names an object, a sign-in, or one that takes a "
+    "password on a scan that signs in"
 )
 
 # ── Injection: a placeholder or a query parameter of a function ──────────────
@@ -273,11 +394,11 @@ class ApiPoint:
 
 def _points(
     client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: DestructiveClass
-) -> Iterator[ApiPoint]:
+) -> Iterator[ApiPoint | BodyPoint]:
     """The parameters of ``fn`` that are this class's to attack: its
     placeholders and its query parameters, out of the run's allowance."""
     if fn.method in _WRITES:
-        _note_writes(client, fn, test_class)
+        yield from _body_points(client, base_url, fn, test_class)
         return
     if fn.method != _READS or _left_alone(client, base_url, fn, test_class):
         return
@@ -856,3 +977,481 @@ def _forged_token(
             ),
         )
     return None
+
+
+# ── Functions that write ─────────────────────────────────────────────────────
+
+_OMIT = object()  # a field left out of the body
+_JSON_BODY = {"Content-Type": "application/json", "Accept": "application/json"}
+_FORM_BODY = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
+_QUANTITY_RULES = frozenset({"below_min", "above_max", "too_short", "too_long"})
+_CVSS_BUSINESS = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N"
+_CVSS_FORMAT = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+_CVSS_SQL = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+_CVSS_5XX = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"
+_CHECK_THE_BODY = (
+    "Check every request against the function's own contract on the server — the type, "
+    "the range, the length and the choices of each field, and which fields must be there — "
+    "and refuse one that does not fit with a 4xx answer. A specification tells a client "
+    "what to send; it holds nobody to it."
+)
+
+
+@dataclass
+class _Write:
+    """A function that writes, as one run sends it: the body it takes when
+    every field is valid, and what its path held before anything was sent."""
+
+    fn: ApiFunction
+    url: str
+    valid: dict[str, Any]  # the valid body, by field
+    usual: ScopedResponse  # what the valid body was answered with
+    # What the function's path showed for its fields before the first write
+    # (a function that can also be read): what is put back afterwards.
+    held: dict[str, Any] = field(default_factory=dict)
+    changed: bool = False
+
+
+# What each run knows of its functions that write: prepared once, whichever
+# class comes first, so that the valid body is sent once a run.
+_WRITES_OF: weakref.WeakKeyDictionary[ScopedHttpClient, dict[tuple[str, str], _Write | None]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _coerced(text: str, kind: str) -> Any:
+    """An example, which a specification's document keeps as text, as a value
+    of the field's type."""
+    try:
+        if kind == "integer":
+            return int(Decimal(text))
+        if kind == "number":
+            return float(Decimal(text))
+    except (ArithmeticError, ValueError):
+        return text
+    if kind == "boolean":
+        return text.strip().lower() == "true"
+    return text
+
+
+def _made(f: BodyField) -> Any:
+    """A value the specification's rules for ``f`` take."""
+    if f.secret:
+        return "Rs!" + secrets.token_hex(6)
+    if f.example:
+        return _coerced(f.example, f.type)
+    if f.enum:
+        return _coerced(f.enum[0], f.type)
+    if f.type in ("integer", "number"):
+        low = f.min if f.min is not None else (min(1.0, f.max) if f.max is not None else 1.0)
+        return int(-(-low // 1)) if f.type == "integer" else float(low)
+    if f.type == "boolean":
+        return True
+    if f.type == "array":
+        return []
+    if f.type == "object":
+        return {}
+    by_format = {
+        "email": f"rs.{secrets.token_hex(3)}@example.com",
+        "uuid": _FIRST_UUID,
+        "date": "2024-01-15",
+        "date-time": "2024-01-15T10:00:00Z",
+        "uri": "https://example.com/",
+        "url": "https://example.com/",
+    }
+    text = by_format.get(f.format) or f"RiftScope test {secrets.token_hex(3)}"
+    if f.max_length is not None and len(text) > f.max_length:
+        text = text[: f.max_length]
+    if f.min_length is not None and len(text) < f.min_length <= 5000:
+        text = text + "a" * (f.min_length - len(text))
+    return text
+
+
+def _encoded(fn: ApiFunction, values: Mapping[str, Any]) -> tuple[dict[str, str], bytes]:
+    """The body of one call: a JSON document — a field named by a path
+    (``ship.city``) is put where its path says — or the pairs of a form."""
+    if fn.body and fn.body[0].place == IN_FORM:
+        pairs = [
+            (name, json.dumps(v) if isinstance(v, (bool, list, dict)) else str(v))
+            for name, v in values.items()
+        ]
+        return dict(_FORM_BODY), urlencode(pairs).encode()
+    document: dict[str, Any] = {}
+    for name, value in values.items():
+        node = document
+        *above, last = name.split(".")
+        for part in above:
+            inner = node.get(part)
+            if not isinstance(inner, dict):
+                inner = node[part] = {}
+            node = inner
+        node[last] = value
+    return dict(_JSON_BODY), json.dumps(document, ensure_ascii=False).encode()
+
+
+def _sent(
+    client: ScopedHttpClient, fn: ApiFunction, url: str, values: Mapping[str, Any]
+) -> ScopedResponse | None:
+    headers, body = _encoded(fn, values)
+    return attacks._send(client, fn.method, url, headers, body)
+
+
+def _written(
+    client: ScopedHttpClient, write: _Write, values: Mapping[str, Any]
+) -> ScopedResponse | None:
+    return _sent(client, write.fn, write.url, values)
+
+
+def _held(client: ScopedHttpClient, fn: ApiFunction, url: str) -> dict[str, Any]:
+    """What the function's path shows for the fields of its body, read
+    before anything is written: what the body is filled with — the valid
+    write then changes nothing — and what is put back."""
+    if not fn.readable:
+        return {}
+    shown = _json(attacks._send(client, _READS, url))
+    out: dict[str, Any] = {}
+    for f in fn.body:
+        node: Any = shown
+        for part in f.name.split("."):
+            node = node.get(part) if isinstance(node, dict) else _OMIT
+        if node is not _OMIT and node is not None and not isinstance(node, dict) and not f.secret:
+            out[f.name] = node
+    return out
+
+
+def _writable(
+    client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: DestructiveClass
+) -> _Write | None:
+    """``fn`` ready to be written to, or None when it is not sent: a DELETE,
+    a body the specification does not state, a path that names an object, a
+    sign-in, a secret in the body of a scan that signs in, or a function the
+    server refuses a valid body for."""
+    state = attacks.state_of(client)
+    left = (
+        fn.method not in _SENDABLE_WRITES
+        or not fn.body
+        or bool(fn.placeholders)
+        or (_SIGNS_IN.search(fn.path) is not None and _NOT_A_SIGN_IN.search(fn.path) is None)
+        or (getattr(client, "auth", None) is not None and any(f.secret for f in fn.body))
+    )
+    if left:
+        _note_writes(client, fn, test_class)
+        return None
+    if _left_alone(client, base_url, fn, test_class):
+        return None
+    known = _WRITES_OF.setdefault(client, {})
+    key = (fn.method, fn.path)
+    if key in known:
+        return known[key]
+    if len(known) >= MAX_WRITE_FUNCTIONS:
+        state.note(
+            test_class,
+            f"more than the {MAX_WRITE_FUNCTIONS} functions that write which one run sends "
+            "were approved: the rest were left",
+        )
+        return None
+    known[key] = None
+    url = fn.url(base_url)
+    held = _held(client, fn, url)
+    wanted = {
+        f.name: held[f.name] if f.name in held else _made(f)
+        for f in fn.body
+        if f.name in held or f.required or f.example or f.enum
+    }
+    resp = _sent(client, fn, url, wanted)
+    if (resp is None or resp.status >= 400) and len(wanted) < len(fn.body):
+        # Refused: a field the specification calls optional may be what was
+        # missing. Once more, with every field in it.
+        wanted = {f.name: wanted.get(f.name, _made(f)) for f in fn.body}
+        resp = _sent(client, fn, url, wanted)
+    if resp is None or resp.status >= 400:
+        said = f"answered {resp.status}" if resp is not None else "not answered"
+        state.note(
+            test_class,
+            f"{fn.method} {fn.path}: a body made to the specification was {said} — nothing "
+            "to hold its tests up against, and it was not attacked",
+        )
+        return None
+    write = known[key] = _Write(fn, url, wanted, resp, held)
+    return write
+
+
+def _put_back(client: ScopedHttpClient, write: _Write, test_class: DestructiveClass) -> None:
+    """Send the function the body its path first showed, where a test may
+    have changed it and the path could be read."""
+    if not write.changed:
+        return
+    state = attacks.state_of(client)
+    where = f"{write.fn.method} {write.fn.path}"
+    if not write.held:
+        state.note(
+            test_class,
+            f"{where} was written to and what it held before could not be read: what the "
+            "tests wrote stays",
+        )
+        return
+    resp = _written(client, write, write.valid)
+    if resp is not None and resp.status < 400:
+        write.changed = False
+        state.note(test_class, f"{where} was sent back what its path first showed")
+    else:
+        state.note(test_class, f"{where} could not be sent back what its path first showed")
+
+
+def _rule_tests(f: BodyField) -> list[tuple[str, str, Any, bool]]:
+    """The rules the specification states for ``f``, each with a value that
+    breaks it: (test, the rule in words, the value, whether it is a rule of
+    the business — a range, a choice — and not only of the format)."""
+    if f.secret:
+        return []
+    out: list[tuple[str, str, Any, bool]] = []
+    if f.required:
+        out.append(("missing", "the field is required", _OMIT, False))
+    if f.type in ("integer", "number", "boolean"):
+        out.append(("wrong_type", f"its type is {f.type}", "abc", False))
+    whole = f.type == "integer"
+    if f.type in ("integer", "number"):
+        if f.min is not None:
+            below = f.min - 1
+            out.append(
+                ("below_min", f"its minimum is {f.min:g}", int(below) if whole else below, True)
+            )
+        if f.max is not None:
+            above = f.max + 1
+            out.append(
+                ("above_max", f"its maximum is {f.max:g}", int(above) if whole else above, True)
+            )
+    if f.type == "string":
+        if f.min_length is not None and 1 <= f.min_length <= 5000:
+            rule = f"it has at least {f.min_length} character(s)"
+            out.append(("too_short", rule, "a" * (f.min_length - 1), False))
+        if f.max_length is not None and f.max_length < 5000:
+            rule = f"it has at most {f.max_length} character(s)"
+            out.append(("too_long", rule, "a" * (f.max_length + 1), False))
+        wrong = {"email": "not-an-email", "uuid": "not-a-uuid", "date": "2023-02-31"}.get(f.format)
+        if wrong is not None and not f.enum:
+            out.append(("wrong_format", f"its format is {f.format}", wrong, False))
+    if f.enum:
+        offered = ", ".join(f.enum[:5]) + (" …" if len(f.enum) > 5 else "")
+        out.append(("not_an_option", f"it is one of: {offered}", "riftscope-not-an-option", True))
+    return out
+
+
+def _shown(value: Any) -> str:
+    if value is _OMIT:
+        return "(left out)"
+    text = value if isinstance(value, str) else json.dumps(value)
+    return f"{text[:40]}… ({len(text)} characters)" if len(text) > 60 else (text or "(empty)")
+
+
+def check_input_validation(
+    client: ScopedHttpClient, base_url: str, fn: ApiFunction
+) -> Iterator[RawFinding]:
+    """Whether a function that writes keeps to its own specification: sent a
+    valid body once, and then one body per stated rule with that rule broken
+    — a required field left out, a number past its range, a text past its
+    length, a choice that is not offered, a value of another type. A body
+    the server answers as it answered the valid one was taken; one it fails
+    on (a 5xx) reached code that did not expect it."""
+    if fn.method not in _WRITES:
+        return
+    write = _writable(client, base_url, fn, _VALIDATION)
+    if write is None:
+        return
+    state = attacks.state_of(client)
+    where = f"{fn.method} {fn.path}"
+    sent = 0
+    try:
+        for f in fn.body:
+            tests = _rule_tests(f)
+            if not tests:
+                continue
+            if sent >= MAX_WRITE_TESTS:
+                state.note(
+                    _VALIDATION,
+                    f"{where} states more rules than the {MAX_WRITE_TESTS} one function is "
+                    "tested for: the rest were left",
+                )
+                break
+            state.claim(_VALIDATION, (fn.method, fn.path, f.name), 10**6)
+            taken: list[tuple[str, str, str, int, bool]] = []
+            failed: list[tuple[str, str, ScopedResponse]] = []
+            for test, rule, value, business in tests:
+                if sent >= MAX_WRITE_TESTS:
+                    break
+                values = dict(write.valid)
+                if value is _OMIT:
+                    values.pop(f.name, None)
+                else:
+                    values[f.name] = value
+                sent += 1
+                resp = _written(client, write, values)
+                if resp is None:
+                    continue
+                if resp.status >= 500:
+                    failed.append((test, _shown(value), resp))
+                elif (
+                    resp.status < 400
+                    and resp.status // 100 == write.usual.status // 100
+                    and not input_tests._json_refusal(resp.text or "")
+                ):
+                    write.changed = True
+                    taken.append((test, rule, _shown(value), resp.status, business))
+            if taken:
+                yield _accepted_finding(write, f, taken)
+            if failed:
+                yield _failed_finding(write, f, failed)
+    except (ScanHalted, RequestBudgetExhausted):
+        if write.changed and write.held:
+            state.note(
+                _VALIDATION,
+                f"{where}: the run was stopped before what its path first showed could be "
+                "sent back",
+            )
+        raise
+    _put_back(client, write, _VALIDATION)
+
+
+def _accepted_finding(
+    write: _Write, f: BodyField, taken: list[tuple[str, str, str, int, bool]]
+) -> RawFinding:
+    fn = write.fn
+    business = any(t[4] for t in taken)
+    quantity = any(t[0] in _QUANTITY_RULES for t in taken)
+    rules = "; ".join(dict.fromkeys(t[1] for t in taken))
+    evidence = [f"{fn.method} {fn.path} — field '{f.name}'"]
+    evidence.append(f"- a body made to the specification -> HTTP {write.usual.status}")
+    evidence += [f"- {t[0]}: sent {t[2]} -> HTTP {t[3]}" for t in taken]
+    return RawFinding(
+        title=f"API function accepts values its specification forbids in field '{f.name}'",
+        description=(
+            f"{fn.method} {fn.path} was sent a body in which '{f.name}' broke "
+            + ("a rule" if len(taken) == 1 else f"{len(taken)} rules")
+            + f" its specification states ({rules}), and the server answered as it answers "
+            f"a valid body (HTTP {taken[0][3]}). A specification tells a client what to send; "
+            "nothing holds a request to it, so the function must check its body itself. "
+            + (
+                "A broken rule is one of the business (a range, a choice offered): a value "
+                "outside it may be acted on. "
+                if business
+                else ""
+            )
+            + "That the value was taken is read off the answer — a person confirms what the "
+            "application did with it."
+        ),
+        severity=Severity.MEDIUM if business else Severity.LOW,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-1284" if quantity else "CWE-1287",
+        owasp_category="A04:2021",
+        cvss_vector=_CVSS_BUSINESS if business else _CVSS_FORMAT,
+        endpoint=fn.path,
+        param=f.name,
+        evidence="\n".join(evidence)[:4000],
+        remediation=_CHECK_THE_BODY,
+    )
+
+
+def _failed_finding(
+    write: _Write, f: BodyField, failed: list[tuple[str, str, ScopedResponse]]
+) -> RawFinding:
+    """What a broken value made the function do beyond refusing it. Titled as
+    the input tests title the same thing for a form's field."""
+    fn = write.fn
+    how = f"Sent to {fn.method} {fn.path} with a value in '{f.name}' that its specification forbids"
+    lines = [f"{fn.method} {fn.path} — field '{f.name}'"]
+    lines += [f"- {test}: sent {shown} -> HTTP {resp.status}" for test, shown, resp in failed]
+    for _test, _shown_value, resp in failed:
+        error = reflection.database_error(resp.text or "")
+        if error is not None and reflection.database_error(write.usual.text or "") is None:
+            return RawFinding(
+                title=f"Parameter '{f.name}' causes a database error (possible SQL injection)",
+                description=(
+                    f"{how}, the function answered with a syntax error from {error[0]}, which "
+                    "it does not show for a valid body. The value is then being placed into "
+                    "the text of a query rather than passed as a parameter — the condition "
+                    "SQL injection needs. Nothing was sent to steer the query: a human must "
+                    "confirm what can be done with it (the SQL injection class can show it)."
+                ),
+                severity=Severity.HIGH,
+                confidence=Confidence.MEDIUM,
+                cwe="CWE-89",
+                owasp_category="A03:2021",
+                cvss_vector=_CVSS_SQL,
+                endpoint=fn.path,
+                param=f.name,
+                evidence=("\n".join(lines) + "\n" + error[1])[:4000],
+                remediation=(
+                    "Pass every value to the database as a bound parameter of a prepared "
+                    "statement; never build the text of a query from input. " + _CHECK_THE_BODY
+                ),
+            )
+    return RawFinding(
+        title=f"Parameter '{f.name}' triggers a server error",
+        description=(
+            f"{how}, the function answered with a server error, where a valid body is "
+            "answered normally. This may indicate missing input validation — a human must "
+            "confirm."
+        ),
+        severity=Severity.LOW,
+        confidence=Confidence.LOW,
+        cwe="CWE-20",
+        owasp_category="A03:2021",
+        cvss_vector=_CVSS_5XX,
+        endpoint=fn.path,
+        param=f.name,
+        evidence="\n".join(lines)[:4000],
+        remediation=_CHECK_THE_BODY,
+    )
+
+
+# ── Injection: a text field of a function's body ─────────────────────────────
+
+
+@dataclass(frozen=True)
+class BodyPoint:
+    """One text field of the body of a function that writes, to attack as
+    :class:`ApiPoint` is one parameter of a function that is read. Each value
+    sent does what the function does, once more."""
+
+    write: _Write
+    name: str
+
+    @property
+    def method(self) -> str:
+        return self.write.fn.method
+
+    @property
+    def path(self) -> str:
+        return self.write.fn.path
+
+    @property
+    def value(self) -> str:
+        held = self.write.valid.get(self.name)
+        return held if isinstance(held, str) else "test"
+
+    def send(self, client: ScopedHttpClient, value: str) -> ScopedResponse | None:
+        return _written(client, self.write, {**self.write.valid, self.name: value})
+
+    def where(self) -> str:
+        return f"{self.method} {self.path}"
+
+
+def _body_points(
+    client: ScopedHttpClient, base_url: str, fn: ApiFunction, test_class: DestructiveClass
+) -> Iterator[BodyPoint]:
+    """The text fields of the body of ``fn`` that are this class's to attack:
+    free text — no choice, no format, no secret — a few a function, out of
+    the run's allowance. When the class is done with them, the body goes
+    back as the function's path first showed it."""
+    write = _writable(client, base_url, fn, test_class)
+    if write is None:
+        return
+    state = attacks.state_of(client)
+    texts = [
+        f for f in fn.body if f.type == "string" and not f.secret and not f.enum and not f.format
+    ][:MAX_BODY_POINTS]
+    for f in texts:
+        if state.claim(test_class, (fn.method, fn.path, f.name), attacks.MAX_POINTS_PER_RUN):
+            write.changed = True
+            yield BodyPoint(write, f.name)
+    _put_back(client, write, test_class)

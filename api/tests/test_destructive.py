@@ -163,10 +163,13 @@ def test_destructive_scan_plans_and_runs_when_authorized(
         assert scan["destructive"] is True
         # The plan records the authorized destructive classes, says what they
         # send, and counts it.
-        # (All but the class that works on an API's functions: this scan is
+        # (All but the classes that work on an API's functions: this scan is
         # scoped to none. test_api_attacks.py has the scan that is.)
         planned = set(scan["plan"]["destructive_classes"])
-        assert planned == {d.value for d in DestructiveClass} - {"api_access_control"}
+        assert planned == {d.value for d in DestructiveClass} - {
+            "api_access_control",
+            "api_input_validation",
+        }
         notes = [n for n in scan["plan"]["notes"] if n.startswith("Destructive:")]
         assert len(notes) == 2
         assert notes[0].startswith("Destructive: 4 authorized attack class(es) — ")

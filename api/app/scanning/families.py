@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.enums import DestructiveClass, TestClass
-from app.scanning import destructive, input_tests, planner
+from app.scanning import api_attacks, destructive, input_tests, planner
 
 # What a family is made of.
 RECON, CHECKS, INPUTS, ATTACK, ENGINE = "recon", "checks", "inputs", "attack", "engine"
@@ -136,6 +136,13 @@ _ALL: tuple[Family, ...] = (
         "Asks each approved function of the API as nobody, and for objects of another "
         "number, to see who is answered. The functions that are read (GET) only",
     ),
+    _attack(
+        DestructiveClass.API_INPUT_VALIDATION,
+        "API input validation",
+        "Sends each approved function that writes, and whose specification states its "
+        "body, a valid body and then one with each stated rule broken. Each request does "
+        "what the function does",
+    ),
     Family(
         TestClass.NUCLEI.value,
         "Nuclei templates",
@@ -221,7 +228,7 @@ def unavailable(family: Family, s: Situation) -> str:
     if family.attack is not None:
         if not destructive.is_implemented(family.attack):
             return "this build does not implement it"
-        if family.attack == DestructiveClass.API_ACCESS_CONTROL:
+        if family.attack in api_attacks.API_ONLY:
             if not s.functions:
                 return "the target has no approved functions in the Function Catalog"
         elif not s.pages:

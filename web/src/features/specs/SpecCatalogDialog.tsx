@@ -32,6 +32,7 @@ import { api, ApiError } from "@/lib/api";
 import { dateTime } from "@/lib/format";
 import { CATALOG_STATUS, DATA_SENSITIVITY, SPEC_FORMAT } from "@/lib/labels";
 import { toast } from "@/lib/toast";
+import { uploadInPieces } from "@/lib/upload";
 import type {
   CatalogFunction,
   DataSensitivity,
@@ -208,7 +209,11 @@ function IngestForm({
     onError: (e) => toast("Couldn't parse spec", { tone: "error", description: (e as ApiError).message }),
   });
   const ingestFile = useMutation({
-    mutationFn: (f: File) => api.postFile<SpecDocumentDetail>(`/targets/${target.id}/specs`, f),
+    // A browser's recording is large: it goes in pieces, and is not kept.
+    mutationFn: (f: File) =>
+      f.name.toLowerCase().endsWith(".har")
+        ? uploadInPieces<SpecDocumentDetail>("har", `/targets/${target.id}/specs`, f)
+        : api.postFile<SpecDocumentDetail>(`/targets/${target.id}/specs`, f),
     onSuccess: onIngested,
     onError: (e) => toast("Couldn't parse spec", { tone: "error", description: (e as ApiError).message }),
   });
@@ -260,7 +265,7 @@ function IngestForm({
           <input
             ref={fileRef}
             type="file"
-            accept=".md,.markdown,.txt,.json,.yaml,.yml,.docx,.pdf"
+            accept=".md,.markdown,.txt,.json,.yaml,.yml,.docx,.pdf,.har"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -270,7 +275,11 @@ function IngestForm({
             }}
           />
           <div className="flex flex-col items-center gap-2 py-4 text-center">
-            <p className="text-sm text-fg-muted">Markdown, OpenAPI (JSON/YAML), Postman, DOCX or PDF.</p>
+            <p className="text-sm text-fg-muted">
+              Markdown, OpenAPI (JSON/YAML), Postman, DOCX or PDF — or a browser&apos;s recording of the target
+              (HAR): only its requests to this target are read, for their shape; no value in it is kept, and
+              neither is the file.
+            </p>
             <div className="flex items-center gap-2">
               {canCancel && <Button size="sm" onClick={onCancel}>Cancel</Button>}
               <Button

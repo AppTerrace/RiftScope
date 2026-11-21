@@ -13,7 +13,7 @@ import { usePagination } from "@/lib/usePagination";
 import { isInFlight, scanStatusLabel } from "./queue";
 import { PlanAgainButton, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
-import { InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
+import { FoundSpecification, InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
 import { ScanStages } from "./ScanStages";
 import { engineAtWork, progressTitle, stageLabel } from "./stages";
 
@@ -606,6 +606,7 @@ export function ScanDetailDialog({
 
           {ran && <ScanFindings key={scan.id} scan={scan} />}
           {ran && <InputTestResults key={`input-tests-${scan.id}`} scan={scan} />}
+          {ran && <FoundSpecification key={`found-spec-${scan.id}`} scan={scan} />}
           {ran && Object.keys(scan.engines).length > 0 && (
             <Coverage scan={scan} selected={checkFilter} onSelect={setCheckFilter} />
           )}

@@ -7,6 +7,13 @@ weaknesses are real: a path segment pasted into SQL (SQLite, in memory) or
 handed to a shell, a sign-in with a default password, objects handed to any
 account that asks by number, a function that never looks at the session, and
 — when a test asks for it — a token whose signature nobody checks.
+
+And functions that write, whose bodies the specification states:
+``POST /api/bookings`` checks the guest's name and the size chosen, takes
+any number of seats and a note of any length, and pastes the note into SQL;
+``POST /api/safe-bookings`` keeps every rule; ``PUT /api/settings`` — which
+can be read as well — keeps the length of the display name and takes any
+age; ``POST /api/accounts`` takes a password.
 """
 
 from __future__ import annotations
@@ -73,6 +80,9 @@ class Api:
     commands: list[str] = field(default_factory=list)
     written: int = 0
     cancelled: int = 0
+    # Bodies the functions with a stated body were sent, by path.
+    bodies: dict[str, list[dict]] = field(default_factory=dict)
+    settings: dict = field(default_factory=lambda: {"display": "Ada", "age": 33})
     tokens_seen: list[str] = field(default_factory=list)
     port: int = 0
 
@@ -85,6 +95,7 @@ def _database() -> sqlite3.Connection:
     db = sqlite3.connect(":memory:", check_same_thread=False)
     db.executescript(
         "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);"
+        "CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT);"
         "INSERT INTO items VALUES (1, 'apple'), (2, 'application form'), (3, 'pear');"
     )
     return db
@@ -207,6 +218,11 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                         self._answer(401, {"error": "sign in first"})
                     else:
                         self._answer(200, USERS[caller])
+                case ["api", "settings"]:
+                    self._answer(200, dict(api.settings))
+                case ["openapi.json"]:
+                    # Its own description of itself, for anyone who asks.
+                    self._answer(200, OPENAPI)
                 case ["api", "config"]:
                     self._answer(200, {"theme": "dark", "min_version": 4})
                 case ["api", "orders", _number, "cancel"]:
@@ -262,9 +278,49 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
             elif path == "/api/auth/refresh":
                 api.written += 1
                 self._answer(200, {"token": token_for(1)})
+            elif path in ("/api/bookings", "/api/safe-bookings") and isinstance(doc, dict):
+                api.bodies.setdefault(path, []).append(doc)
+                self._book(doc, sound=path == "/api/safe-bookings")
+            elif path == "/api/settings" and isinstance(doc, dict):
+                api.bodies.setdefault(path, []).append(doc)
+                display = doc.get("display", api.settings["display"])
+                if not isinstance(display, str) or len(display) > 30:
+                    self._answer(422, {"error": "display: at most 30 characters"})
+                    return
+                # The age is kept as it came.
+                api.settings = {"display": display, "age": doc.get("age", api.settings["age"])}
+                self._answer(200, dict(api.settings))
             else:
                 api.written += 1
                 self._answer(201, {"id": 99})
+
+        def _book(self, doc: dict, *, sound: bool) -> None:
+            guest, size, note = doc.get("guest"), doc.get("size", "m"), doc.get("note", "")
+            seats = doc.get("seats")
+            if not isinstance(guest, str) or not 2 <= len(guest) <= 40:
+                self._answer(422, {"error": "guest: 2 to 40 characters"})
+            elif size not in ("s", "m", "l"):
+                self._answer(422, {"error": "size: one of s, m, l"})
+            elif seats is None:
+                self._answer(422, {"error": "seats: required"})
+            elif sound and (
+                isinstance(seats, bool) or not isinstance(seats, int) or not 1 <= seats <= 8
+            ):
+                self._answer(422, {"error": "seats: a number from 1 to 8"})
+            elif sound and (not isinstance(note, str) or len(note) > 100):
+                self._answer(422, {"error": "note: at most 100 characters"})
+            else:
+                try:
+                    with lock:
+                        if sound:
+                            db.execute("INSERT INTO notes (text) VALUES (?)", (str(note),))
+                        else:
+                            db.execute(f"INSERT INTO notes (text) VALUES ('{note}')")  # noqa: S608
+                except sqlite3.Error as e:
+                    self._answer(500, {"error": f"sqlite3.OperationalError: {e}"})
+                    return
+                api.written += 1
+                self._answer(201, {"id": api.written, "seats": seats})
 
         do_PUT = do_PATCH = do_DELETE = do_POST
 
@@ -287,8 +343,82 @@ def serving(api: Api | None = None) -> Iterator[Api]:
 
 # The catalog's functions of this backend, as a Focus plan carries them
 # (``focus.focus_scope_endpoints``).
+BOOKING = [
+    {
+        "name": "guest",
+        "in": "body",
+        "type": "string",
+        "required": True,
+        "min_length": 2,
+        "max_length": 40,
+    },
+    {"name": "seats", "in": "body", "type": "integer", "required": True, "min": 1, "max": 8},
+    {"name": "size", "in": "body", "type": "string", "enum": ["s", "m", "l"]},
+    {"name": "note", "in": "body", "type": "string", "max_length": 100},
+]
+SETTINGS = [
+    {"name": "display", "in": "body", "type": "string", "max_length": 30},
+    {"name": "age", "in": "body", "type": "integer", "min": 18, "max": 120},
+]
+ACCOUNT = [
+    {"name": "email", "in": "body", "type": "string", "required": True, "format": "email"},
+    {"name": "password", "in": "body", "type": "string", "required": True, "secret": True},
+]
+
+
+def _schema(fields: list[dict]) -> dict:
+    """The fields of a body as an OpenAPI schema states them."""
+    names = {
+        "min": "minimum",
+        "max": "maximum",
+        "min_length": "minLength",
+        "max_length": "maxLength",
+        "enum": "enum",
+        "format": "format",
+        "type": "type",
+    }
+    return {
+        "type": "object",
+        "required": [f["name"] for f in fields if f.get("required")],
+        "properties": {
+            f["name"]: {theirs: f[ours] for ours, theirs in names.items() if ours in f}
+            for f in fields
+        },
+    }
+
+
+def _takes(fields: list[dict]) -> dict:
+    return {"requestBody": {"content": {"application/json": {"schema": _schema(fields)}}}}
+
+
+# What the backend says of itself at /openapi.json.
+OPENAPI = {
+    "openapi": "3.0.3",
+    "info": {"title": "Shop backend", "version": "1"},
+    "paths": {
+        "/api/bookings": {"post": {"operationId": "book", **_takes(BOOKING)}},
+        "/api/safe-bookings": {"post": {"operationId": "bookSafely", **_takes(BOOKING)}},
+        "/api/settings": {
+            "get": {"operationId": "readSettings"},
+            "put": {"operationId": "writeSettings", **_takes(SETTINGS)},
+        },
+        "/api/items/{id}": {
+            "get": {"operationId": "item", "parameters": [{"name": "id", "in": "path"}]}
+        },
+    },
+}
+
+
 def scoped(*paths: str) -> list[dict]:
     known: dict[str, dict] = {
+        "/api/bookings": {"methods": ["POST"], "bodies": {"POST": BOOKING}},
+        "/api/safe-bookings": {"methods": ["POST"], "bodies": {"POST": BOOKING}},
+        "/api/settings": {"methods": ["GET", "PUT"], "bodies": {"PUT": SETTINGS}},
+        "/api/accounts": {"methods": ["POST"], "bodies": {"POST": ACCOUNT}},
+        "/api/users/{id}/name": {
+            "methods": ["PUT"],
+            "bodies": {"PUT": [{"name": "name", "in": "body", "type": "string"}]},
+        },
         "/api/items/{id}": {"methods": ["GET"]},
         "/api/safe-items/{id}": {"methods": ["GET"]},
         "/api/search": {"methods": ["GET"], "params": [{"name": "q", "in": "query"}]},
@@ -319,6 +449,7 @@ def scoped(*paths: str) -> list[dict]:
                 "params": entry.get("params", []),
                 "name": path,
                 "role": "",
+                "bodies": entry.get("bodies", {}),
             }
         )
     return out

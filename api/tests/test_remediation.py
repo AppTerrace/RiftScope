@@ -418,6 +418,31 @@ ACCOUNT_CHECKS = [
 ]
 
 
+# What the test of an API function's body files (app/scanning/api_attacks.py).
+API_WRITES = [
+    _finding(
+        "API function accepts values its specification forbids in field 'ship.seats'",
+        param="ship.seats",
+        endpoint="/api/bookings",
+        cwe="CWE-1284",
+        evidence="PUT /api/bookings — field 'ship.seats'\n- below_min: sent 0 -> HTTP 201",
+        test_class="api_input_validation",
+    ),
+]
+
+
+@pytest.mark.parametrize("lang", ["en", "id"])
+def test_the_advice_for_an_api_field_is_the_request_that_showed_it(lang: str) -> None:
+    m = mitigation_for(API_WRITES[0], None, lang)
+    assert m["source"] == "playbook" and "'ship.seats'" in m["title"]
+    for field in ("title", "short_term", "permanent_fix", "action"):
+        assert m[field].strip() and not m[field].startswith("mit."), m[field]
+        assert not re.search(r"\{[a-z_]+\}", m[field]), m[field]
+    run = m["verify"][0]["run"]
+    assert run.startswith("curl ") and "-X PUT https://shop.example.test/api/bookings" in run
+    assert "-H 'Content-Type: application/json'" in run and '"seats"' in run
+
+
 @pytest.mark.parametrize("f", INPUT_TESTS + ACCOUNT_CHECKS, ids=lambda f: f["title"][:40])
 @pytest.mark.parametrize("lang", ["en", "id"])
 def test_every_input_test_finding_gets_specific_complete_advice(f: dict, lang: str) -> None:

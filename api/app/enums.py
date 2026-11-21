@@ -333,6 +333,9 @@ class DestructiveClass(StrEnum):
     # Works on an API's functions (the approved functions of a Focus scan):
     # who is answered, and for whose objects. See app/scanning/api_attacks.py.
     API_ACCESS_CONTROL = "api_access_control"
+    # …and what a function that writes takes in its body: the rules its
+    # specification states, asked of the server.
+    API_INPUT_VALIDATION = "api_input_validation"
 
 
 DESTRUCTIVE_TEST_CLASSES = tuple(DestructiveClass)
@@ -347,6 +350,8 @@ class SpecFormat(StrEnum):
     POSTMAN = "postman"
     DOCX = "docx"
     PDF = "pdf"
+    # A browser's recording of the target's traffic: its shape, not its content.
+    HAR = "har"
 
 
 # How sensitive the data a function touches is — drives review priority, not color

@@ -339,6 +339,9 @@ export interface Scan {
       truncated?: boolean;
       /** The network checks of a range's scan only: the hosts discovery found. */
       hosts?: string[];
+      /** The "api_exposure" entry: where the scan was served the target's own
+       *  machine-readable API specification, which it kept. */
+      spec?: string;
       /** The "crawl" entry: how many inputs its pages ask a visitor to fill
        *  in, and how each is sent. The inventory itself is asked for by
        *  itself (`GET /scans/{id}/inputs`): this travels with every scan. */
@@ -751,14 +754,26 @@ export interface Report {
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────
 
-export type SpecFormat = "markdown" | "openapi" | "postman" | "docx" | "pdf";
+export type SpecFormat = "markdown" | "openapi" | "postman" | "docx" | "pdf" | "har";
 export type DataSensitivity = "public" | "internal" | "confidential" | "restricted";
 export type CatalogFunctionStatus = "pending" | "approved" | "excluded";
 
 export interface CatalogParam {
   name: string;
+  /** "path", "query", "header" — or, for a field of the request body, "body"
+   *  (a property of a JSON document) or "form". */
   in: string;
   required: boolean;
+  /** A body field only: its type and the rules the specification states. */
+  type?: string;
+  min?: number;
+  max?: number;
+  min_length?: number;
+  max_length?: number;
+  enum?: string[];
+  format?: string;
+  /** A password, a token: never tested, and no example of it is kept. */
+  secret?: boolean;
 }
 
 export interface CatalogFunction {

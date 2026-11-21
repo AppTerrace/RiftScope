@@ -10,7 +10,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -20,7 +20,7 @@ from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
 from app.enums import CatalogFunctionStatus, TargetType
 from app.gate import MOBILE_APP_REASON, NETWORK_RANGE_REASON
-from app.models import CatalogFunction, SpecDocument, Target, User
+from app.models import CatalogFunction, Scan, SpecDocument, Target, User
 from app.rbac import Permission
 from app.schemas import (
     CatalogApproveIn,
@@ -34,7 +34,7 @@ from app.scoping import get_target_or_404
 from app.serializers import catalog_function_out, spec_detail_out, spec_document_out
 from app.specs import SpecParseError, detect_and_parse
 from app.specs.parsers import clean_text
-from app.uploads import read_bounded
+from app.uploads import HAR, incoming, read_bounded
 
 router = APIRouter(tags=["specs"])
 
@@ -53,7 +53,12 @@ def _ingest(
     content_type: str,
     data: bytes,
     request: Request,
+    recording: bool = False,
 ) -> SpecDocument:
+    """``recording``: a browser's recording of the target's traffic (a HAR
+    file). It is read for the functions it shows — those asked of the
+    target's own host — and is not kept: it holds what a person typed, their
+    cookies and what they were answered."""
     if target.type == TargetType.MOBILE_APP:
         # A function catalog scopes a Focus scan; a mobile app is never scanned.
         raise HTTPException(status.HTTP_409_CONFLICT, MOBILE_APP_REASON)
@@ -61,15 +66,28 @@ def _ingest(
         raise HTTPException(status.HTTP_409_CONFLICT, NETWORK_RANGE_REASON)
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The uploaded spec is empty")
-    if len(data) > MAX_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Spec exceeds 15 MB")
+    if len(data) > (HAR.max_bytes() if recording else MAX_BYTES):
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            HAR.too_large() if recording else "Spec exceeds 15 MB",
+        )
     filename = clean_text(filename).strip()[:255] or "spec"
     content_type = clean_text(content_type)[:100]
     # Parsing and storing are one step as far as the caller is concerned: a spec
     # the parsers accept but the database cannot hold is still a bad spec (422),
     # never a server error.
     try:
-        fmt, parsed = detect_and_parse(filename, content_type, data)
+        if recording and not filename.lower().endswith(".har"):
+            filename = f"{filename[:251]}.har"
+        fmt, parsed = detect_and_parse(
+            filename, content_type, data, host=target.hostname if recording else ""
+        )
+        if not parsed and recording:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                f"This recording holds no request to {target.hostname[:200]}: record the "
+                "target's own site, and export it as HAR.",
+            )
         if not parsed:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -84,7 +102,7 @@ def _ingest(
             source_format=fmt,
             size=len(data),
             sha256=hashlib.sha256(data).hexdigest(),
-            data=data,
+            data=b"" if recording else data,
             uploaded_by=actor.id,
         )
         db.add(spec)
@@ -142,6 +160,11 @@ def _ingest(
     return spec
 
 
+def _read_file(path: str) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read(HAR.max_bytes() + 1)
+
+
 @router.post(
     "/targets/{target_id}/specs",
     response_model=SpecDocumentDetailOut,
@@ -153,10 +176,23 @@ async def upload_spec(
     actor: Runner,
     db: DbSession,
     request: Request,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    upload: str | None = Form(None, max_length=64),
 ) -> SpecDocumentDetailOut:
-    """Ingest a spec file (Markdown/DOCX/PDF/OpenAPI/Postman) into a Function Catalog."""
+    """Ingest a spec file (Markdown/DOCX/PDF/OpenAPI/Postman) into a Function
+    Catalog — or a browser's recording (a ``.har`` file), which may also be
+    sent in pieces first and named here as ``upload``."""
     target = get_target_or_404(db, actor, target_id)
+    if upload is not None or (file is not None and (file.filename or "").lower().endswith(".har")):
+        given = incoming(file, upload, actor, HAR)
+        async with given.on_disk(".har") as path:
+            data = await run_in_threadpool(_read_file, path)
+        spec = await run_in_threadpool(
+            _ingest, db, actor, target, given.filename or "recording.har", "", data, request, True
+        )
+        return spec_detail_out(spec)
+    if file is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Send the spec as `file`")
     data = await read_bounded(file, MAX_BYTES, "Spec exceeds 15 MB")
     content_type = (file.content_type or "").split(";")[0].strip().lower()
     # Parsing is work, and what is parsed is whatever was uploaded: off the
@@ -181,6 +217,35 @@ def ingest_spec_text(
     target = get_target_or_404(db, actor, target_id)
     data = body.content.encode("utf-8")
     spec = _ingest(db, actor, target, body.filename, "text/plain", data, request)
+    return spec_detail_out(spec)
+
+
+@router.post(
+    "/scans/{scan_id}/found-spec/import",
+    response_model=SpecDocumentDetailOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.FOCUS)],
+)
+def import_found_spec(
+    scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+) -> SpecDocumentDetailOut:
+    """Send the description of its own API that a scan was served to the
+    target's Function Catalog. It is read as an uploaded specification is —
+    nothing is asked of the target again — and its functions wait for a
+    person's approval like any other's."""
+    scan = db.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan not found")
+    target = get_target_or_404(db, actor, scan.target_id)  # scope-checked
+    found = scan.found_spec
+    if not isinstance(found, dict) or not isinstance(found.get("text"), str):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This scan was not served a machine-readable API specification",
+        )
+    name = str(found.get("path") or "").strip("/").replace("/", "-")[:200] or "openapi"
+    filename = name if name.endswith((".json", ".yaml", ".yml")) else f"{name}.json"
+    spec = _ingest(db, actor, target, filename, "application/json", found["text"].encode(), request)
     return spec_detail_out(spec)
 
 

@@ -83,6 +83,7 @@ API_CHECKS: dict[DestructiveClass, ApiCheck] = {
     DestructiveClass.COMMAND_INJECTION: api_attacks.check_command_injection,
     DestructiveClass.BRUTE_FORCE: api_attacks.check_brute_force,
     DestructiveClass.API_ACCESS_CONTROL: api_attacks.check_access_control,
+    DestructiveClass.API_INPUT_VALIDATION: api_attacks.check_input_validation,
 }
 
 # What a stage or a plan says of a class that is still a stub.

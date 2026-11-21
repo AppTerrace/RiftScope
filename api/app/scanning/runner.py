@@ -33,6 +33,7 @@ scan when it ends.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 import math
 import re
@@ -379,6 +380,9 @@ class ScanOutcome:
     # The pages a crawl fetched, as it asked for them; None for a run that
     # did not crawl.
     site_map: dict | None = None
+    # The description of its own API the target served this run (checks.py,
+    # ``found_specs``); None when it served none.
+    found_spec: dict | None = None
     # New findings a false-positive rule marked, and new High or Critical ones
     # a rule matched but left open for a person (app/suppressions.py).
     findings_suppressed: int = 0
@@ -1896,6 +1900,9 @@ def _run_scan(
             # The forms that keep something (a profile, settings) and got
             # their page's own values back once their tests were done.
             coverage[tc.value]["put_back"] = list(check_ctx.input_put_back)
+        if tc == TestClass.API_EXPOSURE and check_ctx.found_specs:
+            # A specification was served: the scan keeps it, and says where.
+            coverage[tc.value]["spec"] = str(check_ctx.found_specs[0]["path"])[:300]
         if tc == TestClass.ACCESS_MATRIX:
             # Per page, who it was asked as: what "no longer observed" may
             # be said about (app/findings_scope.py).
@@ -1992,6 +1999,22 @@ def _run_scan(
         # What a crawl found to fill in — also of one that was cut short.
         inputs=_storable(crawler.inputs.as_document()) if crawler is not None else None,
         site_map=_storable(_site_map(crawler)) if crawler is not None else None,
+        found_spec=_found_spec(client, check_ctx.found_specs),
+    )
+
+
+def _found_spec(client: ScopedHttpClient, found: list) -> dict | None:
+    """The specification a check was served, as the scan stores it: its
+    text with the scan's own secrets masked, and what that text hashes to."""
+    if not found:
+        return None
+    text = client.masked(str(found[0]["text"]))
+    return _storable(
+        {
+            "path": str(found[0]["path"])[:300],
+            "text": text,
+            "sha256": hashlib.sha256(text.encode()).hexdigest(),
+        }
     )
 
 
@@ -2582,6 +2605,8 @@ def execute(
         scan.inputs = outcome.inputs
     if outcome.site_map is not None:
         scan.site_map = outcome.site_map
+    if outcome.found_spec is not None:
+        scan.found_spec = outcome.found_spec
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
     scan.timeline = outcome.timeline

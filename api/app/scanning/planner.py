@@ -943,12 +943,17 @@ def build_plan(
                 # placeholders of a path are filled in, which no page check does.
                 functions = api_attacks.functions_of(scoped)
                 reads = sum(1 for f in functions if f.method == "GET")
+                writes = sum(1 for f in functions if f.body and not f.placeholders)
                 notes.append(
                     f"Destructive: the {len(functions)} approved function(s) are attacked as an "
                     f"API's — the {reads} that are read (GET) in the placeholders of their path "
                     "and in their query parameters, a sign-in among the others with the default "
-                    "passwords; the other functions that write (POST, PUT, PATCH, DELETE) are "
-                    "not sent at all"
+                    f"passwords. Of the functions that write, the {writes} whose specification "
+                    "states their body and whose path names no object (POST, PUT, PATCH) are "
+                    "sent a valid body, then one with each stated rule broken, and the "
+                    "injection classes write into their text fields: each request does what "
+                    "the function does. A DELETE, a function whose body is not stated, and — on "
+                    "a scan that signs in — one that takes a password are not sent at all"
                 )
             if given_pages:
                 shown = ", ".join(str(p["path"]) for p in given_pages[:6])

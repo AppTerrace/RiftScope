@@ -1025,9 +1025,9 @@ approved scan, a schedule) is checked again when it starts.
     its signature replaced by random bytes and its header declared unsigned
     (`"alg": "none"`): accepted, either is a *forged session token*.
 
-  A function that writes (POST, PUT, PATCH, DELETE) is not sent at all,
-  sign-ins excepted: what it takes in its body is not known, and every probe
-  would write once more. A function named for what asking for it does
+  A function that writes is sent only where its specification states the
+  fields of its body and its path names no object (see *Reach* below); a
+  DELETE is never sent. A function named for what asking for it does
   (`/orders/{id}/cancel`) is left alone. The stage says how many were left.
   An answer that held another account's object is compared and dropped: a
   finding names the fields that came back, never their values, and a forged
@@ -1377,6 +1377,65 @@ approved scan, a schedule) is checked again when it starts.
     (CWE-915). On the scan's own account a hit there cannot be put back
     with any certainty, and the plan kept blind guesses (`role=admin`) out
     for the same reason.
+
+- **Reach** *(first part done)*: a test is only as wide as what it is given
+  to test. Three ways a target's functions now reach the Function Catalog,
+  and one more thing a scan does with them.
+  - **Request bodies** (`api/app/specs/parsers.py`): an OpenAPI
+    `requestBody` (JSON or a form; Swagger 2's `body` and `formData`) and a
+    Postman request's body are read for their fields — each with its type
+    and the rules the specification states for it: required, a range, a
+    length, the choices offered, a format. References are followed inside
+    the document only, a few steps deep, never in a ring; a field named by a
+    path (`ship.city`) is a property of an object in the body. A field
+    named for a secret (a password, a token, a card number) is marked as
+    one, and the example a document gives for it is not kept. A body whose
+    fields are not stated — a file, free-form JSON — stays the one parameter
+    called `body` it always was.
+  - **A browser's recording** (HAR, `parse_har`): export the recording of a
+    session on the target from a browser's developer tools and upload it
+    under **Function Catalog → Upload file** (it is sent in pieces; 40 MB).
+    It is read for the requests to the target's own host: one function for
+    each method and path, a path segment that names an object (a number, a
+    UUID, a long hexadecimal id) taken as a placeholder. Kept of a request:
+    its method, its path, the names of its query parameters and of the
+    fields of its body with their types, and whether it was sent signed in.
+    **Not kept: any value** — of a parameter, a field, a header, a cookie —
+    nothing of an answer, and not the file. Its functions wait for a
+    person's approval like any other's.
+  - **A specification the scan itself was served**: the API-exposure check
+    that reports `/openapi.json` now keeps the document when it is the
+    machine-readable description itself (`scans.found_spec`, the scan's own
+    secrets masked). The scan's detail offers **Send to Function Catalog**
+    (`POST /api/scans/{id}/found-spec/import`): it is read as an uploaded
+    specification is, and nothing is asked of the target for it again.
+  - **Functions that write** (`api/app/scanning/api_attacks.py`; both keys,
+    a class of its own, *API input validation*, planned only for a scan
+    scoped to functions): a function sent by POST, PUT or PATCH whose
+    specification states its body is sent a body made to that
+    specification, and then one body per stated rule with that rule broken
+    — a required field left out, a number past its range, a text past its
+    length, a choice not offered, a value of another type. Answered as the
+    valid body was, the rule is not kept: *API function accepts values its
+    specification forbids* (CWE-1284 for a quantity or a length, CWE-1287
+    otherwise; Medium where the rule is one of the business). A database
+    error or a 5xx is filed as what it is. The SQL-injection and
+    command-injection classes write their values into up to two free-text
+    fields of the same body.
+    - **Each request does what the function does**, and the plan says so.
+      Twelve functions a run, twelve rule tests a function. Where the same
+      path can also be read (a `GET` among the approved functions), it is
+      read first: the valid body is what it showed — so that it changes
+      nothing — and the same body is sent once more when the tests are
+      done. Where it cannot be read, the stage says that what was written
+      stays.
+    - **Never sent**: a DELETE; a function whose path names an object
+      (`PUT /orders/{id}` — whose order?); a sign-in (brute force's); a
+      function named for what it does; and, on a scan that signs in, one
+      whose body takes a password or another secret — it would set the
+      scan's own.
+  - **Still to come in this phase**: logins that need a real browser, a
+    recorded login, and sign-in hosts for single sign-on.
 
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the

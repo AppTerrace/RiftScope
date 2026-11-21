@@ -458,4 +458,5 @@ export const SPEC_FORMAT: Record<SpecFormat, string> = {
   postman: "Postman",
   docx: "DOCX",
   pdf: "PDF",
+  har: "Recording (HAR)",
 };

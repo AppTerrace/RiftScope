@@ -353,7 +353,9 @@ CATALOG: tuple[Item, ...] = (
         "BUSL-01",
         # …with the rules only a page's script knows, where a scan could ask.
         *(_i(kind) for kind in (*_STATED_RULES, *_BY_PURPOSE, *input_tests.ASKED_TESTS)),
-        cwes=("CWE-602", "CWE-1284"),
+        # …and what an API's specification states of a body, asked of the function.
+        _a(D.API_INPUT_VALIDATION, PARTLY, "CWE-1284", "CWE-1287"),
+        cwes=("CWE-602", "CWE-1284", "CWE-1287"),
     ),
     _w("BUSL-02", *(_i(kind) for kind in input_tests.KEPT_TESTS), cwes=("CWE-472",)),
     _w("BUSL-03"),
@@ -449,6 +451,10 @@ _NEEDS_BY_KEY = {
     TestClass.ZAP.value: "a scan that includes ZAP",
     DestructiveClass.API_ACCESS_CONTROL.value: (
         "a Focus scan of approved functions with the destructive authorization"
+    ),
+    DestructiveClass.API_INPUT_VALIDATION.value: (
+        "a Focus scan, with the destructive authorization, of approved functions that write "
+        "and whose specification states their body"
     ),
 }
 

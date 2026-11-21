@@ -222,8 +222,13 @@ and attacked like a form's field, a function that signs in is sent the
 default passwords, and a fifth class, *API access control*, asks each
 function that is read with the scan's session, without it, for the object
 numbers after the first, and once with the scan's token forged. That class is
-planned only for a scan that has functions. A function that writes is not
-sent at all, a sign-in excepted.
+planned only for a scan that has functions. A function that writes is sent
+only where its specification states the fields of its body and its path
+names no object: a sixth class, *API input validation*, sends it a valid body
+and then one per stated rule with that rule broken, and the injection classes
+write into its free-text fields. Each such request does what the function
+does; where the path can also be read, what it showed is sent back afterwards.
+A DELETE is never sent.
 
 Three rules hold the sequence together:
 

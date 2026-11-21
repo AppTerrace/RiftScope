@@ -50,7 +50,7 @@ from app.enums import CatalogFunctionStatus
 from app.models import CatalogFunction, Finding, Pentest, Scan
 from app.pentests import FoundForm, Taken
 from app.rbac import Permission
-from app.scanning import families
+from app.scanning import api_attacks, families
 from app.scanning.families import Family, Situation
 
 # What a model is shown of each kind, at most: a site of a thousand pages is
@@ -462,7 +462,7 @@ class RoundDesignerAgent(Agent):
         kinds = {g.candidates[c["family"]].kind for c in chosen}
         attacks_pages = any(
             g.candidates[c["family"]].attack is not None
-            and g.candidates[c["family"]].key != "api_access_control"
+            and g.candidates[c["family"]].attack not in api_attacks.API_ONLY
             for c in chosen
         )
         crawls = families.RECON in kinds

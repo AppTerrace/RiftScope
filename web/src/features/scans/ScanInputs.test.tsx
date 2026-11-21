@@ -8,7 +8,7 @@ import type { AiProposal } from "@/lib/types_ext";
 import { renderApp, stubApi } from "@/test/harness";
 import { PlanAgainButton } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
-import { InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
+import { FoundSpecification, InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
 
 const input = (over: Partial<ScanInput>): ScanInput => ({
   key: over.name ?? "k",
@@ -372,5 +372,33 @@ describe("scan detail · planning input tests again", () => {
     await vi.waitFor(() =>
       expect(asked).toEqual({ profile: "full", intensity: "active", destructive: true, input_tests_from: "s1" }),
     );
+  });
+});
+
+describe("scan detail · a specification the scan was served", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends it to the Function Catalog with one click, and says what became of it", async () => {
+    const calls = stubApi((method, path) =>
+      method === "POST" && path === "/scans/s1/found-spec/import" ? { id: "spec1", function_count: 7 } : undefined,
+    );
+    renderApp(
+      <FoundSpecification
+        scan={scanWith({ api_exposure: { available: true, findings: 1, detail: "", spec: "/openapi.json" } })}
+      />,
+      { permissions: ["scans:run"] },
+    );
+    expect(screen.getByText("/openapi.json")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Send to Function Catalog" }));
+    expect(await screen.findByText(/Its 7 function\(s\) are in the Function Catalog/)).toBeInTheDocument();
+    expect(calls).toContain("POST /scans/s1/found-spec/import");
+    expect(screen.queryByRole("button", { name: "Send to Function Catalog" })).not.toBeInTheDocument();
+  });
+
+  it("shows nothing for a scan that was served none", () => {
+    const { container } = renderApp(
+      <FoundSpecification scan={scanWith({ api_exposure: { available: true, findings: 0, detail: "" } })} />,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 });

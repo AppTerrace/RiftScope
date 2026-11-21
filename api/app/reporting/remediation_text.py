@@ -337,6 +337,43 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "400 (atau formulir ditampilkan lagi dengan pesan kesalahan), bukan jawaban "
         "yang diterima nilai valid.",
     },
+    # ── A field of an API function's body, outside its specification ─────────
+    "mit.apifield.title": {
+        "en": "Check '{param}' against the function's contract on the server",
+        "id": "Periksa '{param}' terhadap kontrak fungsi di server",
+    },
+    "mit.apifield.short": {
+        "en": "Look at what the function did with the values it took — a record with a "
+        "quantity out of range, a text longer than its column, a choice nobody offered — and "
+        "correct what they left. Until the fix, refuse such a body at the gateway if it "
+        "validates requests against the specification.",
+        "id": "Periksa apa yang dilakukan fungsi dengan nilai yang diterimanya — catatan "
+        "dengan jumlah di luar rentang, teks lebih panjang dari kolomnya, pilihan yang tidak "
+        "ditawarkan — dan perbaiki yang ditinggalkannya. Sampai diperbaiki, tolak body "
+        "seperti itu di gateway bila gateway memvalidasi permintaan terhadap spesifikasi.",
+    },
+    "mit.apifield.permanent": {
+        "en": "Validate every request body on the server against the same schema the "
+        "specification publishes: the type, range, length and allowed choices of each "
+        "field, and which fields are required. Use the framework's schema validation "
+        "rather than checks written by hand, and answer a body that does not fit with a "
+        "4xx that names the field. A specification tells a client what to send; it holds "
+        "no request to it.",
+        "id": "Validasi setiap body permintaan di server terhadap skema yang sama dengan "
+        "yang diterbitkan spesifikasi: tipe, rentang, panjang, dan pilihan yang diizinkan "
+        "untuk tiap field, serta field mana yang wajib. Gunakan validasi skema dari "
+        "framework, bukan pemeriksaan buatan tangan, dan jawab body yang tidak sesuai "
+        "dengan 4xx yang menyebut field-nya. Spesifikasi memberi tahu klien apa yang "
+        "dikirim; spesifikasi tidak mengikat permintaan mana pun.",
+    },
+    "mit.apifield.action": {
+        "en": "Validate '{param}' on the server against the function's specification.",
+        "id": "Validasi '{param}' di server terhadap spesifikasi fungsi.",
+    },
+    "mit.apifield.expect": {
+        "en": "A 4xx that refuses the body, not the answer a valid body gets.",
+        "id": "4xx yang menolak body, bukan jawaban yang diterima body yang valid.",
+    },
     # ── A field the page fixes, changed by the request ───────────────────────
     "mit.keptfield.title": {
         "en": "Do not take '{param}' from the request",

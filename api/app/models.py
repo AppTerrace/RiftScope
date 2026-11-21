@@ -423,6 +423,10 @@ class Scan(TimestampMixin, Base):
     # ``{"pages": [{"url", "path", "status", "params"}]}``. What a later round
     # goes back to. NULL for a run that did not crawl; loaded only when asked.
     site_map: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # The description of its own API the target served this run's API-exposure
+    # check (``{"path", "text", "sha256"}``): what a person can send to the
+    # Function Catalog. NULL when none was found; loaded only when asked.
+    found_spec: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
 
     target: Mapped[Target] = relationship(lazy="joined")
 

@@ -358,6 +358,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "fam.brute_force": {"en": "default passwords", "id": "kata sandi bawaan"},
     "fam.file_upload_abuse": {"en": "file upload", "id": "unggah berkas"},
     "fam.api_access_control": {"en": "API access control", "id": "kontrol akses API"},
+    "fam.api_input_validation": {"en": "API input validation", "id": "validasi masukan API"},
     "fam.nuclei": {"en": "Nuclei templates", "id": "templat Nuclei"},
     "fam.zap": {"en": "ZAP passive scan", "id": "pemindaian pasif ZAP"},
     "mth.summary": {

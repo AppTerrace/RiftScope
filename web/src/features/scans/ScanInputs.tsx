@@ -1,5 +1,5 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Sparkles } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { FileUp, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -9,6 +9,7 @@ import { api, ApiError } from "@/lib/api";
 import { INPUT_SUBMIT, INPUT_TEST, INPUT_TEST_OUTCOME, KEPT_FIELD_TESTS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { InputTestCase, PlannedInputForm, Scan, ScanInput, ScanInputs as Inventory, ScanPlan } from "@/lib/types";
+import type { SpecDocumentDetail } from "@/lib/types";
 import type { AiProposal } from "@/lib/types_ext";
 import { usePagination } from "@/lib/usePagination";
 
@@ -55,6 +56,46 @@ const COLUMNS = "grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.2fr)_m
  *
  *  The inventory is not part of the scan as lists of scans carry it: it is
  *  read here, when somebody looks. */
+/** A scan that was served the target's own API specification kept it: one
+ *  click sends it to the Function Catalog, where a person approves its
+ *  functions. Nothing is asked of the target for it again. */
+export function FoundSpecification({ scan }: { scan: Scan }) {
+  const { can } = useAuth();
+  const queryClient = useQueryClient();
+  const [sent, setSent] = useState<SpecDocumentDetail | null>(null);
+  const path = scan.engines.api_exposure?.spec;
+  const send = useMutation({
+    mutationFn: () => api.post<SpecDocumentDetail>(`/scans/${scan.id}/found-spec/import`),
+    onSuccess: (spec) => {
+      setSent(spec);
+      void queryClient.invalidateQueries({ queryKey: ["specs", scan.target_id] });
+      toast("Specification sent to the Function Catalog", {
+        tone: "success",
+        description: `${spec.function_count} function(s) wait for approval`,
+      });
+    },
+    onError: (e) =>
+      toast("Couldn't read the specification", { tone: "error", description: (e as ApiError).message }),
+  });
+  if (!path) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2 text-xs">
+      <p className="min-w-0 text-fg-muted">
+        This scan was served the target&apos;s own API specification at{" "}
+        <span className="font-mono text-fg">{path}</span> and kept it.{" "}
+        {sent
+          ? `Its ${sent.function_count} function(s) are in the Function Catalog, waiting for approval.`
+          : "Send it to the Function Catalog to scope a Focus scan to its functions — nothing is asked of the target again."}
+      </p>
+      {can("scans:run") && !sent && (
+        <Button size="sm" loading={send.isPending} onClick={() => send.mutate()}>
+          <FileUp /> Send to Function Catalog
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function ScanInputs({ scan }: { scan: Scan }) {
   const { can } = useAuth();
   const counted = scan.engines.crawl?.inputs;
