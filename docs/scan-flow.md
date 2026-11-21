@@ -438,6 +438,13 @@ round that does not crawl hands those pages to its destructive classes beside
 the base address. The plan lists them; the scan's transport checks each
 request as it checks any other (section 3).
 
+An API has functions where a site has pages. A class that attacks pages can
+be chosen for a round once a round has found pages — or, for the classes that
+have a function for an API's functions as well (SQL injection, command
+injection, the default sign-ins), where the target has approved functions in
+its catalog. A round that holds such a class, or one of the two classes that
+only attack functions, is handed the approved functions: the plan lists them.
+
 How far a family has been taken is read from the rounds: *done* when every
 check, class or engine of it that a round planned recorded that it ran to the
 end; *cut short* otherwise, with what the run said. The built-in proposer
@@ -684,6 +691,27 @@ Where each field of a captured request is, is found by value: the engine
 typed a value of its own into every field, and the place in the body holding
 it is that field's place. A field whose value is nowhere in the body — left
 out, or changed on the way — is not tested, and the result says so.
+
+### Markup a page's own script writes
+
+`api/app/scanning/dom_xss.py`, `api/app/scanning/xss_confirm.py`
+
+The reflection check reads the server's answer. Two questions about it are
+the browser's to answer, where a crawl rendered pages and so has one:
+
+| Asked | When | What is loaded |
+|---|---|---|
+| Does a script placed in a reflecting parameter run? | for a reflection the check filed (six a run) | the page with a script in that parameter, made for the context it is written back in |
+| Does the page's own script write a parameter into the document? | for the parameters the crawl saw a page take, and no reflection was found in (eight pages a run, two parameters a page) | the page with a script in the parameter, made once for `document.write` and once for `innerHTML` |
+
+Both are GETs of the page, asked of the scan's client like any request of a
+rendered page; only the document and its own scripts are fetched. The script
+sets one variable in the scanner's own browser and does nothing else; the
+value is in the address of one request and is stored by nothing. A script
+that ran is a finding with high confidence. One that did not is no finding
+and no claim that the page is safe: a value read from the fragment (the
+route of a single-page application) and a sink that fires on a click are not
+asked.
 
 ## 10. Signing in with the scan's browser
 
