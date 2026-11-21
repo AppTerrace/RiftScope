@@ -16,6 +16,14 @@ answers with the report — or, when MobSF is set to scan asynchronously, with a
 ``task_id``, and the report is then asked for at ``/api/v1/report_json`` until
 it exists; ``POST /api/v1/delete_scan`` removes it.
 
+An iOS app (an IPA) goes the same way and comes back as a report of another
+shape, read from MobSF's source as well (its ``views/ios``): what Android's
+calls ``manifest_analysis`` is ``ats_analysis`` there, ``binary_analysis`` is
+a table of what the executable's strings and entitlements say rather than a
+list of libraries, the executable's protections are ``macho_analysis``, and
+the bundled libraries' are ``dylib_analysis`` and ``framework_analysis``.
+MobSF analyses no code of an IPA: its ``code_analysis`` is empty.
+
 The report is another program's output about a hostile file. Nothing in it is
 trusted to have a shape: every section is read defensively, and a section that
 is not what was expected is skipped and counted, never raised.
@@ -90,6 +98,76 @@ _MANIFEST_TWINS = {
     "explicitly_exported": "exported",
     "exported_intent_filter_exists": "exported",
     "exported_provider": "exported",
+}
+
+
+# An iOS report's transport-security section, by how each issue starts:
+# (start, key, title for several of them, the built-in rule that says the
+# same — app/ipa/analyzer.py). The issues that name a domain end with it.
+_ATS_ISSUES: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "App Transport Security AllowsArbitraryLoads",
+        "arbitrary-loads",
+        "App Transport Security is switched off",
+        "ats_arbitrary_loads",
+    ),
+    ("Insecure media load", "media", "Insecure media loads are allowed", ""),
+    (
+        "Insecure WebView load",
+        "web-content",
+        "Insecure loads are allowed in web views",
+        "ats_web_content",
+    ),
+    ("Insecure local networking", "local-networking", "Insecure local networking is allowed", ""),
+    (
+        "Insecure communication to",
+        "insecure-http",
+        "Cleartext HTTP is allowed to named domains",
+        "ats_exception",
+    ),
+    (
+        "NSExceptionMinimumTLSVersion set to",
+        "min-tls",
+        "An old TLS version is accepted for named domains",
+        "ats_min_tls",
+    ),
+    (
+        "NSExceptionRequiresForwardSecrecy set to NO",
+        "forward-secrecy",
+        "Forward secrecy is not required for named domains",
+        "",
+    ),
+    (
+        "NSRequiresCertificateTransparency set to NO",
+        "certificate-transparency",
+        "Certificate Transparency is not required for named domains",
+        "",
+    ),
+    ("iTunes / Finder File Sharing", "file-sharing", "File sharing is enabled", "file_sharing"),
+    (
+        "Opening documents in place",
+        "open-in-place",
+        "Opening documents in place is enabled",
+        "file_sharing",
+    ),
+)
+
+# What an iOS report says of the executable and its entitlements that a
+# built-in rule says too, by how MobSF's line starts.
+_IOS_BINARY_TWINS = (("Application is debuggable", "get_task_allow"),)
+
+# MobSF's checks of a Mach-O file, by their name in its report: what is wrong
+# when the check is not passed, and the built-in rule that says the same of
+# the app's own executable.
+_MACHO_PROBLEM = {
+    "nx": ("without a non-executable stack and heap (NX)", "stack_execution"),
+    "pie": ("not built as position-independent code (PIE)", "not_pie"),
+    "stack_canary": ("without stack canaries", "no_stack_canary"),
+    "arc": ("built without Automatic Reference Counting (ARC)", ""),
+    "rpath": ("with a run-time search path (@rpath)", ""),
+    "code_signature": ("without a code signature", ""),
+    "encrypted": ("not encrypted", ""),
+    "symbol": ("with their debug symbols not stripped", ""),
 }
 
 
@@ -229,18 +307,19 @@ class MobsfClient:
             return True
         return False if r.status_code == 404 else None
 
-    def upload(self, path: str, filename: str, timeout: float) -> str:
-        """Send the APK. Returns the hash MobSF knows it by."""
-        # MobSF takes an APK by its name and content type as well as its bytes.
+    def upload(self, path: str, filename: str, timeout: float, platform: str = "android") -> str:
+        """Send the APK or IPA. Returns the hash MobSF knows it by."""
+        # MobSF takes a file by its name and content type as well as its bytes.
+        suffix, kind = (
+            (".ipa", "application/octet-stream")
+            if platform == "ios"
+            else (".apk", "application/vnd.android.package-archive")
+        )
         name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(filename))[:120] or "app"
-        if not name.lower().endswith(".apk"):
-            name += ".apk"
+        if not name.lower().endswith(suffix):
+            name += suffix
         with open(path, "rb") as fh:
-            r = self._post(
-                "/api/v1/upload",
-                timeout,
-                files={"file": (name, fh, "application/vnd.android.package-archive")},
-            )
+            r = self._post("/api/v1/upload", timeout, files={"file": (name, fh, kind)})
         scan_hash = self._json(r, "the upload").get("hash")
         if not isinstance(scan_hash, str) or not re.fullmatch(r"[0-9a-f]{32}", scan_hash):
             raise MobsfError("MobSF accepted the upload but named no scan hash")
@@ -253,7 +332,7 @@ class MobsfClient:
         if left <= 0:
             raise MobsfError("no time was left for the MobSF scan")
         body = self._json(self._post("/api/v1/scan", left, data={"hash": scan_hash}), "the scan")
-        if "task_id" not in body or "package_name" in body:
+        if "task_id" not in body or "package_name" in body or "bundle_id" in body:
             return body
         # MobSF queued the scan (MOBSF_ASYNC_ANALYSIS): the report exists when
         # it is done.
@@ -282,10 +361,15 @@ class MobsfClient:
 
 class _Reader:
     def __init__(
-        self, report: dict[str, Any], package: str, reported: Collection[str] = ()
+        self,
+        report: dict[str, Any],
+        package: str,
+        reported: Collection[str] = (),
+        platform: str = "android",
     ) -> None:
         self.report = report
         self.package = package or "unknown"
+        self.ios = platform == "ios"
         # The built-in rules that reported something for this build.
         self.reported = frozenset(reported)
         self.result = MobsfResult()
@@ -326,7 +410,7 @@ class _Reader:
                 cwe=cwe,
                 owasp_category="",
                 cvss_vector="",
-                endpoint=f"apk://{self.package}/{where}"[:2048],
+                endpoint=f"{'ipa' if self.ios else 'apk'}://{self.package}/{where}"[:2048],
                 # What tells two MobSF findings of one app apart, build to build.
                 param=f"mobsf:{section}:{key}"[:200],
                 evidence=evidence[:4000],
@@ -422,7 +506,7 @@ class _Reader:
                 title=description[:300] or str(rule),
                 description=description + ("\n\n" + "; ".join(extra) if extra else ""),
                 severity=severity,
-                where="classes.dex",
+                where="code" if self.ios else "classes.dex",
                 evidence="\n".join(sorted(lines)[:MAX_EVIDENCE_FILES])
                 + (
                     f"\n… and {len(lines) - MAX_EVIDENCE_FILES} more file(s)"
@@ -510,15 +594,139 @@ class _Reader:
                 title=title,
                 description=_text(item.get("description")),
                 severity=severity,
-                where="resources.arsc",
+                where="files" if self.ios else "resources.arsc",
                 cwe="CWE-200",
             )
+
+    # ── An iOS report ────────────────────────────────────────────────────────
+
+    def transport(self) -> None:
+        """App Transport Security, as MobSF read it from Info.plist: one
+        finding per kind of exception, naming the domains, not one per domain."""
+        section = self._section("ats_analysis", dict)
+        items = section.get("ats_findings") if section else None
+        if section is not None and not isinstance(items, list):
+            self.result.unread.append("ats_analysis")
+            return
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        known = {key: (title, twin) for _start, key, title, twin in _ATS_ISSUES}
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            if _SEVERITY.get(str(item.get("severity", "")).lower()) in (None, Severity.INFO):
+                continue  # "secure" is what the app does right
+            issue = _text(item.get("issue"), 300)
+            key = next(
+                (key for start, key, _t, _w in _ATS_ISSUES if issue.startswith(start)),
+                re.sub(r"[^a-z0-9]+", "-", issue.lower())[:80],
+            )
+            grouped.setdefault(key, []).append(item)
+        for key, group in grouped.items():
+            first = group[0]
+            issues = [_text(item.get("issue"), 300) for item in group]
+            title, twin = known.get(key, (issues[0], ""))
+            if self._same_as_builtin(twin, issues):
+                continue
+            self._add(
+                "ats",
+                key,
+                title=issues[0] if len(group) == 1 else f"{title} ({len(group)})",
+                description=_text(first.get("description")),
+                severity=_SEVERITY[str(first.get("severity", "")).lower()],
+                where="Info.plist",
+                evidence="\n".join(issues[:MAX_GROUPED])
+                + (
+                    f"\n… and {len(issues) - MAX_GROUPED} more" if len(issues) > MAX_GROUPED else ""
+                ),
+                cwe="CWE-552" if twin == "file_sharing" else "CWE-319",
+            )
+
+    def ios_binary(self) -> None:
+        """What MobSF says of the executable from its strings and its
+        entitlements: a table keyed by the finding's own wording."""
+        section = self._section("binary_analysis", dict)
+        if section is None:
+            return
+        for said, item in section.items():
+            if not isinstance(item, dict):
+                continue
+            severity = _SEVERITY.get(str(item.get("severity", "")).lower())
+            if severity in (None, Severity.INFO):
+                continue  # "makes use of the following API(s)" is a list, not a weakness
+            title = _text(str(said), 300)
+            twin = next((t for start, t in _IOS_BINARY_TWINS if title.startswith(start)), "")
+            if self._same_as_builtin(twin, [title]):
+                continue
+            detail = _text(item.get("detailed_desc"))
+            extra = [
+                f"{label}: {_text(str(item.get(key)), 200)}"
+                for key, label in (("owasp-mobile", "OWASP Mobile"), ("masvs", "MASVS"))
+                if item.get(key)
+            ]
+            self._add(
+                "binary",
+                re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:80],
+                title=title,
+                description=(detail or title) + ("\n\n" + "; ".join(extra) if extra else ""),
+                severity=severity,
+                where="executable",
+                evidence=detail[:4000],
+                cwe=_cwe(item.get("cwe")),
+                # A name among the executable's strings: a place to look.
+                confidence=Confidence.MEDIUM if twin or "Application" in title else Confidence.LOW,
+            )
+
+    def macho(self) -> None:
+        """The protections of the app's own executable."""
+        section = self._section("macho_analysis", dict)
+        if section is None:
+            return
+        name = _text(str(section.get("name", "")), 200)
+        for check, value in section.items():
+            if not isinstance(value, dict):
+                continue
+            severity = _SEVERITY.get(str(value.get("severity", "")).lower())
+            if severity in (None, Severity.INFO):
+                continue
+            what, twin = _MACHO_PROBLEM.get(
+                check, (f"flagged by MobSF's {check.replace('_', ' ')} check", "")
+            )
+            description = _text(value.get("description"))
+            if self._same_as_builtin(twin, [description[:300] or what]):
+                continue
+            self._add(
+                "macho",
+                str(check),
+                title=f"The executable is {what}"[:300],
+                description=description,
+                severity=severity,
+                where="executable",
+                evidence=name,
+                cwe="CWE-693",
+            )
+
+    def ios_libraries(self) -> None:
+        """The protections of the libraries the app bundles."""
+        libs: list[Any] = []
+        for name in ("dylib_analysis", "framework_analysis"):
+            libs.extend(self._section(name, list) or [])
+        self._hardening(libs, _MACHO_PROBLEM, "Bundled libraries", "Frameworks")
 
     def binaries(self) -> None:
         """Hardening of the native libraries: one finding per missing
         protection, listing the libraries, not one per library."""
+        self._hardening(
+            self._section("binary_analysis", list) or [],
+            {check: (what, "") for check, what in _BINARY_PROBLEM.items()},
+            "Native libraries",
+            "lib",
+        )
+
+    def _hardening(
+        self, libs: list[Any], problems: dict[str, tuple[str, str]], whose: str, where: str
+    ) -> None:
         missing: dict[str, tuple[Severity, str, list[str]]] = {}
-        for lib in self._section("binary_analysis", list) or []:
+        for lib in libs:
             if not isinstance(lib, dict):
                 continue
             name = _text(str(lib.get("name", "")), 200)
@@ -532,19 +740,19 @@ class _Reader:
                     str(check), (severity, _text(value.get("description")), [])
                 )
                 kept[2].append(name)
-        for check, (severity, description, libs) in missing.items():
-            what = (
-                _BINARY_PROBLEM.get(check) or f"flagged by MobSF's {check.replace('_', ' ')} check"
+        for check, (severity, description, names) in missing.items():
+            what = problems.get(check, ("", ""))[0] or (
+                f"flagged by MobSF's {check.replace('_', ' ')} check"
             )
             self._add(
-                "binary",
+                "libraries" if self.ios else "binary",
                 check,
-                title=f"Native libraries {what} ({len(libs)})",
+                title=f"{whose} {what} ({len(names)})",
                 description=description,
                 severity=severity,
-                where="lib",
-                evidence="\n".join(sorted(libs)[:MAX_GROUPED])
-                + (f"\n… and {len(libs) - MAX_GROUPED} more" if len(libs) > MAX_GROUPED else ""),
+                where=where,
+                evidence="\n".join(sorted(names)[:MAX_GROUPED])
+                + (f"\n… and {len(names) - MAX_GROUPED} more" if len(names) > MAX_GROUPED else ""),
                 cwe="CWE-693",
                 confidence=Confidence.MEDIUM,
             )
@@ -569,7 +777,7 @@ class _Reader:
                 "to be public."
             ),
             severity=Severity.LOW,
-            where="resources.arsc",
+            where="files" if self.ios else "resources.arsc",
             evidence="\n".join(shown) + more,
             cwe="CWE-798",
             confidence=Confidence.LOW,
@@ -608,7 +816,10 @@ class _Reader:
 
 
 def parse_report(
-    report: dict[str, Any], package: str, reported: Collection[str] = ()
+    report: dict[str, Any],
+    package: str,
+    reported: Collection[str] = (),
+    platform: str = "android",
 ) -> MobsfResult:
     """What a MobSF report says, as findings and URLs. Never raises on a
     report of an unexpected shape: the sections it could not read are listed in
@@ -616,18 +827,33 @@ def parse_report(
 
     ``reported`` are the ids of the built-in rules that reported something for
     this build. What MobSF says that one of them already said is not made a
-    second finding: it is listed in ``corroborated``."""
-    reader = _Reader(report, package, reported)
-    for read in (
-        reader.manifest,
-        reader.code,
-        reader.certificate,
-        reader.network,
-        reader.firebase,
-        reader.binaries,
-        reader.secrets,
-        reader.urls,
-    ):
+    second finding: it is listed in ``corroborated``. ``platform`` says which
+    of MobSF's two report shapes this is: an APK's or an IPA's."""
+    reader = _Reader(report, package, reported, platform)
+    sections: tuple[Callable[[], None], ...] = (
+        (
+            reader.transport,
+            reader.ios_binary,
+            reader.macho,
+            reader.ios_libraries,
+            reader.code,
+            reader.firebase,
+            reader.secrets,
+            reader.urls,
+        )
+        if platform == "ios"
+        else (
+            reader.manifest,
+            reader.code,
+            reader.certificate,
+            reader.network,
+            reader.firebase,
+            reader.binaries,
+            reader.secrets,
+            reader.urls,
+        )
+    )
+    for read in sections:
         try:
             read()
         except Exception:  # noqa: BLE001 — another program's output; skip the section
@@ -644,8 +870,9 @@ def run(
     *,
     transport: httpx.BaseTransport | None = None,
     reported: Collection[str] = (),
+    platform: str = "android",
 ) -> MobsfResult:
-    """Send the APK at ``path`` through MobSF and return what it reported.
+    """Send the APK or IPA at ``path`` through MobSF and return what it reported.
     Raises :class:`MobsfError` when MobSF is not configured, not reachable, or
     did not finish within ``RS_MOBSF_TIMEOUT_SECONDS``. ``reported`` is passed
     to :func:`parse_report`."""
@@ -655,7 +882,9 @@ def run(
     deadline = time.monotonic() + settings.mobsf_timeout_seconds
     deleted: bool | None = None
     with MobsfClient(settings.mobsf_url, settings.mobsf_api_key, transport=transport) as client:
-        scan_hash = client.upload(path, filename, min(600.0, settings.mobsf_timeout_seconds))
+        scan_hash = client.upload(
+            path, filename, min(600.0, settings.mobsf_timeout_seconds), platform
+        )
         # MobSF knows a scan by the MD5 of its file, so deleting "ours" deletes
         # whoever else's scan of the same file is there. Only a scan this run
         # made is removed: one MobSF already held is left where it was.
@@ -666,7 +895,7 @@ def run(
             if not settings.mobsf_keep_scans and existed is False:
                 # Whatever came of the scan, the APK does not stay there.
                 deleted = client.delete(scan_hash)
-    result = parse_report(report, package, reported)
+    result = parse_report(report, package, reported, platform)
     if deleted is not None:
         result.summary["deleted_from_mobsf"] = deleted
     elif not settings.mobsf_keep_scans:
@@ -677,6 +906,7 @@ def run(
             else "MobSF did not say whether it already held a scan of this file: "
             "nothing was deleted from it"
         )
-    if report.get("package_name") and package and report.get("package_name") != package:
-        result.summary["package_mismatch"] = _text(str(report.get("package_name")), 200)
+    named = report.get("bundle_id" if platform == "ios" else "package_name")
+    if named and package and named != package:
+        result.summary["package_mismatch"] = _text(str(named), 200)
     return result

@@ -260,19 +260,32 @@ export const APK_CHECK: Record<string, { label: string; hint: string }> = {
   apk_mobsf: { label: "MobSF", hint: "Manifest, code, certificate, network and binary analysis by MobSF" },
   apk_ai_review: {
     label: "Code review",
-    hint: "Findings a person approved from the AI review of the decompiled code",
+    hint: "Findings a person approved from the AI review of the decompiled code, or of what was read of an iOS app",
   },
+  // An iOS app, from its IPA.
+  ipa_bundle: { label: "Bundle", hint: "Info.plist: URL schemes, file sharing, the oldest iOS the app runs on" },
+  ipa_transport: { label: "Transport", hint: "App Transport Security and the exceptions the app makes to it" },
+  ipa_signing: { label: "Signing", hint: "The provisioning profile and the entitlements: a build that can be debugged" },
+  ipa_binary: { label: "Executable", hint: "Position independence, stack protection — where the executable can be read" },
+  ipa_secrets: { label: "Secrets", hint: "Credentials shipped in the bundle's files and the executable's strings" },
+  ipa_components: { label: "Frameworks", hint: "The libraries the app bundles, listed; not yet matched against the CVE feed" },
 };
 
 /** The stages of the deep analysis, in the order they run. */
 export const APK_STAGE: { id: string; label: string; hint: string }[] = [
-  { id: "mobsf", label: "MobSF", hint: "The APK is sent to this installation's MobSF and its report is read" },
-  { id: "decompile", label: "Decompile", hint: "jadx and apktool turn the app back into code; its own classes are chosen for review" },
-  { id: "ai_review", label: "AI code review", hint: "The chosen code is reviewed; what it proposes waits for a person's approval" },
+  { id: "mobsf", label: "MobSF", hint: "The file is sent to this installation's MobSF and its report is read" },
+  { id: "decompile", label: "Decompile", hint: "jadx and apktool turn an Android app back into code; its own classes are chosen for review. An iOS app is not decompiled" },
+  { id: "ai_review", label: "AI code review", hint: "The chosen code — for an iOS app, its property lists and the strings of its executable — is reviewed; what it proposes waits for a person's approval" },
 ];
 
 /** The APK checks in the order they run and are shown. */
 export const APK_CHECK_ORDER = [
+  "ipa_bundle",
+  "ipa_transport",
+  "ipa_signing",
+  "ipa_binary",
+  "ipa_secrets",
+  "ipa_components",
   "apk_manifest",
   "apk_network",
   "apk_signing",

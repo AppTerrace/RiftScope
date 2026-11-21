@@ -180,6 +180,7 @@ def store(
         size=size,
         sha256=sha256,
         package=report.package,
+        platform="ios" if report.metadata.get("platform") == "ios" else "android",
         app_label=report.label[:200],
         version_name=report.version_name[:100],
         version_code=report.version_code[:32],
@@ -196,6 +197,8 @@ def store(
         endpoints=endpoints.as_dict(targets),
         uploaded_by=actor.id,
     )
+    if report.excerpts:
+        analysis.code_excerpts = report.excerpts
     db.add(analysis)
     db.flush()
     return analysis, reopened

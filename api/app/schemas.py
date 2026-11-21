@@ -1230,7 +1230,7 @@ class ApkRuleOut(BaseModel):
 
 
 class ApkAnalysisOut(BaseModel):
-    """One static analysis of an uploaded Android app."""
+    """One static analysis of an uploaded app: an Android APK or an iOS IPA."""
 
     id: _uuid.UUID
     project_id: _uuid.UUID
@@ -1242,7 +1242,10 @@ class ApkAnalysisOut(BaseModel):
     filename: str
     size: int
     sha256: str
+    # An APK's application id, or an IPA's bundle identifier.
     package: str
+    # "android" or "ios".
+    platform: str = "android"
     app_label: str
     version_name: str
     version_code: str

@@ -51,6 +51,9 @@ class ApkReport:
     limits: Limits = field(default_factory=Limits)
     # (url, the file it is in) for every URL the app's files carry.
     urls: list[tuple[str, str]] = field(default_factory=list)
+    # What a review is given to read, where the analysis itself makes it: an
+    # IPA's (app/ipa/excerpts.py). An APK's are made by its decompile stage.
+    excerpts: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _not_an_apk(apk: ApkArchive) -> ApkError:

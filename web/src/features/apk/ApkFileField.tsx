@@ -7,7 +7,10 @@ function fileSize(n: number): string {
   return n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
 }
 
-/** Pick one APK file: a button and the name of what was picked. */
+/** What the file picker offers: an Android APK or an iOS IPA. */
+export const APP_FILE_TYPES = ".apk,.ipa,application/vnd.android.package-archive,application/octet-stream";
+
+/** Pick one app file — an APK or an IPA: a button and the name of what was picked. */
 export function ApkFileField({
   id,
   file,
@@ -23,12 +26,12 @@ export function ApkFileField({
 }) {
   const ref = useRef<HTMLInputElement>(null);
   return (
-    <Field id={id} label="APK file" hint={hint}>
+    <Field id={id} label="APK or IPA file" hint={hint}>
       <input
         ref={ref}
         id={id}
         type="file"
-        accept=".apk,application/vnd.android.package-archive"
+        accept={APP_FILE_TYPES}
         className="sr-only"
         disabled={disabled}
         onChange={(e) => {

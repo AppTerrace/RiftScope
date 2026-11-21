@@ -1622,6 +1622,11 @@ class ApkAnalysis(TimestampMixin, Base):
     size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     package: Mapped[str] = mapped_column(String(255), nullable=False)
+    # "android" (an APK) or "ios" (an IPA, whose ``package`` is its bundle
+    # identifier and whose SDK levels are empty).
+    platform: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="android", server_default="android"
+    )
     app_label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     version_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     version_code: Mapped[str] = mapped_column(String(32), nullable=False, default="")

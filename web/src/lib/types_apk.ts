@@ -1,7 +1,8 @@
-/* Types for the APK static analysis (api/app/routers/apk.py). */
+/* Types for the static analysis of a mobile app from its file: an Android
+ * APK or an iOS IPA (api/app/routers/apk.py, api/app/ipa). */
 import type { ScanFindingBrief } from "./types_scans";
 
-/** One analysed build of an Android app, as a list shows it. */
+/** One analysed build of a mobile app, as a list shows it. */
 export interface ApkAnalysis {
   id: string;
   project_id: string;
@@ -13,7 +14,10 @@ export interface ApkAnalysis {
   filename: string;
   size: number;
   sha256: string;
+  /** An APK's application id, or an IPA's bundle identifier. */
   package: string;
+  /** Absent on older responses: every analysis was of an APK then. */
+  platform?: "android" | "ios";
   app_label: string;
   version_name: string;
   version_code: string;
@@ -153,6 +157,43 @@ export interface ApkReport {
   hosts: string[];
   host_count: number;
   cleartext_hosts: string[];
+}
+
+/** What an iOS app is, read from its IPA (`platform` "ios"). */
+export interface IosReport {
+  platform: "ios";
+  bundle_id: string;
+  executable: string;
+  minimum_os: string;
+  built_with_sdk: string;
+  device_families: string[];
+  url_schemes: string[];
+  /** The Info.plist keys under which the app asks the user's permission. */
+  asks_permission_for: string[];
+  queried_schemes: string[];
+  signing: {
+    /** "none" (no profile: an App Store build), "development", "ad_hoc", "enterprise" or "app_store". */
+    profile: string;
+    profile_name: string;
+    team: string;
+    expires: string;
+    devices: number;
+    signed: boolean;
+  };
+  entitlements: string[];
+  binary: {
+    architectures: string[];
+    position_independent: boolean;
+    /** An App Store download: its code could not be read. */
+    encrypted: boolean;
+    libraries: string[];
+  };
+  frameworks: { name: string; version: string; id: string }[];
+  hosts: string[];
+  cleartext_hosts: string[];
+  files_scanned: number;
+  /** What was kept for a review to read. */
+  review?: { excerpts: number; strings: number; secrets_masked: number; executable_read: boolean };
 }
 
 /** What this build changed against the previous analysis of the same app. */

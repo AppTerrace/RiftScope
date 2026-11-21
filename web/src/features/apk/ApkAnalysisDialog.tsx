@@ -9,7 +9,7 @@ import { api } from "@/lib/api";
 import { absoluteTime } from "@/lib/format";
 import { APK_CHECK, APK_CHECK_ORDER } from "@/lib/labels";
 import type { FindingRow } from "@/lib/types";
-import type { ApkAnalysisDetail, ApkComponent } from "@/lib/types_apk";
+import type { ApkAnalysisDetail, ApkComponent, IosReport } from "@/lib/types_apk";
 import { ApkEndpoints, ApkStages } from "./ApkDeepAnalysis";
 import { deepAnalysisActive, FOLLOW_MS, versionLabel } from "./version";
 
@@ -57,7 +57,7 @@ export function ApkAnalysisDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         style={{ maxWidth: "60rem" }}
-        title={a ? a.app_label || a.package : "APK analysis"}
+        title={a ? a.app_label || a.package : "App analysis"}
         description={
           a ? (
             <span className="font-mono text-xs">
@@ -96,7 +96,7 @@ export function ApkAnalysisDialog({
               />
             )}
 
-            <Facts analysis={a} />
+            {a.platform === "ios" ? <IosFacts analysis={a} /> : <Facts analysis={a} />}
             <ApkStages analysis={a} />
             <Checks analysis={a} />
 
@@ -121,7 +121,7 @@ export function ApkAnalysisDialog({
             </section>
 
             <ApkEndpoints analysis={a} />
-            <Surface analysis={a} />
+            {a.platform === "ios" ? <IosSurface analysis={a} /> : <Surface analysis={a} />}
           </div>
         )}
       </DialogContent>
@@ -205,6 +205,127 @@ function Facts({ analysis: a }: { analysis: ApkAnalysisDetail }) {
         </span>
       </Fact>
     </dl>
+  );
+}
+
+const PROFILE: Record<string, string> = {
+  none: "No profile (an App Store build)",
+  app_store: "App Store",
+  ad_hoc: "Ad hoc",
+  enterprise: "Enterprise",
+  development: "Development",
+};
+
+/** The same facts for an iOS app, whose report has another shape. */
+function IosFacts({ analysis: a }: { analysis: ApkAnalysisDetail }) {
+  const r = a.report as unknown as IosReport;
+  const signing = r.signing ?? { profile: "none", profile_name: "", team: "", expires: "", devices: 0, signed: false };
+  const binary = r.binary ?? { architectures: [], position_independent: false, encrypted: false, libraries: [] };
+  return (
+    <dl className="grid divide-y divide-border rounded-[var(--radius-md)] border border-border text-xs sm:grid-cols-2 sm:divide-x sm:[&>div:nth-child(-n+2)]:border-t-0 sm:[&>div:nth-child(odd)]:border-l-0">
+      <Fact label="File">
+        <span className="font-mono">{a.filename}</span> · {fileSize(a.size)}
+      </Fact>
+      <Fact label="SHA-256">
+        <span className="font-mono" title={a.sha256}>
+          {a.sha256.slice(0, 16)}…
+        </span>
+      </Fact>
+      <Fact label="iOS versions">
+        <span className="font-mono tabular-nums">
+          min iOS {r.minimum_os || "—"}
+          {r.built_with_sdk && ` · built with ${r.built_with_sdk}`}
+        </span>
+      </Fact>
+      <Fact label="Executable">
+        <span className="flex flex-wrap justify-end gap-1">
+          {(binary.architectures ?? []).map((arch) => (
+            <Badge key={arch} tone="outline" mono>
+              {arch}
+            </Badge>
+          ))}
+          {binary.encrypted && (
+            <Badge tone="danger" title="An App Store download: its code could not be read. Upload the build your team made.">
+              encrypted — not read
+            </Badge>
+          )}
+        </span>
+      </Fact>
+      <Fact label="Signature">
+        {signing.signed ? PROFILE[signing.profile] ?? signing.profile : <Badge tone="danger">not signed</Badge>}
+        {signing.profile === "development" && (
+          <Badge tone="danger" className="ml-1.5">
+            debuggable
+          </Badge>
+        )}
+      </Fact>
+      <Fact label="Signed for">
+        {signing.team || signing.profile_name ? (
+          <span>
+            {signing.team || "—"}
+            <span className="block text-fg-subtle">
+              {signing.profile_name}
+              {signing.devices > 0 && ` · ${signing.devices} device${signing.devices === 1 ? "" : "s"}`}
+              {signing.expires && ` · until ${signing.expires.slice(0, 10)}`}
+            </span>
+          </span>
+        ) : (
+          "—"
+        )}
+      </Fact>
+      <Fact label="Analysed">
+        {absoluteTime(a.created_at)}
+        {a.uploaded_by_name && <span className="text-fg-subtle"> · {a.uploaded_by_name}</span>}
+      </Fact>
+      <Fact label="Read">
+        <span className="tabular-nums">
+          {r.files_scanned ?? 0} files
+          {r.review && ` · ${r.review.strings} strings of the executable kept for review`}
+        </span>
+      </Fact>
+    </dl>
+  );
+}
+
+/** What an iOS app is made of and exposes — for the tester, not findings. */
+function IosSurface({ analysis: a }: { analysis: ApkAnalysisDetail }) {
+  const r = a.report as unknown as IosReport;
+  const frameworks = r.frameworks ?? [];
+  const hosts = r.hosts ?? [];
+  const cleartext = r.cleartext_hosts ?? [];
+  return (
+    <div className="space-y-2">
+      <Fold title="URL schemes the app answers" count={(r.url_schemes ?? []).length}>
+        <MonoList items={(r.url_schemes ?? []).map((s) => `${s}://`)} empty="The app declares no URL scheme of its own." />
+      </Fold>
+      <Fold title="Entitlements" count={(r.entitlements ?? []).length}>
+        <MonoList items={r.entitlements ?? []} empty="No entitlements were read from the signature." />
+      </Fold>
+      <Fold title="Frameworks bundled" count={frameworks.length}>
+        {frameworks.length === 0 ? (
+          <p className="px-3 py-2 text-xs text-fg-muted">The app bundles no framework of its own.</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {frameworks.map((f) => (
+              <li key={f.name} className="flex items-start justify-between gap-3 px-3 py-1.5 font-mono text-xs" title={f.id}>
+                <span className="[overflow-wrap:anywhere] text-fg-muted">{f.name}</span>
+                <span className="shrink-0 tabular-nums text-fg">{f.version || "—"}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Fold>
+      <Fold title="Asks the user's permission for" count={(r.asks_permission_for ?? []).length}>
+        <MonoList items={r.asks_permission_for ?? []} empty="The app asks for no permission." />
+      </Fold>
+      <Fold title="Hosts named in the app" count={hosts.length}>
+        <MonoList
+          items={hosts}
+          empty="No host names were found in the app's files."
+          mark={(h) => (cleartext.includes(h) ? "http://" : null)}
+        />
+      </Fold>
+    </div>
   );
 }
 

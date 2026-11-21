@@ -254,6 +254,7 @@ def _apk_analysis_fields(analysis) -> dict:
         "size": analysis.size,
         "sha256": analysis.sha256,
         "package": analysis.package,
+        "platform": analysis.platform or "android",
         "app_label": analysis.app_label,
         "version_name": analysis.version_name,
         "version_code": analysis.version_code,

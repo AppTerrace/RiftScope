@@ -443,7 +443,7 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
                     "last_scan_at": builds[-1].created_at.isoformat(),
                     "latest_requests": 0,  # nothing is sent: the file is read
                     "latest_checks": len(builds[-1].checks or {}),
-                    "latest_profile": "apk",
+                    "latest_profile": "ipa" if builds[-1].platform == "ios" else "apk",
                     "latest_intensity": None,
                 }
             )

@@ -745,6 +745,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "profile.full": {"en": "Full", "id": "Lengkap"},
     "profile.focus": {"en": "Focus", "id": "Fokus"},
     "profile.apk": {"en": "APK analysis", "id": "Analisis APK"},
+    "profile.ipa": {"en": "IPA analysis", "id": "Analisis IPA"},
     "intensity.passive": {"en": "Passive", "id": "Pasif"},
     "intensity.active": {"en": "Active", "id": "Aktif"},
     "intensity.thorough": {"en": "Thorough", "id": "Menyeluruh"},

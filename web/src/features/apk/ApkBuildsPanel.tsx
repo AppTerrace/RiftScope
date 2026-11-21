@@ -46,6 +46,7 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
   const licensed = useEntitlements({ enabled: canRun }).has("mobile");
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
+  const ios = target.base_url.startsWith("ios://");
   const [openId, setOpenId] = useState<string | null>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
 
@@ -106,9 +107,9 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
                 <input
                   ref={fileRef}
                   type="file"
-                  accept=".apk,application/vnd.android.package-archive"
+                  accept={ios ? ".ipa,application/octet-stream" : ".apk,application/vnd.android.package-archive"}
                   className="hidden"
-                  aria-label="APK file"
+                  aria-label={ios ? "IPA file" : "APK file"}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) analyse.mutate(f);
@@ -145,7 +146,7 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
         <EmptyState
           icon={Smartphone}
           title="No build analysed yet"
-          description={`Upload an APK of ${target.hostname}. It is analysed here — never installed or run.`}
+          description={`Upload an ${ios ? "IPA" : "APK"} of ${target.hostname}. It is analysed here — never installed or run.`}
         />
       ) : (
         <>
@@ -154,7 +155,7 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
               <Tr>
                 <Th>Build</Th>
                 <Th>Findings</Th>
-                <Th>SDK</Th>
+                <Th>{ios ? "Platform" : "SDK"}</Th>
                 <Th className="text-right">Analysed</Th>
               </Tr>
             </Thead>
@@ -198,7 +199,7 @@ export function ApkBuildsPanel({ target, readOnly = false }: { target: Target; r
                     </div>
                   </Td>
                   <Td className="font-mono text-xs tabular-nums text-fg-muted">
-                    {a.min_sdk ?? "—"} → {a.target_sdk ?? "—"}
+                    {a.platform === "ios" ? "iOS" : `${a.min_sdk ?? "—"} → ${a.target_sdk ?? "—"}`}
                   </Td>
                   <Td className="text-right font-mono text-xs text-fg-muted tabular-nums">
                     {dateTime(a.created_at)}

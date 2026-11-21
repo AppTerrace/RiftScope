@@ -31,7 +31,7 @@ These hold in every phase of the build:
 | Frontend  | React + Vite + TypeScript + Tailwind v4 + Radix   |
 | Backend   | Python FastAPI, SQLAlchemy 2, Alembic             |
 | Database  | PostgreSQL 16                                     |
-| Scan      | Baseline engine + Nuclei / ZAP adapters, egress proxy; static APK analysis |
+| Scan      | Baseline engine + Nuclei / ZAP adapters, egress proxy; static APK and IPA analysis |
 | Packaging | Docker Compose                                    |
 
 ## Quick start (Docker)
@@ -758,7 +758,8 @@ approved scan, a schedule) is checked again when it starts.
   hour without a new piece (`api/app/staging.py`). Each of those endpoints
   still takes the file as one request.
 - **Mobile app targets (APK analysis)** *(done)*: an Android app is a target
-  of its project, like a web app or an API. In a project's **Add targets**,
+  of its project, like a web app or an API. (An iOS app is added the same
+  way from its IPA: see **iOS apps** under Build phases.) In a project's **Add targets**,
   choose the type **Mobile app** and upload the APK (`targets:manage`): the
   app becomes a target named after its package and is analysed statically on
   the spot (`api/app/apk/`). Later builds are uploaded on the app's own page
@@ -1917,6 +1918,58 @@ approved scan, a schedule) is checked again when it starts.
   - **Not built**: a signature over the pack (the manifest's hash in the
     audit log is what vouches for it); request logs of scans (they are
     large, and kept with the scan).
+
+- **iOS apps** *(done)*: a mobile app target was an Android app. A bank
+  ships two apps, and the other one was not looked at.
+  - **An IPA is analysed as an APK is** (`api/app/ipa/`): uploaded to the
+    same place (Add targets → Mobile app, or the app's own page), read from
+    its file within the same bounds, never installed or run, and it sends
+    nothing. The app becomes a target addressed `ios://<bundle id>`: an
+    Android app and an iOS app of one name are two targets, and a build of
+    one is refused on the other. Its findings are stored, tracked build to
+    build and reported like an APK's.
+  - **What is read**: `Info.plist`; `embedded.mobileprovision`; the
+    executable's Mach-O header, load commands and the entitlements in its
+    signature (a fat file by its ARM slice); every other file of the bundle
+    for credentials and addresses, with the scanners the APK analysis uses;
+    the frameworks bundled, with their versions.
+  - **Thirteen rules in six checks**, each with its CWE, its OWASP Mobile
+    Top 10 (2024) category and its MASVS control: App Transport Security
+    switched off, for web views, per domain, or with an old TLS version;
+    a custom URL scheme; the Documents folder shared; an iOS version Apple
+    no longer updates; a build that can be debugged (`get-task-allow`) or
+    signed with a development profile; an executable that is not
+    position-independent, has an executable stack or no stack canaries;
+    credentials in the bundle. A domain that is one of the project's own
+    targets is rated higher than a third party's.
+  - **Advice in the report's language**: each rule has its first step, its
+    fix and the command that checks the next build, in English and Bahasa
+    Indonesia.
+  - **MobSF** reads an IPA too. Its iOS report has another shape than its
+    Android one — read from MobSF's source, not from memory — and is read
+    as such: transport security grouped by kind of exception, what the
+    executable's strings and entitlements say, the protections of the
+    executable and of each bundled library. What a built-in rule said
+    already is noted on that finding and not filed twice.
+  - **The AI review** has no decompiled code to read for an iOS app. It
+    reads what the analysis read: the property lists, the entitlements and
+    the strings of the executable, grouped by subject, masked. The agent is
+    told that a string is not a line of code, the built-in proposer never
+    gives more than low confidence, and a finding approved from it says
+    that nothing was decompiled. As before, it only proposes.
+  - **What an encrypted executable means**: a build downloaded from the App
+    Store has its code encrypted. Its strings, symbols and protections
+    cannot be read; the checks that needed them are marked *incomplete* —
+    not clean — and the analysis says to upload the build the team made.
+  - **Not built**: nothing decompiles or disassembles an iOS app, so there
+    is no review of its code as there is of an Android app's; the iOS rules
+    cannot be switched off or reclassified under Scan configuration → APK
+    rules; bundled frameworks are listed but not matched against the CVE
+    feed; app extensions and watch apps inside the bundle are searched for
+    credentials but their own `Info.plist` and executables are not judged;
+    an `.xcarchive` or an App Store link is not taken — only an IPA. MobSF's
+    iOS report was read from its source and tested against a report of that
+    shape, not against a running MobSF.
 
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the

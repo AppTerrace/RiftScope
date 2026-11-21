@@ -163,7 +163,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
         title="Add targets"
         description={
           mobile
-            ? "Upload the app's APK. It is analysed here — never installed or run — and becomes a target named after its package."
+            ? "Upload the app's APK (Android) or IPA (iOS). It is analysed here — never installed or run — and becomes a target named after its package or bundle identifier."
             : range
               ? "Paste one range per line. Each starts unverified: nothing can act on it until a signed authorization letter that names it is approved."
               : "Paste one target per line. Each starts unverified: nothing can act on it until ownership is proven."
@@ -243,7 +243,7 @@ export function AddTargetsDialog({ project }: { project: Project }) {
                 file={apk}
                 onChange={setApk}
                 disabled={addApp.isPending}
-                hint="An Android APK. If this project already has the app, the upload is analysed as its next build."
+                hint="An Android APK or an iOS IPA. If this project already has the app, the upload is analysed as its next build."
               />
               {addApp.isPending && (
                 <UploadStatus

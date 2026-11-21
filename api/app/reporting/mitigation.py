@@ -1176,6 +1176,45 @@ def _flow(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+# How each rule of the iOS analysis (app/ipa/analyzer.py) is checked on the
+# next build: the command, run in the unpacked IPA's Payload folder.
+_IOS_INFO = "plutil -p <Name>.app/Info.plist"
+_IOS_VERIFY = {
+    "ats_arbitrary_loads": f"{_IOS_INFO} | grep -A1 NSAllowsArbitraryLoads",
+    "ats_web_content": f"{_IOS_INFO} | grep NSAllowsArbitraryLoadsInWebContent",
+    "ats_exception": f"{_IOS_INFO} | grep -A6 NSExceptionDomains",
+    "ats_min_tls": f"{_IOS_INFO} | grep NSExceptionMinimumTLSVersion",
+    "url_scheme": f"{_IOS_INFO} | grep -A4 CFBundleURLSchemes",
+    "file_sharing": (
+        f"{_IOS_INFO} | grep -E 'UIFileSharingEnabled|LSSupportsOpeningDocumentsInPlace'"
+    ),
+    "min_os": f"{_IOS_INFO} | grep MinimumOSVersion",
+    "get_task_allow": "codesign -d --entitlements :- <Name>.app | grep -A1 get-task-allow",
+    "development_profile": (
+        "security cms -D -i <Name>.app/embedded.mobileprovision | grep -A1 get-task-allow"
+    ),
+    "not_pie": "otool -hv <Name>.app/<Name> | grep PIE",
+    "stack_execution": "otool -hv <Name>.app/<Name> | grep ALLOW_STACK_EXECUTION",
+    "no_stack_canary": "otool -Iv <Name>.app/<Name> | grep stack_chk",
+    "secret": "grep -rna '<the first characters of the credential>' <Name>.app",
+}
+
+
+def _ios(f: dict, lang: str) -> dict | None:
+    """Advice for what the analysis of an IPA found, by its rule: in the
+    report's language, where the check's own advice is in English only."""
+    rule, _, name = (f.get("param") or "").partition(":")
+    if rule not in _IOS_VERIFY:
+        return None
+    return _advice(
+        f"ios_{rule}",
+        lang,
+        references=f["references"],
+        verify=[_step(_IOS_VERIFY[rule], t(lang, f"mit.ios_{rule}.expect"))],
+        name=name or t(lang, "mit.ios.domain"),
+    )
+
+
 def _session_renewal(f: dict, lang: str, stack: str) -> dict:
     return _advice(
         "sessionfix",
@@ -1429,6 +1468,8 @@ def _choose(f: dict, guide: dict | None, lang: str, stack: str) -> dict:
     weak = _WEAK_HEADER_RE.match(f["title"])
     if weak and (h := _header(weak.group(1), lang, stack, f, weak=True)):
         return h
+    if str(f.get("test_class") or "").startswith("ipa_") and (a := _ios(f, lang)):
+        return a
     if f.get("engine") == "apk" and f["remediation"]:
         # The APK checks write their advice for what they found in the app. A
         # CWE guide or a "TLS certificate" playbook is about a web server, and

@@ -185,7 +185,7 @@ export function TargetPage() {
         {/* Whether it may be tested, and the controls that change that. */}
         <div className="space-y-5">
           {app ? (
-            <AppPanel />
+            <AppPanel ios={t.base_url.startsWith("ios://")} />
           ) : (
             <>
               <GatePanel target={t} />
@@ -213,15 +213,17 @@ export function TargetPage() {
 }
 
 /** What a mobile app target is, where a web target shows its gate. */
-function AppPanel() {
+function AppPanel({ ios }: { ios: boolean }) {
   return (
     <Panel>
       <PanelHeader eyebrow="Mobile app" title="How it is tested" />
       <div className="space-y-2 px-3.5 py-3 text-xs text-fg-muted">
         <p>
-          This target is an Android app. Each build you upload is analysed here — never installed or
-          run — and what is found is filed below with this target's findings. Where MobSF, the
-          decompilers and the AI review are set up, they follow the built-in checks in the background.
+          This target is an {ios ? "iOS" : "Android"} app. Each build you upload is analysed here — never
+          installed or run — and what is found is filed below with this target's findings.{" "}
+          {ios
+            ? "Where MobSF and the AI review are set up, they follow the built-in checks in the background. An iOS app is not decompiled: an executable still encrypted by the App Store cannot be read, so upload the build your team made."
+            : "Where MobSF, the decompilers and the AI review are set up, they follow the built-in checks in the background."}
         </p>
         <p>
           Nothing is sent over the network for it, so there is no ownership check, authorization gate,
