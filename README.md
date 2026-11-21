@@ -909,6 +909,18 @@ approved scan, a schedule) is checked again when it starts.
     ASP.NET) holding a marker and one multiplication, sent to an upload form
     and asked for again. The files stay on the target; the stage names them.
 
+  A form is sent as its page has it and as a browser sends it
+  (`scanning/forms.py`, shared with the input tests): the boxes the page
+  ticks and no others, the option a list shows as chosen, the text in a text
+  area, the button it is sent with; the cookies its page set, the page it
+  comes from (`Referer`) and the site (`Origin`), in the page's encoding.
+  One field holds what the class writes; a text field the page leaves empty
+  is filled with something of its kind, and a field no visitor sees is left
+  as it is. An application that guards its forms against forged requests, or
+  catches robots with a hidden field, would otherwise refuse the form before
+  it read the value under test — and a form sent with every box ticked
+  changes more than the field that is attacked.
+
   A form or link named for what sending it does (`/account/delete`,
   `/cart/add`) and a form with a password that is not a login are left alone,
   and the stage says so. The classes read and remove no data, but they are

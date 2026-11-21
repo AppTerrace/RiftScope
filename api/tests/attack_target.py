@@ -21,7 +21,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 INDEX = """<!doctype html><html><head><title>Shop</title></head><body>
 <h1>Shop</h1>
@@ -55,6 +55,30 @@ INDEX = """<!doctype html><html><head><title>Shop</title></head><body>
 <a href="/login">Sign in</a>
 </body></html>"""
 
+# A page by itself (the classes are pointed at it): a form that keeps what it
+# is sent, written the way pages write forms — a box that is ticked and one
+# that is not, a choice that is not the list's first, text of two lines, a
+# field no visitor sees (whoever fills it in is taken for a robot), a field
+# the page disables, and a button with a name.
+PREFERENCES = """<!doctype html><html><head><title>Preferences</title></head><body>
+<h1>Preferences</h1>
+<form action="/preferences" method="post">
+  <input type="hidden" name="csrf_token" value="t0k3n">
+  <input type="text" name="nick" value="ada">
+  <label><input type="checkbox" name="newsletter" value="1"> Newsletter</label>
+  <label><input type="checkbox" name="digest" value="1" checked> Weekly digest</label>
+  <label><input type="radio" name="theme" value="light"> Light</label>
+  <label><input type="radio" name="theme" value="dark" checked> Dark</label>
+  <select name="lang"><option value="en">English</option>
+    <option value="id" selected>Indonesia</option></select>
+  <textarea name="about">Line one
+Line two</textarea>
+  <div style="display:none"><input type="text" name="website"></div>
+  <input type="text" name="frozen" value="x" disabled>
+  <button name="save" value="yes">Save</button>
+</form>
+</body></html>"""
+
 
 @dataclass
 class Target:
@@ -70,6 +94,10 @@ class Target:
     uploads: str = "run"
     # Whether an upload that calls itself a picture is taken whatever its name.
     trusts_mime: bool = False
+    # Whether a request that changes something must say it comes from this
+    # site's own pages (``Origin`` and ``Referer``), as a framework's guard
+    # against forged requests asks.
+    checks_origin: bool = False
     # ── what happened ──
     requests: list[tuple[str, str]] = field(default_factory=list)
     deleted: int = 0
@@ -78,6 +106,11 @@ class Target:
     files: dict[str, bytes] = field(default_factory=dict)
     failed_logins: int = 0
     tokens: dict[str, str] = field(default_factory=dict)
+    forged: int = 0  # requests refused for not coming from this site
+    trapped: int = 0  # …and submissions that filled in the field no visitor sees
+    # What /preferences was sent, each time, and where each POST said it came from.
+    preferences: list[list[tuple[str, str]]] = field(default_factory=list)
+    came_from: list[tuple[str, str, str]] = field(default_factory=list)
     port: int = 0
 
     @property
@@ -143,6 +176,8 @@ def _handler(target: Target) -> type[http.server.BaseHTTPRequestHandler]:
             path = parts.path
             if path == "/":
                 return self._answer(200, INDEX)
+            if path == "/preferences":
+                return self._answer(200, PREFERENCES)
             if path == "/item":  # a number pasted into the query
                 rows = self._rows(f"SELECT name FROM items WHERE id = {qs.get('id', '')}")  # noqa: S608
                 return None if rows is None else self._page(f"<ul>\n{rows}\n</ul>")
@@ -191,9 +226,22 @@ def _handler(target: Target) -> type[http.server.BaseHTTPRequestHandler]:
             raw = self.rfile.read(length)
             target.requests.append(("POST", self.path))
             path = parts.path
+            origin, referer = self.headers.get("Origin", ""), self.headers.get("Referer", "")
+            target.came_from.append((path, origin, referer))
+            if target.checks_origin and not (
+                origin == target.url and referer.startswith(target.url + "/")
+            ):
+                target.forged += 1
+                return self._page("<p>Forged request</p>", 403)
             if path == "/upload":
                 return self._upload(raw)
             form = {k: v[0] for k, v in parse_qs(raw.decode(), keep_blank_values=True).items()}
+            if path == "/preferences":
+                target.preferences.append(parse_qsl(raw.decode(), keep_blank_values=True))
+                if form.get("website"):
+                    target.trapped += 1  # a robot: thanked, and nothing is kept
+                    return self._page("<p>Thanks</p>")
+                return self._page("<p>Saved</p>")
             if path == "/lookup":  # a value handed to a shell, its output shown
                 out = self._shell(f"echo looking up {form.get('host', '')}")
                 return self._page(f"<pre>{html.escape(out)}</pre>")

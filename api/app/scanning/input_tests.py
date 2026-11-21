@@ -99,7 +99,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, Severity
-from app.scanning import markup, pattern_safety, reflection
+from app.scanning import forms, markup, pattern_safety, reflection
 from app.scanning.actions import action_word
 from app.scanning.crawl import path_template
 from app.scanning.inputs import SUBMIT_HTTP, InputEntry
@@ -112,7 +112,6 @@ from app.scanning.transport import (
     ScanHalted,
     ScopedHttpClient,
     ScopedResponse,
-    body_encoding,
     url_port,
 )
 from app.urls import endpoint_identity
@@ -776,10 +775,6 @@ def for_destructive(plan: dict[str, Any], destructive: bool) -> dict[str, Any]:
 
 # ── Sending a form ───────────────────────────────────────────────────────────
 
-_FORM_TYPE = "application/x-www-form-urlencoded"
-# Controls a browser does not send.
-_NOT_SENT = frozenset({"file", "image", "reset", "button"})
-_CHOICES = frozenset({"checkbox", "radio"})
 # What a page carries when a form on it asks its visitor to prove they are one.
 _CAPTCHA = re.compile(
     r"g-recaptcha|grecaptcha|h-captcha|hcaptcha|cf-turnstile|data-sitekey|"
@@ -800,19 +795,6 @@ NOT_SENT = "not_sent"
 
 
 @dataclass
-class _Item:
-    """One control of a form as its page has it now."""
-
-    control: markup.Control
-    # What a browser sends for it as the page stands — one value, or each
-    # option chosen in a list that takes several — and whether it sends
-    # anything at all: not for a box that is not ticked, nor for such a list
-    # with nothing chosen.
-    values: list[str]
-    on: bool = True
-
-
-@dataclass
 class _LiveForm:
     """A form as its page has it now."""
 
@@ -820,7 +802,7 @@ class _LiveForm:
     method: str
     action: str
     # Its controls a browser sends — named, not disabled — in page order.
-    items: list[_Item]
+    items: list[forms.Item]
     controls: dict[str, markup.Control]
     # The button it is sent with, when that one has a name.
     button: tuple[str, str] | None = None
@@ -895,22 +877,6 @@ def _action_word(url: str) -> str | None:
         return None
 
 
-def _header_safe(value: str) -> bool:
-    return bool(value) and all(32 < ord(c) < 127 for c in value)
-
-
-def _cookie_pairs(resp: ScopedResponse | None) -> dict[str, str]:
-    """The cookies an answer set, by name."""
-    pairs: dict[str, str] = {}
-    if resp is None:
-        return pairs
-    for line in resp.headers.get("set-cookie", "").split("\n")[:50]:
-        name, sep, value = line.split(";", 1)[0].strip().partition("=")
-        if sep and name and _header_safe(name) and all(32 < ord(c) < 127 for c in value):
-            pairs[name] = value
-    return pairs
-
-
 def _origin(url: str) -> tuple[str, str, int] | None:
     try:
         parts = urlsplit(url)
@@ -925,37 +891,6 @@ def _same_place(a: str, b: str) -> bool:
     except ValueError:
         return False
     return _origin(a) == _origin(b) and (pa.path or "/") == (pb.path or "/")
-
-
-def _as_a_browser(live: _LiveForm, jar: dict[str, str], *, post: bool) -> dict[str, str]:
-    """The headers a browser sends with this form: the page's cookies, the
-    page it was sent from and — with a POST — the site it was sent from.
-    Without the last two, an application that guards its forms against
-    requests forged from other sites refuses the form before it reads it."""
-    headers: dict[str, str] = {}
-    if post:
-        headers["Content-Type"] = _FORM_TYPE
-    if jar:
-        headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in jar.items())
-    try:
-        parts = urlsplit(live.page)
-        scheme = parts.scheme.lower()
-        host = parts.hostname or ""
-        if ":" in host:
-            host = f"[{host}]"
-        # Without the port a scheme implies, and without a user name: as a
-        # browser writes the site a request comes from.
-        if parts.port and parts.port != {"http": 80, "https": 443}.get(scheme):
-            host = f"{host}:{parts.port}"
-        site = f"{scheme}://{host}"
-        referer = urlunsplit((scheme, host, parts.path or "/", parts.query, ""))
-    except ValueError:
-        return headers
-    if _header_safe(referer):
-        headers["Referer"] = referer
-    if post and _header_safe(site):
-        headers["Origin"] = site
-    return headers
 
 
 def _method_of(form: markup.Form) -> str | None:
@@ -976,18 +911,6 @@ def _target(base: str, action: str, page: str) -> str | None:
         return None
 
 
-def _lines(text: str) -> str:
-    """A text area's text as a browser sends it: its line breaks as CR LF."""
-    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
-
-
-def _form_charset(resp: ScopedResponse) -> str:
-    """The encoding a browser sends a form on this page in: the page's own
-    (the one its body was read with), UTF-8 for a page in any of Unicode's."""
-    name = body_encoding(resp.headers)
-    return "utf-8" if name.startswith(("utf", "ascii")) else name
-
-
 def _live_form(client: ScopedHttpClient, page: str, method: str, action: str) -> _LiveForm | None:
     """The form that sends to ``action`` by ``method``, as ``page`` has it
     now, or None when the page does not show it (any more)."""
@@ -1002,20 +925,7 @@ def _live_form(client: ScopedHttpClient, page: str, method: str, action: str) ->
         target = _target(base, form.action, page)
         if target is None or _method_of(form) != method or not _same_place(target, action):
             continue
-        items: list[_Item] = []
-        for c in form.controls:
-            # A browser sends nothing for a control without a name, nor for
-            # one the page disables. (A file is not sent here at all.)
-            if not c.name or c.disabled or c.kind == "file":
-                continue
-            if c.kind in _CHOICES:
-                items.append(_Item(c, [c.value or "on"], c.checked))
-            elif c.tag == "select" and c.multiple:
-                items.append(_Item(c, list(c.selected), bool(c.selected)))
-            elif c.tag == "textarea":
-                items.append(_Item(c, [_lines(c.value)]))
-            else:
-                items.append(_Item(c, [c.value]))
+        items = forms.items(form)
         unsure = ""
         if form.cut or not (form.closed or doc.ended):
             # Not this form's every field was seen: sent back, it would go
@@ -1024,7 +934,7 @@ def _live_form(client: ScopedHttpClient, page: str, method: str, action: str) ->
             unsure = "its page was not read to its end"
         elif any("\ufffd" in v for item in items for v in item.values):
             unsure = "its page holds text that could not be read as it was written"
-        cookies = _cookie_pairs(resp)
+        cookies = forms.cookie_pairs(resp)
         return _LiveForm(
             page=page,
             method=method,
@@ -1039,23 +949,10 @@ def _live_form(client: ScopedHttpClient, page: str, method: str, action: str) ->
             captcha=method == "POST" and _CAPTCHA.search(resp.text) is not None,
             renews=bool(cookies)
             or any(i.control.kind == "hidden" and any(i.values) for i in items),
-            charset=_form_charset(resp),
+            charset=forms.page_charset(resp),
             unsure=unsure,
         )
     return None
-
-
-# What a box is called that a visitor ticks to be let through at all: the
-# page's terms, in the languages its refusals are read in.
-_CONSENT = re.compile(
-    r"agree|accept|terms|consent|privacy|polic[yi]|gdpr|\btos\b|setuju|syarat|ketentuan|"
-    r"conditions|akzeptier|zustimm|acepto|aceito|accepte|acuerdo",
-    re.I,
-)
-
-
-def _consent(control: markup.Control) -> bool:
-    return _CONSENT.search(f"{control.name} {control.id} {control.label}") is not None
 
 
 def _holds_values(live: _LiveForm) -> bool:
@@ -1071,7 +968,7 @@ def _holds_values(live: _LiveForm) -> bool:
             if c.name == "_method" and "".join(item.values).lower() in ("put", "patch"):
                 return True
         elif (
-            c.kind not in _CHOICES
+            c.kind not in forms.CHOICES
             and c.kind != "password"
             and c.tag != "select"
             and not c.concealed
@@ -1080,14 +977,6 @@ def _holds_values(live: _LiveForm) -> bool:
         ):
             return True
     return False
-
-
-def _pages_own(control: markup.Control, conceal: frozenset[str]) -> bool:
-    """Whether a field is the page's, not its visitor's, to fill in: a hidden
-    one, a read-only one, one the page keeps from its visitor."""
-    return (
-        control.kind == "hidden" or control.concealed or control.readonly or control.name in conceal
-    )
 
 
 # What a field is called that holds a secret its page does not show again: an
@@ -1114,11 +1003,11 @@ def _same_values(first: _LiveForm, now: _LiveForm, conceal: frozenset[str]) -> b
     return all(
         (was.on, was.values) == (item.on, item.values)
         for was, item in zip(began, now.items, strict=True)
-        if not _pages_own(item.control, conceal)
+        if not forms.pages_own(item.control, conceal)
     )
 
 
-def _as_first_read(first: _LiveForm | None, live: _LiveForm) -> list[_Item] | None:
+def _as_first_read(first: _LiveForm | None, live: _LiveForm) -> list[forms.Item] | None:
     """The controls of a form as its page had them when it was first read —
     where a later reading still shows the same controls, one for one."""
     if first is None:
@@ -1162,9 +1051,9 @@ def _filled(
     if the page had always shown it."""
     password = f"Rs-{secrets.token_urlsafe(9)}9!"
     began = _as_first_read(first, live)
-    states: list[tuple[_Item, list[str], bool, bool]] = []
+    states: list[tuple[forms.Item, list[str], bool, bool]] = []
     for at, item in enumerate(live.items):
-        own = _pages_own(item.control, conceal)
+        own = forms.pages_own(item.control, conceal)
         was = item if own or began is None else began[at]
         states.append((item, list(was.values), was.on, own))
     # Of a group of radio buttons with none chosen, the first — where the page
@@ -1187,7 +1076,7 @@ def _filled(
         if own:
             pass
         elif c.kind == "checkbox":
-            on = on or c.required or (not spare and _consent(c))
+            on = on or c.required or (not spare and forms.consent(c))
         elif c.kind == "radio":
             on = on or at in chosen
         elif c.kind == "password":
@@ -1228,7 +1117,7 @@ def _broken(
 def _encoded(live: _LiveForm, fields: list[tuple[str, str]]) -> str:
     """The fields as a browser writes them: in the encoding of the form's
     page, a character that encoding lacks as a numeric reference."""
-    return urlencode(fields, encoding=live.charset, errors="xmlcharrefreplace")
+    return forms.encoded(fields, live.charset)
 
 
 def _submit(
@@ -1242,13 +1131,13 @@ def _submit(
         parts = urlsplit(live.action)
         query = _encoded(live, fields)
         url = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, ""))
-        first = _send(client, "GET", url, _as_a_browser(live, jar, post=False))
+        first = _send(client, "GET", url, forms.browser_headers(live.page, jar, post=False))
     else:
         first = _send(
             client,
             "POST",
             live.action,
-            _as_a_browser(live, jar, post=True),
+            forms.browser_headers(live.page, jar, post=True),
             _encoded(live, fields).encode(),
         )
     if first is None:
@@ -1268,8 +1157,8 @@ def _submit(
             led_to = f"{where.scheme}://{where.netloc}{path_template(where.path or '/')}"
             break
         led_to = path_template(where.path or "/")
-        jar.update(_cookie_pairs(resp))
-        nxt = _send(client, "GET", target, _as_a_browser(live, jar, post=False))
+        jar.update(forms.cookie_pairs(resp))
+        nxt = _send(client, "GET", target, forms.browser_headers(live.page, jar, post=False))
         if nxt is None:
             break
         resp = nxt
@@ -1640,7 +1529,7 @@ def _put_back(
     fields, _unsure, _spared = _filled(
         now, samples, conceal, no_password=True, spare=True, first=live
     )
-    headers = _as_a_browser(now, dict(now.cookies), post=True)
+    headers = forms.browser_headers(now.page, now.cookies, post=True)
     resp = _send(client, "POST", now.action, headers, _encoded(now, fields).encode())
     if resp is None:
         return "the request was refused by the scan's policy or went unanswered"

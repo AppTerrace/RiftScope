@@ -183,8 +183,12 @@ shows that a weakness is there and nothing that reads or removes data. They
 are not without effect — a form is sent many times, a login is sent wrong
 passwords, uploaded files stay — and the plan says so to whoever approves it;
 what a class left on the target or left alone (a form named for deleting) is
-in its stage's detail. With both keys Nuclei also
-runs the templates that send POST, PUT, PATCH or DELETE and those marked
+in its stage's detail. A form is sent as its page has it and as a browser
+sends it (`api/app/scanning/forms.py`, which the input tests share): the
+boxes the page ticks, the options it shows as chosen, its text areas' text
+and the button it is sent with, with the page's cookies, `Origin` and
+`Referer` — one field holding what the class writes. With both keys Nuclei
+also runs the templates that send POST, PUT, PATCH or DELETE and those marked
 `intrusive`.
 
 A scan that is scoped to approved functions — a Focus scan, as of the paths
