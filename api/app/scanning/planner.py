@@ -37,6 +37,7 @@ from app.scanning import (
     api_objects,
     api_properties,
     attacks,
+    dom_xss,
     flows,
     focus,
     graphql_check,
@@ -305,8 +306,9 @@ def estimate_requests(
         if render:
             total += crawl_pages * rendering.MAX_REQUESTS_PER_PAGE  # what each page asks for
             if TestClass.INPUT_REFLECTION in present:
-                # The browser is asked whether a reflection it finds runs.
-                total += xss_confirm.request_bound()
+                # The browser is asked whether a reflection it finds runs, and
+                # whether a page's own script writes a parameter as markup.
+                total += xss_confirm.request_bound() + dom_xss.request_bound()
         total += per_url * crawl_pages  # the per-page checks on what it found
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
         total += probes * crawling.MAX_PARAMS_PER_PAGE * crawl_pages  # discovered parameters
@@ -1107,6 +1109,13 @@ def build_plan(
                 f"{xss_confirm.MAX_FINDINGS} reflections the page is loaded with a script in "
                 "the parameter (a few variations) to see whether it runs. The script sets one "
                 "variable in the scanner's own browser; nothing is stored on the target"
+            )
+            notes.append(
+                "Markup a page's own script writes (DOM-based XSS) is looked for there too: "
+                f"up to {dom_xss.MAX_PAGES} pages are loaded with a script in a parameter the "
+                f"crawl saw them take ({dom_xss.MAX_PARAMS} parameters a page, "
+                f"{dom_xss.VARIATIONS} variations), to see whether the page's script writes "
+                "it into the document. GET only, in the scanner's own browser"
             )
     elif render and run_crawl:
         notes.append("Crawl: pages are not rendered — no browser is installed on this host")

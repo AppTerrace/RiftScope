@@ -144,8 +144,14 @@ def test_rendering_is_planned_with_a_crawl_where_a_browser_is(make_target) -> No
     # Each page may ask for a bounded number of requests of its own, and the
     # browser is asked whether a reflection the scan finds runs.
     assert any(n.startswith("Reflected XSS is confirmed in that browser") for n in plan.notes)
+    # …and whether a page's own script writes a parameter into the page.
+    from app.scanning import dom_xss
+
+    assert any(n.startswith("Markup a page's own script writes") for n in plan.notes)
     assert plan.estimated_requests == plain.estimated_requests + (
-        plan.crawl_max_pages * render.MAX_REQUESTS_PER_PAGE + xss_confirm.request_bound()
+        plan.crawl_max_pages * render.MAX_REQUESTS_PER_PAGE
+        + xss_confirm.request_bound()
+        + dom_xss.request_bound()
     )
     # Without the reflection check there is nothing to confirm.
     headers_only = build_plan(
@@ -233,6 +239,33 @@ def spa():
                 body = json.dumps({"user": "bob", "items": [1, 2]})
             elif parts.path == "/old-items":
                 code, extra = 302, {"Location": "/api/items?page=2&legacy=1"}
+            elif parts.path.startswith("/dom/"):
+                # Pages whose own script takes a value from the address. The
+                # server writes nothing of it back, whatever it is.
+                read = "new URLSearchParams(location.search).get('v') || ''"
+                ctype = "text/html"
+                if parts.path == "/dom/write":  # as a language picker does it
+                    body = (
+                        "<html><form><select name=v><script>var v = " + read + ";"
+                        'document.write("<option value=\'" + v + "\'>" + v + "</option>");'
+                        "</script><option>English</option></select></form></html>"
+                    )
+                elif parts.path == "/dom/inner":
+                    body = (
+                        "<html><div id=o></div><script>"
+                        "document.getElementById('o').innerHTML = " + read + ";</script></html>"
+                    )
+                elif parts.path == "/dom/guarded":  # the same, under a policy
+                    body = (
+                        "<html><div id=o></div><script nonce=n1>"
+                        "document.getElementById('o').innerHTML = " + read + ";</script></html>"
+                    )
+                    extra = {"Content-Security-Policy": "script-src 'nonce-n1'"}
+                else:  # /dom/text: written as text, which is all it is
+                    body = (
+                        "<html><div id=o></div><script>"
+                        "document.getElementById('o').textContent = " + read + ";</script></html>"
+                    )
             elif parts.path == "/api/greet":
                 import re
 
@@ -431,6 +464,48 @@ def test_a_script_placed_in_a_parameter_is_seen_to_run_or_not(spa, browser) -> N
     assert not_confirmed.title.startswith("Unescaped reflection")
     assert "Not confirmed in a browser: 5 variation(s)" in not_confirmed.evidence
     assert "not the same as safe" in not_confirmed.evidence
+
+
+def test_markup_a_pages_own_script_writes_is_seen_in_the_browser(spa, browser) -> None:
+    """The server writes nothing of the value back, so the reflection check
+    has nothing to read: only a browser sees what the page's script does."""
+    from app.scanning import dom_xss
+
+    client = _scan_client(spa)
+    renderer = browser(client, spa.url + "/")
+    found = {}
+    for page in ("write", "inner", "text", "guarded"):
+        url = f"{spa.url}/dom/{page}?v=English"
+        found[page] = list(dom_xss.check(renderer, url, dom_xss.parameters(url, (), set())))
+    # Written with document.write, and set as innerHTML: each ran a script.
+    [wrote], [inner] = found["write"], found["inner"]
+    assert wrote.title == "Page's own script writes parameter 'v' into the page as markup"
+    assert (wrote.cwe, wrote.endpoint, wrote.param) == ("CWE-79", "/dom/write", "v")
+    assert wrote.confidence == Confidence.HIGH and wrote.test_class == "input_reflection"
+    assert "document.write" in wrote.evidence and "innerHTML" in inner.evidence
+    assert "The server does not write the value back" in wrote.description
+    # Written as text, or under a policy that runs no inline script: nothing,
+    # after every variation was loaded.
+    assert found["text"] == [] and found["guarded"] == []
+    # Each load was a GET of the page, asked of the scan's client.
+    assert {r.method for r in client.records} == {"GET"} and all(r.allowed for r in client.records)
+    assert {urlsplit(r.url).path for r in client.records} == {
+        "/dom/write",
+        "/dom/inner",
+        "/dom/text",
+        "/dom/guarded",
+    }
+    assert renderer.stats.confirm_loads <= 4 * dom_xss.VARIATIONS
+
+    # Which parameters are asked about: the page's own first, then what the
+    # crawl saw it take; not one a reflection was found in; two at most.
+    names = dom_xss.parameters("http://t/p?a=1&b=2", ("c", "a"), set())
+    assert names == ["a", "b"]
+    assert dom_xss.parameters("http://t/p?a=1", ("c", "d"), {"a"}) == ["c", "d"]
+    assert dom_xss.parameters("http://t/p", (), set()) == []
+    assert dom_xss.request_bound() == (
+        dom_xss.MAX_PAGES * dom_xss.MAX_PARAMS * dom_xss.VARIATIONS * render.MAX_CONFIRM_REQUESTS
+    )
 
 
 def test_a_page_is_held_to_the_scans_request_budget(spa, browser) -> None:

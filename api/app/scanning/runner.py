@@ -88,6 +88,7 @@ from app.scanning import (
     cve_feed,
     cvss4,
     destructive,
+    dom_xss,
     engines,
     exchanges,
     flows,
@@ -1490,6 +1491,29 @@ def _run_scan(
         except Exception:
             log.exception("confirming a reflection failed in scan %s", scan_id)
 
+    # Pages the browser was asked whether their own script writes a
+    # parameter as markup (dom_xss.py), in this run.
+    dom_pages = 0
+
+    def dom_xss_of(page_url: str, found: tuple[str, ...], settled: set[str]) -> None:
+        """Where the crawl rendered pages, its browser is asked about the
+        parameters the crawl saw the page take and no reflection was found
+        in: a halt or a spent budget ends the asking."""
+        nonlocal dom_pages
+        if renderer is None or not renderer.alive or dom_pages >= dom_xss.MAX_PAGES:
+            return
+        names = dom_xss.parameters(page_url, found, settled)
+        if not names:
+            return
+        dom_pages += 1
+        try:
+            for rf in dom_xss.check(renderer, page_url, names):
+                keep(rf)
+        except (ScanHalted, RequestBudgetExhausted):
+            raise
+        except Exception:
+            log.exception("asking the browser about a page's script failed in scan %s", scan_id)
+
     def run_baseline(tc: TestClass) -> None:
         given = pages_given.setdefault(tc.value, [])
         base_ctx = context_for(urlsplit(target.base_url).path or "/")
@@ -1515,9 +1539,16 @@ def _run_scan(
         # function to trace to.
         for page in crawler.checkable() if crawler is not None else ():
             given.append(page.url)
+            reflected: set[str] = set()
             for rf in checks.iter_check(tc, client, page.url, context_for(page.path)):
                 keep(rf)
                 confirm_xss(rf, page.url)
+                if rf.cwe == "CWE-79":
+                    reflected.add(rf.param)
+            if tc == TestClass.INPUT_REFLECTION:
+                # …and what the server does not write back, the page's own
+                # script may: asked of the browser, where there is one.
+                dom_xss_of(page.url, tuple(page.params), reflected)
         if tc == TestClass.INPUT_REFLECTION and renderer is not None:
             # The browser was kept for this check; nothing after it needs one.
             renderer.close()
