@@ -290,3 +290,60 @@ def test_a_token_is_read_without_anything_being_sent() -> None:
     # Every secret of the list is one the check finds.
     for secret in session_checks.WELL_KNOWN_SECRETS:
         assert session_checks.signed_with(_token({"a": 1}, secret), "HS256") == secret
+
+
+def _given(user: str, password: str) -> Account:
+    """An account as a target was set up with it: its login, never sent."""
+    spec = build_auth_spec(
+        kind=TargetAuthKind.FORM,
+        config={
+            "login_url": "http://t.example/login.php",
+            "login_method": "POST",
+            "login_format": "form",
+            "username_field": "username",
+            "password_field": "password",
+            "username": user,
+            "prefetch_login": True,
+            "extra_fields": {},
+        },
+        secret={"password": password},
+    )
+    return Account("primary", 100, AuthSession(spec, "http://t.example"), own=True, name=user)
+
+
+def test_an_account_given_with_a_default_password_is_said_without_a_request() -> None:
+    """The default sign-ins are never guessed at for the run's own accounts,
+    so an administrator set up as admin/password went unreported: the one
+    default pair the run knew to be accepted."""
+    found = session_checks._default_sign_in(_given("Admin", "password"), "/login.php")
+    assert found is not None and found.title == "Account signs in with a default password"
+    assert (found.cwe, found.severity, found.confidence) == (
+        "CWE-1392",
+        Severity.HIGH,
+        Confidence.HIGH,
+    )
+    assert (found.endpoint, found.param) == ("/login.php", "username")
+    CVSS3(found.cvss_vector)
+    # The user name is said; the password is not, anywhere.
+    said = found.title + found.description + found.evidence + found.remediation
+    assert "'Admin'" in said and "password that is on the list" in found.evidence
+    assert "'password'" not in said and "admin/password" not in said
+    # A user name that is its own password is one too.
+    same = session_checks._default_sign_in(_given("svc-reports", "SVC-Reports"), "/login")
+    assert same is not None and "its own user name as its password" in same.description
+    # A password of the list under another name is not a default pair; nor is
+    # an account with a password of its own.
+    assert session_checks._default_sign_in(_given("alice", "password"), "/login") is None
+    assert session_checks._default_sign_in(_given("admin", "Vq7-long-and-odd"), "/login") is None
+    # An account with no login of its own (a pasted cookie) says nothing.
+    cookie = AuthSession(
+        build_auth_spec(kind=TargetAuthKind.COOKIE, config={}, secret={"cookie": "sid=1"}),
+        "http://t.example",
+    )
+    assert session_checks._default_sign_in(Account("c", 10, cookie), "/") is None
+
+
+def test_a_run_reports_the_default_sign_in_of_an_account_it_was_given() -> None:
+    with serving() as shop:
+        found, gaps, limits = _run(shop, "alice")
+        assert "Account signs in with a default password" not in {f.title for f in found}
