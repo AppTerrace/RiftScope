@@ -1521,6 +1521,32 @@ def _run_scan(
             before = client.request_count
             gaps_before = len(check_ctx.gaps)
             limits_before = len(check_ctx.limits)
+            if tc == TestClass.INPUT_VALIDATION and (
+                (allow_destructive and input_tests.script_forms_of(check_ctx.input_tests))
+                or input_tests.asks_browser(check_ctx.input_tests)
+            ):
+                # Forms a page's script sends, and rules only a page's script
+                # knows: a browser to see what the script sends, and what it
+                # refuses (it sends none of it), for this check alone. One
+                # that does not start costs those tests, which then say so,
+                # and nothing else.
+                form_browser = render.Renderer(
+                    client,
+                    target.base_url,
+                    user_agent=user_agent,
+                    verify_tls=not tsettings.accept_invalid_certificate,
+                    halt_check=halted_now,
+                    request_timeout=timeout,
+                )
+                cleanup.callback(form_browser.close)
+                try:
+                    form_browser.start()
+                    check_ctx.browser.append(form_browser)
+                except render.RenderUnavailable as e:
+                    check_ctx.gaps.append(
+                        "forms a page's script sends, and rules only a page's script "
+                        f"knows, were not tested: the scan's browser did not start ({str(e)[:200]})"
+                    )
             try:
                 run_baseline(tc)
                 finished.add(tc.value)

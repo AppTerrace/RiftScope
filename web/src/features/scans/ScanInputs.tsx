@@ -227,6 +227,17 @@ export function InputTestResults({ scan }: { scan: Scan }) {
                     </>
                   )}
                   {c.why}
+                  {c.page_says !== undefined && (
+                    <>
+                      {" "}
+                      · the page itself refuses it
+                      {c.page_says ? (
+                        <>
+                          : <span className="text-fg-muted">“{c.page_says}”</span>
+                        </>
+                      ) : null}
+                    </>
+                  )}
                 </div>
               </li>
             );

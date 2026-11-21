@@ -351,7 +351,8 @@ CATALOG: tuple[Item, ...] = (
     # ── Business logic ───────────────────────────────────────────────────────
     _w(
         "BUSL-01",
-        *(_i(kind) for kind in (*_STATED_RULES, *_BY_PURPOSE)),
+        # …with the rules only a page's script knows, where a scan could ask.
+        *(_i(kind) for kind in (*_STATED_RULES, *_BY_PURPOSE, *input_tests.ASKED_TESTS)),
         cwes=("CWE-602", "CWE-1284"),
     ),
     _w("BUSL-02", *(_i(kind) for kind in input_tests.KEPT_TESTS), cwes=("CWE-472",)),

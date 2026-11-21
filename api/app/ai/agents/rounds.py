@@ -490,6 +490,7 @@ class RoundDesignerAgent(Agent):
                     "page": f.page,
                     "fields": list(f.fields[:15]),
                     "tests": f.tests,
+                    **({"script": True} if f.script else {}),
                 }
                 for ref, f in g.forms.items()
                 if all_forms or ref in form_refs
@@ -543,7 +544,7 @@ class RoundDesignerAgent(Agent):
             or (
                 g.situation.destructive
                 and families.INPUTS in kinds
-                and any(f["method"] == "POST" for f in forms)
+                and any(f["method"] == "POST" or f.get("script") for f in forms)
             ),
             "not_available": [
                 {"family": key, "title": families.FAMILIES[key].title, "reason": why}

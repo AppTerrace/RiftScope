@@ -383,6 +383,10 @@ export const INPUT_TEST: Record<string, string> = {
   nul_byte: "NUL byte",
   duplicate_parameter: "Sent twice",
   array_parameter: "Sent as a list",
+  // Rules only the page's script knows: sent where the page refused them.
+  script_required: "Empty value, asked of the page",
+  script_too_short: "One character, asked of the page",
+  script_too_long: "300 characters, asked of the page",
   // A field the page keeps from its visitor, sent with another value.
   hidden_changed: "Hidden field changed",
   readonly_changed: "Read-only field changed",
@@ -417,7 +421,12 @@ export const INPUT_TEST_OUTCOME: Record<
 /** How an input can be tested. */
 export const INPUT_SUBMIT: Record<ScanInput["submit"], { label: string; hint: string }> = {
   http: { label: "form", hint: "Its form sends it: the engine can send it too" },
-  script: { label: "script", hint: "The page's own script sends it: the engine does not drive a page" },
+  script: {
+    label: "script",
+    hint:
+      "The page's own script sends it: tested where the project authorizes state-changing tests " +
+      "and the scanner has a browser to see what the script sends",
+  },
   elsewhere: { label: "other site", hint: "Its form sends it to another site: out of scope" },
 };
 

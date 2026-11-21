@@ -478,3 +478,56 @@ What makes an answer "the same page" is said in `access_matrix.py`: the
 owner's page is read twice, what the owner's home page has too is taken off,
 and the asker's answer must be served and hold four fifths of what is left —
 and an address that does not exist must not get it too.
+
+## 9. The browser as a witness: script rules and script-sent forms
+
+`api/app/scanning/render_page.cjs`, `api/app/scanning/render.py`,
+`api/app/scanning/script_forms.py`, `api/app/scanning/input_tests.py`
+
+The input tests send forms as a browser would. Two things a single-page
+application does are not in its markup: the rules its script enforces, and
+the request its script makes of a form. For both the scan's browser is asked
+— and for neither does it send anything. What reaches the target is sent by
+the scan's one client, as section 3 has it.
+
+```mermaid
+sequenceDiagram
+    participant E as Input tests
+    participant B as The scan's browser
+    participant C as The scan's one client
+    participant T as Target
+    Note over E,B: a form its page's script sends (both keys)
+    E->>B: capture(page, the engine's values, submit)
+    B->>C: may I GET the page, its scripts?
+    C->>T: GET (the scan's rules)
+    B-->>E: the request the script made — stopped in the browser
+    E->>C: that request, as captured
+    C->>T: POST / PUT / PATCH (state-changing: both keys)
+    Note over E,B: rules only a script knows
+    E->>B: probe(page, valid values, the test values)
+    loop each value
+        B->>B: type it, submit with every way out closed
+    end
+    B-->>E: the values the page refused, and what it said
+    loop each value the page refused
+        E->>C: the form with that value
+        C->>T: as any other test
+    end
+```
+
+| What | Holds |
+|---|---|
+| A page the browser loads | is asked of the scan's client request by request, as in a rendering crawl: same origin, GET only, excluded paths, rate, budget, kill switch |
+| A captured request | never leaves the browser: it is stopped where every request that is not a GET is. Only a description of it comes back |
+| Sending it | is the engine's, through `ScopedHttpClient`: to the target's own origin only, with the scan's session (never the browser's cookie), refused without the destructive authorization |
+| A probe | sends nothing at all: while a form is being submitted to see what its page does, every request the page makes is stopped (a GET too) and the browser's own submission is cancelled |
+| "The page refuses it" | means: with the valid values the page sent its form, with this value it did not, and with the valid values again it did. A page that stops sending altogether has told nothing, and nothing is concluded |
+| A value the page takes | is not sent for a script-rule test: there is no rule to ask the server to keep |
+| Which forms a script sends | a rendering crawl says: a form that names no address and that a script of its page listens to for being submitted. A capture that finds the browser sending it after all (by GET, to its own page) has it tested by GET |
+| A form answered with its own page | sent by GET to the page it is on and answered with that page as it stood: nothing shows the server reads it, and its rule tests are inconclusive, not "accepted" |
+| The plan | counts the browser's page loads and their requests, and says in words what the browser will do |
+
+Where each field of a captured request is, is found by value: the engine
+typed a value of its own into every field, and the place in the body holding
+it is that field's place. A field whose value is nowhere in the body — left
+out, or changed on the way — is not tested, and the result says so.

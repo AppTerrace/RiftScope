@@ -463,6 +463,10 @@ export interface InputTestCase {
   outcome: InputTestOutcome;
   why: string;
   status?: number;
+  /** What the page's own script said in refusing the value, where the scan's
+   *  browser saw it refuse ("" when it refused and said nothing). Absent when
+   *  it was not seen to. */
+  page_says?: string;
 }
 
 export interface ScanProgress {

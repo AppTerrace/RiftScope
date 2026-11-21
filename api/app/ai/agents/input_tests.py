@@ -94,10 +94,14 @@ _TEST_ORDER = {
             "exponent_number",
             "impossible_date",
             "required_empty",
+            # Rules only the page's script knows: sent where it refuses them.
+            "script_required",
             "pattern_mismatch",
             "wrong_type",
             "too_long",
             "too_short",
+            "script_too_long",
+            "script_too_short",
             "special_characters",
             "oversized",
             # How the application reads what it is sent: last, and the first
@@ -240,6 +244,12 @@ class _Gathered(AgentInput):
     masks, and an id a model cannot read is an answer nobody can place."""
 
     entries: dict[str, InputEntry] = field(default_factory=dict)
+    # Whether forms a page's script sends are among what can be tested
+    # (:func:`input_tests.scripted`).
+    scripted: bool = False
+    # Whether the scanner has a browser to ask a page what its script says
+    # of a value (:func:`input_tests.asking`).
+    asking: bool = False
 
 
 # A form's name as a block of the prompt is labelled with it: the path is the
@@ -251,7 +261,7 @@ def _form_of(entry: InputEntry) -> str:
     return f"{entry.form_method} {_LABEL_UNSAFE.sub('?', entry.path)[:100]}"
 
 
-def _shown(entry: InputEntry, ref: str) -> dict:
+def _shown(entry: InputEntry, ref: str, scripted: bool = False, asking: bool = False) -> dict:
     """One input as the model is shown it, under the id it answers with: its
     rules and the tests that apply."""
     rules = {
@@ -280,7 +290,7 @@ def _shown(entry: InputEntry, ref: str) -> dict:
         "label": entry.label,
         "placeholder": entry.placeholder,
         "rules": rules,
-        "tests": input_tests.applicable(entry),
+        "tests": input_tests.applicable(entry, scripted=scripted, asking=asking),
         # Whether a sample may be given: only a pattern is something the
         # engine's own valid value may fail to fit.
         "sample": "allowed" if entry.pattern else "not used",
@@ -326,6 +336,11 @@ class InputTestsAgent(Agent):
         "- impossible_date: 2023-02-31 in a date typed as text\n"
         "- unicode_text / nul_byte / duplicate_parameter / array_parameter: how the "
         "application reads what it is sent (one field of a form is usually enough)\n"
+        "Rules only the page's script would know (offered only where the scanner can ask "
+        "the page; each is sent only if the page's own script is seen to refuse it):\n"
+        "- script_required / script_too_short / script_too_long: an empty value, a single "
+        "character, 300 characters, in a field whose markup states no such rule — choose "
+        "them for fields a single-page application is likely to check in its script\n"
         "A field the page keeps from its visitor (type hidden, or readonly / disabled in "
         "its rules) has only these, which send it with another value of the same kind:\n"
         "- hidden_changed / readonly_changed / disabled_sent: choose them where the field "
@@ -370,7 +385,9 @@ class InputTestsAgent(Agent):
             )
         # On a target the scan signs in to, a password is not the engine's to
         # send: it would be set for the account the scan itself uses.
-        with_tests = input_tests.testable(entries, _signs_in(target))
+        scripted = input_tests.scripted(target)
+        asking = input_tests.asking()
+        with_tests = input_tests.testable(entries, _signs_in(target), scripted, asking)
         testable = [e for e in entries if e.key in with_tests]
         if not testable:
             ways = Counter(e.submit for e in entries)
@@ -380,6 +397,12 @@ class InputTestsAgent(Agent):
                 f"script, {ways.get(inputs.SUBMIT_ELSEWHERE, 0)} go to another site, and the "
                 "rest are hidden or disabled fields, or in a form that is left alone (a "
                 "login, an upload, one named for what it does)"
+                + (
+                    ""
+                    if scripted
+                    else ". A form its page's script sends is tested where the project "
+                    "authorizes destructive testing and the scanner has a browser"
+                )
             )
         settings = get_settings()
         counts: Counter[str] = Counter()
@@ -391,7 +414,10 @@ class InputTestsAgent(Agent):
         for ref, e in refs.items():
             by_form.setdefault(_form_of(e), []).append((ref, e))
         for form, members in by_form.items():
-            text = "\n".join(json.dumps(_shown(e, ref), ensure_ascii=False) for ref, e in members)
+            text = "\n".join(
+                json.dumps(_shown(e, ref, scripted, asking), ensure_ascii=False)
+                for ref, e in members
+            )
             r = redact(text, redact_pii=settings.ai_redact_pii)
             counts.update(r.hits)
             blocks.append((f"form {form}"[:120], r.text))
@@ -404,6 +430,10 @@ class InputTestsAgent(Agent):
             "forms": len(by_form),
             "post_forms_authorized": bool(project.allow_destructive),
             "signed_in_scan": _signs_in(target),
+            # Forms a page's script sends: tested through the scan's browser.
+            "script_forms": len(
+                {(e.form_method, e.form_action) for e in testable if input_tests.sent_by_script(e)}
+            ),
         }
         return _Gathered(
             subject_id=scan.id,
@@ -412,6 +442,8 @@ class InputTestsAgent(Agent):
             context=context,
             redaction=dict(counts),
             entries=refs,
+            scripted=scripted,
+            asking=asking,
         )
 
     # ── asking a model ───────────────────────────────────────────────────────
@@ -466,7 +498,11 @@ class InputTestsAgent(Agent):
         read_once: set[tuple[str, str]] = set()
         for ref, entry in entries.items():
             purpose, risk = _purpose(entry)
-            can = input_tests.applicable(entry)
+            can = input_tests.applicable(
+                entry,
+                scripted=getattr(inp, "scripted", False),
+                asking=getattr(inp, "asking", False),
+            )
             form = (entry.form_method, entry.form_action)
             if form in read_once:
                 can = [t for t in can if t not in _HOW_IT_IS_READ]
@@ -518,7 +554,11 @@ class InputTestsAgent(Agent):
                 dropped_inputs += 1
                 continue
             seen.add(entry.key)
-            can = input_tests.applicable(entry)
+            can = input_tests.applicable(
+                entry,
+                scripted=getattr(inp, "scripted", False),
+                asking=getattr(inp, "asking", False),
+            )
             asked = _list(raw.get("tests"))
             tests = [t for t in dict.fromkeys(t for t in asked if isinstance(t, str)) if t in can]
             dropped_tests += len(asked) - len(tests)
@@ -548,7 +588,11 @@ class InputTestsAgent(Agent):
                     "name": entry.name,
                     "label": entry.label or entry.placeholder,
                     "kind": entry.kind,
-                    "method": entry.form_method,
+                    # A form its page's script sends is never sent by GET.
+                    "method": "POST" if input_tests.sent_by_script(entry) else entry.form_method,
+                    **(
+                        {"sent_by": input_tests.SCRIPT} if input_tests.sent_by_script(entry) else {}
+                    ),
                     "action": entry.form_action,
                     "page": entry.page,
                     "path": entry.path,
@@ -658,7 +702,12 @@ class InputTestsAgent(Agent):
         except TargetNotActionable as e:
             raise AgentError(f"target is not actionable: {', '.join(e.reasons)}") from e
         plan_doc = plan_from_proposal(
-            proposal.proposed, inputs.stored(source), _signs_in(target), _crawled(source)
+            proposal.proposed,
+            inputs.stored(source),
+            _signs_in(target),
+            _crawled(source),
+            scripted=input_tests.scripted(target),
+            asking=input_tests.asking(),
         )
         if not plan_doc["forms"]:
             raise AgentError("this proposal has no test the engine can send")
@@ -792,6 +841,8 @@ def plan_from_proposal(
     inventory: list[InputEntry],
     signed_in: bool = False,
     pages: list[str] | tuple[str, ...] = (),
+    scripted: bool = False,
+    asking: bool = False,
 ) -> dict:
     """The input-test plan an approved proposal makes: its inputs grouped by
     the form that sends them, each test a case, read against the inventory
@@ -808,7 +859,7 @@ def plan_from_proposal(
     with those it found inputs on — are read again when the tests are done
     (``sweep``)."""
     entries = {e.key: e for e in inventory}
-    with_tests = input_tests.testable(inventory, signed_in)
+    with_tests = input_tests.testable(inventory, signed_in, scripted, asking)
     forms: dict[tuple[str, str], dict] = {}
     left_out: list[dict] = []
     for item in _list(proposed.get("inputs")):
@@ -832,6 +883,27 @@ def plan_from_proposal(
                 "page": entry.page,
                 "method": entry.form_method,
                 "action": entry.form_action,
+                # A form its page's script sends: the scan's browser is
+                # asked what the script sends, and the engine sends that.
+                # Never a GET, so both keys; found again on its page by
+                # the fields it holds.
+                **(
+                    {
+                        "method": "POST",
+                        "sent_by": input_tests.SCRIPT,
+                        "fields": sorted(
+                            {
+                                e.name
+                                for e in inventory
+                                if e.name
+                                and (e.form_method, e.form_action)
+                                == (entry.form_method, entry.form_action)
+                            }
+                        )[:60],
+                    }
+                    if input_tests.sent_by_script(entry)
+                    else {}
+                ),
                 "samples": {},
                 "purposes": {},
                 "conceal": sorted(
@@ -864,13 +936,20 @@ def plan_from_proposal(
             form["cases"].append(case)
     planned = [f for f in forms.values() if f["cases"]][: input_tests.MAX_FORMS]
     for form in planned:
-        if signed_in and form["method"] == "POST":
+        if signed_in and form["method"] == "POST" and not form.get("sent_by"):
             # A form that changes something for a signed-in visitor is also
             # sent as another site would send it (input_tests._forgery_tests).
             form["form_tests"] = [input_tests.FORGERY]
     return {
         "forms": planned,
         "left_out": left_out,
+        # Tests of rules only a page's script knows are in it: the run asks
+        # each such page, in the scan's browser, before it sends any of them.
+        **(
+            {"asks_page": True}
+            if any(input_tests.TESTS[c["test"]].asked for form in planned for c in form["cases"])
+            else {}
+        ),
         # The pages the scan found inputs on, read once more when the tests
         # are done: a value a form keeps is as often shown on another page.
         "sweep": list(dict.fromkeys([*pages, *(e.page for e in inventory if e.page)]))[

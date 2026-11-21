@@ -99,11 +99,11 @@ from typing import Any
 from urllib.parse import quote, quote_plus, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, Severity
-from app.scanning import forms, markup, pattern_safety, reflection
+from app.scanning import forms, markup, pattern_safety, reflection, script_forms
 from app.scanning import inputs as inventory
 from app.scanning.actions import action_word
 from app.scanning.crawl import path_template
-from app.scanning.inputs import SUBMIT_HTTP, InputEntry
+from app.scanning.inputs import SUBMIT_HTTP, SUBMIT_SCRIPT, InputEntry
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
     EgressDenied,
@@ -189,6 +189,9 @@ NO_SUCH_DAY = "2023-02-31"
 UNICODE = "Zoë 测试 😀 ñ"
 WITH_NUL = "rs\x00end"
 SECOND = "rs-second"
+# Long enough to be past what a page's script allows a name, a title or a
+# comment; short enough to be a value and not a load.
+SCRIPT_LONG_CHARS = 300
 AS_LIST = "rs-list"
 
 
@@ -233,6 +236,10 @@ class TestSpec:
     # one, a read-only one, one the page disables. A visitor's browser sends
     # what the page wrote; nothing holds a request to that.
     kept: bool = False
+    # Whether the rule is one only the page's script knows: the markup
+    # states none, so the scan's browser is asked whether the page refuses
+    # the value (:func:`_ask_page`), and it is sent only where it does.
+    asked: bool = False
 
 
 def _number(value: Any) -> Decimal | None:
@@ -553,6 +560,33 @@ TESTS: dict[str, TestSpec] = {
             validation=False,
             stated=False,
         ),
+        # Rules only the page's script knows. The markup states none, so the
+        # page is asked: each is sent only where the page refused the value.
+        TestSpec(
+            "script_required",
+            "an empty value",
+            "",
+            lambda e: (
+                not e.required
+                and e.tag != "select"
+                and e.kind in (_TEXTUAL | _NUMERIC | _DATES) - {"password"}
+            ),
+            asked=True,
+        ),
+        TestSpec(
+            "script_too_short",
+            "a single character",
+            "",
+            lambda e: e.minlength is None and e.kind in _FREE_TEXT | {"tel"},
+            asked=True,
+        ),
+        TestSpec(
+            "script_too_long",
+            f"a value of {SCRIPT_LONG_CHARS} characters",
+            "",
+            lambda e: e.maxlength is None and e.kind in _TEXTUAL - {"password"},
+            asked=True,
+        ),
         # A field the page keeps from its visitor, sent with another value.
         TestSpec(
             "hidden_changed",
@@ -586,6 +620,22 @@ TESTS: dict[str, TestSpec] = {
     )
 }
 KEPT_TESTS = tuple(kind for kind, spec in TESTS.items() if spec.kept)
+ASKED_TESTS = tuple(kind for kind, spec in TESTS.items() if spec.asked)
+
+
+def asks_page(spec: TestSpec) -> bool:
+    """Whether the page's own script has a say in what a test of this kind
+    means: a rule only the script knows, or a value the markup states no
+    rule against — which the script may refuse all the same. Where it does,
+    a server that takes the value has let a rule of its page be broken."""
+    return spec.asked or (spec.validation and not spec.stated and not spec.kept)
+
+
+def asking() -> bool:
+    """Whether this scanner can ask a page what its script says of a value:
+    it has a browser. (Asking sends nothing: render_page.cjs, ``probe``.)"""
+    return has_browser()
+
 
 # Tests of a form as a whole, not of one of its fields: whether it is taken
 # from somewhere other than its own page (:func:`_forgery_tests`). They are
@@ -601,7 +651,38 @@ FORM_TESTS: dict[str, str] = {
 FORGERY_PARAM = "anti-csrf-token"
 
 
-def applicable(entry: InputEntry, signed_in: bool = False) -> list[str]:
+SCRIPT = "script"
+
+
+def sent_by_script(entry: InputEntry) -> bool:
+    """Whether ``entry`` is a field of a form its page's script sends: named,
+    in a form, and not something a browser would send anywhere by itself.
+    Such a form is tested only where the scan has a browser to capture what
+    the script sends, and the authorization to send it (:func:`applicable`,
+    ``scripted``)."""
+    return entry.submit == SUBMIT_SCRIPT and bool(entry.name and entry.form_method)
+
+
+def scripted(target: Any) -> bool:
+    """Whether the forms of ``target`` that a page's script sends can be
+    tested: its project carries the destructive authorization — what such a
+    form's script sends is never a GET — and the scanner has a browser to
+    see what that is. (The scan's own key, and the license, are asked when a
+    plan is made, as for any form sent by POST.)"""
+    project = getattr(target, "project", None)
+    return bool(getattr(project, "allow_destructive", False)) and has_browser()
+
+
+def has_browser() -> bool:
+    """Whether this scanner has a browser for the input tests to ask."""
+    from app.scanning import render
+
+    return render.available()
+
+
+def applicable(
+    entry: InputEntry, signed_in: bool = False, scripted: bool = False, asking: bool = False
+) -> list[str]:
     """The tests of the catalog that apply to ``entry``, in catalog order —
     none for an input the engine does not send as a visitor would: one its
     page's script sends, one of another site, one whose form is named for
@@ -610,8 +691,13 @@ def applicable(entry: InputEntry, signed_in: bool = False) -> list[str]:
     and one the page disables have only the tests of a field kept from the
     visitor (:data:`KEPT_TESTS`). And none for a password, or a field named
     for another secret, when the scan signs in to its target (``signed_in``):
-    what a form then takes is set for the account the scan itself uses."""
-    if entry.submit != SUBMIT_HTTP or entry.kind in ("file", "checkbox", "radio"):
+    what a form then takes is set for the account the scan itself uses.
+
+    ``asking``: the scan has a browser to ask a page what its script says of
+    a value. Without one, the tests of rules only a script knows
+    (:data:`ASKED_TESTS`) are not among them."""
+    sendable = entry.submit == SUBMIT_HTTP or (scripted and sent_by_script(entry))
+    if not sendable or entry.kind in ("file", "checkbox", "radio"):
         return []
     if signed_in and _a_secret(entry):
         return []
@@ -625,7 +711,11 @@ def applicable(entry: InputEntry, signed_in: bool = False) -> list[str]:
         return kept
     if entry.visible is False:
         return []
-    return [kind for kind, spec in TESTS.items() if not spec.kept and spec.applies(entry)] + kept
+    return [
+        kind
+        for kind, spec in TESTS.items()
+        if not spec.kept and (asking or not spec.asked) and spec.applies(entry)
+    ] + kept
 
 
 # A form of nothing but passwords changes one that is in use: whose, the
@@ -634,7 +724,9 @@ def applicable(entry: InputEntry, signed_in: bool = False) -> list[str]:
 SETS_A_PASSWORD = "sets a password: left alone, it would replace one in use"  # noqa: S105
 
 
-def forms_left_alone(entries: Iterable[InputEntry]) -> dict[tuple[str, str], str]:
+def forms_left_alone(
+    entries: Iterable[InputEntry], scripted: bool = False
+) -> dict[tuple[str, str], str]:
     """The forms of an inventory that are another class's to test, by
     (method, address), each with why: a login is brute force's, a form that
     sends a file is the file-upload class's. Read off the inventory as
@@ -642,7 +734,7 @@ def forms_left_alone(entries: Iterable[InputEntry]) -> dict[tuple[str, str], str
     the engine would leave alone is not proposed in the first place."""
     by_form: dict[tuple[str, str], list[InputEntry]] = {}
     for e in entries:
-        if e.submit == SUBMIT_HTTP and e.form_action:
+        if (e.submit == SUBMIT_HTTP or (scripted and sent_by_script(e))) and e.form_action:
             by_form.setdefault((e.form_method, e.form_action), []).append(e)
     out: dict[tuple[str, str], str] = {}
     for form, members in by_form.items():
@@ -656,14 +748,23 @@ def forms_left_alone(entries: Iterable[InputEntry]) -> dict[tuple[str, str], str
     return out
 
 
-def testable(entries: list[InputEntry], signed_in: bool = False) -> dict[str, list[str]]:
+def testable(
+    entries: list[InputEntry],
+    signed_in: bool = False,
+    scripted: bool = False,
+    asking: bool = False,
+) -> dict[str, list[str]]:
     """Per input key, the tests that apply to it — for the inputs that have
     any, in forms that are the input tests' to send. ``signed_in``: the scan
-    signs in to its target (:func:`applicable`)."""
-    left = forms_left_alone(entries)
+    signs in to its target (:func:`applicable`). ``scripted``: forms a
+    page's script sends are among them — the scan has a browser to capture
+    what the script sends, and is authorized to send it."""
+    left = forms_left_alone(entries, scripted)
     out: dict[str, list[str]] = {}
     for e in entries:
-        if (e.form_method, e.form_action) not in left and (tests := applicable(e, signed_in)):
+        if (e.form_method, e.form_action) in left:
+            continue
+        if tests := applicable(e, signed_in, scripted, asking):
             out[e.key] = tests
     return out
 
@@ -967,6 +1068,12 @@ def case_value(kind: str, entry: InputEntry, proposed: str | None = None) -> str
         return "A" * OVERSIZED_CHARS
     if spec.kept:
         return CHANGED
+    if kind == "script_required":
+        return ""
+    if kind == "script_too_short":
+        return "5" if entry.kind == "tel" else "a"
+    if kind == "script_too_long":
+        return _longer(entry, SCRIPT_LONG_CHARS)
     if kind == "decimal_places":
         # A value the field would take, but for its decimals.
         return _in_range(entry) + DECIMALS[1:]
@@ -1053,6 +1160,54 @@ def sweep_pages(plan: dict[str, Any] | None) -> list[str]:
     return list(dict.fromkeys(pages))[:MAX_SWEEP_PAGES]
 
 
+# Page loads the scan's browser makes for a form its script sends, beside
+# one a test: to read it, to have it submitted once, and to put it back.
+SCRIPT_LOADS_PER_FORM = 4
+
+
+def script_forms_of(plan: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The forms of a plan that a page's script sends."""
+    return [f for f in _forms(plan)[:MAX_FORMS] if f.get("sent_by") == SCRIPT]
+
+
+# …and to ask a form's page what its script says of the values a plan's
+# tests would send (:func:`_ask_page`): this many loads a form at most, each
+# asked about render.MAX_PROBE_CASES values.
+ASK_LOADS_PER_FORM = 2
+
+
+def asked_cases(form: dict[str, Any]) -> list[dict[str, Any]]:
+    """The cases of a form whose meaning the page's script has a say in."""
+    return [
+        c for c in _cases(form) if (spec := TESTS.get(str(c.get("test", "")))) and asks_page(spec)
+    ]
+
+
+def _ask_loads(form: dict[str, Any]) -> int:
+    from app.scanning import render
+
+    cases = len(asked_cases(form))
+    return min(ASK_LOADS_PER_FORM, -(-cases // render.MAX_PROBE_CASES))
+
+
+def asks_browser(plan: dict[str, Any] | None) -> bool:
+    """Whether a plan has something to ask a page's script: a test of a rule
+    only the script knows. (Only then is a browser started for forms a
+    browser sends by itself; the other tests it could say more about are
+    sent, and judged, without it.)"""
+    return bool((plan or {}).get("asks_page")) and any(
+        TESTS[str(c.get("test"))].asked for f in _forms(plan)[:MAX_FORMS] for c in asked_cases(f)
+    )
+
+
+def browser_loads(plan: dict[str, Any] | None) -> int:
+    """The most page loads the scan's browser makes for a plan's forms."""
+    loads = sum(SCRIPT_LOADS_PER_FORM + len(_cases(f)) for f in script_forms_of(plan))
+    if asks_browser(plan) or script_forms_of(plan):
+        loads += sum(_ask_loads(f) for f in _forms(plan)[:MAX_FORMS])
+    return loads
+
+
 def request_bound(plan: dict[str, Any] | None) -> int:
     """The most an input-test plan sends: REQUESTS_PER_FORM requests a form,
     REQUESTS_PER_CASE a test (one more for a test of a field the page keeps
@@ -1136,6 +1291,31 @@ NOT_SENT = "not_sent"
 
 
 @dataclass
+class _ScriptForm:
+    """A form its page's script sends (app/scanning/script_forms.py): the
+    scan's browser reads it and, once, has it submitted to learn the request
+    its script makes — which the browser stops. Everything sent to the
+    target for it is sent by the engine, through the scan's client."""
+
+    browser: Any  # app.scanning.render.Renderer
+    names: tuple[str, ...]  # the fields the plan knows the form by
+    origin: str  # the target's own: the only place its request is sent
+    captured: script_forms.Captured | None = None
+    # The fields whose value was nowhere in what the script sent.
+    unplaced: list[str] = field(default_factory=list)
+    why: str = ""  # why its request could not be captured ("" = it was, or not tried)
+    # Page loads the browser made for it, and the most it may make.
+    loads: int = 0
+    max_loads: int = 0
+
+    def read(self, page: str, values: dict[str, str] | None = None, *, submit: bool = False):
+        if self.max_loads and self.loads >= self.max_loads:
+            return None
+        self.loads += 1
+        return self.browser.capture(page, list(self.names), values, submit=submit)
+
+
+@dataclass
 class _LiveForm:
     """A form as its page has it now."""
 
@@ -1162,6 +1342,9 @@ class _LiveForm:
     # Why the form cannot be sent back as its page has it ("" when it can):
     # what is not known in full is not written over.
     unsure: str = ""
+    # For a form its page's script sends: how it is read and sent
+    # (:class:`_ScriptForm`). None for a form a browser sends by itself.
+    script: _ScriptForm | None = None
 
     @property
     def names(self) -> set[str]:
@@ -1252,9 +1435,47 @@ def _target(base: str, action: str, page: str) -> str | None:
         return None
 
 
-def _live_form(client: ScopedHttpClient, page: str, method: str, action: str) -> _LiveForm | None:
+def _script_live(script: _ScriptForm, page: str) -> _LiveForm | None:
+    """A form its page's script sends, as the scan's browser shows it now:
+    the form written out with the values it holds, read as any form is."""
+    shown = script.read(page)
+    if shown is None:
+        return None
+    doc = markup.parse(str(shown.get("html") or ""))
+    if not doc.forms:
+        return None
+    form = doc.forms[0]
+    items = forms.items(form)
+    captured = script.captured
+    unsure = "its page was not read to its end" if form.cut else ""
+    return _LiveForm(
+        page=page,
+        # Until its script has been seen to send it, where and how is not known.
+        method=captured.method if captured is not None else "POST",
+        action=captured.url if captured is not None else page,
+        items=items,
+        controls={c.name: c for c in form.controls if c.name},
+        password=form.password,
+        has_file=any(kind == "file" for _n, kind, _v in form.inputs),
+        body=str(shown.get("html") or "")[:_TEXT_CHARS],
+        renews=any(i.control.kind == "hidden" and any(i.values) for i in items),
+        unsure=unsure,
+        script=script,
+    )
+
+
+def _live_form(
+    client: ScopedHttpClient,
+    page: str,
+    method: str,
+    action: str,
+    script: _ScriptForm | None = None,
+) -> _LiveForm | None:
     """The form that sends to ``action`` by ``method``, as ``page`` has it
-    now, or None when the page does not show it (any more)."""
+    now, or None when the page does not show it (any more). ``script``: the
+    form is one its page's script sends, and is read in the scan's browser."""
+    if script is not None:
+        return _script_live(script, page)
     resp = _send(client, "GET", page, {})
     if resp is None or resp.status != 200 or not resp.text:
         return None
@@ -1521,7 +1742,9 @@ def _submit(
     browser would send it from a page of another site — the same cookies,
     and that site as where the request comes from."""
     jar = dict(live.cookies)
-    if live.method == "GET":
+    if live.script is not None:
+        first = _script_send(client, live, fields, foreign)
+    elif live.method == "GET":
         parts = urlsplit(live.action)
         query = _encoded(live, fields)
         url = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, ""))
@@ -1554,6 +1777,56 @@ def _submit(
             break
         resp = nxt
     return _Answer(first=first, final=resp, led_to=led_to)
+
+
+# What a capture says of a form no script sends after all: submitted, the
+# browser itself set off for the form's address, by GET.
+SENT_BY_BROWSER = "the browser sends it itself, by GET"
+
+
+def _script_send(
+    client: ScopedHttpClient,
+    live: _LiveForm,
+    fields: list[tuple[str, str]],
+    foreign: bool = False,
+) -> ScopedResponse | None:
+    """Send a form its page's script sends: the request that script makes,
+    with ``fields`` in it. The first time, the scan's browser is asked what
+    that request is — it types the values in, submits the form, and stops
+    the request there — and where each field went is found by its value."""
+    script = live.script
+    if script is None:
+        return None
+    if script.captured is None:
+        if script.why:
+            return None  # asked once: a second try would say the same
+        typed = {name: value for name, value in fields if name in live.controls}
+        got = script.read(live.page, typed, submit=True)
+        if got is None:
+            script.why = "its page, or the form on it, did not come up in the scan's browser"
+            return None
+        if got.get("request") is None and isinstance(got.get("navigated"), str):
+            script.why = SENT_BY_BROWSER
+            return None
+        captured, why = script_forms.read(got.get("request"), script.origin)
+        if captured is None:
+            script.why = why
+            return None
+        held = got.get("typed")
+        script.unplaced = script_forms.place(
+            captured, {str(k): str(v) for k, v in held.items()} if isinstance(held, dict) else {}
+        )
+        script.captured = captured
+        live.method, live.action = captured.method, captured.url
+    captured = script.captured
+    headers = forms.browser_headers(live.page, {}, post=True)
+    headers.update({k.title(): v for k, v in captured.headers.items()})
+    headers["Content-Type"] = captured.content_type
+    if foreign:
+        headers.update({"Origin": FOREIGN_SITE, "Referer": FOREIGN_SITE + "/"})
+    return _send(
+        client, captured.method, captured.url, headers, script_forms.body(captured, fields)
+    )
 
 
 # ── Reading an answer ────────────────────────────────────────────────────────
@@ -1734,6 +2007,32 @@ def baseline_refused(valid: _Reading, live: _LiveForm) -> str:
     return ""
 
 
+UNREAD = (
+    "the form is sent to its own page, and the answer to the valid submission is that page "
+    "as it was before anything was sent: nothing shows the server reads this form — it is, "
+    "as often as not, one its page's script handles (a crawl that renders tells) — so the "
+    "answer to a broken value would prove nothing"
+)
+
+
+def unread(valid: _Reading, live: _LiveForm) -> str:
+    """Why the valid submission's answer says nothing about what the server
+    takes ("" when it does): a form sent by GET to its own page, answered
+    with that page exactly as it stood before anything was sent.
+
+    A form that names no address is sent, by a browser, to the page it is
+    on. Where a script handles it instead, the server never reads those
+    fields: every such request is answered with the page, a broken value
+    like a valid one, and "answered alike" would be read as "accepted". A
+    search or a filter that the server does read answers with something of
+    its own — what was found, what was looked for."""
+    if live.method != "GET" or live.script is not None or valid.led_to:
+        return ""
+    if not valid.shows_form or not _same_place(live.action, live.page):
+        return ""
+    return UNREAD if valid.pieces == _pieces(live.body) else ""
+
+
 def judge(valid: _Reading, probe: _Reading) -> tuple[str, str]:
     """(refused or accepted, why): how the answer to a broken value stands
     against the answer to the valid submission — which is taken to have been
@@ -1797,6 +2096,10 @@ class _Outcome:
     # for a field the page keeps from its visitor, with the changed value
     # seen on the form's page afterwards.
     strong: bool = False
+    # What the page said in refusing the value, where the scan's browser saw
+    # its script refuse it ("" when it refused and said nothing). None: it
+    # was not seen to — not asked, not refused, or no browser to ask.
+    said: str | None = None
 
 
 @dataclass
@@ -1830,8 +2133,11 @@ def check_input_validation(
     asked: dict[str, list[str]] | None = None,
     gaps: list[str] | None = None,
     put_back: list[str] | None = None,
+    browser: Any = None,
 ) -> Iterator[RawFinding]:
-    """Run an approved input-test plan. ``results`` receives each test's
+    """Run an approved input-test plan. ``browser`` is the scan's browser
+    (app/scanning/render.py), for the forms of the plan a page's script
+    sends; without one those are not tested, and say so. ``results`` receives each test's
     outcome (the scan's coverage shows them); ``asked``, per field ("path
     name"), the tests that were sent and judged — what a later scan's "no
     longer observed" rests on; ``gaps``, what could not be looked at, or put
@@ -1862,6 +2168,7 @@ def check_input_validation(
                     gaps,
                     put_back,
                     planted,
+                    browser,
                 )
             except (ScanHalted, RequestBudgetExhausted):
                 raise
@@ -1986,6 +2293,7 @@ def _record(results: list[dict[str, Any]], form: dict, o: _Outcome) -> None:
             "outcome": o.outcome,
             "why": o.why[:400],
             **({"status": o.status} if o.status is not None else {}),
+            **({"page_says": o.said[:200]} if o.said is not None else {}),
         }
     )
 
@@ -2047,7 +2355,7 @@ def _put_back(
     own, and one the page disables is sent along for once, with that.
     ``seen`` is handed the page as it stands before anything is put back:
     what the tests left on it is read there, or nowhere."""
-    now = _live_form(client, live.page, live.method, live.action)
+    now = _live_form(client, live.page, live.method, live.action, live.script)
     if now is not None and seen is not None:
         seen(now.body)
     same = None if now is None or now.unsure else _same_values(live, now, conceal, changed_kept)
@@ -2062,11 +2370,14 @@ def _put_back(
         was = live.controls.get(name)
         if was is not None:
             fields.append((name, was.value))
-    headers = forms.browser_headers(now.page, now.cookies, post=True)
-    resp = _send(client, "POST", now.action, headers, _encoded(now, fields).encode())
+    if now.script is not None:
+        resp = _script_send(client, now, fields)
+    else:
+        headers = forms.browser_headers(now.page, now.cookies, post=True)
+        resp = _send(client, "POST", now.action, headers, _encoded(now, fields).encode())
     if resp is None:
         return "the request was refused by the scan's policy or went unanswered"
-    after = _live_form(client, live.page, live.method, live.action)
+    after = _live_form(client, live.page, live.method, live.action, live.script)
     if after is not None and not after.unsure and _same_values(live, after, conceal, changed_kept):
         return ""
     return f"it was answered {resp.status}, and its page does not show what it first did"
@@ -2110,6 +2421,58 @@ def _restore(
         put_back.append(path)
 
 
+def _ask_page(
+    browser: Any,
+    live: _LiveForm,
+    page: str,
+    valid_fields: list[tuple[str, str]],
+    cases: list[dict[str, Any]],
+) -> dict[tuple[str, str], str] | None:
+    """What the page's script says of the values a form's tests would send:
+    for each (field, value) it was seen to refuse, what it said. None when
+    there is no browser, or the page could not be asked.
+
+    Asked for the tests the script has a say in (:func:`asks_page`) — the
+    values exactly as they will be sent. The browser fills the form with the
+    values of the valid submission, types one test value at a time, and has
+    the form submitted with nothing allowed out (app/scanning/render.py,
+    ``probe``): it sends nothing, and neither does this."""
+    if browser is None or not getattr(browser, "alive", False):
+        return None
+    if not hasattr(browser, "probe"):
+        return None
+    from app.scanning import render
+
+    wanted: list[tuple[str, str]] = []
+    for case in cases:
+        name, test = str(case.get("name", "")), str(case.get("test", ""))
+        spec = TESTS.get(test)
+        control = live.controls.get(name)
+        if spec is None or control is None or not asks_page(spec) or name not in live.names:
+            continue
+        value = case_value(test, _entry_of(control, live))
+        if value is None or value in (MARKED, CHANGED) or (name, value) in wanted:
+            continue
+        wanted.append((name, value))
+    if not wanted:
+        return {}
+    given: dict[str, str] = {}
+    for name, value in valid_fields:
+        given.setdefault(name, value)
+    said: dict[tuple[str, str], str] = {}
+    answered = False
+    for load in range(ASK_LOADS_PER_FORM):
+        batch = wanted[load * render.MAX_PROBE_CASES : (load + 1) * render.MAX_PROBE_CASES]
+        if not batch:
+            break
+        got = browser.probe(page, sorted(live.names), given, batch)
+        if got is None:
+            break
+        answered = True
+        said.update(got)
+    return said if answered else None
+
+
 def _test_form(
     client: ScopedHttpClient,
     base_url: str,
@@ -2121,9 +2484,12 @@ def _test_form(
     gaps: list[str],
     put_back: list[str],
     planted: list[_Planted] | None = None,
+    browser: Any = None,
 ) -> Iterator[RawFinding]:
     planted = planted if planted is not None else []
     forgery = FORGERY in _form_tests(form)
+    scripted = form.get("sent_by") == SCRIPT
+    script: _ScriptForm | None = None
     method = str(form.get("method", "GET")).upper()
     action = str(form.get("action", ""))
     page = str(form.get("page", "") or action)
@@ -2151,7 +2517,23 @@ def _test_form(
     if word is not None:
         skip_all(f'the form is named for what sending it does ("{word}"): it is left alone')
         return
-    live = _live_form(client, page, method, action)
+    if scripted:
+        if browser is None or not getattr(browser, "alive", False):
+            skip_all(
+                "the form is sent by its page's script, and this run has no browser to see "
+                "what that script sends"
+            )
+            return
+        listed = form.get("fields")
+        script = _ScriptForm(
+            browser,
+            tuple(str(n) for n in listed if isinstance(n, str))[:60]
+            if isinstance(listed, list)
+            else tuple(dict.fromkeys(str(c.get("name", "")) for c in cases)),
+            f"{urlsplit(base_url).scheme}://{urlsplit(base_url).netloc}",
+            max_loads=SCRIPT_LOADS_PER_FORM + len(cases),
+        )
+    live = _live_form(client, page, method, action, script)
     if live is None:
         skip_all("the form was not on its page any more (or the page did not answer)")
         return
@@ -2179,15 +2561,51 @@ def _test_form(
         skip_all(f'a field names what sending the form does ("{word}"): it is left alone')
         return
     answer = _submit(client, live, valid_fields)
+    fell_back = False
+    if answer is None and script is not None and script.why == SENT_BY_BROWSER:
+        # Taken for a form its page's script sends — it names no address,
+        # and a script listens — and it is not: the browser sends it, by GET,
+        # to its own page. Tested as any form sent by GET, which is less
+        # than the plan allowed for it.
+        script, method = None, "GET"
+        form = {**form, "method": method}
+        plain = _live_form(client, page, method, action)
+        if plain is None or plain.unsure:
+            skip_all("the form was not on its page any more (or the page did not answer)")
+            return
+        live = plain
+        kept = _holds_values(live)
+        no_password = _no_password(signed_in, kept)
+        valid_fields, unsure, spared = _filled(
+            live, samples, conceal, no_password=bool(no_password), spare=kept
+        )
+        answer = _submit(client, live, valid_fields)
+    if answer is None and script is not None and script.why and kept and spared:
+        # A script that sends nothing for the values its page shows may be
+        # refusing a field the page leaves empty. Once more, with every
+        # field filled in — and then nothing is put back: it was never the
+        # page's own values that were sent.
+        script.why = ""
+        valid_fields, unsure, spared = _filled(
+            live, samples, conceal, no_password=bool(no_password)
+        )
+        kept, fell_back = False, True
+        answer = _submit(client, live, valid_fields)
+    if answer is None and script is not None and script.why:
+        skip_all(f"what the form's script sends could not be captured: {script.why}")
+        return
     if answer is None:
         skip_all(
             "the valid submission was refused by the scan's policy or went unanswered: "
             "nothing to hold the tests up against"
         )
         return
+    if script is not None and script.captured is not None:
+        # Where its script sends it, and how, is known now: what is recorded
+        # of its tests says that, not the page the form is on.
+        form = {**form, "method": live.method, "action": live.action}
     valid = _read(answer, live, [v for _n, v in valid_fields])
     refused = baseline_refused(valid, live)
-    fell_back = False
     if (
         refused
         and kept
@@ -2201,7 +2619,7 @@ def _test_form(
         # was missing. Once more, with every field filled in.
         again: _LiveForm | None = live
         if live.renews:
-            again = _live_form(client, page, method, action)
+            again = _live_form(client, page, method, action, script)
         if again is not None and not again.unsure:
             fields, unsure_now, _spared = _filled(
                 again, samples, conceal, no_password=bool(no_password)
@@ -2224,14 +2642,20 @@ def _test_form(
         if no_password and live.password:
             refused += f"; no password was sent with it ({no_password})"
         refused += ": the answer to a broken value would prove nothing"
+    else:
+        refused = unread(valid, live)
     strong = moved_on(valid, live)
     path = endpoint_identity(live.action, keep_query=False)
+    # What the page's own script says of the values the tests will send
+    # where its markup states no rule: asked of the scan's browser, which
+    # sends nothing for it. None where there is nobody to ask.
+    page_says = None if refused else _ask_page(browser, live, page, valid_fields, cases)
     # A form that keeps what it is sent is left as its page first showed it
     # (:func:`_put_back`) — one that took those values back once already, and
     # so not one that had to be filled in after refusing them. That it keeps
     # things is known of a form that shows values; of another, it is seen
     # when its page, read again for a test, shows what the engine sent.
-    can_restore = live.method == "POST" and not refused and not fell_back
+    can_restore = live.method != "GET" and not refused and not fell_back
     keeps = kept
     left_changed = False
     # The fields the page keeps from its visitor that a test changed: held to
@@ -2286,6 +2710,14 @@ def _test_form(
                 why = f"no password or other secret is sent with this form: {no_password}"
                 _record(results, form, _Outcome(case, NOT_SENT, why))
                 continue
+            placed = script.captured.places if script and script.captured else None
+            if placed is not None and name not in placed:
+                why = (
+                    "what was typed into the field is nowhere in what the form's script "
+                    "sends: the script leaves it out, or changes it on the way"
+                )
+                _record(results, form, _Outcome(case, NOT_SENT, why))
+                continue
             if own and live.holds(name, own):
                 why = (
                     "the field holds the name the scan signs in with: with another in it, "
@@ -2293,7 +2725,7 @@ def _test_form(
                 )
                 _record(results, form, _Outcome(case, NOT_SENT, why))
                 continue
-            if test not in applicable(entry):
+            if test not in applicable(entry, asking=True):
                 why = "the page no longer states this rule for the field, or keeps the field back"
                 _record(results, form, _Outcome(case, NOT_SENT, why))
                 continue
@@ -2323,9 +2755,20 @@ def _test_form(
             marker = ""
             if value == MARKED:
                 marker, value = marked(entry.maxlength)
+            said = page_says.get((name, value)) if page_says is not None else None
+            if spec.asked and said is None:
+                # A rule only the page's script would know — and it has none
+                # against this value, or could not be asked. Nothing to test.
+                why = (
+                    "this run had no browser to ask the page whether its script refuses the value"
+                    if page_says is None
+                    else "the page was not seen to refuse this value: no rule to test"
+                )
+                _record(results, form, _Outcome(case, NOT_SENT, why, _shown(value)))
+                continue
             fresh: _LiveForm | None = live
             if live.renews:
-                fresh = _live_form(client, page, method, action)
+                fresh = _live_form(client, page, method, action, script)
             there = fresh is not None and (
                 name in fresh.names or (unsent and name in fresh.controls)
             )
@@ -2359,6 +2802,8 @@ def _test_form(
             sent = _submit(client, fresh, fields)
             o = _judged(case, test, value, marker, sent, fresh, fields, valid, refused, signatures)
             o.strong = o.outcome == ACCEPTED and strong
+            if asks_page(spec) and sent is not None:
+                o.said = said
             if spec.kept and sent is not None:
                 changed_kept.add(name)
                 if o.outcome == ACCEPTED:
@@ -2376,15 +2821,18 @@ def _test_form(
                     # A form that keeps one value has this one only until the
                     # next test: its page is read now (the reading a test of a
                     # form that renews its token would have made anyway).
-                    kept_now = _live_form(client, page, method, action)
+                    kept_now = _live_form(client, page, method, action, script)
                     if kept_now is not None:
                         seen(kept_now.body)
             if sent is not None and o.outcome != REFUSED:
                 left_changed = True
             if o.outcome not in (NOT_SENT, INCONCLUSIVE):
                 tests = asked.setdefault(f"{path} {name}", [])
-                if test not in tests:
-                    tests.append(test)
+                # …and whether the page was asked about the value as well: a
+                # finding that rests on what the page's script said was
+                # looked for again only by a run that asked the page again.
+                with_page = [test + PAGE_ASKED] if asks_page(spec) and page_says is not None else []
+                tests.extend(t for t in (test, *with_page) if t not in tests)
         yield from flush()
         if forgery:
             # The form as a whole: is it taken from somewhere other than its
@@ -2457,7 +2905,7 @@ def _seen_again(
     """Whether a changed value of a field the page keeps from its visitor was
     kept: the form's page, read once more, has it in that field. ``o`` is
     told what was seen."""
-    after = _live_form(client, live.page, live.method, live.action)
+    after = _live_form(client, live.page, live.method, live.action, live.script)
     held = after.controls.get(name) if after is not None else None
     if held is not None and held.value.strip() == value:
         o.why += "; the form's page now has the value in that field: it was kept"
@@ -2533,7 +2981,11 @@ def _forgery_tests(
         return
     # The form's page, read again: a hidden field that holds something else
     # now is a token of the form's, whatever it is called.
-    again = _live_form(client, live.page, live.method, live.action) if live.renews else None
+    again = (
+        _live_form(client, live.page, live.method, live.action, live.script)
+        if live.renews
+        else None
+    )
     tokens = _tokens(live, again)
     # Without a token in the form there is nothing to leave out: one request.
     variants = [t for t in FORM_TESTS if tokens or t == "csrf_cross_site"]
@@ -2542,7 +2994,11 @@ def _forgery_tests(
         fresh: _LiveForm | None = live
         if live.renews:
             # The reading just made serves the first submission.
-            fresh = again if at == 0 else _live_form(client, live.page, live.method, live.action)
+            fresh = (
+                again
+                if at == 0
+                else _live_form(client, live.page, live.method, live.action, live.script)
+            )
         if fresh is None or fresh.unsure:
             why = "the form's page did not show the form again"
             _record(results, form, _Outcome(_form_case(test), NOT_SENT, why))
@@ -2789,7 +3245,12 @@ def _evidence(live: _LiveForm, name: str, outcomes: list[_Outcome]) -> str:
         test = str(o.case.get("test", ""))
         title = TESTS[test].title if test in TESTS else test
         status = f" [{o.status}]" if o.status is not None else ""
-        lines.append(f"- {test} · {title}: sent {o.value_shown}{status} → {o.outcome}: {o.why}")
+        page = ""
+        if o.said is not None:
+            page = f" {_PAGE_SAID}" + (f': "{o.said}")' if o.said else ")")
+        lines.append(
+            f"- {test} · {title}: sent {o.value_shown}{status} → {o.outcome}: {o.why}{page}"
+        )
     return "\n".join(lines)[:4000]
 
 
@@ -2815,16 +3276,34 @@ _OUTCOME_BEHIND = {
 }
 
 
-def tests_behind(evidence: str, cwe: str) -> set[str]:
+# In a run's record of what it judged: the page was asked about the test's
+# value too (``zero_amount`` judged, ``zero_amount@page`` with the page asked).
+PAGE_ASKED = "@page"
+_PAGE_SAID = "(the page itself refuses it"
+
+
+def tests_behind(evidence: str, cwe: str, *, with_page: bool = False) -> set[str]:
     """The tests an input-test finding rests on, read off its evidence: those
     whose outcome is the one a finding of this kind is filed for. A later run
-    asked about the finding again only if it judged all of them."""
+    asked about the finding again only if it judged all of them.
+
+    ``with_page``: where the finding rests on what the page's own script
+    said of a value, that is named as well (the test, and the test with
+    :data:`PAGE_ASKED`) — a run that sent the value without asking the page
+    cannot say the page's rule is kept now."""
     wanted = _OUTCOME_BEHIND.get(cwe)
-    return {
-        test
-        for test, outcome in _EVIDENCE_LINE.findall(evidence or "")
-        if outcome == wanted and (test in TESTS or test in FORM_TESTS)
-    }
+    behind: set[str] = set()
+    for line in (evidence or "").splitlines():
+        found = _EVIDENCE_LINE.match(line)
+        if found is None or found.group(2) != wanted:
+            continue
+        test = found.group(1)
+        if test not in TESTS and test not in FORM_TESTS:
+            continue
+        behind.add(test)
+        if with_page and _PAGE_SAID in line:
+            behind.add(test + PAGE_ASKED)
+    return behind
 
 
 def _findings(
@@ -2837,7 +3316,7 @@ def _findings(
     # not the visitor's to change. Each rests on its own tests' answers.
     yield from _purpose_finding(live, path, name, about, outcomes)
     yield from _kept_finding(live, path, name, about, outcomes)
-    outcomes = [o for o in outcomes if _spec(o).stated or o.outcome != ACCEPTED]
+    outcomes = [o for o in outcomes if _a_rule(o) or o.outcome != ACCEPTED]
     taken = [o for o in outcomes if o.outcome == ACCEPTED]
     if taken:
         business = any(TESTS[str(o.case.get("test"))].business for o in taken)
@@ -2846,8 +3325,8 @@ def _findings(
         rules = [
             rule_text(str(o.case.get("test")), control)
             for o in taken
-            if control is not None and TESTS[str(o.case.get("test"))].rule
-        ]
+            if control is not None and o.said is None and TESTS[str(o.case.get("test"))].rule
+        ] + _script_rules(taken)
         if business:
             severity, vector = Severity.MEDIUM, _CVSS_BUSINESS
         elif live.method == "POST":
@@ -2904,6 +3383,25 @@ def _findings(
         yield _reflection_finding(live, path, name, echoed, hit)
 
 
+def _a_rule(o: _Outcome) -> bool:
+    """Whether the test broke a rule of the page: one its markup states, or
+    one its script was seen to enforce."""
+    return _spec(o).stated or o.said is not None
+
+
+def _script_rules(taken: list[_Outcome]) -> list[str]:
+    """The rules a page's script was seen to enforce, in words: what it
+    refused, and what it said — once for all it said the same of."""
+    by_reason: dict[str, list[str]] = {}
+    for o in taken:
+        if o.said is not None:
+            by_reason.setdefault(o.said, []).append(_spec(o).title)
+    return [
+        "the page itself refuses " + ", ".join(titles) + (f': "{said}"' if said else "")
+        for said, titles in by_reason.items()
+    ]
+
+
 def _purpose_finding(
     live: _LiveForm, path: str, name: str, about: str, outcomes: list[_Outcome]
 ) -> Iterator[RawFinding]:
@@ -2911,7 +3409,7 @@ def _purpose_finding(
     holds an amount, a day the calendar does not have — that the server took.
     The page states no rule against it, so nothing here says the application
     is wrong: it says what a person should look at."""
-    mine = [o for o in outcomes if not _spec(o).stated and not _spec(o).kept]
+    mine = [o for o in outcomes if not _a_rule(o) and not _spec(o).kept]
     taken = [o for o in mine if o.outcome == ACCEPTED]
     if not taken:
         return

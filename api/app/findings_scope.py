@@ -255,7 +255,7 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         if not isinstance(asked, dict):
             return False
         judged = asked.get(f"{_path(f.endpoint or '/')} {f.param}")
-        behind = input_tests.tests_behind(f.evidence or "", f.cwe or "")
+        behind = input_tests.tests_behind(f.evidence or "", f.cwe or "", with_page=True)
         return bool(behind) and isinstance(judged, list) and behind <= set(judged)
     if tc == TestClass.ACCESS_MATRIX.value:
         # Its findings are pages one account was shown, asked for as another:

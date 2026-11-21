@@ -561,6 +561,9 @@ def build_plan(
     if run_inputs:
         checks.append(TestClass.INPUT_VALIDATION)
         est += input_tests.request_bound(input_plan)
+        # Forms a page's script sends are read in the scan's browser: each
+        # load of their page may ask for a page's allowance of requests.
+        est += input_tests.browser_loads(input_plan) * rendering.MAX_REQUESTS_PER_PAGE
     further = [a for a in accounts if getattr(a, "auth_kind", None) != TargetAuthKind.NONE]
     asks_as_accounts = [c for c in checks if c in ACCOUNT_TEST_CLASSES]
     listed: list[dict] = []
@@ -757,6 +760,48 @@ def build_plan(
                 "without a password or another secret in it, and once more when its tests "
                 "are done, to put back what they changed — which a scan stopped in between "
                 "cannot do"
+            )
+        if input_tests.asks_browser(input_plan):
+            asked = sum(
+                1
+                for form in input_plan.get("forms") or []
+                for case in input_tests.asked_cases(form)
+                if input_tests.TESTS[str(case.get("test"))].asked
+            )
+            notes.append(
+                f"Input tests: {asked} of the tests are of rules only a page's script would "
+                "know (an empty value, a single character, a very long one, where the "
+                "page's markup states no rule). Before any is sent, a browser inside the "
+                "scanner opens the form's page, types each value into its field and has "
+                "the form submitted with nothing allowed out: every request the page then "
+                "makes is stopped in the browser, a GET as well. A value is sent to the "
+                "target — by the engine, as every other test — only where the page was "
+                "seen to refuse it; the others are listed as not sent. The target's "
+                "scripts run in a browser inside the scanner"
+                + (
+                    ""
+                    if input_tests.has_browser()
+                    else ". No browser is installed on this host: these tests will not be sent"
+                )
+            )
+        scripted = input_tests.script_forms_of(input_plan)
+        if scripted:
+            notes.append(
+                f"Input tests: {len(scripted)} of the forms are sent by their page's own "
+                "script, not by the browser. For each, a browser inside the scanner opens "
+                "the page, types the engine's values into the form and submits it once — to "
+                "see the request the script makes. That request is stopped in the browser, "
+                "which sends nothing that is not a GET; the engine then sends it itself, "
+                "through this scan's own checks, once valid and once per test with one field "
+                "changed, and each time it does what the form does. Up to "
+                f"{input_tests.browser_loads(input_plan)} page load(s) in that browser, each "
+                "request of which is asked of this scan first. The target's scripts run in "
+                "a browser inside the scanner"
+                + (
+                    ""
+                    if input_tests.has_browser()
+                    else ". No browser is installed on this host: these forms will not be tested"
+                )
             )
         planned_forms = [f for f in input_plan.get("forms") or [] if isinstance(f, dict)]
         kept_fields = [

@@ -459,8 +459,12 @@ def get_scan_inputs(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanInpu
     # A password is not tested on a target the scan signs in to: it would be
     # set for the account the scan itself uses.
     signed_in = scan.target.auth_kind not in (None, TargetAuthKind.NONE)
-    tests = input_tests.testable(entries, signed_in)
-    left = input_tests.forms_left_alone(entries)
+    # Forms a page's script sends are tested where the project authorizes
+    # state-changing tests and the scanner has a browser.
+    scripted = input_tests.scripted(scan.target)
+    # …and rules only a page's script knows, where there is a browser to ask.
+    tests = input_tests.testable(entries, signed_in, scripted, input_tests.asking())
+    left = input_tests.forms_left_alone(entries, scripted)
     return ScanInputsOut(
         inputs=[e.as_dict() for e in entries],
         truncated=inventory.truncated(scan),

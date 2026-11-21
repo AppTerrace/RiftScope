@@ -548,10 +548,10 @@ def test_one_form_the_engine_trips_over_does_not_cost_the_rest(shop, monkeypatch
     plan = _plan(_inventory(shop, "/quote", "/search"))
     real = input_tests._live_form
 
-    def tripping(c, page, method, action):
+    def tripping(c, page, method, action, script=None):
         if action.endswith("/api/quote"):
             raise TypeError("a bug")
-        return real(c, page, method, action)
+        return real(c, page, method, action, script)
 
     monkeypatch.setattr(input_tests, "_live_form", tripping)
     _found, results, _asked, gaps = _run(client, shop.url + "/", plan)

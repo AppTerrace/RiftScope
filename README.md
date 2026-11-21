@@ -344,8 +344,10 @@ approved scan, a schedule) is checked again when it starts.
      (`scans.inputs`, `GET /api/scans/{id}/inputs`) — the scan's coverage,
      which every list of scans carries, holds its counts — and listed under
      the scan's **Inputs** with the tests that apply to each. An input its
-     page's script sends is marked *script*; one sent to another site,
-     *other site*; neither is the engine's to send.
+     page's script sends is marked *script* — tested where the project
+     authorizes state-changing tests and the scanner has a browser (see
+     *Input boxes II* below); one sent to another site, *other site*, is
+     not the engine's to send.
   2. **The design.** **Propose input tests** asks the input-test designer
      (`api/app/ai/agents/input_tests.py`), a propose-only agent: for each
      input the engine can send it says what the field holds ("an amount of
@@ -1300,6 +1302,81 @@ approved scan, a schedule) is checked again when it starts.
   - **Not built yet** of what was planned here: user-name enumeration at
     sign-in and the limit on repeated one-time codes (both would send wrong
     sign-ins, and need both keys).
+
+- **Input boxes II** *(done)*: the input tests asked a server to keep the
+  rules a page's *markup* states, and sent the forms a *browser* sends. A
+  single-page application has neither: its rules are in its script, and its
+  script sends its forms. Both are now tested, with the scan's browser as a
+  witness that sends nothing.
+  - **Rules only a page's script knows**
+    (`api/app/scanning/input_tests.py`, tests `script_required`,
+    `script_too_short`, `script_too_long`): where the markup states no rule,
+    the page is asked. The scan's browser opens the form's page, fills it
+    with the valid values, types one test value into its field and has the
+    form submitted **with every way out closed** — each request the page
+    then makes is stopped in the browser (a GET as well), and the browser's
+    own sending of the form is cancelled (`render_page.cjs`, `probe`). A
+    page that sends the form with the valid values and not with the test
+    value refuses that value; what it shows beside the field is its reason.
+    Only a value the page was seen to refuse is sent to the target — by the
+    engine, like every other test. Taken by the server, it is the finding a
+    stated rule gets (*server accepts values the page refuses*, CWE-602),
+    with the page's own words in it; a value the page takes as well is
+    listed as not sent. A finding that rests on what a page said is looked
+    for again only by a run that asked the page again.
+  - **A lead becomes a rule broken**: zero for an amount, twenty digits, an
+    impossible date — values the markup has no rule against were filed as
+    something for a person to look at (CWE-1284). Where the page's script
+    refuses the value and the server takes it, that is now the same CWE-602
+    finding: the application's own page says the value is not allowed.
+  - **Forms a page's script sends** (`api/app/scanning/script_forms.py`;
+    both keys, as for any form that is not sent by GET): the browser fills
+    the form with the engine's values and submits it once; the request its
+    script makes is handed back — method, address, headers, body — and
+    **stopped there**: the browser sends nothing that is not a GET, and this
+    is no exception (`render_page.cjs`, `capture`). The engine then sends
+    that request itself, through the scan's one client: once as captured and
+    once per test with one field changed. Where each field went is found by
+    the value typed into it, whatever the script called it and however deep
+    in a JSON body it put it; a number stays a number where the value is
+    one. The header a script adds (a token it read from the page, the mark
+    of a scripted request) is sent again; the cookie is the scan's own.
+    Findings are filed at the address the request goes to. A script that
+    sends nothing, sends to another site, or changes a value on the way is
+    said so, and that form, or that field, is not tested.
+  - **Which forms a script sends** is the browser's to say. A form that
+    names no address looks, in its HTML, like one sent to its own page — and
+    is exactly what a form handled by script looks like. A rendering crawl
+    now notes what listens for a form being submitted (a script every page
+    starts with, which changes nothing the page does), and a form that
+    names no address and is listened to is its script's to send
+    (`api/app/scanning/inputs.py`). Where that guess is wrong — submitted,
+    the browser sets off for the form's own page by GET — the capture says
+    so and the form is tested by GET, as any such form.
+  - **A page that answers its own form with itself has accepted nothing.**
+    Without a browser, such a form is still sent by GET to its own page;
+    the server, which never reads it, answers a broken value as a valid
+    one — with the page — and that was read as *accepted*. Where the answer
+    to the valid submission is the form's page exactly as it stood, the
+    tests of its rules are now inconclusive, and say why.
+  - **In a plan**: both are named in the plan a person approves — how many
+    tests ask a page, how many forms a script sends, how many pages the
+    browser may load (each request of which is the scan's, counted in its
+    estimate) — and neither is planned without a browser on the scanner.
+    The tests of script rules are proposed for any form; a form its script
+    sends waits for the project's destructive authorization like every POST
+    form. A browser that does not start costs these tests, which say so, and
+    nothing else.
+  - **Found on the way**: Chromium was started with `--no-zygote` whether
+    or not its sandbox was kept, and with the sandbox kept it refuses to
+    start that way — so rendering only ever worked with
+    `RS_RENDER_NO_SANDBOX=true`. The flag is now passed only without the
+    sandbox.
+  - **Not built** of what was planned here: sending back, changed, a
+    property the server's answer shows and the form does not offer
+    (CWE-915). On the scan's own account a hit there cannot be put back
+    with any certainty, and the plan kept blind guesses (`role=admin`) out
+    for the same reason.
 
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the

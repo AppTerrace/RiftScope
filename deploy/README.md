@@ -725,7 +725,17 @@ Chromium for PDF reports; nothing is installed for this.
   run Chromium without its sandbox. Without it, a flaw in the browser is a
   flaw in that container — which holds the database address and the secret
   key. Prefer the separate worker (`RS_SCAN_WORKER=external`) for it, with
-  `deploy/worker-egress.sh` in place.
+  `deploy/worker-egress.sh` in place. (Builds before *Input boxes II* started
+  Chromium in a way it refuses with its sandbox kept, so rendering worked
+  only with `RS_RENDER_NO_SANDBOX=true`; with the sandbox allowed as above,
+  it now starts.)
+- **Typing and submitting.** The same browser is used by the input tests:
+  to ask a page what its script says of a value, and to see the request a
+  script-sent form makes. For both it fills a form and submits it — and
+  nothing it submits is sent: while a page is being asked, every request it
+  makes is stopped in the browser; a captured request is stopped like every
+  request that is not a GET, and the scan's own client sends it, under the
+  scan's own rules, where the plan and the authorization allow.
 - **Cost.** A rendered page may make up to 40 requests of its own; the plan's
   estimate allows for all of them and they count against the request budget.
   Allow about 400 MB of memory for the browser while a crawl renders.

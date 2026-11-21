@@ -158,6 +158,24 @@ describe("scan detail · input tests", () => {
     expect(screen.getByText(/Put back after the tests/)).toHaveTextContent("/settings");
   });
 
+  it("says what the page's own script said of a value the server then took", () => {
+    const cases: InputTestCase[] = [
+      { key: "s", name: "seats", test: "script_required", method: "POST", action: "/api/booking", value: "(empty)", outcome: "accepted", why: "answered 201, as the valid submission was, unrefused", status: 201, page_says: "Between 1 and 8 seats" },
+      { key: "g", name: "guest", test: "script_too_long", method: "POST", action: "/api/booking", value: "", outcome: "not_sent", why: "the page was not seen to refuse this value: no rule to test" },
+    ];
+    renderApp(
+      <InputTestResults
+        scan={scanWith({ input_validation: { available: true, findings: 1, detail: "", cases } })}
+      />,
+    );
+    const rows = within(screen.getByRole("list", { name: "Input tests" })).getAllByRole("listitem");
+    expect(within(rows[0]!).getByText("Empty value, asked of the page")).toBeInTheDocument();
+    expect(rows[0]!).toHaveTextContent("the page itself refuses it: “Between 1 and 8 seats”");
+    // A value the page takes as well was never sent, and nothing is said of the page.
+    expect(within(rows[1]!).getByText("Not sent")).toBeInTheDocument();
+    expect(rows[1]!).not.toHaveTextContent("the page itself refuses it");
+  });
+
   it("shows the approver the fields, the POST forms, and every value that is the plan's own", () => {
     renderApp(
       <PlannedInputTests

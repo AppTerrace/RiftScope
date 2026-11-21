@@ -173,6 +173,9 @@ class CheckContext:
     matrix_asked: Any = dc_field(default_factory=access_matrix.Asked, compare=False)
     # Logout links the run's crawl came across and left alone.
     logout_links: list = dc_field(default_factory=list, compare=False)
+    # The run's browser (app/scanning/render.py), once it is started: held in
+    # a list because the context is made before the browser is.
+    browser: list = dc_field(default_factory=list, compare=False)
     # What a check could not ask of this target as it is set up (no account
     # that signs in through a form, no logged-in check): the check is then
     # not complete, and says why — but the run was refused nothing, and is
@@ -3381,6 +3384,8 @@ def check_input_validation(
         ctx.input_asked,
         ctx.gaps,
         ctx.input_put_back,
+        # The run's browser, where it has one, for forms a script sends.
+        ctx.browser[0] if ctx.browser else None,
     )
 
 

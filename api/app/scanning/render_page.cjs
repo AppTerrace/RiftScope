@@ -9,6 +9,8 @@
 //
 //   in:   {"cmd":"render","url":"…"}   {"cmd":"quit"}
 //         {"cmd":"confirm","url":"…","token":123456}
+//         {"cmd":"capture","url":"…","fields":["…"],"values":{"…":"…"},"submit":true}
+//         {"cmd":"probe","url":"…","fields":["…"],"values":{"…":"…"},"cases":[{"name":"…","value":"…"}]}
 //         {"answer":<id>,"allow":true,"url":"…","headers":{…}}   or  {"answer":<id>,"allow":false}
 //   out:  {"ready":true}   {"fatal":"…"}
 //         {"ask":<id>,"method":"GET","url":"…","type":"fetch","nav":false}
@@ -19,6 +21,26 @@
 // put a value in a parameter that, if the page writes it back unencoded,
 // sets window.__rsx to the token. Only the document and its own scripts are
 // fetched for it, and far fewer of them.
+//
+// "capture" is for a form its page's script sends. It loads the page, finds
+// the form that holds the named fields, types the given values into it, and
+// — with "submit" — submits it. The first request the page then makes that
+// would change something (not GET, HEAD or OPTIONS) is handed back as it
+// stands: method, address, headers, body. It is not sent — nothing that is
+// not a GET ever is, from here — and neither is anything after it. The scan
+// sends it itself, through its own client, where its rules for
+// state-changing requests are (app/scanning/script_forms.py). Without
+// "submit" only the form is read, as it stands with its values.
+//
+// "probe" asks a page what its own script says about a value. It loads the
+// page, fills the form with the given values, and then — one case at a time
+// — types the case's value into its field and has the form submitted with
+// every way out closed: while a form is being submitted here, each request
+// the page makes is stopped (a GET as well), and the browser's own sending
+// of the form is cancelled. So nothing a probe submits is sent anywhere.
+// What is read is whether the page *would* have sent it: a page that sends
+// the form with the given values and does not with the case's value refuses
+// that value, and what it shows beside the field is its reason.
 //
 // The page decides nothing about what is sent, and neither does Chromium.
 //
@@ -90,14 +112,39 @@ async function serve(route) {
     return route.abort("blockedbyclient");
   }
   if (!/^https?:/.test(url)) return route.abort("blockedbyclient"); // data:, blob: never get here
+  if (page.pressing) {
+    // A form is being submitted to see what its page does: whatever the
+    // page asks for now is its answer, and none of it is sent.
+    page.attempts += 1;
+    return route.abort("blockedbyclient");
+  }
   if (origin !== ORIGIN) {
     page.offOrigin += 1;
     if (type === "script") page.offOriginScripts += 1;
     return route.abort("blockedbyclient");
   }
+  if (page.capturing && nav && page.captured === null && page.navigated === null && SAFE.has(method)) {
+    // The submitted form is being sent by the browser itself, by GET: no
+    // script's doing. Said, and stopped — the scan sends its forms itself.
+    page.navigated = url;
+    return route.abort("blockedbyclient");
+  }
   if (!SAFE.has(method)) {
     if (page.writes.length < 50) page.writes.push({ method, url });
     page.writesTotal += 1;
+    if (page.capturing && page.captured === null) {
+      // The request a submitted form's script made: kept as it stands, and
+      // stopped here like every other one that is not a GET.
+      const headers = await request.allHeaders().catch(() => request.headers());
+      const body = request.postData();
+      page.captured = {
+        method,
+        url,
+        headers,
+        body: typeof body === "string" ? body.slice(0, 200000) : "",
+        nav,
+      };
+    }
     return route.abort("blockedbyclient");
   }
   if (NOT_FETCHED.has(type)) return route.abort("blockedbyclient");
@@ -209,6 +256,20 @@ function collect() {
       fields,
     });
   }
+  // Whether a script listens for a form being submitted: on the form, or on
+  // anything around it (a framework listens at the root of its page). What
+  // was listened for is kept by the script every page starts with
+  // (LISTENING, below).
+  const up = Object.getOwnPropertyDescriptor(Node.prototype, "parentNode").get;
+  const heard = (form) => {
+    if (form.hasAttribute("onsubmit")) return true;
+    const listened = window.__rsSubmit;
+    if (!listened) return false;
+    for (let node = form; node; node = up.call(node)) {
+      if (listened.has(node)) return true;
+    }
+    return listened.has(window);
+  };
   // Every control a visitor types into or chooses from, in a form or not,
   // with what the page asks of it — the scan's input inventory
   // (app/scanning/inputs.py). Read, never typed into.
@@ -261,11 +322,33 @@ function collect() {
             // A form that names no address is sent, if a script lets it, to
             // the page itself; one handled by a script may never be.
             has_action: form.hasAttribute("action"),
+            // Whether a script of the page listens for it being submitted.
+            handled: heard(form),
           }
         : null,
     });
   }
   return { links: [...links], forms, controls, title: document.title.slice(0, 200) };
+}
+
+// Run in every page before its own scripts: remembers what is listened to
+// for a form being submitted, so that a form its page's script handles can
+// be told from one the browser sends (collect(), above). It changes nothing
+// a page does.
+function LISTENING() {
+  const add = EventTarget.prototype.addEventListener;
+  const listened = new WeakSet();
+  Object.defineProperty(window, "__rsSubmit", { value: listened, enumerable: false });
+  EventTarget.prototype.addEventListener = function (type, ...rest) {
+    if (type === "submit") {
+      try {
+        listened.add(this);
+      } catch {
+        // not something that can be remembered: nothing is lost but the note
+      }
+    }
+    return add.call(this, type, ...rest);
+  };
 }
 
 async function settle(page, ms) {
@@ -276,7 +359,294 @@ function freshTally(cap, only) {
   return {
     asked: 0, refused: 0, offOrigin: 0, offOriginScripts: 0, overCap: 0,
     writes: [], writesTotal: 0, requests: [], redirects: [], cap, only,
+    capturing: false, captured: null, navigated: null, pressing: false, attempts: 0,
   };
+}
+
+// In the page: the form that holds the most of the named fields, marked so
+// that it can be found again. How many of them it holds.
+function markForm(names) {
+  let best = null;
+  let most = 0;
+  for (const form of document.querySelectorAll("form")) {
+    let held = 0;
+    for (const name of names) {
+      if (form.querySelector(`[name="${CSS.escape(name)}"]`)) held += 1;
+    }
+    if (held > most) {
+      best = form;
+      most = held;
+    }
+  }
+  if (best) best.setAttribute("data-rs-form", "1");
+  return most;
+}
+
+// In the page: the marked form written out with the values it holds now — a
+// value typed into a field is in the field, not in the markup — and what
+// each named control would send.
+function readForm() {
+  const form = document.querySelector('form[data-rs-form="1"]');
+  if (!form) return null;
+  const copy = form.cloneNode(true);
+  const selector = "input, textarea, select";
+  const live = form.querySelectorAll(selector);
+  const written = copy.querySelectorAll(selector);
+  const typed = {};
+  live.forEach((element, index) => {
+    const twin = written[index];
+    if (!twin) return;
+    const tag = element.tagName;
+    const kind = (element.getAttribute("type") || "").toLowerCase();
+    const name = element.getAttribute("name") || "";
+    if (tag === "TEXTAREA") {
+      twin.textContent = element.value;
+    } else if (tag === "SELECT") {
+      [...twin.options].forEach((option, at) => {
+        if (element.options[at] && element.options[at].selected) option.setAttribute("selected", "");
+        else option.removeAttribute("selected");
+      });
+    } else if (kind === "checkbox" || kind === "radio") {
+      if (element.checked) twin.setAttribute("checked", "");
+      else twin.removeAttribute("checked");
+      if (name && element.checked && !element.disabled) typed[name] = element.value || "on";
+      return;
+    } else if (kind !== "file" && kind !== "password") {
+      twin.setAttribute("value", element.value);
+    }
+    if (name && !element.disabled && kind !== "file" && kind !== "password") typed[name] = element.value;
+  });
+  copy.removeAttribute("data-rs-form");
+  return { html: copy.outerHTML.slice(0, 300000), typed };
+}
+
+// Type a value into the named control of a form, as a visitor would (the
+// page's scripts see it typed). Whether that could be done.
+async function typeInto(form, name, value) {
+  const control = form.locator(`[name="${String(name).replace(/["\\]/g, "\\$&")}"]`).first();
+  try {
+    const tag = await control.evaluate((element) => element.tagName, null, { timeout: 2000 });
+    if (tag === "SELECT") await control.selectOption(String(value), { timeout: 2000 });
+    else await control.fill(String(value), { timeout: 2000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// In the page: what the marked form shows about one of its fields — whether
+// the browser holds it valid, and what the page says beside it.
+function readField(name) {
+  const form = document.querySelector('form[data-rs-form="1"]');
+  const field = form && form.querySelector(`[name="${CSS.escape(name)}"]`);
+  if (!field) return null;
+  const texts = [];
+  const add = (node) => {
+    if (!node || node === field || node.offsetParent === null) return;
+    const text = (node.innerText || "").trim().replace(/\s+/g, " ");
+    if (text) texts.push(text.slice(0, 200));
+  };
+  for (const attribute of ["aria-errormessage", "aria-describedby"]) {
+    for (const id of (field.getAttribute(attribute) || "").split(/\s+/)) {
+      if (id) add(document.getElementById(id));
+    }
+  }
+  // What is beside the field: the largest box around it that holds no
+  // other control.
+  const controls = "input:not([type=hidden]), textarea, select";
+  let box = field.parentElement;
+  while (
+    box && box !== form && box.parentElement && box.parentElement !== form &&
+    box.parentElement.querySelectorAll(controls).length <= 1
+  ) {
+    box = box.parentElement;
+  }
+  const said = '[role="alert"], [aria-live], [class*="error" i], [class*="invalid" i], [class*="danger" i]';
+  if (box && box !== form) box.querySelectorAll(said).forEach(add);
+  form.querySelectorAll('[role="alert"]').forEach(add);
+  const buttons = [...form.querySelectorAll('button:not([type="button"]), input[type="submit"]')];
+  return {
+    valid: field.validity ? field.validity.valid : true,
+    message: String(field.validationMessage || "").slice(0, 200),
+    ariaInvalid: field.getAttribute("aria-invalid") === "true",
+    texts: [...new Set(texts)].slice(0, 8),
+    disabled: buttons.length > 0 && buttons.every((button) => button.disabled),
+  };
+}
+
+// Have the marked form submitted with every way out closed, and say whether
+// its page would have sent it: a request it made (stopped in serve()), or
+// the browser's own sending of the form (cancelled in the page).
+async function press(tab, form, page, waitMs) {
+  page.attempts = 0;
+  page.pressing = true;
+  try {
+    await form
+      .evaluate((element) => {
+        window.__rsNative = 0;
+        if (!window.__rsHeld) {
+          window.__rsHeld = true;
+          // After the page's own handlers: what they did not stop, the
+          // browser would now send. It does not.
+          window.addEventListener("submit", (event) => {
+            if (!event.defaultPrevented) {
+              window.__rsNative += 1;
+              event.preventDefault();
+            }
+          });
+        }
+        if (typeof element.requestSubmit === "function") element.requestSubmit();
+      })
+      .catch(() => {});
+    const until = Date.now() + waitMs;
+    let native = 0;
+    while (Date.now() < until) {
+      native = await tab.evaluate(() => window.__rsNative || 0).catch(() => 0);
+      if (page.attempts > 0 || native > 0) break;
+      await tab.waitForTimeout(40);
+    }
+    return page.attempts > 0 || native > 0;
+  } finally {
+    page.pressing = false;
+  }
+}
+
+// What the page newly says about a field: its reason for refusing a value.
+function saysNow(before, after) {
+  if (!after) return "";
+  if (!after.valid && after.message && (!before || before.valid)) return after.message;
+  const had = new Set(before ? before.texts : []);
+  const fresh = after.texts.find((text) => !had.has(text));
+  if (fresh) return fresh;
+  if (after.ariaInvalid && !(before && before.ariaInvalid)) return "the page marks the field invalid";
+  if (after.disabled && !(before && before.disabled)) return "the page disables the form's button";
+  return "";
+}
+
+// Load a page, fill one of its forms, and say for each case — a field and a
+// value — whether the page refuses that value there. Nothing is sent.
+async function probe(context, url, wanted) {
+  tally = freshTally(config.maxRequestsPerPage, null);
+  const page = tally;
+  const result = { url, status: null, error: "", found: 0, sends: false, verdicts: [] };
+  const tab = await context.newPage();
+  tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  try {
+    const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
+    result.status = response ? response.status() : null;
+    await settle(tab, config.settleMs);
+    const names = (wanted.fields || []).map(String).slice(0, 60);
+    result.found = await tab.evaluate(markForm, names);
+    if (!result.found) return result;
+    const form = tab.locator('form[data-rs-form="1"]');
+    const valid = Object.entries(wanted.values || {});
+    const fill = async () => {
+      for (const [name, value] of valid) await typeInto(form, name, value);
+    };
+    await fill();
+    // With the values it was given, does the page send the form at all?
+    result.sends = await press(tab, form, page, config.probeWaitMs);
+    const started = Date.now();
+    for (const item of (wanted.cases || []).slice(0, config.maxProbeCases)) {
+      if (Date.now() - started > config.probeBudgetMs) break;
+      const name = String(item.name);
+      const verdict = { name, value: String(item.value), refused: false, says: "", typed: false };
+      await fill();
+      // A page that does not send its form shows what it says of the values
+      // it holds only when asked: asked with the valid ones, to compare.
+      if (!result.sends) await press(tab, form, page, config.probeWaitMs);
+      const before = await tab.evaluate(readField, name).catch(() => null);
+      verdict.typed = before !== null && (await typeInto(form, name, verdict.value));
+      if (!verdict.typed) {
+        result.verdicts.push(verdict);
+        continue;
+      }
+      await form.evaluate(() => document.activeElement && document.activeElement.blur()).catch(() => {});
+      const sent = await press(tab, form, page, config.probeWaitMs);
+      const after = await tab.evaluate(readField, name).catch(() => null);
+      verdict.says = saysNow(before, after);
+      if (result.sends) {
+        verdict.refused = !sent;
+        if (!sent) {
+          // Refused — or is the page past sending anything? With the given
+          // values again it must send, or nothing was learned.
+          await fill();
+          if (!(await press(tab, form, page, config.probeWaitMs))) {
+            verdict.refused = false;
+            result.error = "the page stopped sending its form";
+            result.verdicts.push(verdict);
+            break;
+          }
+        } else {
+          verdict.says = "";
+        }
+      } else {
+        // A form the page does not send from here: only what it shows.
+        verdict.refused = verdict.says !== "";
+      }
+      result.verdicts.push(verdict);
+    }
+  } catch (error) {
+    result.error = String(error.message || error).split("\n")[0].slice(0, 300);
+  } finally {
+    tally = null;
+    await tab.close().catch(() => {});
+  }
+  return { ...result, requests: page.requests.length, refused: page.refused, writes_total: page.writesTotal };
+}
+
+// Load a page, fill one of its forms, and hand back the request its script
+// makes when it is submitted. That request is stopped in serve().
+async function capture(context, url, wanted) {
+  tally = freshTally(config.maxRequestsPerPage, null);
+  const page = tally;
+  const result = {
+    url, status: null, error: "", found: 0, html: "", typed: {}, request: null, not_typed: [],
+  };
+  const tab = await context.newPage();
+  tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  try {
+    const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
+    result.status = response ? response.status() : null;
+    await settle(tab, config.settleMs);
+    const names = (wanted.fields || []).map(String).slice(0, 60);
+    result.found = await tab.evaluate(markForm, names);
+    if (!result.found) return result;
+    const form = tab.locator('form[data-rs-form="1"]');
+    for (const [name, value] of Object.entries(wanted.values || {})) {
+      // Hidden, disabled, read-only, or a kind that cannot be typed into:
+      // left as the page has it.
+      if (!(await typeInto(form, name, value)) && result.not_typed.length < 60) {
+        result.not_typed.push(name);
+      }
+    }
+    const read = await tab.evaluate(readForm);
+    if (read) {
+      result.html = read.html;
+      result.typed = read.typed;
+    }
+    if (wanted.submit) {
+      page.capturing = true;
+      await form
+        .evaluate((element) => {
+          if (typeof element.requestSubmit === "function") element.requestSubmit();
+          else element.submit();
+        })
+        .catch(() => {});
+      const until = Date.now() + config.captureWaitMs;
+      while (page.captured === null && page.navigated === null && Date.now() < until) {
+        await tab.waitForTimeout(50);
+      }
+      result.request = page.captured;
+      result.navigated = page.navigated;
+    }
+  } catch (error) {
+    result.error = String(error.message || error).split("\n")[0].slice(0, 300);
+  } finally {
+    tally = null;
+    await tab.close().catch(() => {});
+  }
+  return { ...result, requests: page.requests.length, refused: page.refused, writes_total: page.writesTotal };
 }
 
 // Load one address and say whether the script the scan put in it ran.
@@ -374,7 +744,10 @@ async function render(context, url) {
       ...(config.chromiumPath ? { executablePath: config.chromiumPath } : {}),
       chromiumSandbox: !config.noSandbox,
       args: [
-        "--no-zygote", "--disable-gpu", "--disable-background-networking",
+        // Without its sandbox Chromium needs no zygote; with it, it refuses
+        // to start when told to do without one.
+        ...(config.noSandbox ? ["--no-zygote"] : []),
+        "--disable-gpu", "--disable-background-networking",
         "--disable-component-update", "--disable-sync", "--disable-default-apps",
         "--disable-domain-reliability", "--no-first-run", "--no-pings",
         "--disable-features=OptimizationHints,MediaRouter,Translate,InterestFeedContentSuggestions",
@@ -396,6 +769,7 @@ async function render(context, url) {
     acceptDownloads: false,
     permissions: [],
   });
+  await context.addInitScript(LISTENING);
   api = await apiRequest.newContext({
     proxy: { server: config.proxy, bypass: "<-loopback>" },
     ignoreHTTPSErrors: !!config.ignoreHTTPSErrors,
@@ -437,6 +811,10 @@ async function render(context, url) {
       busy = busy.then(async () =>
         out({ result: await confirm(context, message.url, message.token) }),
       );
+    } else if (message.cmd === "capture") {
+      busy = busy.then(async () => out({ result: await capture(context, message.url, message) }));
+    } else if (message.cmd === "probe") {
+      busy = busy.then(async () => out({ result: await probe(context, message.url, message) }));
     } else if (message.cmd === "quit") {
       // Whatever still waits for an answer is refused, so the page can end.
       for (const resolve of waiting.values()) resolve({ allow: false });

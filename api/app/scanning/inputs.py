@@ -24,10 +24,13 @@ How an input can be tested is in ``submit``:
 
   - ``http``: a named control of a form that sends to the target, which the
     engine can send itself, field by field, as a browser would;
-  - ``script``: a control with no form, no name, in a form that only the
-    browser showed and that names no address, or in a ``method="dialog"``
-    form — what is typed is sent by the page's own script (or not at all),
-    which the engine does not drive;
+  - ``script``: a control with no form, no name, in a form that names no
+    address and that only the browser showed or that a script of the page
+    listens to for being submitted, or in a ``method="dialog"``
+    form — what is typed is sent by the page's own script (or not at all).
+    The engine sends such a form only where the scan's browser has shown it
+    what the script sends (app/scanning/script_forms.py), and only for a
+    named control in a form;
   - ``elsewhere``: a form that sends to another site, which is out of scope.
 """
 
@@ -172,6 +175,9 @@ class Inventory:
         self._entries: dict[str, InputEntry] = {}
         # Per input, the pages that showed it (to count them once each).
         self._pages: dict[str, set[str]] = {}
+        # The inputs of forms that name no address and that a browser saw a
+        # script of their page listen to: that script's to send.
+        self._handled: set[str] = set()
         self.truncated = False
 
     # ── results ──────────────────────────────────────────────────────────────
@@ -229,7 +235,13 @@ class Inventory:
                 # A form that names no address and that only the browser
                 # showed is, as often as not, sent by the page's script.
                 sendable = bool(form.get("has_action")) and named != _DIALOG
-            self._add(page_url, fields, method, action, "browser", sendable)
+                # …and one that names none and that a script of the page
+                # listens to for being submitted is that script's to send,
+                # whatever the page's HTML made it look like.
+                handled = not form.get("has_action") and form.get("handled") is True
+            else:
+                handled = False
+            self._add(page_url, fields, method, action, "browser", sendable, handled)
 
     def _add(
         self,
@@ -239,11 +251,14 @@ class Inventory:
         action: str,
         source: str,
         sendable: bool,
+        handled: bool = False,
     ) -> None:
         name = fields["name"]
         key = input_key(
             method, action, name, page_url, fields["tag"], fields["kind"], fields.get("id", "")
         )
+        if handled:
+            self._handled.add(key)
         page_path = urlsplit(page_url).path or "/"
         known = self._entries.get(key)
         if known is not None:
@@ -262,7 +277,10 @@ class Inventory:
             # HTML's "no" stands until a browser says otherwise.
             if fields.get("visible") is not None and (source == "browser" or known.visible is None):
                 known.visible = fields["visible"]
-            if sendable and name and known.submit == SUBMIT_SCRIPT and action:
+            if key in self._handled:
+                if known.submit == SUBMIT_HTTP:
+                    known.submit = SUBMIT_SCRIPT
+            elif sendable and name and known.submit == SUBMIT_SCRIPT and action:
                 known.submit = _submit(self._origin, action, name, True)
             return
         if len(self._entries) >= self._limit:
@@ -273,7 +291,7 @@ class Inventory:
             page=page_url,
             form_method=method,
             form_action=action,
-            submit=_submit(self._origin, action, name, sendable),
+            submit=_submit(self._origin, action, name, sendable and key not in self._handled),
             source=source,
             **fields,
         )
