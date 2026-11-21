@@ -1,4 +1,12 @@
 # Changes made to the engine because of something this benchmark showed, each
 # with its date and what it was. The scorecard prints this list: a number that
 # went up because the engine was fitted to these applications says so.
-[]
+- when: 2026-11-21
+  what: >-
+    The client that keeps a scan's connections open kept cookies between
+    requests, so on DVWA a request sent as nobody carried the scan's own
+    session and the second account could not sign in during a scan. Fixed in
+    the transport (a correction, not a fitting: no check was changed to find
+    more here). It removes false "served without a session" findings on any
+    site that keeps its session id at sign-in, and lets the account checks
+    run on DVWA at all.
