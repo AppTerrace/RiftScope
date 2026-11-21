@@ -592,6 +592,16 @@ def _attack_findings(
     return out
 
 
+def was_attack(param: str) -> bool:
+    """Whether a ZAP finding was found by attacking (an active rule), read
+    off what it is filed under: a passive rule's finding is filed under the
+    rule ("zap-10038"); an active rule's under the parameter it attacked, or
+    — where it attacked none — under its own, active, rule."""
+    if not param.startswith("zap-"):
+        return True
+    return zap_rules.is_active(param[len("zap-") :])
+
+
 _URLS_FOUND = re.compile(r"found (\d+) URLs?", re.IGNORECASE)
 
 

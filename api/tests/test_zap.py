@@ -1022,8 +1022,34 @@ def test_a_scan_with_both_keys_has_zap_attack_what_the_run_found(
         entry = done["engines"]["zap"]
         assert "active scan of 9 request(s)" in entry["detail"]
         assert "named for what sending them does were not handed to ZAP" in entry["detail"]
+        assert {"/", "/item", "/lookup"} <= set(entry["attacked"])
 
         # ZAP's SQL injection at /item?id is the one the built-in class filed.
         findings = client.get(f"/api/targets/{target.id}/findings").json()
         at_item = [f for f in findings if f["endpoint"] == "/item" and f["cwe"] == "CWE-89"]
         assert len(at_item) == 1 and at_item[0]["param"] == "id"
+
+
+def test_what_an_attack_found_is_looked_for_again_only_by_an_attack_at_that_place() -> None:
+    from types import SimpleNamespace
+
+    from app import findings_scope
+
+    assert zap.was_attack("id") and zap.was_attack("zap-40035") and not zap.was_attack("zap-10038")
+
+    def looked(plan: dict, entry: dict, endpoint: str, param: str) -> bool:
+        scan = SimpleNamespace(plan=plan)
+        finding = SimpleNamespace(endpoint=endpoint, param=param)
+        return findings_scope._zap_looked(scan, entry, finding)  # type: ignore[arg-type]
+
+    # A run in which ZAP only read says nothing of what an attack found…
+    assert not looked({}, {}, "/item", "id")
+    # …and everything of what reading found, as it always did.
+    assert looked({}, {}, "/", "zap-10038")
+    # A run in which ZAP attacked saw what it was handed, and nothing beside.
+    attacked = {"zap_active": True}
+    entry = {"attacked": ["/", "/item", "/lookup"]}
+    assert looked(attacked, entry, "/item", "id") and looked(attacked, entry, "/", "zap-10038")
+    assert not looked(attacked, entry, "/quiet-item", "id")
+    assert not looked(attacked, entry, "/about", "zap-10038")
+    assert not looked(attacked, {}, "/item", "id")  # a run that did not say where it went

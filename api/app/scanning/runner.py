@@ -900,12 +900,18 @@ def _after_zap_attack(
     base_url: str,
     left: list[str],
     halted: Callable[[], bool],
+    attacked: zap.Active,
 ) -> None:
     """What is said of an active ZAP scan beside what ZAP said itself: what
     it was not handed, and — for a scan that signs in — whether the session
     was still there when it was done. An attack can end a session (a value
     written where the logout is, a lockout), and what ZAP attacked after
     that, it attacked signed out: that is not the scan the plan described."""
+    # Where ZAP was sent: what a later "no longer observed" may be said of
+    # (app/findings_scope.py) — it walked nothing beside.
+    entry["attacked"] = sorted({urlsplit(seed.url).path or "/" for seed in attacked.seeds})[
+        : zap.MAX_SEEDS
+    ]
     said = [str(entry.get("detail") or "")]
     if left:
         said.append(
@@ -1740,6 +1746,7 @@ def _run_scan(
                 target.base_url,
                 zap_left,
                 halted_now,
+                zap_attack,
             )
         if engine_classes and halted_now():
             # An engine stops itself when halted and returns what it had.

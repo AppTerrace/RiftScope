@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.apk.scope import ApkScope
 from app.enums import DestructiveClass, LatestRun, ScanEngine, ScanStatus, Severity, TestClass
 from app.models import Finding, Scan
-from app.scanning import input_tests, netscan
+from app.scanning import input_tests, netscan, zap
 from app.urls import endpoint_identity
 
 _SEVERITY_RANK = {
@@ -160,6 +160,22 @@ def _engine_looked_there(scan: Scan, entry: dict, f: Finding) -> bool:
     )
 
 
+def _zap_looked(scan: Scan, entry: dict, f: Finding) -> bool:
+    """ZAP reads, or it attacks, and the two do not look for the same things
+    in the same places. What an attack found, a run in which ZAP only read
+    did not look for again. And a run in which ZAP attacked walked nothing:
+    it saw the requests it was handed, and a finding anywhere else — found
+    by reading or by attacking — it did not look at."""
+    attacked = bool((scan.plan or {}).get("zap_active"))
+    if zap.was_attack(f.param or "") and not attacked:
+        return False
+    if attacked:
+        handed = entry.get("attacked")
+        where = _path(f.endpoint or "/")
+        return isinstance(handed, list) and where in {_path(str(p)) for p in handed}
+    return True
+
+
 def ran_class(scan: Scan, test_class: str) -> bool:
     """Whether ``test_class`` — a check, an engine or a destructive class —
     was part of ``scan``. A destructive class is planned beside the checks
@@ -269,6 +285,8 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         )
     if tc in _HOST_LEVEL:
         return True
+    if tc == TestClass.ZAP.value and not _zap_looked(scan, entry, f):
+        return False
     if tc in _ENGINES:
         return _engine_looked_there(scan, entry, f)
     # Per-page checks only see the URLs the run visited: the base URL, any
