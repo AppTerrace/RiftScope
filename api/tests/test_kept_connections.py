@@ -9,17 +9,21 @@ is held to its wall-clock limit and gives way to a halt.
 from __future__ import annotations
 
 import http.server
+import secrets
 import socket
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from typing import ClassVar
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
 
-from app.enums import ScanIntensity, ScanProfile, ScanStatus
+from app.enums import ScanIntensity, ScanProfile, ScanStatus, TargetAuthKind
 from app.scanning import settings as scan_settings
 from app.scanning import transport
+from app.scanning.auth import AuthSession, build_auth_spec
 from app.scanning.planner import build_plan
 from app.scanning.policy import EgressContext
 from app.scanning.ratelimit import RateLimiter
@@ -576,3 +580,141 @@ def _wait_for(condition, seconds: float = 3.0) -> None:
     while not condition():
         assert time.monotonic() < deadline, "condition not met in time"
         time.sleep(0.02)
+
+
+# ── Whose cookies ────────────────────────────────────────────────────────────
+
+
+class _SessionSite:
+    """A site that hands a visitor a session with its login page, keeps that
+    session at sign-in (as many do), and takes a sign-in only with the token
+    the page of *that* session carried. ``/whoami`` says who a request is."""
+
+    USERS: ClassVar[dict[str, str]] = {"admin": "admin-pass-1", "guest": "guest-pass-22"}
+
+    def __init__(self) -> None:
+        site = self
+        self.sessions: dict[str, dict[str, str]] = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+            def _sid(self) -> str:
+                cookie = self.headers.get("Cookie") or ""
+                return dict(p.strip().split("=", 1) for p in cookie.split(";") if "=" in p).get(
+                    "sid", ""
+                )
+
+            def _say(self, status: int, text: str, headers: dict[str, str] | None = None) -> None:
+                body = text.encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                sid = self._sid()
+                session = site.sessions.get(sid)
+                if self.path == "/whoami":
+                    return self._say(200, f"You are {(session or {}).get('user') or 'nobody'}.")
+                headers = {}
+                if session is None:
+                    sid = secrets.token_hex(8)
+                    session = site.sessions[sid] = {}
+                    headers["Set-Cookie"] = f"sid={sid}; Path=/; HttpOnly"
+                session["token"] = secrets.token_hex(8)
+                self._say(
+                    200,
+                    '<form action="/login" method="post">'
+                    f'<input type="hidden" name="token" value="{session["token"]}">'
+                    '<input name="username"><input type="password" name="password">'
+                    "</form>",
+                    headers,
+                )
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                form = {k: v[0] for k, v in parse_qs(self.rfile.read(length).decode()).items()}
+                session = site.sessions.get(self._sid())
+                ok = (
+                    session is not None
+                    and form.get("token") == session.get("token")
+                    and site.USERS.get(form.get("username", "")) == form.get("password")
+                )
+                if ok and session is not None:
+                    session["user"] = form["username"]
+                self._say(302, "", {"Location": "/whoami" if ok else "/login"})
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def session(self, user: str) -> AuthSession:
+        spec = build_auth_spec(
+            kind=TargetAuthKind.FORM,
+            config={
+                "login_url": f"{self.url}/login",
+                "login_method": "POST",
+                "login_format": "form",
+                "username_field": "username",
+                "password_field": "password",
+                "username": user,
+                "prefetch_login": True,
+                "extra_fields": {},
+                "logged_in_url": f"{self.url}/whoami",
+                "logged_in_contains": f"You are {user}",
+            },
+            secret={"password": self.USERS[user]},
+        )
+        return AuthSession(spec, self.url)
+
+
+@pytest.fixture
+def session_site():
+    site = _SessionSite()
+    try:
+        yield site
+    finally:
+        site.server.shutdown()
+        site.server.server_close()
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_kept_connection_remembers_nobodys_cookies(session_site, kept: bool) -> None:
+    """The client that keeps a run's connections open serves every asker of
+    the run. A cookie one answer set must not ride with the next request:
+    asked as nobody, the site must see nobody — and a further account must
+    be able to sign in with the session its own login page gave it."""
+    ctx = EgressContext(
+        allowed_hosts=frozenset({"127.0.0.1"}),
+        window_start=datetime.now(UTC) - timedelta(hours=1),
+        window_end=datetime.now(UTC) + timedelta(hours=1),
+        allow_private_ips=True,
+    )
+    with ScopedHttpClient(
+        ctx,
+        rate_limiter=RateLimiter(1000.0),
+        auth=session_site.session("admin"),
+        keep_connections=kept,
+    ) as client:
+        client.prepare()
+        url = session_site.url
+        assert "You are admin" in client.get(f"{url}/whoami").text
+        # Asked as nobody, after answers that set and carried the session.
+        assert "You are nobody" in client.request("GET", f"{url}/whoami", anonymous=True).text
+        # A further account signs in with its own session, and is itself.
+        guest = session_site.session("guest")
+        client.sign_in(guest, "guest")
+        assert "You are guest" in client.request("GET", f"{url}/whoami", session=guest).text
+        assert "You are nobody" in client.request("GET", f"{url}/whoami", anonymous=True).text
+        assert "You are admin" in client.get(f"{url}/whoami").text

@@ -37,6 +37,7 @@ import codecs
 import contextlib
 import errno
 import functools
+import http.cookiejar
 import ipaddress
 import os
 import posixpath
@@ -530,6 +531,22 @@ class _HostConnections:
     pool: Any = None  # the client's connection pool, to see what a connection still holds
 
 
+class _NoCookies(http.cookiejar.CookieJar):
+    """A cookie jar that keeps nothing. The library's client puts every
+    cookie an answer sets into its jar and sends it with each later request
+    that names none of its own — and the client that keeps a scan's
+    connections open serves every asker of the run. Whose cookies go with a
+    request is the session's to say (``AuthSession``), never the socket's: a
+    request sent as nobody would otherwise carry the session an earlier
+    answer handed out, and be answered as that account."""
+
+    def extract_cookies(self, response: Any, request: Any) -> None:
+        return None
+
+    def set_cookie(self, cookie: http.cookiejar.Cookie) -> None:
+        return None
+
+
 class KeptConnections:
     """The connections one scan keeps open between its requests.
 
@@ -584,6 +601,9 @@ class KeptConnections:
                 transport=transport,
                 # Only used where no outbound proxy applies: keep it that way.
                 trust_env=False,
+                # One client carries the requests of every account of the run,
+                # and of nobody: it must remember no cookie of any of them.
+                cookies=_NoCookies(),
             )
             self._hosts[key] = kept
         return kept
