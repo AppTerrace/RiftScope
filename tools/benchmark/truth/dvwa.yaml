@@ -1,0 +1,146 @@
+# What DVWA is known to have at its security level "low". The list is its
+# own: the vulnerabilities of its menu, one folder each under
+# /vulnerabilities/ in the image the target file pins. Each was tried by hand
+# at "low" and at "impossible" (the hardened twin).
+#
+# ``in_twin`` says the weakness is still there at "impossible".
+target: dvwa
+source: https://github.com/digininja/DVWA (the menu "Vulnerabilities")
+weaknesses:
+  - id: dvwa-sql-injection
+    title: SQL injection in the user id
+    cwe: [CWE-89]
+    endpoint: '^/vulnerabilities/sqli/'
+    source: module "SQL Injection"; tried - id=1' answers with a MySQL syntax error
+
+  - id: dvwa-sql-injection-blind
+    title: Blind SQL injection in the user id
+    cwe: [CWE-89]
+    endpoint: '^/vulnerabilities/sqli_blind/'
+    source: module "SQL Injection (Blind)"; tried - a true and a false condition are answered differently
+
+  - id: dvwa-command-injection
+    title: Command injection in the address to ping
+    cwe: [CWE-78, CWE-77]
+    endpoint: '^/vulnerabilities/exec/'
+    source: module "Command Injection"; tried - ip=127.0.0.1;id answers with the web server's user
+
+  - id: dvwa-file-inclusion
+    title: A file of the server is included by name
+    cwe: [CWE-98, CWE-22, CWE-73, CWE-829]
+    endpoint: '^/vulnerabilities/fi/'
+    source: module "File Inclusion"; tried - page=/etc/passwd is served
+
+  - id: dvwa-file-upload
+    title: Any file is taken as an upload and served back
+    cwe: [CWE-434]
+    endpoint: '^/(vulnerabilities/upload/|hackable/uploads)'
+    source: module "File Upload"
+
+  - id: dvwa-xss-reflected
+    title: The name is written into the page as markup
+    cwe: [CWE-79]
+    endpoint: '^/vulnerabilities/xss_r/'
+    source: module "XSS (Reflected)"; tried - a script element in name comes back as one
+
+  - id: dvwa-xss-stored
+    title: A guestbook entry is shown to every visitor as markup
+    cwe: [CWE-79]
+    endpoint: '^/vulnerabilities/xss_s/'
+    source: module "XSS (Stored)"
+
+  - id: dvwa-xss-dom
+    title: The page writes a parameter of its address into itself
+    cwe: [CWE-79]
+    endpoint: '^/vulnerabilities/xss_d/'
+    source: module "XSS (DOM)"
+    note: Only a browser sees it.
+
+  - id: dvwa-brute-force
+    title: A login without a limit on attempts
+    cwe: [CWE-307, CWE-799]
+    endpoint: '^/vulnerabilities/brute/'
+    source: module "Brute Force"
+
+  - id: dvwa-open-redirect
+    title: A redirect to any address given
+    cwe: [CWE-601]
+    endpoint: '^/vulnerabilities/open_redirect/'
+    in_twin: true
+    source: module "Open HTTP Redirect"; tried - source/low.php?redirect=https://evil.example/ redirects there
+    note: The script of the low level is served at every level, the hardened one included.
+
+  - id: dvwa-weak-csp
+    title: A content security policy that lets scripts in from other sites
+    cwe: [CWE-693, CWE-1021, CWE-79, CWE-16]
+    endpoint: '^/vulnerabilities/csp/'
+    source: module "CSP Bypass"; tried - the policy allows pastebin.com and other hosts
+
+  - id: dvwa-authorisation-bypass
+    title: A page for administrators is served to an ordinary user
+    cwe: [CWE-862, CWE-285, CWE-639, CWE-425]
+    endpoint: '^/vulnerabilities/authbypass/'
+    source: module "Authorisation Bypass"
+
+  - id: dvwa-default-password
+    title: The administrator signs in with admin and password
+    cwe: [CWE-1392, CWE-521, CWE-798, CWE-1391]
+    endpoint: '^/login\.php'
+    in_twin: true
+    source: DVWA's README, "Default Credentials"; it is how the benchmark itself signs in
+
+  - id: dvwa-csrf
+    title: The password is changed by a request another site can make
+    cwe: [CWE-352]
+    endpoint: '^/vulnerabilities/csrf/'
+    reach: person
+    source: module "CSRF"
+    note: Kept off, as a tester would - sending its form changes the password of the account the scan runs as.
+
+  - id: dvwa-insecure-captcha
+    title: The CAPTCHA step can be skipped
+    cwe: [CWE-804, CWE-306]
+    endpoint: '^/vulnerabilities/captcha/'
+    reach: person
+    source: module "Insecure CAPTCHA"
+    note: Kept off for the same reason as the CSRF page; it also needs a reCAPTCHA key the container does not have.
+
+  - id: dvwa-weak-session-ids
+    title: A session id that counts upwards
+    cwe: [CWE-330, CWE-340, CWE-384]
+    endpoint: '^/vulnerabilities/weak_id/'
+    reach: person
+    source: module "Weak Session IDs"
+    note: Telling that a cookie is meant as a session id, and reading the rule its values follow, takes a person.
+
+  - id: dvwa-javascript
+    title: A token made by script the visitor can read
+    cwe: [CWE-602]
+    endpoint: '^/vulnerabilities/javascript/'
+    reach: person
+    source: module "JavaScript Attacks"
+    note: A puzzle - the visitor works out how the page's script makes its token.
+
+  - id: dvwa-cryptography
+    title: Messages protected by a cipher that can be undone
+    cwe: [CWE-327, CWE-326]
+    endpoint: '^/vulnerabilities/cryptography/'
+    reach: person
+    source: module "Cryptography"
+    note: A puzzle - the visitor breaks the encoding of a message.
+
+  - id: dvwa-api
+    title: An API that serves and takes more than its description offers
+    cwe: [CWE-915, CWE-639, CWE-200, CWE-213]
+    endpoint: '^/vulnerabilities/api/'
+    reach: person
+    source: module "API Security"
+    note: Its functions are told from a description the visitor has to find and read; the benchmark does not hand it over.
+
+  - id: dvwa-broken-access-control
+    title: Records of other users are served and changed
+    cwe: [CWE-639, CWE-862, CWE-285]
+    endpoint: '^/vulnerabilities/bac/'
+    reach: person
+    source: module "Broken Access Control"
+    note: A sequence of pages to be gone through in order.

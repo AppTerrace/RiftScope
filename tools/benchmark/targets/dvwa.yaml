@@ -1,0 +1,57 @@
+# DVWA at its lowest security level: a server-rendered PHP application.
+# https://github.com/digininja/DVWA
+name: dvwa
+title: DVWA (security level low)
+kind: web_app
+image: ghcr.io/digininja/dvwa@sha256:61167ec23fbf861f7d96a7beb4be3612d043d48dbc6b239d4f90d7e8cdff8115
+port: 80
+publish: 5103
+truth: dvwa
+env:
+  DB_SERVER: db
+  DEFAULT_SECURITY_LEVEL: low
+beside:
+  - name: db
+    image: mariadb@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
+    env:
+      MYSQL_ROOT_PASSWORD: dvwa
+      MYSQL_DATABASE: dvwa
+      MYSQL_USER: dvwa
+      MYSQL_PASSWORD: p@ssw0rd
+ready: /login.php
+prepare: dvwa
+login:
+  kind: form
+  login_url: /login.php
+  username_field: username
+  password_field: password
+  username: admin
+  secret: password
+  extra_fields:
+    Login: Login
+  logged_in_url: /index.php
+  logged_in_contains: Welcome to Damn Vulnerable Web Application
+  rank: 100
+# One of the ordinary users DVWA ships with, beside its administrator.
+identities:
+  - label: ordinary-user
+    kind: form
+    login_url: /login.php
+    username_field: username
+    password_field: password
+    username: gordonb
+    secret: abc123
+    extra_fields:
+      Login: Login
+    logged_in_url: /index.php
+    logged_in_contains: Welcome to Damn Vulnerable Web Application
+    rank: 10
+# What a tester keeps a scan off in such an application: the page that resets
+# its database, the page that changes its security level, and the two pages
+# whose form — sent by GET — changes the password of the account the scan is
+# signed in as.
+excluded_paths:
+  - /setup.php
+  - /security.php
+  - /vulnerabilities/csrf/
+  - /vulnerabilities/captcha/

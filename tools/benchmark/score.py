@@ -1,0 +1,261 @@
+"""Findings against an answer key: what was found, missed and falsely reported.
+
+Nothing here talks to anything. ``score`` takes the findings a run stored (the
+rows the API lists), the answer key of the application they are about and the
+judgements a person recorded, and says where each finding and each known
+weakness stands. ``regressions`` holds a score against the committed baseline.
+
+A finding matches a weakness of the answer key when its class is one the key
+names for it and its address and parameter are the weakness's. A finding that
+matches nothing is not called false for that: the application may have a
+weakness its own published list leaves out. It is false only where a person
+judged it so, or where it reports, on an application's hardened twin, a
+weakness the twin does not have. A finding nobody has judged is counted as
+unjudged, and a run with one does not pass.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+# Where a weakness of the answer key can be expected to be found.
+SCAN = "scan"  # an automated scan can reach it
+PERSON = "person"  # it takes a person: a puzzle, a chain of steps, a judgement
+REACHES = (SCAN, PERSON)
+
+# What a person said of a finding the answer key does not hold.
+TRUE = "true"  # the application has it; its published list does not name it
+FALSE = "false"  # it is not there
+VERDICTS = (TRUE, FALSE)
+
+
+class BadKey(ValueError):
+    """An answer key or a judgement file that does not say what it must."""
+
+
+@dataclass(frozen=True)
+class Weakness:
+    """One known weakness of an application."""
+
+    id: str
+    title: str
+    cwes: tuple[str, ...]
+    reach: str = SCAN
+    # Regular expressions, searched in the finding's address and matched
+    # against the whole of its parameter. "" is any.
+    endpoint: str = ""
+    param: str = ""
+    # Whether the application's hardened twin still has it.
+    in_twin: bool = False
+    source: str = ""
+    note: str = ""
+
+    def holds(self, finding: dict[str, Any]) -> bool:
+        if _cwe(finding) not in self.cwes:
+            return False
+        if self.endpoint and not re.search(self.endpoint, _path(finding)):
+            return False
+        return not self.param or bool(
+            re.fullmatch(self.param, str(finding.get("param") or ""), re.IGNORECASE)
+        )
+
+
+@dataclass(frozen=True)
+class Judgement:
+    """What a person said of findings the answer key does not hold: shell
+    patterns over the target, the title and the address."""
+
+    target: str
+    title: str
+    verdict: str
+    endpoint: str = "*"
+    note: str = ""
+
+    def covers(self, target: str, finding: dict[str, Any]) -> bool:
+        return (
+            fnmatch.fnmatchcase(target, self.target)
+            and fnmatch.fnmatchcase(str(finding.get("title") or ""), self.title)
+            and fnmatch.fnmatchcase(_path(finding), self.endpoint)
+        )
+
+
+@dataclass
+class Score:
+    """Where one application's weaknesses and one run's findings stand."""
+
+    target: str
+    twin: bool = False
+    # Weakness id -> the findings that showed it.
+    found: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    missed: list[str] = field(default_factory=list)
+    # Of the weaknesses that take a person: those a scan found all the same.
+    person: list[str] = field(default_factory=list)
+    unlisted: list[tuple[dict[str, Any], Judgement]] = field(default_factory=list)
+    false: list[tuple[dict[str, Any], str]] = field(default_factory=list)
+    unjudged: list[dict[str, Any]] = field(default_factory=list)
+
+    def in_reach(self, weaknesses: list[Weakness]) -> list[Weakness]:
+        return [w for w in weaknesses if w.reach == SCAN and (w.in_twin or not self.twin)]
+
+    def rate(self, weaknesses: list[Weakness]) -> tuple[int, int]:
+        """(found, of) among the weaknesses a scan can be expected to reach."""
+        reach = self.in_reach(weaknesses)
+        return sum(1 for w in reach if w.id in self.found), len(reach)
+
+
+def _cwe(finding: dict[str, Any]) -> str:
+    return str(finding.get("cwe") or "").strip().upper()
+
+
+def _path(finding: dict[str, Any]) -> str:
+    return str(finding.get("endpoint") or "")
+
+
+def weaknesses_of(doc: Any) -> list[Weakness]:
+    """The weaknesses of an answer key as it is written down."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("weaknesses"), list):
+        raise BadKey("an answer key is a mapping with a list of weaknesses")
+    out: list[Weakness] = []
+    seen: set[str] = set()
+    for raw in doc["weaknesses"]:
+        if not isinstance(raw, dict):
+            raise BadKey("each weakness is a mapping")
+        wid = str(raw.get("id") or "")
+        cwes = tuple(str(c).strip().upper() for c in raw.get("cwe") or ())
+        reach = str(raw.get("reach") or SCAN)
+        if not wid or wid in seen:
+            raise BadKey(f"a weakness needs an id of its own: {wid!r}")
+        if not cwes or not all(re.fullmatch(r"CWE-\d+", c) for c in cwes):
+            raise BadKey(f"{wid}: name its class as CWE-<number>")
+        if reach not in REACHES:
+            raise BadKey(f"{wid}: reach is one of {', '.join(REACHES)}")
+        if not str(raw.get("source") or "").strip():
+            raise BadKey(f"{wid}: say where the claim comes from")
+        for pattern in (raw.get("endpoint"), raw.get("param")):
+            try:
+                re.compile(str(pattern or ""))
+            except re.error as e:
+                raise BadKey(f"{wid}: {pattern!r} is not a pattern ({e})") from e
+        seen.add(wid)
+        out.append(
+            Weakness(
+                id=wid,
+                title=str(raw.get("title") or wid),
+                cwes=cwes,
+                reach=reach,
+                endpoint=str(raw.get("endpoint") or ""),
+                param=str(raw.get("param") or ""),
+                in_twin=bool(raw.get("in_twin")),
+                source=str(raw.get("source")),
+                note=str(raw.get("note") or ""),
+            )
+        )
+    return out
+
+
+def judgements_of(doc: Any) -> list[Judgement]:
+    """The judgements of a file as it is written down."""
+    if doc is None:
+        return []
+    if not isinstance(doc, list):
+        raise BadKey("the judgements are a list")
+    out: list[Judgement] = []
+    for raw in doc:
+        if not isinstance(raw, dict):
+            raise BadKey("each judgement is a mapping")
+        verdict = str(raw.get("verdict")).lower()
+        if verdict not in VERDICTS:
+            raise BadKey(f"a verdict is one of {', '.join(VERDICTS)}: {raw.get('verdict')!r}")
+        if not raw.get("title") or not str(raw.get("note") or "").strip():
+            raise BadKey("a judgement names the findings by title and says why")
+        out.append(
+            Judgement(
+                target=str(raw.get("target") or "*"),
+                title=str(raw["title"]),
+                verdict=verdict,
+                endpoint=str(raw.get("endpoint") or "*"),
+                note=str(raw["note"]),
+            )
+        )
+    return out
+
+
+def score(
+    target: str,
+    findings: list[dict[str, Any]],
+    weaknesses: list[Weakness],
+    judgements: list[Judgement],
+    *,
+    twin: bool = False,
+) -> Score:
+    """Where each weakness and each finding stands. On a twin, a finding of a
+    weakness the twin does not have is a false report."""
+    out = Score(target, twin=twin)
+    for finding in findings:
+        hit = [w for w in weaknesses if w.holds(finding)]
+        gone = [w for w in hit if twin and not w.in_twin]
+        here = [w for w in hit if w not in gone]
+        if gone and not here:
+            out.false.append(
+                (finding, f"reports '{gone[0].title}', which this hardened twin does not have")
+            )
+            continue
+        if here:
+            for w in here:
+                out.found.setdefault(w.id, []).append(finding)
+            continue
+        judged = next((j for j in judgements if j.covers(target, finding)), None)
+        if judged is None:
+            out.unjudged.append(finding)
+        elif judged.verdict == FALSE:
+            out.false.append((finding, judged.note))
+        else:
+            out.unlisted.append((finding, judged))
+    for w in weaknesses:
+        if twin and not w.in_twin:
+            continue
+        if w.reach == PERSON:
+            if w.id in out.found:
+                out.person.append(w.id)
+        elif w.id not in out.found:
+            out.missed.append(w.id)
+    return out
+
+
+def summary(s: Score, weaknesses: list[Weakness]) -> dict[str, Any]:
+    """A score as it is kept from one run to the next."""
+    found, of = s.rate(weaknesses)
+    return {
+        "found": sorted(s.found),
+        "missed": sorted(s.missed),
+        "in_reach_found": found,
+        "in_reach": of,
+        "unlisted": len(s.unlisted),
+        "false": len(s.false),
+        "unjudged": len(s.unjudged),
+    }
+
+
+def regressions(now: dict[str, dict[str, Any]], baseline: dict[str, dict[str, Any]]) -> list[str]:
+    """What got worse since the baseline, in words. Nothing = no worse."""
+    out: list[str] = []
+    for target, was in sorted(baseline.items()):
+        if target not in now:
+            out.append(f"{target}: was scored before and not in this run")
+            continue
+        lost = sorted(set(was.get("found") or ()) - set(now[target].get("found") or ()))
+        if lost:
+            out.append(f"{target}: found before and missed now: {', '.join(lost)}")
+        more = int(now[target].get("false") or 0) - int(was.get("false") or 0)
+        if more > 0:
+            out.append(f"{target}: {more} more false report(s) than before")
+    for target, is_ in sorted(now.items()):
+        if is_.get("unjudged"):
+            out.append(
+                f"{target}: {is_['unjudged']} finding(s) nobody has judged — add them to "
+                "the answer key or to adjudicated.yaml"
+            )
+    return out

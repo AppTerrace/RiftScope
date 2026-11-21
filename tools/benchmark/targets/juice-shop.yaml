@@ -1,0 +1,41 @@
+# OWASP Juice Shop: a single-page application over a REST API.
+# https://github.com/juice-shop/juice-shop
+name: juice-shop
+title: OWASP Juice Shop
+kind: web_app
+image: bkimminich/juice-shop@sha256:adaf6a6ca50f772dff7d2fe56972c659e81a61e0dbbe607c2b39fefd436e6153
+port: 3000
+publish: 5105
+truth: juice-shop
+ready: /rest/admin/application-version
+prepare: juice_shop
+spec: ""
+# Two customers the benchmark registers itself: the accounts the application
+# ships with have passwords that are themselves among its weaknesses.
+login:
+  kind: form
+  login_url: /rest/user/login
+  login_format: json
+  username_field: email
+  password_field: password
+  username: bench-a@juice-sh.op
+  secret: Bench-A-pass-2026
+  prefetch_login: false
+  logged_in_url: /rest/user/whoami
+  logged_in_contains: bench-a@juice-sh.op
+  rank: 50
+identities:
+  - label: second-customer
+    kind: form
+    login_url: /rest/user/login
+    login_format: json
+    username_field: email
+    password_field: password
+    username: bench-b@juice-sh.op
+    secret: Bench-B-pass-2026
+    prefetch_login: false
+    logged_in_url: /rest/user/whoami
+    logged_in_contains: bench-b@juice-sh.op
+    rank: 50
+excluded_paths: []
+rounds: 6

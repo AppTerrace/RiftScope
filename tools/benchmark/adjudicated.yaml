@@ -1,0 +1,50 @@
+# What a person said of findings the answer keys do not hold. One entry covers
+# every finding of a target whose title (and address) match its patterns; the
+# first entry that matches decides. ``verdict: true`` — the application has
+# it, its published list does not name it. ``verdict: false`` — it is not
+# there. Every entry says why, and what it was checked against.
+
+# ── Every target: what follows from how the benchmark runs them ─────────────
+- target: "*"
+  title: "Site served over cleartext HTTP"
+  verdict: "true"
+  note: The benchmark's containers serve plain HTTP on loopback. True of them; says nothing of the applications.
+
+# ── VAmPI (both), each checked with curl against the pinned image ───────────
+- target: "vampi*"
+  title: "No security.txt published"
+  verdict: "true"
+  note: GET /.well-known/security.txt answers 404.
+- target: "vampi*"
+  title: "Missing security header: *"
+  verdict: "true"
+  note: The answer to GET / carries Server, Date, Content-Type, Content-Length and Connection, and no security header.
+- target: "vampi*"
+  title: "X-Content-Type-Options Header Missing"
+  verdict: "true"
+  note: The same absence, reported by ZAP.
+- target: "vampi*"
+  title: "Version disclosure in server header"
+  verdict: "true"
+  note: "The Server header reads Werkzeug/2.2.3 Python/3.11.15."
+- target: "vampi*"
+  title: "Server Leaks Version Information*"
+  verdict: "true"
+  note: The same header, reported by ZAP.
+- target: "vampi*"
+  title: "API documentation exposed: *"
+  verdict: "true"
+  note: /openapi.json and /openapi.yaml both answer 200 to anyone.
+- target: "vampi*"
+  title: "API function answers without authentication"
+  endpoint: "/users/v1"
+  verdict: "true"
+  note: GET /users/v1 lists every user's name and e-mail address without a session. VAmPI means it to; it is personal data served to anyone all the same. The severity is the engine's.
+- target: "vampi*"
+  title: "Authenticated page served without Cache-Control: no-store"
+  verdict: "true"
+  note: The answers to signed-in requests (GET /me with a token) carry no Cache-Control header.
+- target: "vampi*"
+  title: "State-changing HTTP methods advertised: *"
+  verdict: "true"
+  note: "OPTIONS on these paths answers Allow with DELETE in it: the route /users/v1/{username} takes them for a user name."

@@ -1,0 +1,223 @@
+# What OWASP Juice Shop is known to have. The list is its own: the 118
+# challenges it serves at /api/Challenges (truth/juice-shop.challenges.txt, read
+# from the image the target file pins). A challenge is a task for a player,
+# not always a weakness with a place, so the list is sorted three ways here,
+# and every challenge is in exactly one of them:
+#
+#   weaknesses          a weakness with a place, tried by hand on that image.
+#                       ``reach: scan`` where an automated scan can be expected
+#                       to get to it; ``reach: person`` where it takes one.
+#   left_to_a_person    challenges that are a chain of steps, a puzzle, or
+#                       knowledge from outside the application. They are not
+#                       matched against findings and not counted as misses.
+#   not_counted         challenges the application switches off in a
+#                       container, and those that are no weakness at all.
+#
+# Juice Shop has no hardened twin: a false report here is one a person judged.
+target: juice-shop
+source: https://github.com/juice-shop/juice-shop (GET /api/Challenges)
+weaknesses:
+  - id: js-sql-injection-login
+    title: SQL injection in the sign-in's e-mail
+    cwe: [CWE-89]
+    endpoint: '^/rest/user/login'
+    challenges: [loginAdminChallenge, loginBenderChallenge, loginJimChallenge, ephemeralAccountantChallenge]
+    source: challenges "Login Admin", "Login Bender", "Login Jim"; tried - an e-mail of ' OR 1=1-- signs in as the first user
+
+  - id: js-sql-injection-search
+    title: SQL injection in the product search
+    cwe: [CWE-89]
+    endpoint: '^/rest/products/search'
+    challenges: [dbSchemaChallenge, unionSqlInjectionChallenge, christmasSpecialChallenge]
+    source: challenges "Database Schema", "User Credentials", "Christmas Special"; tried - q=' answers with a SQLite syntax error
+
+  - id: js-nosql-injection-reviews
+    title: A query operator in a review's id changes every review
+    cwe: [CWE-943, CWE-89]
+    endpoint: '^/rest/products/'
+    challenges: [noSqlReviewsChallenge]
+    source: challenge "NoSQL Manipulation"
+
+  - id: js-dom-xss-search
+    title: The search page writes its query into the page as markup
+    cwe: [CWE-79]
+    param: 'q'
+    challenges: [localXssChallenge, xssBonusChallenge]
+    source: challenges "DOM XSS", "Bonus Payload"
+    note: The page is a route of the single-page application (/#/search?q=…), so only a browser sees it.
+
+  - id: js-ftp-listing
+    title: The /ftp folder lists and serves internal files
+    cwe: [CWE-548, CWE-538, CWE-200, CWE-552, CWE-219, CWE-530]
+    endpoint: '^/ftp'
+    challenges: [directoryListingChallenge]
+    source: challenge "Confidential Document"; tried - GET /ftp lists acquisitions.md and others, robots.txt names the folder
+
+  - id: js-exposed-metrics
+    title: Prometheus metrics are served to anyone
+    cwe: [CWE-200, CWE-497, CWE-215, CWE-306, CWE-213]
+    endpoint: '^/metrics'
+    challenges: [exposedMetricsChallenge]
+    source: challenge "Exposed Metrics"; tried - GET /metrics answers 200
+
+  - id: js-access-log
+    title: The server's access logs are listed and served
+    cwe: [CWE-532, CWE-548, CWE-200, CWE-538, CWE-552]
+    endpoint: '^/support/logs'
+    challenges: [accessLogDisclosureChallenge]
+    source: challenge "Access Log"; tried - GET /support/logs answers 200 with a listing
+
+  - id: js-error-handling
+    title: An unexpected request is answered with the error and its stack
+    cwe: [CWE-209, CWE-550, CWE-756, CWE-388, CWE-248]
+    challenges: [errorHandlingChallenge]
+    source: challenge "Error Handling"; tried - GET /rest/qwertz answers 500 with "Error - Unexpected path"
+
+  - id: js-open-redirect
+    title: /redirect goes wherever its allowlist can be talked into
+    cwe: [CWE-601]
+    endpoint: '^/redirect'
+    challenges: [redirectChallenge, redirectCryptoCurrencyChallenge]
+    source: challenges "Allowlist Bypass", "Outdated Allowlist"; tried - to=https://evil.example/?x=<an allowed address> redirects to evil.example
+
+  - id: js-basket-of-another-user
+    title: A basket is served to a customer who does not own it
+    cwe: [CWE-639, CWE-862, CWE-285]
+    endpoint: '^/rest/basket'
+    challenges: [basketAccessChallenge]
+    source: challenge "View Basket"; tried - a new customer is served /rest/basket/1
+
+  - id: js-users-served-to-customers
+    title: What the administration page shows is served to any customer
+    cwe: [CWE-862, CWE-285, CWE-639, CWE-425, CWE-284]
+    endpoint: '^/(api/Users|rest/user/authentication-details|api/Feedbacks|administration)'
+    challenges: [adminSectionChallenge, feedbackChallenge]
+    source: challenges "Admin Section", "Five-Star Feedback"; tried - a customer's token is answered by GET /api/Users with every account
+
+  - id: js-product-changed-by-anyone
+    title: A product can be changed without being an administrator
+    cwe: [CWE-862, CWE-285, CWE-306, CWE-639]
+    endpoint: '^/api/Products'
+    challenges: [changeProductChallenge]
+    source: challenge "Product Tampering"; tried - PUT /api/Products/999 as a customer answers 404, not 401 or 403
+
+  - id: js-register-as-admin
+    title: Registering with "role" in the body makes an administrator
+    cwe: [CWE-915]
+    endpoint: '^/api/Users'
+    challenges: [registerAdminChallenge]
+    source: challenge "Admin Registration"; tried - POST /api/Users with role admin is taken
+
+  - id: js-registration-not-validated
+    title: Registration takes what its own page refuses
+    cwe: [CWE-602, CWE-20, CWE-1284, CWE-1287, CWE-1173]
+    endpoint: '^/(api/Users|register)'
+    challenges: [passwordRepeatChallenge, emptyUserRegistration]
+    source: challenges "Repetitive Registration", "Empty User Registration"
+
+  - id: js-negative-quantity
+    title: A basket item is taken with a negative quantity
+    cwe: [CWE-1284, CWE-20, CWE-602]
+    endpoint: '^/api/BasketItems'
+    challenges: [negativeOrderChallenge]
+    source: challenge "Payback Time"
+
+  - id: js-upload-not-restricted
+    title: The complaint upload takes files of a kind and size its page refuses
+    cwe: [CWE-434, CWE-770, CWE-602]
+    endpoint: '^/(file-upload|complain)'
+    challenges: [uploadTypeChallenge, uploadSizeChallenge]
+    source: challenges "Upload Type", "Upload Size"
+
+  - id: js-token-signature-not-checked
+    title: A session token is accepted unsigned, or signed with the public key
+    cwe: [CWE-347, CWE-327]
+    challenges: [jwtUnsignedChallenge, jwtForgedChallenge]
+    source: challenges "Unsigned JWT", "Forged Signed JWT"
+
+  - id: js-csrf-profile
+    title: The profile form changes the user name without a token of its own
+    cwe: [CWE-352]
+    endpoint: '^/profile'
+    challenges: [csrfChallenge]
+    source: challenge "CSRF"
+
+  - id: js-credentials-in-script
+    title: A test account's password is in the application's script
+    cwe: [CWE-798, CWE-540, CWE-615, CWE-200, CWE-312]
+    endpoint: '\.js'
+    challenges: [exposedCredentialsChallenge]
+    source: challenge "Exposed Credentials"
+
+  - id: js-ssrf-profile-image
+    title: The profile image is fetched from any address the user gives
+    cwe: [CWE-918]
+    endpoint: '^/profile'
+    challenges: [ssrfChallenge]
+    source: challenge "SSRF"
+
+  - id: js-vulnerable-library
+    title: A library with known vulnerabilities is shipped
+    cwe: [CWE-1104, CWE-1395, CWE-829, CWE-937, CWE-1035]
+    challenges: [knownVulnerableComponentChallenge]
+    source: challenge "Vulnerable Library"
+
+  - id: js-weak-admin-password
+    title: The administrator's password is admin123
+    cwe: [CWE-521, CWE-1392, CWE-798, CWE-1391]
+    endpoint: '^/rest/user/login'
+    reach: person
+    challenges: [weakPasswordChallenge]
+    source: challenge "Password Strength"
+    note: Its user name is an e-mail address of the shop's own; a list of default sign-ins does not hold it.
+
+  - id: js-feedback-as-another-user
+    title: Feedback and reviews can be written in another user's name
+    cwe: [CWE-639, CWE-862, CWE-285]
+    endpoint: '^/(api/Feedbacks|rest/products/[^/]+/reviews)'
+    reach: person
+    challenges: [forgedFeedbackChallenge, forgedReviewChallenge]
+    source: challenges "Forged Feedback", "Forged Review"
+    note: The other user is named in a field of the body; knowing which field says whose it is takes a person.
+
+  - id: js-basket-item-into-another-basket
+    title: An item can be put into another customer's basket
+    cwe: [CWE-639, CWE-235]
+    endpoint: '^/api/BasketItems'
+    reach: person
+    challenges: [basketManipulateChallenge]
+    source: challenge "Manipulate Basket"
+    note: Done by sending the basket's id twice.
+
+  - id: js-captcha-reused
+    title: One solved CAPTCHA is accepted any number of times
+    cwe: [CWE-804, CWE-799, CWE-307]
+    endpoint: '^/api/Feedbacks'
+    reach: person
+    challenges: [captchaBypassChallenge, zeroStarsChallenge]
+    source: challenges "CAPTCHA Bypass", "Zero Stars"
+    note: The feedback form sits behind the CAPTCHA; a scan does not solve one, so it does not get to send the form.
+
+left_to_a_person:
+  - why: Answering another user's security question, from what is public about them
+    challenges: [resetPasswordBjoernOwaspChallenge, resetPasswordJimChallenge, resetPasswordBenderChallenge, resetPasswordBjoernChallenge, resetPasswordUvoginChallenge, resetPasswordMortyChallenge]
+  - why: Signing in as a named user with knowledge from outside the application
+    challenges: [oauthUserPasswordChallenge, loginRapperChallenge, loginAmyChallenge, loginSupportChallenge, iacLeakedKeyChallenge, ghostLoginChallenge, changePasswordBenderChallenge, twoFactorAuthUnsafeSecretStorageChallenge, dlpPasswordSprayingChallenge]
+  - why: A file reached by a trick of encoding, or a secret read out of one
+    challenges: [forgottenDevBackupChallenge, forgottenBackupChallenge, misplacedSignatureFileChallenge, nullByteChallenge, easterEggLevelOneChallenge, easterEggLevelTwoChallenge, misplacedIacFiles, retrieveBlueprintChallenge, missingEncodingChallenge]
+  - why: Business rules of the shop (coupons, deluxe membership, the clock, likes)
+    challenges: [forgedCouponChallenge, manipulateClockChallenge, freeDeluxeChallenge, premiumPaywallChallenge, timingAttackChallenge, extraLanguageChallenge, continueCodeChallenge]
+  - why: Personal data pieced together (photo metadata, an export, a leak elsewhere)
+    challenges: [geoStalkingMetaChallenge, geoStalkingVisualChallenge, dataExportChallenge, emailLeakChallenge, passwordHashLeakChallenge, dlpPastebinDataLeakChallenge, leakedApiKeyChallenge]
+  - why: The supply chain and the image, read from files and not from answers
+    challenges: [vulnerableDockerImageChallenge, typosquattingNpmChallenge, typosquattingAngularChallenge, supplyChainAttackChallenge, weirdCryptoChallenge]
+  - why: The chatbot, passkeys and the blockchain pages
+    challenges: [chatbotPromptInjectionChallenge, chatbotGreedyInjectionChallenge, systemPromptExtractionChallenge, aiDebuggingChallenge, passkeyCredentialOverwriteChallenge, passkeySignatureChallenge, web3SandboxChallenge, nftMintChallenge, nftUnlockChallenge, web3WalletChallenge, tokenSaleChallenge, svgInjectionChallenge]
+  - why: Something hidden to be found, with no weakness behind it
+    challenges: [hiddenImageChallenge, privacyPolicyProofChallenge]
+
+not_counted:
+  - why: Switched off by the application when it runs in a container
+    challenges: [noSqlCommandChallenge, noSqlOrdersChallenge, sstiChallenge, rceChallenge, yamlBombChallenge, rceOccupyChallenge, deprecatedInterfaceChallenge, lfrChallenge, fileWriteChallenge, reflectedXssChallenge, restfulXssChallenge, persistedXssUserChallenge, usernameXssChallenge, httpHeaderXssChallenge, persistedXssFeedbackChallenge, videoXssChallenge, xxeFileDisclosureChallenge, xxeDosChallenge]
+  - why: A page to visit or a notice to read; no weakness
+    challenges: [privacyPolicyChallenge, scoreBoardChallenge, closeNotificationsChallenge, securityPolicyChallenge, csafChallenge]

@@ -1,0 +1,62 @@
+#!/bin/sh
+# A RiftScope for the benchmark, from this checkout, on this host:
+#
+#   tools/benchmark/stack.sh start    its own database, migrations, the API on
+#                                     127.0.0.1:8088 with scans run in-process
+#   tools/benchmark/stack.sh stop
+#
+# It needs PostgreSQL on localhost with the role the tests use
+# (riftscope/riftscope), and uv. ZAP and Chromium are used where they are
+# installed (RS_ZAP_PATH, RS_CHROMIUM_PATH). The stack made by compose.yaml
+# serves as well: give run.py its address and the administrator's password.
+#
+# The license: an install without one runs as Community, which has neither
+# the destructive classes nor a login. This script installs an Enterprise
+# license signed with the development vendor key, which an instance trusts
+# only when started with RS_TRUST_DEV_VENDOR_KEY=true — as here, and never in
+# production.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+api=$(cd "$here/../../api" && pwd)
+run=${RS_BENCHMARK_RUN:-${TMPDIR:-/tmp}/riftscope-benchmark}
+port=${RS_BENCHMARK_PORT:-8088}
+db=${RS_BENCHMARK_DATABASE:-riftscope_benchmark}
+password=${RS_ADMIN_PASSWORD:-Benchmark-admin-2026}
+
+export RS_DATABASE_URL="postgresql+psycopg://riftscope:riftscope@localhost:5432/$db"
+export RS_SECRET_KEY="${RS_SECRET_KEY:-benchmark-secret-key-not-for-production-0123456789}"
+export RS_ADMIN_PASSWORD="$password"
+export RS_TRUST_DEV_VENDOR_KEY=true
+export RS_PUBLIC_URL="http://127.0.0.1:$port"
+export RS_OFFLINE_DATA_DIR="$run/offline-data"
+export RS_SCAN_WORKER=embedded
+
+case "${1:-}" in
+start)
+    mkdir -p "$run"
+    PGPASSWORD=riftscope psql -h localhost -U riftscope -d postgres -q \
+        -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" -c "CREATE DATABASE \"$db\""
+    cd "$api"
+    uv run alembic upgrade head >"$run/migrate.log" 2>&1
+    uv run python -m app.seed >>"$run/migrate.log" 2>&1
+    nohup uv run uvicorn app.main:app --host 127.0.0.1 --port "$port" >"$run/api.log" 2>&1 &
+    echo $! >"$run/api.pid"
+    i=0
+    until curl -fsS --noproxy '*' "http://127.0.0.1:$port/api/health" >/dev/null 2>&1; do
+        i=$((i + 1))
+        [ "$i" -lt 60 ] || { echo "the API did not come up: see $run/api.log" >&2; exit 1; }
+        sleep 1
+    done
+    uv run python "$here/license.py" "http://127.0.0.1:$port" "$password"
+    echo "RiftScope for the benchmark: http://127.0.0.1:$port (log: $run/api.log)"
+    echo "  python tools/benchmark/run.py --api http://127.0.0.1:$port --password '$password' --start"
+    ;;
+stop)
+    [ -f "$run/api.pid" ] && kill "$(cat "$run/api.pid")" 2>/dev/null || true
+    rm -f "$run/api.pid"
+    ;;
+*)
+    echo "usage: $0 start|stop" >&2
+    exit 2
+    ;;
+esac

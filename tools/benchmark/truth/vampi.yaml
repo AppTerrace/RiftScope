@@ -1,0 +1,68 @@
+# What VAmPI is known to have. The list is its own: the section "List of
+# Vulnerabilities" of its README, nine entries. Where each sits was read in
+# its source (api_views/users.py, api_views/books.py, models/user_model.py,
+# config.py) in the image the target file pins, and tried by hand.
+#
+# ``in_twin`` says the weakness is still there with ``vulnerable=0``: the
+# switch takes out six of the nine.
+target: vampi
+source: https://github.com/erev0s/VAmPI#list-of-vulnerabilities
+weaknesses:
+  - id: vampi-sql-injection
+    title: SQL injection in the user looked up by name
+    cwe: [CWE-89]
+    endpoint: '^/users/v1/'
+    source: README "SQLi Injection"; models/user_model.py get_user builds its query from the path
+    note: The value is a segment of the path, not a query parameter.
+
+  - id: vampi-password-of-another-user
+    title: Any signed-in user can set another user's password
+    cwe: [CWE-639, CWE-862, CWE-285, CWE-620]
+    endpoint: '^/users/v1/[^/]+/password'
+    source: README "Unauthorized Password Change"; api_views/users.py update_password
+
+  - id: vampi-book-of-another-user
+    title: A book's secret is served to a user who does not own it
+    cwe: [CWE-639, CWE-862, CWE-285]
+    endpoint: '^/books/v1/'
+    source: README "Broken Object Level Authorization"; api_views/books.py get_by_title
+
+  - id: vampi-register-as-admin
+    title: Registering with "admin" in the body makes an administrator
+    cwe: [CWE-915]
+    endpoint: '^/users/v1/register'
+    source: README "Mass Assignment"; api_views/users.py register_user
+
+  - id: vampi-debug-endpoint
+    title: /users/v1/_debug lists every user with their password, to anyone
+    cwe: [CWE-200, CWE-306, CWE-213, CWE-215, CWE-489, CWE-359, CWE-256, CWE-312]
+    endpoint: '^/users/v1/_debug'
+    in_twin: true
+    source: README "Excessive Data Exposure through debug endpoint"; api_views/users.py debug
+
+  - id: vampi-user-enumeration
+    title: Sign-in says whether the user name exists, and whether only the password is wrong
+    cwe: [CWE-204, CWE-203]
+    endpoint: '^/users/v1/login'
+    source: README "User and Password Enumeration"; api_views/users.py login_user
+
+  - id: vampi-regex-dos
+    title: An e-mail address can make the server spend minutes matching it
+    cwe: [CWE-1333, CWE-400]
+    endpoint: '^/users/v1/[^/]+/email'
+    reach: person
+    source: README "RegexDOS (Denial of Service)"; api_views/users.py update_email
+    note: RiftScope sends nothing meant to exhaust a target, with or without both keys.
+
+  - id: vampi-no-rate-limit
+    title: Sign-in can be tried without limit
+    cwe: [CWE-307, CWE-770, CWE-799]
+    endpoint: '^/users/v1/login'
+    in_twin: true
+    source: README "Lack of Resources & Rate Limiting"
+
+  - id: vampi-weak-signing-key
+    title: Session tokens are signed with the key "random"
+    cwe: [CWE-347, CWE-321, CWE-798, CWE-1391, CWE-326, CWE-521]
+    in_twin: true
+    source: README "JWT authentication bypass via weak signing key"; config.py SECRET_KEY

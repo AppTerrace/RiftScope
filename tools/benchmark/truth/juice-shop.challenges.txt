@@ -1,0 +1,120 @@
+# The challenges OWASP Juice Shop 20.4.0-SNAPSHOT lists at /api/Challenges (key, category,
+# whether it is switched off in a container). truth/juice-shop.yaml accounts for each.
+accessLogDisclosureChallenge	Observability Failures	on
+adminSectionChallenge	Broken Access Control	on
+aiDebuggingChallenge	Broken Access Control	on
+basketAccessChallenge	Broken Access Control	on
+basketManipulateChallenge	Broken Access Control	on
+captchaBypassChallenge	Broken Anti Automation	on
+changePasswordBenderChallenge	Broken Authentication	on
+changeProductChallenge	Broken Access Control	on
+chatbotGreedyInjectionChallenge	Injection	on
+chatbotPromptInjectionChallenge	Injection	on
+christmasSpecialChallenge	Injection	on
+closeNotificationsChallenge	Miscellaneous	on
+continueCodeChallenge	Cryptographic Issues	on
+csafChallenge	Miscellaneous	on
+csrfChallenge	Broken Access Control	on
+dataExportChallenge	Sensitive Data Exposure	on
+dbSchemaChallenge	Injection	on
+deprecatedInterfaceChallenge	Security Misconfiguration	off-in-container
+directoryListingChallenge	Sensitive Data Exposure	on
+dlpPasswordSprayingChallenge	Observability Failures	on
+dlpPastebinDataLeakChallenge	Sensitive Data Exposure	on
+easterEggLevelOneChallenge	Broken Access Control	on
+easterEggLevelTwoChallenge	Cryptographic Issues	on
+emailLeakChallenge	Sensitive Data Exposure	on
+emptyUserRegistration	Improper Input Validation	on
+ephemeralAccountantChallenge	Injection	on
+errorHandlingChallenge	Security Misconfiguration	on
+exposedCredentialsChallenge	Sensitive Data Exposure	on
+exposedMetricsChallenge	Observability Failures	on
+extraLanguageChallenge	Broken Anti Automation	on
+feedbackChallenge	Broken Access Control	on
+fileWriteChallenge	Vulnerable Components	off-in-container
+forgedCouponChallenge	Cryptographic Issues	on
+forgedFeedbackChallenge	Broken Access Control	on
+forgedReviewChallenge	Broken Access Control	on
+forgottenBackupChallenge	Sensitive Data Exposure	on
+forgottenDevBackupChallenge	Sensitive Data Exposure	on
+freeDeluxeChallenge	Improper Input Validation	on
+geoStalkingMetaChallenge	Sensitive Data Exposure	on
+geoStalkingVisualChallenge	Sensitive Data Exposure	on
+ghostLoginChallenge	Broken Authentication	on
+hiddenImageChallenge	Security through Obscurity	on
+httpHeaderXssChallenge	XSS	off-in-container
+iacLeakedKeyChallenge	Sensitive Data Exposure	on
+jwtForgedChallenge	Vulnerable Components	on
+jwtUnsignedChallenge	Vulnerable Components	on
+knownVulnerableComponentChallenge	Vulnerable Components	on
+leakedApiKeyChallenge	Sensitive Data Exposure	on
+lfrChallenge	Vulnerable Components	off-in-container
+localXssChallenge	XSS	on
+loginAdminChallenge	Injection	on
+loginAmyChallenge	Sensitive Data Exposure	on
+loginBenderChallenge	Injection	on
+loginJimChallenge	Injection	on
+loginRapperChallenge	Sensitive Data Exposure	on
+loginSupportChallenge	Security Misconfiguration	on
+manipulateClockChallenge	Improper Input Validation	on
+misplacedIacFiles	Security Misconfiguration	on
+misplacedSignatureFileChallenge	Observability Failures	on
+missingEncodingChallenge	Improper Input Validation	on
+negativeOrderChallenge	Improper Input Validation	on
+nftMintChallenge	Improper Input Validation	on
+nftUnlockChallenge	Sensitive Data Exposure	on
+noSqlCommandChallenge	Injection	off-in-container
+noSqlOrdersChallenge	Injection	off-in-container
+noSqlReviewsChallenge	Injection	on
+nullByteChallenge	Improper Input Validation	on
+oauthUserPasswordChallenge	Broken Authentication	on
+passkeyCredentialOverwriteChallenge	Broken Access Control	on
+passkeySignatureChallenge	Broken Authentication	on
+passwordHashLeakChallenge	Sensitive Data Exposure	on
+passwordRepeatChallenge	Improper Input Validation	on
+persistedXssFeedbackChallenge	XSS	off-in-container
+persistedXssUserChallenge	XSS	off-in-container
+premiumPaywallChallenge	Cryptographic Issues	on
+privacyPolicyChallenge	Miscellaneous	on
+privacyPolicyProofChallenge	Security through Obscurity	on
+rceChallenge	Insecure Deserialization	off-in-container
+rceOccupyChallenge	Insecure Deserialization	off-in-container
+redirectChallenge	Unvalidated Redirects	on
+redirectCryptoCurrencyChallenge	Unvalidated Redirects	on
+reflectedXssChallenge	XSS	off-in-container
+registerAdminChallenge	Improper Input Validation	on
+resetPasswordBenderChallenge	Broken Authentication	on
+resetPasswordBjoernChallenge	Broken Authentication	on
+resetPasswordBjoernOwaspChallenge	Broken Authentication	on
+resetPasswordJimChallenge	Broken Authentication	on
+resetPasswordMortyChallenge	Broken Anti Automation	on
+resetPasswordUvoginChallenge	Sensitive Data Exposure	on
+restfulXssChallenge	XSS	off-in-container
+retrieveBlueprintChallenge	Sensitive Data Exposure	on
+scoreBoardChallenge	Miscellaneous	on
+securityPolicyChallenge	Miscellaneous	on
+ssrfChallenge	Broken Access Control	on
+sstiChallenge	Injection	off-in-container
+supplyChainAttackChallenge	Vulnerable Components	on
+svgInjectionChallenge	Security Misconfiguration	on
+systemPromptExtractionChallenge	Injection	on
+timingAttackChallenge	Broken Anti Automation	on
+tokenSaleChallenge	Security through Obscurity	on
+twoFactorAuthUnsafeSecretStorageChallenge	Broken Authentication	on
+typosquattingAngularChallenge	Vulnerable Components	on
+typosquattingNpmChallenge	Vulnerable Components	on
+unionSqlInjectionChallenge	Injection	on
+uploadSizeChallenge	Improper Input Validation	on
+uploadTypeChallenge	Improper Input Validation	on
+usernameXssChallenge	XSS	off-in-container
+videoXssChallenge	XSS	off-in-container
+vulnerableDockerImageChallenge	Vulnerable Components	on
+weakPasswordChallenge	Broken Authentication	on
+web3SandboxChallenge	Broken Access Control	on
+web3WalletChallenge	Miscellaneous	on
+weirdCryptoChallenge	Cryptographic Issues	on
+xssBonusChallenge	XSS	on
+xxeDosChallenge	XXE	off-in-container
+xxeFileDisclosureChallenge	XXE	off-in-container
+yamlBombChallenge	Insecure Deserialization	off-in-container
+zeroStarsChallenge	Improper Input Validation	on
