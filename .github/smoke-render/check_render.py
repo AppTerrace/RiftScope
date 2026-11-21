@@ -25,7 +25,10 @@ image's own Node, Playwright and Chromium, started by RiftScope's own
     takes it said nothing, and none of that reached the server either;
   - a login was signed in to by the browser: the one POST of this whole
     check was the login's, the cookie its redirect set was taken, and the
-    scan's own client was then served the page behind the login.
+    scan's own client was then served the page behind the login;
+  - what the page the login ended on kept in its storage was taken with the
+    session, and a page opened afterwards in the scan's browser was given it
+    before its own script ran.
 """
 
 import http.server
@@ -85,6 +88,20 @@ LOGIN = (
     '<button type="submit">Sign in</button></form></body></html>'
 )
 SESSION = "smoke-session-0123456789abcdef"
+# What the signed-in page keeps in its storage, and a page that shows — as a
+# link — what its storage holds when its script runs.
+STORED = "smoke-storage-0123456789abcdef"
+MEMBERS = (
+    "<!doctype html><html><body><p>Members only: welcome</p>"
+    f'<script>localStorage.setItem("workspace", "{STORED}");</script></body></html>'
+)
+SHOWS = (
+    '<!doctype html><html><body><nav id="nav"></nav><script>'
+    'const a = document.createElement("a");'
+    'a.href = "/seen/" + (localStorage.getItem("workspace") || "none");'
+    'a.textContent = "seen"; document.getElementById("nav").append(a);'
+    "</script></body></html>"
+)
 
 host = socket.gethostname()
 try:
@@ -114,7 +131,7 @@ class Target(http.server.BaseHTTPRequestHandler):
             return
         if path == "/members":
             signed_in = f"sid={SESSION}" in self.headers.get("Cookie", "")
-            page = b"<p>Members only: welcome</p>" if signed_in else b"<p>Sign in first</p>"
+            page = MEMBERS.encode() if signed_in else b"<p>Sign in first</p>"
             self.send_response(200 if signed_in else 401)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(page)))
@@ -128,6 +145,8 @@ class Target(http.server.BaseHTTPRequestHandler):
             ctype, body = "text/html", SIGNUP.encode()
         elif path == "/login":
             ctype, body = "text/html", LOGIN.encode()
+        elif path == "/stored":
+            ctype, body = "text/html", SHOWS.encode()
         elif path == "/app.js":
             ctype, body = "application/javascript", APP.encode()
         self.send_response(200)
@@ -196,6 +215,19 @@ try:
 except AuthError as e:
     signed_in = str(e)
 members = None if signed_in else client.get(base + "/members")
+# A browser of the scan's, started after the login: is a page it opens given
+# what the login left in the page's storage?
+seen_stored: list[str] = []
+if not signed_in:
+    second = render.Renderer(client, base + "/", user_agent=USER_AGENT)
+    try:
+        second.start()
+        page = second.render(base + "/stored")
+        seen_stored = [u.replace(base, "") for u in (page.links if page else [])]
+    except render.RenderUnavailable as e:
+        problems.append(f"the browser did not start a second time: {e}")
+    finally:
+        second.close()
 server.shutdown()
 
 print(f"stats: {renderer.stats}; through the scope proxy: {renderer.proxied}")
@@ -219,6 +251,13 @@ elif not session.verified or session.cookies().get("sid") != SESSION:
     problems.append(f"the login's session was not taken: {session.login_detail}")
 elif members is None or "Members only" not in (members.text or ""):
     problems.append("the scan's client was not served the page behind the login")
+if not signed_in:
+    if session.storage().get("local") != [["workspace", STORED]]:
+        problems.append(f"the page's storage was not taken with the session: {session.login_detail}")
+    if f"/seen/{STORED}" not in seen_stored:
+        problems.append(f"a page of the scan's browser was not given the storage: {seen_stored}")
+    if STORED in " ".join(r.url for r in client.records) or STORED in client.masked(STORED):
+        problems.append("what was kept of the page's storage is not masked")
 if [(m, p) for m, p, _h in received if m != "GET"] != [("POST", "/login")]:
     problems.append("the one POST the server may receive is the login's")
 for method, path, headers in received:

@@ -211,6 +211,49 @@ def secret_fragments(secret: str) -> list[str]:
     return [p for p in parts if len(p) >= MIN_SECRET_FRAGMENT and p != secret]
 
 
+# What a browser login may hand over of a page's storage: so many entries of
+# local and session storage together, none longer than this, and so much in all.
+MAX_STORAGE_ENTRIES = 40
+MAX_STORAGE_KEY = 256
+MAX_STORAGE_VALUE = 16 * 1024
+MAX_STORAGE_TOTAL = 128 * 1024
+# The texts of one stored value that are masked, and how deep a value that is
+# a document is read for them.
+_MAX_STORAGE_SECRETS = 40
+_STORAGE_DEPTH = 6
+
+
+def _storage_secrets(value: str) -> list[str]:
+    """The texts of a stored value that are masked wherever the scan writes
+    something down: the value itself, and — where it is a JSON document, as
+    an application's saved session often is — each text in it that has no
+    space in it (a token; not a display name or a sentence). The scrubber
+    leaves out what is too short to be a session."""
+    out = [value] if value and not any(c.isspace() for c in value) else []
+    if value[:1] not in ("{", "[") or len(value) > MAX_STORAGE_VALUE:
+        return out
+    try:
+        doc = json.loads(value)
+    except ValueError:
+        return out
+
+    def walk(node: Any, depth: int) -> None:
+        if len(out) >= _MAX_STORAGE_SECRETS or depth > _STORAGE_DEPTH:
+            return
+        if isinstance(node, str):
+            if node and not any(c.isspace() for c in node):
+                out.append(node)
+        elif isinstance(node, dict):
+            for inner in node.values():
+                walk(inner, depth + 1)
+        elif isinstance(node, list):
+            for inner in node:
+                walk(inner, depth + 1)
+
+    walk(doc, 0)
+    return out
+
+
 class Scrubber:
     """Masks exact secret strings out of free text (evidence, logged URLs).
 
@@ -270,6 +313,13 @@ class AuthSession:
         places = (base_url, spec.login_url, spec.logged_in_url) if base_url else ()
         self._origins = frozenset(o for o in map(_origin, places) if o is not None)
         self._cookies: dict[str, str] = {}
+        # What a browser login left in the storage of the target's own pages
+        # (local and session), and what is said of it where the login is
+        # reported. ``storage_version`` goes up with each sign-in: a browser
+        # that was handed an earlier one asks for the new.
+        self._storage: dict[str, dict[str, str]] = {"local": {}, "session": {}}
+        self.storage_note = ""
+        self.storage_version = 0
         # The cookies of a pasted Cookie header, by name, so that one the
         # target renews mid-scan replaces the pasted value instead of riding
         # beside it.
@@ -432,6 +482,7 @@ class AuthSession:
             self._totp_counter = totp.counter(now)
             code = totp.code(spec.totp_secret, now, spec.totp_digits)
         self._cookies, self._token, self._logged_in = {}, "", False
+        self._storage, self.storage_note = {"local": {}, "session": {}}, ""
         got = self.browser_sign_in(self, code)
         steps = got.get("steps") if isinstance(got, dict) else None
         self.browser_steps = [
@@ -472,15 +523,75 @@ class AuthSession:
                 "name and the password — and whether the login asks for something a browser "
                 "cannot give by itself (a CAPTCHA, a push approval, a passkey)." + elsewhere
             )
+        self._take_storage(got.get("storage"))
         self._logged_in = True
         self.login_detail = (
             f"signed in with a browser ({len(self.browser_steps)} step(s)); "
             + ("a session cookie" if self._cookies else "a bearer token")
             + " was captured"
+            + (f"; {self.storage_note}" if self.storage_note else "")
         )
         self._verify(send)
         if self.verified:
             self.login_detail += "; the logged-in check passed"
+
+    def _take_storage(self, given: Any) -> None:
+        """What the page the browser's login ended on keeps in its storage,
+        as the browser read it — of the target's own origin only, which the
+        browser holds to, and within the limits, which are held to again
+        here. Kept in memory for the run, beside the cookies; a page the
+        scan's browser opens is given it (app/scanning/render.py)."""
+        given = given if isinstance(given, dict) else {}
+        kept = total = 0
+        left = int(given.get("left") or 0) if isinstance(given.get("left"), int) else 0
+        for kind in ("local", "session"):
+            entries = given.get(kind)
+            for pair in entries if isinstance(entries, list) else []:
+                if (
+                    not isinstance(pair, list)
+                    or len(pair) != 2
+                    or not all(isinstance(part, str) for part in pair)
+                ):
+                    continue
+                key, value = pair
+                size = len(key) + len(value)
+                if (
+                    not key
+                    or kept >= MAX_STORAGE_ENTRIES
+                    or len(key) > MAX_STORAGE_KEY
+                    or len(value) > MAX_STORAGE_VALUE
+                    or total + size > MAX_STORAGE_TOTAL
+                ):
+                    left += 1
+                    continue
+                kept += 1
+                total += size
+                self._storage[kind][key] = value
+        self.storage_version += 1
+        notes = []
+        if kept:
+            notes.append(
+                f"{kept} entr{'y' if kept == 1 else 'ies'} of the page's storage "
+                f"{'was' if kept == 1 else 'were'} kept for the scan's browser"
+            )
+        if left:
+            notes.append(f"{left} more were over the limits and left")
+        if given.get("elsewhere"):
+            notes.append(
+                "the login ended on a page that is not the target's own, whose storage is not read"
+            )
+        if isinstance(given.get("indexed"), int) and given["indexed"] > 0:
+            notes.append(
+                "the application also keeps data in IndexedDB, which the scan's browser is "
+                "not given: if it keeps its session there, pages the browser opens are "
+                "signed out"
+            )
+        self.storage_note = "; ".join(notes)
+
+    def storage(self) -> dict[str, list[list[str]]]:
+        """What the session's sign-in left in the storage of the target's
+        pages, as the scan's browser is handed it (a copy)."""
+        return {kind: [[k, v] for k, v in held.items()] for kind, held in self._storage.items()}
 
     def _form_login(self, send: LoginSender, *, without_code: bool = False) -> None:
         """Replay the form login and capture the session cookie(s).
@@ -1140,10 +1251,20 @@ class AuthSession:
         configured or issued as a credential, and the cookies picked up."""
         token = (self._token,) if self._token else ()
         stated = tuple(self.spec.secrets)
+        # What a browser login left in the page's storage is a session as a
+        # cookie is: each value, and each text inside one that is a document.
+        captured = tuple(self._cookies.values()) + tuple(
+            dict.fromkeys(
+                text
+                for held in self._storage.values()
+                for value in held.values()
+                for text in _storage_secrets(value)
+            )
+        )
         # …and what of a stated secret is one by itself: a header kept as
         # "Bearer <token>" is the token wherever a target writes it back.
         parts = tuple(part for secret in stated for part in secret_fragments(secret))
-        return stated + parts + token, tuple(self._cookies.values())
+        return stated + parts + token, captured
 
     def scrubber(self) -> Scrubber:
         return Scrubber(*self.secret_parts())

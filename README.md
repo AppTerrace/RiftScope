@@ -1729,6 +1729,36 @@ approved scan, a schedule) is checked again when it starts.
     not be taken back); a property no object shows; the same for HTML forms,
     which show no object to compare.
 
+- **A page built by script, opened signed in** *(done)*: a browser login
+  took the target's cookies and the bearer token its pages sent, and the
+  scan's own requests were signed in. The scan's browser was not: an
+  application that keeps its token in the page's storage and looks there
+  first showed the crawl its sign-in link and nothing behind it.
+  - **The login browser hands over the page's storage** — `localStorage`
+    and `sessionStorage` of the page the login ended on, only where that
+    page's origin is the target's own (scheme, host and port): forty entries,
+    16 KiB each, 128 KiB in all. What is over the limits is left and counted.
+  - **The session keeps it** beside its cookies, in memory for the run, and
+    counts it among its secrets: each value, and each text without a space
+    inside a value that is a JSON document, is masked in the request log,
+    in findings, in screenshots and before any model, as a cookie is. It is
+    not written to the database.
+  - **The scan's browser is given it**: a page of the target's origin is set
+    each entry it does not hold, before its own scripts run. A page that
+    renewed its token keeps the one it has. After the scan signs in again,
+    the next page opened is given the new entries over the old.
+  - The same browser reads script rules and script-sent forms for the input
+    tests, so those see the signed-in page too.
+  - **It sends nothing new**: the same GETs, now answered signed in.
+  - **Where the login is tested**, the result says how many entries were
+    kept, that a login ended on a page that is not the target's, and that
+    the application has an IndexedDB database.
+  - **Not built**: a session kept in IndexedDB (some identity libraries) —
+    said where the login is tested; storage of a further account's login
+    (the browser is the scan's own account's); cookies renewed in the
+    browser's own jar after a new sign-in (its requests are made by the
+    scan's client, which carries the new ones).
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes

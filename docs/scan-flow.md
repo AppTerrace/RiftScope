@@ -669,6 +669,39 @@ sequenceDiagram
 | A recorded login | plain steps only, checked when it is saved; a step that runs script refuses it; typed secrets are placeholders |
 | Lost | the session is signed in to again, by a new browser, within the same bounds as a form login |
 
+### What the page kept in its storage
+
+`render_page.cjs` (`readStorage`, `openTab`), `auth.py` (`_take_storage`), `render.py`
+
+An application built by script often keeps its token in the page's storage
+and looks there first. The session the scan carries (a cookie, a bearer
+token) makes its requests signed in; the scan's *browser* would still open
+such a page signed out, and a crawl would find the way to the sign-in and
+nothing behind it. So the login browser hands over the storage too.
+
+```mermaid
+sequenceDiagram
+    participant C as Scan client
+    participant L as Login browser
+    participant B as Scan's browser (crawl, script rules, script-sent forms)
+    participant T as Target
+    L->>T: signs in
+    L-->>C: cookies, bearer token — and localStorage and sessionStorage of the page it ended on
+    Note over L,C: only where that page's origin is the target's own; 40 entries, 16 KiB each, 128 KiB in all
+    C->>B: started with them
+    B->>T: opens a page of the target's origin
+    Note over B: before the page's own scripts run, each entry the page does not hold is set
+    C->>B: after a new sign-in: the new ones, set over the old in the next page opened
+```
+
+| What | Holds |
+|---|---|
+| Whose storage | the target's own origin — scheme, host and port. A login that ends elsewhere hands over none, and the login says so |
+| Where it is kept | in memory, with the session, for the run; in the browser's own configuration file (this user's alone, gone with the browser). Never in the database |
+| Masked | each value, and each text without a space inside a value that is a JSON document: wherever a cookie is masked — the request log, findings, screenshots, a model's input |
+| A page's own value | wins: an entry is set only where the page holds none, so an application that renewed its token keeps it |
+| IndexedDB | is not read. Where the page has a database, the login says that a session kept there will not reach the scan's browser |
+
 ## 11. ZAP, attacking
 
 `api/app/scanning/zap.py` (`Active`), `api/app/scanning/zap_rules.py`,

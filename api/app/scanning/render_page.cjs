@@ -106,6 +106,107 @@ function mergeCookies(own, given) {
   return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
 }
 
+// What the session's sign-in left in the storage of the target's own pages
+// ({ local: [[key, value], …], session: […] }): from the configuration, and
+// from a "storage" message after a new sign-in. A page of the target's
+// origin is given each entry it does not hold itself, before its own scripts
+// run — an application that keeps its token there then starts signed in.
+const pairs = (list) =>
+  (Array.isArray(list) ? list : [])
+    .filter((pair) => Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string")
+    .map((pair) => [pair[0], pair[1]]);
+const storageOf = (given) => ({ local: pairs((given || {}).local), session: pairs((given || {}).session) });
+let stored = storageOf(config.storage);
+// After a new sign-in: what the earlier one left is the browser's still (a
+// page's local storage outlives its tab), so the first tab opened then is
+// given the new entries over the old, and loses those the new sign-in did
+// not leave.
+let renewed = null; // { local: [key…], session: [key…] } to take away, or null
+
+// (Runs in the page.) Never for another origin's frame; and, but for the
+// first page after a new sign-in, never over what the page holds already —
+// an application that renewed its token keeps the one it has.
+function SEEDING(given) {
+  if (location.origin !== given.origin) return;
+  for (const [kind, name] of [["local", "localStorage"], ["session", "sessionStorage"]]) {
+    try {
+      const store = window[name];
+      for (const key of (given.gone || {})[kind] || []) store.removeItem(key);
+      for (const [key, value] of given[kind] || []) {
+        if (given.gone || store.getItem(key) === null) store.setItem(key, value);
+      }
+    } catch {
+      // A page that may not use storage has none to be given.
+    }
+  }
+}
+
+// A tab for a page of the crawl or of a test: with the session's storage.
+// (The tab a login is made in is opened without: a sign-in starts from nothing.)
+async function openTab(context) {
+  const tab = await context.newPage();
+  const gone = renewed;
+  renewed = null;
+  if (gone || stored.local.length || stored.session.length) {
+    await tab.addInitScript(SEEDING, { origin: ORIGIN, local: stored.local, session: stored.session, gone });
+  }
+  return tab;
+}
+
+// What the page a login ended on keeps in its storage — only where that page
+// is the target's own origin, and within the limits. ``left`` counts what was
+// over them; ``indexed`` the IndexedDB databases the page has, which are not
+// read.
+async function readStorage(tab) {
+  const nothing = { local: [], session: [], left: 0, indexed: 0, elsewhere: false };
+  let origin = "";
+  try {
+    origin = new URL(tab.url()).origin;
+  } catch {
+    return nothing;
+  }
+  if (origin !== ORIGIN) return { ...nothing, elsewhere: true };
+  const limits = {
+    entries: config.maxStorageEntries || 40,
+    value: config.maxStorageValue || 16384,
+    total: config.maxStorageTotal || 131072,
+  };
+  return tab
+    .evaluate(async (limits) => {
+      const out = { local: [], session: [], left: 0, indexed: 0, elsewhere: false };
+      let total = 0;
+      let kept = 0;
+      for (const [kind, name] of [["local", "localStorage"], ["session", "sessionStorage"]]) {
+        let store;
+        try {
+          store = window[name];
+        } catch {
+          continue;
+        }
+        for (let i = 0; i < store.length; i++) {
+          const key = store.key(i);
+          const value = key === null ? null : store.getItem(key);
+          if (key === null || value === null) continue;
+          const size = key.length + value.length;
+          if (kept >= limits.entries || key.length > 256 || value.length > limits.value || total + size > limits.total) {
+            out.left++;
+            continue;
+          }
+          kept++;
+          total += size;
+          out[kind].push([key, value]);
+        }
+      }
+      try {
+        if (window.indexedDB && indexedDB.databases) out.indexed = (await indexedDB.databases()).length;
+      } catch {
+        // Not every page may ask.
+      }
+      return out;
+    }, limits)
+    .catch(() => nothing);
+}
+
 let tally = null; // the page being rendered: what it asked for
 let api = null; // what sends the admitted requests, through the scope proxy
 
@@ -700,7 +801,7 @@ async function probe(context, url, wanted) {
   tally = freshTally(config.maxRequestsPerPage, null);
   const page = tally;
   const result = { url, status: null, error: "", found: 0, sends: false, verdicts: [] };
-  const tab = await context.newPage();
+  const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
   try {
     const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
@@ -915,7 +1016,10 @@ async function login(context, wanted) {
     authorization: "",
     refused: [],
   };
-  const result = { error: "", steps: [], cookies: [], authorization: "", ended_at: "", refused_hosts: [] };
+  const result = {
+    error: "", steps: [], cookies: [], authorization: "", ended_at: "", refused_hosts: [],
+    storage: { local: [], session: [], left: 0, indexed: 0, elsewhere: false },
+  };
   // A sign-in starts from nothing: no session of an earlier one.
   await context.clearCookies().catch(() => {});
   const tab = await context.newPage();
@@ -945,6 +1049,8 @@ async function login(context, wanted) {
     }
     result.cookies = [...jar.values()].slice(0, 60);
     result.authorization = page.login.authorization;
+    // …and what the page keeps in its storage, where it is the target's own.
+    result.storage = await readStorage(tab);
   } catch (error) {
     result.error = String(error.message || error).split("\n")[0].slice(0, 300);
   } finally {
@@ -963,7 +1069,7 @@ async function capture(context, url, wanted) {
   const result = {
     url, status: null, error: "", found: 0, html: "", typed: {}, request: null, not_typed: [],
   };
-  const tab = await context.newPage();
+  const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
   try {
     const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
@@ -1014,7 +1120,7 @@ async function confirm(context, url, token) {
   tally = freshTally(config.maxConfirmRequests, new Set(["document", "script"]));
   const page = tally;
   const result = { url, ran: false, status: null, error: "" };
-  const tab = await context.newPage();
+  const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
   try {
     const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
@@ -1038,7 +1144,7 @@ async function render(context, url) {
   const result = {
     url, final_url: url, status: null, links: [], forms: [], controls: [], routes: 0, error: "",
   };
-  const tab = await context.newPage();
+  const tab = await openTab(context);
   tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
   try {
     const links = new Set();
@@ -1176,6 +1282,18 @@ async function render(context, url) {
       busy = busy.then(async () => out({ result: await capture(context, message.url, message) }));
     } else if (message.cmd === "login") {
       busy = busy.then(async () => out({ result: await login(context, message) }));
+    } else if (message.cmd === "storage") {
+      // After a new sign-in: what the pages opened from now on are given.
+      busy = busy.then(async () => {
+        const before = stored;
+        stored = storageOf(message.storage);
+        const left = (kind) => {
+          const now = new Set(stored[kind].map((pair) => pair[0]));
+          return before[kind].map((pair) => pair[0]).filter((key) => !now.has(key));
+        };
+        renewed = { local: left("local"), session: left("session") };
+        out({ result: { ok: true } });
+      });
     } else if (message.cmd === "probe") {
       busy = busy.then(async () => out({ result: await probe(context, message.url, message) }));
     } else if (message.cmd === "quit") {

@@ -63,7 +63,7 @@ from urllib.parse import urlsplit
 
 from app import workdirs
 from app.config import get_settings
-from app.scanning import exchanges
+from app.scanning import auth, exchanges
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.transport import (
     EgressDenied,
@@ -316,6 +316,8 @@ class Renderer:
         self._signing_in = False
         self._proxy: Any = None
         self._dead_end: _DeadEnd | None = None
+        # The sign-in whose storage the browser was last handed.
+        self._storage_sent = 0
 
     # ── the process ──────────────────────────────────────────────────────────
 
@@ -348,6 +350,12 @@ class Renderer:
                 "userAgent": self.user_agent,
                 "ignoreHTTPSErrors": not self.verify_tls,
                 "cookies": _cookies_of(headers),
+                # …and what its sign-in left in the page's storage, which a
+                # page of the target's origin is given before its scripts run.
+                "storage": self._storage_now(),
+                "maxStorageEntries": auth.MAX_STORAGE_ENTRIES,
+                "maxStorageValue": auth.MAX_STORAGE_VALUE,
+                "maxStorageTotal": auth.MAX_STORAGE_TOTAL,
                 "noSandbox": bool(settings.render_no_sandbox),
                 "chromiumPath": os.environ.get("RS_CHROMIUM_PATH", ""),
                 "pageTimeoutMs": int(PAGE_TIMEOUT * 1000),
@@ -485,6 +493,22 @@ class Renderer:
         self._open.clear()
         self.refresh()
         self._cleanup.close()
+
+    def _storage_now(self) -> dict[str, list[list[str]]]:
+        """The storage of the scan's own session, as the browser is handed
+        it — and noted as handed, so that a later sign-in is told apart."""
+        session = getattr(self.client, "auth", None)
+        self._storage_sent = int(getattr(session, "storage_version", 0) or 0)
+        held = getattr(session, "storage", None)
+        return held() if callable(held) else {"local": [], "session": []}
+
+    def _renew_storage(self) -> None:
+        """After the scan signed in again, the pages opened from now on are
+        given what that sign-in left — not what the one before it did."""
+        session = getattr(self.client, "auth", None)
+        if int(getattr(session, "storage_version", 0) or 0) == self._storage_sent:
+            return
+        self._ask_browser({"cmd": "storage", "storage": self._storage_now()})
 
     def refresh(self) -> None:
         """Bring the counts that others keep (the dead end's, the scope
@@ -704,6 +728,10 @@ class Renderer:
         result comes. None once the browser has failed."""
         if self._dead or self._proc is None:
             return None
+        if command.get("cmd") not in ("login", "storage"):
+            self._renew_storage()
+            if self._dead or self._proc is None:
+                return None
         self._send(command)
         deadline = time.monotonic() + PAGE_DEADLINE
         try:
