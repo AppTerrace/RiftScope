@@ -90,6 +90,30 @@ def test_a_finding_is_a_weakness_found_by_its_class_at_its_place() -> None:
     assert len(s.unjudged) == 3 and not s.false
 
 
+def test_a_weakness_can_ask_for_more_than_its_class_and_place() -> None:
+    """Two weaknesses of one class at one place are told apart by what the
+    finding says: a policy loose in one way is not a finding of another."""
+    key = {
+        "weaknesses": [
+            {
+                "id": "csp",
+                "cwe": ["CWE-693"],
+                "endpoint": "^/csp/",
+                "says": "script[- ]src|scripts? from",
+                "source": "its own list",
+            }
+        ]
+    }
+    weaknesses = scoring.weaknesses_of(key)
+    generic = _finding("CWE-693", "/csp/", title="CSP: Wildcard Directive")
+    exact = _finding("CWE-693", "/csp/", title="CSP allows scripts from a host anyone can post to")
+    s = scoring.score("app", [generic, exact], weaknesses, [])
+    assert s.found == {"csp": [exact]} and s.unjudged == [generic]
+    # On the twin, the generic finding is not a report of the weakness it lacks.
+    twin = scoring.score("app-hardened", [generic], weaknesses, [], twin=True)
+    assert twin.false == [] and twin.unjudged == [generic]
+
+
 def test_what_matches_nothing_is_what_a_person_said_of_it() -> None:
     weaknesses = scoring.weaknesses_of(KEY)
     findings = [

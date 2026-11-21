@@ -1075,6 +1075,42 @@ def _access(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _object(f: dict, lang: str, stack: str) -> dict:
+    """An object of one account served to, written by or removed by another
+    (app/scanning/api_objects.py)."""
+    title = f.get("title") or ""
+    without = f.get("cwe") == "CWE-306"
+    if "password" in title:
+        short, method = "mit.object.short_password", "PUT"
+    elif "change an object" in title:
+        short, method = "mit.object.short_write", "PUT"
+    elif "remove an object" in title:
+        short, method = "mit.object.short_write", "DELETE"
+    else:
+        short, method = None, "GET"
+    # A placeholder of the function's path is written <id>: it stands for an
+    # object of the first account, which whoever verifies puts in.
+    path = re.sub(r"\{([^{}/]+)\}", r"<\1>", f.get("endpoint") or "/")
+    asked = f"-X {method} " if method != "GET" else ""
+    session = "" if without else "-H 'Authorization: Bearer <a session of another account>' "
+    return _advice(
+        "object",
+        lang,
+        short_key=short,
+        references=[
+            f"{_OWASP_CS}/Authorization_Cheat_Sheet.html",
+            "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/",
+        ],
+        verify=[
+            _step(
+                _status(_root(f) + path, asked + session),
+                t(lang, "mit.object.expect_nobody" if without else "mit.object.expect"),
+            )
+        ],
+        path=path,
+    )
+
+
 def _session_renewal(f: dict, lang: str, stack: str) -> dict:
     return _advice(
         "sessionfix",
@@ -1176,6 +1212,13 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
             re.I,
         ),
         _access,
+    ),
+    (
+        re.compile(
+            r"^(Object of (an|a higher|one) account|API function lets (another|one) account)",
+            re.I,
+        ),
+        _object,
     ),
     (re.compile(r"^Session is not renewed at sign-in", re.I), _session_renewal),
     (re.compile(r"^Session is still accepted after logout", re.I), _logout),

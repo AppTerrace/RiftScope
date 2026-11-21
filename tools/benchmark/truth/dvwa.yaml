@@ -74,7 +74,11 @@ weaknesses:
     title: A content security policy that lets scripts in from other sites
     cwe: [CWE-693, CWE-1021, CWE-79, CWE-16]
     endpoint: '^/vulnerabilities/csp/'
-    source: module "CSP Bypass"; tried - the policy allows pastebin.com and other hosts
+    # A finding that the policy is loose in some other way is not this one:
+    # the hardened page's policy (script-src 'self') leaves other directives
+    # undefined too, and is not the module's weakness.
+    says: 'script[- ]src|script source|scripts? from|third[- ]party'
+    source: module "CSP Bypass"; tried - the policy allows scripts from pastebin.com and other hosts where anyone can put one
 
   - id: dvwa-authorisation-bypass
     title: A page for administrators is served to an ordinary user

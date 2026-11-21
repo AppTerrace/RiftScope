@@ -175,6 +175,10 @@ class CheckContext:
     account_pages: int = access_matrix.DEFAULT_PAGES
     account_depth: int = access_matrix.DEFAULT_DEPTH
     matrix_asked: Any = dc_field(default_factory=access_matrix.Asked, compare=False)
+    # The approved functions of a scan that is scoped to some
+    # (app/scanning/api_attacks.py: ``ApiFunction``): the access matrix asks
+    # for the objects under them as it asks for pages.
+    functions: list = dc_field(default_factory=list, compare=False)
     # Logout links the run's crawl came across and left alone.
     logout_links: list = dc_field(default_factory=list, compare=False)
     # The run's browser (app/scanning/render.py), once it is started: held in
@@ -3437,6 +3441,14 @@ def check_access_matrix(
         logout_links=ctx.logout_links,
         limits=ctx.limits,
     )
+    if ctx.functions:
+        # …and the same question of an API: an object under an approved
+        # function, asked for as another account. GET only, as above.
+        from app.scanning import api_objects
+
+        yield from api_objects.check_reads(
+            client, base_url, ctx.functions, list(ctx.accounts), limits=ctx.limits
+        )
 
 
 def check_session_management(

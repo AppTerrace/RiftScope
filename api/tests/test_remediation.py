@@ -372,6 +372,50 @@ ACCOUNT_CHECKS = [
         cwe="CWE-639",
         test_class="access_matrix",
     ),
+    # …and the same of an API's objects (app/scanning/api_objects.py).
+    _finding(
+        "Object of an account is served by the API without a session",
+        param="id",
+        endpoint="/api/files/{id}",
+        cwe="CWE-306",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Object of a higher account is served to a lower one by the API",
+        param="id",
+        endpoint="/api/reports/{id}",
+        cwe="CWE-862",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Object of one account is served to another by the API",
+        param="id",
+        endpoint="/api/orders/{id}",
+        cwe="CWE-639",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "API function lets another account change an object that is not its own",
+        param="id",
+        endpoint="/api/orders/{id}",
+        cwe="CWE-639",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API function lets one account set another account's password",
+        param="username",
+        endpoint="/api/users/{username}/password",
+        cwe="CWE-639",
+        severity="critical",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API function lets another account remove an object that is not its own",
+        param="id",
+        endpoint="/api/orders/{id}",
+        cwe="CWE-639",
+        test_class="api_access_control",
+    ),
     _finding(
         "Session is not renewed at sign-in",
         param="sid",
@@ -467,6 +511,18 @@ def test_the_advice_for_an_account_finding_follows_what_was_found() -> None:
     assert "Cookie" not in nobody["verify"][0]["run"]  # asked for with no session at all
     assert "the other account" in lower["verify"][0]["run"]
     assert "'sid'" in by_title["Session is not renewed at sign-in"]["action"]
+    # An object: asked for as another account, with the method that showed it.
+    read = by_title["Object of one account is served to another by the API"]
+    assert "a session of another account" in read["verify"][0]["run"]
+    assert "/api/orders/<id>" in read["title"] and "-X" not in read["verify"][0]["run"]
+    open_ = by_title["Object of an account is served by the API without a session"]
+    assert "Authorization" not in open_["verify"][0]["run"]
+    written = by_title["API function lets another account change an object that is not its own"]
+    assert "-X PUT" in written["verify"][0]["run"] and "overwrite" in written["short_term"]
+    taken = by_title["API function lets one account set another account's password"]
+    assert "take over" in taken["short_term"]
+    gone = by_title["API function lets another account remove an object that is not its own"]
+    assert "-X DELETE" in gone["verify"][0]["run"]
     # One token playbook, three first steps.
     shorts = {by_title[t]["short_term"] for t in by_title if t.startswith("Session token")}
     assert len(shorts) == 3

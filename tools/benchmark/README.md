@@ -76,7 +76,9 @@ its claim comes from. Each weakness was tried by hand on the pinned image, and
 the entry says what was seen.
 
 - A weakness has a class (`cwe`: every CWE a correct finding of it may carry),
-  a place (`endpoint`, `param`: patterns) and a `reach`: `scan` where an
+  a place (`endpoint`, `param`: patterns; `says`, a pattern the finding's
+  title must hold, where two weaknesses share a class and a place) and a
+  `reach`: `scan` where an
   automated scan can be expected to get to it, `person` where it takes one —
   with the reason.
 - `in_twin` says the hardened twin still has it.

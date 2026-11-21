@@ -488,6 +488,38 @@ owner's page is read twice, what the owner's home page has too is taken off,
 and the asker's answer must be served and hold four fifths of what is left —
 and an address that does not exist must not get it too.
 
+### The same, for the objects of an API
+
+`api/app/scanning/api_objects.py`
+
+Where the scan is scoped to approved functions, the access matrix asks for
+objects as it asks for pages, and — with both keys — the class *API access
+control* writes to them as another account.
+
+```mermaid
+sequenceDiagram
+    participant C as The scan's one client
+    participant T as Target
+    Note over C,T: reading — GET only, no key
+    C->>T: GET the list, as the owner (and as the others, to tell whose is whose)
+    C->>T: GET the object, as its owner, twice
+    C->>T: GET the object, as nobody, then as each account of the same rank or below
+    Note over C,T: writing — both keys
+    C->>T: GET the owner's object, and the other account's own
+    C->>T: PUT the owner's object — as the other account, with the other's own values
+    C->>T: GET the owner's object again
+    C->>T: PUT it back as its owner, where it now reads differently
+```
+
+| What | Holds |
+|---|---|
+| Whose an object is | a field of its list entry or of itself that names the account; else that it is in one account's list and in no other's; else — a placeholder that names an account — the account's own user name |
+| A write as another | carries that other account's own values, never the owner's: a function that writes to the caller's own then changes nothing |
+| What is not read back | is not written: a function with no approved GET of what it writes is left alone |
+| A password | is sent as another account only where both accounts sign in with a form and their passwords differ; that the owner still signs in is asked before and after, and the password is set back |
+| A DELETE | is sent as another account only for an object the run made itself, by an approved POST as its owner |
+| The plan | names the accounts and lists the functions; add or change an account and it is planned again |
+
 ## 9. The browser as a witness: script rules and script-sent forms
 
 `api/app/scanning/render_page.cjs`, `api/app/scanning/render.py`,

@@ -60,6 +60,7 @@ from app.enums import (
     ACCOUNT_TEST_CLASSES,
     NETWORK_TEST_CLASSES,
     CatalogFunctionStatus,
+    DestructiveClass,
     TargetAuthKind,
     TestClass,
 )
@@ -231,7 +232,7 @@ class Basis:
                 ),
             },
         }
-        if classes & {t.value for t in ACCOUNT_TEST_CLASSES}:
+        if classes & ({t.value for t in ACCOUNT_TEST_CLASSES} | {_WRITES_AS_ACCOUNTS}):
             # Only for a plan that asks as an account: who it would ask as.
             # As with the target's own login, when each changed stands in
             # for what it is.
@@ -273,9 +274,28 @@ def fingerprint(db: Session, target: Target, test_classes: list[str]) -> dict[st
     return Basis(db).fingerprint(target, test_classes)
 
 
+# The class that sends an API's functions as another account
+# (app/scanning/api_objects.py): a plan that holds it, for a scan scoped to
+# functions, is a plan for the target's accounts as one of the account
+# checks is.
+_WRITES_AS_ACCOUNTS = DestructiveClass.API_ACCESS_CONTROL.value
+
+
+def classes_of(plan: dict[str, Any] | None) -> list[str]:
+    """What a plan runs, as far as its fingerprint goes by it: its checks,
+    and the class above where the plan would send it to functions."""
+    plan = plan or {}
+    classes = [str(c) for c in plan.get("test_classes") or []]
+    if plan.get("scoped_endpoints") and _WRITES_AS_ACCOUNTS in (
+        plan.get("destructive_classes") or []
+    ):
+        classes.append(_WRITES_AS_ACCOUNTS)
+    return classes
+
+
 def stamp(plan: dict[str, Any], db: Session, target: Target) -> dict[str, Any]:
     """``plan`` (a plan document) with the fingerprint of the moment it was made."""
-    plan[KEY] = fingerprint(db, target, list(plan.get("test_classes") or []))
+    plan[KEY] = fingerprint(db, target, classes_of(plan))
     return plan
 
 
@@ -304,7 +324,7 @@ def changed_since_planned(scan: Scan, basis: Basis) -> list[str]:
     planned = (scan.plan or {}).get(KEY)
     if not isinstance(planned, dict):
         return []
-    current = basis.fingerprint(scan.target, list((scan.plan or {}).get("test_classes") or []))
+    current = basis.fingerprint(scan.target, classes_of(scan.plan))
     return changed_parts(planned, current, ignore=FROZEN_IN_A_PLAN)
 
 

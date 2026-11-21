@@ -20,7 +20,6 @@ import httpx
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NETWORK = "rs-benchmark"
 PREFIX = "rs-benchmark-"
 
 
@@ -52,6 +51,13 @@ class Target:
 
     @property
     def container(self) -> str:
+        return PREFIX + self.name
+
+    @property
+    def network(self) -> str:
+        """A network of the target's own: what stands beside it (a database)
+        is reached by a short name, and two targets must not find each
+        other's under it."""
         return PREFIX + self.name
 
 
@@ -97,18 +103,17 @@ def _image(ref: str, mirror: str) -> str:
 
 
 def up(t: Target, mirror: str = "") -> None:
-    """Start the target's containers on the benchmark's own network, its port
+    """Start the target's containers on a network of its own, its port
     published on this host's loopback only."""
-    if NETWORK not in _docker("network", "ls", "--format", "{{.Name}}").splitlines():
-        _docker("network", "create", NETWORK)
     down(t)
+    _docker("network", "create", t.network)
     for side in t.beside:
-        args = ["run", "-d", "--name", f"{t.container}-{side['name']}", "--network", NETWORK]
+        args = ["run", "-d", "--name", f"{t.container}-{side['name']}", "--network", t.network]
         args += ["--network-alias", side["name"]]
         for key, value in (side.get("env") or {}).items():
             args += ["-e", f"{key}={value}"]
         _docker(*args, _image(side["image"], mirror))
-    args = ["run", "-d", "--name", t.container, "--network", NETWORK]
+    args = ["run", "-d", "--name", t.container, "--network", t.network]
     args += ["-p", f"127.0.0.1:{t.publish}:{t.port}"]
     for key, value in t.env.items():
         args += ["-e", f"{key}={value}"]
@@ -118,6 +123,7 @@ def up(t: Target, mirror: str = "") -> None:
 def down(t: Target) -> None:
     names = [t.container] + [f"{t.container}-{side['name']}" for side in t.beside]
     _docker("rm", "-f", "-v", *names, check=False)
+    _docker("network", "rm", t.network, check=False)
 
 
 def wait_ready(t: Target, limit: float = 240.0) -> None:

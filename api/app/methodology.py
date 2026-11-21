@@ -382,7 +382,14 @@ CATALOG: tuple[Item, ...] = (
     # ── API testing ──────────────────────────────────────────────────────────
     _w("APIT-01", _c(T.GRAPHQL, PARTLY), _c(T.API_EXPOSURE, PARTLY)),
     # ── OWASP API Security Top 10 (2023) ─────────────────────────────────────
-    _api(1, _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639"), cwes=("CWE-639",)),
+    _api(
+        1,
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639"),
+        # An object of one account under an approved function, asked for as
+        # another account and as nobody (scanning/api_objects.py).
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-639"),
+        cwes=("CWE-639",),
+    ),
     _api(
         2,
         _a(D.BRUTE_FORCE, PARTLY),
@@ -391,7 +398,12 @@ CATALOG: tuple[Item, ...] = (
     ),
     _api(3, cwes=("CWE-915",)),
     _api(4, _c(T.GRAPHQL, PARTLY, "CWE-799"), cwes=("CWE-770", "CWE-799")),
-    _api(5, _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306"), cwes=("CWE-285", "CWE-306")),
+    _api(
+        5,
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306"),
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
+        cwes=("CWE-285", "CWE-306", "CWE-862"),
+    ),
     _api(6),
     _api(7, _c(T.OUT_OF_BAND, PARTLY), cwes=("CWE-918",)),
     _api(

@@ -48,6 +48,10 @@ class Weakness:
     # against the whole of its parameter. "" is any.
     endpoint: str = ""
     param: str = ""
+    # …and, where the class and the place are not enough to tell this
+    # weakness from another at the same place, a pattern the finding's title
+    # must hold.
+    says: str = ""
     # Whether the application's hardened twin still has it.
     in_twin: bool = False
     source: str = ""
@@ -57,6 +61,8 @@ class Weakness:
         if _cwe(finding) not in self.cwes:
             return False
         if self.endpoint and not re.search(self.endpoint, _path(finding)):
+            return False
+        if self.says and not re.search(self.says, str(finding.get("title") or ""), re.IGNORECASE):
             return False
         return not self.param or bool(
             re.fullmatch(self.param, str(finding.get("param") or ""), re.IGNORECASE)
@@ -134,7 +140,7 @@ def weaknesses_of(doc: Any) -> list[Weakness]:
             raise BadKey(f"{wid}: reach is one of {', '.join(REACHES)}")
         if not str(raw.get("source") or "").strip():
             raise BadKey(f"{wid}: say where the claim comes from")
-        for pattern in (raw.get("endpoint"), raw.get("param")):
+        for pattern in (raw.get("endpoint"), raw.get("param"), raw.get("says")):
             try:
                 re.compile(str(pattern or ""))
             except re.error as e:
@@ -148,6 +154,7 @@ def weaknesses_of(doc: Any) -> list[Weakness]:
                 reach=reach,
                 endpoint=str(raw.get("endpoint") or ""),
                 param=str(raw.get("param") or ""),
+                says=str(raw.get("says") or ""),
                 in_twin=bool(raw.get("in_twin")),
                 source=str(raw.get("source")),
                 note=str(raw.get("note") or ""),

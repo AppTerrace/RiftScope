@@ -408,6 +408,64 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Permintaan ditolak, atau dijawab seperti sebelumnya dengan nilai tersimpan "
         "tidak berubah.",
     },
+    # ── Whose object (app/scanning/api_objects.py) ───────────────────────────
+    "mit.object.title": {
+        "en": "Check whose object it is at {path}, not only that the caller is signed in",
+        "id": "Periksa milik siapa objek di {path}, bukan hanya bahwa pemanggil sudah masuk",
+    },
+    "mit.object.short": {
+        "en": "Refuse the function for an object that is not the caller's — at the "
+        "application, or at the gateway until the application does. Look in the access log "
+        "for calls to it for objects of other accounts, and treat what those objects hold "
+        "as disclosed.",
+        "id": "Tolak fungsi ini untuk objek yang bukan milik pemanggil — di aplikasi, atau "
+        "di gateway sampai aplikasi melakukannya. Periksa log akses untuk pemanggilan atas "
+        "objek milik akun lain, dan anggap isi objek tersebut sudah terungkap.",
+    },
+    "mit.object.short_write": {
+        "en": "Refuse the function for an object that is not the caller's. Until then, look "
+        "in the access log for writes to objects of other accounts and check what those "
+        "objects hold now: one account could overwrite another's.",
+        "id": "Tolak fungsi ini untuk objek yang bukan milik pemanggil. Sebelum itu, periksa "
+        "log akses untuk penulisan ke objek milik akun lain dan periksa isi objek tersebut "
+        "saat ini: satu akun dapat menimpa milik akun lain.",
+    },
+    "mit.object.short_password": {
+        "en": "Take the function out of service, or set the password of the caller only, "
+        "whatever the address names. Any account could take over any other: look in the "
+        "access log for calls that name another account, end those accounts' sessions and "
+        "have their owners set a new password.",
+        "id": "Hentikan fungsi ini, atau ubah kata sandi milik pemanggil saja, apa pun yang "
+        "disebut alamatnya. Akun mana pun dapat mengambil alih akun lain: periksa log akses "
+        "untuk pemanggilan yang menyebut akun lain, akhiri sesi akun-akun itu dan minta "
+        "pemiliknya membuat kata sandi baru.",
+    },
+    "mit.object.permanent": {
+        "en": "That the caller is signed in says who they are, not what is theirs. In the "
+        "handler, load the object by its identifier AND its owner (the account of the "
+        "session, never one read from the address or the body), and answer 404 when there "
+        "is none — for reading, for writing and for removing alike. Do it in one place every "
+        "handler goes through (a repository that always filters by owner, a policy layer), "
+        "and add a test per function that calls it as a second account.",
+        "id": "Bahwa pemanggil sudah masuk menunjukkan siapa dia, bukan apa miliknya. Di "
+        "handler, muat objek berdasarkan pengenalnya DAN pemiliknya (akun dari sesi, bukan "
+        "yang dibaca dari alamat atau badan permintaan), dan jawab 404 bila tidak ada — "
+        "untuk membaca, menulis, maupun menghapus. Lakukan di satu tempat yang dilalui setiap "
+        "handler (repository yang selalu menyaring berdasarkan pemilik, lapisan kebijakan), "
+        "dan tambahkan pengujian per fungsi yang memanggilnya sebagai akun kedua.",
+    },
+    "mit.object.action": {
+        "en": "Load the object by its identifier and the session's account at {path}.",
+        "id": "Muat objek berdasarkan pengenalnya dan akun dari sesi di {path}.",
+    },
+    "mit.object.expect": {
+        "en": "403 or 404 for an object of another account; 200 only for the caller's own.",
+        "id": "403 atau 404 untuk objek milik akun lain; 200 hanya untuk milik pemanggil.",
+    },
+    "mit.object.expect_nobody": {
+        "en": "401 with no session.",
+        "id": "401 tanpa sesi.",
+    },
     # ── Who is answered (app/scanning/access_matrix.py) ──────────────────────
     "mit.access.title": {
         "en": "Check who is asking at {path}, not only that somebody is",

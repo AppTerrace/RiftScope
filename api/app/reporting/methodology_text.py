@@ -474,11 +474,12 @@ LEFT: dict[str, dict[str, str]] = {
     "WSTG-ATHZ-04": _t(
         "Objects named in forms and in requests a script sends, and objects neither account "
         "is linked to: a scan asks for the pages one account is shown as another of the "
-        "same rank, and approved API functions for neighbouring numbers.",
+        "same rank, and for the objects under approved API functions as another account "
+        "and for neighbouring numbers.",
         "Objek yang disebut dalam formulir dan dalam permintaan yang dikirim skrip, serta "
         "objek yang tidak ditautkan bagi kedua akun: pemindaian meminta halaman yang "
-        "ditampilkan kepada satu akun sebagai akun lain yang setingkat, dan nomor "
-        "bertetangga pada fungsi API yang disetujui.",
+        "ditampilkan kepada satu akun sebagai akun lain yang setingkat, serta objek di "
+        "bawah fungsi API yang disetujui sebagai akun lain dan untuk nomor bertetangga.",
     ),
     "WSTG-SESS-01": _t(
         "How unpredictable the identifier is, and what it encodes: a scan reads a token's "
@@ -712,10 +713,16 @@ LEFT: dict[str, dict[str, str]] = {
         "Mutasi, kedalaman dan biaya kueri, serta otorisasi field demi field.",
     ),
     "API1:2023": _t(
-        "With a second account, and for functions that write: a scan asks functions that "
-        "read for neighbouring numbers with one account.",
-        "Dengan akun kedua, dan untuk fungsi yang menulis: pemindaian meminta nomor "
-        "bertetangga pada fungsi yang membaca dengan satu akun.",
+        "Objects no approved function lists, objects named in a body rather than in the "
+        "address, and what a write by another account does that cannot be read back: a "
+        "scan asks for an object of one account as another and as nobody and, with the "
+        "destructive authorization and a second account, sends functions that write to "
+        "one as the other.",
+        "Objek yang tidak didaftar oleh fungsi mana pun yang disetujui, objek yang disebut "
+        "di badan permintaan dan bukan di alamat, serta akibat penulisan oleh akun lain "
+        "yang tidak dapat dibaca kembali: pemindaian meminta objek satu akun sebagai akun "
+        "lain dan tanpa sesi dan, dengan otorisasi destruktif dan akun kedua, mengirim "
+        "fungsi yang menulis ke objek itu sebagai akun lain.",
     ),
     "API2:2023": _t(
         "Token lifetime, refresh and reset flows, and how credentials may be recovered.",
@@ -732,9 +739,12 @@ LEFT: dict[str, dict[str, str]] = {
         "Ukuran halaman, ukuran unggahan, dan berapa banyak panggilan yang boleh dibuat.",
     ),
     "API5:2023": _t(
-        "With accounts of two roles: a scan compares a signed-in caller with none.",
-        "Dengan akun dari dua peran: pemindaian membandingkan pemanggil yang masuk dengan "
-        "yang tidak.",
+        "Functions that act rather than serve an object, called as a lower role: a scan "
+        "compares a signed-in caller with none, and asks for a higher account's objects "
+        "as a lower one.",
+        "Fungsi yang bertindak, bukan menyajikan objek, dipanggil sebagai peran lebih "
+        "rendah: pemindaian membandingkan pemanggil yang masuk dengan yang tidak, dan "
+        "meminta objek akun lebih tinggi sebagai akun lebih rendah.",
     ),
     "API6:2023": _t(
         "Which flows cost the business when automated: buying, booking, inviting.",

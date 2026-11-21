@@ -12,6 +12,8 @@ prepare: juice_shop
 spec: ""
 # Two customers the benchmark registers itself: the accounts the application
 # ships with have passwords that are themselves among its weaknesses.
+# The logged-in check is a function that answers a bearer token (its "who am
+# I" reads a cookie the single-page application sets for itself).
 login:
   kind: form
   login_url: /rest/user/login
@@ -21,7 +23,7 @@ login:
   username: bench-a@juice-sh.op
   secret: Bench-A-pass-2026
   prefetch_login: false
-  logged_in_url: /rest/user/whoami
+  logged_in_url: /rest/user/authentication-details/
   logged_in_contains: bench-a@juice-sh.op
   rank: 50
 identities:
@@ -34,7 +36,7 @@ identities:
     username: bench-b@juice-sh.op
     secret: Bench-B-pass-2026
     prefetch_login: false
-    logged_in_url: /rest/user/whoami
+    logged_in_url: /rest/user/authentication-details/
     logged_in_contains: bench-b@juice-sh.op
     rank: 50
 excluded_paths: []

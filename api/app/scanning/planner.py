@@ -34,6 +34,7 @@ from app.scanning import (
     access_matrix,
     active_probes,
     api_attacks,
+    api_objects,
     attacks,
     focus,
     graphql_check,
@@ -630,10 +631,27 @@ def build_plan(
         # Forms a page's script sends are read in the scan's browser: each
         # load of their page may ask for a page's allowance of requests.
         est += input_tests.browser_loads(input_plan) * rendering.MAX_REQUESTS_PER_PAGE
+    # Destructive classes ride on top of the baseline plan and are only ever added
+    # here when the caller has already verified the two-key authorization.
+    destructive_classes = (
+        destructive_checks.planned(bool(scoped)) if destructive and attack_classes else []
+    )
+    if attack_only is not None:
+        destructive_classes = [d for d in destructive_classes if d in attack_only]
     further = [a for a in accounts if getattr(a, "auth_kind", None) != TargetAuthKind.NONE]
     asks_as_accounts = [c for c in checks if c in ACCOUNT_TEST_CLASSES]
+    # The class that sends an API's functions that write as another account
+    # (scanning/api_objects.py) asks as the accounts too, where there are any.
+    writes_as_accounts = (
+        signs_in
+        and bool(scoped)
+        and bool(further)
+        and DestructiveClass.API_ACCESS_CONTROL in destructive_classes
+        and destructive_checks.is_implemented(DestructiveClass.API_ACCESS_CONTROL)
+    )
+    functions = api_attacks.functions_of(scoped) if scoped else []
     listed: list[dict] = []
-    if asks_as_accounts:
+    if asks_as_accounts or writes_as_accounts:
         listed = [
             {"label": access_matrix.PRIMARY_LABEL, "rank": target_auth.rank_of(target)},
             *({"label": str(a.label), "rank": int(a.rank)} for a in further),
@@ -642,6 +660,8 @@ def build_plan(
         est += sum(login_requests(a) for a in further)
     if TestClass.ACCESS_MATRIX in checks:
         est += access_matrix.request_bound(1 + len(further), cfg.crawl_max_pages)
+        # …and the objects under the approved functions, asked for the same way.
+        est += api_objects.request_bound(1 + len(further), functions)
     if TestClass.SESSION_MANAGEMENT in checks:
         est += session_checks.request_bound(max([login, *(login_requests(a) for a in further)]))
     if port_scan:
@@ -660,13 +680,6 @@ def build_plan(
     asked_rate = rate
     rate = tsettings.cap_rate(rate)
     nuclei_rate = tsettings.cap_engine_rate(cfg.nuclei_rate_limit)
-    # Destructive classes ride on top of the baseline plan and are only ever added
-    # here when the caller has already verified the two-key authorization.
-    destructive_classes = (
-        destructive_checks.planned(bool(scoped)) if destructive and attack_classes else []
-    )
-    if attack_only is not None:
-        destructive_classes = [d for d in destructive_classes if d in attack_only]
     # Pages to go back to: for the classes, where no crawl finds them anew.
     given_pages = (
         _own_pages(target, pages, cfg.crawl_max_pages)
@@ -760,6 +773,16 @@ def build_plan(
                 "and only as nobody — add accounts under Login to ask as another"
             )
         )
+        named_objects = [f for f in functions if f.method == "GET" and f.placeholders]
+        if named_objects:
+            notes.append(
+                f"Access matrix: of the approved functions, the {len(named_objects)} that name "
+                "an object in their path (GET) are asked for an object of one account — found "
+                "in what the function's list shows that account — as that account, twice, and "
+                "then as the accounts of the same rank and below and as nobody (up to "
+                f"{api_objects.MAX_READ_FUNCTIONS} functions; at most "
+                f"{api_objects.request_bound(len(listed), functions):,} request(s)). GET only"
+            )
     if TestClass.SESSION_MANAGEMENT in checks:
         notes.append(
             "Session handling: one account is signed in a second time, in a session of its "
@@ -1049,9 +1072,47 @@ def build_plan(
                     "states their body and whose path names no object (POST, PUT, PATCH) are "
                     "sent a valid body, then one with each stated rule broken, and the "
                     "injection classes write into their text fields: each request does what "
-                    "the function does. A DELETE, a function whose body is not stated, and — on "
-                    "a scan that signs in — one that takes a password are not sent at all"
+                    "the function does. A function whose body is not stated is not sent at all; "
+                    "one whose path names an object, a DELETE, and — on a scan that signs in — "
+                    "one that takes a password are sent only as the next note says"
                 )
+                changing = [f for f in functions if f.method in ("PUT", "PATCH") and f.body]
+                changing = [f for f in changing if f.placeholders]
+                removing = [f for f in functions if f.method == "DELETE" and f.placeholders]
+                if DestructiveClass.API_ACCESS_CONTROL in runnable and (changing or removing):
+                    if writes_as_accounts:
+                        named = ", ".join(f"'{a['label']}'" for a in listed)
+                        shown = ", ".join(
+                            f"{f.method} {f.path}" for f in [*changing, *removing][:8]
+                        )
+                        notes.append(
+                            f"Destructive: as another account ({named}) — the {len(changing)} "
+                            "approved function(s) that write to an object are sent, for an "
+                            "object of one account, by another account and with no session, "
+                            "with the other account's own values (up to "
+                            f"{api_attacks.MAX_OBJECT_WRITES} functions): a function that checks "
+                            "whose the object is refuses, and nothing changes; where the object "
+                            "then reads differently for its owner it is sent back what it held. "
+                            "One that sets a password is sent the other account's own password: "
+                            "if the first account then no longer signs in, its password is set "
+                            "back — if that fails an account is left with another's password, "
+                            f"and the run says so. The {len(removing)} DELETE function(s) are "
+                            "sent as another account only for an object this run made itself, "
+                            "by a POST of the collection; nothing that was there before is "
+                            f"removed. Functions: {shown}"
+                            + (", …" if len(changing) + len(removing) > 8 else "")
+                        )
+                    else:
+                        notes.append(
+                            f"Destructive: the {len(changing) + len(removing)} approved "
+                            "function(s) that write to or remove an object are not sent as "
+                            "another account — "
+                            + (
+                                "this target has no further account (add one under Login)"
+                                if signs_in
+                                else "the scan does not sign in"
+                            )
+                        )
             if given_pages:
                 shown = ", ".join(str(p["path"]) for p in given_pages[:6])
                 notes.append(

@@ -100,6 +100,15 @@ NEIGHBOURS = 2
 ACCESS_REQUESTS_PER_FUNCTION = 2 + NEIGHBOURS
 # The scan's token with its signature replaced, and with none.
 FORGED_TOKENS = 2
+# Functions that write to an object which one run sends as another account
+# (app/scanning/api_objects.py), and what one of them takes at most: the
+# object read before and after for each asker, the write as each, what is
+# put back, and — where the body is a password — the sign-ins that show
+# whether it still holds. A DELETE is sent for an object the run made: the
+# POST that makes it, the DELETE as each asker, and the one that cleans up.
+MAX_OBJECT_WRITES = 6
+OBJECT_WRITE_REQUESTS = 24
+OBJECT_REMOVE_REQUESTS = 6
 
 # Functions that write which one run sends, the rules of one function's body
 # it breaks, and the text fields of one the injection classes write into.
@@ -123,7 +132,9 @@ API_ONLY: frozenset[DestructiveClass] = frozenset(
 RUN_BOUND: dict[DestructiveClass, int] = {
     DestructiveClass.BRUTE_FORCE: MAX_API_LOGINS * API_LOGIN_REQUESTS,
     DestructiveClass.API_ACCESS_CONTROL: (
-        MAX_ACCESS_FUNCTIONS * ACCESS_REQUESTS_PER_FUNCTION + FORGED_TOKENS
+        MAX_ACCESS_FUNCTIONS * ACCESS_REQUESTS_PER_FUNCTION
+        + FORGED_TOKENS
+        + MAX_OBJECT_WRITES * (OBJECT_WRITE_REQUESTS + OBJECT_REMOVE_REQUESTS)
     ),
     DestructiveClass.API_INPUT_VALIDATION: MAX_WRITE_FUNCTIONS * WRITE_REQUESTS_PER_FUNCTION,
 }
@@ -134,7 +145,16 @@ EFFECTS: dict[DestructiveClass, str] = {
         f"each function that is read is asked for up to {ACCESS_REQUESTS_PER_FUNCTION} times "
         "— with the scan's session, without it, and for the object numbers after the first "
         "— and the scan's own token is sent with a forged signature; an answer that holds "
-        "another account's object is compared and not kept, a finding names its fields only"
+        "another account's object is compared and not kept, a finding names its fields only. "
+        "Where the target has a further account: each function that writes to an object "
+        f"(PUT, PATCH; up to {MAX_OBJECT_WRITES}) is sent, for an object of one account, by "
+        "another account with that other account's own values — a function that checks "
+        "refuses and nothing changes; where the object then reads differently it is sent "
+        "back what it held, as its owner. A function that sets a password is sent the other "
+        "account's own password the same way: if the first account can then no longer sign "
+        "in, its password is set back — AN ACCOUNT MAY BE LEFT WITH ANOTHER'S PASSWORD if "
+        "that fails, and the run says so. A DELETE is sent as another account only for an "
+        "object this run made itself (a POST of its collection), never for one that was there"
     ),
     DestructiveClass.API_INPUT_VALIDATION: (
         "each function that writes and whose specification states its body (POST, PUT, "

@@ -1609,6 +1609,67 @@ approved scan, a schedule) is checked again when it starts.
     keeps both, as text, as before); and a screenshot of a form its script
     sent.
 
+- **Objects of another account** *(done)*: the access matrix asks for
+  pages. An API has objects under a function (`GET /orders/{id}`), and what
+  goes wrong most in one is that the function checks who is asking and not
+  whose object it is — the first entry of the OWASP API Top 10. The same
+  question is now asked of a target's approved functions
+  (`api/app/scanning/api_objects.py`).
+  - **Reading** (GET only, no key needed; part of the `access_matrix` check
+    when the scan has approved functions): for a function whose path names an
+    object, an object of one account is found — in what the function's list
+    shows that account, by the field that says whose each entry is, or by
+    being in its list and in no other's; or, where the placeholder names the
+    account itself (`/users/{username}`), by the account's own user name. It
+    is read as its owner, twice, and then as the accounts of the same rank
+    and below and as nobody. The same object served is the finding: *object
+    of one account served to another* (CWE-639), *of a higher account to a
+    lower one* (CWE-862), *without a session* (CWE-306). An object that is
+    the asker's too (it is in their list, and nothing there says it is
+    another's) is not asked for; one that is served to everyone and that
+    nothing says is anyone's is not a finding.
+  - **Writing** (both keys; part of the class *API access control*): for a
+    function that writes to an object (PUT, PATCH), another account sends
+    the owner's object **its own values** — what that other account's own
+    object holds. The plan first had this as "the owner's own values, so
+    that nothing changes"; that is not safe: a function that applies a write
+    to *whoever is asking* would then write the owner's values into the
+    asker's object. With the asker's own values, a function that checks
+    refuses and nothing has changed; one that writes to the caller's own has
+    written what was there; only one that writes to the object named in the
+    address has written — and then the owner's object reads differently,
+    which is the proof, and it is sent back what it held, as its owner.
+    Where no approved function reads what the function writes, it is not
+    sent: what cannot be read back can be neither shown nor put back.
+  - **A function that sets a password** is sent, for one account, by another
+    with the other's own password. If the first account then no longer signs
+    in with its own, any account can take over any other (Critical); its
+    password is set back and it is signed in again to see that it holds. If
+    that fails, the run and the finding say in capitals that an account now
+    has another's password. Only for accounts the scan signs in itself with
+    a form or a JSON login, whose passwords differ.
+  - **A DELETE** was never sent. It is now sent as another account — and
+    only for an object this run made itself, as its owner, by an approved
+    POST of the collection. Refused, the object is removed by the one who
+    made it. Nothing that was there before is removed, and where no function
+    makes such an object the DELETE is not sent and the class says so.
+  - **Findings** name the function, the accounts by their labels and the
+    fields of the object — no value of one. What is read, written and
+    removed at one function are three findings (the method is in what each
+    is filed under). Each keeps its proof: what the other account was
+    answered, and the owner's own.
+  - **In a plan**: the accounts are named, the functions that will be written
+    to as another are listed, and the plan says in words what is sent, what
+    is put back and what may be left wrong if putting back fails. A plan is
+    for the accounts it was made with here too: add or change one and it is
+    planned again. With one account the functions are still read as nobody,
+    and the class says that nothing was written for want of a second.
+  - **Bounds**: twelve functions read as another, six written to, three
+    askers; the class's estimate allows for all of it.
+  - **Not built**: an object named in a body rather than in the address; an
+    object no approved function lists and that is not the account itself;
+    and a write whose effect cannot be read back.
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes

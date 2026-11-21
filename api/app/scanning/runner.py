@@ -79,6 +79,7 @@ from app.oast import session as oob_session
 from app.scanning import (
     active_probes,
     api_attacks,
+    api_objects,
     attacks,
     checks,
     cve_feed,
@@ -1176,7 +1177,13 @@ def _run_scan(
     # scan's own login. A scan without those checks never touches them.
     further: list[tuple[str, int, str, AuthSession]] = []
     unusable_accounts: list[str] = []
-    if auth_session is not None and any(t in ACCOUNT_TEST_CLASSES for t in baseline_classes):
+    asks_as_accounts = any(t in ACCOUNT_TEST_CLASSES for t in baseline_classes) or (
+        # …or a class that writes to an object as another account.
+        allow_destructive
+        and bool(scoped)
+        and DestructiveClass.API_ACCESS_CONTROL in _destructive_classes(scan)
+    )
+    if auth_session is not None and asks_as_accounts:
         held, unusable_accounts = target_identities.sessions(db, target)
         further = [(i.label, i.rank, target_identities.name_of(i), session) for i, session in held]
 
@@ -1520,6 +1527,7 @@ def _run_scan(
 
     # The functions a scoped scan attacks as an API's (scanning/api_attacks.py).
     api_functions = api_attacks.functions_of(scoped)
+    check_ctx.functions.extend(api_functions)
 
     def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
         """Every answer the check went by: the requests it sent, and the pages
@@ -1829,6 +1837,13 @@ def _run_scan(
                                 rf,
                                 uuid.UUID(function.function_id) if function.function_id else None,
                             )
+                    if dc == DestructiveClass.API_ACCESS_CONTROL and api_functions:
+                        # …and the functions that write to an object, sent as
+                        # another account (scanning/api_objects.py).
+                        for rf in api_objects.check_writes(
+                            client, target.base_url, api_functions, check_ctx.accounts
+                        ):
+                            keep(rf)
                 except RequestBudgetExhausted as e:
                     budget_spent = True
                     dc_state = stage.STOPPED

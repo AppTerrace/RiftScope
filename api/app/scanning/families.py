@@ -135,8 +135,11 @@ _ALL: tuple[Family, ...] = (
     _attack(
         DestructiveClass.API_ACCESS_CONTROL,
         "API access control",
-        "Asks each approved function of the API as nobody, and for objects of another "
-        "number, to see who is answered. The functions that are read (GET) only",
+        "Asks each approved function of the API that is read as nobody, and for objects "
+        "of another number, to see who is answered. Where the target has a further account, "
+        "each function that writes to an object is also sent for one account's object by "
+        "another account, with that other account's own values: what a write changed is "
+        "sent back, and a DELETE is sent only for an object the round made itself",
     ),
     _attack(
         DestructiveClass.API_INPUT_VALIDATION,

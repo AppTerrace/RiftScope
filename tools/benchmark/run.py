@@ -84,7 +84,16 @@ def scan(t: apps.Target, admin: riftscope.Api, second: riftscope.Api, pid: str, 
         outcome = "ok" if tried.get("ok") else "FAILED"
         say(f"{t.name}: test login — {outcome} {tried.get('detail', '')}")
     for identity in t.identities:
-        admin.post(f"/api/targets/{tid}/identities", json=_login(identity, t.url))
+        # A further account is made with its label and rank; its login is set next.
+        made_account = admin.post(
+            f"/api/targets/{tid}/identities",
+            json={"label": identity["label"], "rank": identity.get("rank", 50)},
+        )
+        login = {k: v for k, v in _login(identity, t.url).items() if k != "label"}
+        admin.put(f"/api/targets/{tid}/identities/{made_account['id']}", json=login)
+        tried = admin.post(f"/api/targets/{tid}/identities/{made_account['id']}/test")
+        outcome = "ok" if tried.get("ok") else "FAILED"
+        say(f"{t.name}: test login of '{identity['label']}' — {outcome} {tried.get('detail', '')}")
     if t.spec:
         spec = admin.post(
             f"/api/targets/{tid}/specs",
