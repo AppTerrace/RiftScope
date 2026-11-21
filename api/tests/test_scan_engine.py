@@ -460,7 +460,7 @@ def test_disabled_check_is_left_out_of_plans(client, make_user, login, make_targ
 
 def test_second_approver_policy(client, make_user, login, make_target, monkeypatch) -> None:
     # The policy is the subject here; don't actually launch the approved scan.
-    monkeypatch.setattr("app.routers.scans.launch_background", lambda *a, **kw: None)
+    monkeypatch.setattr("app.scanning.approval.launch_background", lambda *a, **kw: None)
     target = make_target(ready=True)
     admin = make_user(Role.ADMIN)
     lead = make_user(Role.LEAD)

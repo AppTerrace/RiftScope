@@ -135,13 +135,17 @@ jobs:
           docker compose exec -T worker sh -c 'cat > /tmp/smoke.apk' < "$RUNNER_TEMP/smoke.apk"
           docker compose exec -T worker id
           docker compose exec -T worker python - /tmp/smoke.apk < .github/smoke-apk/check_decompile.py
-      - name: The worker runs a ZAP passive scan
+      - name: The worker runs ZAP, passive and active
         run: |
           # The real ZAP, as the image's service user, against the stack's own
           # web service and through a scope proxy that allows nothing else
           # (.github/smoke-zap): its plan and options are accepted, its report
           # is read, nothing goes around the proxy, and the rate is kept. Then a
           # scoped run with an address that fails: the report is still written.
+          # Then an active scan of a small server in the same container: the
+          # plan with the vetted rules is accepted, what it was handed is
+          # attacked (a reflected parameter is reported under its own name),
+          # and nothing it found by itself is.
           docker compose exec -T worker python - < .github/smoke-zap/check_zap.py
       - name: The worker runs Nuclei through the scope proxy
         run: |

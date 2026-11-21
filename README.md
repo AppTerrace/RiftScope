@@ -1,8 +1,12 @@
 # RiftScope
 
 A web platform for **authorized** penetration testing and security assessment.
-RiftScope is *manual-first*: a human tester drives, while automated scanners and
-optional AI only assist.
+RiftScope does a tester's passes over an application — look at it, try what
+the look suggests, try again what the answers suggest — as rounds of scans,
+and keeps a record of what was tested as well as what was found. A person
+decides each step: every round is a plan somebody approves before anything is
+sent, and what no scanner does (business logic, a flow of several steps) is
+listed as theirs to test, not passed over.
 
 > **Authorized use only.** Nothing is scanned until target ownership is verified
 > and a signed Rules of Engagement is on file. Unauthorized scanning is illegal.
@@ -340,8 +344,10 @@ approved scan, a schedule) is checked again when it starts.
      (`scans.inputs`, `GET /api/scans/{id}/inputs`) — the scan's coverage,
      which every list of scans carries, holds its counts — and listed under
      the scan's **Inputs** with the tests that apply to each. An input its
-     page's script sends is marked *script*; one sent to another site,
-     *other site*; neither is the engine's to send.
+     page's script sends is marked *script* — tested where the project
+     authorizes state-changing tests and the scanner has a browser (see
+     *Input boxes II* below); one sent to another site, *other site*, is
+     not the engine's to send.
   2. **The design.** **Propose input tests** asks the input-test designer
      (`api/app/ai/agents/input_tests.py`), a propose-only agent: for each
      input the engine can send it says what the field holds ("an amount of
@@ -415,8 +421,8 @@ approved scan, a schedule) is checked again when it starts.
      and that stays on the target. A form named for what it does (delete,
      cancel), a login, a file upload and a form of nothing but passwords are
      left alone — not proposed, and the inventory says why — as is a form
-     whose page could not be read whole; a run sends at most 20 forms and 80
-     tests: up to eight requests a form, four a test.
+     whose page could not be read whole; a run sends at most 20 forms and
+     160 tests, eight a field: up to eight requests a form, four a test.
   What the target's pages say is the target's text, and is read as such: a
   length or a bound is honoured only within fixed sizes, and a `pattern` is
   matched only once it is known to be quick to match
@@ -426,6 +432,59 @@ approved scan, a schedule) is checked again when it starts.
   rests on. The AI never sends anything: a person approves the design and
   the scan, and the scope proxy, the rate, the request budget and the kill
   switch bind every request.
+- **Input tests beyond the rules a page states** *(done)*: a person testing
+  an input box does not stop at the rules its page writes down. Four things
+  more, all through the same designer, plan and approval
+  (`api/app/scanning/input_tests.py`); a form sent by GET in any scan, one
+  sent by POST only with both keys of the destructive authorization.
+  - **By what a field holds.** Where a page states no rule, the field's type
+    and the words of its name and label (English and Indonesian) say what it
+    holds — a quantity (an amount of money, a count, an age) or a date typed
+    as text — and that says what a server ought to refuse: zero, twenty
+    digits, more decimals than an amount has, an exponent, a day the calendar
+    does not have. The classes are fixed and read by the engine
+    (`input_tests.holds`); the words a model finds for a field decide
+    nothing. A value that is taken is filed as *Field takes values outside
+    what it holds* (CWE-1284, Low, low confidence): no rule of the page was
+    broken, so it is a lead for a person, and says so. Free text is also
+    sent Unicode, a NUL byte, the field twice and the field as a list
+    (`name[]`): how an application reads what it is sent — only a failure or
+    an echo counts.
+  - **A field the page keeps from its visitor.** A hidden field, a
+    read-only one, one the page disables: sent with another value of the
+    kind the page wrote there (a number one lower, a yes for a no, a word
+    with a suffix). The form's page is read once more: the changed value
+    there means the application kept it — *Server takes a changed value for
+    a field its page fixes* (CWE-472, Medium); taken and not seen again, a
+    lead (Low). Left as they are: a token of the form's own (by its name, or
+    by holding what a generator made), a field that says whose or which
+    something is (a question for a second account), an empty one. The
+    inventory records what *kind* of value such a field holds (`value_shape`:
+    a number, a word, generated, empty) — never the value — so that a token
+    is not proposed in the first place. What a test changed is held to the
+    page's first value in every submission after it, and put back at the
+    end, a disabled field included.
+  - **A value a form keeps, found again.** The marked value of the *quotes
+    and brackets* test is looked for where a kept value is shown: on the
+    form's own page while it is there (a form that keeps one value has it
+    only until the next test), and — once every form is done — on up to 30
+    pages the crawl found, each read once. Written back with the characters
+    that end its context, it is *Stored value is written back unescaped*
+    (CWE-79). What is planted is a marker and four characters, never a
+    script.
+  - **A form sent as another site would send it.** In a scan that signs in
+    with a cookie, a form sent by POST is sent up to three times more:
+    without its anti-forgery token, with another site as `Origin` and
+    `Referer`, and both — the request another site can really make. Only
+    that one being taken is the weakness (*Form is taken when another site
+    sends it*, CWE-352; Low where the session cookie is seen to be
+    `SameSite=Lax` or `Strict`). A token is known by its name, by what it
+    holds, or by holding something else when the page is read again. Filed
+    where the page check files a form without a token, so the two are one
+    finding — the one that was shown.
+
+  Each of the four findings has fix advice in English and Bahasa Indonesia,
+  and a place in the coverage matrix.
 - **Reflected XSS, confirmed** *(done)*: where a scan renders pages, its
   browser is asked whether a script placed in a reflecting parameter runs
   (`api/app/scanning/xss_confirm.py`): a few values, each made for a context,
@@ -966,9 +1025,9 @@ approved scan, a schedule) is checked again when it starts.
     its signature replaced by random bytes and its header declared unsigned
     (`"alg": "none"`): accepted, either is a *forged session token*.
 
-  A function that writes (POST, PUT, PATCH, DELETE) is not sent at all,
-  sign-ins excepted: what it takes in its body is not known, and every probe
-  would write once more. A function named for what asking for it does
+  A function that writes is sent only where its specification states the
+  fields of its body and its path names no object (see *Reach* below); a
+  DELETE is never sent. A function named for what asking for it does
   (`/orders/{id}/cancel`) is left alone. The stage says how many were left.
   An answer that held another account's object is compared and dropped: a
   finding names the fields that came back, never their values, and a forged
@@ -1100,6 +1159,388 @@ approved scan, a schedule) is checked again when it starts.
     it and the worst of them, as a column of the CSV and XLSX tracker, and in
     the JSON and SARIF exports. A control that is not listed is not thereby
     met: the appendix counts what was mapped.
+- **Coverage matrix** *(done)*: a penetration test is judged by what was
+  tested as much as by what was found, so each target carries the test cases
+  of a method and where it stands on each (`api/app/methodology.py`,
+  **Test coverage** on a target's page, `GET /api/targets/{id}/methodology`).
+  - **The catalog** is the 97 test cases of the OWASP Web Security Testing
+    Guide v4.2 and, for a target that is an API or has a function catalog, the
+    OWASP API Security Top 10 2023. Each case names what tests it — built-in
+    checks, destructive classes, input tests, the engines, the crawl — each
+    in full or only partly, and what is left for a person. Identifiers are
+    OWASP's; titles are our own words, in English and Bahasa Indonesia
+    (`reporting/methodology_text.py`). A test fails when a check, a class or
+    an input test is named by no case.
+  - **Where a case stands is read, not stored**: *finding*, *tested, nothing
+    found*, *tested by hand*, *partly tested*, *incomplete*, *not tested*
+    (with what a scan would have to be), *needs a person*, *not applicable*.
+    Each source is read from the newest scan that ran it to the end — a
+    narrow later scan says nothing of the checks it left out. A check cut
+    short, one that lost a session the case needs, and one whose findings a
+    Quick scan dropped under its severity floor make a case *incomplete*,
+    never *tested*. A finding stands whatever anyone recorded beside it.
+  - **What a person records** is stored (`methodology_marks`): *tested by
+    hand* or *not applicable*, with a note and the finding it led to. A mark
+    is made by a signed-in person with `findings:write` (never a token), is
+    audited, and stops with the project.
+  - **In the report**: the technical report gains a **Test coverage**
+    appendix, per target (PDF, Word, JSON; both languages). A case that is
+    not listed as tested was not tested: silence there is not a pass.
+  - **Two things this corrected.** A destructive class now leaves a coverage
+    entry like a check's — that it ran to the end, what it sent, and the
+    places it attacked — so a later destructive scan that attacks the same
+    place and finds nothing can say its finding is *no longer observed*;
+    before, every such finding stayed *not re-checked* for ever. And a report
+    says "non-destructive testing" only when none of its scans carried the
+    destructive authorization.
+
+- **Pentest rounds** *(done)*: a person tests an application in passes — look
+  at it, try what the look suggests, try again what the answers suggest. A
+  **pentest** of a target is that, as a chain of scans (`api/app/pentests.py`,
+  **Pentest** on a target's page). Each round is an ordinary scan: the gate,
+  the plan, a person's approval, the queue and the kill switch are a scan's
+  own, and nothing about a pentest starts one.
+  - **Round 1 needs no design**: *Start pentest* plans a reconnaissance — a
+    crawl (rendered in a browser where one is installed) and the Active
+    checks. A crawl now keeps each page as it was asked for, query included
+    (`scans.site_map`); until now only the path was kept, and a later scan
+    could not go back to `/item?id=5`.
+  - **Each later round is chosen from a fixed list** of families
+    (`scanning/families.py`): reconnaissance, directories and sensitive
+    files, network services, input tests, each destructive class, the
+    engines. A family is made of what the engine already does; a name that is
+    not on the list is not something a round can do, whoever wrote it. Each
+    says what it does to the target, and what it needs — a family that
+    cannot run (no destructive authorization, an engine that is not
+    installed, no approved functions) is listed with the reason, not left
+    out silently.
+  - **The round designer** (`ai/agents/rounds.py`) proposes the next round
+    from what the rounds found: the pages and their parameters, the forms,
+    the approved functions, how each family ended, the findings, and the
+    test cases still open — all of it fenced as data. It answers with
+    families by key and pages and forms by the reference they were shown
+    under; what names nothing is dropped and counted. It writes no address,
+    parameter or value: those are the engine's, from its own crawl. It also
+    says what it leaves for a person. Without a model, the built-in proposer
+    gives every family that can run and has not been taken to its end — and
+    stops when none is left, or one was cut short twice. A round can also be
+    chosen by hand, from the same list (`POST /api/pentests/{id}/rounds`).
+  - **Plans that combine and aim**: one plan can hold checks, input tests
+    and classes together; `build_plan` takes the classes by name
+    (`attack_only`) and the pages to go back to (`pages` — the target's own
+    origin only, never in a plan that crawls). The classes are given those
+    pages beside the base address, each asked for as the crawl asked for it.
+    The two keys are where they were: without the project's destructive
+    authorization a round holds nothing that changes state.
+  - **One step, the same rules**: whoever holds both `ai:approve` and
+    `scans:run` can read the exact plan a proposal makes
+    (`GET /api/ai/proposals/{id}/plan` — it plans nothing and sends nothing)
+    and then approve the proposal and that plan together
+    (`POST …/approve-and-start`, a signed-in person only). The step carries
+    the digest of the plan that was read: where the plan made at that moment
+    is another, nothing is approved. Both decisions are audited as
+    themselves. Where the approval policy asks for a second person, the
+    proposal is approved and its plan waits for them, as any plan would.
+    Approving a scan plan now goes through one function
+    (`scanning/approval.py`) from both places.
+  - **Coverage and the report**: the coverage matrix can be read for a
+    pentest's rounds alone, which is what the designer is shown as still
+    open. The technical report's method says the work ran in rounds, and its
+    coverage appendix lists them: what each ran, when, and who approved it.
+  - A pentest is closed by a person (`POST /api/pentests/{id}/close`), with
+    a note of what was left; a target has one open at a time. What no round
+    does — business logic, a flow of several steps, a role the scan does not
+    have — stays on the coverage matrix as a person's.
+
+- **Accounts and sessions** *(done)*: broken access control is what a manual
+  test finds most, and a scan with one account cannot show it. A target can
+  now have **further accounts** beside the one its scans run as
+  (`api/app/target_identities.py`, **Login → Account** on a target's page):
+  another role, or another user of the same role, each with a label and a
+  **rank** (a higher number may do more).
+  - **Kept as the target's own login is**: the same shapes (header, cookie,
+    key, form or JSON login, two steps, a one-time code), the secret
+    encrypted, never returned, never audited, masked before any model
+    (`ai/redaction.py`) and in every log. Five at most. They need the edition
+    that scans signed in. Nothing else uses them: the checks, the crawl, the
+    input tests, the destructive classes and the engines run as the target's
+    own account, as before.
+  - **One client, another account**: `ScopedHttpClient.request(…, session=)`
+    sends a request as one of them — the same scope, rate, budget, kill
+    switch and log; its answer is never taken for the scan's session being
+    lost. The log says who each request was sent as.
+  - **Access matrix** (check `access_matrix`, Active and above, GET only;
+    `scanning/access_matrix.py`): the site is crawled once as each account
+    and once as nobody; then the pages one account was shown are asked for
+    as the accounts below it, as accounts of the same rank, and with no
+    session. A leak is filed when the answer holds what makes the page that
+    page — what it has beyond the navigation, read twice to know what stays
+    put — and a made-up address does not get the same: *page behind the
+    login served without a session* (CWE-306), *page of a higher account
+    served to a lower one* (CWE-862), *page of one account served to
+    another* (CWE-639). Pages are told apart by path and query. Where
+    neither the address nor the page says whose it is, the finding is a
+    lead at low confidence for a person to confirm. With one account, its
+    pages are still asked for as nobody.
+  - **Session handling** (check `session_management`;
+    `scanning/session_checks.py`): with a session of its own, signed in a
+    second time so that the scan's is left alone — whether signing in issues
+    a new session (CWE-384); whether the session is still accepted after the
+    target's own logout link, or the logout address its settings name
+    (CWE-613); for a login with a one-time code on a step of its own,
+    whether the signed-in page answers before the code (CWE-304). Tokens are
+    read offline: no signature, a signing secret from a short public list,
+    no expiry. What cannot be told — no logged-in check, a check a visitor
+    without a session passes, no logout address — is said, not guessed.
+  - **In a plan**: both checks are planned only for a target with a login.
+    The plan names the accounts it will ask as and counts their crawls and
+    logins; a plan is for the accounts it was made with — add or change one
+    and it is planned again. Their findings are looked for again by a scan,
+    not by Retest: one finding's retest has neither the accounts nor what
+    each is shown. The coverage matrix names them under authentication,
+    authorization and session management.
+  - **Not built yet** of what was planned here: user-name enumeration at
+    sign-in and the limit on repeated one-time codes (both would send wrong
+    sign-ins, and need both keys).
+
+- **Input boxes II** *(done)*: the input tests asked a server to keep the
+  rules a page's *markup* states, and sent the forms a *browser* sends. A
+  single-page application has neither: its rules are in its script, and its
+  script sends its forms. Both are now tested, with the scan's browser as a
+  witness that sends nothing.
+  - **Rules only a page's script knows**
+    (`api/app/scanning/input_tests.py`, tests `script_required`,
+    `script_too_short`, `script_too_long`): where the markup states no rule,
+    the page is asked. The scan's browser opens the form's page, fills it
+    with the valid values, types one test value into its field and has the
+    form submitted **with every way out closed** — each request the page
+    then makes is stopped in the browser (a GET as well), and the browser's
+    own sending of the form is cancelled (`render_page.cjs`, `probe`). A
+    page that sends the form with the valid values and not with the test
+    value refuses that value; what it shows beside the field is its reason.
+    Only a value the page was seen to refuse is sent to the target — by the
+    engine, like every other test. Taken by the server, it is the finding a
+    stated rule gets (*server accepts values the page refuses*, CWE-602),
+    with the page's own words in it; a value the page takes as well is
+    listed as not sent. A finding that rests on what a page said is looked
+    for again only by a run that asked the page again.
+  - **A lead becomes a rule broken**: zero for an amount, twenty digits, an
+    impossible date — values the markup has no rule against were filed as
+    something for a person to look at (CWE-1284). Where the page's script
+    refuses the value and the server takes it, that is now the same CWE-602
+    finding: the application's own page says the value is not allowed.
+  - **Forms a page's script sends** (`api/app/scanning/script_forms.py`;
+    both keys, as for any form that is not sent by GET): the browser fills
+    the form with the engine's values and submits it once; the request its
+    script makes is handed back — method, address, headers, body — and
+    **stopped there**: the browser sends nothing that is not a GET, and this
+    is no exception (`render_page.cjs`, `capture`). The engine then sends
+    that request itself, through the scan's one client: once as captured and
+    once per test with one field changed. Where each field went is found by
+    the value typed into it, whatever the script called it and however deep
+    in a JSON body it put it; a number stays a number where the value is
+    one. The header a script adds (a token it read from the page, the mark
+    of a scripted request) is sent again; the cookie is the scan's own.
+    Findings are filed at the address the request goes to. A script that
+    sends nothing, sends to another site, or changes a value on the way is
+    said so, and that form, or that field, is not tested.
+  - **Which forms a script sends** is the browser's to say. A form that
+    names no address looks, in its HTML, like one sent to its own page — and
+    is exactly what a form handled by script looks like. A rendering crawl
+    now notes what listens for a form being submitted (a script every page
+    starts with, which changes nothing the page does), and a form that
+    names no address and is listened to is its script's to send
+    (`api/app/scanning/inputs.py`). Where that guess is wrong — submitted,
+    the browser sets off for the form's own page by GET — the capture says
+    so and the form is tested by GET, as any such form.
+  - **A page that answers its own form with itself has accepted nothing.**
+    Without a browser, such a form is still sent by GET to its own page;
+    the server, which never reads it, answers a broken value as a valid
+    one — with the page — and that was read as *accepted*. Where the answer
+    to the valid submission is the form's page exactly as it stood, the
+    tests of its rules are now inconclusive, and say why.
+  - **In a plan**: both are named in the plan a person approves — how many
+    tests ask a page, how many forms a script sends, how many pages the
+    browser may load (each request of which is the scan's, counted in its
+    estimate) — and neither is planned without a browser on the scanner.
+    The tests of script rules are proposed for any form; a form its script
+    sends waits for the project's destructive authorization like every POST
+    form. A browser that does not start costs these tests, which say so, and
+    nothing else.
+  - **Found on the way**: Chromium was started with `--no-zygote` whether
+    or not its sandbox was kept, and with the sandbox kept it refuses to
+    start that way — so rendering only ever worked with
+    `RS_RENDER_NO_SANDBOX=true`. The flag is now passed only without the
+    sandbox.
+  - **Not built** of what was planned here: sending back, changed, a
+    property the server's answer shows and the form does not offer
+    (CWE-915). On the scan's own account a hit there cannot be put back
+    with any certainty, and the plan kept blind guesses (`role=admin`) out
+    for the same reason.
+
+- **Reach** *(done)*: a test is only as wide as what it is given to test.
+  Three ways a target's functions now reach the Function Catalog, one more
+  thing a scan does with them, and a login for the applications a request
+  cannot sign in to.
+  - **Request bodies** (`api/app/specs/parsers.py`): an OpenAPI
+    `requestBody` (JSON or a form; Swagger 2's `body` and `formData`) and a
+    Postman request's body are read for their fields — each with its type
+    and the rules the specification states for it: required, a range, a
+    length, the choices offered, a format. References are followed inside
+    the document only, a few steps deep, never in a ring; a field named by a
+    path (`ship.city`) is a property of an object in the body. A field
+    named for a secret (a password, a token, a card number) is marked as
+    one, and the example a document gives for it is not kept. A body whose
+    fields are not stated — a file, free-form JSON — stays the one parameter
+    called `body` it always was.
+  - **A browser's recording** (HAR, `parse_har`): export the recording of a
+    session on the target from a browser's developer tools and upload it
+    under **Function Catalog → Upload file** (it is sent in pieces; 40 MB).
+    It is read for the requests to the target's own host: one function for
+    each method and path, a path segment that names an object (a number, a
+    UUID, a long hexadecimal id) taken as a placeholder. Kept of a request:
+    its method, its path, the names of its query parameters and of the
+    fields of its body with their types, and whether it was sent signed in.
+    **Not kept: any value** — of a parameter, a field, a header, a cookie —
+    nothing of an answer, and not the file. Its functions wait for a
+    person's approval like any other's.
+  - **A specification the scan itself was served**: the API-exposure check
+    that reports `/openapi.json` now keeps the document when it is the
+    machine-readable description itself (`scans.found_spec`, the scan's own
+    secrets masked). The scan's detail offers **Send to Function Catalog**
+    (`POST /api/scans/{id}/found-spec/import`): it is read as an uploaded
+    specification is, and nothing is asked of the target for it again.
+  - **Functions that write** (`api/app/scanning/api_attacks.py`; both keys,
+    a class of its own, *API input validation*, planned only for a scan
+    scoped to functions): a function sent by POST, PUT or PATCH whose
+    specification states its body is sent a body made to that
+    specification, and then one body per stated rule with that rule broken
+    — a required field left out, a number past its range, a text past its
+    length, a choice not offered, a value of another type. Answered as the
+    valid body was, the rule is not kept: *API function accepts values its
+    specification forbids* (CWE-1284 for a quantity or a length, CWE-1287
+    otherwise; Medium where the rule is one of the business). A database
+    error or a 5xx is filed as what it is. The SQL-injection and
+    command-injection classes write their values into up to two free-text
+    fields of the same body.
+    - **Each request does what the function does**, and the plan says so.
+      Twelve functions a run, twelve rule tests a function. Where the same
+      path can also be read (a `GET` among the approved functions), it is
+      read first: the valid body is what it showed — so that it changes
+      nothing — and the same body is sent once more when the tests are
+      done. Where it cannot be read, the stage says that what was written
+      stays.
+    - **Never sent**: a DELETE; a function whose path names an object
+      (`PUT /orders/{id}` — whose order?); a sign-in (brute force's); a
+      function named for what it does; and, on a scan that signs in, one
+      whose body takes a password or another secret — it would set the
+      scan's own.
+  - **A login the scan's browser signs in to** (login method *Sign in with
+    a browser*, for the target's own account and every further one;
+    `api/app/scanning/auth.py`, `render_page.cjs` `login`): for a login a
+    request cannot replay — a page built by script, a token kept in the
+    page instead of a cookie, single sign-on. The scan's Chromium opens the
+    login page and types the user name, the password and, where a page
+    asks, a one-time code (TOTP), each into the field made for it — on one
+    page or a page each, up to five — and sends the form by its own button.
+    The session it is given is what the scan then carries: the cookies the
+    target set, and the `Authorization` header its pages send once signed
+    in. The built-in checks, Nuclei and ZAP use it as they use any session;
+    lost, it is signed in to again.
+    - **Every request of the login is the scan's**, asked first, one at a
+      time: scope, window, rate, budget and kill switch as for any other.
+      It is the one thing the browser does for which a POST is sent —
+      signing in is authorized, as for a form login — and a POST is sent
+      for nothing else. Neither the password nor the session is in the
+      request log, a finding, or anything a model is shown.
+    - **Sign-in hosts** (single sign-on): the hosts beside the target's own
+      that the browser may reach while it signs in are named in the login's
+      settings — exactly, with a port where the sign-in is not on 443, five
+      at most, no wildcard. They are reachable **by the login browser, for
+      the login, and by nothing else**: the scan's own scope does not
+      change. Every plan names them, setting them is audited by name, and
+      what the scan writes down of a request there has no query — which at
+      a sign-in host carries the codes of the exchange. A login that tried
+      a host nobody named says which.
+    - **A recorded login** (`api/app/scanning/login_steps.py`): for a login
+      that cannot be found by looking at its pages, record signing in once
+      (Chrome DevTools → Recorder → export as JSON) and choose the file.
+      Only plain steps are taken — go to an address, click, type, a key,
+      wait for an element; a step that runs script (`waitForExpression`,
+      `customStep`) refuses the recording. **What was typed while recording
+      is not kept**: a value typed into a field named for a password or a
+      code, or equal to the login's password or user name, is stored as a
+      placeholder and filled in from the login's own settings when the step
+      is repeated.
+    - **Test login** shows what the browser did, step by step — where it
+      typed what kind of thing, never what — and the hosts it was refused.
+    - **What a browser cannot answer by itself** is said, not worked
+      around: a CAPTCHA, a code sent by SMS or e-mail, a push approval, a
+      passkey, an identity provider that turns automated browsers away.
+      Such a login is given no session, and the scan does not start signed
+      out pretending otherwise.
+    - A page of a rendering crawl that keeps its token in the page's own
+      storage is still rendered without it: the scan adds the session to
+      every request the page makes, but a script that looks in its storage
+      first may show its sign-in page instead.
+
+- **Full active scan** *(done)*: ZAP read what a site gives away; it can
+  now attack it — with both keys, and held to what the plan hands it.
+  - **Both keys, asked for by name**: **Have ZAP attack (active scan)**
+    under ZAP in the scan dialog (`zap_active`), offered only with
+    destructive testing switched on and the project's authorization for it;
+    asked for without them, the request is refused, not turned into a
+    passive scan. In a pentest it is a family of a round (*ZAP active
+    scan*). It needs the editions that carry ZAP and destructive testing.
+  - **ZAP attacks what the plan lists, not what it finds**
+    (`api/app/scanning/zap.py`, `Active`): its spider does not run. The
+    scan's own client reads the pages of the run — the base address, the
+    pages a crawl or an earlier round found, the approved functions — and
+    hands ZAP one request for each page and for each form and link a page
+    offers, as a browser would send it (150 at most). ZAP's active scanner
+    then writes its values into the parameters of exactly those requests:
+    of the address and of the body — not of the path, a header or a cookie,
+    where the session is. A login, a form that sends a file, a logout, an
+    excluded path and anything named for what sending it does are not
+    handed over: the rules the built-in attack classes keep
+    (`attacks.points_of`), kept in one place.
+  - **Only vetted rules run** (`api/app/scanning/zap_rules.py`): the policy
+    handed to ZAP switches every rule off and then switches on a list of
+    52, by id — injection into a parameter (SQL, NoSQL, commands, code,
+    templates, XPath, XXE, LDAP, CRLF), path traversal and file inclusion,
+    reflected cross-site scripting, redirects, a few known server flaws,
+    and read-only requests for what a server gives away. A rule a newer ZAP
+    adds does not run until it is on the list. **Never run**, whatever is
+    switched on: rules that try to exhaust or crash the target, read memory
+    out of it, send DELETE or PUT, upload files, or need a service outside
+    the target — each listed with why. **Off unless an Admin switches it
+    on** (Scan configuration → *Run ZAP's persistent cross-site-scripting
+    rules*): persistent XSS, which leaves script text on the target. The
+    switch and the list of ids are frozen into the plan, and the plan prints
+    them. The ids and names are those of ZAP's published alert list, not
+    written from memory.
+  - **Findings** of an active rule are filed per address and parameter,
+    under the parameter's own name, with what ZAP sent — so a weakness a
+    built-in class also found at the same place is the same finding, not a
+    second one. A passive rule stays one finding with the pages it fired on.
+  - **What the plan says**, before anyone approves: that ZAP attacks, what
+    it is handed and what is left out, that a form sent by POST is sent
+    many times and what it creates stays, the rules by id, whether
+    persistent XSS is among them, the rate and the time limit (*ZAP active
+    time limit*, 30 minutes by default) — and that inside HTTPS the scope
+    proxy sees which host ZAP talks to, not which path, so the excluded
+    paths bind ZAP through its own configuration.
+  - **Afterwards**: a scan that signs in asks its logged-in check once
+    more. A session that did not survive the attack is said, and the run is
+    not a whole one: what ZAP attacked after that, it attacked signed out.
+  - **Proven in CI, not here**: the plan's schema and the rule ids come
+    from ZAP's documentation, and the tests put a script in ZAP's place.
+    The check that runs the image's own ZAP with an active plan against a
+    small vulnerable server is `.github/smoke-zap`.
+  - **Not built** of what was planned here: ZAP's report with the full
+    request and answer of each alert (the plain report is read, with what
+    ZAP sent), and a count of ZAP's requests from its own statistics.
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes

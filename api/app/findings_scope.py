@@ -23,9 +23,9 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from app.apk.scope import ApkScope
-from app.enums import LatestRun, ScanEngine, ScanStatus, Severity, TestClass
+from app.enums import DestructiveClass, LatestRun, ScanEngine, ScanStatus, Severity, TestClass
 from app.models import Finding, Scan
-from app.scanning import input_tests, netscan
+from app.scanning import input_tests, netscan, zap
 from app.urls import endpoint_identity
 
 _SEVERITY_RANK = {
@@ -48,12 +48,24 @@ _HOST_LEVEL = frozenset(
         TestClass.GRAPHQL.value,
         TestClass.HOST_DISCOVERY.value,
         TestClass.NETWORK_SERVICES.value,
+        # Asked of the target's accounts and sessions as a whole, once a run.
+        # (What the access matrix asked, page by page, is read before this.)
+        TestClass.ACCESS_MATRIX.value,
+        TestClass.SESSION_MANAGEMENT.value,
         # Its tests name their own fields; which were asked is in its coverage.
         TestClass.INPUT_VALIDATION.value,
     }
 )
 _NETWORK_CLASSES = frozenset({TestClass.HOST_DISCOVERY.value, TestClass.NETWORK_SERVICES.value})
 _ENGINES = frozenset({TestClass.NUCLEI.value, TestClass.ZAP.value})
+# The destructive classes: planned beside the checks, not among them
+# (``plan["destructive_classes"]``), and run only with both keys.
+_ATTACKS = frozenset(d.value for d in DestructiveClass)
+# …of which these try each parameter of a place by itself; the others take a
+# form or a function as a whole (a login, an upload, who is answered).
+_ATTACKS_BY_PARAMETER = frozenset(
+    {DestructiveClass.ACTIVE_SQL_INJECTION.value, DestructiveClass.COMMAND_INJECTION.value}
+)
 
 
 def latest_scans(db: Session, target_ids: set[uuid.UUID]) -> dict[uuid.UUID, Scan]:
@@ -148,16 +160,69 @@ def _engine_looked_there(scan: Scan, entry: dict, f: Finding) -> bool:
     )
 
 
+def _zap_looked(scan: Scan, entry: dict, f: Finding) -> bool:
+    """ZAP reads, or it attacks, and the two do not look for the same things
+    in the same places. What an attack found, a run in which ZAP only read
+    did not look for again. And a run in which ZAP attacked walked nothing:
+    it saw the requests it was handed, and a finding anywhere else — found
+    by reading or by attacking — it did not look at."""
+    attacked = bool((scan.plan or {}).get("zap_active"))
+    if zap.was_attack(f.param or "") and not attacked:
+        return False
+    if attacked:
+        handed = entry.get("attacked")
+        where = _path(f.endpoint or "/")
+        return isinstance(handed, list) and where in {_path(str(p)) for p in handed}
+    return True
+
+
+def ran_class(scan: Scan, test_class: str) -> bool:
+    """Whether ``test_class`` — a check, an engine or a destructive class —
+    was part of ``scan``. A destructive class is planned beside the checks
+    and runs only in a scan that carries the destructive authorization."""
+    if test_class in _ATTACKS:
+        return bool(scan.destructive) and test_class in (
+            (scan.plan or {}).get("destructive_classes") or ()
+        )
+    return test_class in (scan.test_classes or [])
+
+
+def _attacked_there(entry: dict, f: Finding) -> bool:
+    """Did a destructive class attack the place ``f`` was found at? Its
+    coverage entry names the paths it attacked and, for the classes that try
+    parameters one by one, which. A class stops at its allowance for a run,
+    and attacks only what it finds: a place this run did not get to, or no
+    longer came across, was not asked about. A run from before this was
+    recorded says nothing of where it went, and neither does a deployment's
+    own function: neither is read as having looked."""
+    asked = entry.get("asked")
+    if not isinstance(asked, dict):
+        return False
+    where = _path(f.endpoint or "/")
+    for path, names in asked.items():
+        if _path(str(path)) != where:
+            continue
+        if f.test_class not in _ATTACKS_BY_PARAMETER:
+            return True
+        if isinstance(names, list) and (f.param or "") in names:
+            return True
+    return False
+
+
 def could_reobserve(scan: Scan, f: Finding) -> bool:
     """Would ``scan`` have reported ``f`` again if the issue were still there?"""
     tc = f.test_class
     if not tc:
         return True  # legacy rows without a check: keep the old, stricter reading
-    if tc not in (scan.test_classes or []):
+    if not ran_class(scan, tc):
         return False  # the check was not part of this run
     entry = (scan.engines or {}).get(tc) or {}
     if entry.get("available") is False or entry.get("complete") is False:
         return False  # the check (or engine) did not run to the end
+    if tc in _ATTACKS and not entry:
+        # A run from before the classes kept an entry: how it ended is in its
+        # timeline alone, and where it attacked is nowhere.
+        return False
     # A template the run held back (it speaks more than HTTP), or one that is
     # no longer in the library (removed or renamed by an update), was not run,
     # so what it reported before was not looked for this time.
@@ -193,6 +258,8 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         entry.get("authenticated") is False or entry.get("session_state") == "lost"
     ):
         return False
+    if tc in _ATTACKS:
+        return _attacked_there(entry, f)
     if not _asked_about(scan, entry, f):
         return False
     if tc == TestClass.INPUT_VALIDATION.value:
@@ -204,10 +271,22 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         if not isinstance(asked, dict):
             return False
         judged = asked.get(f"{_path(f.endpoint or '/')} {f.param}")
-        behind = input_tests.tests_behind(f.evidence or "", f.cwe or "")
+        behind = input_tests.tests_behind(f.evidence or "", f.cwe or "", with_page=True)
         return bool(behind) and isinstance(judged, list) and behind <= set(judged)
+    if tc == TestClass.ACCESS_MATRIX.value:
+        # Its findings are pages one account was shown, asked for as another:
+        # only a run that asked for the same page again looked again. (Which
+        # pages there are to ask for depends on the accounts and on what each
+        # is shown, and both change.)
+        asked = entry.get("asked")
+        where = _path(f.endpoint or "/")
+        return isinstance(asked, dict) and any(
+            _path(str(page).split("?", 1)[0]) == where for page in asked
+        )
     if tc in _HOST_LEVEL:
         return True
+    if tc == TestClass.ZAP.value and not _zap_looked(scan, entry, f):
+        return False
     if tc in _ENGINES:
         return _engine_looked_there(scan, entry, f)
     # Per-page checks only see the URLs the run visited: the base URL, any

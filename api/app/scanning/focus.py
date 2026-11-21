@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.enums import CatalogFunctionStatus
 from app.models import CatalogFunction, Target
+from app.specs.parsers import BODY_PLACES, MAX_BODY_FIELDS
 
 # Parameters of one path a plan carries.
 MAX_PARAMS = 40
@@ -76,10 +77,23 @@ def focus_scope_endpoints(db: Session, target: Target, function_ids: list[uuid.U
                 "methods": [],
                 "params": [],
                 "role": fn.role_required or "",
+                # Per method that writes: the fields of its body, where the
+                # specification states them (app/specs/parsers.py).
+                "bodies": {},
             }
             scoped.append(entry)
         if fn.method not in entry["methods"]:
             entry["methods"].append(fn.method)
+        fields = [
+            dict(p)
+            for p in fn.params or []
+            if isinstance(p, dict)
+            and p.get("name")
+            and p.get("in") in BODY_PLACES
+            and p.get("type")
+        ][:MAX_BODY_FIELDS]
+        if fields and fn.method in ("POST", "PUT", "PATCH"):
+            entry["bodies"][fn.method] = fields
         for p in fn.params or []:
             if not isinstance(p, dict) or not p.get("name"):
                 continue

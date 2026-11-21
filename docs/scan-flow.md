@@ -10,6 +10,8 @@ the code; each section names the file it is drawn from.
 - [4. Who talks to whom](#4-who-talks-to-whom)
 - [5. Watching it](#5-watching-it)
 - [6. What ends a run early, and what it keeps](#6-what-ends-a-run-early-and-what-it-keeps)
+- [7. Rounds: a pentest as a chain of scans](#7-rounds-a-pentest-as-a-chain-of-scans)
+- [8. Asking as another account](#8-asking-as-another-account)
 
 ## 1. Lifecycle: the states of a scan
 
@@ -131,7 +133,7 @@ flowchart TD
     page -- "gone, a login, an upload, only passwords,<br/>named for what it does, not read whole" --> skip["Its tests: not sent"]
     page --> valid["Send it once, valid<br/>as a browser would; follow where it leads<br/>(a form that shows what is kept:<br/>as its page shows it)"]
     valid -- "refused: 4xx, form again<br/>with errors, JSON says so" --> incon["Its validation tests:<br/>inconclusive, not sent"]
-    valid --> case["For each test of each field<br/>(80 at most)"]
+    valid --> case["For each test of each field<br/>(160 at most, 8 a field)"]
     case --> fresh["Read the page again<br/>where the form carries a token"]
     fresh --> probe["Send it with one field broken,<br/>the others as first read;<br/>follow where it leads"]
     probe --> judge{"How does the answer<br/>stand against the valid one?"}
@@ -139,11 +141,30 @@ flowchart TD
     judge -- "the marked value came back<br/>where it is markup or script" --> echo["reflected"]
     judge -- "4xx, led elsewhere, form again,<br/>field marked, words of refusal" --> refused["refused"]
     judge -- "nothing sets it apart" --> accepted["accepted"]
+    accepted -- "a field the page keeps<br/>from its visitor" --> kept["Read the form's page:<br/>does it have the changed value?"]
     fail --> file["Findings, field by field<br/>as each field's tests are done"]
     echo --> file
     accepted --> file
-    file --> back["Read its page again: where it shows<br/>something else than at first,<br/>send what it first had, and look again"]
+    kept --> file
+    file --> forged["A form of a signed-in scan, sent by POST:<br/>without its token, from another site, and both"]
+    forged --> back["Read its page again: where it shows<br/>something else than at first,<br/>send what it first had, and look again"]
+    back --> sweep["When every form is done: read up to 30 pages<br/>for the marked values the forms kept"]
 ```
+
+A field is tested by more than the rules its page states. Where the page
+states none, what the field holds (a quantity, a date typed as text — read
+off its type and the words of its name, by the engine) says what a server
+ought to refuse: zero, twenty digits, a day the calendar does not have. A
+field the page keeps from its visitor — hidden, read-only, disabled — is sent
+with another value of the kind the page wrote there, unless it is a token of
+the form's own or says whose something is; the form's page is then read once
+more, and the value there means it was kept. What such a test changed is held
+to the page's first value in every submission after it, and put back at the
+end. The marked value of the *quotes and brackets* test is looked for where a
+kept value is shown: on the form's own page while it is there, and at the
+end on the pages the crawl found. And a form that changes something for a
+signed-in visitor is sent as another site would send it — only that request
+being taken is cross-site request forgery.
 
 The engine makes the values it sends from the rules the page states *now*; a
 plan may carry three kinds of its own (a valid sample for a field with a
@@ -153,7 +174,10 @@ approver. A POST form is planned only in a scan that carries both keys of
 the destructive authorization (the plan then authorizes state-changing
 requests and attacks nothing else); a GET form needs no more than an active
 scan. Each request passes the chain in section 3; at most eight are sent for
-a form and four for a test, which is what the plan's estimate counts.
+a form and four for a test (five for a test of a field the page keeps from
+its visitor, twelve more for a form sent as another site would send it, and
+one for each page read again at the end), which is what the plan's estimate
+counts.
 
 A form is sent as its page has it: the values the page wrote, the boxes it
 ticked, the options it shows as chosen, the text of its text areas, in the
@@ -198,8 +222,13 @@ and attacked like a form's field, a function that signs in is sent the
 default passwords, and a fifth class, *API access control*, asks each
 function that is read with the scan's session, without it, for the object
 numbers after the first, and once with the scan's token forged. That class is
-planned only for a scan that has functions. A function that writes is not
-sent at all, a sign-in excepted.
+planned only for a scan that has functions. A function that writes is sent
+only where its specification states the fields of its body and its path
+names no object: a sixth class, *API input validation*, sends it a valid body
+and then one per stated rule with that rule broken, and the injection classes
+write into its free-text fields. Each such request does what the function
+does; where the path can also be read, what it showed is sent back afterwards.
+A DELETE is never sent.
 
 Three rules hold the sequence together:
 
@@ -365,3 +394,218 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 
 A partial or interrupted scan never makes earlier findings count as "no longer
 observed": coverage marks which checks did not run to their end.
+
+## 7. Rounds: a pentest as a chain of scans
+
+`api/app/pentests.py`, `api/app/scanning/families.py`, `api/app/ai/agents/rounds.py`,
+`api/app/scanning/approval.py`
+
+A pentest of a target is scans run one after another, each designed from what
+the ones before it found. Every round is a scan of sections 1 to 6: nothing
+below adds a way to send anything, and nothing below approves anything.
+
+```mermaid
+flowchart TD
+    start([Start pentest]) --> r1[Round 1 is planned:<br/>a reconnaissance]
+    r1 --> wait{{A human approves<br/>the plan}}
+    wait --> run[The scan runs<br/>sections 2 to 6]
+    run --> kept[Kept for the next round:<br/>pages as they were asked for,<br/>the input inventory, coverage]
+    kept --> left{A family that can run<br/>and is not done?}
+    left -- no --> person[What remains is a person's:<br/>the coverage matrix lists it]
+    person --> close([A human closes the pentest])
+    left -- yes --> design[The next round is chosen<br/>from the fixed list:<br/>by the round designer, or by hand]
+    design --> proposal{{A human reads the plan<br/>the proposal makes}}
+    proposal --> wait
+```
+
+| Step | Who | What holds it |
+|---|---|---|
+| Start | a user with `scans:run` | the gate, the kill switch, the license; one open pentest a target |
+| Design | the round designer (`ai:propose` asks it), or a user with `scans:run` by hand | only families of `scanning/families.py`; only pages and forms the engine's own crawl found; a family that cannot run is left out with its reason |
+| Read the plan | whoever may propose | a dry run: plans nothing, writes nothing, sends nothing; answers with the plan's digest |
+| Approve the proposal | a human with `ai:approve` and `scans:run` | the proposal still describes the pentest (no round since); the gate; the license |
+| Approve the plan | a human — in the same step where they hold both permissions and hand back the digest of the plan they read, otherwise as section 1 | everything of section 1's *Approve*, four-eyes policy included: whoever approved the proposal planned the round, so a second person approves its plan where the policy asks for one |
+
+What a later round goes back to is the engine's own record. A crawl keeps
+each page it fetched as it asked for it — `/item?id=5`, not `/item` — and a
+round that does not crawl hands those pages to its destructive classes beside
+the base address. The plan lists them; the scan's transport checks each
+request as it checks any other (section 3).
+
+How far a family has been taken is read from the rounds: *done* when every
+check, class or engine of it that a round planned recorded that it ran to the
+end; *cut short* otherwise, with what the run said. The built-in proposer
+puts a family into a round while it is not done and has been tried fewer than
+twice, and proposes nothing when none is left.
+
+## 8. Asking as another account
+
+`api/app/target_identities.py`, `api/app/scanning/access_matrix.py`,
+`api/app/scanning/session_checks.py`, `api/app/scanning/transport.py`
+
+A scan runs as one account: the target's own login. Two checks ask as others
+— the target's further accounts, and nobody — and each such request is an
+ordinary request of section 3 with another session on it.
+
+```mermaid
+sequenceDiagram
+    participant R as Runner
+    participant C as The scan's one client
+    participant T as Target
+    R->>C: prepare(): the scan's own login
+    loop each further account
+        R->>C: sign_in(session, label)
+        C->>T: its login (logged as that account)
+    end
+    Note over R,C: access matrix
+    loop nobody, then each account
+        C->>T: crawl, GET only, as that party
+    end
+    loop a page one account was shown and another was not
+        C->>T: GET as its owner, once more
+        C->>T: GET as the other (or with no session)
+    end
+    Note over R,C: session handling
+    C->>T: a second login of one account: a session of its own
+    C->>T: GET the logout address, as that session only
+    C->>T: GET the logged-in check with what it held before
+```
+
+| What | Holds |
+|---|---|
+| A request as another account | everything of section 3: scope, excluded paths, method (GET), rate, budget, kill switch, the log — which names who it was sent as and masks every account's secrets |
+| An answer to it | is that account's: a cookie it renews goes to that session; a refusal is never read as the scan having lost its own, and nobody is signed in again for it |
+| The logout address | is never requested as the scan's own session; `end_session` sends it for a further session only |
+| An account that cannot sign in | is left out, and the scan says so in what it could not do |
+| A plan | names the accounts, counts their crawls and logins, and is for those accounts: a change to one blocks it at approval |
+
+What makes an answer "the same page" is said in `access_matrix.py`: the
+owner's page is read twice, what the owner's home page has too is taken off,
+and the asker's answer must be served and hold four fifths of what is left —
+and an address that does not exist must not get it too.
+
+## 9. The browser as a witness: script rules and script-sent forms
+
+`api/app/scanning/render_page.cjs`, `api/app/scanning/render.py`,
+`api/app/scanning/script_forms.py`, `api/app/scanning/input_tests.py`
+
+The input tests send forms as a browser would. Two things a single-page
+application does are not in its markup: the rules its script enforces, and
+the request its script makes of a form. For both the scan's browser is asked
+— and for neither does it send anything. What reaches the target is sent by
+the scan's one client, as section 3 has it.
+
+```mermaid
+sequenceDiagram
+    participant E as Input tests
+    participant B as The scan's browser
+    participant C as The scan's one client
+    participant T as Target
+    Note over E,B: a form its page's script sends (both keys)
+    E->>B: capture(page, the engine's values, submit)
+    B->>C: may I GET the page, its scripts?
+    C->>T: GET (the scan's rules)
+    B-->>E: the request the script made — stopped in the browser
+    E->>C: that request, as captured
+    C->>T: POST / PUT / PATCH (state-changing: both keys)
+    Note over E,B: rules only a script knows
+    E->>B: probe(page, valid values, the test values)
+    loop each value
+        B->>B: type it, submit with every way out closed
+    end
+    B-->>E: the values the page refused, and what it said
+    loop each value the page refused
+        E->>C: the form with that value
+        C->>T: as any other test
+    end
+```
+
+| What | Holds |
+|---|---|
+| A page the browser loads | is asked of the scan's client request by request, as in a rendering crawl: same origin, GET only, excluded paths, rate, budget, kill switch |
+| A captured request | never leaves the browser: it is stopped where every request that is not a GET is. Only a description of it comes back |
+| Sending it | is the engine's, through `ScopedHttpClient`: to the target's own origin only, with the scan's session (never the browser's cookie), refused without the destructive authorization |
+| A probe | sends nothing at all: while a form is being submitted to see what its page does, every request the page makes is stopped (a GET too) and the browser's own submission is cancelled |
+| "The page refuses it" | means: with the valid values the page sent its form, with this value it did not, and with the valid values again it did. A page that stops sending altogether has told nothing, and nothing is concluded |
+| A value the page takes | is not sent for a script-rule test: there is no rule to ask the server to keep |
+| Which forms a script sends | a rendering crawl says: a form that names no address and that a script of its page listens to for being submitted. A capture that finds the browser sending it after all (by GET, to its own page) has it tested by GET |
+| A form answered with its own page | sent by GET to the page it is on and answered with that page as it stood: nothing shows the server reads it, and its rule tests are inconclusive, not "accepted" |
+| The plan | counts the browser's page loads and their requests, and says in words what the browser will do |
+
+Where each field of a captured request is, is found by value: the engine
+typed a value of its own into every field, and the place in the body holding
+it is that field's place. A field whose value is nowhere in the body — left
+out, or changed on the way — is not tested, and the result says so.
+
+## 10. Signing in with the scan's browser
+
+`api/app/scanning/auth.py`, `api/app/scanning/transport.py` (`admit_login`),
+`api/app/scanning/render_page.cjs` (`login`), `api/app/scanning/login_steps.py`
+
+A form login is replayed by the scan's client. A login that needs a browser
+is signed in to by one — started for the login and gone when it is done — and
+what comes back is a session for the client to carry.
+
+```mermaid
+sequenceDiagram
+    participant C as The scan's one client
+    participant B as A browser, for the login
+    participant T as Target
+    participant I as Sign-in host (if named)
+    C->>B: sign in: the login page, the user name, the password, a code
+    loop each request the pages make
+        B->>C: may I? (method, address)
+        C-->>B: yes — the target's own host, or a named sign-in host
+        B->>T: through the login's scope proxy
+        B->>I: …or to the sign-in host
+    end
+    B-->>C: the target's cookies, the Authorization header its pages send
+    Note over B: closed
+    C->>T: the logged-in check, with that session
+```
+
+| What | Holds |
+|---|---|
+| A request of the login | is asked of the scan's client first (`admit_login`): kill switch, window, excluded paths, rate, budget; any method — signing in is authorized; the target's hosts and the login's sign-in hosts, nothing else |
+| A sign-in host | is in the login browser's scope only, and only while it signs in. The scan's own scope is unchanged: a check that asks for it is refused |
+| What is written down | the address of each request without its query; never a body. The password, the code and the session are masked everywhere, as for any login |
+| The session | the cookies of the target's own host and a bearer token its pages sent; verified by the logged-in check the scan's client then makes itself |
+| A recorded login | plain steps only, checked when it is saved; a step that runs script refuses it; typed secrets are placeholders |
+| Lost | the session is signed in to again, by a new browser, within the same bounds as a form login |
+
+## 11. ZAP, attacking
+
+`api/app/scanning/zap.py` (`Active`), `api/app/scanning/zap_rules.py`,
+`api/app/scanning/attacks.py` (`requests_of`), `api/app/scanning/runner.py`
+
+A passive ZAP run walks the site and reads. An active one — both keys — is a
+different plan for the same engine: nothing is walked, and what is attacked
+is decided before ZAP starts.
+
+```mermaid
+sequenceDiagram
+    participant R as Runner
+    participant C as The scan's one client
+    participant Z as ZAP (behind the scope proxy)
+    participant T as Target
+    R->>C: read the pages of this run (GET)
+    C->>T: each page, once
+    R->>R: one request per page, form and link — by the attack classes' rules
+    R->>Z: plan: those requests, the vetted rules, no spider
+    Z->>T: each handed request, once (requestor)
+    loop each vetted rule, each parameter
+        Z->>T: the request with an attack value in that parameter
+    end
+    Z-->>R: report: alerts per address and parameter
+    R->>C: the logged-in check, once more
+```
+
+| What | Holds |
+|---|---|
+| Whether ZAP attacks | the plan says (`zap_active`), and only a plan made with both keys can; the engine refuses an active run without the destructive authorization, and the scope proxy refuses a POST without it |
+| What ZAP attacks | the requests it is handed — no spider. A login, an upload, a logout, an excluded path and anything named for what it does are not among them |
+| Where a value is written | the parameters of an address and of a body; not the path, a header or a cookie |
+| Which rules | every rule off, then the vetted list on, by id, frozen into the plan; the "never" list is on no list that runs |
+| The host, the port, the window, the kill switch | the scope proxy's, as for a passive run. Inside HTTPS it sees the host, not the path: the list of what to attack and the excluded paths bind ZAP through its own plan |
+| A finding | per address and parameter, under the parameter's own name: the same fingerprint as a built-in class's finding of the same weakness there |
+| The session | asked about again when ZAP is done; lost, the run is partial and says why |

@@ -10,7 +10,7 @@ import { api, ApiError } from "./api";
    instead of the whole file. */
 
 /** The kinds of file the server takes in pieces (api/app/uploads.py). */
-export type UploadKind = "apk" | "nuclei_templates" | "bundle";
+export type UploadKind = "apk" | "nuclei_templates" | "bundle" | "har";
 
 /** Where an upload is: bytes sent of the total, then the server's own work on
  *  the file (analysing, extracting, verifying). */

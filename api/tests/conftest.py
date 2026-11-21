@@ -110,6 +110,23 @@ def community() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_page_to_ask(request, monkeypatch) -> None:
+    """Whether the input tests have a browser — to ask a page what its script
+    says, to see what a script-sent form sends — depends on one being
+    installed, which a test must not depend on: there is none, but for a
+    test that takes the ``asks_pages`` fixture."""
+    from app.scanning import input_tests
+
+    there = "asks_pages" in request.fixturenames
+    monkeypatch.setattr(input_tests, "has_browser", lambda: there)
+
+
+@pytest.fixture
+def asks_pages() -> None:
+    """The scanner has a browser for the input tests to ask."""
+
+
+@pytest.fixture(autouse=True)
 def staging_dir(tmp_path_factory, monkeypatch):
     """Uploads sent in pieces are kept in a directory of the test's own."""
     from app import staging

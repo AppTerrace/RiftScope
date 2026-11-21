@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Lock, LogIn, ShieldCheck, Trash2 } from "lucide-react";
+import { KeyRound, Lock, LogIn, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -26,7 +26,7 @@ import { cn } from "@/lib/cn";
 import { dateTime } from "@/lib/format";
 import { TARGET_AUTH_KIND } from "@/lib/labels";
 import { toast } from "@/lib/toast";
-import type { TargetAuth, TargetAuthKind, TargetAuthTestResult } from "@/lib/types";
+import type { TargetAuth, TargetAuthKind, TargetAuthTestResult, TargetIdentity } from "@/lib/types";
 import type { TargetRow } from "@/lib/types_ext";
 
 type Kind = TargetAuthKind;
@@ -59,7 +59,20 @@ interface FormState {
   totp_step: "with_password" | "next";
   totp_url: string;
   totp_secret: string;
+  /** A browser login: the hosts beside the target's own its browser may
+   *  reach while it signs in (one a line), and a recorded login to repeat
+   *  — null: what is stored stands; "": remove it. */
+  sign_in_hosts: string;
+  recorded_login: string | null;
+  /** Where the account signs out ("" = a logout link a crawl finds). */
+  logout_url: string;
+  /** Its rank among the target's accounts, as typed. */
+  rank: string;
 }
+
+/** The rank of the target's own account, and of a new one, when nobody said. */
+const PRIMARY_RANK = 100;
+const ACCOUNT_RANK = 50;
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -92,6 +105,10 @@ function initialForm(auth: TargetAuth | undefined): FormState {
     totp_step: c.totp_step === "with_password" ? "with_password" : "next",
     totp_url: str(c.totp_url),
     totp_secret: "",
+    sign_in_hosts: (Array.isArray(c.sign_in_hosts) ? c.sign_in_hosts : []).map(String).join("\n"),
+    recorded_login: null,
+    logout_url: str(c.logout_url),
+    rank: String(auth?.rank ?? PRIMARY_RANK),
   };
 }
 
@@ -135,16 +152,32 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   // Saving and testing credentials need the edition; clearing them never does.
   const licensed = useEntitlements().has("scan.authenticated");
 
+  // Which account is on screen: the target's own (null), which every scan
+  // runs as, or one of its further accounts — used only to ask as someone else.
+  const [account, setAccount] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [newLabel, setNewLabel] = useState("");
+  const accountsQ = useQuery({
+    queryKey: ["target", target.id, "identities"],
+    queryFn: () => api.get<TargetIdentity[]>(`/targets/${target.id}/identities`),
+    enabled: canManage,
+    retry: false,
+  });
+  // (An older server has no such list: then there are none.)
+  const accounts = Array.isArray(accountsQ.data) ? accountsQ.data : [];
+  const base = account ? `/targets/${target.id}/identities/${account}` : `/targets/${target.id}/auth`;
   const authQ = useQuery({
-    queryKey: ["target", target.id, "auth"],
-    queryFn: () => api.get<TargetAuth>(`/targets/${target.id}/auth`),
+    queryKey: ["target", target.id, "auth", account ?? "primary"],
+    queryFn: () => api.get<TargetAuth>(base),
   });
   const [form, setForm] = useState<FormState>(() => initialForm(authQ.data));
   // Re-seed the form when the stored config loads or changes. React's "adjust
   // state during render" pattern: compare the current identity against the one
   // we last seeded from (kept in state, not a ref), so edits aren't clobbered.
   const [seededKey, setSeededKey] = useState<string | null>(null);
-  const seedKey = authQ.data ? `${authQ.data.kind}:${authQ.data.updated_at ?? ""}` : null;
+  const seedKey = authQ.data
+    ? `${account ?? "primary"}:${authQ.data.kind}:${authQ.data.updated_at ?? ""}:${authQ.data.rank ?? ""}`
+    : null;
   if (seedKey && seedKey !== seededKey) {
     setSeededKey(seedKey);
     setForm(initialForm(authQ.data));
@@ -156,6 +189,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   function invalidate() {
     qc.invalidateQueries({ queryKey: ["target", target.id] });
     qc.invalidateQueries({ queryKey: ["target", target.id, "auth"] });
+    qc.invalidateQueries({ queryKey: ["target", target.id, "identities"] });
     qc.invalidateQueries({ queryKey: ["audit", "target", target.id] });
   }
 
@@ -248,14 +282,61 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
         if (stored.totp_digits === 8) p.totp_digits = 8;
       }
     }
+    if (form.kind === "browser") {
+      Object.assign(p, {
+        login_url: form.login_url,
+        username: form.username,
+        sign_in_hosts: form.sign_in_hosts
+          .split("\n")
+          .map((h) => h.trim())
+          .filter(Boolean),
+      });
+      if (form.recorded_login !== null) p.recorded_login = form.recorded_login;
+      if (form.totp_field.trim()) {
+        p.totp_field = "code";
+        if (form.totp_secret) p.totp_secret = form.totp_secret;
+        if (stored.totp_digits === 8) p.totp_digits = 8;
+      }
+    }
+    if (form.kind !== "none") {
+      if (form.logout_url.trim()) p.logout_url = form.logout_url.trim();
+      // The rank is sent when it was changed; unsent, what is stored stands.
+      const rank = Number(form.rank);
+      if (form.rank.trim() && Number.isInteger(rank) && rank !== (authQ.data?.rank ?? PRIMARY_RANK)) {
+        p.rank = rank;
+      }
+    }
     return p;
   };
 
+  const addAccount = useMutation({
+    mutationFn: () =>
+      api.post<TargetIdentity>(`/targets/${target.id}/identities`, { label: newLabel.trim(), rank: ACCOUNT_RANK }),
+    onSuccess: (created) => {
+      invalidate();
+      setAdding(false);
+      setNewLabel("");
+      setAccount(created.id);
+      toast("Account added", { tone: "success", description: "Set how it signs in, then save." });
+    },
+    onError: (e) => toast("Couldn't add the account", { tone: "error", description: (e as ApiError).message }),
+  });
+  const removeAccount = useMutation({
+    mutationFn: () => api.del<void>(base),
+    onSuccess: () => {
+      setAccount(null);
+      invalidate();
+      toast("Account removed", { tone: "success", description: "Its credentials were deleted." });
+    },
+    onError: (e) => toast("Couldn't remove the account", { tone: "error", description: (e as ApiError).message }),
+  });
+  const rankInvalid = !/^\d{1,4}$/.test(form.rank.trim()) || Number(form.rank) > 1000;
+
   const saveJson = useMutation({
-    mutationFn: () => api.putJson<TargetAuth>(`/targets/${target.id}/auth`, payload()),
+    mutationFn: () => api.putJson<TargetAuth>(base, payload()),
     onSuccess: (data) => {
       invalidate();
-      setForm((f) => ({ ...f, secret: "", totp_secret: "" }));
+      setForm((f) => ({ ...f, secret: "", totp_secret: "", recorded_login: null }));
       toast(data.kind === "none" ? "Authentication cleared" : "Authentication saved", {
         tone: "success",
       });
@@ -263,7 +344,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
   });
   const clear = useMutation({
-    mutationFn: () => api.del<TargetAuth>(`/targets/${target.id}/auth`),
+    mutationFn: () => api.del<TargetAuth>(`/targets/${target.id}/auth`), // the target's own only
     onSuccess: () => {
       invalidate();
       toast("Authentication cleared", { tone: "success", description: "Scans run anonymously." });
@@ -279,7 +360,12 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   // configured for this login.
   const storedConfig = (authQ.data?.config ?? {}) as Record<string, unknown>;
   const totpKept = secretKept && typeof storedConfig.totp_field === "string" && !!storedConfig.totp_field;
-  const needsTotpSecret = form.kind === "form" && !!form.totp_field.trim() && !totpKept && !form.totp_secret;
+  const needsTotpSecret =
+    (form.kind === "form" || form.kind === "browser") &&
+    !!form.totp_field.trim() &&
+    !totpKept &&
+    !form.totp_secret;
+  const storedSteps = Array.isArray(storedConfig.steps) && form.kind === authQ.data?.kind ? storedConfig.steps.length : 0;
   // Edits not saved yet. The secret field starts empty, so typing one counts.
   const dirty = JSON.stringify(form) !== JSON.stringify(initialForm(authQ.data));
 
@@ -289,7 +375,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     mutationFn: () => {
       const unsaved = dirty;
       return api
-        .post<TargetAuthTestResult>(`/targets/${target.id}/auth/test`, unsaved ? payload() : undefined)
+        .post<TargetAuthTestResult>(`${base}/test`, unsaved ? payload() : undefined)
         .then((r) => ({ ...r, unsaved }));
     },
     onSuccess: (r) =>
@@ -329,6 +415,70 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
           <LoadingState label="Loading" />
         ) : (
           <>
+            {canManage && (
+              <div className="space-y-2 border-b border-border pb-3">
+                <Field
+                  id="auth-account"
+                  label="Account"
+                  hint={
+                    account
+                      ? "A further account: never what a scan runs as. A scan asks, with GET, for what another account is shown as this one."
+                      : "The account every scan runs as."
+                  }
+                >
+                  <div className="flex items-center gap-2">
+                    <Select value={account ?? "primary"} onValueChange={(v) => setAccount(v === "primary" ? null : v)}>
+                      <SelectTrigger id="auth-account">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="primary">The scan&apos;s own account</SelectItem>
+                        {accounts.map((a) => (
+                          <SelectItem key={a.id} value={a.id}>
+                            {a.label} · rank {a.rank}
+                            {a.kind === "none" ? " · no login yet" : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {!adding && (
+                      <Button size="sm" disabled={!licensed || accounts.length >= 5} onClick={() => setAdding(true)}>
+                        <Plus /> Add account
+                      </Button>
+                    )}
+                  </div>
+                </Field>
+                {adding && (
+                  <Field
+                    id="auth-new-account"
+                    label="Name of the new account"
+                    hint="What it is called in plans, logs and findings: a role, or a test user (customer, auditor)."
+                  >
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id="auth-new-account"
+                        value={newLabel}
+                        maxLength={40}
+                        onChange={(e) => setNewLabel(e.target.value)}
+                        placeholder="customer"
+                      />
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={addAccount.isPending}
+                        disabled={!newLabel.trim()}
+                        onClick={() => addAccount.mutate()}
+                      >
+                        Add
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </Field>
+                )}
+              </div>
+            )}
             <Field id="auth-kind" label="Method" hint={TARGET_AUTH_KIND[form.kind].hint}>
               <Select
                 value={form.kind}
@@ -604,6 +754,118 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
               </>
             )}
 
+            {form.kind === "browser" && (
+              <>
+                <Field
+                  id="auth-browser-login-url"
+                  label="Login page"
+                  hint="Where signing in starts. The scanner's browser opens it and types the user name, the password and — where a page asks — a one-time code, as a person would."
+                >
+                  <Input
+                    id="auth-browser-login-url"
+                    value={form.login_url}
+                    disabled={!canManage}
+                    onChange={(e) => set("login_url", e.target.value)}
+                    placeholder={`${target.base_url}/login`}
+                  />
+                </Field>
+                <Field id="auth-browser-username" label="User name">
+                  <Input
+                    id="auth-browser-username"
+                    value={form.username}
+                    disabled={!canManage}
+                    onChange={(e) => set("username", e.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+                <div className="flex items-start gap-2 text-sm text-fg">
+                  <Switch
+                    checked={!!form.totp_field.trim()}
+                    disabled={!canManage}
+                    onCheckedChange={(v) => set("totp_field", v ? "code" : "")}
+                    aria-label="The login asks for a one-time code"
+                  />
+                  <span>
+                    The login asks for a one-time code
+                    <span className="block text-xs text-fg-subtle">
+                      From an authenticator app (TOTP). A code sent by SMS or e-mail, a push approval, a passkey
+                      and a CAPTCHA are not something the browser can answer by itself.
+                    </span>
+                  </span>
+                </div>
+                {form.totp_field.trim() && (
+                  <Field
+                    id="auth-browser-totp-secret"
+                    label="Authenticator secret"
+                    hint={
+                      totpKept
+                        ? "A secret is stored. Leave blank to keep it, or enter a new one."
+                        : "Enrol the scanner as an authenticator and paste the key shown (base32, or the otpauth:// address). Stored encrypted; never shown again."
+                    }
+                  >
+                    <Input
+                      id="auth-browser-totp-secret"
+                      type="password"
+                      value={form.totp_secret}
+                      disabled={!canManage}
+                      onChange={(e) => set("totp_secret", e.target.value)}
+                      autoComplete="off"
+                    />
+                  </Field>
+                )}
+                <Field
+                  id="auth-sign-in-hosts"
+                  label="Sign-in hosts"
+                  hint="For single sign-on: the hosts beside the target's own that the browser may reach while it signs in, one a line (login.example.com, or login.example.com:8443). The password is sent there. They are reachable for the login only — never by a scan's checks — and every plan names them."
+                >
+                  <textarea
+                    id="auth-sign-in-hosts"
+                    rows={2}
+                    spellCheck={false}
+                    disabled={!canManage}
+                    className={cn(inputClass, "h-auto min-h-12 resize-y py-2 font-mono text-xs leading-5")}
+                    placeholder="login.example.com"
+                    value={form.sign_in_hosts}
+                    onChange={(e) => set("sign_in_hosts", e.target.value)}
+                  />
+                </Field>
+                <Field
+                  id="auth-recorded-login"
+                  label="Recorded login (optional)"
+                  hint="For a login that cannot be found by looking at its pages: record signing in once in Chrome DevTools → Recorder, export it as JSON, and choose the file. Only plain steps are repeated (go to, click, type, a key, wait for an element); what was typed while recording is not kept — the user name and the password above are typed instead."
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+                    <input
+                      id="auth-recorded-login"
+                      type="file"
+                      accept=".json,application/json"
+                      disabled={!canManage}
+                      className="text-xs"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void f.text().then((text) => set("recorded_login", text));
+                        e.target.value = "";
+                      }}
+                    />
+                    <span>
+                      {form.recorded_login === null
+                        ? storedSteps > 0
+                          ? `${storedSteps} recorded step(s) stored`
+                          : "None: the browser finds the fields itself"
+                        : form.recorded_login === ""
+                          ? "The recording will be removed"
+                          : "A new recording will be read when saved"}
+                    </span>
+                    {canManage && (storedSteps > 0 || form.recorded_login) && form.recorded_login !== "" && (
+                      <Button size="sm" variant="ghost" onClick={() => set("recorded_login", "")}>
+                        Remove recording
+                      </Button>
+                    )}
+                  </div>
+                </Field>
+              </>
+            )}
+
             {/* A pasted cookie expires and a key is revoked: the check is what
                 tells a scan (and Test login) that these are still accepted. */}
             {form.kind !== "none" && form.kind !== "form" && loggedInCheck}
@@ -633,13 +895,47 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
               </Field>
             )}
 
+            {form.kind !== "none" && (
+              <>
+                <Field
+                  id="auth-rank"
+                  label="Rank among this target's accounts"
+                  hint="0 to 1000; a higher number may do more. A scan asks for what a higher account is shown as each lower one, and as accounts of the same rank."
+                  error={rankInvalid ? "A whole number from 0 to 1000" : undefined}
+                >
+                  <Input
+                    id="auth-rank"
+                    inputMode="numeric"
+                    value={form.rank}
+                    disabled={!canManage}
+                    onChange={(e) => set("rank", e.target.value)}
+                  />
+                </Field>
+                <Field
+                  id="auth-logout-url"
+                  label="Logout address"
+                  hint="Optional. Never requested as the scan's own session: a second session is signed out there, to see whether logging out ends it. Left empty, a logout link a crawl finds is used."
+                >
+                  <Input
+                    id="auth-logout-url"
+                    value={form.logout_url}
+                    disabled={!canManage}
+                    onChange={(e) => set("logout_url", e.target.value)}
+                    placeholder={`${target.base_url}/logout`}
+                  />
+                </Field>
+              </>
+            )}
+
             {canManage && (
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button
                   variant="primary"
                   size="sm"
                   loading={saveJson.isPending}
-                  disabled={!licensed || invalid || (needsSecret && !form.secret) || needsTotpSecret}
+                  disabled={
+                    !licensed || invalid || rankInvalid || (needsSecret && !form.secret) || needsTotpSecret
+                  }
                   onClick={() => saveJson.mutate()}
                 >
                   <ShieldCheck /> Save
@@ -655,7 +951,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     <LogIn /> Test login
                   </Button>
                 )}
-                {configured && (
+                {configured && !account && (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -663,6 +959,16 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     onClick={() => clear.mutate()}
                   >
                     <Trash2 /> Clear
+                  </Button>
+                )}
+                {account && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={removeAccount.isPending}
+                    onClick={() => removeAccount.mutate()}
+                  >
+                    <Trash2 /> Remove account
                   </Button>
                 )}
               </div>

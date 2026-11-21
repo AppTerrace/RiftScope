@@ -5,9 +5,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 
-from app import audit, entitlements, notify
+from app import audit, entitlements, notify, target_identities
 from app.config import get_settings
-from app.db import get_sessionmaker
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature
 from app.enums import (
@@ -23,8 +22,8 @@ from app.models import Scan, ScanRequest, User
 from app.oast import tokens as oast_tokens
 from app.rbac import Permission
 from app.scan_schemas import ScanCompareOut
-from app.scanning import changes as scan_changes
 from app.scanning import (
+    approval,
     dispatch,
     engines,
     input_tests,
@@ -37,11 +36,11 @@ from app.scanning import (
     runner,
     wordlists,
 )
+from app.scanning import changes as scan_changes
 from app.scanning import inputs as inventory
 from app.scanning import settings as scan_settings
 from app.scanning.focus import focus_scope_endpoints
 from app.scanning.planner import build_plan
-from app.scanning.runner import launch_background
 from app.schemas import (
     ScanDecisionIn,
     ScanInputsOut,
@@ -83,6 +82,14 @@ def plan_scan(
             target,
         ),
     )
+
+    if body.zap_active and not (body.use_zap and body.destructive):
+        # Asked for by name, an attack is not quietly turned into a reading.
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "ZAP's active scan sends attack requests: it needs ZAP in the plan and the "
+            "destructive authorization — the scan's own and the project's",
+        )
 
     # The hard gate: refuse to even plan a scan on an unauthorized target.
     try:
@@ -169,6 +176,7 @@ def plan_scan(
         crawl=body.crawl and not again,
         use_zap=body.use_zap and not again,
         zap_available=engines.zap_available(),
+        zap_active=body.zap_active and not again,
         port_scan=body.port_scan and not again,
         ports=netscan.parse_ports(body.ports),
         oob_available=bool(oast_tokens.public_url()),
@@ -178,6 +186,9 @@ def plan_scan(
         # The destructive authorization of a run of input tests is for their
         # POST forms: it attacks nothing else.
         attack_classes=not again,
+        # The target's further accounts: who the checks that ask as an
+        # account ask as.
+        accounts=target_identities.all_for(db, target.id),
     )
     if again and TestClass.INPUT_VALIDATION not in plan.test_classes:
         left = "; ".join(
@@ -252,13 +263,7 @@ def _get_scan(db: DbSession, user: User, scan_id: uuid.UUID) -> Scan:
     return scan
 
 
-def _lock_for_decision(db: DbSession, scan: Scan) -> None:
-    """Two decisions on one plan that arrive together are taken one after the
-    other: the second waits here, then finds the plan already decided. Without
-    the lock both read "awaiting approval", and the later write could put
-    "approved" (or "rejected") over a scan the dispatcher had already started."""
-    db.execute(select(Scan.id).where(Scan.id == scan.id).with_for_update())
-    db.refresh(scan)
+_lock_for_decision = approval.lock_for_decision
 
 
 @router.get("/scans/{scan_id}/requests", response_model=list[ScanRequestOut])
@@ -286,141 +291,11 @@ def approve_scan(
     scan_id: uuid.UUID, body: ScanDecisionIn, actor: Runner, db: DbSession, request: Request
 ) -> ScanOut:
     """Step 2: a human approves. Execution then starts in the background."""
-    if killswitch.is_halted():
-        raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
     scan = _get_scan(db, actor, scan_id)
-    _lock_for_decision(db, scan)
-    if scan.status != ScanStatus.AWAITING_APPROVAL:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This scan is not awaiting approval")
-    # Re-check the gate at approval time — the window may have closed since planning.
     try:
-        assert_actionable(scan.target)
-    except TargetNotActionable as e:
-        scan.status = ScanStatus.BLOCKED
-        scan.blocked_reasons = e.reasons
-        scan.finished_at = datetime.now(UTC)
-        audit.record(
-            db,
-            actor=actor,
-            action="scan.blocked",
-            entity_type="scan",
-            entity_id=scan.id,
-            project_id=scan.project_id,
-            target_id=scan.target_id,
-            ip=client_ip(request),
-            details={"reasons": e.reasons, "at": "approval"},
-        )
-        db.commit()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {"message": "Target is no longer actionable", "reasons": e.reasons},
-        ) from e
-    # Is it still the plan on the screen? What a plan does not freeze — the
-    # probe lists, the target's settings and credentials, the functions a Focus
-    # plan is scoped to — may have changed since it was made. Then nobody has
-    # seen what would run: the plan is made again, not approved.
-    stale, changed = plan_basis.refusal(db, scan)
-    if stale:
-        scan.status = ScanStatus.BLOCKED
-        scan.blocked_reasons = stale
-        scan.finished_at = datetime.now(UTC)
-        audit.record(
-            db,
-            actor=actor,
-            action="scan.blocked",
-            entity_type="scan",
-            entity_id=scan.id,
-            project_id=scan.project_id,
-            target_id=scan.target_id,
-            ip=client_ip(request),
-            details={"reasons": stale, "at": "approval", **changed},
-        )
-        db.commit()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {"message": "This plan no longer says what would run", "reasons": stale},
-        )
-    # Re-check the license at approval: it may have expired or changed since planning.
-    entitlements.assert_feature(entitlements.current(db), *entitlements.scan_features(scan))
-    # Re-check the destructive grant at approval: it may have been revoked since
-    # planning. A revoked grant turns an approved destructive scan into a no-op at
-    # run time anyway (the two-key check in the runner), but refuse it up front.
-    if scan.destructive and not scan.target.project.allow_destructive:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "Destructive testing is no longer authorized for this project",
-        )
-    # Four eyes, when the approval policy asks for it: the person who planned a
-    # scan cannot be the one who lets it run. Checked against the plan (what the
-    # requester was told) and the current policy (it may have been tightened since).
-    policy = scan_settings.load(db)
-    if scan.requested_by == actor.id and (
-        scan.plan.get("second_approver_required")
-        or policy.needs_second_approver(destructive=scan.destructive)
-    ):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "The approval policy requires a second person: a plan cannot be approved "
-            "by the user who requested it",
-        )
-    if plan_basis.KEY not in scan.plan:
-        # A plan that carries no fingerprint (made before they were taken, or
-        # by something that does not take one) gets it now: there is nothing
-        # to compare the approval with, but what starts is then at least what
-        # stood when it was approved.
-        scan.plan = plan_basis.stamp(dict(scan.plan), db, scan.target)
-    scan.status = ScanStatus.APPROVED
-    scan.approved_by = actor.id
-    scan.approved_at = datetime.now(UTC)
-    scan.decision_note = body.note
-    audit.record(
-        db,
-        actor=actor,
-        action="scan.approve",
-        entity_type="scan",
-        entity_id=scan.id,
-        project_id=scan.project_id,
-        target_id=scan.target_id,
-        ip=client_ip(request),
-        details={"note": body.note},
-    )
-    db.commit()
-
-    actor_id, ip = actor.id, client_ip(request)
-
-    def _audit_done(scan_id: uuid.UUID) -> None:
-        with get_sessionmaker()() as adb:
-            done = adb.get(Scan, scan_id)
-            if done is None:
-                return
-            a = adb.get(User, actor_id)
-            audit.record(
-                adb,
-                actor=a,
-                action="scan.executed",
-                entity_type="scan",
-                entity_id=done.id,
-                project_id=done.project_id,
-                target_id=done.target_id,
-                ip=ip,
-                details={
-                    "status": done.status.value,
-                    "findings_total": done.findings_total,
-                    "findings_new": done.findings_new,
-                    "findings_reopened": done.findings_reopened,
-                    "findings_suppressed": scan_changes.suppressed_by_rule(done),
-                    "partial_reason": done.partial_reason,
-                    "requests_made": done.requests_made,
-                    "requests_blocked": done.requests_blocked,
-                    "error": done.error,
-                },
-            )
-            adb.commit()
-
-    # Hands the scan to the dispatcher: it starts now if a slot is free, and is
-    # queued otherwise (or when a separate worker executes scans).
-    launch_background(scan.id, get_sessionmaker(), on_done=_audit_done)
-    db.refresh(scan)  # running already, or queued with its place in line
+        approval.approve(db, scan, actor, note=body.note, ip=client_ip(request))
+    except approval.Refused as e:
+        raise HTTPException(e.status_code, e.detail) from e
     return scan_out(scan)
 
 
@@ -593,8 +468,12 @@ def get_scan_inputs(scan_id: uuid.UUID, user: Reader, db: DbSession) -> ScanInpu
     # A password is not tested on a target the scan signs in to: it would be
     # set for the account the scan itself uses.
     signed_in = scan.target.auth_kind not in (None, TargetAuthKind.NONE)
-    tests = input_tests.testable(entries, signed_in)
-    left = input_tests.forms_left_alone(entries)
+    # Forms a page's script sends are tested where the project authorizes
+    # state-changing tests and the scanner has a browser.
+    scripted = input_tests.scripted(scan.target)
+    # …and rules only a page's script knows, where there is a browser to ask.
+    tests = input_tests.testable(entries, signed_in, scripted, input_tests.asking())
+    left = input_tests.forms_left_alone(entries, scripted)
     return ScanInputsOut(
         inputs=[e.as_dict() for e in entries],
         truncated=inventory.truncated(scan),

@@ -5,12 +5,22 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import audit, target_auth, verification
+from app import audit, target_auth, target_identities, verification
 from app.crypto import encrypt_json
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
@@ -38,11 +48,14 @@ from app.models import (
     CatalogFunction,
     Document,
     Finding,
+    MethodologyMark,
+    Pentest,
     Project,
     Scan,
     ScanSchedule,
     SpecDocument,
     Target,
+    TargetIdentity,
     User,
     VerificationAttempt,
 )
@@ -59,6 +72,9 @@ from app.schemas import (
     TargetBulkOut,
     TargetBulkRowOut,
     TargetCreateIn,
+    TargetIdentityCreateIn,
+    TargetIdentityIn,
+    TargetIdentityOut,
     TargetOut,
     TargetRowOut,
     TargetSummaryOut,
@@ -453,8 +469,13 @@ def set_target_auth(
         project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
-        # Never the secret: only its kind and which non-secret fields were set.
-        details={"kind": kind.value, "config_fields": sorted(config.keys())},
+        # Never the secret: only its kind and which non-secret fields were set
+        # — and, by name, the hosts a browser login may reach to sign in.
+        details={
+            "kind": kind.value,
+            "config_fields": sorted(config.keys()),
+            **({"sign_in_hosts": config["sign_in_hosts"]} if config.get("sign_in_hosts") else {}),
+        },
     )
     db.commit()
     return target_auth.auth_out(target)
@@ -595,7 +616,7 @@ def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
         check_url = spec.logged_in_url or target.base_url
         resp = client.get(check_url)
     except AuthError as e:
-        return TargetAuthTestOut(ok=False, detail=scrub(str(e)))
+        return TargetAuthTestOut(ok=False, detail=scrub(str(e) + _browser_steps(session)))
     except EgressDenied as e:
         reasons = "; ".join(e.reasons)
         return TargetAuthTestOut(ok=False, detail=f"Blocked by egress policy: {reasons}")
@@ -612,7 +633,265 @@ def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
         # The request was answered, which is all that is known: without a
         # logged-in check, a public page answers an expired cookie just as well.
         detail += f" — {client.session_note}"
-    return TargetAuthTestOut(ok=ok, detail=scrub(detail))
+    return TargetAuthTestOut(ok=ok, detail=scrub(detail + _browser_steps(session)))
+
+
+def _browser_steps(session) -> str:
+    """What a browser login did, step by step, for whoever sets it up: where
+    it typed what kind of thing — never what it typed."""
+    steps = getattr(session, "browser_steps", [])
+    if not steps:
+        return ""
+    return " — the browser: " + "; ".join(f"{n}. {step}" for n, step in enumerate(steps[:12], 1))
+
+
+# ── Further accounts of a target ─────────────────────────────────────────────
+
+
+def _identity_out(identity: TargetIdentity) -> TargetIdentityOut:
+    return TargetIdentityOut(
+        id=identity.id,
+        label=identity.label,
+        rank=identity.rank,
+        kind=identity.auth_kind,
+        config=identity.auth_config or {},
+        secret_set=identity.auth_secret_enc is not None,
+        updated_at=identity.auth_updated_at,
+    )
+
+
+def _identity_or_404(db: DbSession, target: Target, identity_id: uuid.UUID) -> TargetIdentity:
+    identity = db.get(TargetIdentity, identity_id)
+    if identity is None or identity.target_id != target.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such account of this target")
+    return identity
+
+
+@router.get("/targets/{target_id}/identities", response_model=list[TargetIdentityOut])
+def list_target_identities(
+    target_id: uuid.UUID, user: TManager, db: DbSession
+) -> list[TargetIdentityOut]:
+    """The target's further accounts (app/target_identities.py), the highest
+    first, with every secret withheld."""
+    target = get_target_or_404(db, user, target_id)
+    return [_identity_out(i) for i in target_identities.all_for(db, target.id)]
+
+
+@router.post(
+    "/targets/{target_id}/identities",
+    response_model=TargetIdentityOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.SCAN_AUTHENTICATED)],
+)
+def add_target_identity(
+    target_id: uuid.UUID,
+    body: TargetIdentityCreateIn,
+    actor: TManager,
+    db: DbSession,
+    request: Request,
+) -> TargetIdentityOut:
+    """Add a further account: its label and rank. Its login is set next, as
+    the target's own is (``PUT …/identities/{id}``)."""
+    target = get_target_or_404(db, actor, target_id)
+    _require_network_target(target)
+    _refuse_range(target)
+    existing = target_identities.all_for(db, target.id)
+    if len(existing) >= target_identities.MAX_IDENTITIES:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"A target has at most {target_identities.MAX_IDENTITIES} further accounts: "
+            "each is crawled as once a scan",
+        )
+    label = body.label.strip()
+    taken = {i.label.lower() for i in existing} | {target_identities.PRIMARY_LABEL}
+    if label.lower() in taken or label.lower() in target_identities.RESERVED_LABELS:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"An account of this target is already called '{label}'"
+        )
+    identity = TargetIdentity(
+        project_id=target.project_id, target_id=target.id, label=label, rank=body.rank
+    )
+    db.add(identity)
+    db.flush()
+    audit.record(
+        db,
+        actor=actor,
+        action="target.identity.add",
+        entity_type="target",
+        entity_id=target.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={"identity": str(identity.id), "label": label, "rank": body.rank},
+    )
+    db.commit()
+    return _identity_out(identity)
+
+
+@router.get("/targets/{target_id}/identities/{identity_id}", response_model=TargetIdentityOut)
+def get_target_identity(
+    target_id: uuid.UUID, identity_id: uuid.UUID, user: TManager, db: DbSession
+) -> TargetIdentityOut:
+    target = get_target_or_404(db, user, target_id)
+    return _identity_out(_identity_or_404(db, target, identity_id))
+
+
+@router.put(
+    "/targets/{target_id}/identities/{identity_id}",
+    response_model=TargetIdentityOut,
+    dependencies=[require_feature(Feature.SCAN_AUTHENTICATED)],
+)
+def set_target_identity(
+    target_id: uuid.UUID,
+    identity_id: uuid.UUID,
+    body: TargetIdentityIn,
+    actor: TManager,
+    db: DbSession,
+    request: Request,
+) -> TargetIdentityOut:
+    """Set or replace how this account signs in — the same shapes as the
+    target's own login, the secret encrypted the same way — and, where they
+    are given, its label and rank. Omit ``secret`` to keep the stored one."""
+    target = get_target_or_404(db, actor, target_id)
+    identity = _identity_or_404(db, target, identity_id)
+    try:
+        kind, config, secret = target_auth.to_storage(body, identity)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    config.pop("rank", None)  # an account's rank is its column
+    if body.label is not None and body.label.strip() != identity.label:
+        label = body.label.strip()
+        others = {
+            i.label.lower() for i in target_identities.all_for(db, target.id) if i.id != identity.id
+        }
+        if (
+            label.lower() in others
+            or label.lower() == target_identities.PRIMARY_LABEL
+            or label.lower() in target_identities.RESERVED_LABELS
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"An account of this target is already called '{label}'",
+            )
+        identity.label = label
+    if body.rank is not None:
+        identity.rank = body.rank
+    identity.auth_kind = kind
+    identity.auth_config = config
+    identity.auth_secret_enc = encrypt_json(secret) if secret else None
+    identity.auth_updated_at = datetime.now(UTC)
+    identity.auth_updated_by = actor.id
+    audit.record(
+        db,
+        actor=actor,
+        action="target.identity.update",
+        entity_type="target",
+        entity_id=target.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        # Never the secret: only its kind and which non-secret fields were set.
+        details={
+            "identity": str(identity.id),
+            "label": identity.label,
+            "rank": identity.rank,
+            "kind": kind.value,
+            "config_fields": sorted(config.keys()),
+        },
+    )
+    db.commit()
+    return _identity_out(identity)
+
+
+@router.delete("/targets/{target_id}/identities/{identity_id}", status_code=204)
+def remove_target_identity(
+    target_id: uuid.UUID,
+    identity_id: uuid.UUID,
+    actor: TManager,
+    db: DbSession,
+    request: Request,
+) -> Response:
+    """Remove the account and its stored credentials."""
+    target = get_target_or_404(db, actor, target_id)
+    identity = _identity_or_404(db, target, identity_id)
+    audit.record(
+        db,
+        actor=actor,
+        action="target.identity.remove",
+        entity_type="target",
+        entity_id=target.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={"identity": str(identity.id), "label": identity.label},
+    )
+    db.delete(identity)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post(
+    "/targets/{target_id}/identities/{identity_id}/test",
+    response_model=TargetAuthTestOut,
+    dependencies=[require_feature(Feature.SCAN_AUTHENTICATED)],
+)
+def test_target_identity(
+    target_id: uuid.UUID,
+    identity_id: uuid.UUID,
+    actor: Runner,
+    db: DbSession,
+    request: Request,
+    body: TargetIdentityIn | None = None,
+) -> TargetAuthTestOut:
+    """Try this account's login against the target now, as ``…/auth/test``
+    tries the target's own: through the gate and the egress boundary, stored
+    values or — with a body — unsaved ones."""
+    from app.scanning import killswitch
+    from app.scanning import settings as scan_settings
+    from app.scanning.auth import build_auth_spec
+
+    if body is not None and not has_permission(actor.role, Permission.TARGETS_MANAGE):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, f"Missing permission: {Permission.TARGETS_MANAGE}"
+        )
+    if killswitch.is_halted():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Scanning is halted by the kill switch")
+    target = get_target_or_404(db, actor, target_id)
+    identity = _identity_or_404(db, target, identity_id)
+    try:
+        assert_actionable(target)
+    except TargetNotActionable as e:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"message": "Target is not actionable", "reasons": e.reasons}
+        ) from e
+    try:
+        if body is not None:
+            kind, config, secret = target_auth.to_storage(body, identity)
+            spec = build_auth_spec(kind=kind, config=config, secret=secret)
+        else:
+            spec = target_auth.spec_from_target(identity)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    result = _run_auth_test(target, scan_settings.load(db), spec)
+    audit.record(
+        db,
+        actor=actor,
+        action="target.identity.test",
+        entity_type="target",
+        entity_id=target.id,
+        project_id=target.project_id,
+        target_id=target.id,
+        ip=client_ip(request),
+        details={
+            "identity": str(identity.id),
+            "label": identity.label,
+            "kind": spec.kind.value,
+            "ok": result.ok,
+            "saved": body is None,
+        },
+    )
+    db.commit()
+    return result
 
 
 # ── Per-target scan settings ─────────────────────────────────────────────────
@@ -797,8 +1076,11 @@ def delete_target(target_id: uuid.UUID, actor: TManager, db: DbSession, request:
     # Children first: findings point at scans and catalog functions, which point at specs.
     # Schedules too: deleting them here keeps row locks ahead of the audit lock.
     for model in (
+        MethodologyMark,
         Finding,
         Scan,
+        Pentest,
+        TargetIdentity,
         ScanSchedule,
         CatalogFunction,
         SpecDocument,

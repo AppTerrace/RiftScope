@@ -1,4 +1,4 @@
-"""ZAP's side of a passive scan: the plan it is given and the report it writes.
+"""ZAP's side of a scan: the plan it is given and the report it writes.
 
 ZAP runs headless, once per scan, as its Automation Framework runs a plan
 (``zap.sh -cmd -autorun plan.yaml``) and exits. :class:`app.scanning.engines.
@@ -10,6 +10,12 @@ comes out:
     scanner reading what the spider fetched. A scan scoped to approved
     functions requests each of them once instead, and the spider does not run.
     There is no active-scan job in either: ZAP sends no attack request.
+    An **active** scan (:class:`Active`; both keys of the destructive
+    authorization) is a third plan: no spider — ZAP attacks what the plan
+    lists, not what it finds — one request for each page, form and function
+    the run hands it, and then ZAP's active scanner over exactly those, with
+    a policy that switches every rule off but the vetted ones
+    (app/scanning/zap_rules.py).
   - :func:`config_args` — the options that are not part of a plan: the scope
     proxy every request goes through, ZAP's own listening port, the
     User-Agent and the request rate.
@@ -26,10 +32,12 @@ from __future__ import annotations
 import json
 import re
 import socket
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
 from app.enums import Confidence, ScanEngine, Severity
+from app.scanning import zap_rules
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import path_is_excluded
 
@@ -43,6 +51,33 @@ MAX_ALERTS_PER_RULE = 50
 MAX_INSTANCES_SHOWN = 10
 # Starting ZAP and writing its report, out of a run's time limit.
 _OVERHEAD_SECONDS = 60
+# An active scan: what it is handed to attack, how many requests at once, and
+# how many findings one rule may file (a rule that fires on every parameter
+# of every page says one thing many times).
+MAX_SEEDS = 150
+ACTIVE_THREADS = 2
+MAX_ACTIVE_ALERTS_PER_RULE = 20
+
+
+@dataclass(frozen=True)
+class Seed:
+    """One request an active scan starts from: a page, a form as a browser
+    would send it, a function. ZAP attacks its parameters — those of the
+    address, and of the body."""
+
+    method: str  # GET or POST
+    url: str
+    data: str = ""  # a form's body, urlencoded ("" for a GET)
+
+
+@dataclass(frozen=True)
+class Active:
+    """What makes a plan an active scan: what to attack, and whether the
+    rules that leave script on the target are among those that run."""
+
+    seeds: tuple[Seed, ...]
+    stored_xss: bool = False
+
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
@@ -110,6 +145,41 @@ def durations(limit: float) -> tuple[int, int]:
     return max(1, int(usable * 0.6 // 60)), max(1, int(usable * 0.25 // 60))
 
 
+def active_durations(limit: float) -> tuple[int, int, int]:
+    """(the active scan, one rule of it, the passive-scan wait) in whole
+    minutes out of a time limit in seconds, sized to end inside it."""
+    usable = max(0.0, limit - _OVERHEAD_SECONDS)
+    scan = max(1, int(usable * 0.75 // 60))
+    return scan, max(1, scan // 4), max(1, int(usable * 0.1 // 60))
+
+
+def seed_requests(
+    base_url: str, active: Active, excluded_paths: tuple[str, ...] = ()
+) -> list[dict[str, Any]]:
+    """The requests an active scan's plan makes before it attacks, one job
+    each: the seeds on the target's own origin that are not under an
+    excluded path, without repeats."""
+    own = re.compile(origin_pattern(base_url))
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for seed in active.seeds:
+        method = seed.method.upper()
+        key = (method, seed.url, seed.data)
+        if method not in ("GET", "POST") or key in seen or not own.match(seed.url):
+            continue
+        if path_is_excluded(seed.url, excluded_paths) is not None:
+            continue
+        seen.add(key)
+        request: dict[str, Any] = {"url": seed.url, "method": method}
+        if method == "POST":
+            request["headers"] = ["Content-Type:application/x-www-form-urlencoded"]
+            request["data"] = seed.data
+        out.append(request)
+        if len(out) >= MAX_SEEDS:
+            break
+    return out
+
+
 def build_plan(
     base_url: str,
     *,
@@ -119,9 +189,13 @@ def build_plan(
     auth_headers: dict[str, str] | None = None,
     excluded_paths: tuple[str, ...] = (),
     user_agent: str | None = None,
+    active: Active | None = None,
 ) -> dict[str, Any]:
     """The Automation Framework plan for one scan. ``urls`` are the approved
-    function addresses of a scoped scan: with them the spider stays off."""
+    function addresses of a scoped scan: with them the spider stays off.
+    ``active`` makes it an active scan: the spider stays off, each seed is
+    requested once, and ZAP's active scanner then attacks what was requested
+    with the vetted rules alone."""
     start = context_url(base_url)
     spider_minutes, wait_minutes = durations(limit)
     jobs: list[dict[str, Any]] = [
@@ -156,7 +230,68 @@ def build_plan(
             }
         )
     scoped = [u for u in dict.fromkeys(urls or []) if u != base_url]
-    if scoped:
+    if active is not None:
+        scan_minutes, rule_minutes, wait_minutes = active_durations(limit)
+        # What is attacked is what is requested here, and nothing else: no
+        # spider runs, so nothing ZAP might find by itself is in its tree.
+        for request in seed_requests(base_url, active, excluded_paths):
+            jobs.append({"type": "requestor", "requests": [request]})
+        jobs.append(
+            {
+                "type": "activeScan-config",
+                "parameters": {
+                    "maxRuleDurationInMins": rule_minutes,
+                    "maxScanDurationInMins": scan_minutes,
+                    "maxAlertsPerRule": MAX_ACTIVE_ALERTS_PER_RULE,
+                    "handleAntiCSRFTokens": True,
+                    "injectPluginIdInHeader": False,
+                    "threadPerHost": ACTIVE_THREADS,
+                },
+                # Where a value is written: the parameters of an address and
+                # of a body. Not the path, a header or a cookie — the session
+                # is in those — and not through a script of ZAP's.
+                "inputVectors": {
+                    "urlQueryStringAndDataDrivenNodes": {
+                        "enabled": True,
+                        "addParam": False,
+                        "odata": False,
+                    },
+                    "postData": {
+                        "enabled": True,
+                        "multiPartFormData": False,
+                        "xml": True,
+                        "json": {"enabled": True, "scanNullValues": False},
+                        "googleWebToolkit": False,
+                        "directWebRemoting": False,
+                    },
+                    "urlPath": False,
+                    "httpHeaders": {"enabled": False, "allRequests": False},
+                    "cookieData": {"enabled": False, "encodeCookieValues": False},
+                    "scripts": False,
+                },
+                "excludePaths": exclude_patterns(excluded_paths),
+            }
+        )
+        jobs.append(
+            {
+                "type": "activeScan",
+                "parameters": {
+                    "context": CONTEXT,
+                    "maxRuleDurationInMins": rule_minutes,
+                    "maxScanDurationInMins": scan_minutes,
+                    "addQueryParam": False,
+                    "handleAntiCSRFTokens": True,
+                    "injectPluginIdInHeader": False,
+                    "scanHeadersAllRequests": False,
+                    "threadPerHost": ACTIVE_THREADS,
+                    "maxAlertsPerRule": MAX_ACTIVE_ALERTS_PER_RULE,
+                },
+                # Every rule off, then the vetted ones on: a rule this list
+                # does not name does not run, whatever ZAP carries.
+                "policyDefinition": zap_rules.policy(active.stored_xss),
+            }
+        )
+    elif scoped:
         # One job per address: a request that fails ends its job, and must not
         # take the addresses after it along.
         for url in requested_urls(base_url, urls, excluded_paths):
@@ -359,6 +494,9 @@ def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
     findings: list[RawFinding] = []
     for ref, alert in alerts.items():
         instances: list[dict[str, Any]] = alert["instances"]
+        if zap_rules.is_active(ref):
+            findings += _attack_findings(ref, alert, instances)
+            continue
         paths = sorted(
             {_path(str(i.get("uri") or "")) for i in instances}, key=lambda p: (len(p), p)
         )
@@ -397,6 +535,71 @@ def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
             )
         )
     return findings
+
+
+def _attack_line(instance: dict[str, Any]) -> str:
+    line = _instance_line(instance)
+    if instance.get("attack"):
+        line += f"\n  sent: {str(instance['attack'])[:300]}"
+    return line
+
+
+def _attack_findings(
+    ref: str, alert: dict[str, Any], instances: list[dict[str, Any]]
+) -> list[RawFinding]:
+    """What an active rule found: one finding per address and parameter it
+    was shown on — where a passive rule is one finding with every page it
+    fired on. Filed under the parameter's own name, so that what a built-in
+    attack class found at the same place for the same weakness is the same
+    finding, not a second one."""
+    try:
+        cwe_id = int(str(alert.get("cweid") or "0"))
+    except ValueError:
+        cwe_id = 0
+    name = str(alert.get("name") or alert.get("alert") or f"ZAP alert {ref}")
+    description = _text(alert.get("desc")) or name
+    places: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for instance in instances:
+        try:
+            path = urlsplit(str(instance.get("uri") or "")).path or "/"
+        except ValueError:
+            path = "/"
+        places.setdefault((path, str(instance.get("param") or "")), []).append(instance)
+    out: list[RawFinding] = []
+    for (path, param), fired in sorted(places.items())[:MAX_ACTIVE_ALERTS_PER_RULE]:
+        other = _text(fired[0].get("otherinfo"))
+        out.append(
+            RawFinding(
+                title=f"{name}: parameter '{param}'" if param else name,
+                description=(f"{description}\n\n{other}".strip() if other else description),
+                severity=_RISK.get(str(alert.get("riskcode")), Severity.INFO),
+                confidence=_CONFIDENCE.get(str(alert.get("confidence")), Confidence.MEDIUM),
+                cwe=f"CWE-{cwe_id}" if cwe_id > 0 else "CWE-0",
+                owasp_category="",
+                cvss_vector="",
+                endpoint=path,
+                param=(param or f"zap-{ref}")[:200],
+                evidence="\n".join(_attack_line(i) for i in fired[:3])[:1000],
+                engine=ScanEngine.ZAP,
+                remediation=_text(alert.get("solution")),
+                references=[
+                    line.strip()
+                    for line in _text(alert.get("reference")).splitlines()
+                    if line.strip().startswith(("http://", "https://"))
+                ],
+            )
+        )
+    return out
+
+
+def was_attack(param: str) -> bool:
+    """Whether a ZAP finding was found by attacking (an active rule), read
+    off what it is filed under: a passive rule's finding is filed under the
+    rule ("zap-10038"); an active rule's under the parameter it attacked, or
+    — where it attacked none — under its own, active, rule."""
+    if not param.startswith("zap-"):
+        return True
+    return zap_rules.is_active(param[len("zap-") :])
 
 
 _URLS_FOUND = re.compile(r"found (\d+) URLs?", re.IGNORECASE)

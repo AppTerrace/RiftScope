@@ -359,6 +359,23 @@ class TargetAuthIn(BaseModel):
     totp_digits: Literal[6, 8] = 6
     logout_markers: list[str] = Field(default_factory=list, max_length=32)
     logged_out_statuses: list[int] = Field(default_factory=list, max_length=16)
+    # A login the scan's browser signs in to (kind "browser"). It uses
+    # ``login_url``, ``username``, ``secret`` (the password) and, where
+    # ``totp_field`` is set (to anything), ``totp_secret``.
+    # The hosts beside the target's own the browser may reach while it signs
+    # in — an identity provider. Exact names; a password is sent there.
+    sign_in_hosts: list[str] = Field(default_factory=list, max_length=5)
+    # A recorded login to repeat (a Chrome DevTools Recorder export, as
+    # text): None keeps the stored one, "" removes it.
+    recorded_login: str | None = Field(default=None, max_length=200_000)
+    # Where this account signs out: an address of the target a GET ends the
+    # session at. The scan never asks for it as itself; the session checks
+    # sign a spare session out there (app/scanning/session_checks.py). Left
+    # empty, a logout link a crawl comes across is used.
+    logout_url: str | None = Field(default=None, max_length=2048)
+    # What the account may do, against the target's other accounts: a higher
+    # number is more (app/target_identities.py). Unset keeps what is stored.
+    rank: int | None = Field(default=None, ge=0, le=1000)
 
 
 class TargetAuthOut(BaseModel):
@@ -368,6 +385,29 @@ class TargetAuthOut(BaseModel):
     config: dict = Field(default_factory=dict)
     secret_set: bool = False
     updated_at: datetime | None = None
+    rank: int = 100
+
+
+_ACCOUNT_LABEL = r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$"
+
+
+class TargetIdentityCreateIn(BaseModel):
+    """A further account of a target, before it has a login: what it is
+    called in plans, logs and findings, and its rank."""
+
+    label: str = Field(min_length=1, max_length=40, pattern=_ACCOUNT_LABEL)
+    rank: int = Field(default=50, ge=0, le=1000)
+
+
+class TargetIdentityIn(TargetAuthIn):
+    """The login of a further account: the same shapes as the target's own."""
+
+    label: str | None = Field(default=None, min_length=1, max_length=40, pattern=_ACCOUNT_LABEL)
+
+
+class TargetIdentityOut(TargetAuthOut):
+    id: _uuid.UUID
+    label: str
 
 
 class TargetAuthTestOut(BaseModel):
@@ -477,6 +517,10 @@ class ScanStartIn(BaseModel):
     # Opt in to ZAP's passive scan (its spider, then what ZAP reads in the
     # responses). Honored only when ZAP is installed; silently ignored otherwise.
     use_zap: bool = False
+    # ZAP attacks, with its vetted rules, the pages, forms and functions the
+    # run hands it — instead of reading passively. Needs ``use_zap`` and
+    # ``destructive`` (and the project's grant): refused otherwise.
+    zap_active: bool = False
     # Run only these built-in checks instead of the intensity's preset. Checks
     # switched off in Scan configuration are still not run.
     checks: list[TestClass] | None = None
@@ -582,6 +626,9 @@ class ScanOut(BaseModel):
     timeline: list[dict] = Field(default_factory=list)
     # Which executor claimed the run ("api", or a worker's id).
     claimed_by: str | None = None
+    # A round of a pentest: which pentest, and which round of it.
+    pentest_id: _uuid.UUID | None = None
+    round: int | None = None
 
 
 class ScanRowOut(ScanOut):
@@ -1574,6 +1621,15 @@ class AiPromoteIn(BaseModel):
 
 
 class AiRejectIn(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+class AiApproveAndStartIn(BaseModel):
+    """Approve a proposal and the scan plan it makes, in one step. The digest
+    names the plan the person read (``GET /ai/proposals/{id}/plan``): a plan
+    that is not that one is not started."""
+
+    plan_digest: str = Field(min_length=64, max_length=64, pattern="^[0-9a-f]{64}$")
     note: str = Field(default="", max_length=2000)
 
 

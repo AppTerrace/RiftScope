@@ -588,6 +588,13 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/findings/{finding_id}/confirm-severity"),
         ("POST", "/findings/{finding_id}/risk-accept"),
         ("POST", "/targets/{target_id}/findings"),
+        # What a person records of their own testing, like a manual finding.
+        ("PUT", "/targets/{target_id}/methodology/{item_id}"),
+        ("DELETE", "/targets/{target_id}/methodology/{item_id}"),
+        # Bookkeeping: it plans nothing and sends nothing.
+        ("POST", "/pentests/{pentest_id}/close"),
+        # Removing credentials never needs the edition (as clearing a target's).
+        ("DELETE", "/targets/{target_id}/identities/{identity_id}"),
         ("DELETE", "/notifications/channels/{channel_id}"),
         ("POST", "/system/license"),
         ("POST", "/system/license/activate-online"),
@@ -652,6 +659,9 @@ HANDLER_GATED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/ai/proposals"),  # model-backed only with ai.models
         ("POST", "/ai/batch"),  # the same proposals, several at once
         ("POST", "/ai/proposals/{proposal_id}/approve"),  # a planned scan's features
+        ("POST", "/ai/proposals/{proposal_id}/approve-and-start"),  # the same, and the scan's
+        ("POST", "/targets/{target_id}/pentests"),  # the first round's features
+        ("POST", "/pentests/{pentest_id}/rounds"),  # that round's features
         ("POST", "/targets/{target_id}/scans"),
         ("POST", "/scans/{scan_id}/approve"),
         ("POST", "/findings/{finding_id}/retest"),

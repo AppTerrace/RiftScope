@@ -1,0 +1,227 @@
+"""An application whose logins need a browser, for the tests of the browser
+login (app/scanning/auth.py, render_page.cjs ``login``).
+
+Two servers, as two hosts: the application at ``127.0.0.1`` and an identity
+provider at ``localhost``.
+
+  - ``/signin``: a page with nothing in it but a script, which builds the
+    form — the e-mail first, the password once that was entered, and (when
+    the instance asks for one) a one-time code after it. The script sends
+    them as JSON and keeps the token it is given in the page's storage, not
+    in a cookie. ``/app`` and ``/api/me`` want that token.
+  - ``/sso/start``: sends the visitor to the identity provider, whose form
+    sends them back with a code the application trades for a cookie.
+    ``/portal`` wants that cookie.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import secrets
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from urllib.parse import parse_qs, quote, urlsplit
+
+USER, PASSWORD = "ada@example.test", "correct horse 9!"
+
+SIGNIN = """<!doctype html><html><head><title>Sign in</title></head><body>
+<div id="root"></div><p id="said"></p>
+<script>
+const root = document.getElementById("root");
+const say = (text) => { document.getElementById("said").textContent = text; };
+const field = (id, type, more) => {
+  const input = document.createElement("input");
+  input.id = id; input.name = id; input.type = type;
+  for (const [k, v] of Object.entries(more || {})) input.setAttribute(k, v);
+  return input;
+};
+const email = field("email", "email", { autocomplete: "username" });
+const form = document.createElement("form");
+const next = document.createElement("button");
+next.type = "submit"; next.textContent = "Continue";
+form.append(email, next);
+root.append(form);
+let asked = "email";
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (asked === "email") {
+    next.before(field("password", "password"));
+    asked = "password";
+    return;
+  }
+  const body = { email: email.value, password: form.password.value };
+  if (asked === "code") body.code = form.code.value;
+  const r = await fetch("/api/session", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const said = await r.json();
+  if (said.need_code) {
+    next.before(field("code", "text", { autocomplete: "one-time-code", inputmode: "numeric" }));
+    asked = "code";
+  } else if (said.token) {
+    localStorage.setItem("token", said.token);
+    location.href = "/app";
+  } else {
+    say("Wrong e-mail or password");
+  }
+});
+</script></body></html>"""
+
+APP = """<!doctype html><html><head><title>App</title></head><body>
+<h1>Workspace</h1><p id="who">…</p>
+<script>
+fetch("/api/me", { headers: { Authorization: "Bearer " + (localStorage.getItem("token") || "") } })
+  .then((r) => r.json())
+  .then((me) => {
+    document.getElementById("who").textContent = "Signed in as " + (me.email || "nobody");
+  });
+</script></body></html>"""
+
+IDP_FORM = """<!doctype html><html><head><title>Identity provider</title></head><body>
+<form method="post" action="/authorize?return={back}">
+<input name="username" autocomplete="username"><input name="password" type="password">
+<button type="submit">Sign in</button></form></body></html>"""
+
+
+@dataclass
+class Sso:
+    asks_code: bool = False
+    code: str = ""  # the one-time code the instance takes, when it asks for one
+    port: int = 0
+    idp_port: int = 0
+    tokens: set[str] = field(default_factory=set)
+    sessions: set[str] = field(default_factory=set)
+    grants: set[str] = field(default_factory=set)
+    # What each server was asked: (host, method, path with its query).
+    requests: list[tuple[str, str, str]] = field(default_factory=list)
+    bodies: list[str] = field(default_factory=list)
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    @property
+    def idp(self) -> str:
+        return f"http://localhost:{self.idp_port}"
+
+
+def _handler(sso: Sso, role: str) -> type[http.server.BaseHTTPRequestHandler]:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args) -> None:  # silence
+            pass
+
+        def _send(
+            self,
+            status: int,
+            body: str = "",
+            ctype: str = "text/html; charset=utf-8",
+            headers: dict[str, str] | None = None,
+        ) -> None:
+            data = body.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _json(self, status: int, **doc: object) -> None:
+            self._send(status, json.dumps(doc), "application/json")
+
+        def _cookie(self, name: str) -> str:
+            for part in self.headers.get("Cookie", "").split(";"):
+                key, _, value = part.strip().partition("=")
+                if key == name:
+                    return value
+            return ""
+
+        def do_GET(self) -> None:
+            parts = urlsplit(self.path)
+            sso.requests.append((role, "GET", self.path))
+            query = parse_qs(parts.query)
+            if role == "idp":
+                if parts.path == "/authorize":
+                    back = quote(query.get("return", [""])[0], safe="")
+                    return self._send(200, IDP_FORM.replace("{back}", back))
+                return self._send(404, "<p>Not found</p>")
+            if parts.path == "/":
+                return self._send(200, '<a href="/signin">Sign in</a> <a href="/sso/start">SSO</a>')
+            if parts.path == "/signin":
+                return self._send(200, SIGNIN)
+            if parts.path == "/app":
+                return self._send(200, APP)
+            if parts.path == "/api/me":
+                token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                if token in sso.tokens:
+                    return self._json(200, email=USER)
+                return self._json(401, error="sign in first")
+            if parts.path == "/sso/start":
+                back = quote(f"{sso.url}/sso/callback", safe="")
+                return self._send(302, headers={"Location": f"{sso.idp}/authorize?return={back}"})
+            if parts.path == "/sso/callback":
+                code = query.get("code", [""])[0]
+                if code not in sso.grants:
+                    return self._send(403, "<p>Unknown code</p>")
+                sso.grants.discard(code)
+                sid = secrets.token_hex(12)
+                sso.sessions.add(sid)
+                cookie = f"sid={sid}; Path=/; HttpOnly; SameSite=Lax"
+                return self._send(302, headers={"Location": "/portal", "Set-Cookie": cookie})
+            if parts.path == "/portal":
+                if self._cookie("sid") in sso.sessions:
+                    return self._send(200, f"<h1>Portal</h1><p>Portal of {USER}</p>")
+                return self._send(302, headers={"Location": "/sso/start"})
+            return self._send(404, "<p>Not found</p>")
+
+        def do_POST(self) -> None:
+            parts = urlsplit(self.path)
+            sso.requests.append((role, "POST", self.path))
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            sso.bodies.append(raw)
+            if role == "idp" and parts.path == "/authorize":
+                form = parse_qs(raw)
+                if (form.get("username", [""])[0], form.get("password", [""])[0]) != (
+                    USER,
+                    PASSWORD,
+                ):
+                    return self._send(401, "<p>Wrong user name or password</p>")
+                code = secrets.token_hex(8)
+                sso.grants.add(code)
+                back = parse_qs(parts.query).get("return", [""])[0]
+                return self._send(302, headers={"Location": f"{back}?code={code}"})
+            if role == "app" and parts.path == "/api/session":
+                try:
+                    doc = json.loads(raw)
+                except ValueError:
+                    return self._json(400, error="not JSON")
+                if (doc.get("email"), doc.get("password")) != (USER, PASSWORD):
+                    return self._json(401, error="wrong e-mail or password")
+                if sso.asks_code and doc.get("code") != sso.code:
+                    return self._json(200, need_code=True)
+                token = secrets.token_urlsafe(24)
+                sso.tokens.add(token)
+                return self._json(200, token=token)
+            return self._send(404, "<p>Not found</p>")
+
+    return Handler
+
+
+@contextmanager
+def serving(sso: Sso | None = None) -> Iterator[Sso]:
+    sso = sso or Sso()
+    servers = []
+    for role in ("app", "idp"):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _handler(sso, role))
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    sso.port, sso.idp_port = servers[0].server_address[1], servers[1].server_address[1]
+    try:
+        yield sso
+    finally:
+        for server in servers:
+            server.shutdown()
+            server.server_close()

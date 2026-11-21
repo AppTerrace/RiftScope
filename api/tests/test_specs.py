@@ -644,3 +644,187 @@ def test_deciding_on_a_function_needs_a_person_and_is_audited(
     # Saying the same again decides nothing, and writes nothing.
     client.patch(f"/api/functions/{fn['id']}", json={"status": "approved"})
     assert db.query(AuditLog).filter(AuditLog.action == "function.decide").count() == 1
+
+
+# ── Request bodies, and a browser's recording ────────────────────────────────
+
+
+def test_the_fields_of_a_request_body_are_read_with_the_rules_stated_for_them() -> None:
+    from app.specs.parsers import detect_and_parse
+
+    doc = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/orders": {
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "application/json": {"schema": {"$ref": "#/components/schemas/Order"}}
+                        }
+                    }
+                }
+            },
+            "/upload": {
+                "post": {
+                    "requestBody": {
+                        "content": {
+                            "multipart/form-data": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {"file": {"type": "string", "format": "binary"}},
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        },
+        "components": {
+            "schemas": {
+                "Order": {
+                    "allOf": [
+                        {"$ref": "#/components/schemas/Base"},
+                        {
+                            "type": "object",
+                            "required": ["qty", "ship"],
+                            "properties": {
+                                "qty": {"type": "integer", "minimum": 1, "maximum": 10},
+                                "size": {"enum": ["s", "m"], "example": "m"},
+                                "id": {"type": "integer", "readOnly": True},
+                                "card_number": {"type": "string", "example": "4111111111111111"},
+                                "ship": {
+                                    "type": "object",
+                                    "required": ["city"],
+                                    "properties": {
+                                        "city": {"type": "string", "minLength": 2},
+                                        # A schema that holds itself is followed a few
+                                        # steps and no further.
+                                        "again": {"$ref": "#/components/schemas/Order"},
+                                    },
+                                },
+                            },
+                        },
+                    ]
+                },
+                "Base": {"type": "object", "properties": {"email": {"format": "email"}}},
+            }
+        },
+    }
+    _fmt, fns = detect_and_parse("api.json", "", json.dumps(doc).encode())
+    by_path = {f.path: {p["name"]: p for p in f.params} for f in fns}
+    order = by_path["/orders"]
+    assert order["qty"] == {
+        "name": "qty", "in": "body", "required": True, "type": "integer", "min": 1, "max": 10
+    }  # fmt: skip
+    assert order["size"]["enum"] == ["s", "m"] and order["size"]["example"] == "m"
+    assert order["ship.city"]["required"] is True and order["ship.city"]["min_length"] == 2
+    assert order["email"]["format"] == "email" and order["email"]["required"] is False
+    assert "id" not in order  # the server's to write
+    # A secret's example is nobody's to keep.
+    assert order["card_number"] == {
+        "name": "card_number", "in": "body", "required": False, "type": "string", "secret": True
+    }  # fmt: skip
+    assert len(order) < 60 and not any(name.count(".") > 2 for name in order)
+    # A body whose fields are not stated — a file — is one parameter, as before.
+    assert by_path["/upload"] == {"body": {"name": "body", "in": "body", "required": True}}
+
+
+def _recording(host: str) -> dict:
+    def entry(method: str, url: str, **more) -> dict:
+        return {
+            "request": {"method": method, "url": url, "headers": [], **more},
+            "response": {"content": {"text": "the customer's own data"}},
+        }
+
+    signed_in = [{"name": "Authorization", "value": "Bearer eyJ-a-real-session"}]
+    return {
+        "log": {
+            "entries": [
+                entry("GET", f"https://{host}/app.js"),
+                entry("GET", f"https://{host}/api/orders/17?expand=items", headers=signed_in),
+                entry("GET", f"https://{host}/api/orders/18"),
+                entry(
+                    "POST",
+                    f"https://{host}/api/orders",
+                    headers=signed_in,
+                    postData={
+                        "mimeType": "application/json; charset=utf-8",
+                        "text": json.dumps(
+                            {"qty": 2, "note": "ring twice", "password": "hunter2-real"}
+                        ),
+                    },
+                ),
+                entry(
+                    "POST",
+                    f"https://{host}/login",
+                    postData={
+                        "mimeType": "application/x-www-form-urlencoded",
+                        "params": [{"name": "user", "value": "ada"}, {"name": "pin", "value": "1"}],
+                    },
+                ),
+                entry("GET", "https://analytics.example.net/collect?id=1"),
+                entry("OPTIONS", f"https://{host}/api/orders"),
+                "nonsense",
+            ]
+        }
+    }
+
+
+def test_a_recording_gives_the_shape_of_what_was_asked_and_nothing_that_was_in_it() -> None:
+    from app.specs.parsers import detect_and_parse
+
+    data = json.dumps(_recording("api.example.test")).encode()
+    fmt, fns = detect_and_parse("session.har", "", data, host="api.example.test")
+    assert fmt.value == "har"
+    by = {(f.method, f.path): f for f in fns}
+    # The target's own, a file left out, two orders as one function.
+    assert set(by) == {("GET", "/api/orders/{id}"), ("POST", "/api/orders"), ("POST", "/login")}
+    read = by[("GET", "/api/orders/{id}")]
+    assert {(p["name"], p["in"]) for p in read.params} == {("id", "path"), ("expand", "query")}
+    assert read.role_required == "authenticated"
+    made = {p["name"]: p for p in by[("POST", "/api/orders")].params}
+    assert made["qty"] == {"name": "qty", "in": "body", "required": False, "type": "integer"}
+    assert made["password"]["secret"] is True
+    # Nothing a person typed, was sent as, or was answered is in what is kept.
+    kept = json.dumps([f.params for f in fns]) + " ".join(f.business_rules for f in fns)
+    for value in ("ring twice", "hunter2", "eyJ-a-real", "ada", "customer's own"):
+        assert value not in kept
+
+
+def test_a_recording_is_read_for_the_targets_functions_and_is_not_kept(
+    client, make_user, login, make_target, db
+) -> None:
+    from app.models import SpecDocument
+
+    target = make_target(ready=True)
+    login(make_user(Role.TESTER))
+    data = json.dumps(_recording(target.hostname)).encode()
+    r = client.post(
+        f"/api/targets/{target.id}/specs",
+        files={"file": ("session.har", data, "application/json")},
+    )
+    assert r.status_code == 201, r.text
+    spec = r.json()
+    assert spec["source_format"] == "har" and spec["function_count"] == 3
+    assert all(f["status"] == "pending" for f in spec["functions"])  # a person approves
+    stored = db.get(SpecDocument, spec["id"])
+    assert stored.data == b"" and stored.size == len(data) and len(stored.sha256) == 64
+
+    # Sent in pieces, and named: the same.
+    staged = client.post(
+        "/api/uploads", json={"kind": "har", "filename": "again.har", "size": len(data)}
+    )
+    assert staged.status_code == 201, staged.text
+    upload_id = staged.json()["id"]
+    put = client.put(f"/api/uploads/{upload_id}?offset=0", content=data)
+    assert put.status_code == 200, put.text
+    again = client.post(f"/api/targets/{target.id}/specs", data={"upload": upload_id})
+    assert again.status_code == 201, again.text
+    assert again.json()["source_format"] == "har"
+
+    # A recording of some other site has nothing of this target's.
+    other = json.dumps(_recording("elsewhere.example.net")).encode()
+    r = client.post(
+        f"/api/targets/{target.id}/specs", files={"file": ("other.har", other, "application/json")}
+    )
+    assert r.status_code == 422 and "holds no request to" in r.json()["detail"]

@@ -16,16 +16,28 @@ image's own Node, Playwright and Chromium, started by RiftScope's own
     script tried, nothing under the excluded path, no icon, no socket — each
     with the header the scan adds and the plan's User-Agent;
   - what was admitted went out through the scope proxy, and what Chromium
-    tried by itself ended at the dead end it is given for a proxy.
+    tried by itself ended at the dead end it is given for a proxy;
+  - a form its page's script sends was filled and submitted in the browser,
+    the request the script made for it was handed back — the values typed,
+    the header the script adds — and the server never received it;
+  - the page was asked what it says of a value (an age below its minimum,
+    an e-mail address its script does not take) and said so, of a value it
+    takes it said nothing, and none of that reached the server either;
+  - a login was signed in to by the browser: the one POST of this whole
+    check was the login's, the cookie its redirect set was taken, and the
+    scan's own client was then served the page behind the login.
 """
 
 import http.server
+import json
 import socket
 import sys
 import threading
 from datetime import UTC, datetime, timedelta
 
+from app.enums import TargetAuthKind
 from app.scanning import render
+from app.scanning.auth import AuthError, AuthSession, build_auth_spec
 from app.scanning.policy import EgressContext
 from app.scanning.transport import RateLimiter, ScopedHttpClient
 
@@ -43,6 +55,36 @@ fetch('/excluded/stats').catch(() => {});
 try { new WebSocket('ws://' + location.host + '/socket'); } catch (e) {}
 window.addEventListener('hashchange', () => { fetch('/api/more?cursor=2'); });
 """
+# A form with no address: its script sends what is typed as JSON.
+SIGNUP = """<!doctype html><html><body>
+<form id="signup">
+  <input name="email" type="email" required>
+  <input name="age" type="number" min="18" max="120" required>
+  <button type="submit">Create account</button>
+  <p id="said" role="alert"></p>
+</form>
+<script>
+document.getElementById("signup").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const f = event.target;
+  const taken = f.email.value.endsWith("@example.com");
+  document.getElementById("said").textContent = taken ? "" : "Use your example.com address";
+  if (!taken) return;
+  fetch("/api/signup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
+    body: JSON.stringify({ user: { email: f.email.value }, age: Number(f.age.value) }),
+  }).catch(() => {});
+});
+</script>
+</body></html>"""
+
+LOGIN = (
+    '<!doctype html><html><body><form method="post" action="/login">'
+    '<input name="username"><input name="password" type="password">'
+    '<button type="submit">Sign in</button></form></body></html>'
+)
+SESSION = "smoke-session-0123456789abcdef"
 
 host = socket.gethostname()
 try:
@@ -62,9 +104,30 @@ class Target(http.server.BaseHTTPRequestHandler):
             self.rfile.read(length)
         received.append((self.command, self.path, {k.lower(): v for k, v in self.headers.items()}))
         path = self.path.split("?")[0]
+        if path == "/login" and self.command == "POST":
+            # Signed in: the session comes with the redirect, as it usually does.
+            self.send_response(302)
+            self.send_header("Location", "/members")
+            self.send_header("Set-Cookie", f"sid={SESSION}; Path=/; HttpOnly")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/members":
+            signed_in = f"sid={SESSION}" in self.headers.get("Cookie", "")
+            page = b"<p>Members only: welcome</p>" if signed_in else b"<p>Sign in first</p>"
+            self.send_response(200 if signed_in else 401)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
         ctype, body = "application/json", b'{"id": 7}'
         if path == "/":
             ctype, body = "text/html", SHELL.encode()
+        elif path == "/signup":
+            ctype, body = "text/html", SIGNUP.encode()
+        elif path == "/login":
+            ctype, body = "text/html", LOGIN.encode()
         elif path == "/app.js":
             ctype, body = "application/javascript", APP.encode()
         self.send_response(200)
@@ -96,6 +159,7 @@ client = ScopedHttpClient(
     rate_limiter=RateLimiter(50),
     excluded_paths=("/excluded",),
     extra_headers={"X-RiftScope-Smoke": "1"},
+    user_agent=USER_AGENT,
 )
 problems: list[str] = []
 renderer = render.Renderer(client, base + "/", user_agent=USER_AGENT)
@@ -105,7 +169,33 @@ except render.RenderUnavailable as e:
     print(f"FAILED: {e}", file=sys.stderr)
     sys.exit(1)
 shown = renderer.render(base + "/")
+typed = {"email": "smoke@example.com", "age": "33"}
+captured = renderer.capture(base + "/signup", list(typed), typed, submit=True)
+asked_of_page = [("age", "5"), ("email", "smoke@elsewhere.test"), ("age", "44")]
+said = renderer.probe(base + "/signup", list(typed), typed, asked_of_page)
 renderer.close()
+
+# A login the browser signs in to: a browser of its own, started for it.
+session = AuthSession(
+    build_auth_spec(
+        kind=TargetAuthKind.BROWSER,
+        config={
+            "login_url": base + "/login",
+            "username": "smoke",
+            "logged_in_url": base + "/members",
+            "logged_in_contains": "Members only",
+        },
+        secret={"password": "smoke-password"},
+    ),
+    base,
+)
+client.auth = session
+signed_in = ""
+try:
+    client.prepare()
+except AuthError as e:
+    signed_in = str(e)
+members = None if signed_in else client.get(base + "/members")
 server.shutdown()
 
 print(f"stats: {renderer.stats}; through the scope proxy: {renderer.proxied}")
@@ -123,8 +213,16 @@ else:
 admitted = sorted(r.url.replace(base, "") for r in client.records if r.allowed)
 if sorted(path for _m, path, _h in received) != admitted:
     problems.append(f"the server received what the scan did not admit: admitted {admitted}")
+if signed_in:
+    problems.append(f"the browser could not sign in: {signed_in}")
+elif not session.verified or session.cookies().get("sid") != SESSION:
+    problems.append(f"the login's session was not taken: {session.login_detail}")
+elif members is None or "Members only" not in (members.text or ""):
+    problems.append("the scan's client was not served the page behind the login")
+if [(m, p) for m, p, _h in received if m != "GET"] != [("POST", "/login")]:
+    problems.append("the one POST the server may receive is the login's")
 for method, path, headers in received:
-    if method != "GET":
+    if method != "GET" and (method, path) != ("POST", "/login"):
         problems.append(f"the server received a {method} {path}")
     if path.startswith(("/excluded", "/socket", "/favicon")):
         problems.append(f"the server was asked for {path}")
@@ -132,8 +230,38 @@ for method, path, headers in received:
         problems.append(
             f"{path} came without the scan's header or as {headers.get('user-agent')!r}"
         )
-if renderer.stats.writes != 1:
-    problems.append(f"the script's POST was counted {renderer.stats.writes} times, not once")
+request = (captured or {}).get("request")
+if not isinstance(request, dict):
+    problems.append(f"the form's request was not captured: {captured}")
+else:
+    try:
+        sent = json.loads(request.get("body") or "")
+    except ValueError:
+        sent = None
+    if (request.get("method"), request.get("url")) != ("POST", f"{base}/api/signup"):
+        problems.append(f"the captured request is {request.get('method')} {request.get('url')}")
+    if sent != {"user": {"email": typed["email"]}, "age": 33}:
+        problems.append(f"the captured body is not what was typed: {request.get('body')!r}")
+    if (request.get("headers") or {}).get("x-requested-with") != "fetch":
+        problems.append(f"the header the script adds was not captured: {request.get('headers')}")
+if (captured or {}).get("typed") != typed:
+    problems.append(f"the form was not read back as filled: {(captured or {}).get('typed')}")
+# One POST by the first page's script, one by the form's: seen, never sent.
+if renderer.stats.writes != 2:
+    problems.append(f"the scripts' POSTs were counted {renderer.stats.writes} times, not twice")
+if said is None:
+    problems.append("the page could not be asked what its script says")
+else:
+    if ("age", "5") not in said:
+        problems.append(f"the page was not seen to refuse an age below its minimum: {said}")
+    if said.get(("email", "smoke@elsewhere.test")) != "Use your example.com address":
+        problems.append(f"what the page's script says of an address was not read: {said}")
+    if ("age", "44") in said:
+        problems.append(f"the page was taken to refuse a value it takes: {said}")
+if renderer.stats.probe_loads != 1:
+    problems.append(f"{renderer.stats.probe_loads} loads were counted for one page asked")
+if renderer.stats.capture_loads != 1:
+    problems.append(f"{renderer.stats.capture_loads} loads were counted for one captured form")
 if renderer.proxied < 1:
     problems.append("nothing went through the scope proxy")
 

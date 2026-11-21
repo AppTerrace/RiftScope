@@ -33,6 +33,7 @@ scan when it ends.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 import math
 import re
@@ -47,9 +48,10 @@ from urllib.parse import urlsplit
 from sqlalchemy import ColumnElement, and_, delete, or_, select
 from sqlalchemy.orm import Session
 
-from app import audit, suppressions, triage
+from app import audit, suppressions, target_identities, triage
 from app.db import get_sessionmaker
 from app.enums import (
+    ACCOUNT_TEST_CLASSES,
     BASELINE_TEST_CLASSES,
     INPUT_TEST_CLASSES,
     NETWORK_TEST_CLASSES,
@@ -68,6 +70,7 @@ from app.oast import session as oob_session
 from app.scanning import (
     active_probes,
     api_attacks,
+    attacks,
     checks,
     cve_feed,
     cvss4,
@@ -83,10 +86,12 @@ from app.scanning import (
     target_settings,
     wordlists,
     xss_confirm,
+    zap,
 )
 from app.scanning import changes as scan_changes
 from app.scanning import settings as scan_settings
 from app.scanning import stages as stage
+from app.scanning.access_matrix import Account
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.crawl import Crawler
 from app.scanning.engines import ENGINES
@@ -98,7 +103,9 @@ from app.scanning.target_rate import limiter as target_limiter
 from app.scanning.transport import (
     ACTION_LINK_SKIPPED,
     TLS_LEGACY_VERSIONS,
+    EgressDenied,
     RequestBudgetExhausted,
+    RequestFailed,
     RequestRecord,
     ScanHalted,
     ScopedHttpClient,
@@ -374,6 +381,12 @@ class ScanOutcome:
     # The input inventory of a run that crawled (app/scanning/inputs.py); None
     # for a run that did not.
     inputs: dict | None = None
+    # The pages a crawl fetched, as it asked for them; None for a run that
+    # did not crawl.
+    site_map: dict | None = None
+    # The description of its own API the target served this run (checks.py,
+    # ``found_specs``); None when it served none.
+    found_spec: dict | None = None
     # New findings a false-positive rule marked, and new High or Critical ones
     # a rule matched but left open for a person (app/suppressions.py).
     findings_suppressed: int = 0
@@ -468,6 +481,7 @@ def _run_engines(
     severity_floor: Severity | None = None,
     auth: object | None = None,
     results: dict | None = None,
+    zap_active: zap.Active | None = None,
 ) -> tuple[list, dict]:
     """``timeout`` and ``rate_limit`` are Nuclei's; ZAP has its own time limit,
     and keeps to the plan's own request rate. ``request_timeout`` and
@@ -532,6 +546,7 @@ def _run_engines(
                     result = engine.run(
                         base_url,
                         proxy.proxy_url,
+                        **({"active": zap_active} if tc == TestClass.ZAP and zap_active else {}),
                         templates_dir=nuclei_templates_dir,
                         timeout=zap_timeout if tc == TestClass.ZAP else timeout,
                         halt_check=halt_check,
@@ -740,6 +755,9 @@ def _turned_away(
       an anonymous visitor gets, and stays an answer."""
     # Answers that carry an HTTP status (a TLS probe logs 0).
     answered = [r for r in records if r.allowed and r.got_answer and r.status]
+    # …and, of those, the ones sent as the scan itself: a request sent on
+    # purpose as nobody, or as another account, being refused is its answer.
+    own = [r for r in answered if not r.who]
     limited = [r for r in answered if r.status == _RATE_LIMITED]
     down = [r for r in answered if r.status in _UNAVAILABLE]
     parts: list[str] = []
@@ -752,10 +770,10 @@ def _turned_away(
             "the target was unavailable"
         )
     if authenticated:
-        logged_out = [r for r in answered if r.status == _LOGGED_OUT]
-        shown = [r for r in answered if r.url in pages]
+        logged_out = [r for r in own if r.status == _LOGGED_OUT]
+        shown = [r for r in own if r.url in pages]
         refused = [r for r in shown if r.status in _NO_SESSION]
-        if (logged_out and 2 * len(logged_out) >= len(answered)) or (
+        if (logged_out and 2 * len(logged_out) >= len(own)) or (
             refused and 2 * len(refused) >= len(shown)
         ):
             shut_out = len({id(r) for r in (*logged_out, *refused)})
@@ -873,6 +891,46 @@ def _engine_ran_fully(entry: dict) -> bool:
         and not entry.get("incomplete")
         and not coverage_gap(entry)
     )
+
+
+def _after_zap_attack(
+    entry: dict,
+    client: ScopedHttpClient,
+    session: AuthSession | None,
+    base_url: str,
+    left: list[str],
+    halted: Callable[[], bool],
+    attacked: zap.Active,
+) -> None:
+    """What is said of an active ZAP scan beside what ZAP said itself: what
+    it was not handed, and — for a scan that signs in — whether the session
+    was still there when it was done. An attack can end a session (a value
+    written where the logout is, a lockout), and what ZAP attacked after
+    that, it attacked signed out: that is not the scan the plan described."""
+    # Where ZAP was sent: what a later "no longer observed" may be said of
+    # (app/findings_scope.py) — it walked nothing beside.
+    entry["attacked"] = sorted({urlsplit(seed.url).path or "/" for seed in attacked.seeds})[
+        : zap.MAX_SEEDS
+    ]
+    said = [str(entry.get("detail") or "")]
+    if left:
+        said.append(
+            f"{len(left)} form(s) or link(s) named for what sending them does were not "
+            "handed to ZAP"
+        )
+    if session is not None and not halted():
+        before = client.relogins
+        with contextlib.suppress(EgressDenied, RequestFailed, RequestBudgetExhausted):
+            client.get(session.spec.logged_in_url or base_url)
+        if client.relogins > before or client.session_state == "lost":
+            why = (
+                "the scan's session did not survive ZAP's active scan: what ZAP attacked "
+                "after it ended, it attacked signed out"
+            )
+            said.append(why)
+            entry.setdefault("incomplete", why)
+            entry["partial"] = True
+    entry["detail"] = "; ".join(part for part in said if part)
 
 
 def _engine_partial_reason(name: str, entry: dict) -> str:
@@ -1103,6 +1161,14 @@ def _run_scan(
         raise
     if auth_session is None and stages.total and target.auth_kind != TargetAuthKind.NONE:
         stages.skip(stage.LOGIN_KEY, "no credentials are active for this target")
+    # The target's further accounts, for the checks that ask as an account:
+    # read now, with everything else the run reads, and signed in after the
+    # scan's own login. A scan without those checks never touches them.
+    further: list[tuple[str, int, str, AuthSession]] = []
+    unusable_accounts: list[str] = []
+    if auth_session is not None and any(t in ACCOUNT_TEST_CLASSES for t in baseline_classes):
+        held, unusable_accounts = target_identities.sessions(db, target)
+        further = [(i.label, i.rank, target_identities.name_of(i), session) for i, session in held]
 
     # Resolve the (possibly operator-tuned) probe wordlists, security-header
     # rules, the imported CVE feed and the engine's templates once for the
@@ -1132,6 +1198,10 @@ def _run_scan(
         ),
         # The input tests a person approved with this plan (app/scanning/input_tests.py).
         input_tests=dict(scan.plan.get("input_tests") or {}),
+        # How far the site is crawled as each account by the checks that ask
+        # as one: the plan's own crawl caps.
+        account_pages=int(scan.plan.get("crawl_max_pages", scan_settings.DEFAULTS.crawl_max_pages)),
+        account_depth=int(scan.plan.get("crawl_max_depth", scan_settings.DEFAULTS.crawl_max_depth)),
     )
     nuclei_templates_dir: str | None = None
     if any(t == TestClass.NUCLEI for t in engine_classes):
@@ -1190,6 +1260,28 @@ def _run_scan(
             detail=client.session_note if client.session_state == "unverified" else "",
         )
 
+    # The accounts the run can ask as: its own, and each further one that
+    # signs in. One that is refused is left out and said so — the scan is the
+    # scan of its own account, and goes on.
+    accounts_note: list[str] = list(unusable_accounts)
+    if auth_session is not None:
+        own = target_identities.own_account(target, auth_session)
+        if own is not None:
+            check_ctx.accounts.append(own)
+        for label, rank, name, their in further:
+            try:
+                client.sign_in(their, label)
+            except AuthError as e:
+                accounts_note.append(f"account '{label}' could not sign in: {str(e)[:160]}")
+                continue
+            except RequestBudgetExhausted as e:
+                accounts_note.append(
+                    f"account '{label}' was not signed in: the request budget of {e.limit} "
+                    "was reached"
+                )
+                break
+            check_ctx.accounts.append(Account(label, rank, their, name=name))
+
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
     # Requests each baseline check sent, for the per-check coverage report.
@@ -1197,6 +1289,9 @@ def _run_scan(
     # Per check: why it did not run to the end ("" = it did).
     check_detail: dict[str, str] = {}
     engines_report: dict = {}
+    # Per destructive class: how its stage ended, what it sent and the places
+    # it attacked — its coverage entry, as a built-in check has one.
+    attack_report: dict[str, dict] = {}
     # Each engine's own result, beside its coverage entry: what the entry does
     # not carry (the ids of the templates Nuclei was allowed to use).
     engine_results: dict = {}
@@ -1207,7 +1302,7 @@ def _run_scan(
     finished: set[str] = set()
     check_failed: set[str] = set()
     halted = False
-    partial: list[str] = []
+    partial: list[str] = list(accounts_note)
     # Checks that ran to the end without seeing everything they asked for.
     unseen: list[str] = []
     # …and those that were answered, but not with the site: turned away by a
@@ -1385,6 +1480,12 @@ def _run_scan(
             )
         for page in crawler.checkable() if crawler is not None else ():
             yield page.url, None
+        # …and, in a round of a pentest that does not crawl, the pages an
+        # earlier round was served (the plan's own list, vetted when it was
+        # made; the transport refuses what is not the target's all the same).
+        for page in scan.plan.get("pages") or [] if crawler is None else ():
+            if isinstance(page, dict) and isinstance(page.get("url"), str):
+                yield page["url"], None
 
     # The functions a scoped scan attacks as an API's (scanning/api_attacks.py).
     api_functions = api_attacks.functions_of(scoped)
@@ -1449,6 +1550,9 @@ def _run_scan(
                 stages.end(
                     stage.CRAWL_KEY, crawl_state, requests=crawl_requests, detail=crawl_detail
                 )
+                # Logout links it left alone: where a session of its own is
+                # signed out by the session checks.
+                check_ctx.logout_links.extend(crawler.logout_links)
         for tc in baseline_classes:
             if budget_spent:
                 check_requests[tc.value] = 0
@@ -1466,6 +1570,33 @@ def _run_scan(
             _show(scan_id, {"phase": "checks", "check": tc.value})
             before = client.request_count
             gaps_before = len(check_ctx.gaps)
+            limits_before = len(check_ctx.limits)
+            if tc == TestClass.INPUT_VALIDATION and (
+                (allow_destructive and input_tests.script_forms_of(check_ctx.input_tests))
+                or input_tests.asks_browser(check_ctx.input_tests)
+            ):
+                # Forms a page's script sends, and rules only a page's script
+                # knows: a browser to see what the script sends, and what it
+                # refuses (it sends none of it), for this check alone. One
+                # that does not start costs those tests, which then say so,
+                # and nothing else.
+                form_browser = render.Renderer(
+                    client,
+                    target.base_url,
+                    user_agent=user_agent,
+                    verify_tls=not tsettings.accept_invalid_certificate,
+                    halt_check=halted_now,
+                    request_timeout=timeout,
+                )
+                cleanup.callback(form_browser.close)
+                try:
+                    form_browser.start()
+                    check_ctx.browser.append(form_browser)
+                except render.RenderUnavailable as e:
+                    check_ctx.gaps.append(
+                        "forms a page's script sends, and rules only a page's script "
+                        f"knows, were not tested: the scan's browser did not start ({str(e)[:200]})"
+                    )
             try:
                 run_baseline(tc)
                 finished.add(tc.value)
@@ -1480,8 +1611,12 @@ def _run_scan(
                     auth_session is not None,
                     set(pages_given.get(tc.value, ())),
                 )
-                if lost or away:
-                    check_detail[tc.value] = "Incomplete — " + "; ".join((*lost, *away))
+                # …and was there, on this target as it is set up, anything it
+                # could not ask at all? The check is then not complete — but
+                # nothing was refused, and the run is not cut short by it.
+                limited = [x for x in check_ctx.limits[limits_before:] if x]
+                if lost or away or limited:
+                    check_detail[tc.value] = "Incomplete — " + "; ".join((*lost, *away, *limited))
                     if lost:
                         unseen.append(tc.value)
                     if away:
@@ -1550,12 +1685,29 @@ def _run_scan(
         # take an hour: nothing of the client's is left open on the target
         # meanwhile. (What follows them opens a connection again.)
         client.close()
+        zap_attack: zap.Active | None = None
+        zap_left: list[str] = []
+        if scan.plan.get("zap_active") and TestClass.ZAP in engine_classes and allow_destructive:
+            # What ZAP is handed to attack: the pages of this run and what
+            # each offers, by the rules the attack classes keep, and each
+            # approved function. Read by the scan's own client, now — ZAP
+            # itself finds nothing.
+            pages = [url for url, _fid in attack_pages()]
+            pages += engine_urls(target.base_url, scoped, tsettings.excluded_paths)
+            requests_to_attack, zap_left = attacks.requests_of(
+                client, list(dict.fromkeys(pages)), zap.MAX_SEEDS
+            )
+            zap_attack = zap.Active(
+                tuple(zap.Seed(m, u, b) for m, u, b in requests_to_attack),
+                stored_xss=bool(scan.plan.get("zap_active_stored_xss")),
+            )
         engine_raw, engines_report = _run_engines(
             engine_classes,
             target.base_url,
             ctx,
             nuclei_templates_dir,
             scan.id,
+            zap_active=zap_attack,
             # The target's extra headers reach the external engines too; the
             # session's credentials win over a header of the same name.
             auth_headers=_merge_headers(
@@ -1586,6 +1738,16 @@ def _run_scan(
         )
         for rf in engine_raw:
             raw_pairs.append((rf, None))
+        if zap_attack is not None and TestClass.ZAP.value in engines_report:
+            _after_zap_attack(
+                engines_report[TestClass.ZAP.value],
+                client,
+                auth_session,
+                target.base_url,
+                zap_left,
+                halted_now,
+                zap_attack,
+            )
         if engine_classes and halted_now():
             # An engine stops itself when halted and returns what it had.
             raise ScanHalted("Scanning halted")
@@ -1602,9 +1764,19 @@ def _run_scan(
                     # A stub sends nothing: shown as what it is, not as a
                     # class that ran and found the target clean.
                     stages.skip(dc.value, destructive.NOT_IMPLEMENTED)
+                    attack_report[dc.value] = {
+                        "available": False,
+                        "requests": 0,
+                        "detail": destructive.NOT_IMPLEMENTED,
+                    }
                     continue
                 if budget_spent:
                     stages.skip(dc.value, "not run — the request budget was reached")
+                    attack_report[dc.value] = {
+                        "available": True,
+                        "requests": 0,
+                        "detail": "not run — the request budget was reached",
+                    }
                     continue
                 request_log.check = dc.value
                 stages.begin(dc.value, stage.DESTRUCTIVE)
@@ -1651,6 +1823,18 @@ def _run_scan(
                         requests=client.request_count - before,
                         detail="; ".join(part for part in (dc_detail, said) if part),
                     )
+                    # ``detail`` is why the class did not run to the end ("" when
+                    # it did); what it says beside its findings is kept apart,
+                    # and does not make the run incomplete.
+                    attack_report[dc.value] = {
+                        "available": True,
+                        "requests": client.request_count - before,
+                        "detail": dc_detail,
+                        "said": said,
+                        # The places it attacked: a finding at one of them is
+                        # what this run asked about again (app/findings_scope.py).
+                        "asked": destructive.asked(client, dc),
+                    }
     except ScanHalted:
         halted = True
         # The kill switch outranks the rest: if it is set, the scan was killed.
@@ -1678,6 +1862,11 @@ def _run_scan(
             engines_report.setdefault(
                 tc.value, {"available": True, "findings": 0, "detail": f"not run — {why}"}
             )
+        if allow_destructive:
+            for dc in _destructive_classes(scan):
+                attack_report.setdefault(
+                    dc.value, {"available": True, "requests": 0, "detail": f"not run — {why}"}
+                )
 
     # What is left is the run's own work: fit what was found to the profile,
     # fold duplicates, and store it.
@@ -1784,6 +1973,15 @@ def _run_scan(
             # The forms that keep something (a profile, settings) and got
             # their page's own values back once their tests were done.
             coverage[tc.value]["put_back"] = list(check_ctx.input_put_back)
+        if tc == TestClass.API_EXPOSURE and check_ctx.found_specs:
+            # A specification was served: the scan keeps it, and says where.
+            coverage[tc.value]["spec"] = str(check_ctx.found_specs[0]["path"])[:300]
+        if tc == TestClass.ACCESS_MATRIX:
+            # Per page, who it was asked as: what "no longer observed" may
+            # be said about (app/findings_scope.py).
+            coverage[tc.value]["asked"] = dict(check_ctx.matrix_asked.pages)
+        if tc in ACCOUNT_TEST_CLASSES:
+            coverage[tc.value]["accounts"] = [a.label for a in check_ctx.accounts]
         if tc in NETWORK_TEST_CLASSES and check_ctx.network:
             # The hosts discovery found: the ones whose services were asked,
             # which is what "no longer observed" may be said about.
@@ -1808,6 +2006,17 @@ def _run_scan(
             # Templates behind this target's earlier findings that this run
             # did not have: their silence is not "no longer observed".
             coverage[name]["absent_templates"] = absent
+    for name, entry in attack_report.items():
+        # A destructive class, recorded as a check is: without this entry its
+        # findings could never be "no longer observed", and nothing could say
+        # which weaknesses a run had attacked and not found.
+        coverage[name] = {
+            **entry,
+            "findings": kept.get(name, 0),
+            "below_floor": below_floor.get(name, 0),
+            "complete": entry.get("available") is not False and not entry.get("detail"),
+            **session,
+        }
     if crawler is not None:
         if halted and not crawler.finished and not crawl_detail:
             crawl_detail = "not run — " + partial[0]
@@ -1862,7 +2071,38 @@ def _run_scan(
         audit_events=stored.audit_events,
         # What a crawl found to fill in — also of one that was cut short.
         inputs=_storable(crawler.inputs.as_document()) if crawler is not None else None,
+        site_map=_storable(_site_map(crawler)) if crawler is not None else None,
+        found_spec=_found_spec(client, check_ctx.found_specs),
     )
+
+
+def _found_spec(client: ScopedHttpClient, found: list) -> dict | None:
+    """The specification a check was served, as the scan stores it: its
+    text with the scan's own secrets masked, and what that text hashes to."""
+    if not found:
+        return None
+    text = client.masked(str(found[0]["text"]))
+    return _storable(
+        {
+            "path": str(found[0]["path"])[:300],
+            "text": text,
+            "sha256": hashlib.sha256(text.encode()).hexdigest(),
+        }
+    )
+
+
+def _site_map(crawler: Crawler) -> dict:
+    """The pages a crawl fetched, each as it was asked for: what a later
+    round of a pentest goes back to. A crawl keeps a page by its path; the
+    address it was first linked by — its query included — is what the checks
+    asked, and is what is kept here."""
+    return {
+        "pages": [
+            {"url": p.url, "path": p.path, "status": p.status, "params": list(p.params)}
+            for p in crawler.pages.values()
+            if p.fetched
+        ]
+    }
 
 
 # A human closed these as fixed; seeing the issue again is a regression.
@@ -2436,6 +2676,10 @@ def execute(
     scan.engines = outcome.engines
     if outcome.inputs is not None:
         scan.inputs = outcome.inputs
+    if outcome.site_map is not None:
+        scan.site_map = outcome.site_map
+    if outcome.found_spec is not None:
+        scan.found_spec = outcome.found_spec
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
     scan.timeline = outcome.timeline

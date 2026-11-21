@@ -116,7 +116,14 @@ def test_each_input_is_given_the_tests_its_rules_call_for(shop) -> None:
         "too_long",
         "wrong_type",
     ]
-    assert input_tests.applicable(by_name["age"]) == ["wrong_type", "below_min", "above_max"]
+    # …and, where the page states no rule against it, what a number should
+    # not be: an age with decimals.
+    assert input_tests.applicable(by_name["age"]) == [
+        "wrong_type",
+        "below_min",
+        "above_max",
+        "decimal_places",
+    ]
     assert input_tests.applicable(by_name["plan"]) == ["not_an_option"]
     assert input_tests.applicable(by_name["zip"]) == [
         "pattern_mismatch",
@@ -124,9 +131,9 @@ def test_each_input_is_given_the_tests_its_rules_call_for(shop) -> None:
         "oversized",
     ]
     assert input_tests.applicable(by_name["password"]) == ["too_short"]
-    # A hidden field is the page's own, not the visitor's: never tested. Nor
-    # is one the page keeps from its visitor without making it one — the
-    # field that is there for robots to fill in.
+    # A hidden field that carries the form's own token is left as it is. Nor
+    # is a field tested that the page keeps from its visitor without making
+    # it a hidden input — the field that is there for robots to fill in.
     assert input_tests.applicable(by_name["csrf"]) == []
     assert by_name["website"].visible is False
     assert input_tests.applicable(by_name["website"]) == []
@@ -137,7 +144,7 @@ def test_why_an_input_has_no_test_is_said(shop) -> None:
     left = input_tests.forms_left_alone(entries)
     assert left == {}  # a sign-up has two passwords: not a login
     why = {e.name: input_tests.why_untested(e, left) for e in entries}
-    assert why["csrf"] == "a hidden field: the page's own, not the visitor's"
+    assert why["csrf"] == "a hidden field: a token of the form's own, left as the page has it"
     assert why["website"] == "kept from visitors"
     assert why["password2"] == "no rule to test: the page states none for it"
     assert why["email"] == "" and why["qty"] == ""  # they have tests
@@ -163,8 +170,18 @@ def test_an_input_a_browser_would_not_send_is_not_tested() -> None:
         "required_empty",
         "special_characters",
         "oversized",
+        "unicode_text",
+        "nul_byte",
+        "duplicate_parameter",
+        "array_parameter",
     ]
+    # A browser sends nothing for a field the page disables: none of a
+    # visitor's tests — and, where the page wrote something into it, the one
+    # test that sends it all the same.
     assert input_tests.applicable(_entry('<input name="a" required disabled>')) == []
+    assert input_tests.applicable(_entry('<input name="a" value="5" disabled>')) == [
+        "disabled_sent"
+    ]
     assert input_tests.applicable(_entry('<input name="a" required hidden>')) == []
     # Hidden on a phone is not hidden.
     assert input_tests.applicable(_entry('<input name="a" required class="hidden md:block">'))
@@ -263,7 +280,7 @@ def test_a_page_cannot_make_a_value_of_any_size() -> None:
     assert input_tests.valid_value(number) == "1"
     # …and whose bound, unreadable as one, is not tested as one.
     unreadable = _entry('<input name="n" type="number" min="1e999999999">')
-    assert input_tests.applicable(unreadable) == ["wrong_type"]
+    assert input_tests.applicable(unreadable) == ["wrong_type", "huge_number", "decimal_places"]
     assert input_tests.case_value("below_min", unreadable) is None
     # The last day of the calendar has no day after it.
     last = _entry('<input name="d" type="date" max="9999-12-31">')
@@ -337,7 +354,7 @@ def test_the_server_is_held_to_what_its_pages_ask(shop) -> None:
     assert "on the page the submission leads to" in nickname.description
     assert "in the text of the page" in nickname.evidence
     # What was judged, test by test: what "no longer observed" will rest on.
-    assert asked["/signup age"] == ["wrong_type", "below_min", "above_max"]
+    assert asked["/signup age"] == ["wrong_type", "below_min", "above_max", "decimal_places"]
     assert 0 < client.request_count <= input_tests.request_bound(plan)
 
 
@@ -378,9 +395,9 @@ def test_a_json_answer_is_read_for_what_it_says(shop) -> None:
     # button a browser sends it with.
     assert all((f["tz"], f["send"]) == ("", "quote") for f in sent)
     assert (sent[0]["ref"], sent[1]["ref"]) == ("", "")
-    # A read-only field is still one a request can change: its own two tests
-    # (and only they) sent something in it.
-    assert len([f for f in sent if f["ref"]]) == 2
+    # A read-only field is still one a request can change: the tests of it
+    # that put a value there (and only they) sent something in it.
+    assert len([f for f in sent if f.get("ref")]) == 4
 
 
 def test_a_form_that_refuses_valid_values_is_not_tested_further(shop) -> None:
@@ -531,10 +548,10 @@ def test_one_form_the_engine_trips_over_does_not_cost_the_rest(shop, monkeypatch
     plan = _plan(_inventory(shop, "/quote", "/search"))
     real = input_tests._live_form
 
-    def tripping(c, page, method, action):
+    def tripping(c, page, method, action, script=None):
         if action.endswith("/api/quote"):
             raise TypeError("a bug")
-        return real(c, page, method, action)
+        return real(c, page, method, action, script)
 
     monkeypatch.setattr(input_tests, "_live_form", tripping)
     _found, results, _asked, gaps = _run(client, shop.url + "/", plan)

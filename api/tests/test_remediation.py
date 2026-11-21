@@ -315,6 +315,177 @@ BUILT_IN = [
 ]
 
 
+# What the input tests file (app/scanning/input_tests.py). Their findings are
+# looked for again by planning the same tests again, not by Retest.
+INPUT_TESTS = [
+    _finding(
+        "Form is taken when another site sends it",
+        param="anti-csrf-token",
+        endpoint="/transfer",
+        cwe="CWE-352",
+        test_class="input_validation",
+    ),
+    _finding(
+        "Stored value of 'comment' is written back unescaped",
+        param="comment",
+        endpoint="/comment",
+        cwe="CWE-79",
+        test_class="input_validation",
+    ),
+    _finding(
+        "Field 'amount' takes values outside what it holds",
+        param="amount",
+        endpoint="/cart",
+        cwe="CWE-1284",
+        severity="low",
+        test_class="input_validation",
+    ),
+    _finding(
+        "Server takes a changed value for field 'unit_price', which its page fixes",
+        param="unit_price",
+        endpoint="/cart",
+        cwe="CWE-472",
+        test_class="input_validation",
+    ),
+]
+
+
+# What the checks that ask as an account file (app/scanning/access_matrix.py,
+# session_checks.py). Looked for again by a scan, not by Retest: one finding's
+# retest has neither the accounts nor what each of them is shown.
+ACCOUNT_CHECKS = [
+    _finding(
+        "Page behind the login is served without a session",
+        endpoint="/account/export",
+        cwe="CWE-306",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Page of a higher account is served to a lower one",
+        endpoint="/admin/users",
+        cwe="CWE-862",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Page of one account is served to another",
+        endpoint="/orders/1041",
+        cwe="CWE-639",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Session is not renewed at sign-in",
+        param="sid",
+        endpoint="/login",
+        cwe="CWE-384",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session is still accepted after logout",
+        endpoint="/logout",
+        cwe="CWE-613",
+        test_class="session_management",
+    ),
+    _finding(
+        "Signed-in pages are served before the one-time code is given",
+        endpoint="/dashboard",
+        cwe="CWE-304",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session token is not signed",
+        param="token",
+        endpoint="/api/login",
+        cwe="CWE-347",
+        severity="critical",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session token is signed with a well-known secret",
+        param="token",
+        endpoint="/api/login",
+        cwe="CWE-321",
+        severity="critical",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session token carries no expiry",
+        param="token-expiry",
+        endpoint="/api/login",
+        cwe="CWE-613",
+        severity="low",
+        test_class="session_management",
+    ),
+]
+
+
+# What the test of an API function's body files (app/scanning/api_attacks.py).
+API_WRITES = [
+    _finding(
+        "API function accepts values its specification forbids in field 'ship.seats'",
+        param="ship.seats",
+        endpoint="/api/bookings",
+        cwe="CWE-1284",
+        evidence="PUT /api/bookings — field 'ship.seats'\n- below_min: sent 0 -> HTTP 201",
+        test_class="api_input_validation",
+    ),
+]
+
+
+@pytest.mark.parametrize("lang", ["en", "id"])
+def test_the_advice_for_an_api_field_is_the_request_that_showed_it(lang: str) -> None:
+    m = mitigation_for(API_WRITES[0], None, lang)
+    assert m["source"] == "playbook" and "'ship.seats'" in m["title"]
+    for field in ("title", "short_term", "permanent_fix", "action"):
+        assert m[field].strip() and not m[field].startswith("mit."), m[field]
+        assert not re.search(r"\{[a-z_]+\}", m[field]), m[field]
+    run = m["verify"][0]["run"]
+    assert run.startswith("curl ") and "-X PUT https://shop.example.test/api/bookings" in run
+    assert "-H 'Content-Type: application/json'" in run and '"seats"' in run
+
+
+@pytest.mark.parametrize("f", INPUT_TESTS + ACCOUNT_CHECKS, ids=lambda f: f["title"][:40])
+@pytest.mark.parametrize("lang", ["en", "id"])
+def test_every_input_test_finding_gets_specific_complete_advice(f: dict, lang: str) -> None:
+    m = mitigation_for(f, None, lang)
+    assert m["source"] == "playbook"
+    for field in ("title", "short_term", "permanent_fix", "action"):
+        assert m[field].strip(), field
+        assert not m[field].startswith("mit."), m[field]
+        assert not re.search(r"\{[a-z_]+\}", m[field]), m[field]
+    assert m["references"] and all(r.startswith("https://") for r in m["references"])
+    runnable = [v for v in m["verify"] if v["run"]]
+    assert runnable and all(v["run"].startswith("curl ") and v["expect"] for v in runnable)
+    # No Retest for these: the same tests are planned again.
+    assert not any("Retest" in v["expect"] for v in m["verify"])
+
+
+def test_the_advice_for_an_account_finding_follows_what_was_found() -> None:
+    by_title = {f["title"]: mitigation_for(f, None, "en") for f in ACCOUNT_CHECKS}
+    nobody = by_title["Page behind the login is served without a session"]
+    lower = by_title["Page of a higher account is served to a lower one"]
+    assert "/account/export" in nobody["title"] and "Require a session" in nobody["short_term"]
+    assert "Cookie" not in nobody["verify"][0]["run"]  # asked for with no session at all
+    assert "the other account" in lower["verify"][0]["run"]
+    assert "'sid'" in by_title["Session is not renewed at sign-in"]["action"]
+    # One token playbook, three first steps.
+    shorts = {by_title[t]["short_term"] for t in by_title if t.startswith("Session token")}
+    assert len(shorts) == 3
+    # And none of them is offered a retest it could not make.
+    from app.scanning import retest
+
+    for f in ACCOUNT_CHECKS:
+        assert f["test_class"] not in retest._BASELINE_VALUES
+
+
+def test_the_advice_for_a_field_names_the_field() -> None:
+    by_cwe = {f["cwe"]: mitigation_for(f, None, "en") for f in INPUT_TESTS}
+    assert "'unit_price'" in by_cwe["CWE-472"]["title"]
+    assert "-d unit_price=1" in by_cwe["CWE-472"]["verify"][0]["run"]
+    assert "'amount'" in by_cwe["CWE-1284"]["action"]
+    assert "'comment'" in by_cwe["CWE-79"]["title"]
+    assert "Jangan ambil 'unit_price'" in mitigation_for(INPUT_TESTS[3], None, "id")["title"]
+
+
 @pytest.mark.parametrize("f", BUILT_IN, ids=lambda f: f["title"][:40])
 @pytest.mark.parametrize("lang", ["en", "id"])
 def test_every_built_in_finding_gets_specific_complete_advice(f: dict, lang: str) -> None:

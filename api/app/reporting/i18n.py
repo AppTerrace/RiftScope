@@ -156,6 +156,24 @@ _STRINGS: dict[str, dict[str, str]] = {
         "mengonfirmasi setiap temuan. AI tidak pernah mengirim lalu lintas, dan semua permintaan "
         "dibatasi ruang lingkupnya pada proksi egress.",
     },
+    # The same, for a report whose scans carried the destructive authorization.
+    "method.text_destructive": {
+        "en": "RiftScope performed authorized testing against ownership-verified targets within "
+        "the authorized window. Tests that change state on a target — the attack classes, and "
+        "forms sent as a visitor sends them — ran only where the Rules of Engagement authorize "
+        "destructive testing and a person approved the scan for it; every other scan was "
+        "non-destructive. The AI assistant proposed checks and ratings; a human reviewer approved "
+        "each scan and confirmed each finding. The AI never sent traffic, and all requests were "
+        "scope-enforced at an egress proxy.",
+        "id": "RiftScope melakukan pengujian yang terotorisasi terhadap target yang kepemilikannya "
+        "terverifikasi dalam jendela yang diotorisasi. Pengujian yang mengubah keadaan target — "
+        "kelas serangan, dan formulir yang dikirim seperti pengunjung mengirimnya — hanya "
+        "dijalankan jika Rules of Engagement mengizinkan pengujian destruktif dan seseorang "
+        "menyetujui pemindaian untuk itu; setiap pemindaian lain tidak merusak. Asisten AI "
+        "mengusulkan pemeriksaan dan penilaian; seorang peninjau manusia menyetujui setiap "
+        "pemindaian dan mengonfirmasi setiap temuan. AI tidak pernah mengirim lalu lintas, dan "
+        "semua permintaan dibatasi ruang lingkupnya pada proksi egress.",
+    },
     # Delta
     "delta.since": {"en": "Changes since", "id": "Perubahan sejak"},
     "delta.new": {"en": "New findings", "id": "Temuan baru"},
@@ -281,6 +299,73 @@ _STRINGS: dict[str, dict[str, str]] = {
     },
     "sec.definitions": {"en": "Rating definitions", "id": "Definisi penilaian"},
     "sec.compliance": {"en": "Compliance mapping", "id": "Pemetaan kepatuhan"},
+    # The coverage matrix (app/methodology.py).
+    "sec.test_coverage": {"en": "Test coverage", "id": "Cakupan pengujian"},
+    "n.case.one": {"en": "{n} test case", "id": "{n} kasus uji"},
+    "n.case.many": {"en": "{n} test cases", "id": "{n} kasus uji"},
+    "mth.text": {
+        "en": (
+            "The test cases of the OWASP Web Security Testing Guide (and, for an API, the OWASP "
+            "API Security Top 10) and where each target stands on them. A case is tested when "
+            "a check that covers it ran to the end and found nothing, partly tested when the "
+            "checks that ran cover only part of it, and a person's where no scan tests it. "
+            "A case that is not listed as tested was not tested: silence here is not a pass."
+        ),
+        "id": (
+            "Kasus uji dari OWASP Web Security Testing Guide (dan, untuk API, OWASP API Security "
+            "Top 10) beserta posisi setiap target terhadapnya. Suatu kasus dinyatakan diuji bila "
+            "pemeriksaan yang mencakupnya berjalan sampai selesai dan tidak menemukan apa pun, "
+            "diuji sebagian bila pemeriksaan yang berjalan hanya mencakup sebagian, dan menjadi "
+            "tugas orang bila tidak ada pemindaian yang mengujinya. Kasus yang tidak tercantum "
+            "sebagai diuji berarti tidak diuji: tidak disebut di sini bukan berarti lulus."
+        ),
+    },
+    "mth.id": {"en": "ID", "id": "ID"},
+    "mth.case": {"en": "Test case", "id": "Kasus uji"},
+    "mth.status": {"en": "Status", "id": "Status"},
+    "mth.basis": {"en": "Basis", "id": "Dasar"},
+    "mth.tested_by": {"en": "Scan: {checks}", "id": "Pemindaian: {checks}"},
+    "mth.by_hand": {"en": "By hand: {who}", "id": "Manual: {who}"},
+    "mth.findings": {"en": "Findings: {refs}", "id": "Temuan: {refs}"},
+    "mth.left": {"en": "For a person: {text}", "id": "Untuk orang: {text}"},
+    # A pentest's rounds (app/pentests.py), in the coverage appendix.
+    "mth.round": {
+        "en": "Round {n} — {date}: {families}. Approved by {who}.",
+        "id": "Putaran {n} — {date}: {families}. Disetujui oleh {who}.",
+    },
+    "mth.round_destructive": {
+        "en": " State-changing requests were authorized for it.",
+        "id": " Permintaan yang mengubah keadaan diotorisasi untuk putaran ini.",
+    },
+    "method.rounds": {
+        "en": " Where a target was assessed as a pentest, the work ran in rounds: each was "
+        "designed from the results of those before it and approved by a person before it ran. "
+        "The test coverage appendix lists them.",
+        "id": " Bila sebuah target dinilai sebagai pentest, pekerjaan berjalan dalam putaran: "
+        "setiap putaran dirancang dari hasil putaran sebelumnya dan disetujui oleh seseorang "
+        "sebelum dijalankan. Lampiran cakupan pengujian mencantumkannya.",
+    },
+    # The families of tests a round holds (app/scanning/families.py).
+    "fam.recon": {"en": "reconnaissance", "id": "pengintaian"},
+    "fam.enumeration": {
+        "en": "directories and sensitive files",
+        "id": "direktori dan berkas sensitif",
+    },
+    "fam.network_services": {"en": "network services", "id": "layanan jaringan"},
+    "fam.input_tests": {"en": "input tests", "id": "uji masukan"},
+    "fam.active_sql_injection": {"en": "SQL injection", "id": "injeksi SQL"},
+    "fam.command_injection": {"en": "command injection", "id": "injeksi perintah"},
+    "fam.brute_force": {"en": "default passwords", "id": "kata sandi bawaan"},
+    "fam.file_upload_abuse": {"en": "file upload", "id": "unggah berkas"},
+    "fam.api_access_control": {"en": "API access control", "id": "kontrol akses API"},
+    "fam.api_input_validation": {"en": "API input validation", "id": "validasi masukan API"},
+    "fam.nuclei": {"en": "Nuclei templates", "id": "templat Nuclei"},
+    "fam.zap": {"en": "ZAP passive scan", "id": "pemindaian pasif ZAP"},
+    "fam.zap_active": {"en": "ZAP active scan", "id": "pemindaian aktif ZAP"},
+    "mth.summary": {
+        "en": "{tested} tested · {partly} partly · {finding} with findings · {open} not tested",
+        "id": "{tested} diuji · {partly} sebagian · {finding} dengan temuan · {open} belum diuji",
+    },
     "compliance.text": {
         "en": (
             "The controls the findings in this report bear on, as the assessment team "
@@ -590,6 +675,35 @@ def t(lang: str, key: str, **fmt) -> str:
         return key
     s = entry.get(lang) or entry.get("en") or key
     return s.format(**fmt) if fmt else s
+
+
+def method_text(dataset: dict, lang: str) -> str:
+    """How the assessment was carried out, in a paragraph. "Non-destructive"
+    is said only of a report none of whose scans carried the destructive
+    authorization."""
+    destructive = (dataset.get("coverage") or {}).get("destructive")
+    text = t(lang, "method.text_destructive" if destructive else "method.text")
+    if any(m.get("rounds") for m in dataset.get("methodology") or []):
+        text += t(lang, "method.rounds")
+    return text
+
+
+def round_line(lang: str, entry: dict, when: str) -> str:
+    """One round of a pentest, as the coverage appendix says it. ``when`` is
+    its date as the document writes dates."""
+    ran = ", ".join(
+        t(lang, f"fam.{key}") if f"fam.{key}" in _STRINGS else key.replace("_", " ")
+        for key in entry.get("families") or []
+    )
+    line = t(
+        lang,
+        "mth.round",
+        n=entry.get("round") or "—",
+        date=when or "—",
+        families=ran or "—",
+        who=entry.get("approved_by") or "—",
+    )
+    return line + (t(lang, "mth.round_destructive") if entry.get("destructive") else "")
 
 
 def sev_label(lang: str, severity: str) -> str:

@@ -378,6 +378,7 @@ type NumericKey =
   | "nuclei_rate_limit"
   | "nuclei_timeout_seconds"
   | "zap_timeout_seconds"
+  | "zap_active_timeout_seconds"
   | "max_concurrent_scans"
   | "crawl_max_pages"
   | "crawl_max_depth";
@@ -391,6 +392,7 @@ const NUMERIC: { key: NumericKey; label: string; hint: string; min: number; max:
   { key: "nuclei_rate_limit", label: "Nuclei rate", hint: "Requests per second for the Nuclei engine", min: 1, max: 500, step: 1 },
   { key: "nuclei_timeout_seconds", label: "Nuclei time limit", hint: "Seconds before a Nuclei run is stopped and its findings kept; rate × limit caps its requests", min: 60, max: 86400, step: 60 },
   { key: "zap_timeout_seconds", label: "ZAP time limit", hint: "Seconds one ZAP passive scan may take: its spider gets part of it, and at the limit ZAP is stopped", min: 180, max: 86400, step: 60 },
+  { key: "zap_active_timeout_seconds", label: "ZAP active time limit", hint: "Seconds one ZAP active scan may take: the requests it starts from, the attack and the report", min: 300, max: 86400, step: 60 },
   { key: "max_concurrent_scans", label: "Max concurrent scans", hint: "Scans running at once, one per target; the rest wait in the queue", min: 1, max: 20, step: 1 },
   { key: "crawl_max_pages", label: "Crawl page cap", hint: "Most pages an opted-in crawl fetches; each gets the per-page checks", min: 1, max: 500, step: 5 },
   { key: "crawl_max_depth", label: "Crawl depth", hint: "Links followed from the base URL; 0 = the base page only", min: 0, max: 10, step: 1 },
@@ -413,6 +415,7 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
   const disabledChecks: string[] =
     draft && "disabled_checks" in draft ? (draft.disabled_checks as string[]) : (saved?.disabled_checks ?? []);
   const approver = (value("second_approver") || "off") as SecondApprover;
+  const storedXss = value("zap_active_stored_xss") === "true";
   const set = (key: keyof ScanSettings, v: string | string[]) => setDraft((d) => ({ ...(d ?? {}), [key]: v }));
 
   const errors: Partial<Record<keyof ScanSettings, string>> = {};
@@ -437,6 +440,8 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
       nuclei_rate_limit: Math.round(Number(value("nuclei_rate_limit"))),
       nuclei_timeout_seconds: Math.round(Number(value("nuclei_timeout_seconds"))),
       zap_timeout_seconds: Math.round(Number(value("zap_timeout_seconds"))),
+      zap_active_timeout_seconds: Math.round(Number(value("zap_active_timeout_seconds"))),
+      zap_active_stored_xss: storedXss,
       max_concurrent_scans: Math.round(Number(value("max_concurrent_scans"))),
       crawl_max_pages: Math.round(Number(value("crawl_max_pages"))),
       crawl_max_depth: Math.round(Number(value("crawl_max_depth"))),
@@ -577,6 +582,28 @@ function EngineSettingsPanel({ canManage }: { canManage: boolean }) {
                 <Badge tone="outline">{APPROVER_OPTIONS.find((o) => o.value === approver)?.label}</Badge>
               )}
               <p className="mt-1.5 text-xs text-fg-subtle">{APPROVER_HINT[approver]}</p>
+            </div>
+
+            <div>
+              <div className="label-mono mb-1.5">ZAP active scan</div>
+              <div className="flex items-start gap-2.5">
+                <Switch
+                  checked={storedXss}
+                  disabled={!canManage}
+                  onCheckedChange={(v) => set("zap_active_stored_xss", String(v))}
+                  aria-label="Run ZAP's persistent cross-site-scripting rules"
+                  className="mt-0.5"
+                />
+                <span className="text-sm text-fg">
+                  Run ZAP&apos;s persistent cross-site-scripting rules
+                  <span className="mt-0.5 block text-xs text-fg-subtle">
+                    Off by default. These rules write script text into whatever the target keeps — a
+                    comment, a profile — and it stays there. Every other rule of an active scan is on a
+                    vetted list; the rules that try to crash or exhaust a target never run, whatever is
+                    set here. A plan freezes this switch as it stood when the plan was made.
+                  </span>
+                </span>
+              </div>
             </div>
 
             {canManage && (

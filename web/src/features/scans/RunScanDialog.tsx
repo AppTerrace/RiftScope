@@ -79,6 +79,8 @@ const ACTIVE: TestClass[] = [
   "injection_probes",
   "out_of_band",
   "graphql",
+  "access_matrix",
+  "session_management",
 ];
 const PRESET: Record<ScanIntensity, TestClass[]> = {
   passive: PASSIVE,
@@ -159,6 +161,13 @@ export function RunScanDialog({
   // shown as unavailable rather than counted.
   const oobAvailable = engines.data?.out_of_band?.available ?? false;
   if (!oobAvailable) disabledChecks.add("out_of_band");
+  // The checks that ask as an account need one: the server plans them only
+  // for a target that has a login.
+  const signsIn = (target.auth_kind ?? "none") !== "none";
+  if (!signsIn) {
+    disabledChecks.add("access_matrix");
+    disabledChecks.add("session_management");
+  }
   const renderAvailable = engines.data?.render?.available ?? false;
   const defaultRate = settings.data
     ? { passive: settings.data.settings.rate_passive, thorough: settings.data.settings.rate_thorough }[
@@ -194,6 +203,11 @@ export function RunScanDialog({
   const [useZap, setUseZap] = useState(false);
   const withNuclei = useNuclei && nucleiAvailable && nucleiLicensed;
   const withZap = useZap && zapAvailable && zapLicensed;
+  // ZAP attacks only in a scan that carries both keys of the destructive
+  // authorization; without them the switch is not offered.
+  const [zapActive, setZapActive] = useState(false);
+  const mayAttack = destructive && destructiveAuthorized && destructiveLicensed;
+  const withZapActive = withZap && zapActive && mayAttack;
 
   const catalog = useQuery({
     queryKey: ["target-catalog", target.id],
@@ -225,6 +239,7 @@ export function RunScanDialog({
               destructive: destructive && destructiveAuthorized && destructiveLicensed,
               use_nuclei: withNuclei,
               use_zap: withZap,
+              zap_active: withZapActive,
               // Only sent when the selection differs from the preset, so an ordinary
               // scan keeps following the intensity.
               ...(customChecks ? { checks: selectedChecks } : {}),
@@ -555,7 +570,9 @@ export function RunScanDialog({
                             off
                               ? c === "out_of_band" && !oobAvailable
                                 ? "Needs the callback listener: set RS_OAST_PUBLIC_URL and run it"
-                                : "Switched off in Scan configuration"
+                                : TEST_CLASS[c].accounts && !signsIn
+                                  ? "Needs a login: set one under Login on the target's page"
+                                  : "Switched off in Scan configuration"
                               : TEST_CLASS[c].hint
                           }
                           className={cn(
@@ -708,6 +725,25 @@ export function RunScanDialog({
                     </span>
                   </span>
                 </div>
+                {withZap && (
+                  <div className="mt-3 flex items-start gap-2.5 border-t border-border pt-3">
+                    <Switch
+                      checked={withZapActive}
+                      onCheckedChange={setZapActive}
+                      disabled={!canApprove || !mayAttack}
+                      aria-label="Have ZAP attack (active scan)"
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="text-sm font-medium text-fg">Have ZAP attack (active scan)</span>
+                      <span className="mt-1 block text-xs text-fg-muted">
+                        {mayAttack
+                          ? "Instead of reading: ZAP writes attack values into the parameters of the pages, forms and approved functions this run hands it — nothing it finds by itself — with a vetted list of rules. A form sent by POST is sent many times, each time doing what it does. The plan lists the rules."
+                          : "Needs destructive testing switched on below, and the project's authorization for it: an active scan sends attack requests."}
+                      </span>
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 

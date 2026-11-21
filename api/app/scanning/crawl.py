@@ -82,6 +82,8 @@ _STATIC_EXTENSIONS = frozenset(
 # Session-ending links are skipped even on an anonymous scan: nothing is gained
 # by requesting them, and a crawl that logs somebody out is a bad guest.
 _LOGOUT_MARKERS = ("logout", "signout", "sign-out", "log-out", "/logoff")
+# Logout links a crawl remembers the address of.
+MAX_LOGOUT_LINKS = 5
 _PARAM_OK = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.[]")
 _LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.IGNORECASE)
 _SITEMAP_INDEX_RE = re.compile(r"<sitemapindex[\s>]", re.IGNORECASE)
@@ -153,6 +155,10 @@ class Crawler:
         self.seed_requests = 0
         # Links not followed, by reason — for the scan's coverage note.
         self.skipped: dict[str, int] = {}
+        # The logout links among them, as linked: left alone by the crawl,
+        # and where a session of its own is signed out by the session checks
+        # (app/scanning/session_checks.py). A few are enough.
+        self.logout_links: list[str] = []
         # True when the page cap was reached with links still unvisited.
         self.truncated = False
         self.finished = False
@@ -373,6 +379,8 @@ class Crawler:
             reason = "logout link"
         if reason is not None:
             self._note(reason)
+            if reason == "logout link" and clean not in self.logout_links:
+                self.logout_links[:] = [*self.logout_links, clean][:MAX_LOGOUT_LINKS]
             return
         if page is None:
             if depth > self.max_depth:

@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import compliance, triage
+from app import compliance, methodology, pentests, triage
 from app.apk.scope import ApkScope
 from app.enums import (
     FindingStatus,
@@ -27,7 +27,16 @@ from app.enums import (
     TargetType,
 )
 from app.findings_scope import in_latest_scan, latest_scans
-from app.models import ApkAnalysis, Finding, Project, ResolutionGuide, Scan, Target, User
+from app.models import (
+    ApkAnalysis,
+    Finding,
+    Pentest,
+    Project,
+    ResolutionGuide,
+    Scan,
+    Target,
+    User,
+)
 from app.reporting.mitigation import mitigation_for
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
@@ -406,6 +415,111 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
     }
 
 
+def _ran_destructive(db: Session, targets: list[Target]) -> bool:
+    """Whether any scan of these targets ran with the destructive
+    authorization: what the report says of its method depends on it."""
+    if not targets:
+        return False
+    return (
+        db.scalar(
+            select(Scan.id)
+            .where(
+                Scan.target_id.in_([t.id for t in targets]),
+                Scan.destructive.is_(True),
+                Scan.started_at.is_not(None),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def _rounds(db: Session, target: Target) -> list[dict]:
+    """The rounds of the target's newest pentest that were started
+    (app/pentests.py): what each ran, when, and who approved it. A round
+    that was planned and never ran is not part of how the target was
+    assessed."""
+    pentest = db.scalar(
+        select(Pentest)
+        .where(Pentest.target_id == target.id)
+        .order_by(Pentest.created_at.desc())
+        .limit(1)
+    )
+    if pentest is None:
+        return []
+    scans = [s for s in pentests.rounds(db, pentest.id) if s.started_at is not None]
+    approvers = {s.approved_by for s in scans if s.approved_by is not None}
+    names = (
+        {u.id: (u.name or u.email) for u in db.scalars(select(User).where(User.id.in_(approvers)))}
+        if approvers
+        else {}
+    )
+    return [
+        {
+            "round": s.round,
+            "families": [f.key for f in pentests.planned_families(s)],
+            "at": s.started_at.isoformat() if s.started_at else None,
+            "approved_by": names.get(s.approved_by, "") if s.approved_by else "",
+            "destructive": bool(s.destructive),
+            "findings_new": s.findings_new,
+            "status": s.status.value,
+        }
+        for s in scans
+    ]
+
+
+def _methodology(
+    db: Session, targets: list[Target], lang: str, ref_by_id: dict[str, str]
+) -> list[dict]:
+    """The coverage matrix of each target the method applies to
+    (app/methodology.py): per test case where the target stands, what tested
+    it, and the report's own references of its findings."""
+    out: list[dict] = []
+    for t in targets:
+        rows = methodology.status_for(db, t, lang)
+        if not rows:
+            continue
+        out.append(
+            {
+                "target_id": str(t.id),
+                "hostname": t.hostname,
+                "summary": methodology.summary(rows),
+                # How it was assessed, where that was a pentest: its rounds.
+                "rounds": _rounds(db, t),
+                "items": [
+                    {
+                        "id": r["id"],
+                        "framework": r["framework"],
+                        "area": r["area"],
+                        "area_title": r["area_title"],
+                        "title": r["title"],
+                        "status": r["status"],
+                        "status_label": r["status_label"],
+                        "left": r["left"],
+                        # The sources that ran to the end, by what they are.
+                        "tested_by": [
+                            s["key"] for s in r["sources"] if s["state"] == methodology.RAN
+                        ],
+                        "finding_count": r["finding_count"],
+                        "refs": [ref_by_id[f["id"]] for f in r["findings"] if f["id"] in ref_by_id],
+                        "mark": (
+                            {
+                                "status": r["mark"]["status"],
+                                "note": r["mark"]["note"],
+                                "by": r["mark"]["marked_by_name"],
+                                "at": r["mark"]["marked_at"],
+                            }
+                            if r["mark"]
+                            else None
+                        ),
+                    }
+                    for r in rows
+                ],
+            }
+        )
+    return out
+
+
 def build_dataset(
     db: Session,
     project: Project,
@@ -521,5 +635,13 @@ def build_dataset(
         "categories": _categories(current),
         "compliance_summary": _compliance_summary(current),
         "matrix": _matrix(current),
-        "coverage": _coverage(db, targets, latest),
+        "coverage": {
+            **_coverage(db, targets, latest),
+            "destructive": _ran_destructive(db, targets),
+        },
+        # Which test cases of the method were run, found something, or are
+        # left for a person — per target.
+        "methodology": _methodology(
+            db, targets, lang, {row["id"]: row["ref"] for row in current + not_observed}
+        ),
     }

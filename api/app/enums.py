@@ -101,6 +101,9 @@ class TargetAuthKind(StrEnum):
     COOKIE = "cookie"  # a static Cookie header value, e.g. session=<value>
     API_KEY = "api_key"  # a key sent as a header or a query parameter
     FORM = "form"  # replay a form login, then carry the session cookies
+    # Sign in with the scan's own browser (a page built by script, single
+    # sign-on), then carry the session it was given.
+    BROWSER = "browser"
 
 
 class TestClass(StrEnum):
@@ -136,6 +139,12 @@ class TestClass(StrEnum):
     # page states. Never part of an intensity: planned only with the tests
     # a person approved for the target's inputs.
     INPUT_VALIDATION = "input_validation"
+    # What one account of the target, and nobody, reaches of what another is
+    # shown (app/scanning/access_matrix.py), and how a session is renewed and
+    # ended (app/scanning/session_checks.py). Planned only for a target the
+    # scan signs in to.
+    ACCESS_MATRIX = "access_matrix"
+    SESSION_MANAGEMENT = "session_management"
     NUCLEI = "nuclei"
     ZAP = "zap"
     # The network around the application (app/scanning/netscan.py): which
@@ -173,7 +182,11 @@ BASELINE_TEST_CLASSES = (
     TestClass.INJECTION_PROBES,
     TestClass.OUT_OF_BAND,
     TestClass.GRAPHQL,
+    TestClass.ACCESS_MATRIX,
+    TestClass.SESSION_MANAGEMENT,
 )
+# The checks that ask as an account: planned only where the scan signs in.
+ACCOUNT_TEST_CLASSES = (TestClass.ACCESS_MATRIX, TestClass.SESSION_MANAGEMENT)
 
 
 class Severity(StrEnum):
@@ -323,6 +336,9 @@ class DestructiveClass(StrEnum):
     # Works on an API's functions (the approved functions of a Focus scan):
     # who is answered, and for whose objects. See app/scanning/api_attacks.py.
     API_ACCESS_CONTROL = "api_access_control"
+    # …and what a function that writes takes in its body: the rules its
+    # specification states, asked of the server.
+    API_INPUT_VALIDATION = "api_input_validation"
 
 
 DESTRUCTIVE_TEST_CLASSES = tuple(DestructiveClass)
@@ -337,6 +353,8 @@ class SpecFormat(StrEnum):
     POSTMAN = "postman"
     DOCX = "docx"
     PDF = "pdf"
+    # A browser's recording of the target's traffic: its shape, not its content.
+    HAR = "har"
 
 
 # How sensitive the data a function touches is — drives review priority, not color

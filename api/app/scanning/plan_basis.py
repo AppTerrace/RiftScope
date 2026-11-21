@@ -56,8 +56,14 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.enums import NETWORK_TEST_CLASSES, CatalogFunctionStatus, TargetAuthKind, TestClass
-from app.models import CatalogFunction, Scan, Target
+from app.enums import (
+    ACCOUNT_TEST_CLASSES,
+    NETWORK_TEST_CLASSES,
+    CatalogFunctionStatus,
+    TargetAuthKind,
+    TestClass,
+)
+from app.models import CatalogFunction, Scan, Target, TargetIdentity
 from app.scanning import header_rules, nuclei, target_settings, wordlists
 from app.scanning import settings as scan_settings
 
@@ -89,6 +95,7 @@ LABELS: dict[str, str] = {
     "engine_settings": "Scan configuration",
     "target_settings": "the target's scan settings",
     "credentials": "the target's credentials",
+    "accounts": "the target's further accounts",
     "network": "the project's network permissions",
     "templates": "the Nuclei templates",
 }
@@ -224,6 +231,34 @@ class Basis:
                 ),
             },
         }
+        if classes & {t.value for t in ACCOUNT_TEST_CLASSES}:
+            # Only for a plan that asks as an account: who it would ask as.
+            # As with the target's own login, when each changed stands in
+            # for what it is.
+            further = [
+                {
+                    "label": i.label,
+                    "rank": i.rank,
+                    "kind": i.auth_kind.value,
+                    "changed_at": (
+                        i.auth_updated_at.astimezone(UTC).isoformat()
+                        if i.auth_updated_at is not None
+                        else None
+                    ),
+                }
+                for i in self.db.scalars(
+                    select(TargetIdentity)
+                    .where(
+                        TargetIdentity.target_id == target.id,
+                        TargetIdentity.auth_kind != TargetAuthKind.NONE,
+                    )
+                    .order_by(TargetIdentity.label)
+                )
+            ]
+            if further:
+                # Left out while there are none: a target given its first
+                # login changed its credentials, not its accounts.
+                out["accounts"] = further
         lists = self._probe_lists(classes)
         if lists is not None:
             out["probe_lists"] = lists

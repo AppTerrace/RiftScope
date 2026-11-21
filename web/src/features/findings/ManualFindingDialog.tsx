@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import {
   Button,
@@ -36,16 +36,30 @@ const EMPTY = {
   evidence: "",
 };
 
-export function ManualFindingDialog() {
+/** `preset` starts the form with some fields filled in (a target, the test
+ *  case it came from); with a preset target the form does not ask for one.
+ *  `trigger` stands in for the "New finding" button, and `onCreated` hears
+ *  about the finding once it is stored. */
+export function ManualFindingDialog({
+  preset,
+  trigger,
+  onCreated,
+}: {
+  preset?: Partial<typeof EMPTY>;
+  trigger?: ReactNode;
+  onCreated?: (finding: Finding) => void;
+} = {}) {
   const { can } = useAuth();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ ...EMPTY });
+  const blank = { ...EMPTY, ...preset };
+  const [form, setForm] = useState(blank);
+  const fixedTarget = !!preset?.target_id;
 
   const targets = useQuery({
     queryKey: ["targets"],
     queryFn: () => api.get<TargetRow[]>("/targets"),
-    enabled: open,
+    enabled: open && !fixedTarget,
   });
 
   const create = useMutation({
@@ -53,11 +67,13 @@ export function ManualFindingDialog() {
       const { target_id, ...rest } = form;
       return api.post<Finding>(`/targets/${target_id}/findings`, rest);
     },
-    onSuccess: () => {
+    onSuccess: (finding) => {
       qc.invalidateQueries({ queryKey: ["findings"] });
       qc.invalidateQueries({ queryKey: ["target-findings"] });
+      qc.invalidateQueries({ queryKey: ["target", form.target_id, "findings"] });
       setOpen(false);
-      setForm({ ...EMPTY });
+      setForm(blank);
+      onCreated?.(finding);
       toast("Finding recorded", { tone: "success", description: "Manually entered — triage it like any other." });
     },
     onError: (e) => toast("Couldn't save", { tone: "error", description: (e as ApiError).message }),
@@ -70,9 +86,9 @@ export function ManualFindingDialog() {
   if (!can("findings:write")) return null;
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setForm({ ...EMPTY }); }}>
+    <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setForm(blank); }}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="secondary"><Plus /> New finding</Button>
+        {trigger ?? <Button size="sm" variant="secondary"><Plus /> New finding</Button>}
       </DialogTrigger>
       <DialogContent
         style={{ maxWidth: "34rem" }}
@@ -88,16 +104,18 @@ export function ManualFindingDialog() {
         }
       >
         <div className="space-y-3">
-          <Field id="mf-target" label="Target">
-            <Select value={form.target_id} onValueChange={(v) => set("target_id", v)}>
-              <SelectTrigger id="mf-target"><SelectValue placeholder="Select a target" /></SelectTrigger>
-              <SelectContent>
-                {(targets.data ?? []).map((t) => (
-                  <SelectItem key={t.id} value={t.id}>{t.hostname} · {t.project_name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
+          {!fixedTarget && (
+            <Field id="mf-target" label="Target">
+              <Select value={form.target_id} onValueChange={(v) => set("target_id", v)}>
+                <SelectTrigger id="mf-target"><SelectValue placeholder="Select a target" /></SelectTrigger>
+                <SelectContent>
+                  {(targets.data ?? []).map((t) => (
+                    <SelectItem key={t.id} value={t.id}>{t.hostname} · {t.project_name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <Field id="mf-title" label="Title">
             <Input id="mf-title" placeholder="e.g. IDOR on invoice export" value={form.title} onChange={(e) => set("title", e.target.value)} />
           </Field>

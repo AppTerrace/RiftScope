@@ -34,6 +34,21 @@ answers the way applications do, not the way that is easiest to test:
     marks required. Each one sent is one more booking.
   - ``/bio`` (POST): two fields its page shows empty at first — and shows
     again as they were last sent: it keeps them.
+  - ``/cart`` (POST): a cart line its page fixes most of. The unit price is
+    in a hidden field, and the server charges whatever comes back in it; the
+    bundle is in another, which the server ignores (it knows the bundle); the
+    order's reference is a third, made by a generator. The tier is read-only
+    and the region disabled — and both are kept as sent. The amount is typed
+    as text with no rule on the page, and none on the server; the delivery
+    date is checked by the server though the page says nothing.
+  - ``/comment/new`` → ``/comment`` (POST): answers with a thank-you that
+    shows nothing. ``/comments`` lists what was posted: the comment as it was
+    sent, who signed it encoded.
+  - ``/motto`` (POST): keeps one line, answers "Saved." and shows the line on
+    its own page — once encoded in the field, once as it was sent.
+  - ``/transfer`` and ``/transfer-checked`` (POST), for a signed-in visitor
+    (``state.session``): neither form carries a token. The first is taken
+    from anywhere; the second only when it comes from its own site.
 """
 
 import copy
@@ -45,6 +60,7 @@ import secrets
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
 from types import SimpleNamespace
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
@@ -53,6 +69,8 @@ _HOME = """<html><body><h1>The shop</h1>
 <a href="/profile">Profile</a> <a href="/quote">Quote</a> <a href="/newsletter">News</a>
 <a href="/broken">Broken</a> <a href="/settings">Settings</a> <a href="/password">Password</a>
 <a href="/order">Order</a> <a href="/booking">Booking</a> <a href="/bio">Bio</a>
+<a href="/cart">Cart</a> <a href="/comment/new">Comment</a> <a href="/comments">Comments</a>
+<a href="/motto">Motto</a>
 </body></html>"""
 
 _SIGNUP = """<html><body><h1>Join the shop</h1>{errors}
@@ -140,6 +158,31 @@ _BIO = """<html><body><form action="/bio" method="post">
 <label>About <textarea name="about">{about}</textarea></label>
 <button>Save</button></form></body></html>"""
 
+_CART = """<html><body><h1>Cart</h1>
+<form action="/cart" method="post">
+  <input type="hidden" name="t" value="{token}">
+  <input type="hidden" name="unit_price" value="{unit_price}">
+  <input type="hidden" name="bundle" value="{bundle}">
+  <input type="hidden" name="order_ref" value="{order_ref}">
+  <label>Tier <input name="tier" value="{tier}" readonly maxlength="20"></label>
+  <label>Region <input name="region" value="{region}" disabled></label>
+  <label>Transfer amount <input name="amount" value="{amount}"></label>
+  <label>Delivery date <input name="delivery_date" value="{delivery_date}"></label>
+  <button>Update</button>
+</form>{errors}</body></html>"""
+
+_COMMENT = """<html><body><form action="/comment" method="post">
+<label>Comment <textarea name="comment"></textarea></label>
+<label>Signed <input name="signed"></label><button>Post</button></form></body></html>"""
+
+_MOTTO = """<html><body><form action="/motto" method="post">
+<label>Motto <input name="motto" value="{encoded}"></label><button>Save</button></form>
+<p>Shown to visitors as: {raw}</p></body></html>"""
+
+_TRANSFER = """<html><body><h1>Transfer</h1><form action="{action}" method="post">
+<label>To <input name="to" required></label><label>Memo <input name="memo"></label>
+<button>Send</button></form></body></html>"""
+
 _PASSWORD = """<html><body><form action="/password" method="post">
 <input name="new_password" type="password" minlength="8" required>
 <input name="new_password2" type="password" required>
@@ -162,6 +205,18 @@ SETTINGS = {
     "api_key": "the-key-in-use",  # never shown again by its page
 }
 
+# The cart line before anything is sent.
+CART = {
+    "unit_price": "100",
+    "bundle": "basic",
+    "order_ref": "9f8a7b6c5d4e3f2a1b0c",
+    "tier": "silver",
+    "region": "ID",
+    "amount": "5",
+    "delivery_date": "2026-12-01",
+}
+MOTTO = "Fair prices"
+
 
 @contextmanager
 def serving() -> Iterator[SimpleNamespace]:
@@ -181,6 +236,13 @@ def serving() -> Iterator[SimpleNamespace]:
         orders=[],
         bookings=[],
         bio={"headline": "", "about": ""},
+        bodies=[],  # every POST as it arrived: (path, body)
+        cart=dict(CART),
+        cart_saves=[],  # the cart line as it stood after each update
+        comments=[],
+        motto=MOTTO,
+        mottos=[],  # each motto saved
+        transfers=[],  # (path, the Origin it came with)
         port=0,
     )
 
@@ -274,8 +336,38 @@ def serving() -> Iterator[SimpleNamespace]:
                 state.tokens.add(token)
                 shown = {k: html.escape(v) for k, v in state.bio.items()}
                 self._send(200, _BIO.format(token=token, **shown))
+            elif parts.path == "/cart":
+                self._cart_page()
+            elif parts.path == "/comment/new":
+                self._send(200, _COMMENT)
+            elif parts.path == "/comments":
+                rows = "".join(
+                    # The comment as it was sent; who signed it, encoded.
+                    f"<li>{c['comment']} <i>{html.escape(c['signed'])}</i></li>"
+                    for c in state.comments
+                )
+                self._send(200, f"<html><body><h1>Comments</h1><ul>{rows}</ul></body></html>")
+            elif parts.path == "/thanks":
+                self._send(200, "<html><body><h1>Thank you.</h1></body></html>")
+            elif parts.path == "/motto":
+                self._send(
+                    200,
+                    _MOTTO.format(encoded=html.escape(state.motto, quote=True), raw=state.motto),
+                )
+            elif parts.path in ("/transfer", "/transfer-checked"):
+                if self._signed_in():
+                    self._send(200, _TRANSFER.format(action=parts.path))
+                else:
+                    self._send(403, "<p>Please sign in.</p>")
             else:
                 self._send(404, "<p>Nothing here</p>")
+
+        def _cart_page(self, error: str = "") -> None:
+            token = secrets.token_hex(8)
+            state.tokens.add(token)
+            shown = {k: html.escape(v, quote=True) for k, v in state.cart.items()}
+            errors = f'<p class="error">{error}</p>' if error else ""
+            self._send(200, _CART.format(token=token, errors=errors, **shown))
 
         def _signed_in(self) -> bool:
             return not state.session or self._cookie("session") == state.session
@@ -322,6 +414,34 @@ def serving() -> Iterator[SimpleNamespace]:
             form = {k: v[0] for k, v in parse_qs(sent, keep_blank_values=True).items()}
             path = urlsplit(self.path).path
             state.posts.append((path, form))
+            state.bodies.append((path, sent))
+            if path == "/cart":
+                self._cart(form)
+                return
+            if path == "/comment":
+                state.comments.append(
+                    {"comment": form.get("comment", ""), "signed": form.get("signed", "")}
+                )
+                self._send(303, "", location="/thanks")
+                return
+            if path == "/motto":
+                state.motto = form.get("motto", "")
+                state.mottos.append(state.motto)
+                self._send(200, "<html><body><p>Saved.</p></body></html>")
+                return
+            if path in ("/transfer", "/transfer-checked"):
+                if not self._signed_in():
+                    self._send(403, "<p>Please sign in.</p>")
+                elif not form.get("to"):
+                    self._send(200, _TRANSFER.format(action=path) + "<p>Who is it for?</p>")
+                elif path == "/transfer-checked" and self.headers.get(
+                    "Origin", ""
+                ) != "http://" + self.headers.get("Host", ""):
+                    self._send(403, "<p>Forged request.</p>")
+                else:
+                    state.transfers.append((path, self.headers.get("Origin", "")))
+                    self._send(200, "<html><body><h1>Sent.</h1></body></html>")
+                return
             if path == "/settings":
                 self._settings(parse_qsl(sent, keep_blank_values=True))
                 return
@@ -368,6 +488,29 @@ def serving() -> Iterator[SimpleNamespace]:
                 self._send(500, "<h1>Internal Server Error</h1>")
             else:
                 self._send(404, "<p>Nothing here</p>")
+
+        def _cart(self, form: dict[str, str]) -> None:
+            if form.get("t") not in state.tokens:
+                self._send(403, "<p>Your session has expired.</p>")
+                return
+            state.tokens.discard(form["t"])
+            try:
+                date.fromisoformat(form.get("delivery_date", ""))
+            except ValueError:
+                self._cart_page("Please enter a valid delivery date.")
+                return
+            # The price, the tier and — when it is sent at all — the region
+            # are taken from the request; the bundle is the server's own.
+            state.cart.update(
+                unit_price=form.get("unit_price", ""),
+                tier=form.get("tier", ""),
+                amount=form.get("amount", ""),
+                delivery_date=form["delivery_date"],
+            )
+            if "region" in form:
+                state.cart["region"] = form["region"]
+            state.cart_saves.append(dict(state.cart))
+            self._send(303, "", location="/cart")
 
         def _signup(self, form: dict[str, str]) -> None:
             if not self._from_this_site():

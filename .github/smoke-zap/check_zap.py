@@ -21,6 +21,19 @@ container, with one address whose request fails. Exits non-zero unless:
   - the run does not read as a whole one: the failed request is known;
   - the header a scan's session is given in arrived at the target (the rule
     that sets it names the target's origin).
+
+Then an active scan (app/scanning/zap.py, ``Active``) of the same small
+server: a page that writes a parameter back unescaped, and a form. Exits
+non-zero unless:
+
+  - ZAP accepted the plan — its ``activeScan-config`` and ``activeScan`` jobs,
+    and the policy that switches every rule off but the vetted ones
+    (app/scanning/zap_rules.py) — and wrote its report;
+  - it attacked what it was handed: the reflected parameter is reported, under
+    the parameter's own name, and the form was sent more than once;
+  - it attacked nothing it found by itself: a page that is only linked was
+    never asked for (no spider), and no method a vetted rule does not send
+    (DELETE, PUT, TRACE) arrived.
 """
 
 import http.server
@@ -32,7 +45,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 from app.enums import ScanEngine
-from app.scanning import engines
+from app.scanning import engines, zap, zap_rules
 from app.scanning.policy import EgressContext
 from app.scanning.proxy_thread import ProxyThread
 
@@ -119,10 +132,44 @@ if address.startswith("127."):
     host = address = "127.0.0.1"
 
 received: list[tuple[str, dict[str, str]]] = []  # (path, headers)
+methods: list[tuple[str, str]] = []  # (method, path) of everything, the active run included
 
 
 class Site(http.server.BaseHTTPRequestHandler):
+    def _attacked(self) -> bool:
+        """The pages of the active run: one writes its parameter back as it
+        came, one takes a form."""
+        from urllib.parse import parse_qs, urlsplit
+
+        parts = urlsplit(self.path)
+        methods.append((self.command, parts.path))
+        if parts.path not in ("/echo", "/form", "/only-linked"):
+            return False
+        length = int(self.headers.get("Content-Length") or 0)
+        sent = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        said = parse_qs(parts.query).get("q", [""])[0] or parse_qs(sent).get("name", [""])[0]
+        body = (
+            "<html><head><title>Echo</title></head><body>"
+            f"<p>You said: {said}</p><a href='/only-linked'>more</a></body></html>"
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return True
+
+    def do_POST(self) -> None:
+        if not self._attacked():
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    do_PUT = do_DELETE = do_TRACE = do_POST
+
     def do_GET(self) -> None:
+        if self._attacked():
+            return
         received.append((self.path, {k.lower(): v for k, v in self.headers.items()}))
         if self.path.startswith("/drop"):
             # No answer at all: the request fails, as one to a function that
@@ -162,7 +209,67 @@ with ProxyThread(site_ctx) as proxy:
         auth_headers={HEADER: HEADER_VALUE},
     )
     scoped_denials = list(proxy.denials)
+
+# ── An active scan of what it is handed ──────────────────────────────────────
+
+ACTIVE_LIMIT = 420  # seconds: four minutes of attack, and the report
+attack_ctx = EgressContext(
+    allowed_hosts=frozenset({host}),
+    allowed_ports=frozenset({site_port}),
+    window_start=now - timedelta(hours=1),
+    window_end=now + timedelta(hours=1),
+    allow_private_ips=True,
+    allow_destructive=True,  # both keys: an attack sends POSTs
+)
+handed = zap.Active(
+    (
+        zap.Seed("GET", f"{site_url}/echo?q=hello"),
+        zap.Seed("POST", f"{site_url}/form", "name=hello"),
+    )
+)
+methods.clear()
+with ProxyThread(attack_ctx) as proxy:
+    attacked = engines.ENGINES[ScanEngine.ZAP].run(
+        site_url,
+        proxy.proxy_url,
+        timeout=ACTIVE_LIMIT,
+        rate_limit=30,
+        user_agent="RiftScope-CI/1.0",
+        allow_unsafe_methods=True,
+        active=handed,
+    )
+    attack_denials = list(proxy.denials)
 site.shutdown()
+
+print(f"active run: detail {attacked.detail!r}; incomplete {attacked.incomplete!r}")
+print(f"  requests the server saw: {len(methods)}")
+for f in attacked.findings:
+    print(f"active finding: [{f.severity.value}] {f.title} — {f.endpoint} [{f.param}] ({f.cwe})")
+if "exited with code" in attacked.detail or attacked.incomplete:
+    problems.append(
+        f"ZAP did not run the active plan to its end: {attacked.detail!r} {attacked.incomplete!r}"
+    )
+if attacked.timed_out:
+    problems.append("the active run was stopped at its time limit")
+vetted = len(zap_rules.enabled())
+if f"with {vetted} vetted rule(s)" not in attacked.detail:
+    problems.append(f"the active run does not say what it ran: {attacked.detail!r}")
+if not any(
+    f.endpoint == "/echo" and f.param == "q" and f.cwe == "CWE-79" for f in attacked.findings
+):
+    problems.append(
+        "the parameter that is written back unescaped was not reported as cross-site "
+        "scripting under its own name: the vetted rules did not run, or not on what was handed"
+    )
+if sum(1 for m, p in methods if (m, p) == ("POST", "/form")) < 2:
+    problems.append("the form was not attacked: it was sent once, or not at all")
+if any(p == "/only-linked" for _m, p in methods):
+    problems.append("a page that was only linked was asked for: something spidered")
+unsent = sorted({m for m, _p in methods} & {"DELETE", "PUT", "TRACE"})
+if unsent:
+    problems.append(f"a method no vetted rule sends arrived: {unsent}")
+if attack_denials:
+    problems.append(f"the active run asked for something out of scope: {attack_denials[:5]}")
 
 print(f"scoped run: detail {scoped.detail!r}; incomplete {scoped.incomplete!r}")
 for path, headers in received:

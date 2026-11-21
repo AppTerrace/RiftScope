@@ -15,6 +15,7 @@ import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -111,6 +112,72 @@ def _fit_role(role: str) -> str:
     return ", ".join(kept) + ", …" if kept else _shorten(role, MAX_ROLE)
 
 
+# Where a field of a request body is: a property of a JSON document, or a
+# field of a form body. (A body whose fields are not known is one parameter
+# called "body", as it always was.)
+IN_BODY, IN_FORM = "body", "form"
+BODY_PLACES = frozenset({IN_BODY, IN_FORM})
+FIELD_TYPES = frozenset({"string", "integer", "number", "boolean", "array", "object"})
+MAX_BODY_FIELDS = 60
+MAX_BODY_DEPTH = 3
+MAX_ENUM = 20
+MAX_EXAMPLE = 200
+# A field whose value is nobody's to keep or to show: its example is not
+# stored, and a function that takes one is not sent a made-up one by a scan
+# that signs in (app/scanning/api_attacks.py).
+SECRET_FIELD = re.compile(
+    r"pass(?:word|wd|phrase)?|secret|token|api[_-]?key|authori[sz]ation|credential|"
+    r"\botp\b|\bpin\b|\bcvv\b|\bcvc\b|card[_-]?number|private[_-]?key|session",
+    re.I,
+)
+
+
+def _number(value: object) -> int | float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != value or value in (float("inf"), float("-inf")):  # NaN, infinities
+        return None
+    return value if abs(value) < 10**15 else None
+
+
+def _fit_field(p: dict, out: dict) -> None:
+    """What a body field carries beside its name: its type, the rules the
+    specification states for it, and a value it gives as an example — each
+    taken only in the shape it is used in, and bounded."""
+    kind = _scalar(p.get("type")).strip().lower()
+    if kind in FIELD_TYPES:
+        out["type"] = kind
+    for key in ("min", "max"):
+        number = _number(p.get(key))
+        if number is not None:
+            out[key] = number
+    for key in ("min_length", "max_length"):
+        length = p.get(key)
+        if isinstance(length, int) and not isinstance(length, bool) and 0 <= length <= 1_000_000:
+            out[key] = length
+    options = p.get("enum")
+    if isinstance(options, list):
+        kept = [
+            clean_text(_scalar(o))[:100] for o in options[:MAX_ENUM] if _scalar(o, "\0") != "\0"
+        ]
+        if kept:
+            out["enum"] = kept
+    fmt = clean_text(_scalar(p.get("format"))).strip().lower()[:30]
+    if fmt:
+        out["format"] = fmt
+    if SECRET_FIELD.search(out["name"]):
+        out["secret"] = True
+        return
+    example = p.get("example")
+    if isinstance(example, bool):
+        out["example"] = "true" if example else "false"
+    elif isinstance(example, (str, int, float)):
+        text = clean_text(str(example))
+        # A collection's variable ({{token}}) is a placeholder, not a value.
+        if text and len(text) <= MAX_EXAMPLE and "{{" not in text and not _CONTROL_RE.search(text):
+            out["example"] = text
+
+
 def _fit_params(params: list[dict]) -> list[dict]:
     out: list[dict] = []
     seen: set[tuple[str, str]] = set()
@@ -120,7 +187,10 @@ def _fit_params(params: list[dict]) -> list[dict]:
         if not name or (name, where) in seen:
             continue
         seen.add((name, where))
-        out.append({"name": name, "in": where, "required": bool(p.get("required"))})
+        fitted = {"name": name, "in": where, "required": bool(p.get("required"))}
+        if where in BODY_PLACES and not (where == IN_BODY and name == "body" and "type" not in p):
+            _fit_field(p, fitted)
+        out.append(fitted)
         if len(out) >= MAX_PARAMS:
             break
     return out
@@ -248,6 +318,156 @@ def _openapi_params(raw: list) -> list[dict]:
     return out
 
 
+_UNKNOWN_BODY = {"name": "body", "in": IN_BODY, "required": True}
+
+
+def _resolved(schema: object, doc: dict, seen: frozenset[str] = frozenset()) -> dict:
+    """A schema with its reference followed and its ``allOf`` parts taken
+    together — within the document only, a few steps deep, never in a ring."""
+    for _step in range(8):
+        if not isinstance(schema, dict):
+            return {}
+        ref = schema.get("$ref")
+        if not isinstance(ref, str):
+            break
+        if not ref.startswith("#/") or ref in seen or len(ref) > 300:
+            return {}
+        seen = seen | {ref}
+        node: object = doc
+        for part in ref[2:].split("/"):
+            part = part.replace("~1", "/").replace("~0", "~")
+            node = node.get(part) if isinstance(node, dict) else None
+        schema = node
+    if not isinstance(schema, dict):
+        return {}
+    parts = schema.get("allOf")
+    if isinstance(parts, list):
+        merged: dict = {k: v for k, v in schema.items() if k != "allOf"}
+        properties: dict = (
+            dict(merged.get("properties") or {})
+            if isinstance(merged.get("properties"), dict)
+            else {}
+        )
+        required = (
+            [r for r in merged.get("required") or [] if isinstance(r, str)]
+            if isinstance(merged.get("required"), list)
+            else []
+        )
+        for part in parts[:10]:
+            piece = _resolved(part, doc, seen)
+            if isinstance(piece.get("properties"), dict):
+                properties.update(piece["properties"])
+            if isinstance(piece.get("required"), list):
+                required += [r for r in piece["required"] if isinstance(r, str)]
+            merged.setdefault("type", piece.get("type"))
+        merged["properties"], merged["required"] = properties, required
+        return merged
+    return schema
+
+
+def _type_of(schema: dict) -> str:
+    kind = schema.get("type")
+    if isinstance(kind, list):  # ["string", "null"]
+        kind = next((k for k in kind if isinstance(k, str) and k != "null"), "")
+    kind = _scalar(kind).lower()
+    if kind in FIELD_TYPES:
+        return kind
+    if isinstance(schema.get("properties"), dict):
+        return "object"
+    return "string" if isinstance(schema.get("enum"), list) else ""
+
+
+def _schema_field(name: str, where: str, required: bool, schema: dict) -> dict:
+    """One field of a body as its schema states it."""
+    out: dict = {"name": name, "in": where, "required": required, "type": _type_of(schema)}
+    for ours, theirs in (
+        ("min", "minimum"),
+        ("max", "maximum"),
+        ("min_length", "minLength"),
+        ("max_length", "maxLength"),
+        ("enum", "enum"),
+        ("format", "format"),
+    ):
+        if theirs in schema:
+            out[ours] = schema[theirs]
+    for key in ("example", "default"):
+        if isinstance(schema.get(key), (str, int, float, bool)):
+            out["example"] = schema[key]
+            break
+    return out
+
+
+def _schema_fields(schema: object, doc: dict, where: str) -> list[dict]:
+    """The fields of a body whose schema is an object: its properties, and
+    those of the objects in it, named by their path (``user.email``). Empty
+    for a body that is not an object, or whose schema says nothing."""
+    out: list[dict] = []
+    # (schema, name so far, whether everything above is required, depth)
+    stack: list[tuple[dict, str, bool, int]] = [(_resolved(schema, doc), "", True, 0)]
+    while stack and len(out) < MAX_BODY_FIELDS:
+        node, prefix, needed, depth = stack.pop(0)
+        properties = node.get("properties")
+        if not isinstance(properties, dict):
+            continue
+        required = node.get("required")
+        required = [r for r in required if isinstance(r, str)] if isinstance(required, list) else []
+        for raw_name, raw in list(properties.items())[:MAX_BODY_FIELDS]:
+            name = _scalar(raw_name)
+            if not name or "." in name or len(out) >= MAX_BODY_FIELDS:
+                continue
+            prop = _resolved(raw, doc)
+            if prop.get("readOnly") is True:
+                continue  # the server's to write, not the caller's to send
+            must = needed and name in required
+            if _type_of(prop) == "object" and isinstance(prop.get("properties"), dict):
+                if depth + 1 < MAX_BODY_DEPTH and where == IN_BODY:
+                    stack.append((prop, f"{prefix}{name}.", must, depth + 1))
+                continue
+            if where == IN_FORM and prop.get("format") == "binary":
+                return []  # a file: the form is an upload, and not this module's
+            out.append(_schema_field(f"{prefix}{name}", where, must, prop))
+    return out
+
+
+def _openapi_body(op: dict, doc: dict, own: list) -> list[dict]:
+    """The fields of the body a function takes, where its specification says
+    what they are: an OpenAPI 3 ``requestBody`` as JSON or as a form, or the
+    ``body`` / ``formData`` parameters of Swagger 2. One parameter called
+    "body" where a body is taken and its fields are not stated."""
+    body = _resolved(op.get("requestBody"), doc)
+    if body:
+        content = body.get("content")
+        if isinstance(content, dict):
+            for media, raw in list(content.items())[:20]:
+                kind = _scalar(media).split(";")[0].strip().lower()
+                where = (
+                    IN_BODY
+                    if kind == "application/json" or kind.endswith("+json")
+                    else IN_FORM
+                    if kind == "application/x-www-form-urlencoded"
+                    else ""
+                )
+                if where and isinstance(raw, dict):
+                    fields = _schema_fields(raw.get("schema"), doc, where)
+                    if fields:
+                        return fields
+        return [dict(_UNKNOWN_BODY)]
+    fields = []
+    for p in own:
+        if not isinstance(p, dict):
+            continue
+        where = _scalar(p.get("in"))
+        if where == "body":  # Swagger 2: one parameter, its schema the body's
+            return _schema_fields(p.get("schema"), doc, IN_BODY) or [dict(_UNKNOWN_BODY)]
+        if where == "formData":
+            if _scalar(p.get("type")) == "file":
+                return [dict(_UNKNOWN_BODY)]
+            name = _scalar(p.get("name"))
+            if name and len(fields) < MAX_BODY_FIELDS:
+                fields.append(_schema_field(name, IN_FORM, p.get("required") is True, p))
+    return fields
+
+
 def _openapi_role(op: dict, doc: dict) -> str:
     security = op.get("security")
     if security is None:
@@ -283,9 +503,10 @@ def parse_openapi(doc: dict) -> list[ParsedFunction]:
             if not isinstance(op, dict):
                 continue
             own = op.get("parameters", []) if isinstance(op.get("parameters"), list) else []
-            params = _openapi_params(shared + own)
-            if op.get("requestBody"):
-                params.append({"name": "body", "in": "body", "required": True})
+            params = [
+                p for p in _openapi_params(shared + own) if p["in"] not in ("body", "formData")
+            ]
+            params += _openapi_body(op, doc, shared + own)
             summary = _scalar(op.get("summary"))
             name = _scalar(op.get("operationId")) or summary or f"{method.upper()} {path}"
             desc = (_scalar(op.get("description")) or summary).strip()
@@ -378,6 +599,78 @@ def _postman_url(url: object) -> tuple[str, list[dict]]:
     return path or "/", params
 
 
+MAX_RAW_BODY = 200_000
+
+
+def _json_fields(value: object, prefix: str = "", depth: int = 0) -> list[dict]:
+    """The fields of an example JSON body: each property with the type of
+    the value it was given, and that value as its example."""
+    out: list[dict] = []
+    if not isinstance(value, dict):
+        return out
+    for raw_name, held in list(value.items())[:MAX_BODY_FIELDS]:
+        name = _scalar(raw_name)
+        if not name or "." in name:
+            continue
+        if isinstance(held, dict):
+            if depth + 1 < MAX_BODY_DEPTH:
+                out += _json_fields(held, f"{prefix}{name}.", depth + 1)
+            continue
+        kind = (
+            "boolean"
+            if isinstance(held, bool)
+            else "integer"
+            if isinstance(held, int)
+            else "number"
+            if isinstance(held, float)
+            else "array"
+            if isinstance(held, list)
+            else "string"
+        )
+        field_: dict = {"name": f"{prefix}{name}", "in": IN_BODY, "required": False, "type": kind}
+        if isinstance(held, (str, int, float, bool)):
+            field_["example"] = held
+        out.append(field_)
+    return out[:MAX_BODY_FIELDS]
+
+
+def _postman_body(body: object) -> list[dict]:
+    """The fields of a request's body as a collection holds it: an example
+    JSON document, or the pairs of a form. A collection states no rules —
+    only what was sent once."""
+    if not isinstance(body, dict):
+        return []
+    mode = _scalar(body.get("mode"))
+    if mode == "raw":
+        raw = body.get("raw")
+        if not isinstance(raw, str) or not raw.strip():
+            return []
+        if len(raw) <= MAX_RAW_BODY and raw.lstrip()[:1] == "{":
+            try:
+                doc = json.loads(raw)
+            except (ValueError, RecursionError):
+                doc = None
+            fields = _json_fields(doc)
+            if fields:
+                return fields
+        return [dict(_UNKNOWN_BODY)]
+    if mode == "urlencoded":
+        pairs = body.get("urlencoded")
+        fields = [
+            {
+                "name": _scalar(pair.get("key")),
+                "in": IN_FORM,
+                "required": False,
+                "type": "string",
+                "example": _scalar(pair.get("value")),
+            }
+            for pair in (pairs if isinstance(pairs, list) else [])[:MAX_BODY_FIELDS]
+            if isinstance(pair, dict) and _scalar(pair.get("key")) and not pair.get("disabled")
+        ]
+        return fields or [dict(_UNKNOWN_BODY)]
+    return [dict(_UNKNOWN_BODY)] if mode in ("formdata", "file", "graphql") else []
+
+
 def parse_postman(doc: dict) -> list[ParsedFunction]:
     if not isinstance(doc.get("item"), list):
         raise SpecParseError("Postman collection has no 'item' list")
@@ -403,6 +696,7 @@ def parse_postman(doc: dict) -> list[ParsedFunction]:
                 continue
             method = (_scalar(req.get("method")) or "GET").upper()
             path, params = _postman_url(req.get("url"))
+            params = params + _postman_body(req.get("body"))
             name = _scalar(it.get("name")) or f"{method} {path}"
             desc = ""
             d = req.get("description") or it.get("description")
@@ -427,6 +721,156 @@ def parse_postman(doc: dict) -> list[ParsedFunction]:
         else:
             stack.pop()
     return out
+
+
+# ── A browser's recording (HAR 1.2) ──────────────────────────────────────────
+
+MAX_HAR_ENTRIES = 50_000
+_NUMBER_SEGMENT = re.compile(r"^\d{1,19}$")
+_UUID_SEGMENT = re.compile(r"^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
+_OPAQUE_SEGMENT = re.compile(r"^(?=.*\d)[0-9a-fA-F]{16,}$")
+# What a page is furnished with: files, not functions.
+_FURNITURE = re.compile(
+    r"\.(?:js|mjs|css|png|jpe?g|gif|svg|ico|woff2?|ttf|eot|otf|map|webp|avif|mp4|webm|mp3|"
+    r"wasm|pdf|zip)$",
+    re.I,
+)
+_SENT_SIGNED_IN = frozenset({"authorization", "cookie", "x-api-key", "x-auth-token"})
+
+
+def _templated(path: str) -> tuple[str, list[dict]]:
+    """A recorded path as the path of a function: a segment that names one
+    object — a number, a UUID, a long hexadecimal id — becomes a placeholder,
+    so that ``/orders/17`` and ``/orders/18`` are one function."""
+    segments: list[str] = []
+    params: list[dict] = []
+    for segment in path.split("/"):
+        kind = (
+            "id"
+            if _NUMBER_SEGMENT.match(segment)
+            else "uuid"
+            if _UUID_SEGMENT.match(segment)
+            else "key"
+            if _OPAQUE_SEGMENT.match(segment)
+            else ""
+        )
+        if not kind:
+            segments.append(segment)
+            continue
+        name = kind if not any(p["name"] == kind for p in params) else f"{kind}{len(params) + 1}"
+        params.append({"name": name, "in": "path", "required": True})
+        segments.append("{" + name + "}")
+    return "/".join(segments) or "/", params
+
+
+def _shape_only(fields: list[dict]) -> list[dict]:
+    """The fields of a recorded body without what was in them: a recording
+    holds what a person typed, and none of it is kept."""
+    return [{k: v for k, v in f.items() if k != "example"} for f in fields]
+
+
+def _har_body(post: object) -> list[dict]:
+    if not isinstance(post, dict):
+        return []
+    kind = _scalar(post.get("mimeType")).split(";")[0].strip().lower()
+    text = post.get("text")
+    if kind == "application/json" or kind.endswith("+json"):
+        if isinstance(text, str) and len(text) <= MAX_RAW_BODY and text.lstrip()[:1] == "{":
+            try:
+                doc = json.loads(text)
+            except (ValueError, RecursionError):
+                doc = None
+            fields = _shape_only(_json_fields(doc))
+            if fields:
+                return fields
+        return [dict(_UNKNOWN_BODY)]
+    if kind == "application/x-www-form-urlencoded":
+        pairs = post.get("params")
+        names = [
+            _scalar(p.get("name"))
+            for p in (pairs if isinstance(pairs, list) else [])
+            if isinstance(p, dict)
+        ]
+        if not names and isinstance(text, str) and len(text) <= MAX_RAW_BODY:
+            names = [pair.split("=", 1)[0] for pair in text.split("&")]
+        fields = [
+            {"name": name, "in": IN_FORM, "required": False, "type": "string"}
+            for name in dict.fromkeys(names[:MAX_BODY_FIELDS])
+            if name
+        ]
+        return fields or [dict(_UNKNOWN_BODY)]
+    return [dict(_UNKNOWN_BODY)] if kind or text else []
+
+
+def parse_har(doc: dict, host: str = "") -> list[ParsedFunction]:
+    """The functions a recording shows: one for each method and path the
+    browser asked ``host`` for (every host, when none is given), a path that
+    names an object taken as a placeholder. Kept of a request: its method,
+    its path, the names of its query parameters and of the fields of its
+    body, and whether it was sent signed in. Not kept: any value — of a
+    parameter, a field, a header or a cookie — and nothing of an answer."""
+    log = doc.get("log")
+    entries = log.get("entries") if isinstance(log, dict) else None
+    if not isinstance(entries, list):
+        raise SpecParseError("This recording has no 'log.entries' (expecting a HAR file)")
+    host = host.strip().lower()
+    found: dict[tuple[str, str], ParsedFunction] = {}
+    for entry in entries[:MAX_HAR_ENTRIES]:
+        request = entry.get("request") if isinstance(entry, dict) else None
+        if not isinstance(request, dict):
+            continue
+        method = _scalar(request.get("method")).upper()
+        if method.lower() not in HTTP_METHODS or method in ("OPTIONS", "HEAD"):
+            continue
+        try:
+            parts = urlsplit(_scalar(request.get("url")))
+            asked = (parts.hostname or "").lower()
+        except ValueError:
+            continue
+        if parts.scheme not in ("http", "https") or (host and asked != host):
+            continue
+        if _FURNITURE.search(parts.path) or len(parts.path) > MAX_PATH:
+            continue
+        path, params = _templated(parts.path or "/")
+        query = request.get("queryString")
+        names = [
+            _scalar(q.get("name"))
+            for q in (query if isinstance(query, list) else [])
+            if isinstance(q, dict)
+        ] or [pair.split("=", 1)[0] for pair in parts.query.split("&") if pair]
+        params += [{"name": n, "in": "query", "required": False} for n in names[:MAX_PARAMS] if n]
+        if method in ("POST", "PUT", "PATCH", "DELETE"):
+            params += _har_body(request.get("postData"))
+        headers = request.get("headers")
+        signed_in = any(
+            isinstance(h, dict) and _scalar(h.get("name")).lower() in _SENT_SIGNED_IN
+            for h in (headers if isinstance(headers, list) else [])[:200]
+        )
+        known = found.get((method, path))
+        if known is None:
+            if len(found) >= MAX_PARSED_FUNCTIONS:
+                continue
+            found[(method, path)] = ParsedFunction(
+                name=f"{method} {path}",
+                method=method,
+                path=path,
+                params=params,
+                role_required="authenticated" if signed_in else "",
+                data_sensitivity=infer_sensitivity(f"{path} {' '.join(p['name'] for p in params)}"),
+                business_rules="",
+                source_section="Recording",
+            )
+            continue
+        # The same function asked again: what this request names beside.
+        have = {(p["name"], p["in"]) for p in known.params}
+        stated = any(p["in"] in BODY_PLACES and p.get("type") for p in known.params)
+        for p in params:
+            if (p["name"], p["in"]) in have or (stated and p["in"] in BODY_PLACES):
+                continue
+            known.params.append(p)
+        if signed_in and not known.role_required:
+            known.role_required = "authenticated"
+    return list(found.values())
 
 
 # ── Prose: Markdown / DOCX / PDF ─────────────────────────────────────────────
@@ -657,11 +1101,22 @@ def _load_structured(text: str) -> dict | None:
 
 
 def detect_and_parse(
-    filename: str, content_type: str, data: bytes
+    filename: str, content_type: str, data: bytes, host: str = ""
 ) -> tuple[SpecFormat, list[ParsedFunction]]:
     """Detect the spec format from filename/content and parse it into functions,
-    each fitted to what the catalog stores and unique by (method, path)."""
-    fmt, parsed = _detect_and_parse(filename, content_type, data)
+    each fitted to what the catalog stores and unique by (method, path).
+    ``host``: the target's own, for a recording — which holds requests to
+    every site a page talked to, and only the target's are its functions."""
+    if (filename or "").lower().endswith(".har"):
+        try:
+            doc = json.loads(data)
+        except (ValueError, RecursionError) as e:
+            raise SpecParseError("This .har file is not a HAR recording (not JSON)") from e
+        if not isinstance(doc, dict):
+            raise SpecParseError("This .har file is not a HAR recording")
+        fmt, parsed = SpecFormat.HAR, parse_har(doc, host)
+    else:
+        fmt, parsed = _detect_and_parse(filename, content_type, data)
     out: list[ParsedFunction] = []
     seen: set[tuple[str, str]] = set()
     for raw in parsed:

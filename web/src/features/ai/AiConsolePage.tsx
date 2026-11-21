@@ -11,6 +11,7 @@ import {
   LibraryBig,
   Lock,
   Radar,
+  Route,
   ShieldAlert,
   Smartphone,
   ShieldCheck,
@@ -90,6 +91,7 @@ const AGENT_ICON: Record<AgentKind, typeof Bot> = {
   apk_review: Smartphone,
   compliance: ClipboardCheck,
   input_tests: TextCursorInput,
+  round_designer: Route,
 };
 
 const STATUS_META: Record<
@@ -453,6 +455,99 @@ function ProposedInputTests({ proposed }: { proposed: Record<string, unknown> })
   );
 }
 
+interface ProposedRoundFamily {
+  family: string;
+  title?: string;
+  does?: string;
+  effects?: string;
+  both_keys?: boolean;
+  tries?: number;
+  why?: string;
+}
+
+/** What the round designer proposes for a pentest's next round: families of
+ *  tests from a fixed list, with why, the pages and forms they go back to —
+ *  all found by the engine's own crawl — and what it leaves for a person.
+ *  Approving plans the round as a scan, which waits for approval itself. */
+function ProposedRound({ proposed }: { proposed: Record<string, unknown> }) {
+  const families = (Array.isArray(proposed.families) ? proposed.families : []) as ProposedRoundFamily[];
+  const pages = (Array.isArray(proposed.pages) ? proposed.pages : []) as { ref: string; path?: string; params?: string[] }[];
+  const forms = (Array.isArray(proposed.forms) ? proposed.forms : []) as { ref: string; method?: string; action?: string; fields?: string[] }[];
+  const left = (Array.isArray(proposed.left_for_person) ? proposed.left_for_person : []) as string[];
+  const cannot = (Array.isArray(proposed.not_available) ? proposed.not_available : []) as { family: string; title?: string; reason?: string }[];
+  const pathOf = (url?: string) => {
+    try {
+      const u = new URL(url ?? "");
+      return u.pathname + u.search;
+    } catch {
+      return url ?? "";
+    }
+  };
+  return (
+    <div className="space-y-2">
+      <ul aria-label="Proposed families of tests" className="divide-y divide-border rounded-[var(--radius-md)] border border-border">
+        {families.map((f) => (
+          <li key={f.family} className="space-y-0.5 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium text-fg">{f.title ?? f.family}</span>
+              {f.both_keys && (
+                <Badge tone="danger" mono>
+                  state-changing
+                </Badge>
+              )}
+              {(f.tries ?? 0) > 0 && <span className="font-mono text-2xs text-fg-subtle">run {f.tries}× before</span>}
+            </div>
+            {f.why && <p className="text-xs text-fg">{f.why}</p>}
+            {f.does && <p className="text-xs text-fg-muted">{f.does}.</p>}
+            {f.effects && <p className="text-xs text-fg-muted">What it does to the target: {f.effects}.</p>}
+          </li>
+        ))}
+      </ul>
+      {pages.length > 0 && (
+        <p className="text-xs text-fg-muted [overflow-wrap:anywhere]">
+          {proposed.pages_all ? "Every page the rounds found" : `${pages.length} of ${String(proposed.pages_total ?? pages.length)} pages`}
+          {": "}
+          <span className="font-mono">
+            {pages.slice(0, 12).map((p) => p.path).join(", ")}
+            {pages.length > 12 ? ` and ${pages.length - 12} more` : ""}
+          </span>
+        </p>
+      )}
+      {forms.length > 0 && (
+        <p className="text-xs text-fg-muted [overflow-wrap:anywhere]">
+          {proposed.forms_all ? "Every form the engine can test" : `${forms.length} of ${String(proposed.forms_total ?? forms.length)} forms`}
+          {": "}
+          <span className="font-mono">
+            {forms.slice(0, 12).map((f) => `${f.method} ${pathOf(f.action)}`).join(", ")}
+            {forms.length > 12 ? ` and ${forms.length - 12} more` : ""}
+          </span>
+        </p>
+      )}
+      {left.length > 0 && (
+        <div>
+          <p className="label-mono">Left for a person</p>
+          <ul aria-label="Left for a person" className="list-disc pl-4">
+            {left.map((x) => (
+              <li key={x} className="text-xs text-fg">
+                {x}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {cannot.length > 0 && (
+        <p className="text-xs text-fg-subtle [overflow-wrap:anywhere]">
+          Cannot run for this target now: {cannot.map((c) => `${c.title ?? c.family} (${c.reason})`).join("; ")}.
+        </p>
+      )}
+      <p className="text-xs text-fg-subtle">
+        The designer chooses from a fixed list; every address, parameter and value is the engine's own. Approving plans
+        this round as a scan, which waits for a person's approval before anything is sent.
+      </p>
+    </div>
+  );
+}
+
 interface ProposedControl {
   framework?: string;
   framework_label?: string;
@@ -653,7 +748,7 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
     onSuccess: (updated) => {
       qc.invalidateQueries({ queryKey: ["ai-proposals"] });
       // The applied change may touch findings/scans/resolutions — refresh broadly.
-      for (const key of [["findings"], ["scans"], ["resolutions"], ["ai-status"], ["ai-stats"]]) {
+      for (const key of [["findings"], ["scans"], ["resolutions"], ["ai-status"], ["ai-stats"], ["pentests"]]) {
         qc.invalidateQueries({ queryKey: key });
       }
       toast(
@@ -722,6 +817,7 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
           {p.agent === "spec" && <ProposedDispositions proposal={p} />}
           {p.agent === "compliance" && <ProposedControls proposed={p.proposed} />}
           {p.agent === "input_tests" && <ProposedInputTests proposed={p.proposed} />}
+          {p.agent === "round_designer" && <ProposedRound proposed={p.proposed} />}
           <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
             {Object.entries(p.proposed)
               .filter(
@@ -730,7 +826,8 @@ function ProposalRow({ proposal: p, canApprove }: { proposal: AiProposal; canApp
                   !(p.agent === "apk_review" && k === "findings") &&
                   !(p.agent === "spec" && k === "dispositions") &&
                   !(p.agent === "compliance" && (k === "controls" || k === "not_in_catalog")) &&
-                  !(p.agent === "input_tests" && k === "inputs"),
+                  !(p.agent === "input_tests" && k === "inputs") &&
+                  !(p.agent === "round_designer" && k !== "notes" && k !== "round"),
               )
               .map(([k, v]) => (
                 <div key={k} className={`min-w-0 ${isLongValue(v) ? "sm:col-span-2" : ""}`}>

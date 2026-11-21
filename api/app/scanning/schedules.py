@@ -48,7 +48,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from app import audit
+from app import audit, target_identities
 from app.config import get_settings
 from app.enums import NETWORK_TEST_CLASSES, ProjectStatus, ScanStatus, TestClass
 from app.gate import TargetNotActionable, assert_actionable
@@ -282,6 +282,7 @@ def planned(db: Session, sched: ScanSchedule) -> ScanPlan:
         port_scan=bool((sched.options or {}).get("port_scan")),
         ports=_ports_of(sched),
         oob_available=bool(oast_tokens.public_url()),
+        accounts=target_identities.all_for(db, sched.target_id),
         # Rendering the crawl's pages is an option of the recipe too.
         render=bool((sched.options or {}).get("render")),
         render_available=render.available(),

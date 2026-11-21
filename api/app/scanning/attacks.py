@@ -61,14 +61,14 @@ import html
 import re
 import secrets
 import weakref
-from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
 from app.scanning import forms, markup, reflection
 from app.scanning.actions import action_word
+from app.scanning.answers import Usual as _Usual
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
     EgressDenied,
@@ -234,6 +234,31 @@ def notes_for(client: ScopedHttpClient, test_class: DestructiveClass) -> list[st
     """What ``test_class`` has to say of this run beside its findings."""
     state = _RUNS.get(client)
     return list(state.notes.get(test_class.value, ())) if state is not None else []
+
+
+# The most places a class's coverage entry names: a run's allowance for every
+# class together is well under it.
+MAX_ASKED_PATHS = 200
+
+
+def asked_by(client: ScopedHttpClient, test_class: DestructiveClass) -> dict[str, list[str]]:
+    """Where ``test_class`` attacked in this run: per path, the parameters it
+    tried there, and "" where it took a form or a function as a whole. Read
+    off what the classes claimed (:meth:`RunState.claim`), whose keys are
+    (method, path) or (method, path, parameter) — a deployment's own function
+    claims nothing, and so says nothing here."""
+    state = _RUNS.get(client)
+    if state is None:
+        return {}
+    out: dict[str, set[str]] = {}
+    for allowance, keys in state.done.items():
+        if allowance.split(" ", 1)[0] != test_class.value:
+            continue
+        for key in keys:
+            if len(key) < 2:
+                continue
+            out.setdefault(str(key[1]), set()).add(str(key[2]) if len(key) > 2 else "")
+    return {path: sorted(names) for path, names in sorted(out.items())[:MAX_ASKED_PATHS]}
 
 
 # ── Sending ──────────────────────────────────────────────────────────────────
@@ -462,6 +487,19 @@ def _points(
     """The parameters of one page that are this class's to attack: those of
     its own address, of its forms and of the links it offers to its own site."""
     state = state_of(client)
+    for point in points_of(client, page_url, lambda text: state.note(test_class, text)):
+        if state.claim(test_class, (point.method, point.path, point.name), MAX_POINTS_PER_RUN):
+            yield point
+
+
+def points_of(
+    client: ScopedHttpClient, page_url: str, note: Callable[[str], None] | None = None
+) -> list[Point]:
+    """Every parameter of one page that may be attacked, whoever attacks it:
+    those of its own address, of its forms and of the links it offers to its
+    own site — without a login (brute force's), a form that sends a file
+    (the upload class's), a logout or an excluded path, and without anything
+    named for what sending it does (``note`` is told of each of those)."""
     page = _read(client, page_url)
     found: list[Point] = []
 
@@ -480,11 +518,11 @@ def _points(
             return
         word = _deletes(url, fields)
         if word is not None:
-            state.note(
-                test_class,
-                f'{urlsplit(target).path or "/"} is named for what sending it does ("{word}") '
-                "and was not attacked: each probe would do it again",
-            )
+            if note is not None:
+                note(
+                    f"{urlsplit(target).path or '/'} is named for what sending it does "
+                    f'("{word}") and was not attacked: each probe would do it again'
+                )
             return
         sent = {n for n, _v in fields}
         for name in names:
@@ -527,73 +565,39 @@ def _points(
             except ValueError:
                 continue
             add("GET", link, query, list(dict.fromkeys(n for n, _ in query)))
-    for point in found:
-        if state.claim(test_class, (point.method, point.path, point.name), MAX_POINTS_PER_RUN):
-            yield point
+    return found
 
 
-# ── Reading an answer against the page as it is ──────────────────────────────
+def requests_of(
+    client: ScopedHttpClient, page_urls: Sequence[str], limit: int
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """The requests the pages of a run offer an engine to attack — each page
+    as it is asked for, and each of its forms and links as a browser would
+    send it: (method, address, body), without repeats, ``limit`` at most.
+    And what was left out, in sentences. The same rules as the attack
+    classes keep (:func:`points_of`): what they leave alone, an engine is
+    not handed either."""
+    out: list[tuple[str, str, str]] = []
+    left: list[str] = []
+    seen: set[tuple[str, str, str]] = set()
 
-_PIECES = re.compile(r"(?<=>)|\n")
-# An API's answer is one line of JSON: its pieces are its members.
-_JSON_PIECES = re.compile(r"(?<=[,{\[])|(?=[}\]])|\n")
+    def add(method: str, url: str, body: str = "") -> None:
+        key = (method, url, body)
+        if key not in seen and len(out) < limit:
+            seen.add(key)
+            out.append(key)
 
-
-def _pieces(text: str) -> Counter[str]:
-    pieces = _JSON_PIECES if text.lstrip()[:1] in ("{", "[") else _PIECES
-    return Counter(p.strip() for p in pieces.split(text) if p.strip())
-
-
-def _written_back(body: str, sent: str, plain: str) -> str:
-    """``body`` with the value that was sent put back to what the page had
-    there, however the page wrote it out: a page that shows what was searched
-    for differs by that alone, and that is not the database answering."""
-    for form in {sent, html.escape(sent), html.escape(sent, quote=False), quote(sent)} | {
-        quote_plus(sent)
-    }:
-        if form and form != plain:
-            body = body.replace(form, plain)
-    return body
-
-
-@dataclass
-class _Usual:
-    """A page as it answers when nothing is attacked, read twice: what is the
-    same both times is the page, what differs is what it varies by itself."""
-
-    status: int
-    steady: Counter[str]
-    varies: int
-    elapsed_ms: int
-    text: str
-
-    @classmethod
-    def of(cls, first: ScopedResponse, second: ScopedResponse) -> _Usual | None:
-        if first.status != second.status:
-            return None
-        a, b = _pieces(first.text or ""), _pieces(second.text or "")
-        steady = a & b
-        if len(steady) < 2:
-            return None  # nothing that stays put to compare an answer with
-        varies = max(sum((a - steady).values()), sum((b - steady).values()))
-        return cls(
-            first.status,
-            steady,
-            varies,
-            max(first.elapsed_ms, second.elapsed_ms),
-            first.text or "",
-        )
-
-    def missing(self, resp: ScopedResponse, sent: str, plain: str) -> frozenset[str]:
-        """The pieces of the page that this answer lacks."""
-        got = _pieces(_written_back(resp.text or "", sent, plain))
-        return frozenset((self.steady - got).keys())
-
-    def same(self, resp: ScopedResponse, sent: str, plain: str) -> bool:
-        if resp.status != self.status:
-            return False
-        got = _pieces(_written_back(resp.text or "", sent, plain))
-        return not (self.steady - got) and sum((got - self.steady).values()) <= self.varies
+    for page_url in page_urls:
+        if client.would_skip(page_url) is not None or _deletes(page_url, []) is not None:
+            continue
+        add("GET", page_url)
+        for point in points_of(client, page_url, left.append):
+            sent = forms.encoded(list(point.fields), point.charset)
+            if point.method == "GET":
+                add("GET", f"{point.url}?{sent}" if sent else point.url)
+            else:
+                add("POST", point.url, sent)
+    return out, list(dict.fromkeys(left))
 
 
 def _number() -> int:

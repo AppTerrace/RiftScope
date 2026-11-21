@@ -8,7 +8,7 @@ import type { AiProposal } from "@/lib/types_ext";
 import { renderApp, stubApi } from "@/test/harness";
 import { PlanAgainButton } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
-import { InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
+import { FoundSpecification, InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
 
 const input = (over: Partial<ScanInput>): ScanInput => ({
   key: over.name ?? "k",
@@ -158,6 +158,24 @@ describe("scan detail · input tests", () => {
     expect(screen.getByText(/Put back after the tests/)).toHaveTextContent("/settings");
   });
 
+  it("says what the page's own script said of a value the server then took", () => {
+    const cases: InputTestCase[] = [
+      { key: "s", name: "seats", test: "script_required", method: "POST", action: "/api/booking", value: "(empty)", outcome: "accepted", why: "answered 201, as the valid submission was, unrefused", status: 201, page_says: "Between 1 and 8 seats" },
+      { key: "g", name: "guest", test: "script_too_long", method: "POST", action: "/api/booking", value: "", outcome: "not_sent", why: "the page was not seen to refuse this value: no rule to test" },
+    ];
+    renderApp(
+      <InputTestResults
+        scan={scanWith({ input_validation: { available: true, findings: 1, detail: "", cases } })}
+      />,
+    );
+    const rows = within(screen.getByRole("list", { name: "Input tests" })).getAllByRole("listitem");
+    expect(within(rows[0]!).getByText("Empty value, asked of the page")).toBeInTheDocument();
+    expect(rows[0]!).toHaveTextContent("the page itself refuses it: “Between 1 and 8 seats”");
+    // A value the page takes as well was never sent, and nothing is said of the page.
+    expect(within(rows[1]!).getByText("Not sent")).toBeInTheDocument();
+    expect(rows[1]!).not.toHaveTextContent("the page itself refuses it");
+  });
+
   it("shows the approver the fields, the POST forms, and every value that is the plan's own", () => {
     renderApp(
       <PlannedInputTests
@@ -190,6 +208,40 @@ describe("scan detail · input tests", () => {
     expect(screen.getByRole("note")).toHaveTextContent("is put back as its page first showed it once its tests are done");
     // Nothing a model had a say in reaches the target unseen.
     expect(screen.getByText(/coupon = “XYZ99” \(valid sample\); plan = “enterprise” \(Choice not offered\)/)).toBeInTheDocument();
+  });
+
+  it("names the fields a plan changes that a visitor could not, and what else it sends", () => {
+    renderApp(
+      <PlannedInputTests
+        plan={{
+          input_tests: {
+            forms: [
+              {
+                page: "https://shop.example/cart",
+                method: "POST",
+                action: "https://shop.example/cart",
+                form_tests: ["csrf"],
+                cases: [
+                  { key: "p", name: "unit_price", test: "hidden_changed" },
+                  { key: "r", name: "region", test: "disabled_sent" },
+                  { key: "a", name: "amount", test: "zero_amount" },
+                ],
+              },
+            ],
+            sweep: ["https://shop.example/cart", "https://shop.example/comments"],
+          },
+        }}
+      />,
+    );
+    const notes = screen.getAllByRole("note");
+    expect(notes).toHaveLength(2);
+    // The fields are named: whoever approves sees which price or state is put to the test.
+    expect(notes[1]).toHaveTextContent("2 fields the page keeps from its visitor are sent with another value");
+    expect(notes[1]).toHaveTextContent("unit_price, region");
+    expect(screen.getByText(/Hidden field changed/)).toBeInTheDocument();
+    expect(screen.getByText(/Zero amount/)).toBeInTheDocument();
+    expect(screen.getByText(/1 form is also sent as another site would send it/)).toBeInTheDocument();
+    expect(screen.getByText(/Afterwards up to 2 pages of the target are read once more/)).toBeInTheDocument();
   });
 
   it("says which tests a plan leaves out, and that the forms are kept for later", () => {
@@ -320,5 +372,33 @@ describe("scan detail · planning input tests again", () => {
     await vi.waitFor(() =>
       expect(asked).toEqual({ profile: "full", intensity: "active", destructive: true, input_tests_from: "s1" }),
     );
+  });
+});
+
+describe("scan detail · a specification the scan was served", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends it to the Function Catalog with one click, and says what became of it", async () => {
+    const calls = stubApi((method, path) =>
+      method === "POST" && path === "/scans/s1/found-spec/import" ? { id: "spec1", function_count: 7 } : undefined,
+    );
+    renderApp(
+      <FoundSpecification
+        scan={scanWith({ api_exposure: { available: true, findings: 1, detail: "", spec: "/openapi.json" } })}
+      />,
+      { permissions: ["scans:run"] },
+    );
+    expect(screen.getByText("/openapi.json")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Send to Function Catalog" }));
+    expect(await screen.findByText(/Its 7 function\(s\) are in the Function Catalog/)).toBeInTheDocument();
+    expect(calls).toContain("POST /scans/s1/found-spec/import");
+    expect(screen.queryByRole("button", { name: "Send to Function Catalog" })).not.toBeInTheDocument();
+  });
+
+  it("shows nothing for a scan that was served none", () => {
+    const { container } = renderApp(
+      <FoundSpecification scan={scanWith({ api_exposure: { available: true, findings: 0, detail: "" } })} />,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 });

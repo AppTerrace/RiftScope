@@ -9,6 +9,7 @@ from app.ai.agents.input_tests import InputTestsAgent
 from app.ai.agents.planner import PlannerAgent
 from app.ai.agents.remediation import RemediationAgent
 from app.ai.agents.reporter import ReporterAgent
+from app.ai.agents.rounds import RoundDesignerAgent
 from app.ai.agents.spec import SpecAgent
 from app.ai.agents.triage import TriageAgent
 from app.ai.types import AgentKind
@@ -22,6 +23,7 @@ REGISTRY: dict[AgentKind, Agent] = {
     AgentKind.APK_REVIEW: ApkReviewAgent(),
     AgentKind.COMPLIANCE: ComplianceAgent(),
     AgentKind.INPUT_TESTS: InputTestsAgent(),
+    AgentKind.ROUND_DESIGNER: RoundDesignerAgent(),
 }
 
 

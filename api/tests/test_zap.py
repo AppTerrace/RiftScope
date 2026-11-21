@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import time
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -692,3 +693,363 @@ def test_scan_engines_endpoint_says_whether_zap_can_run(client, make_user, login
     assert client.get("/api/system/scan-engines").json()["zap"] == {"available": False}
     monkeypatch.setattr(get_settings(), "zap_path", "sh")
     assert client.get("/api/system/scan-engines").json()["zap"] == {"available": True}
+
+
+# ── An active scan ───────────────────────────────────────────────────────────
+
+from app.scanning import zap_rules  # noqa: E402
+
+ATTACKED = zap.Active(
+    (
+        zap.Seed("GET", "https://app.example/item?id=1"),
+        zap.Seed("POST", "https://app.example/lookup", "host=localhost&csrf_token=t0k3n"),
+        zap.Seed("GET", "https://app.example/item?id=1"),  # said twice
+        zap.Seed("GET", "https://app.example/admin/users?id=1"),  # an excluded path
+        zap.Seed("GET", "https://other.example/item?id=1"),  # not the target
+        zap.Seed("DELETE", "https://app.example/item?id=1"),  # not a method it starts from
+    )
+)
+
+
+def test_only_vetted_rules_run_and_the_dangerous_ones_never() -> None:
+    vetted = [r.id for r in zap_rules.VETTED]
+    stored = [r.id for r in zap_rules.STORED_XSS]
+    assert len(set(vetted)) == len(vetted) and not set(vetted) & set(stored)
+    # What must never run is on no list that runs, whatever is switched on.
+    assert not set(zap_rules.NEVER) & {*vetted, *stored}
+    for never in (40044, 30001, 20015, 90028, 40043, 40046, 40041):
+        assert never in zap_rules.NEVER
+    # Every rule off, then the list on: a rule ZAP has and this does not name
+    # does not run.
+    policy = zap_rules.policy()
+    assert policy["defaultThreshold"] == "Off"
+    assert [r["id"] for r in policy["rules"]] == vetted
+    assert {r["threshold"] for r in policy["rules"]} == {"Medium"}
+    assert 40018 in vetted and 40012 in vetted and 90020 in vetted
+    # Persistent XSS leaves script on the target: only where it was switched on.
+    assert not {r["id"] for r in policy["rules"]} & set(stored)
+    assert [r["id"] for r in zap_rules.policy(True)["rules"]][-3:] == stored
+    assert zap_rules.is_active("40018") and zap_rules.is_active("6-2")
+    assert not zap_rules.is_active("10038") and not zap_rules.is_active("x-1")
+
+
+def test_an_active_plan_attacks_what_it_is_handed_and_nothing_it_finds() -> None:
+    plan = zap.build_plan(
+        "https://app.example/",
+        report_dir="/work",
+        limit=1800,
+        excluded_paths=("/admin/",),
+        auth_headers={"Cookie": "sid=abc"},
+        active=ATTACKED,
+    )
+    kinds = [job["type"] for job in plan["jobs"]]
+    assert kinds == [
+        "passiveScan-config",
+        "replacer",
+        "requestor",
+        "requestor",
+        "activeScan-config",
+        "activeScan",
+        "passiveScan-wait",
+        "report",
+    ]
+    assert "spider" not in kinds
+    requested = [job["requests"][0] for job in plan["jobs"] if job["type"] == "requestor"]
+    assert requested == [
+        {"url": "https://app.example/item?id=1", "method": "GET"},
+        {
+            "url": "https://app.example/lookup",
+            "method": "POST",
+            "headers": ["Content-Type:application/x-www-form-urlencoded"],
+            "data": "host=localhost&csrf_token=t0k3n",
+        },
+    ]
+    config = plan["jobs"][kinds.index("activeScan-config")]
+    vectors = config["inputVectors"]
+    # Values are written into parameters — not where the session is.
+    assert vectors["urlQueryStringAndDataDrivenNodes"]["enabled"] is True
+    assert vectors["postData"]["enabled"] is True
+    assert vectors["httpHeaders"]["enabled"] is False
+    assert vectors["cookieData"]["enabled"] is False and vectors["urlPath"] is False
+    assert config["excludePaths"] == ["https?://[^/]+/admin/.*"]
+    scan = plan["jobs"][kinds.index("activeScan")]
+    assert scan["parameters"]["context"] == zap.CONTEXT
+    assert scan["parameters"]["addQueryParam"] is False
+    assert scan["policyDefinition"] == zap_rules.policy()
+    # It ends inside its limit, with time left for the report.
+    minutes = scan["parameters"]["maxScanDurationInMins"]
+    wait = plan["jobs"][kinds.index("passiveScan-wait")]["parameters"]["maxDuration"]
+    assert (minutes + wait) * 60 < 1800 and scan["parameters"]["maxRuleDurationInMins"] < minutes
+    # The same plan without the attack is the passive one, as before.
+    passive = zap.build_plan("https://app.example/", report_dir="/work", limit=900)
+    assert "activeScan" not in [job["type"] for job in passive["jobs"]]
+
+
+def test_what_an_active_rule_found_is_a_finding_per_place_under_the_parameters_name() -> None:
+    report = {
+        "site": [
+            {
+                "@name": "https://app.example",
+                "alerts": [
+                    {
+                        "pluginid": "40018",
+                        "alertRef": "40018",
+                        "name": "SQL Injection",
+                        "riskcode": "3",
+                        "confidence": "2",
+                        "cweid": "89",
+                        "desc": "<p>SQL injection may be possible.</p>",
+                        "solution": "<p>Use prepared statements.</p>",
+                        "instances": [
+                            {
+                                "uri": "https://app.example/item?id=1+AND+1%3D1",
+                                "method": "GET",
+                                "param": "id",
+                                "attack": "1 AND 1=1 -- ",
+                                "evidence": "",
+                            },
+                            {
+                                "uri": "https://app.example/lookup",
+                                "method": "POST",
+                                "param": "host",
+                                "attack": "localhost' OR '1'='1",
+                            },
+                        ],
+                    },
+                    {
+                        "pluginid": "10038",
+                        "alertRef": "10038",
+                        "name": "Content Security Policy (CSP) Header Not Set",
+                        "riskcode": "2",
+                        "confidence": "3",
+                        "cweid": "693",
+                        "instances": [
+                            {"uri": "https://app.example/", "method": "GET"},
+                            {"uri": "https://app.example/item?id=1", "method": "GET"},
+                        ],
+                    },
+                ],
+            }
+        ]
+    }
+    found = zap.parse_report(json.dumps(report), "https://app.example")
+    by = {(f.endpoint, f.param): f for f in found}
+    # Where a built-in class files the same weakness: its path and parameter.
+    item = by[("/item", "id")]
+    assert item.cwe == "CWE-89" and item.severity == Severity.HIGH
+    assert item.title == "SQL Injection: parameter 'id'" and "sent: 1 AND 1=1" in item.evidence
+    assert by[("/lookup", "host")].evidence.startswith("POST https://app.example/lookup [host]")
+    # A passive rule stays one finding with every page it fired on.
+    [passive] = [f for f in found if f.param == "zap-10038"]
+    assert passive.endpoint == "/" and len(found) == 3
+
+
+def test_an_active_run_needs_the_authorization_and_says_what_it_attacked(
+    tmp_path, monkeypatch
+) -> None:
+    (tmp_path / "report.json").write_text(json.dumps(REPORT))
+    _stand_in(tmp_path, monkeypatch, f'cp "{tmp_path}/report.json" "./{zap.REPORT_NAME}.json"\n')
+    held = ZapEngine().run("https://app.example", PROXY, timeout=1800, active=ATTACKED)
+    assert held.findings == [] and held.incomplete == "the active scan was not run"
+    assert not (tmp_path / "plan.yaml").exists()  # ZAP was not started
+
+    result = ZapEngine().run(
+        "https://app.example",
+        PROXY,
+        timeout=1800,
+        active=ATTACKED,
+        allow_unsafe_methods=True,
+        excluded_paths=("/admin/",),
+    )
+    plan = yaml.safe_load((tmp_path / "plan.yaml").read_text())
+    assert "activeScan" in [job["type"] for job in plan["jobs"]]
+    assert (
+        result.detail == f"active scan of 2 request(s) with {len(zap_rules.VETTED)} vetted rule(s)"
+    )
+    assert result.incomplete == ""
+
+
+def test_the_plan_of_an_active_scan_needs_both_keys_and_says_what_zap_will_do() -> None:
+    asked = {"use_zap": True, "zap_available": True, "zap_active": True}
+    # Without the destructive authorization ZAP reads, and does not attack.
+    without = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, _target(), **asked)
+    assert "zap_active" not in without.as_dict()
+    assert any("no attack requests are sent" in n for n in without.notes)
+
+    plan = build_plan(ScanProfile.FULL, ScanIntensity.ACTIVE, _target(), destructive=True, **asked)
+    frozen = plan.as_dict()
+    assert frozen["zap_active"] is True and frozen["zap_active_stored_xss"] is False
+    assert frozen["zap_active_rules"] == [r.id for r in zap_rules.VETTED]
+    assert frozen["zap_timeout_seconds"] == 1800
+    notes = "\n".join(n for n in plan.notes if n.startswith("ZAP:"))
+    assert "an ACTIVE scan — ZAP sends attack requests" in notes
+    assert "its spider does not run" in notes and "only vetted rules run" in notes
+    assert "Persistent cross-site scripting is not among them" in notes
+    assert "the scope proxy sees which host ZAP talks to, not which path" in notes
+
+    switched = build_plan(
+        ScanProfile.FULL,
+        ScanIntensity.ACTIVE,
+        _target(),
+        destructive=True,
+        settings=ScanSettings(zap_active_stored_xss=True, zap_active_timeout_seconds=600),
+        **asked,
+    )
+    frozen = switched.as_dict()
+    assert frozen["zap_active_stored_xss"] is True and 40014 in frozen["zap_active_rules"]
+    assert frozen["zap_timeout_seconds"] == 600
+    assert any("Persistent cross-site scripting IS among the rules" in n for n in switched.notes)
+
+
+def test_zap_is_handed_what_the_attack_classes_would_attack_and_no_more() -> None:
+    from app.scanning import attacks
+    from tests.attack_target import serving
+    from tests.test_attacks import _client
+
+    with serving() as shop:
+        base = f"http://127.0.0.1:{shop.port}"
+        client = _client()
+        handed, left = attacks.requests_of(client, [base + "/"], 150)
+        gets = {u.replace(base, "") for m, u, _b in handed if m == "GET"}
+        posts = {u.replace(base, ""): b for m, u, b in handed if m == "POST"}
+        # The page, its links with a query, its GET forms as a browser sends them…
+        assert "/" in gets and "/item?id=1" in gets
+        assert any(u.startswith("/search?q=app") for u in gets)
+        # …and its POST forms, with the values the page has in them.
+        assert "host=localhost" in posts["/lookup"] and "csrf_token=t0k3n" in posts["/lookup"]
+        # Not a form named for what it does, not an upload, not a login.
+        assert "/account/delete" not in posts and "/upload" not in posts
+        assert not any("/login" in u for _m, u, _b in handed)
+        assert any('"delete"' in said for said in left)
+        # Nothing was sent to learn this but GETs of the pages.
+        assert {r.method for r in client.records} == {"GET"}
+        few, _left = attacks.requests_of(client, [base + "/"], 3)
+        assert len(few) == 3
+
+
+def test_a_scan_with_both_keys_has_zap_attack_what_the_run_found(
+    client, make_user, login, make_project, db, monkeypatch
+) -> None:
+    """Planned, approved and run: ZAP is given the requests of the run's own
+    pages, a finding of its at a place a built-in class also found is that
+    same finding, and without both keys the request is refused by name."""
+    from app.rbac import Role
+    from app.scanning import runner
+    from tests.attack_target import serving
+    from tests.test_destructive import _destructive_target, _wait
+
+    given: dict = {}
+
+    class _Zap:
+        engine = ScanEngine.ZAP
+
+        def is_available(self) -> bool:
+            return True
+
+        def run(self, base_url, proxy_url, **kwargs):
+            given.update(kwargs)
+            report = {
+                "site": [
+                    {
+                        "@name": base_url,
+                        "alerts": [
+                            {
+                                "pluginid": "40018",
+                                "alertRef": "40018",
+                                "name": "SQL Injection",
+                                "riskcode": "3",
+                                "confidence": "2",
+                                "cweid": "89",
+                                "desc": "<p>SQL injection may be possible.</p>",
+                                "instances": [
+                                    {
+                                        "uri": f"{base_url}/item?id=1",
+                                        "method": "GET",
+                                        "param": "id",
+                                        "attack": "1 AND 1=1 -- ",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ]
+            }
+            return engines.EngineResult(
+                ScanEngine.ZAP,
+                True,
+                zap.parse_report(json.dumps(report), base_url),
+                "active scan of 9 request(s) with 52 vetted rule(s)",
+            )
+
+    monkeypatch.setitem(runner.ENGINES, ScanEngine.ZAP, _Zap())
+    monkeypatch.setattr(get_settings(), "zap_path", "sh")  # "installed", for the plan
+    with serving() as shop:
+        target = _destructive_target(db, make_project, shop.port, granted=True)
+        login(make_user(Role.LEAD))
+        body = {
+            "profile": "full",
+            "intensity": "active",
+            "use_zap": True,
+            "zap_active": True,
+            "checks": ["security_headers"],
+            "rate_per_second": 50,
+        }
+        # Asked for by name without the scan's own key: refused, not turned
+        # into a passive scan.
+        r = client.post(f"/api/targets/{target.id}/scans", json=body)
+        assert r.status_code == 422 and "needs ZAP in the plan and the destructive" in r.text
+        r = client.post(
+            f"/api/targets/{target.id}/scans", json={**body, "destructive": True, "use_zap": False}
+        )
+        assert r.status_code == 422
+
+        r = client.post(f"/api/targets/{target.id}/scans", json={**body, "destructive": True})
+        assert r.status_code == 201, r.text
+        scan = r.json()
+        assert scan["plan"]["zap_active"] is True
+        assert scan["plan"]["zap_active_rules"] == [x.id for x in zap_rules.VETTED]
+        assert any("an ACTIVE scan" in n for n in scan["plan"]["notes"])
+        assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
+        done = _wait(client, scan["id"], seconds=180)
+        assert done["status"] == "completed", done
+
+        attacked = given["active"]
+        assert given["allow_unsafe_methods"] is True and attacked.stored_xss is False
+        seeds = {(s.method, urlsplit(s.url).path or "/") for s in attacked.seeds}
+        assert {("GET", "/"), ("GET", "/item"), ("POST", "/lookup")} <= seeds
+        assert ("POST", "/account/delete") not in seeds and ("POST", "/upload") not in seeds
+        assert not any("/login" in s.url for s in attacked.seeds)
+        entry = done["engines"]["zap"]
+        assert "active scan of 9 request(s)" in entry["detail"]
+        assert "named for what sending them does were not handed to ZAP" in entry["detail"]
+        assert {"/", "/item", "/lookup"} <= set(entry["attacked"])
+
+        # ZAP's SQL injection at /item?id is the one the built-in class filed.
+        findings = client.get(f"/api/targets/{target.id}/findings").json()
+        at_item = [f for f in findings if f["endpoint"] == "/item" and f["cwe"] == "CWE-89"]
+        assert len(at_item) == 1 and at_item[0]["param"] == "id"
+
+
+def test_what_an_attack_found_is_looked_for_again_only_by_an_attack_at_that_place() -> None:
+    from types import SimpleNamespace
+
+    from app import findings_scope
+
+    assert zap.was_attack("id") and zap.was_attack("zap-40035") and not zap.was_attack("zap-10038")
+
+    def looked(plan: dict, entry: dict, endpoint: str, param: str) -> bool:
+        scan = SimpleNamespace(plan=plan)
+        finding = SimpleNamespace(endpoint=endpoint, param=param)
+        return findings_scope._zap_looked(scan, entry, finding)  # type: ignore[arg-type]
+
+    # A run in which ZAP only read says nothing of what an attack found…
+    assert not looked({}, {}, "/item", "id")
+    # …and everything of what reading found, as it always did.
+    assert looked({}, {}, "/", "zap-10038")
+    # A run in which ZAP attacked saw what it was handed, and nothing beside.
+    attacked = {"zap_active": True}
+    entry = {"attacked": ["/", "/item", "/lookup"]}
+    assert looked(attacked, entry, "/item", "id") and looked(attacked, entry, "/", "zap-10038")
+    assert not looked(attacked, entry, "/quiet-item", "id")
+    assert not looked(attacked, entry, "/about", "zap-10038")
+    assert not looked(attacked, {}, "/item", "id")  # a run that did not say where it went

@@ -31,7 +31,15 @@ from app.reporting import theme
 from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
 from app.reporting.html_css import stylesheet
-from app.reporting.i18n import closure_summary, confirmed_count, sev_label, status_label, t
+from app.reporting.i18n import (
+    closure_summary,
+    confirmed_count,
+    method_text,
+    round_line,
+    sev_label,
+    status_label,
+    t,
+)
 from app.reporting.theme import SEV_COLOR, SEV_ORDER, SEVERITY, STATUS, STATUS_ORDER
 
 # Rating scale, left to right: least to most severe, and the ramp step each uses.
@@ -718,7 +726,7 @@ def _coverage(dataset: dict, lang: str) -> str:
         f"<th class='num'>{_e(t(lang, 'cov.findings'))}</th><th>{_e(t(lang, 'cov.open'))}</th>"
     )
     return (
-        f'<div class="scope"><p class="method">{_e(t(lang, "method.text"))}</p>'
+        f'<div class="scope"><p class="method">{_e(method_text(dataset, lang))}</p>'
         f'<div class="facts">{facts_html}</div></div>'
         f'<div class="tw"><table class="tbl tg"><thead><tr>{head}</tr></thead>'
         f"<tbody>{rows}</tbody></table></div>"
@@ -789,6 +797,85 @@ def _compliance(dataset: dict, lang: str, num: str) -> str:
         + _sec(num, t(lang, "sec.compliance"), _plural(lang, len(rows), "n.control"))
         + f'<p class="note">{_e(t(lang, "compliance.text"))}</p>'
         + tables
+    )
+
+
+def _methodology_basis(row: dict, lang: str) -> str:
+    """What a row's status rests on: the checks that ran, a person's mark,
+    the findings, and what is left for a person."""
+    parts: list[str] = []
+    if row["tested_by"]:
+        checks = ", ".join(_pretty(k).lower() for k in row["tested_by"])
+        parts.append(_e(t(lang, "mth.tested_by", checks=checks)))
+    mark = row.get("mark")
+    if mark and mark["status"] == "tested":
+        who = mark["by"] or "—"
+        if mark["at"]:
+            who += f", {_fmt_dt(mark['at'])}"
+        parts.append(_e(t(lang, "mth.by_hand", who=who)))
+    if mark and mark["note"]:
+        parts.append(_e(mark["note"]))
+    if row["refs"]:
+        more = row["finding_count"] - len(row["refs"])
+        refs = ", ".join(row["refs"]) + (f" +{more}" if more > 0 else "")
+        parts.append(_e(t(lang, "mth.findings", refs=refs)))
+    if row["left"] and row["status"] != "not_applicable":
+        parts.append(f'<span class="muted">{_e(t(lang, "mth.left", text=row["left"]))}</span>')
+    return "<br>".join(parts) or "—"
+
+
+def _methodology(dataset: dict, lang: str, num: str) -> str:
+    """The coverage matrix: per target, every test case of the method with
+    where the target stands on it. Absent from a report with no target the
+    method applies to (a mobile app, a network range)."""
+    targets = dataset.get("methodology") or []
+    if not targets:
+        return ""
+    head = (
+        f"<th>{_e(t(lang, 'mth.id'))}</th><th>{_e(t(lang, 'mth.case'))}</th>"
+        f"<th>{_e(t(lang, 'mth.status'))}</th><th>{_e(t(lang, 'mth.basis'))}</th>"
+    )
+    cards = ""
+    for target in targets:
+        rows = ""
+        area = None
+        for row in target["items"]:
+            if row["area"] != area:
+                area = row["area"]
+                rows += f'<tr class="sum"><td colspan="4">{_e(row["area_title"])}</td></tr>'
+            colour = theme.METHOD_STATUS.get(row["status"], theme.MUTED)
+            rows += (
+                f'<tr><td class="edge ref" style="border-left-color:{colour}">{_e(row["id"])}</td>'
+                f'<td class="t">{_e(row["title"])}</td>'
+                f'<td style="white-space:nowrap"><span class="st">'
+                f'<i style="background:{colour}"></i>{_e(row["status_label"])}</span></td>'
+                f'<td class="loc">{_methodology_basis(row, lang)}</td></tr>'
+            )
+        n = target["summary"]
+        line = t(
+            lang,
+            "mth.summary",
+            tested=n["tested"] + n["by_hand"],
+            partly=n["partly"],
+            finding=n["finding"],
+            open=n["not_tested"] + n["person"] + n["incomplete"],
+        )
+        rounds = "".join(
+            f'<p class="note">{_e(round_line(lang, r, _fmt_dt(r["at"])))}</p>'
+            for r in target.get("rounds") or []
+        )
+        cards += (
+            f'<div class="card cmp"><div class="card-h"><h3>{_e(target["hostname"])}</h3>'
+            f'<span class="small">{_e(line)}</span></div>{rounds}'
+            f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
+            f"<tbody>{rows}</tbody></table></div></div>"
+        )
+    cases = sum(t_["summary"]["total"] for t_ in targets)
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.test_coverage"), _plural(lang, cases, "n.case"))
+        + f'<p class="note">{_e(t(lang, "mth.text"))}</p>'
+        + cards
     )
 
 
@@ -1109,6 +1196,14 @@ def _technical(dataset: dict, lang: str) -> str:
                 _plural(lang, len(dataset["compliance_summary"]), "n.control"),
             )
         )
+    if dataset.get("methodology"):
+        toc.append(
+            (
+                "D",
+                t(lang, "sec.test_coverage"),
+                _plural(lang, sum(m["summary"]["total"] for m in dataset["methodology"]), "n.case"),
+            )
+        )
     details = "".join(_finding_detail(f, lang) for f in dataset["findings"]) or (
         f'<p class="muted">{_e(t(lang, "exec.clean"))}</p>'
     )
@@ -1130,6 +1225,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + _not_observed(dataset, lang, "A")
         + _definitions(lang, "B")
         + _compliance(dataset, lang, "C")
+        + _methodology(dataset, lang, "D")
         + "</section></main>"
     )
 

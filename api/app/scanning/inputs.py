@@ -13,7 +13,10 @@ plan names (app/scanning/input_tests.py).
 
 Nothing here sends anything, and no value is kept: what a page pre-fills (a
 hidden field's token, a default) is not in the inventory, only that the field
-is there. Every word in it — a label, a placeholder, a pattern, an option —
+is there — and, for a field the page keeps from its visitor, what kind of
+thing it holds (``value_shape``: a number, a word, something made by a
+generator, nothing), which says whether changing it would ask anything.
+Every word in it — a label, a placeholder, a pattern, an option —
 was written by the target's pages: it is data, never an instruction, and the
 designer is given it fenced as such.
 
@@ -21,16 +24,20 @@ How an input can be tested is in ``submit``:
 
   - ``http``: a named control of a form that sends to the target, which the
     engine can send itself, field by field, as a browser would;
-  - ``script``: a control with no form, no name, in a form that only the
-    browser showed and that names no address, or in a ``method="dialog"``
-    form — what is typed is sent by the page's own script (or not at all),
-    which the engine does not drive;
+  - ``script``: a control with no form, no name, in a form that names no
+    address and that only the browser showed or that a script of the page
+    listens to for being submitted, or in a ``method="dialog"``
+    form — what is typed is sent by the page's own script (or not at all).
+    The engine sends such a form only where the scan's browser has shown it
+    what the script sends (app/scanning/script_forms.py), and only for a
+    named control in a form;
   - ``elsewhere``: a form that sends to another site, which is out of scope.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -87,6 +94,11 @@ class InputEntry:
     autocomplete: str = ""
     inputmode: str = ""
     options: list[str] = field(default_factory=list)
+    # For a field the page keeps from its visitor (hidden, read-only,
+    # disabled): the kind of value its page wrote there (:func:`value_shape`)
+    # — never the value. "" where it was not read (a field only a browser
+    # showed), and for every field that is the visitor's to fill in.
+    value_shape: str = ""
     # Where it was read: "html", "browser", or both.
     source: str = "html"
     pages: int = 1  # how many of the crawl's pages showed it
@@ -163,6 +175,9 @@ class Inventory:
         self._entries: dict[str, InputEntry] = {}
         # Per input, the pages that showed it (to count them once each).
         self._pages: dict[str, set[str]] = {}
+        # The inputs of forms that name no address and that a browser saw a
+        # script of their page listen to: that script's to send.
+        self._handled: set[str] = set()
         self.truncated = False
 
     # ── results ──────────────────────────────────────────────────────────────
@@ -220,7 +235,13 @@ class Inventory:
                 # A form that names no address and that only the browser
                 # showed is, as often as not, sent by the page's script.
                 sendable = bool(form.get("has_action")) and named != _DIALOG
-            self._add(page_url, fields, method, action, "browser", sendable)
+                # …and one that names none and that a script of the page
+                # listens to for being submitted is that script's to send,
+                # whatever the page's HTML made it look like.
+                handled = not form.get("has_action") and form.get("handled") is True
+            else:
+                handled = False
+            self._add(page_url, fields, method, action, "browser", sendable, handled)
 
     def _add(
         self,
@@ -230,11 +251,14 @@ class Inventory:
         action: str,
         source: str,
         sendable: bool,
+        handled: bool = False,
     ) -> None:
         name = fields["name"]
         key = input_key(
             method, action, name, page_url, fields["tag"], fields["kind"], fields.get("id", "")
         )
+        if handled:
+            self._handled.add(key)
         page_path = urlsplit(page_url).path or "/"
         known = self._entries.get(key)
         if known is not None:
@@ -246,14 +270,17 @@ class Inventory:
                 known.source = f"{known.source}+{source}"
             # What one reading lacks, the other may have: a browser knows
             # whether a field is shown, and the label a script attached.
-            for attr in ("label", "placeholder"):
+            for attr in ("label", "placeholder", "value_shape"):
                 if not getattr(known, attr) and fields.get(attr):
                     setattr(known, attr, fields[attr])
             # A browser's word on whether it is shown is the better one; the
             # HTML's "no" stands until a browser says otherwise.
             if fields.get("visible") is not None and (source == "browser" or known.visible is None):
                 known.visible = fields["visible"]
-            if sendable and name and known.submit == SUBMIT_SCRIPT and action:
+            if key in self._handled:
+                if known.submit == SUBMIT_HTTP:
+                    known.submit = SUBMIT_SCRIPT
+            elif sendable and name and known.submit == SUBMIT_SCRIPT and action:
                 known.submit = _submit(self._origin, action, name, True)
             return
         if len(self._entries) >= self._limit:
@@ -264,7 +291,7 @@ class Inventory:
             page=page_url,
             form_method=method,
             form_action=action,
-            submit=_submit(self._origin, action, name, sendable),
+            submit=_submit(self._origin, action, name, sendable and key not in self._handled),
             source=source,
             **fields,
         )
@@ -280,6 +307,39 @@ def _submit(origin: tuple[str, str, int] | None, action: str, name: str, sendabl
     if _origin(action) != origin:
         return SUBMIT_ELSEWHERE
     return SUBMIT_HTTP if sendable else SUBMIT_SCRIPT
+
+
+EMPTY, NUMBER, WORD, GENERATED = "empty", "number", "word", "generated"
+_A_NUMBER = re.compile(r"-?\d{1,9}(?:\.\d{1,6})?")
+_HEX = re.compile(r"[0-9a-fA-F-]+")
+
+
+def value_shape(value: str) -> str:
+    """What kind of thing ``value`` is, for a field the page fills in itself:
+    nothing, a number, a word — or something long, or mixed of letters and
+    digits as a generator makes it (a token, a key, an identifier, whatever
+    the field is called). The first three are what a page decides; the last
+    is what it was handed."""
+    v = value.strip()
+    if not v:
+        return EMPTY
+    if len(v) > 64 or any(ord(c) < 32 for c in v):
+        return GENERATED
+    if _A_NUMBER.fullmatch(v):
+        return NUMBER
+    if len(v) >= 16 and " " not in v:
+        letters = sum(1 for c in v if c.isalpha())
+        digits = sum(1 for c in v if c.isdigit())
+        # Hexadecimal of that length, or letters and digits mixed.
+        if _HEX.fullmatch(v) or (digits >= 3 and letters >= 3):
+            return GENERATED
+    return WORD if len(v) <= 40 else GENERATED
+
+
+def kept_from_visitor(control: Any) -> bool:
+    """Whether a control's value is the page's to write: a hidden one, a
+    read-only one, one the page disables."""
+    return bool(control.kind == "hidden" or control.readonly or control.disabled)
 
 
 def _from_control(control: markup.Control) -> dict[str, Any]:
@@ -304,6 +364,7 @@ def _from_control(control: markup.Control) -> dict[str, Any]:
         "autocomplete": control.autocomplete,
         "inputmode": control.inputmode,
         "options": list(control.options),
+        "value_shape": value_shape(control.value) if kept_from_visitor(control) else "",
     }
 
 
@@ -347,7 +408,7 @@ _TEXT_FIELDS = (
     ("key", 64), ("page", 2048), ("name", 100), ("tag", 16), ("kind", 30), ("id", 100),
     ("form_method", 8), ("form_action", 2048), ("submit", 16), ("label", 120),
     ("placeholder", 120), ("pattern", 200), ("min", 40), ("max", 40), ("step", 40),
-    ("autocomplete", 60), ("inputmode", 30), ("source", 20),
+    ("autocomplete", 60), ("inputmode", 30), ("source", 20), ("value_shape", 12),
 )  # fmt: skip
 
 

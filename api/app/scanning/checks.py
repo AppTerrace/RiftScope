@@ -24,6 +24,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsp
 from app import secret_patterns
 from app.enums import Confidence, Severity, TestClass
 from app.scanning import (
+    access_matrix,
     active_probes,
     graphql_check,
     input_tests,
@@ -31,6 +32,7 @@ from app.scanning import (
     markup,
     netscan,
     reflection,
+    session_checks,
 )
 from app.scanning.actions import action_word
 from app.scanning.auth import split_set_cookie
@@ -143,6 +145,10 @@ class CheckContext:
     input_asked: dict = dc_field(default_factory=dict, compare=False)
     # The forms whose page's own values were sent again after their tests.
     input_put_back: list = dc_field(default_factory=list, compare=False)
+    # The machine-readable description of its API the target served the
+    # API-exposure check (``{"path", "text"}``, the first one): kept with the
+    # scan, for a person to send to the Function Catalog.
+    found_specs: list = dc_field(default_factory=list, compare=False)
     # The network checks (netscan.py). The TCP ports the plan lists; for a
     # target that is a network range, the range; and what host discovery
     # found in it ("live": the hosts) — absent until it has run, which the
@@ -161,6 +167,24 @@ class CheckContext:
     # The addresses the target's host answered from, for telling whether a
     # callback came from the target itself.
     target_ips: set[str] = dc_field(default_factory=set, compare=False)
+    # The accounts of this run that carry a session, the scan's own among
+    # them (app/scanning/access_matrix.py: ``Account``), for the checks that
+    # ask as an account; how far each of them is crawled as; and what the
+    # access matrix asked, for the run's coverage.
+    accounts: list = dc_field(default_factory=list, compare=False)
+    account_pages: int = access_matrix.DEFAULT_PAGES
+    account_depth: int = access_matrix.DEFAULT_DEPTH
+    matrix_asked: Any = dc_field(default_factory=access_matrix.Asked, compare=False)
+    # Logout links the run's crawl came across and left alone.
+    logout_links: list = dc_field(default_factory=list, compare=False)
+    # The run's browser (app/scanning/render.py), once it is started: held in
+    # a list because the context is made before the browser is.
+    browser: list = dc_field(default_factory=list, compare=False)
+    # What a check could not ask of this target as it is set up (no account
+    # that signs in through a form, no logged-in check): the check is then
+    # not complete, and says why — but the run was refused nothing, and is
+    # not called cut short for it. (``gaps`` is for what a run was refused.)
+    limits: list[str] = dc_field(default_factory=list, compare=False)
 
 
 # How often a page that does not answer is asked for in one run (the planner's
@@ -195,6 +219,9 @@ HOST_LEVEL_CHECKS = frozenset(
         TestClass.NETWORK_SERVICES,
         # Its tests name their own forms: run once, from the base URL.
         TestClass.INPUT_VALIDATION,
+        # They crawl and sign in themselves: once, from the base URL.
+        TestClass.ACCESS_MATRIX,
+        TestClass.SESSION_MANAGEMENT,
     }
 )
 
@@ -2604,6 +2631,28 @@ def _refuses_get_graphql(resp: ScopedResponse, path: str) -> bool:
     return resp.status == 400 and ("graphql" in body or "must provide query" in body)
 
 
+# The most of a served specification that is kept with a scan.
+MAX_FOUND_SPEC_CHARS = 2_000_000
+
+
+def _is_a_specification(body: str) -> bool:
+    """Whether what was served is the API's description itself — an OpenAPI
+    or Swagger document, as JSON — and not the page that shows one: only
+    that can be read for the functions it lists."""
+    if len(body) > MAX_FOUND_SPEC_CHARS or body.lstrip()[:1] != "{":
+        return False
+    try:
+        doc = json.loads(body)
+    except (ValueError, RecursionError):
+        return False
+    return (
+        isinstance(doc, dict)
+        and ("openapi" in doc or "swagger" in doc)
+        and isinstance(doc.get("paths"), dict)
+        and bool(doc["paths"])
+    )
+
+
 def check_api_exposure(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
@@ -2632,6 +2681,8 @@ def check_api_exposure(
         # happens to carry the marker, it is still not documentation at this path.
         if matched is None or catch_all.matches(body, path):
             continue
+        if not ctx.found_specs and _is_a_specification(body):
+            ctx.found_specs.append({"path": path, "text": body})
         yield RawFinding(
             title=f"API documentation exposed: {path}",
             description=(
@@ -3361,6 +3412,45 @@ def check_input_validation(
         ctx.input_asked,
         ctx.gaps,
         ctx.input_put_back,
+        # The run's browser, where it has one, for forms a script sends.
+        ctx.browser[0] if ctx.browser else None,
+    )
+
+
+def check_access_matrix(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """What one account, and nobody, reaches of what another account is shown
+    (app/scanning/access_matrix.py). Without an account that carries a
+    session there is nothing to compare, and nothing is sent."""
+    yield from access_matrix.check(
+        client,
+        base_url,
+        list(ctx.accounts),
+        max_pages=ctx.account_pages,
+        max_depth=ctx.account_depth,
+        cache=ctx.pages,
+        asked=ctx.matrix_asked,
+        gaps=ctx.gaps,
+        # What its crawls find of logout links serves the session checks,
+        # which run after it.
+        logout_links=ctx.logout_links,
+        limits=ctx.limits,
+    )
+
+
+def check_session_management(
+    client: ScopedHttpClient, base_url: str, ctx: CheckContext
+) -> Iterator[RawFinding]:
+    """How the target renews and ends a session, and what its tokens say of
+    themselves (app/scanning/session_checks.py)."""
+    yield from session_checks.check(
+        client,
+        base_url,
+        list(ctx.accounts),
+        logout_links=list(ctx.logout_links),
+        gaps=ctx.gaps,
+        limits=ctx.limits,
     )
 
 
@@ -3388,6 +3478,8 @@ CHECKS = {
     TestClass.OUT_OF_BAND: active_probes.check_out_of_band,
     TestClass.GRAPHQL: graphql_check.check_graphql,
     TestClass.INPUT_VALIDATION: check_input_validation,
+    TestClass.ACCESS_MATRIX: check_access_matrix,
+    TestClass.SESSION_MANAGEMENT: check_session_management,
 }
 
 

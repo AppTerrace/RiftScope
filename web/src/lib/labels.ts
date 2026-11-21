@@ -66,6 +66,10 @@ export const TARGET_AUTH_KIND: Record<
     label: "Login with username & password",
     hint: "Replay the sign-in — an HTML form or a JSON API — and carry the session",
   },
+  browser: {
+    label: "Sign in with a browser",
+    hint: "For a login a request cannot replay — a page built by script, single sign-on: the scanner's own browser signs in, and the scan carries the session it is given",
+  },
 };
 
 /** One-line summary of an audit entry's details, e.g. `profile=full  intensity=active`. */
@@ -283,7 +287,7 @@ export const TEST_CLASS: Record<
   TestClass,
   /** `approved`: planned only with the input tests a person approved, never
    *  chosen as a check or part of an intensity. */
-  { label: string; hint: string; engine?: boolean; network?: boolean; approved?: boolean }
+  { label: string; hint: string; engine?: boolean; network?: boolean; approved?: boolean; accounts?: boolean }
 > = {
   security_headers: { label: "Security headers", hint: "Missing or weak HSTS, CSP, nosniff, …" },
   banner_disclosure: { label: "Version disclosure", hint: "Server / X-Powered-By banners" },
@@ -319,6 +323,16 @@ export const TEST_CLASS: Record<
     hint: "The approved tests of the inputs a crawl found: what the server takes that the page refuses",
     approved: true,
   },
+  access_matrix: {
+    label: "Access matrix",
+    hint: "What one account of the target, and nobody, reaches of what another account is shown — GET only",
+    accounts: true,
+  },
+  session_management: {
+    label: "Session handling",
+    hint: "Whether signing in renews the session, logging out ends it, and a one-time code is waited for; tokens read offline",
+    accounts: true,
+  },
   host_discovery: {
     label: "Host discovery",
     hint: "Which addresses of a network range have a host behind them",
@@ -343,6 +357,12 @@ export const BASELINE_TEST_CLASSES = (Object.keys(TEST_CLASS) as TestClass[]).fi
   (t) => !TEST_CLASS[t].engine && !TEST_CLASS[t].network && !TEST_CLASS[t].approved,
 );
 
+/** The checks one finding's retest can run again: the built-in ones, less
+ *  those that ask as an account — what they find rests on the target's
+ *  accounts and on what each is shown, which a scan sets up and a retest
+ *  does not (the API's `is_retestable`). */
+export const RETESTABLE_TEST_CLASSES = BASELINE_TEST_CLASSES.filter((t) => !TEST_CLASS[t].accounts);
+
 /** The input-test catalog (api/app/scanning/input_tests.py, `TESTS`), as a
  *  person reads it: what each test sends. */
 export const INPUT_TEST: Record<string, string> = {
@@ -357,7 +377,33 @@ export const INPUT_TEST: Record<string, string> = {
   not_an_option: "Choice not offered",
   special_characters: "Quotes and brackets",
   oversized: "5,000 characters",
+  // By what the field holds, where the page states no rule.
+  zero_amount: "Zero amount",
+  huge_number: "Twenty digits",
+  decimal_places: "Extra decimals",
+  exponent_number: "Exponent notation",
+  impossible_date: "Date that does not exist",
+  unicode_text: "Unicode text",
+  nul_byte: "NUL byte",
+  duplicate_parameter: "Sent twice",
+  array_parameter: "Sent as a list",
+  // Rules only the page's script knows: sent where the page refused them.
+  script_required: "Empty value, asked of the page",
+  script_too_short: "One character, asked of the page",
+  script_too_long: "300 characters, asked of the page",
+  // A field the page keeps from its visitor, sent with another value.
+  hidden_changed: "Hidden field changed",
+  readonly_changed: "Read-only field changed",
+  disabled_sent: "Disabled field sent",
+  // The form as a whole, sent from somewhere other than its own page.
+  csrf_no_token: "Without its token",
+  csrf_cross_site: "From another site",
+  csrf_forged: "Without its token, from another site",
 };
+
+/** The tests that change a field its page keeps from the visitor: where the
+ *  application takes one, what the page fixed (a price, a state) is changed. */
+export const KEPT_FIELD_TESTS = new Set(["hidden_changed", "readonly_changed", "disabled_sent"]);
 
 /** How the server answered an input test. "Accepted" is the bad one: it took
  *  a value the page refuses. "No effect" is a test that breaks no rule of the
@@ -379,7 +425,12 @@ export const INPUT_TEST_OUTCOME: Record<
 /** How an input can be tested. */
 export const INPUT_SUBMIT: Record<ScanInput["submit"], { label: string; hint: string }> = {
   http: { label: "form", hint: "Its form sends it: the engine can send it too" },
-  script: { label: "script", hint: "The page's own script sends it: the engine does not drive a page" },
+  script: {
+    label: "script",
+    hint:
+      "The page's own script sends it: tested where the project authorizes state-changing tests " +
+      "and the scanner has a browser to see what the script sends",
+  },
   elsewhere: { label: "other site", hint: "Its form sends it to another site: out of scope" },
 };
 
@@ -411,4 +462,5 @@ export const SPEC_FORMAT: Record<SpecFormat, string> = {
   postman: "Postman",
   docx: "DOCX",
   pdf: "PDF",
+  har: "Recording (HAR)",
 };

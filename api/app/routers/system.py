@@ -686,6 +686,8 @@ _CHECK_LABELS = {
     "injection_probes": "Injection probes (template, header, path traversal)",
     "out_of_band": "Out-of-band (server-side request forgery, needs the callback listener)",
     "graphql": "GraphQL fields (database errors, stack traces, batching)",
+    "access_matrix": "Access matrix (what one account, and nobody, reaches of another's pages)",
+    "session_management": "Session handling (renewal at sign-in, logout, one-time code, tokens)",
 }
 
 

@@ -11,6 +11,7 @@ import statistics
 import time
 import uuid
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from pydantic import ValidationError
@@ -584,6 +585,9 @@ _STATE_LABEL = {
     "title": "title",
     "stack": "technology stack",
     "catalog_approved": "catalog approval",
+    "pentest": "the pentest's status",
+    "rounds": "its rounds",
+    "last_round": "its last round",
 }
 
 
@@ -603,8 +607,26 @@ def _assert_fresh(db: Session, agent: Agent, proposal: AiProposal) -> None:
     )
 
 
-def approve(db: Session, proposal: AiProposal, actor: User) -> AiProposal:
-    """Apply an approved proposal through its agent, then record the decision."""
+def assert_fresh(db: Session, proposal: AiProposal) -> None:
+    """Raise AgentError if ``proposal`` is decided, or describes a subject
+    that is no longer what it was written about."""
+    if proposal.status != ProposalStatus.PENDING:
+        raise AgentError("this proposal has already been decided")
+    _assert_fresh(db, get_agent(AgentKind(proposal.agent)), proposal)
+
+
+def approve(
+    db: Session,
+    proposal: AiProposal,
+    actor: User,
+    *,
+    before_commit: Callable[[str], None] | None = None,
+) -> AiProposal:
+    """Apply an approved proposal through its agent, then record the decision.
+
+    ``before_commit`` is handed what applying made (the reference ``apply``
+    returns) while nothing is committed yet: raising AgentError there undoes
+    the approval, as a refusal by the agent does."""
     try:
         proposal = _locked(db, proposal)
         if proposal.status != ProposalStatus.PENDING:
@@ -612,6 +634,8 @@ def approve(db: Session, proposal: AiProposal, actor: User) -> AiProposal:
         agent = get_agent(AgentKind(proposal.agent))
         _assert_fresh(db, agent, proposal)
         ref = agent.apply(db, proposal, actor)  # mutates within this transaction
+        if before_commit is not None:
+            before_commit(ref)
     except AgentError:
         db.rollback()  # release the lock and drop anything half-applied
         raise

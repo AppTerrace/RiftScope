@@ -91,6 +91,15 @@ START_TIMEOUT = 40.0
 # an event handler to fire after the load.
 MAX_CONFIRM_REQUESTS = 5
 CONFIRM_WAIT = 0.4
+# How long a submitted form's script is given to make its request
+# (:meth:`Renderer.capture`).
+CAPTURE_WAIT = 2.0
+# Asking a page what its script says about a value (:meth:`Renderer.probe`):
+# how many values one load is asked about, how long the page is given each
+# time to send its form, and how long all of it may take.
+MAX_PROBE_CASES = 16
+PROBE_WAIT = 0.4
+PROBE_BUDGET = 14.0
 
 
 class _DeadEnd:
@@ -174,6 +183,10 @@ class RenderStats:
     unasked: int = 0
     # Loads made to see whether a reflected script runs (not pages of the crawl).
     confirm_loads: int = 0
+    # Loads made to read a form its script sends, or to have it submitted.
+    capture_loads: int = 0
+    probe_loads: int = 0  # pages loaded to ask what their script says of a value
+    login_loads: int = 0  # logins signed in to
     error: str = ""  # why rendering stopped ("" = it did not)
 
     def note(self) -> str:
@@ -250,9 +263,13 @@ class Renderer:
         verify_tls: bool = True,
         halt_check: Callable[[], bool] | None = None,
         request_timeout: float = 10.0,
+        sign_in_hosts: frozenset[str] = frozenset(),
     ) -> None:
         self.client = client
         self.base_url = base_url
+        # For a browser that signs in (:meth:`sign_in`): the hosts beside
+        # the target's own its login may reach while it does.
+        self.sign_in_hosts = frozenset(h.lower() for h in sign_in_hosts)
         parts = urlsplit(base_url)
         self._origin = (parts.scheme.lower(), (parts.hostname or "").lower(), url_port(base_url))
         self.user_agent = user_agent
@@ -268,6 +285,9 @@ class Renderer:
         # Requests admitted and not yet reported back: id -> (url as logged, method, started).
         self._open: dict[int, tuple[str, str, float]] = {}
         self._dead = False
+        # Whether a login is under way: only then is a request of the
+        # browser's vetted as a login's (any method, the sign-in hosts).
+        self._signing_in = False
         self._proxy: Any = None
         self._dead_end: _DeadEnd | None = None
 
@@ -287,7 +307,7 @@ class Renderer:
             os.mkdir(tmp, 0o700)
             proxy = self._cleanup.enter_context(
                 ProxyThread(
-                    self.client.ctx,
+                    self.client.login_context(self.sign_in_hosts),
                     halt_check=self.halt_check,
                     excluded_paths=self.client.excluded_paths,
                 )
@@ -310,6 +330,10 @@ class Renderer:
                 "routeSettleMs": int(ROUTE_SETTLE * 1000),
                 "maxRequestsPerPage": MAX_REQUESTS_PER_PAGE,
                 "maxConfirmRequests": MAX_CONFIRM_REQUESTS,
+                "captureWaitMs": int(CAPTURE_WAIT * 1000),
+                "probeWaitMs": int(PROBE_WAIT * 1000),
+                "probeBudgetMs": int(PROBE_BUDGET * 1000),
+                "maxProbeCases": MAX_PROBE_CASES,
                 "confirmWaitMs": int(CONFIRM_WAIT * 1000),
                 "maxHashRoutes": MAX_HASH_ROUTES,
             }
@@ -456,12 +480,16 @@ class Renderer:
         """Decide one request the page wants to make."""
         ident = message.get("ask")
         url, method = str(message.get("url") or ""), str(message.get("method") or "GET")
-        if not self._same_origin(url):
+        signing_in = message.get("login") is True and self._signing_in
+        if not signing_in and not self._same_origin(url):
             self.stats.off_origin += 1
             self._send({"answer": ident, "allow": False})
             return
         try:
-            send_url, headers, logged = self.client.admit(method, url)
+            if signing_in:
+                send_url, headers, logged = self.client.admit_login(method, url, self.sign_in_hosts)
+            else:
+                send_url, headers, logged = self.client.admit(method, url)
         except (EgressDenied, NonDestructiveViolation):
             self.stats.refused += 1
             self._send({"answer": ident, "allow": False})
@@ -510,6 +538,129 @@ class Renderer:
             return None
         self.stats.confirm_loads += 1
         return bool(result.get("ran"))
+
+    def capture(
+        self,
+        url: str,
+        fields: list[str],
+        values: dict[str, str] | None = None,
+        *,
+        submit: bool = False,
+    ) -> dict[str, Any] | None:
+        """Load ``url``, find the form that holds ``fields``, type ``values``
+        into it and — with ``submit`` — submit it; hand back the form as it
+        then stands (``html``, and what each field holds: ``typed``) and the
+        request its script made (``request``: method, url, headers, body).
+
+        That request is not sent. The browser sends nothing that is not a
+        GET, and this is no exception: it is stopped where every other is,
+        and what comes back here is a description of it for the scan to send
+        itself, through its own client, if its plan and its authorization
+        allow (app/scanning/script_forms.py). The page's GETs are asked of
+        the scan's client like those of any rendered page.
+
+        None once the browser has failed, or when the page could not be
+        loaded or shows no such form."""
+        result = self._ask_browser(
+            {
+                "cmd": "capture",
+                "url": url,
+                "fields": [str(f) for f in fields][:60],
+                "values": {str(k): str(v) for k, v in (values or {}).items()},
+                "submit": bool(submit),
+            }
+        )
+        if not isinstance(result, dict):
+            return None
+        self.stats.capture_loads += 1
+        self.stats.writes += int(result.get("writes_total") or 0)
+        if result.get("error") or not result.get("found") or not result.get("html"):
+            return None
+        return result
+
+    def sign_in(self, spec: Any, code: str = "") -> dict[str, Any] | None:
+        """Sign in to the login ``spec`` describes (an
+        :class:`app.scanning.auth.AuthSpec` of the browser kind) as a person
+        would, and hand back what the browser was given: ``cookies`` (the
+        target's own: name, value), ``authorization`` (the header the
+        target's pages then send, if any), ``steps`` (what was done, and
+        where — never what was typed), ``refused_hosts`` and ``error``.
+
+        Each request of the login is vetted by the scan's client first
+        (:meth:`ScopedHttpClient.admit_login`): the target's own hosts and
+        the login's sign-in hosts, nothing else — and it is the one thing
+        this browser does for which a POST is sent.
+
+        None once the browser has failed."""
+        self._signing_in = True
+        try:
+            result = self._ask_browser(
+                {
+                    "cmd": "login",
+                    "url": spec.login_url,
+                    "username": spec.username,
+                    "password": spec.password,
+                    "code": code,
+                    # By name: which port each is served on is the scan's
+                    # client's to hold it to.
+                    "hosts": sorted({h.partition(":")[0] for h in self.sign_in_hosts}),
+                    "steps": [dict(step) for step in spec.recorded_steps],
+                    "check_url": spec.logged_in_url,
+                }
+            )
+        finally:
+            self._signing_in = False
+        if not isinstance(result, dict):
+            return None
+        self.stats.login_loads += 1
+        return result
+
+    def probe(
+        self,
+        url: str,
+        fields: list[str],
+        values: dict[str, str],
+        cases: list[tuple[str, str]],
+    ) -> dict[tuple[str, str], str] | None:
+        """Ask the page at ``url`` what its own script says about values:
+        for each of ``cases`` (a field, a value), whether the page refuses
+        that value in that field of the form that holds ``fields`` — the
+        form otherwise filled with ``values``, which the page takes.
+
+        The answer holds the cases the page was seen to refuse, each with
+        what the page said ("" where it said nothing and only did not send
+        the form). A case that is not in it was not refused, or could not be
+        typed, or was not got to (:data:`MAX_PROBE_CASES`): absence says
+        nothing against the page.
+
+        Nothing is sent. The form is submitted in the browser with every
+        request the page then makes stopped — a GET as well — and the
+        browser's own sending of the form cancelled: what is read is whether
+        the page would have sent it (render_page.cjs, ``probe``).
+
+        None once the browser has failed, or when the page could not be
+        loaded or shows no such form."""
+        result = self._ask_browser(
+            {
+                "cmd": "probe",
+                "url": url,
+                "fields": [str(f) for f in fields][:60],
+                "values": {str(k): str(v) for k, v in values.items()},
+                "cases": [{"name": n, "value": v} for n, v in cases[:MAX_PROBE_CASES]],
+            }
+        )
+        if not isinstance(result, dict):
+            return None
+        self.stats.probe_loads += 1
+        self.stats.writes += int(result.get("writes_total") or 0)
+        if not result.get("found"):
+            return None
+        refused: dict[tuple[str, str], str] = {}
+        for verdict in result.get("verdicts") or []:
+            if isinstance(verdict, dict) and verdict.get("refused") is True:
+                key = (str(verdict.get("name")), str(verdict.get("value")))
+                refused[key] = str(verdict.get("says") or "")[:200]
+        return refused
 
     def _ask_browser(self, command: dict) -> Any:
         """Send one command and answer the browser's questions until its

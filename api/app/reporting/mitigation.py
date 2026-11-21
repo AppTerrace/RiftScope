@@ -38,12 +38,13 @@ Beyond the advice itself each result carries:
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from collections.abc import Callable
 from urllib.parse import urlsplit
 
-from app.enums import BASELINE_TEST_CLASSES, NETWORK_TEST_CLASSES
+from app.enums import ACCOUNT_TEST_CLASSES, BASELINE_TEST_CLASSES, NETWORK_TEST_CLASSES
 from app.reporting import remediation_snippets as snippets
 from app.reporting.i18n import t
 
@@ -106,7 +107,8 @@ _HEADER_RE = re.compile(r"^Missing security header:\s*([a-z0-9-]+)", re.I)
 _WEAK_HEADER_RE = re.compile(r"^Weak security header:\s*([a-z0-9-]+)", re.I)
 _COMPONENT_RE = re.compile(r"^Known-vulnerable version:\s*(.+?)\s*\(CVE-", re.I)
 _JS_LIBRARY_RE = re.compile(r"^Known-vulnerable JavaScript library:\s*(.+?)\s*$", re.I)
-_RETESTABLE = {tc.value for tc in BASELINE_TEST_CLASSES}
+# (Not the checks that ask as an account: app/scanning/retest.py says why.)
+_RETESTABLE = {tc.value for tc in BASELINE_TEST_CLASSES} - {tc.value for tc in ACCOUNT_TEST_CLASSES}
 _NETWORK = {tc.value for tc in NETWORK_TEST_CLASSES}
 
 
@@ -986,6 +988,164 @@ def _csrf(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _post(f: dict, fields: str) -> str:
+    """A form sent by hand: the request an input test made, for whoever
+    checks the fix."""
+    return (
+        f"curl -s -o /dev/null -w '%{{http_code}}\\n' -X POST {shlex.quote(_page(f))} -d {fields}"
+    )
+
+
+def _quantity(f: dict, lang: str, stack: str) -> dict:
+    param = f.get("param") or "amount"
+    return _advice(
+        "quantity",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Input_Validation_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/1284.html",
+        ],
+        verify=[_step(_post(f, shlex.quote(f"{param}=0")), t(lang, "mit.quantity.expect"))],
+        param=param,
+    )
+
+
+def _api_field(f: dict, lang: str, stack: str) -> dict:
+    """A field of an API function's body that broke a rule of the function's
+    specification and was taken. The check is the request the scan made: the
+    function, with the field outside its rule."""
+    param = f.get("param") or "field"
+    said = re.match(r"(POST|PUT|PATCH) ", f.get("evidence") or "")
+    method = said.group(1) if said else "POST"
+    body = json.dumps({param.split(".")[-1]: "riftscope-not-valid"})
+    run = (
+        f"curl -s -o /dev/null -w '%{{http_code}}\\n' -X {method} {shlex.quote(_page(f))} "
+        f"-H 'Content-Type: application/json' -d {shlex.quote(body)}"
+    )
+    return _advice(
+        "apifield",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Input_Validation_Cheat_Sheet.html",
+            f"{_OWASP_CS}/REST_Security_Cheat_Sheet.html",
+        ],
+        verify=[_step(run, t(lang, "mit.apifield.expect"))],
+        param=param,
+    )
+
+
+def _kept_field(f: dict, lang: str, stack: str) -> dict:
+    param = f.get("param") or "price"
+    return _advice(
+        "keptfield",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Input_Validation_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/472.html",
+        ],
+        verify=[_step(_post(f, shlex.quote(f"{param}=1")), t(lang, "mit.keptfield.expect"))],
+        param=param,
+    )
+
+
+def _status(url: str, extra: str = "") -> str:
+    """The status a plain GET of ``url`` is answered with."""
+    return f"curl -s -o /dev/null -w '%{{http_code}}\\n' {extra}{shlex.quote(url)}"
+
+
+def _access(f: dict, lang: str, stack: str) -> dict:
+    """A page served to someone it is not for: nobody, a lower account, or
+    another account of the same kind."""
+    without = f.get("cwe") == "CWE-306"
+    return _advice(
+        "access",
+        lang,
+        short_key="mit.access.short_nobody" if without else None,
+        references=[
+            f"{_OWASP_CS}/Authorization_Cheat_Sheet.html",
+            f"{_WSTG}/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema",
+        ],
+        verify=[
+            _step(
+                _status(_page(f), "" if without else "-H 'Cookie: SESSION=<the other account>' "),
+                t(lang, "mit.access.expect_nobody" if without else "mit.access.expect"),
+            )
+        ],
+        path=_served_path(f) or "/",
+    )
+
+
+def _session_renewal(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "sessionfix",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Session_Management_Cheat_Sheet.html",
+            f"{_WSTG}/06-Session_Management_Testing/03-Testing_for_Session_Fixation",
+        ],
+        verify=[
+            _step(
+                f"curl -s -c before.txt -o /dev/null {shlex.quote(_page(f))}",
+                t(lang, "mit.sessionfix.expect"),
+            )
+        ],
+        cookie=f.get("param") or "session",
+    )
+
+
+def _logout(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "logout",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Session_Management_Cheat_Sheet.html",
+            f"{_WSTG}/06-Session_Management_Testing/06-Testing_for_Logout_Functionality",
+        ],
+        verify=[
+            _step(
+                _status(_page(f), "-H 'Cookie: SESSION=<a session copied before logout>' "),
+                t(lang, "mit.logout.expect"),
+            )
+        ],
+    )
+
+
+def _code_step(f: dict, lang: str, stack: str) -> dict:
+    return _advice(
+        "codestep",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Multifactor_Authentication_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/304.html",
+        ],
+        verify=[
+            _step(
+                _status(_page(f), "-H 'Cookie: SESSION=<a session with the password only>' "),
+                t(lang, "mit.codestep.expect"),
+            )
+        ],
+    )
+
+
+def _token(f: dict, lang: str, stack: str) -> dict:
+    kind = {"CWE-347": "unsigned", "CWE-321": "secret"}.get(f.get("cwe") or "", "expiry")
+    return _advice(
+        "token",
+        lang,
+        short_key=f"mit.token.short_{kind}",
+        references=[
+            f"{_OWASP_CS}/JSON_Web_Token_for_Java_Cheat_Sheet.html",
+            "https://datatracker.ietf.org/doc/html/rfc8725",
+        ],
+        verify=[
+            _step(
+                _status(_page(f), "-H 'Authorization: Bearer <a token issued before the fix>' "),
+                t(lang, "mit.token.expect"),
+            )
+        ],
+    )
+
+
 # What the built-in checks title their findings, mapped to the playbook for it.
 # Titles are stable engine output; a manual finding worded the same way gets the
 # same advice, which is what its author would want.
@@ -994,13 +1154,33 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     (re.compile(r"^Cookie set without ", re.I), _cookie),
     (re.compile(r"^(Permissive CORS policy|CORS policy trusts|CORS origin check)", re.I), _cors),
     (re.compile(r"^Open redirect via parameter", re.I), _redirect),
-    (re.compile(r"^Unescaped reflection of parameter", re.I), _xss),
+    (
+        re.compile(r"^(Unescaped reflection of parameter|Stored value of '.*' is written)", re.I),
+        _xss,
+    ),
+    (re.compile(r"^Field '.*' takes values outside what it holds", re.I), _quantity),
+    (re.compile(r"^Server takes a changed value for field", re.I), _kept_field),
+    (re.compile(r"^API function accepts values its specification forbids", re.I), _api_field),
     (re.compile(r"^Parameter '.*' triggers a server error", re.I), _input),
     (re.compile(r"^Parameter '.*' causes a database error", re.I), _sqli),
     (_SECRET_TITLE_RE, _client_secret),
     (re.compile(r"^Source map exposed", re.I), _source_map),
     (re.compile(r"^Forwarded host header is trusted", re.I), _forwarded_host),
-    (re.compile(r"^Form submits without an anti-CSRF token", re.I), _csrf),
+    (
+        re.compile(r"^(Form submits without an anti-CSRF token|Form is taken when another)", re.I),
+        _csrf,
+    ),
+    (
+        re.compile(
+            r"^(Page behind the login is served|Page of a higher account|Page of one account)",
+            re.I,
+        ),
+        _access,
+    ),
+    (re.compile(r"^Session is not renewed at sign-in", re.I), _session_renewal),
+    (re.compile(r"^Session is still accepted after logout", re.I), _logout),
+    (re.compile(r"^Signed-in pages are served before the one-time code", re.I), _code_step),
+    (re.compile(r"^Session token (is not signed|is signed with|carries no expiry)", re.I), _token),
     (re.compile(r"^Sensitive file exposed", re.I), _file),
     (re.compile(r"^Directory listing enabled", re.I), _dirlist),
     (re.compile(r"^Verbose error message", re.I), _errors),

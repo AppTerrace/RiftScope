@@ -35,7 +35,15 @@ from docx.text.run import Run
 
 from app.reporting.delta import INTO_OPEN, OUT_OF_OPEN
 from app.reporting.delta import LABELLED_GROUPS as DELTA_GROUPS
-from app.reporting.i18n import closure_summary, confirmed_count, sev_label, status_label, t
+from app.reporting.i18n import (
+    closure_summary,
+    confirmed_count,
+    method_text,
+    round_line,
+    sev_label,
+    status_label,
+    t,
+)
 from app.reporting.textsafe import scrub
 from app.reporting.theme import (
     CARD,
@@ -47,6 +55,7 @@ from app.reporting.theme import (
     LIME_SOFT,
     LINE,
     LINE_2,
+    METHOD_STATUS,
     MUTED,
     OLIVE,
     PAPER,
@@ -962,6 +971,85 @@ def _findings_table(ctx: _Ctx, findings: list[dict]) -> None:
     _gap(doc, 6)
 
 
+def _methodology_tables(ctx: _Ctx, dataset: dict) -> None:
+    """The coverage matrix (app/methodology.py): per target, one row per test
+    case with where the target stands on it and what that rests on."""
+    doc, lang = ctx.doc, ctx.lang
+    targets = dataset.get("methodology") or []
+    if not targets:
+        return
+    _heading(ctx, t(lang, "sec.test_coverage"))
+    _body(doc, t(lang, "mth.text"), after=8)
+    rule: Edge = (0.5, LINE)
+    for target in targets:
+        n = target["summary"]
+        _run(_body(doc, before=8, after=2), target["hostname"], size=10, bold=True)
+        _run(
+            _body(doc, after=6),
+            t(
+                lang,
+                "mth.summary",
+                tested=n["tested"] + n["by_hand"],
+                partly=n["partly"],
+                finding=n["finding"],
+                open=n["not_tested"] + n["person"] + n["incomplete"],
+            ),
+            size=7.5,
+            mono=True,
+            colour=MUTED,
+        )
+        for entry in target.get("rounds") or []:
+            _run(
+                _body(doc, after=3),
+                round_line(lang, entry, _fmt_dt(entry["at"])),
+                size=8,
+                colour=MUTED,
+            )
+        table = _table(doc, [1500, 3250, 1650, 3500])
+        head = _row(table, header=True, height=20)
+        for cell, key in zip(head, ("mth.id", "mth.case", "mth.status", "mth.basis"), strict=True):
+            _shade(cell, INK)
+            _label(_cp(cell, pad=90), t(lang, key), colour=CARD)
+        _middle(*head)
+        area = None
+        for row in target["items"]:
+            if row["area"] != area:
+                area = row["area"]
+                band = _row(table, height=18)
+                first = _span(band, 0, 3)
+                _shade(first, PAPER)
+                _run(_cp(first, pad=90), row["area_title"], size=8, bold=True)
+                _middle(first)
+            ident, case, status, basis = _row(table, split=True, height=22)
+            colour = METHOD_STATUS.get(row["status"], MUTED)
+            _edges(ident, left=(3, colour), bottom=rule)
+            _run(_cp(ident, before=4, pad=90), row["id"], size=7.5, bold=True, mono=True)
+            _edges(case, bottom=rule)
+            _run(_cp(case, before=4, pad=90), row["title"], size=8.5)
+            _edges(status, bottom=rule)
+            p = _cp(status, before=4, pad=90)
+            _swatch(p, colour, size=7)
+            _run(p, row["status_label"], size=8)
+            _edges(basis, bottom=rule)
+            lines: list[tuple[str, str]] = []
+            if row["tested_by"]:
+                checks = ", ".join(k.replace("_", " ") for k in row["tested_by"])
+                lines.append((t(lang, "mth.tested_by", checks=checks), TEXT))
+            mark = row.get("mark")
+            if mark and mark["status"] == "tested":
+                lines.append((t(lang, "mth.by_hand", who=mark["by"] or "—"), TEXT))
+            if mark and mark["note"]:
+                lines.append((mark["note"], TEXT))
+            if row["refs"]:
+                lines.append((t(lang, "mth.findings", refs=", ".join(row["refs"])), TEXT))
+            if row["left"] and row["status"] != "not_applicable":
+                lines.append((t(lang, "mth.left", text=row["left"]), MUTED))
+            for i, (line, ink) in enumerate(lines or [("—", MUTED)]):
+                _run(_cp(basis, before=4 if i == 0 else 1, pad=90), line, size=7.5, colour=ink)
+            basis.paragraphs[-1].paragraph_format.space_after = Pt(4)
+        _gap(doc, 8)
+
+
 def _code(cell: _Cell, text: str, caption: str = "") -> None:
     """Evidence or code: light monospace on a near-black cell."""
     _shade(cell, INK)
@@ -1301,7 +1389,7 @@ def render_docx(
         _heading(ctx, t(lang, "sec.scope_auth"))
         hosts = _body(doc, after=6)
         _run(hosts, ", ".join(x["hostname"] for x in dataset["targets"]), size=9, mono=True)
-        _body(doc, t(lang, "method.text"), after=10)
+        _body(doc, method_text(dataset, lang), after=10)
         _stat_tiles(ctx, dataset)
         _heading(ctx, t(lang, "sec.index"))
         _charts(ctx, dataset)
@@ -1313,6 +1401,7 @@ def render_docx(
             _run(_body(doc), t(lang, "chart.none_open"), colour=MUTED)
         for f in dataset["findings"]:
             _finding_block(ctx, f)
+        _methodology_tables(ctx, dataset)
     elif kind == "delta":
         d = delta or {}
         net = d.get("net_change", 0)

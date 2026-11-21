@@ -39,10 +39,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from typing import Any
 from urllib.parse import quote, quote_plus, unquote, urlencode, urljoin, urlsplit
 
 from app.enums import TargetAuthKind
-from app.scanning import totp
+from app.scanning import login_steps, totp
 
 log = logging.getLogger("riftscope.auth")
 
@@ -55,6 +56,11 @@ MAX_LOGIN_REDIRECTS = 5
 # A login request's low-level sender: egress-checked, method-unrestricted (a
 # login POST is authorized, not an attack). Returns (status, headers, text).
 LoginSender = Callable[[str, str, dict[str, str], bytes | None], tuple[int, dict[str, str], str]]
+# Signs a browser login in: given the session and the one-time code of the
+# moment ("" when it asks for none), hands back what the browser was given —
+# ``cookies``, ``authorization``, ``steps``, ``refused_hosts``, ``error`` — or
+# None when the browser did not get that far (app/scanning/render.py).
+BrowserSignIn = Callable[["AuthSession", str], dict[str, Any] | None]
 
 # Default URL fragments that end a session; never requested during a scan.
 _DEFAULT_LOGOUT_MARKERS = ("logout", "signout", "sign-out", "log-out", "/logoff")
@@ -143,6 +149,17 @@ class AuthSpec:
     # and would otherwise trigger a needless re-login on every one.
     logged_out_statuses: frozenset[int] = field(default_factory=lambda: frozenset({401}))
     logout_markers: tuple[str, ...] = _DEFAULT_LOGOUT_MARKERS
+    # Where the account signs out ("" = not said): never asked for by the
+    # session itself, whatever its path looks like.
+    logout_url: str = ""
+    # A login the scan's browser signs in to (BROWSER): who signs in, the
+    # hosts beside the target's own that the browser may reach while it does
+    # (single sign-on), and — for a login that cannot be found by looking at
+    # its pages — the recorded steps it repeats (app/scanning/login_steps.py).
+    username: str = ""
+    password: str = ""
+    sign_in_hosts: tuple[str, ...] = ()
+    recorded_steps: tuple[dict[str, str], ...] = ()
     # Every plaintext secret value, for scrubbing (never logged or returned).
     secrets: tuple[str, ...] = ()
 
@@ -153,6 +170,16 @@ class AuthSpec:
     @property
     def is_form(self) -> bool:
         return self.kind == TargetAuthKind.FORM
+
+    @property
+    def is_browser(self) -> bool:
+        return self.kind == TargetAuthKind.BROWSER
+
+    @property
+    def signs_in(self) -> bool:
+        """Whether the session is made by signing in — and can be made again
+        when it is lost — rather than sent as it was pasted."""
+        return self.kind in (TargetAuthKind.FORM, TargetAuthKind.BROWSER)
 
     @property
     def login_steps(self) -> int:
@@ -216,6 +243,8 @@ class AuthSession:
 
     def __init__(self, spec: AuthSpec, base_url: str = "") -> None:
         self.spec = spec
+        # The target the session is for ("" when it was not said).
+        self.base_url = base_url
         # Where the credentials may be sent: the target's own origin, and the
         # origin of the login it was configured with. A check that asks the
         # same host over the other scheme or another port (the transport check
@@ -231,7 +260,14 @@ class AuthSession:
         self._static_cookies = _cookie_pairs(spec.static_cookie)
         # A bearer token a login answered with in its body (API logins).
         self._token = ""
-        self._logged_in = not spec.is_form  # static kinds are "ready" immediately
+        self._logged_in = not spec.signs_in  # static kinds are "ready" immediately
+        # How a browser login is signed in to: handed over by whoever has a
+        # browser (the scan's client). None: there is none to ask.
+        self.browser_sign_in: BrowserSignIn | None = None
+        # What the last browser login did, a step a line, and the hosts it
+        # was refused: for whoever sets the login up.
+        self.browser_steps: list[str] = []
+        self.refused_hosts: list[str] = []
         # Whether the session has stood once: only then can it be lost.
         self._established = False
         # Whether something showed the session is accepted — the logged-in
@@ -250,6 +286,14 @@ class AuthSession:
         # Cookies a response set that were not kept, by name (a value that
         # cannot be put in a request header).
         self._dropped_cookies: list[str] = []
+        # Per cookie the session was handed, its SameSite attribute ("" when
+        # it came without one). A pasted cookie's is not known: it has none.
+        self.same_site: dict[str, str] = {}
+        # The cookies held when the last form login sent its credentials:
+        # what the login page had handed a visitor who was not signed in yet.
+        # Compared with what is held afterwards, to see whether signing in
+        # issued a new session (app/scanning/session_checks.py).
+        self.pre_login_cookies: dict[str, str] = {}
         # The 30-second step of the last one-time code that was sent: a server
         # accepts a code once, so a login that follows closely waits for the
         # next step rather than send the same one again.
@@ -300,7 +344,11 @@ class AuthSession:
             return False
         parts = urlsplit(url)
         where = f"{parts.path}?{parts.query}".lower()
-        return any(m in where for m in self.spec.logout_markers if m)
+        if any(m in where for m in self.spec.logout_markers if m):
+            return True
+        # The address the account's own settings name, whatever it is called.
+        named = urlsplit(self.spec.logout_url) if self.spec.logout_url else None
+        return named is not None and (parts.path or "/") == (named.path or "/")
 
     # ── logging in ─────────────────────────────────────────────────────────
     def ensure_logged_in(self, send: LoginSender) -> None:
@@ -312,15 +360,24 @@ class AuthSession:
             return
         self.login(send)
 
-    def login(self, send: LoginSender) -> None:
+    def login(self, send: LoginSender, *, without_code: bool = False) -> None:
         """Establish the session — again, when it was lost.
 
         A form login is replayed and its session captured; credentials that
         are sent as they are (a header, a cookie, a key) have nothing to
-        replay, so for them this is the logged-in check alone."""
+        replay, so for them this is the logged-in check alone.
+
+        ``without_code`` stops a form login at the step that asks for a
+        one-time code: what comes before it is sent, the code is not, and
+        nothing is checked — whether the target takes that for signed in is
+        what the caller is asking."""
         self.login_set_cookies = []
-        if self.spec.is_form:
-            self._form_login(send)
+        if self.spec.is_browser:
+            self._browser_login(send)
+        elif self.spec.is_form:
+            self._form_login(send, without_code=without_code)
+            if without_code:
+                return
         else:
             self._verify(send)
             self._logged_in = True
@@ -328,7 +385,76 @@ class AuthSession:
                 self.login_detail = "credentials applied; the logged-in check passed"
         self._established = True
 
-    def _form_login(self, send: LoginSender) -> None:
+    def _browser_login(self, send: LoginSender) -> None:
+        """Sign in with the scan's browser and take the session it is given:
+        the target's cookies, and the Authorization header its pages then
+        send. The logged-in check is asked afterwards as for any login —
+        by the scan's own client, with that session."""
+        spec = self.spec
+        if self.browser_sign_in is None:
+            raise AuthError(
+                "this login is signed in to with a browser, and there is none here to do it"
+            )
+        code = ""
+        if spec.totp_secret:
+            now = self.clock()
+            if totp.counter(now) == self._totp_counter:
+                self.sleep(totp.seconds_left(now) + 0.5)
+                now = self.clock()
+            self._totp_counter = totp.counter(now)
+            code = totp.code(spec.totp_secret, now, spec.totp_digits)
+        self._cookies, self._token, self._logged_in = {}, "", False
+        got = self.browser_sign_in(self, code)
+        steps = got.get("steps") if isinstance(got, dict) else None
+        self.browser_steps = [
+            f"{str(s.get('did'))[:120]} at {str(s.get('at'))[:200]}"
+            + ("" if s.get("ok", True) else f" — failed: {str(s.get('error'))[:200]}")
+            for s in (steps if isinstance(steps, list) else [])
+            if isinstance(s, dict)
+        ][:60]
+        refused = got.get("refused_hosts") if isinstance(got, dict) else None
+        self.refused_hosts = [str(h)[:253] for h in (refused if isinstance(refused, list) else [])]
+        elsewhere = (
+            " The login tried to reach "
+            + ", ".join(self.refused_hosts[:5])
+            + ", which is not the target and not one of its sign-in hosts: a login that "
+            "signs in there needs that host named in its settings."
+            if self.refused_hosts
+            else ""
+        )
+        if not isinstance(got, dict):
+            raise AuthError("the browser did not get through the login page" + elsewhere)
+        if got.get("error"):
+            raise AuthError(
+                f"the browser could not sign in: {str(got['error'])[:300]}." + elsewhere
+            )
+        cookies = got.get("cookies")
+        for cookie in cookies if isinstance(cookies, list) else []:
+            name, value = str(cookie.get("name") or ""), str(cookie.get("value") or "")
+            if name and _header_safe(name) and _header_safe(value):
+                self._cookies[name] = value
+                self.same_site[name] = str(cookie.get("sameSite") or "")
+        scheme, _, token = str(got.get("authorization") or "").partition(" ")
+        if scheme.lower() == "bearer" and token and _header_safe(token):
+            self._token = token.strip()
+        if not self._cookies and not self._token:
+            raise AuthError(
+                "the browser went through the login and was given no session: no cookie of "
+                "the target's and no Authorization header on its requests. Check the user "
+                "name and the password — and whether the login asks for something a browser "
+                "cannot give by itself (a CAPTCHA, a push approval, a passkey)." + elsewhere
+            )
+        self._logged_in = True
+        self.login_detail = (
+            f"signed in with a browser ({len(self.browser_steps)} step(s)); "
+            + ("a session cookie" if self._cookies else "a bearer token")
+            + " was captured"
+        )
+        self._verify(send)
+        if self.verified:
+            self.login_detail += "; the logged-in check passed"
+
+    def _form_login(self, send: LoginSender, *, without_code: bool = False) -> None:
         """Replay the form login and capture the session cookie(s).
 
         When ``prefetch_login`` is set (the default) the login page is fetched
@@ -387,6 +513,7 @@ class AuthSession:
         self._token = ""
         self.verified, self.unverified_reason = False, ""
         held_before = dict(self._cookies)
+        self.pre_login_cookies = dict(held_before)
         status, resp_headers, text, final_url, hops = self._send_following(
             send, spec.login_method, post_url, headers, body
         )
@@ -396,6 +523,8 @@ class AuthSession:
         for what, step_fields, step_url in later:
             if status >= 400:
                 break  # said below, as for a login of one request
+            if without_code and what == "one-time code":
+                break  # everything before the code was sent; the code is not
             # A token the first answer gave (an API's "now send the code")
             # rides on the next request.
             if as_json and not _json_reports_failure(resp_headers, text):
@@ -421,6 +550,9 @@ class AuthSession:
         # A body that reports a failure holds no session, whatever else is in it.
         refused_in_body = _json_reports_failure(resp_headers, text)
         self._token = "" if refused_in_body else find_bearer_token(resp_headers, text)
+        if without_code:
+            self.login_detail = "signed in up to the one-time code; the code was not sent"
+            return
         if spec.logged_in_url:
             # The logged-in check decides.
             self._verify(send)
@@ -650,6 +782,13 @@ class AuthSession:
         if not self.spec.logged_in_url:
             if not self.spec.is_form:
                 self.verified = False
+            if self.spec.is_browser:
+                self.unverified_reason = (
+                    "no logged-in check is configured for this target: the browser was "
+                    "given a session, and nothing shows it is a signed-in one"
+                )
+                return
+            if not self.spec.is_form:
                 self.unverified_reason = (
                     "no logged-in check is configured for this target: nothing shows that "
                     "the credentials were accepted"
@@ -758,11 +897,11 @@ class AuthSession:
         Only a session that has stood can be lost, and only one that can be
         established again is watched: a form login, or static credentials
         with a logged-in check to ask."""
-        if not self._established or not (self.spec.is_form or self.spec.logged_in_url):
+        if not self._established or not (self.spec.signs_in or self.spec.logged_in_url):
             return False
         if status in self.spec.logged_out_statuses:
             return True
-        if not self.spec.is_form:
+        if not self.spec.signs_in:
             return False
         # A redirect to the login page is a logout. The path must *be* the login
         # path: one that merely contains it (every redirect does, when the login
@@ -820,6 +959,9 @@ class AuthSession:
         self._logged_in = False
 
     def _store_cookies(self, resp_headers: dict[str, str]) -> None:
+        # How each cookie was marked for requests another site makes: what a
+        # forged request can and cannot carry (app/scanning/input_tests.py).
+        self.same_site.update(_same_site(resp_headers))
         for name, value, deleted in _parse_set_cookies(resp_headers):
             if deleted:
                 # What a browser does with it: the cookie is gone, not held
@@ -904,9 +1046,18 @@ class AuthSession:
         token = (self._token,) if self._token else ()
         return tuple(self.spec.secrets) + tuple(self._cookies.values()) + token
 
-    def scrubber(self) -> Scrubber:
+    def secret_parts(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """What to mask, in the two kinds a :class:`Scrubber` takes: what was
+        configured or issued as a credential, and the cookies picked up."""
         token = (self._token,) if self._token else ()
-        return Scrubber(tuple(self.spec.secrets) + token, tuple(self._cookies.values()))
+        return tuple(self.spec.secrets) + token, tuple(self._cookies.values())
+
+    def scrubber(self) -> Scrubber:
+        return Scrubber(*self.secret_parts())
+
+    def cookies(self) -> dict[str, str]:
+        """The cookies the session holds now, by name (a copy)."""
+        return dict(self._cookies)
 
 
 # Where a JavaScript sign-in page's API login is found, said once.
@@ -1167,6 +1318,23 @@ def _parse_set_cookies(resp_headers: dict[str, str]) -> list[tuple[str, str, boo
             elif key == "expires" and _is_past(setting):
                 deleted = True
         out.append((name, value, deleted))
+    return out
+
+
+def _same_site(resp_headers: dict[str, str]) -> dict[str, str]:
+    """Per cookie a response sets, its ``SameSite`` attribute, lower-cased —
+    "" for a cookie set without one."""
+    out: dict[str, str] = {}
+    for chunk in _set_cookie_values(resp_headers):
+        crumb, _, attributes = chunk.partition(";")
+        name = crumb.partition("=")[0].strip()
+        if not name:
+            continue
+        out[name] = ""
+        for attribute in attributes.split(";"):
+            key, _, setting = attribute.strip().partition("=")
+            if key.strip().lower() == "samesite":
+                out[name] = setting.strip().lower()
     return out
 
 
@@ -1434,6 +1602,50 @@ def _secret_header_value(value: str, what: str) -> str:
     return value
 
 
+MAX_SIGN_IN_HOSTS = 5
+_HOST_NAME = re.compile(
+    r"^(?=.{1,253}(?::|$))[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9-]{1,63})*(?::\d{1,5})?$"
+)
+
+
+def sign_in_hosts(raw: Any) -> tuple[str, ...]:
+    """The hosts a browser login may reach beside the target's own while it
+    signs in, as its settings name them: exact host names — with a port where
+    the sign-in is not served on 443 — a few, no wildcard. Each is somewhere
+    the scan's browser will send a password."""
+    out: list[str] = []
+    for entry in raw if isinstance(raw, (list, tuple)) else []:
+        host = str(entry).strip().lower().rstrip(".")
+        if not host:
+            continue
+        name, _, port = host.partition(":")
+        if not _HOST_NAME.match(host) or (port and not 0 < int(port) < 65536):
+            raise ValueError(
+                f"'{host[:80]}' is not a host name: a sign-in host is named exactly "
+                "(login.example.com, or login.example.com:8443), without a scheme, a path "
+                "or a wildcard"
+            )
+        host = name.rstrip(".") + (f":{port}" if port else "")
+        if host not in out:
+            out.append(host)
+    if len(out) > MAX_SIGN_IN_HOSTS:
+        raise ValueError(f"a login has at most {MAX_SIGN_IN_HOSTS} sign-in hosts")
+    return tuple(out)
+
+
+def sign_in_places(hosts: Any) -> tuple[frozenset[str], frozenset[int]]:
+    """The names of a login's sign-in hosts, and the ports they are served
+    on (443, and each port an entry names)."""
+    names: set[str] = set()
+    ports: set[int] = {443}
+    for entry in hosts:
+        name, _, port = str(entry).lower().partition(":")
+        names.add(name)
+        if port.isdigit():
+            ports.add(int(port))
+    return frozenset(names), frozenset(ports)
+
+
 def build_auth_spec(
     *,
     kind: TargetAuthKind,
@@ -1458,6 +1670,7 @@ def build_auth_spec(
             int(s) for s in (config.get("logged_out_statuses") or [401])
         ),
         "logout_markers": logout_markers,
+        "logout_url": str(config.get("logout_url") or "").strip(),
     }
 
     if kind == TargetAuthKind.HEADER:
@@ -1490,6 +1703,33 @@ def build_auth_spec(
         validate_header_name(name)
         _secret_header_value(key, "an API key sent as a header")
         return AuthSpec(kind=kind, static_headers={name: key}, secrets=(key,), **common)
+
+    if kind == TargetAuthKind.BROWSER:
+        login_url = (config.get("login_url") or "").strip()
+        if not login_url:
+            raise ValueError("a login URL is required")
+        password = secret.get("password", "")
+        if not password:
+            raise ValueError("a login password is required")
+        hosts = sign_in_hosts(config.get("sign_in_hosts"))
+        code_secret, digits = "", 6
+        if config.get("totp_field"):
+            code_secret = totp.normalize_secret(secret.get("totp_secret", ""))
+            digits = int(config.get("totp_digits") or 6)
+            if digits not in totp.DIGITS:
+                raise ValueError("a one-time code has 6 or 8 digits")
+        return AuthSpec(
+            kind=kind,
+            login_url=login_url,
+            username=str(config.get("username") or ""),
+            password=password,
+            sign_in_hosts=hosts,
+            recorded_steps=tuple(login_steps.stored(config)),
+            totp_secret=code_secret,
+            totp_digits=digits,
+            secrets=tuple(s for s in (password, code_secret) if s),
+            **common,
+        )
 
     if kind == TargetAuthKind.FORM:
         login_url = (config.get("login_url") or "").strip()

@@ -83,6 +83,10 @@ export function ScansPanel({ targetId }: { targetId: string }) {
   useEffect(() => {
     if (hadLive.current && liveRuns === 0) {
       qc.invalidateQueries({ queryKey: ["target", targetId, "findings"] });
+      // …and what it tested, on the coverage matrix.
+      qc.invalidateQueries({ queryKey: ["methodology", targetId] });
+      // …and, where it was a round of a pentest, what the next round can be.
+      qc.invalidateQueries({ queryKey: ["pentests", targetId] });
       qc.invalidateQueries({ queryKey: ["audit", "target", targetId] });
       qc.invalidateQueries({ queryKey: ["findings"] });
       qc.invalidateQueries({ queryKey: ["project-targets"] });
@@ -232,6 +236,7 @@ export function ScansPanel({ targetId }: { targetId: string }) {
                         <div className="text-xs text-fg-subtle">
                           {SCAN_INTENSITY[s.intensity].label}
                           {s.schedule_id && " · scheduled"}
+                          {s.round != null && ` · round ${s.round}`}
                         </div>
                         {/* The Status column folds in here when the table is narrow. */}
                         <div className="mt-1 @sm:hidden">

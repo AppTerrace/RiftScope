@@ -12,9 +12,14 @@ before anything runs. No AI: the plan is a pure function of the inputs.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlsplit
 
+from app import target_auth
 from app.enums import (
+    ACCOUNT_TEST_CLASSES,
     BASELINE_TEST_CLASSES,
     DestructiveClass,
     ScanIntensity,
@@ -26,6 +31,7 @@ from app.enums import (
 )
 from app.models import Target
 from app.scanning import (
+    access_matrix,
     active_probes,
     api_attacks,
     attacks,
@@ -33,8 +39,11 @@ from app.scanning import (
     graphql_check,
     input_tests,
     netscan,
+    session_checks,
     target_settings,
     xss_confirm,
+    zap,
+    zap_rules,
 )
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
@@ -100,6 +109,11 @@ _ACTIVE_CHECKS = [
     # The fields of a GraphQL endpoint's query type, each with a quote in a
     # string argument. Queries only, by GET.
     TestClass.GRAPHQL,
+    # What one account of the target, and nobody, reaches of what another is
+    # shown; and how a session is renewed and ended. GET, and the logins of
+    # the accounts. Planned only for a target the scan signs in to.
+    TestClass.ACCESS_MATRIX,
+    TestClass.SESSION_MANAGEMENT,
 ]
 # Thorough = active plus wider enumeration (directories, sensitive files).
 _THOROUGH_CHECKS = [
@@ -170,6 +184,10 @@ def login_requests(target: Target) -> int:
     config = getattr(target, "auth_config", None) or {}
     if kind in (None, TargetAuthKind.NONE):
         return 0
+    if kind == TargetAuthKind.BROWSER:
+        # What the browser may ask for while it signs in (render_page.cjs,
+        # ``login``), and the logged-in check the scan's client then makes.
+        return rendering.MAX_REQUESTS_PER_PAGE * 4 + MAX_LOGIN_REDIRECTS + 1
     if kind != TargetAuthKind.FORM:
         # Nothing is sent to log in; only a session with a check is watched.
         checked = (config.get("logged_in_url") or "").strip()
@@ -324,6 +342,12 @@ class ScanPlan:
     nuclei_rate_limit: int = scan_settings.DEFAULTS.nuclei_rate_limit
     nuclei_timeout_seconds: int = scan_settings.DEFAULTS.nuclei_timeout_seconds
     zap_timeout_seconds: int = scan_settings.DEFAULTS.zap_timeout_seconds
+    # ZAP's active scan: whether this plan runs it, and — frozen with the
+    # plan — the rules it runs and whether the persistent-XSS ones are among
+    # them (app/scanning/zap_rules.py).
+    zap_active: bool = False
+    zap_active_stored_xss: bool = False
+    zap_active_rules: list[int] = field(default_factory=list)
     # Checks the intensity would run but Scan configuration has switched off.
     skipped_checks: list[TestClass] = field(default_factory=list)
     # True when the approval policy requires someone other than the requester.
@@ -341,6 +365,14 @@ class ScanPlan:
     # Approved input tests (app/scanning/input_tests.py): the forms, and the
     # tests each of their fields is sent; those the plan cannot run, and why.
     input_tests: dict = field(default_factory=dict)
+    # Pages an earlier round of a pentest was served, which the destructive
+    # classes of this plan are given beside the base address: ``{"url",
+    # "path", "params"}`` each. Empty for a plan that crawls (it finds its
+    # own) and for one that attacks nothing.
+    pages: list[dict] = field(default_factory=list)
+    # The accounts the checks that ask as an account will ask as, beside
+    # nobody: ``{"label", "rank"}`` each, the scan's own first.
+    accounts: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -358,6 +390,16 @@ class ScanPlan:
             "nuclei_rate_limit": self.nuclei_rate_limit,
             "nuclei_timeout_seconds": self.nuclei_timeout_seconds,
             "zap_timeout_seconds": self.zap_timeout_seconds,
+            # Only where it is so: a plan without it reads as it always has.
+            **(
+                {
+                    "zap_active": True,
+                    "zap_active_stored_xss": self.zap_active_stored_xss,
+                    "zap_active_rules": self.zap_active_rules,
+                }
+                if self.zap_active
+                else {}
+            ),
             "skipped_checks": [t.value for t in self.skipped_checks],
             "second_approver_required": self.second_approver_required,
             "crawl": self.crawl,
@@ -370,7 +412,48 @@ class ScanPlan:
             **({"ports": self.ports} if self.ports else {}),
             **({"network": self.network} if self.network else {}),
             **({"input_tests": self.input_tests} if self.input_tests else {}),
+            **({"pages": self.pages} if self.pages else {}),
+            **({"accounts": self.accounts} if self.accounts else {}),
         }
+
+
+def _zap_active_notes(cfg: ScanSettings, rate: float) -> list[str]:
+    """What a reviewer is told about a plan in which ZAP attacks."""
+    zap_rate = max(1, math.floor(rate))
+    rules = zap_rules.enabled(cfg.zap_active_stored_xss)
+    never = len(zap_rules.NEVER)
+    return [
+        "ZAP: an ACTIVE scan — ZAP sends attack requests. It attacks what this plan hands "
+        "it and nothing it finds by itself: its spider does not run; each page of the run, "
+        "each form and link of those pages as a browser would send it, and each approved "
+        f"function is requested once (up to {zap.MAX_SEEDS}), and ZAP then writes its attack "
+        "values into the parameters of exactly those requests — of the address and of the "
+        "body, not of the path, a header or a cookie. A login, a form that sends a file, a "
+        "logout and anything named for what sending it does (delete, cancel, pay) are not "
+        "handed over, by the rules the built-in attack classes keep. A form sent by POST is "
+        "sent many times over, each time doing what it does: what it creates stays. "
+        f"At most {zap_rate} request(s)/second for at most "
+        f"{format_duration(cfg.zap_active_timeout_seconds)}; its requests are not counted "
+        "against this plan's request budget",
+        f"ZAP: only vetted rules run — {len(rules)} of them, by id: "
+        + ", ".join(str(r.id) for r in rules)
+        + ". Every other rule of the installed ZAP is switched off, so one a newer ZAP adds "
+        f"does not run until it is vetted. {never} rule(s) never run whatever is switched "
+        "on: those that try to exhaust or crash the target, read memory out of it, send "
+        "DELETE or PUT, upload files, or need a service outside the target. "
+        + (
+            "Persistent cross-site scripting IS among the rules of this plan (switched on in "
+            "Scan configuration): it writes script text into whatever the target keeps, and "
+            "that stays there"
+            if cfg.zap_active_stored_xss
+            else "Persistent cross-site scripting is not among them: it leaves script text "
+            "on the target, and is off unless an Admin switches it on in Scan configuration"
+        ),
+        "ZAP: inside HTTPS the scope proxy sees which host ZAP talks to, not which path — "
+        "the excluded paths and the list of what to attack bind ZAP through its own "
+        "configuration, not through the proxy. The host, the port, the window and the "
+        "kill switch are held by the proxy as for everything else",
+    ]
 
 
 def _zap_notes(
@@ -434,6 +517,7 @@ def build_plan(
     crawl: bool = False,
     use_zap: bool = False,
     zap_available: bool = False,
+    zap_active: bool = False,
     port_scan: bool = False,
     ports: tuple[int, ...] | None = None,
     oob_available: bool = False,
@@ -441,6 +525,9 @@ def build_plan(
     render_available: bool = False,
     input_test_plan: dict | None = None,
     attack_classes: bool = True,
+    attack_only: list[DestructiveClass] | None = None,
+    pages: list[dict] | None = None,
+    accounts: Sequence[Any] = (),
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -467,7 +554,15 @@ def build_plan(
     ``destructive`` plan. ``attack_classes`` False keeps the destructive
     classes out of a ``destructive`` plan: it is authorized for
     state-changing requests (an input-test plan's POST forms) and attacks
-    nothing."""
+    nothing. ``attack_only`` narrows the classes of a ``destructive`` plan to
+    those named (a round of a pentest holds the classes that were chosen for
+    it); it adds none. ``pages`` are pages an earlier round was served, which
+    the classes are given beside the base address — the target's own only,
+    and only for a plan that attacks and does not crawl. ``accounts`` are the
+    target's further accounts that have a login (app/target_identities.py):
+    the checks that ask as an account ask as each of them, as the scan's own
+    and as nobody. Those checks are planned only for a target the scan signs
+    in to."""
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
@@ -484,6 +579,12 @@ def build_plan(
     oob_left_out = TestClass.OUT_OF_BAND in selected and not oob_available
     if oob_left_out:
         selected = [c for c in selected if c != TestClass.OUT_OF_BAND]
+    # The checks that ask as an account need one: without a login there is
+    # nobody to ask as, and they are not part of the plan.
+    signs_in = getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE)
+    accounts_left_out = not signs_in and any(c in ACCOUNT_TEST_CLASSES for c in selected)
+    if not signs_in:
+        selected = [c for c in selected if c not in ACCOUNT_TEST_CLASSES]
     skipped = [c for c in selected if c in cfg.disabled]
     checks = [c for c in selected if c not in cfg.disabled]
     # The Nuclei engine is added only when requested AND actually runnable
@@ -491,6 +592,10 @@ def build_plan(
     run_nuclei = use_nuclei and nuclei_available
     # ZAP likewise: only when asked for and installed.
     run_zap = use_zap and zap_available
+    # ZAP attacks only in a scan that may send what an attack sends: both
+    # keys. Asked for without them, ZAP reads passively — the caller has
+    # refused the request before it got here; this is the second lock.
+    run_zap_active = run_zap and zap_active and destructive
     floor = _PROFILE_FLOOR[profile]
     scoped = scoped_endpoints or []
     # A Focus scan stays on the functions a human approved; a crawl would widen it.
@@ -522,6 +627,23 @@ def build_plan(
     if run_inputs:
         checks.append(TestClass.INPUT_VALIDATION)
         est += input_tests.request_bound(input_plan)
+        # Forms a page's script sends are read in the scan's browser: each
+        # load of their page may ask for a page's allowance of requests.
+        est += input_tests.browser_loads(input_plan) * rendering.MAX_REQUESTS_PER_PAGE
+    further = [a for a in accounts if getattr(a, "auth_kind", None) != TargetAuthKind.NONE]
+    asks_as_accounts = [c for c in checks if c in ACCOUNT_TEST_CLASSES]
+    listed: list[dict] = []
+    if asks_as_accounts:
+        listed = [
+            {"label": access_matrix.PRIMARY_LABEL, "rank": target_auth.rank_of(target)},
+            *({"label": str(a.label), "rank": int(a.rank)} for a in further),
+        ]
+        # Each further account signs in once before the checks.
+        est += sum(login_requests(a) for a in further)
+    if TestClass.ACCESS_MATRIX in checks:
+        est += access_matrix.request_bound(1 + len(further), cfg.crawl_max_pages)
+    if TestClass.SESSION_MANAGEMENT in checks:
+        est += session_checks.request_bound(max([login, *(login_requests(a) for a in further)]))
     if port_scan:
         # Run with the built-in checks, before the engines: it goes through
         # the scan's own client, not the scope proxy.
@@ -542,6 +664,15 @@ def build_plan(
     # here when the caller has already verified the two-key authorization.
     destructive_classes = (
         destructive_checks.planned(bool(scoped)) if destructive and attack_classes else []
+    )
+    if attack_only is not None:
+        destructive_classes = [d for d in destructive_classes if d in attack_only]
+    # Pages to go back to: for the classes, where no crawl finds them anew.
+    given_pages = (
+        _own_pages(target, pages, cfg.crawl_max_pages)
+        # …and for ZAP, where it attacks: what it is handed is read off them.
+        if (destructive_classes or run_zap_active) and not run_crawl
+        else []
     )
     if destructive:
         method_note = (
@@ -613,6 +744,36 @@ def build_plan(
             "shows that the server fetches what it is handed. The listener answers every "
             "request with two bytes and serves nothing else"
         )
+    if TestClass.ACCESS_MATRIX in checks:
+        named = ", ".join(f"'{a['label']}'" for a in listed)
+        most = access_matrix.request_bound(len(listed), cfg.crawl_max_pages)
+        notes.append(
+            f"Access matrix: the site is crawled once more as each account ({named}) and as "
+            f"a visitor without a session — up to {cfg.crawl_max_pages} page(s) each, GET "
+            f"only — and up to {access_matrix.MAX_ASKED} pages one of them is shown are asked "
+            "for as the accounts below it, as those of the same rank, and as nobody. Nothing "
+            f"is changed; at most {most:,} request(s)"
+            + (
+                ""
+                if further
+                else ". This target has one account: only what it is shown is asked for, "
+                "and only as nobody — add accounts under Login to ask as another"
+            )
+        )
+    if TestClass.SESSION_MANAGEMENT in checks:
+        notes.append(
+            "Session handling: one account is signed in a second time, in a session of its "
+            "own, and that session is signed out by the target's own logout address (a "
+            "further account where there is one, otherwise the scan's own account — its "
+            "running session is not the one signed out). For a login that asks for a "
+            "one-time code on a page of its own, the steps before the code are sent once "
+            "more and the code is not. Tokens are read without sending anything"
+        )
+    if accounts_left_out and only_checks is not None:
+        notes.append(
+            "Access matrix and session handling not included: this target has no login, so "
+            "there is no account to ask as"
+        )
     if TestClass.GRAPHQL in checks:
         notes.append(
             "GraphQL: where an endpoint gives its schema, up to "
@@ -638,7 +799,9 @@ def build_plan(
             "target's inputs and approved with this plan. Each form's page is read and the "
             "form sent as a browser would send it, once with valid values and then once per "
             "test with one field breaking a rule the page states (required, length, pattern, "
-            "type, range, the choices it offers); where a submission redirects on the "
+            "type, range, the choices it offers) or holding what a field of its kind should "
+            "not (an amount of zero, a date that does not exist); where a submission "
+            "redirects on the "
             f"target's own site, that is followed (up to {input_tests.MAX_FOLLOW} steps). At "
             f"most {input_tests.request_bound(input_plan):,} request(s). A form named for what "
             "it does (delete, cancel, purchase), a login and a file upload are left alone, and "
@@ -664,6 +827,82 @@ def build_plan(
                 "without a password or another secret in it, and once more when its tests "
                 "are done, to put back what they changed — which a scan stopped in between "
                 "cannot do"
+            )
+        if input_tests.asks_browser(input_plan):
+            asked = sum(
+                1
+                for form in input_plan.get("forms") or []
+                for case in input_tests.asked_cases(form)
+                if input_tests.TESTS[str(case.get("test"))].asked
+            )
+            notes.append(
+                f"Input tests: {asked} of the tests are of rules only a page's script would "
+                "know (an empty value, a single character, a very long one, where the "
+                "page's markup states no rule). Before any is sent, a browser inside the "
+                "scanner opens the form's page, types each value into its field and has "
+                "the form submitted with nothing allowed out: every request the page then "
+                "makes is stopped in the browser, a GET as well. A value is sent to the "
+                "target — by the engine, as every other test — only where the page was "
+                "seen to refuse it; the others are listed as not sent. The target's "
+                "scripts run in a browser inside the scanner"
+                + (
+                    ""
+                    if input_tests.has_browser()
+                    else ". No browser is installed on this host: these tests will not be sent"
+                )
+            )
+        scripted = input_tests.script_forms_of(input_plan)
+        if scripted:
+            notes.append(
+                f"Input tests: {len(scripted)} of the forms are sent by their page's own "
+                "script, not by the browser. For each, a browser inside the scanner opens "
+                "the page, types the engine's values into the form and submits it once — to "
+                "see the request the script makes. That request is stopped in the browser, "
+                "which sends nothing that is not a GET; the engine then sends it itself, "
+                "through this scan's own checks, once valid and once per test with one field "
+                "changed, and each time it does what the form does. Up to "
+                f"{input_tests.browser_loads(input_plan)} page load(s) in that browser, each "
+                "request of which is asked of this scan first. The target's scripts run in "
+                "a browser inside the scanner"
+                + (
+                    ""
+                    if input_tests.has_browser()
+                    else ". No browser is installed on this host: these forms will not be tested"
+                )
+            )
+        planned_forms = [f for f in input_plan.get("forms") or [] if isinstance(f, dict)]
+        kept_fields = [
+            f"{c.get('name', '')}"
+            for f in planned_forms
+            for c in f.get("cases") or []
+            if isinstance(c, dict) and c.get("test") in input_tests.KEPT_TESTS
+        ]
+        if kept_fields:
+            named = ", ".join(dict.fromkeys(kept_fields[:8]))
+            notes.append(
+                f"Input tests: {len(kept_fields)} test(s) change a field its page keeps from "
+                f"the visitor — hidden, read-only or disabled ({named}"
+                + (", …" if len(set(kept_fields)) > 8 else "")
+                + "): the form is sent with another value of the same kind there (a number one "
+                "lower, a yes for a no). Where the application takes it, what the page fixed "
+                "is changed — a price, a state — until the form's own values are put back; a "
+                "form that makes something new keeps what it made"
+            )
+        forged = sum(1 for f in planned_forms if f.get("form_tests"))
+        if forged:
+            notes.append(
+                f"Input tests: {forged} of the forms sent by POST are also sent as another "
+                "site would send them — without their anti-forgery token, with another site "
+                f"named as where the request comes from ({input_tests.FOREIGN_SITE}), and "
+                "both: up to three submissions more a form, each doing what the form does. "
+                "Nothing is sent to another site"
+            )
+        swept = len(input_tests.sweep_pages(input_plan))
+        if swept:
+            notes.append(
+                f"Input tests: when the tests are done, {swept} page(s) of the target are read "
+                "once more, to see whether a marked value a form kept is written back there "
+                "unescaped. The value is a marker and four characters, not a script"
             )
         if getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE):
             notes.append(
@@ -731,6 +970,36 @@ def build_plan(
             f"for logging in again up to {MAX_RELOGINS + MAX_NEEDLESS_RELOGINS} times when "
             "the target answers as logged out"
         )
+    by_browser = [
+        holder
+        for holder in (target, *accounts)
+        if getattr(holder, "auth_kind", None) == TargetAuthKind.BROWSER
+    ]
+    if by_browser:
+        hosts = sorted(
+            {
+                str(h)
+                for holder in by_browser
+                for h in (getattr(holder, "auth_config", None) or {}).get("sign_in_hosts") or []
+            }
+        )
+        notes.append(
+            "Login: the scan signs in with a browser inside the scanner — it opens the login "
+            "page and types the user name and the password as a person would, and the session "
+            "it is given is what the scan then carries. Each request of the login is this "
+            "scan's, asked first"
+            + (
+                "; while it signs in, and only then, the browser may also reach the sign-in "
+                f"host(s) named in the login's settings: {', '.join(hosts)}"
+                if hosts
+                else ""
+            )
+            + (
+                ""
+                if input_tests.has_browser()
+                else ". No browser is installed on this host: the scan will not be able to sign in"
+            )
+        )
     if destructive_classes:
         # Only what this build can do is presented as something the scan does.
         runnable = [d for d in destructive_classes if destructive_checks.is_implemented(d)]
@@ -739,15 +1008,17 @@ def build_plan(
             # Each class is given every address the run looks at. They read
             # each page once between them; beyond that a class is bounded for
             # the whole run, however many pages there are.
-            pages = 1 + len(scoped) + (cfg.crawl_max_pages if run_crawl else 0)
+            attacked = (
+                1 + len(scoped) + (cfg.crawl_max_pages if run_crawl else 0) + len(given_pages)
+            )
             signed_in = getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE)
-            attack = attacks.page_reads(pages, signed_in) + sum(
+            attack = attacks.page_reads(attacked, signed_in) + sum(
                 destructive_checks.request_bound(d, scoped=bool(scoped)) for d in runnable
             )
             notes.append(
                 f"Destructive: {len(runnable)} authorized attack class(es) — "
                 + ", ".join(d.value.replace("_", " ") for d in runnable)
-                + f" — on {pages} address(es), at most {attack:,} request(s)"
+                + f" — on {attacked} address(es), at most {attack:,} request(s)"
             )
             # What the reviewer approves beside the traffic: what the attacks
             # do to the target, class by class.
@@ -769,12 +1040,26 @@ def build_plan(
                 # placeholders of a path are filled in, which no page check does.
                 functions = api_attacks.functions_of(scoped)
                 reads = sum(1 for f in functions if f.method == "GET")
+                writes = sum(1 for f in functions if f.body and not f.placeholders)
                 notes.append(
                     f"Destructive: the {len(functions)} approved function(s) are attacked as an "
                     f"API's — the {reads} that are read (GET) in the placeholders of their path "
                     "and in their query parameters, a sign-in among the others with the default "
-                    "passwords; the other functions that write (POST, PUT, PATCH, DELETE) are "
-                    "not sent at all"
+                    f"passwords. Of the functions that write, the {writes} whose specification "
+                    "states their body and whose path names no object (POST, PUT, PATCH) are "
+                    "sent a valid body, then one with each stated rule broken, and the "
+                    "injection classes write into their text fields: each request does what "
+                    "the function does. A DELETE, a function whose body is not stated, and — on "
+                    "a scan that signs in — one that takes a password are not sent at all"
+                )
+            if given_pages:
+                shown = ", ".join(str(p["path"]) for p in given_pages[:6])
+                notes.append(
+                    f"Destructive: {len(given_pages)} page(s) an earlier round of this pentest "
+                    "was served are attacked beside the base address, each asked for as that "
+                    f"round's crawl asked for it, query included ({shown}"
+                    + (", …" if len(given_pages) > 6 else "")
+                    + "). Nothing is crawled in this round"
                 )
             est += attack
         if stubs:
@@ -852,7 +1137,10 @@ def build_plan(
                 "paths must not be requested under any circumstances"
             )
         est += nuclei_rate * limit
-    if run_zap:
+    if run_zap_active:
+        notes.extend(_zap_active_notes(cfg, rate))
+        est += _ZAP_NOMINAL_REQUESTS
+    elif run_zap:
         notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
         est += _ZAP_NOMINAL_REQUESTS
     needs_second = cfg.needs_second_approver(destructive=destructive)
@@ -872,7 +1160,14 @@ def build_plan(
         user_agent=cfg.user_agent,
         nuclei_rate_limit=nuclei_rate,
         nuclei_timeout_seconds=cfg.nuclei_timeout_seconds,
-        zap_timeout_seconds=cfg.zap_timeout_seconds,
+        zap_timeout_seconds=(
+            cfg.zap_active_timeout_seconds if run_zap_active else cfg.zap_timeout_seconds
+        ),
+        zap_active=run_zap_active,
+        zap_active_stored_xss=run_zap_active and cfg.zap_active_stored_xss,
+        zap_active_rules=(
+            [r.id for r in zap_rules.enabled(cfg.zap_active_stored_xss)] if run_zap_active else []
+        ),
         skipped_checks=skipped,
         second_approver_required=needs_second,
         crawl=run_crawl,
@@ -881,7 +1176,40 @@ def build_plan(
         crawl_render=run_render,
         ports=list(port_list) if port_scan else [],
         input_tests=input_plan if (run_inputs or input_left_out) else {},
+        pages=given_pages,
+        accounts=listed,
     )
+
+
+def _own_pages(target: Target, pages: list[dict] | None, cap: int) -> list[dict]:
+    """``pages`` as a plan carries them: those of the target's own origin,
+    each once, ``cap`` at most. Whatever else is in the list is left out —
+    the scan's transport would refuse another origin anyway, and a plan
+    should not show what will not be asked."""
+    base = urlsplit(target.base_url)
+    origin = (base.scheme.lower(), (base.hostname or "").lower(), base.port)
+    kept: list[dict] = []
+    seen: set[str] = set()
+    for page in pages or []:
+        if not isinstance(page, dict):
+            continue
+        url = str(page.get("url") or "")
+        parts = urlsplit(url)
+        if (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port) != origin:
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        kept.append(
+            {
+                "url": url,
+                "path": parts.path or "/",
+                "params": [str(n) for n in page.get("params") or [] if isinstance(n, str)][:20],
+            }
+        )
+        if len(kept) >= max(1, cap):
+            break
+    return kept
 
 
 # What a port scan does to a port, said the same way wherever a plan has one.

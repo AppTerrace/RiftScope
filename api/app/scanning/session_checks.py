@@ -1,0 +1,523 @@
+"""How the target handles a session: what a tester checks by signing in and
+out by hand.
+
+Run once per scan of a target the scan signs in to. What needs a sign-in of
+its own is done with a *spare* session — a second sign-in of an account, kept
+apart from the one the scan runs with — so that the scan's own session is
+neither renewed nor ended by it:
+
+  - **Not renewed at sign-in** (CWE-384): the cookies the login page handed a
+    visitor are the cookies of the signed-in session, unchanged, and nothing
+    new was issued. Whoever can plant a cookie in a victim's browser then
+    holds the victim's session once they sign in.
+  - **Still accepted after logout** (CWE-613): the spare session signs out by
+    the target's own logout link, and what it held before is sent again.
+  - **Signed in before the one-time code** (CWE-304): for a login that asks
+    for a code on a step of its own, the steps before it are sent and the
+    signed-in page is asked for.
+  - **The token itself**, read offline — nothing is sent for it: a token that
+    names no signature, one signed with a secret from a short public list,
+    one that carries no expiry.
+
+"Signed in" is judged by the account's own logged-in check (its address and,
+where one is set, its marker text). Without one, nothing here can tell a
+signed-in page from a public one, and the tests that need it say so instead
+of guessing.
+
+The requests are a login (as the scan's own is), GETs, and one GET of the
+logout link — of the spare session only. Evidence names cookies; it never
+holds a cookie's or a token's value.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+import re
+from collections.abc import Iterator
+from typing import Any
+from urllib.parse import urlsplit
+
+from app.enums import Confidence, Severity
+from app.scanning.access_matrix import Account
+from app.scanning.auth import MAX_LOGIN_REDIRECTS, AuthError, AuthSession
+from app.scanning.normalize import RawFinding
+from app.scanning.transport import (
+    EgressDenied,
+    NonDestructiveViolation,
+    RequestFailed,
+    ScopedHttpClient,
+    ScopedResponse,
+)
+
+# The most the check sends beside its logins: the logged-in check without a
+# session and with the spare one, the logout, the check again after it, and
+# the check before the code.
+OWN_REQUESTS = 6
+# Sign-ins it makes: one for the session it then ends, one stopped before
+# the code.
+SPARE_LOGINS = 2
+
+# Secrets that tutorials, samples and default configurations sign tokens
+# with. A token signed with one of them can be made by anyone who reads the
+# same tutorial.
+WELL_KNOWN_SECRETS: tuple[str, ...] = (
+    "secret",
+    "secretkey",
+    "secret_key",
+    "secret-key",
+    "your-256-bit-secret",
+    "your_jwt_secret",
+    "jwt_secret",
+    "jwtsecret",
+    "jwt-secret",
+    "jwt",
+    "changeme",
+    "change-me",
+    "changeit",
+    "password",
+    "passw0rd",
+    "key",
+    "private",
+    "privatekey",
+    "supersecret",
+    "super-secret",
+    "topsecret",
+    "mysecret",
+    "my-secret",
+    "s3cr3t",
+    "shhhhh",
+    "token",
+    "default",
+    "example",
+    "test",
+    "testing",
+    "dev",
+    "development",
+    "admin",
+    "123456",
+    "qwerty",
+    "letmein",
+)
+
+_HMAC = {"HS256": hashlib.sha256, "HS384": hashlib.sha384, "HS512": hashlib.sha512}
+_TOKEN = re.compile(r"^[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]*$")
+
+
+def request_bound(login: int) -> int:
+    """The most the check sends, given what one login of the account takes."""
+    return SPARE_LOGINS * login + OWN_REQUESTS + MAX_LOGIN_REDIRECTS
+
+
+def _spare(accounts: list[Account]) -> Account | None:
+    """The account a session of its own is opened for: one that signs in
+    through a form (a pasted cookie or key cannot be signed in again), the
+    lowest first, and the scan's own only when there is no other."""
+    forms = [a for a in accounts if a.session is not None and a.session.spec.signs_in]
+    if not forms:
+        return None
+    return min(forms, key=lambda a: (a.own, a.rank))
+
+
+def _get(
+    client: ScopedHttpClient, url: str, *, session: AuthSession | None = None, headers=None
+) -> ScopedResponse | None:
+    try:
+        if session is not None:
+            return client.request("GET", url, headers, session=session)
+        return client.request("GET", url, headers, anonymous=True)
+    except (EgressDenied, RequestFailed, NonDestructiveViolation):
+        return None
+
+
+def _signed_in(session: AuthSession, resp: ScopedResponse | None, url: str) -> bool:
+    """Whether ``resp`` is the account's signed-in page: served, not the
+    login, and with the marker text where one is configured."""
+    if resp is None or not 200 <= resp.status < 300:
+        return False
+    text = resp.text or ""
+    if session.is_login_page(text, url):
+        return False
+    marker = session.spec.logged_in_contains
+    return not marker or marker in text
+
+
+def _path(url: str) -> str:
+    return urlsplit(url).path or "/"
+
+
+def _check_tells(client: ScopedHttpClient, session: AuthSession, known: dict[str, bool]) -> bool:
+    """Whether the account's logged-in check tells a session from none: a
+    visitor without one must not get the signed-in page there. Asked once a
+    run for each address; a check that a public page passes proves nothing,
+    and nothing is concluded from it."""
+    url = session.spec.logged_in_url
+    if url not in known:
+        known[url] = not _signed_in(session, _get(client, url), url)
+    return known[url]
+
+
+_PUBLIC_CHECK = (
+    "the logged-in check of '{label}' is answered the same without a session: it cannot "
+    "show whether a session ended, or began too early"
+)
+
+
+# ── the token, read offline ──────────────────────────────────────────────────
+
+
+def _part(text: str) -> Any:
+    try:
+        return json.loads(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)))
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        return None
+
+
+def read_token(value: str) -> tuple[dict, dict, str] | None:
+    """``value`` as a JSON Web Token: its header, its claims and its
+    signature. None for anything else."""
+    if not isinstance(value, str) or not _TOKEN.match(value):
+        return None
+    head, claims, signature = value.split(".")
+    header, body = _part(head), _part(claims)
+    if not isinstance(header, dict) or not isinstance(body, dict) or "alg" not in header:
+        return None
+    return header, body, signature
+
+
+def signed_with(value: str, algorithm: str) -> str | None:
+    """The well-known secret ``value`` is signed with, or None."""
+    digest = _HMAC.get(algorithm.upper())
+    if digest is None:
+        return None
+    signing_input, _, signature = value.rpartition(".")
+    try:
+        given = base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4))
+    except (ValueError, binascii.Error):
+        return None
+    for secret in WELL_KNOWN_SECRETS:
+        made = hmac.new(secret.encode(), signing_input.encode(), digest).digest()
+        if hmac.compare_digest(made, given):
+            return secret
+    return None
+
+
+def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
+    """What the tokens ``account``'s session holds say of themselves."""
+    session = account.session
+    if session is None:
+        return
+    seen: set[str] = set()
+    for value in (session.bearer_token(), *session.secret_values()):
+        token = read_token(value)
+        if token is None or value in seen:
+            continue
+        seen.add(value)
+        header, claims, signature = token
+        algorithm = str(header.get("alg") or "")
+        shown = f"token of '{account.label}': alg {algorithm or '(none)'}, claims " + ", ".join(
+            sorted(str(k) for k in claims)[:12]
+        )
+        if algorithm.lower() == "none" or not signature:
+            yield RawFinding(
+                title="Session token is not signed",
+                description=(
+                    "The token the application hands out after sign-in names no signature "
+                    "algorithm (alg: none) or carries no signature. Nothing ties its claims "
+                    "to the server: whoever changes the user or the role in it has a token "
+                    "the application issued in every respect it can check."
+                ),
+                severity=Severity.CRITICAL,
+                confidence=Confidence.MEDIUM,
+                cwe="CWE-347",
+                owasp_category="A02:2021",
+                cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+                endpoint=where,
+                param="token",
+                evidence=shown,
+            )
+            continue
+        secret = signed_with(value, algorithm)
+        if secret is not None:
+            yield RawFinding(
+                title="Session token is signed with a well-known secret",
+                description=(
+                    f"The token the application hands out after sign-in is signed "
+                    f'({algorithm}) with the secret "{secret}" — one of a short list that '
+                    "samples and default configurations use. This was worked out from the "
+                    "token alone, without sending anything. Whoever knows the secret signs "
+                    "tokens the application accepts, for any user and any role."
+                ),
+                severity=Severity.CRITICAL,
+                confidence=Confidence.HIGH,
+                cwe="CWE-321",
+                owasp_category="A02:2021",
+                cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+                endpoint=where,
+                param="token",
+                evidence=shown + f'\nsignature matches HMAC with the secret "{secret}"',
+            )
+        if "exp" not in claims:
+            yield RawFinding(
+                title="Session token carries no expiry",
+                description=(
+                    "The token the application hands out after sign-in has no expiry claim "
+                    "(exp). Unless the server keeps a list of the tokens it has withdrawn, a "
+                    "token that leaks — from a log, a backup, a stolen device — is good for "
+                    "as long as the signing key is, and signing out does not end it."
+                ),
+                severity=Severity.LOW,
+                confidence=Confidence.MEDIUM,
+                cwe="CWE-613",
+                owasp_category="A07:2021",
+                cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+                endpoint=where,
+                param="token-expiry",
+                evidence=shown,
+            )
+
+
+# ── what needs a sign-in of its own ──────────────────────────────────────────
+
+
+def _not_renewed(account: Account, fresh: AuthSession, where: str) -> RawFinding | None:
+    """The spare session, just signed in: was anything issued by the login?"""
+    before, now = fresh.pre_login_cookies, fresh.cookies()
+    if not before or fresh.bearer_token():
+        return None
+    issued = sorted(name for name, value in now.items() if before.get(name) != value)
+    kept = sorted(name for name, value in before.items() if now.get(name) == value)
+    if issued or not kept:
+        return None
+    return RawFinding(
+        title="Session is not renewed at sign-in",
+        description=(
+            "The cookies the login page handed a visitor before they signed in are the "
+            "cookies of the signed-in session afterwards, unchanged, and the login issued "
+            "nothing new. The session a visitor had before signing in is the session they "
+            "have after: someone who can put a cookie into a victim's browser (a shared "
+            "computer, a subdomain they control, a link the application takes a session "
+            "from) holds the victim's session once the victim signs in."
+        ),
+        severity=Severity.MEDIUM,
+        confidence=Confidence.MEDIUM if fresh.verified else Confidence.LOW,
+        cwe="CWE-384",
+        owasp_category="A07:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:L/A:N",
+        endpoint=where,
+        param=kept[0],
+        evidence=(
+            f"signed in as '{account.label}': cookie(s) held before the login and unchanged "
+            f"after it: {', '.join(kept[:6])}; cookies the login issued or changed: none; "
+            "no token in the login's answer"
+            + (
+                ""
+                if fresh.verified
+                else "\nno logged-in check is configured for this account: that the login "
+                "was accepted rests on its answer alone"
+            )
+        ),
+    )
+
+
+def _after_logout(
+    client: ScopedHttpClient,
+    account: Account,
+    fresh: AuthSession,
+    logout_url: str,
+) -> RawFinding | None:
+    """Sign the spare session out by ``logout_url``, then send what it held
+    before again."""
+    check_url = fresh.spec.logged_in_url
+    held = fresh.decorate(check_url, {})[1]
+    if not held:
+        return None
+    if not _signed_in(fresh, _get(client, check_url, session=fresh), check_url):
+        return None  # not signed in to begin with: nothing to end
+    try:
+        out = client.end_session(fresh, logout_url)
+    except (EgressDenied, RequestFailed, NonDestructiveViolation):
+        return None
+    again = _get(client, check_url, headers=held)
+    if not _signed_in(fresh, again, check_url) or again is None:
+        return None
+    carried = sorted(k for k in held if k.lower() in ("cookie", "authorization")) or sorted(held)
+    return RawFinding(
+        title="Session is still accepted after logout",
+        description=(
+            "After signing out by the application's own logout link, the session that was "
+            "signed out is still answered as signed in. Logging out removes the cookie from "
+            "the browser and leaves the session standing on the server: whoever copied the "
+            "cookie or the token — from a shared computer, a proxy log, a stolen device — "
+            "goes on using the account after its owner has logged out."
+        ),
+        severity=Severity.MEDIUM,
+        confidence=Confidence.HIGH if fresh.spec.logged_in_contains else Confidence.MEDIUM,
+        cwe="CWE-613",
+        owasp_category="A07:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:L/A:N",
+        endpoint=_path(logout_url),
+        param="",
+        evidence=(
+            f"signed in as '{account.label}' with a session of its own\n"
+            f"GET {_path(logout_url)} with that session -> HTTP {out.status}\n"
+            f"GET {_path(check_url)} with what the session held before the logout "
+            f"({', '.join(carried)}) -> HTTP {again.status}, the signed-in page"
+            + (" (its marker text is there)" if fresh.spec.logged_in_contains else "")
+        ),
+    )
+
+
+def _before_the_code(
+    client: ScopedHttpClient, account: Account, base_url: str
+) -> RawFinding | str | None:
+    """For a login that asks for a one-time code on a step of its own: sign
+    in up to that step, and ask for the signed-in page. A sentence when the
+    test could not be made."""
+    if account.session is None:
+        return None
+    spec = account.session.spec
+    if not (spec.totp_secret and spec.totp_step == "next"):
+        return None
+    if not spec.logged_in_url:
+        return (
+            f"whether '{account.label}' is signed in before the one-time code was not "
+            "asked: the account has no logged-in check"
+        )
+    half = AuthSession(spec, base_url)
+    try:
+        client.sign_in(half, without_code=True)
+    except AuthError as e:
+        return f"the sign-in up to the one-time code was refused ({str(e)[:120]})"
+    resp = _get(client, spec.logged_in_url, session=half)
+    if not _signed_in(half, resp, spec.logged_in_url) or resp is None:
+        return None
+    return RawFinding(
+        title="Signed-in pages are served before the one-time code is given",
+        description=(
+            "The login asks for a one-time code after the password. With the password "
+            "accepted and the code never sent, the application already answers as signed "
+            "in. The second factor is a page the browser is sent to, not something the "
+            "server waits for: whoever has the password skips it by asking for another "
+            "address."
+        ),
+        severity=Severity.HIGH,
+        confidence=Confidence.HIGH if spec.logged_in_contains else Confidence.MEDIUM,
+        cwe="CWE-304",
+        owasp_category="A07:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        endpoint=_path(spec.logged_in_url),
+        param="",
+        evidence=(
+            f"signed in as '{account.label}' up to the step that asks for the one-time "
+            "code; the code was not sent\n"
+            f"GET {_path(spec.logged_in_url)} -> HTTP {resp.status}, the signed-in page"
+            + (" (its marker text is there)" if spec.logged_in_contains else "")
+        ),
+    )
+
+
+def _logout_address(session: AuthSession, base_url: str, found: list[str]) -> str:
+    """Where the account signs out: the address its login settings give, else
+    the first logout link a crawl of this run came across — the target's
+    own, and one a GET follows."""
+    configured = (session.spec.logout_url or "").strip()
+    candidates = [configured] if configured else list(found)
+    base = urlsplit(base_url)
+    for url in candidates:
+        parts = urlsplit(url)
+        if (parts.scheme, parts.netloc) == (base.scheme, base.netloc):
+            return url
+    return ""
+
+
+def check(
+    client: ScopedHttpClient,
+    base_url: str,
+    accounts: list[Account],
+    *,
+    logout_links: list[str] | None = None,
+    gaps: list[str] | None = None,
+    limits: list[str] | None = None,
+) -> Iterator[RawFinding]:
+    """The session checks, for the accounts of one run (the scan's own among
+    them). ``logout_links`` are logout links the run's crawl came across and
+    left alone. What could not be tested is said, with why: in ``limits``
+    where the target as it is set up gives nothing to test with (no account
+    that signs in through a form, no logged-in check, no logout address) —
+    that is how every run of it will be — and in ``gaps`` where this run was
+    refused something it asked for."""
+    said = gaps if gaps is not None else []
+    setup = limits if limits is not None else said
+    signed = [(a, a.session) for a in accounts if a.session is not None]
+    if not signed:
+        return
+    for account, session in signed:
+        spec = session.spec
+        where = _path(spec.login_url or spec.logged_in_url or base_url)
+        yield from _token_findings(account, where)
+    account_or_none = _spare([a for a, _session in signed])
+    if account_or_none is None or account_or_none.session is None:
+        setup.append(
+            "sign-in and logout were not tested: no account of this target signs in "
+            "through a form (a pasted cookie, header or key cannot be signed in again)"
+        )
+        return
+    account = account_or_none
+    spec = account_or_none.session.spec
+    # Per logged-in check: whether it tells a session from none.
+    tells: dict[str, bool] = {}
+    fresh = AuthSession(spec, base_url)
+    try:
+        client.sign_in(fresh)
+    except AuthError as e:
+        said.append(
+            f"a second sign-in as '{account.label}' was refused ({str(e)[:120]}): how the "
+            "session is renewed and ended was not tested"
+        )
+        return
+    finding = _not_renewed(account, fresh, _path(spec.login_url or base_url))
+    if finding is not None:
+        yield finding
+    logout_url = _logout_address(fresh, base_url, logout_links or [])
+    if not spec.logged_in_url:
+        setup.append(
+            f"whether a session of '{account.label}' ends at logout was not tested: the "
+            "account has no logged-in check, so nothing tells a signed-in page from a "
+            "public one"
+        )
+    elif not logout_url:
+        setup.append(
+            "whether a session ends at logout was not tested: no logout address is known "
+            "(set one in the account's login settings, or let a crawl find the link)"
+        )
+    elif not _check_tells(client, fresh, tells):
+        setup.append(_PUBLIC_CHECK.format(label=account.label))
+    else:
+        finding = _after_logout(client, account, fresh, logout_url)
+        if finding is not None:
+            yield finding
+    for candidate, session in signed:
+        steps = session.spec
+        if (
+            steps.totp_secret
+            and steps.totp_step == "next"
+            and steps.logged_in_url
+            and not _check_tells(client, session, tells)
+        ):
+            setup.append(_PUBLIC_CHECK.format(label=candidate.label))
+            continue
+        if steps.totp_secret and steps.totp_step == "next" and not steps.logged_in_url:
+            setup.append(
+                f"whether '{candidate.label}' is signed in before the one-time code was not "
+                "asked: the account has no logged-in check"
+            )
+            continue
+        outcome = _before_the_code(client, candidate, base_url)
+        if isinstance(outcome, str):
+            said.append(outcome)
+        elif outcome is not None:
+            yield outcome

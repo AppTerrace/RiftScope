@@ -245,3 +245,63 @@ describe("AiConsolePage · what approving applies", () => {
     expect(screen.queryByText(/item\(s\)/)).not.toBeInTheDocument();
   });
 });
+
+describe("AiConsolePage · a pentest's next round", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows the families a round would hold, where it goes back to, and what is left for a person", async () => {
+    const round: AiProposal = {
+      ...proposal("rd", "pending", "Round 2 — Input tests, SQL injection"),
+      agent: "round_designer",
+      subject_type: "pentest",
+      proposed: {
+        round: 2,
+        families: [
+          { family: "input_tests", title: "Input tests", does: "Sends each chosen form as a browser would", effects: "", both_keys: false, tries: 0, why: "The search form keeps what it is sent" },
+          {
+            family: "active_sql_injection",
+            title: "SQL injection",
+            does: "Sends conditions and pauses",
+            effects: "each form it attacks is sent up to 12 times per field",
+            both_keys: true,
+            tries: 1,
+            why: "id is a number, and round 1 saw a database error there",
+          },
+        ],
+        pages: [{ ref: "p1", url: "http://shop.test/item?id=1", path: "/item", params: ["id"] }],
+        pages_all: false,
+        pages_total: 14,
+        forms: [{ ref: "f1", method: "GET", action: "http://shop.test/search", page: "http://shop.test/", fields: ["q"], tests: 4 }],
+        forms_all: true,
+        forms_total: 1,
+        destructive: true,
+        not_available: [{ family: "nuclei", title: "Nuclei templates", reason: "Nuclei is not installed here" }],
+        left_for_person: ["Checkout logic across its three steps"],
+        notes: ["1 proposed family(ies) are not on the list of what a round can hold: left out"],
+      },
+    };
+    stubApi((_method, path) => {
+      if (path === "/ai") return STATUS;
+      if (path === "/ai/agents") return [];
+      if (path.startsWith("/ai/proposals")) return [round];
+      return undefined;
+    });
+    renderApp(<AiConsolePage />, { permissions: ["ai:propose", "ai:approve"] });
+
+    const families = await screen.findByRole("list", { name: "Proposed families of tests" });
+    expect(within(families).getByText("SQL injection")).toBeInTheDocument();
+    expect(within(families).getByText("state-changing")).toBeInTheDocument();
+    expect(within(families).getByText("id is a number, and round 1 saw a database error there")).toBeInTheDocument();
+    expect(within(families).getByText("run 1× before")).toBeInTheDocument();
+    expect(
+      within(families).getByText("What it does to the target: each form it attacks is sent up to 12 times per field."),
+    ).toBeInTheDocument();
+    // Where it goes back to: the engine's own pages and forms, by path.
+    expect(screen.getByText(/1 of 14 pages/)).toHaveTextContent("/item");
+    expect(screen.getByText(/Every form the engine can test/)).toHaveTextContent("GET /search");
+    expect(within(screen.getByRole("list", { name: "Left for a person" })).getByText("Checkout logic across its three steps")).toBeInTheDocument();
+    expect(screen.getByText(/Cannot run for this target now: Nuclei templates \(Nuclei is not installed here\)/)).toBeInTheDocument();
+    // What was dropped from the answer is said, not tucked away.
+    expect(screen.getByText(/not on the list of what a round can hold/)).toBeInTheDocument();
+  });
+});

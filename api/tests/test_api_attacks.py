@@ -203,7 +203,7 @@ def test_functions_that_write_and_functions_named_for_what_they_do_are_left_alon
         assert not [r for r in api.requests if r[0] != "GET"]
         said = destructive.notes(client, DestructiveClass.ACTIVE_SQL_INJECTION)
         # PUT and DELETE /api/users/{id}, POST /api/orders, POST /api/auth/refresh.
-        assert "4 function(s) that write (POST, PUT, PATCH, DELETE) were not attacked" in said
+        assert "4 function(s) that write were not attacked" in said
         assert '/api/orders/{id}/cancel is named for what asking for it does ("cancel")' in said
         assert "4 function(s) that write" in destructive.notes(client, ACCESS)
 
@@ -438,7 +438,7 @@ def test_a_focus_scan_with_both_keys_attacks_the_functions_an_app_names(
         assert by_path["/api/users/{id}"]["methods"] == ["GET", "DELETE"]
         assert by_path["/api/search"]["params"] == [{"name": "q", "in": "query"}]
         notes = [n for n in scan["plan"]["notes"] if n.startswith("Destructive:")]
-        assert notes[0].startswith("Destructive: 5 authorized attack class(es) — ")
+        assert notes[0].startswith("Destructive: 6 authorized attack class(es) — ")
         # …tells its reviewer what that class does…
         assert (
             "api access control: each function that is read is asked for up to 4 times"
@@ -488,3 +488,227 @@ def test_a_focus_scan_with_both_keys_attacks_the_functions_an_app_names(
         assert token_for(1) not in client.get(f"/api/targets/{target.id}/findings").text
         assert api.written == 0
         assert not [r for r in api.requests if r[0] in ("PUT", "PATCH", "DELETE")]
+
+
+# ── Functions that write ─────────────────────────────────────────────────────
+
+VALIDATION = DestructiveClass.API_INPUT_VALIDATION
+
+
+def test_a_function_that_writes_is_asked_to_keep_the_rules_its_specification_states() -> None:
+    with serving() as api:
+        client = _client()
+        found = _run(VALIDATION, client, api, "/api/bookings", "/api/safe-bookings")
+        by_field = {(f.endpoint, f.param): f for f in found}
+        # The number of seats: 1 to 8 by the specification, anything by the server.
+        seats = by_field[("/api/bookings", "seats")]
+        assert seats.title == (
+            "API function accepts values its specification forbids in field 'seats'"
+        )
+        assert seats.cwe == "CWE-1284" and seats.severity == Severity.MEDIUM
+        assert "its minimum is 1" in seats.description and "its maximum is 8" in seats.description
+        assert "- below_min: sent 0 -> HTTP 201" in seats.evidence
+        assert "- wrong_type: sent abc -> HTTP 201" in seats.evidence
+        # A note past its length is taken as well; a format rule, and rated as one.
+        note = by_field[("/api/bookings", "note")]
+        assert note.cwe == "CWE-1284" and note.severity == Severity.LOW
+        # What the server checks produces nothing: the name, the size — and
+        # nothing at all on the function that keeps every rule.
+        assert ("/api/bookings", "guest") not in by_field
+        assert ("/api/bookings", "size") not in by_field
+        assert not [key for key in by_field if key[0] == "/api/safe-bookings"]
+
+        # What was sent: a valid body first, then one rule broken at a time.
+        sent = api.bodies["/api/bookings"]
+        first = sent[0]
+        assert 2 <= len(first["guest"]) <= 40 and 1 <= first["seats"] <= 8
+        assert "guest" not in sent[1]  # required, left out
+        assert all(1 <= len(doc) <= 4 for doc in sent)
+        assert len(sent) <= 1 + api_attacks.MAX_WRITE_TESTS
+        assert [doc["seats"] for doc in sent if doc.get("seats") in (0, 9)] == [0, 9]
+        asked = destructive.asked(client, VALIDATION)
+        assert asked["/api/bookings"] == ["guest", "note", "seats", "size"]
+        # Written to, and nothing to read what was there: said.
+        assert "what the tests wrote stays" in destructive.notes(client, VALIDATION)
+
+
+def test_what_a_function_can_be_read_for_is_put_back() -> None:
+    with serving() as api:
+        client = _client()
+        found = _run(VALIDATION, client, api, "/api/settings")
+        [age] = found
+        assert (age.endpoint, age.param, age.cwe) == ("/api/settings", "age", "CWE-1284")
+        sent = api.bodies["/api/settings"]
+        # The valid body is what the path showed: it changed nothing.
+        assert sent[0] == {"display": "Ada", "age": 33}
+        # …and after the tests the same body went once more.
+        assert sent[-1] == {"display": "Ada", "age": 33} and len(sent) >= 3
+        assert api.settings == {"display": "Ada", "age": 33}
+        assert "was sent back what its path first showed" in destructive.notes(client, VALIDATION)
+
+
+def test_functions_whose_writing_is_not_the_scans_to_do_are_left_alone() -> None:
+    with serving() as api:
+        client = _signed_in(api)
+        for test_class in DestructiveClass:
+            _run(
+                test_class,
+                client,
+                api,
+                "/api/accounts",  # takes a password, and the scan signs in
+                "/api/users/{id}/name",  # names an object: whose?
+                "/api/orders",  # a body the specification does not state
+                "/api/users/{id}",  # …and a DELETE
+            )
+        assert api.written == 0 and api.bodies == {}
+        assert not [r for r in api.requests if r[0] != "GET"]
+        assert "function(s) that write were not attacked" in destructive.notes(client, VALIDATION)
+        # Without a session a made-up password is nobody's: the function is sent.
+        anonymous = _client()
+        _run(VALIDATION, anonymous, api, "/api/accounts")
+        assert [r for r in api.requests if r == ("POST", "/api/accounts")]
+
+
+def test_the_injection_classes_write_into_the_text_fields_of_a_body() -> None:
+    with serving() as api:
+        client = _client()
+        found = _run(DestructiveClass.ACTIVE_SQL_INJECTION, client, api, "/api/bookings")
+        [finding] = found
+        assert (finding.endpoint, finding.param, finding.cwe) == ("/api/bookings", "note", "CWE-89")
+        assert "POST /api/bookings" in finding.evidence
+        # Free text only: not the size (a choice), not the seats (a number).
+        asked = destructive.asked(client, DestructiveClass.ACTIVE_SQL_INJECTION)
+        assert asked["/api/bookings"] == ["guest", "note"]
+        # The sound twin takes the same values and shows nothing.
+        assert _run(DestructiveClass.ACTIVE_SQL_INJECTION, client, api, "/api/safe-bookings") == []
+
+
+def test_without_the_authorization_no_body_is_sent() -> None:
+    with serving() as api:
+        client = _client(allow_destructive=False)
+        assert _run(VALIDATION, client, api, "/api/bookings", "/api/settings") == []
+        assert api.bodies == {} and not [r for r in api.requests if r[0] != "GET"]
+
+
+def test_a_plans_body_fields_are_read_again_and_only_in_the_shapes_used() -> None:
+    [fn] = functions_of(
+        [
+            {
+                "path": "/api/bookings",
+                "methods": ["POST"],
+                "bodies": {
+                    "POST": [
+                        {"name": "seats", "in": "body", "type": "integer", "min": 1, "max": "8"},
+                        {"name": "note", "in": "body", "type": "text"},  # no such type
+                        {"name": "tag", "in": "form", "type": "string"},  # another encoding
+                        {"name": "token", "in": "body", "type": "string", "example": "abc"},
+                        "nonsense",
+                    ]
+                },
+            }
+        ]
+    )
+    assert [f.name for f in fn.body] == ["seats", "token"]
+    assert fn.body[0].min == 1 and fn.body[0].max is None
+    assert fn.body[1].secret is True
+
+
+def test_a_specification_a_scan_is_served_becomes_functions_a_scan_then_tests(
+    client, make_user, login, make_project, db, monkeypatch
+) -> None:
+    """The whole way: a scan is served the backend's own description of
+    itself and keeps it; a person sends it to the Function Catalog with one
+    request — nothing is asked of the target for it again — and approves its
+    functions; a Focus scan with both keys then asks the functions that write
+    to keep the rules that description states."""
+    from app.models import Scan
+    from app.rbac import Role
+    from tests.test_destructive import _destructive_target, _wait
+
+    monkeypatch.setattr(attacks, "DELAY_SECONDS", 1)
+    with serving() as api:
+        target = _destructive_target(db, make_project, api.port, granted=True)
+        login(make_user(Role.LEAD))
+        r = client.post(
+            f"/api/targets/{target.id}/scans",
+            json={"checks": ["api_exposure"], "rate_per_second": 50},
+        )
+        assert r.status_code == 201, r.text
+        first = r.json()
+        assert client.post(f"/api/scans/{first['id']}/approve", json={}).status_code == 200
+        done = _wait(client, first["id"], seconds=120)
+        assert done["status"] == "completed", done
+        assert done["engines"]["api_exposure"]["spec"] == "/openapi.json"
+        db.expire_all()
+        kept = db.get(Scan, first["id"]).found_spec
+        assert kept["path"] == "/openapi.json" and '"openapi"' in kept["text"]
+
+        asked_before = len(api.requests)
+        r = client.post(f"/api/scans/{first['id']}/found-spec/import")
+        assert r.status_code == 201, r.text
+        spec = r.json()
+        assert len(api.requests) == asked_before  # read from what the scan kept
+        assert spec["source_format"] == "openapi" and spec["filename"] == "openapi.json"
+        by = {(f["method"], f["path"]): f for f in spec["functions"]}
+        seats = next(p for p in by[("POST", "/api/bookings")]["params"] if p["name"] == "seats")
+        assert seats == {
+            "name": "seats", "in": "body", "required": True, "type": "integer", "min": 1, "max": 8
+        }  # fmt: skip
+        assert all(f["status"] == "pending" for f in spec["functions"])
+        # A scan that was served none has none to send.
+        other = client.post(
+            f"/api/targets/{target.id}/scans", json={"checks": ["security_headers"]}
+        ).json()
+        r = client.post(f"/api/scans/{other['id']}/found-spec/import")
+        assert r.status_code == 409
+
+        ids = [f["id"] for f in spec["functions"]]
+        r = client.post(f"/api/specs/{spec['id']}/approve", json={"approved_function_ids": ids})
+        assert r.status_code == 200, r.text
+        r = client.post(
+            f"/api/targets/{target.id}/scans",
+            json={
+                "profile": "focus",
+                "intensity": "active",
+                "destructive": True,
+                "function_ids": ids,
+                "rate_per_second": 50,
+            },
+        )
+        assert r.status_code == 201, r.text
+        scan = r.json()
+        assert VALIDATION.value in scan["plan"]["destructive_classes"]
+        by_path = {e["path"]: e for e in scan["plan"]["scoped_endpoints"]}
+        assert [f["name"] for f in by_path["/api/bookings"]["bodies"]["POST"]] == [
+            "guest",
+            "seats",
+            "size",
+            "note",
+        ]
+        notes = " ".join(n for n in scan["plan"]["notes"] if n.startswith("Destructive:"))
+        assert "api input validation: each function that writes" in notes
+        assert "the 3 whose specification states their body" in notes
+        assert client.post(f"/api/scans/{scan['id']}/approve", json={}).status_code == 200
+        s = _wait(client, scan["id"], seconds=240)
+        assert s["status"] == "completed", s
+        stages = {st["key"]: st for st in s["timeline"]}
+        assert stages[VALIDATION.value]["state"] == "done"
+        assert (
+            "/api/settings was sent back what its path first showed"
+            in (stages[VALIDATION.value]["detail"])
+        )
+        findings = client.get(f"/api/targets/{target.id}/findings").json()
+        found = {(f["title"], f["endpoint"]) for f in findings}
+        accepts = "API function accepts values its specification forbids in field"
+        assert (f"{accepts} 'seats'", "/api/bookings") in found
+        assert (f"{accepts} 'age'", "/api/settings") in found
+        assert not any(e == "/api/safe-bookings" for _t, e in found)
+        # The note pasted into SQL is found by the class that writes into it.
+        assert ("SQL injection in parameter 'note'", "/api/bookings") in found or any(
+            t.startswith("Parameter 'note' causes a database error") for t, _e in found
+        )
+        assert api.settings == {"display": "Ada", "age": 33}
+        seats_finding = next(f for f in findings if f["title"] == f"{accepts} 'seats'")
+        detail = client.get(f"/api/findings/{seats_finding['id']}").json()
+        assert detail["catalog_function_id"] == by[("POST", "/api/bookings")]["id"]
+        assert detail["test_class"] == VALIDATION.value

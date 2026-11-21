@@ -9,6 +9,9 @@
 //
 //   in:   {"cmd":"render","url":"…"}   {"cmd":"quit"}
 //         {"cmd":"confirm","url":"…","token":123456}
+//         {"cmd":"capture","url":"…","fields":["…"],"values":{"…":"…"},"submit":true}
+//         {"cmd":"probe","url":"…","fields":["…"],"values":{"…":"…"},"cases":[{"name":"…","value":"…"}]}
+//         {"cmd":"login","url":"…","username":"…","password":"…","code":"…","hosts":["…"],"steps":[…]}
 //         {"answer":<id>,"allow":true,"url":"…","headers":{…}}   or  {"answer":<id>,"allow":false}
 //   out:  {"ready":true}   {"fatal":"…"}
 //         {"ask":<id>,"method":"GET","url":"…","type":"fetch","nav":false}
@@ -19,6 +22,37 @@
 // put a value in a parameter that, if the page writes it back unencoded,
 // sets window.__rsx to the token. Only the document and its own scripts are
 // fetched for it, and far fewer of them.
+//
+// "capture" is for a form its page's script sends. It loads the page, finds
+// the form that holds the named fields, types the given values into it, and
+// — with "submit" — submits it. The first request the page then makes that
+// would change something (not GET, HEAD or OPTIONS) is handed back as it
+// stands: method, address, headers, body. It is not sent — nothing that is
+// not a GET ever is, from here — and neither is anything after it. The scan
+// sends it itself, through its own client, where its rules for
+// state-changing requests are (app/scanning/script_forms.py). Without
+// "submit" only the form is read, as it stands with its values.
+//
+// "probe" asks a page what its own script says about a value. It loads the
+// page, fills the form with the given values, and then — one case at a time
+// — types the case's value into its field and has the form submitted with
+// every way out closed: while a form is being submitted here, each request
+// the page makes is stopped (a GET as well), and the browser's own sending
+// of the form is cancelled. So nothing a probe submits is sent anywhere.
+// What is read is whether the page *would* have sent it: a page that sends
+// the form with the given values and does not with the case's value refuses
+// that value, and what it shows beside the field is its reason.
+//
+// "login" signs in as a person would: it opens the login page, types the
+// user name, the password and — where a page asks — a one-time code, each
+// into the field made for it, and presses Enter; or, given recorded steps,
+// repeats those. It is the one command for which a request that is not a
+// GET is sent: signing in is what the scan is authorized to do before it
+// tests anything (app/scanning/auth.py). Every such request is still asked
+// of the scan first, one at a time, and may go only to the target itself
+// or to a sign-in host the login's settings name (single sign-on). What
+// comes back is the session — the cookies the target set, and the
+// Authorization header its pages then send — never a page.
 //
 // The page decides nothing about what is sent, and neither does Chromium.
 //
@@ -75,6 +109,121 @@ function mergeCookies(own, given) {
 let tally = null; // the page being rendered: what it asked for
 let api = null; // what sends the admitted requests, through the scope proxy
 
+// One request of a page that is signing in. Asked of the scan like every
+// other; unlike every other it may be a POST, and may go to a sign-in host.
+async function serveLogin(route, page) {
+  const request = route.request();
+  let method = request.method();
+  const type = request.resourceType();
+  const nav = request.isNavigationRequest();
+  let url = request.url();
+  let body = request.postDataBuffer();
+  const allowed = (address) => {
+    try {
+      const parts = new URL(address);
+      return parts.origin === ORIGIN || page.login.hosts.has(parts.hostname.toLowerCase());
+    } catch {
+      return false;
+    }
+  };
+  if (!/^https?:/.test(url) || NOT_FETCHED.has(type)) return route.abort("blockedbyclient");
+  if (!allowed(url)) {
+    let host = "";
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      host = "";
+    }
+    // Named for whoever sets the login up: a sign-in host that is missing
+    // from its settings shows here.
+    if (host && (nav || type === "fetch" || type === "xhr") && page.login.refused.length < 20) {
+      if (!page.login.refused.includes(host)) page.login.refused.push(host);
+    }
+    page.offOrigin += 1;
+    return route.abort("blockedbyclient");
+  }
+  const ownHeaders = await request.allHeaders().catch(() => request.headers());
+  if (ownHeaders.authorization && new URL(url).origin === ORIGIN) {
+    // What the target's own pages send once signed in: the session of an
+    // application that keeps its token in the page, not in a cookie.
+    page.login.authorization = ownHeaders.authorization;
+  }
+  for (let hop = 0; hop <= MAX_HOPS; hop += 1) {
+    if (page.asked >= page.cap) {
+      page.overCap += 1;
+      return route.abort("blockedbyclient");
+    }
+    page.asked += 1;
+    const answer = await ask({ method, url, type, nav, login: true });
+    if (!answer.allow) {
+      page.refused += 1;
+      return route.abort("blockedbyclient");
+    }
+    const headers = {};
+    for (const [name, value] of Object.entries(ownHeaders)) {
+      if (!name.startsWith(":") && !NOT_FORWARDED.has(name.toLowerCase())) headers[name] = value;
+    }
+    for (const [name, value] of Object.entries(answer.headers || {})) headers[name.toLowerCase()] = value;
+    if (SAFE.has(method)) delete headers["content-type"];
+    const started = Date.now();
+    let response;
+    try {
+      response = await api.fetch(answer.url || url, {
+        method,
+        headers,
+        data: SAFE.has(method) || body === null ? undefined : body,
+        maxRedirects: 0,
+        timeout: config.requestTimeoutMs,
+      });
+    } catch (error) {
+      out({ done: answer.id, status: null, error: String(error.message || error).split("\n")[0] });
+      return route.abort("failed").catch(() => {});
+    }
+    const status = response.status();
+    out({ done: answer.id, status, ms: Date.now() - started });
+    const cookies = response
+      .headersArray()
+      .filter((header) => header.name.toLowerCase() === "set-cookie")
+      .map((header) => header.value);
+    const location = response.headers()["location"];
+    if (status >= 300 && status < 400 && location) {
+      let next = null;
+      try {
+        next = new URL(location, url).href;
+      } catch {
+        next = null;
+      }
+      if (next !== null) {
+        if (nav) {
+          // A document's redirect: the browser goes there itself — with the
+          // cookies this answer set, which a sign-in sets exactly here.
+          const target = JSON.stringify(next).replace(/</g, "\\u003c");
+          return route.fulfill({
+            status: 200,
+            headers: {
+              "content-type": "text/html; charset=utf-8",
+              ...(cookies.length ? { "set-cookie": cookies.join("\n") } : {}),
+            },
+            body: `<!doctype html><script>location.replace(${target})</script>`,
+          });
+        }
+        if (!allowed(next)) {
+          page.offOrigin += 1;
+          return route.abort("blockedbyclient");
+        }
+        url = next;
+        if (status !== 307 && status !== 308) {
+          method = "GET";
+          body = null;
+        }
+        continue;
+      }
+    }
+    return route.fulfill({ response }).catch(() => {});
+  }
+  return route.abort("blockedbyclient");
+}
+
 async function serve(route) {
   const request = route.request();
   const method = request.method();
@@ -83,6 +232,7 @@ async function serve(route) {
   let url = request.url();
   const page = tally;
   if (page === null) return route.abort("blockedbyclient");
+  if (page.login) return serveLogin(route, page);
   let origin = "";
   try {
     origin = new URL(url).origin;
@@ -90,14 +240,39 @@ async function serve(route) {
     return route.abort("blockedbyclient");
   }
   if (!/^https?:/.test(url)) return route.abort("blockedbyclient"); // data:, blob: never get here
+  if (page.pressing) {
+    // A form is being submitted to see what its page does: whatever the
+    // page asks for now is its answer, and none of it is sent.
+    page.attempts += 1;
+    return route.abort("blockedbyclient");
+  }
   if (origin !== ORIGIN) {
     page.offOrigin += 1;
     if (type === "script") page.offOriginScripts += 1;
     return route.abort("blockedbyclient");
   }
+  if (page.capturing && nav && page.captured === null && page.navigated === null && SAFE.has(method)) {
+    // The submitted form is being sent by the browser itself, by GET: no
+    // script's doing. Said, and stopped — the scan sends its forms itself.
+    page.navigated = url;
+    return route.abort("blockedbyclient");
+  }
   if (!SAFE.has(method)) {
     if (page.writes.length < 50) page.writes.push({ method, url });
     page.writesTotal += 1;
+    if (page.capturing && page.captured === null) {
+      // The request a submitted form's script made: kept as it stands, and
+      // stopped here like every other one that is not a GET.
+      const headers = await request.allHeaders().catch(() => request.headers());
+      const body = request.postData();
+      page.captured = {
+        method,
+        url,
+        headers,
+        body: typeof body === "string" ? body.slice(0, 200000) : "",
+        nav,
+      };
+    }
     return route.abort("blockedbyclient");
   }
   if (NOT_FETCHED.has(type)) return route.abort("blockedbyclient");
@@ -209,6 +384,20 @@ function collect() {
       fields,
     });
   }
+  // Whether a script listens for a form being submitted: on the form, or on
+  // anything around it (a framework listens at the root of its page). What
+  // was listened for is kept by the script every page starts with
+  // (LISTENING, below).
+  const up = Object.getOwnPropertyDescriptor(Node.prototype, "parentNode").get;
+  const heard = (form) => {
+    if (form.hasAttribute("onsubmit")) return true;
+    const listened = window.__rsSubmit;
+    if (!listened) return false;
+    for (let node = form; node; node = up.call(node)) {
+      if (listened.has(node)) return true;
+    }
+    return listened.has(window);
+  };
   // Every control a visitor types into or chooses from, in a form or not,
   // with what the page asks of it — the scan's input inventory
   // (app/scanning/inputs.py). Read, never typed into.
@@ -261,11 +450,33 @@ function collect() {
             // A form that names no address is sent, if a script lets it, to
             // the page itself; one handled by a script may never be.
             has_action: form.hasAttribute("action"),
+            // Whether a script of the page listens for it being submitted.
+            handled: heard(form),
           }
         : null,
     });
   }
   return { links: [...links], forms, controls, title: document.title.slice(0, 200) };
+}
+
+// Run in every page before its own scripts: remembers what is listened to
+// for a form being submitted, so that a form its page's script handles can
+// be told from one the browser sends (collect(), above). It changes nothing
+// a page does.
+function LISTENING() {
+  const add = EventTarget.prototype.addEventListener;
+  const listened = new WeakSet();
+  Object.defineProperty(window, "__rsSubmit", { value: listened, enumerable: false });
+  EventTarget.prototype.addEventListener = function (type, ...rest) {
+    if (type === "submit") {
+      try {
+        listened.add(this);
+      } catch {
+        // not something that can be remembered: nothing is lost but the note
+      }
+    }
+    return add.call(this, type, ...rest);
+  };
 }
 
 async function settle(page, ms) {
@@ -276,7 +487,478 @@ function freshTally(cap, only) {
   return {
     asked: 0, refused: 0, offOrigin: 0, offOriginScripts: 0, overCap: 0,
     writes: [], writesTotal: 0, requests: [], redirects: [], cap, only,
+    capturing: false, captured: null, navigated: null, pressing: false, attempts: 0,
+    login: null,
   };
+}
+
+// In the page: the form that holds the most of the named fields, marked so
+// that it can be found again. How many of them it holds.
+function markForm(names) {
+  let best = null;
+  let most = 0;
+  for (const form of document.querySelectorAll("form")) {
+    let held = 0;
+    for (const name of names) {
+      if (form.querySelector(`[name="${CSS.escape(name)}"]`)) held += 1;
+    }
+    if (held > most) {
+      best = form;
+      most = held;
+    }
+  }
+  if (best) best.setAttribute("data-rs-form", "1");
+  return most;
+}
+
+// In the page: the marked form written out with the values it holds now — a
+// value typed into a field is in the field, not in the markup — and what
+// each named control would send.
+function readForm() {
+  const form = document.querySelector('form[data-rs-form="1"]');
+  if (!form) return null;
+  const copy = form.cloneNode(true);
+  const selector = "input, textarea, select";
+  const live = form.querySelectorAll(selector);
+  const written = copy.querySelectorAll(selector);
+  const typed = {};
+  live.forEach((element, index) => {
+    const twin = written[index];
+    if (!twin) return;
+    const tag = element.tagName;
+    const kind = (element.getAttribute("type") || "").toLowerCase();
+    const name = element.getAttribute("name") || "";
+    if (tag === "TEXTAREA") {
+      twin.textContent = element.value;
+    } else if (tag === "SELECT") {
+      [...twin.options].forEach((option, at) => {
+        if (element.options[at] && element.options[at].selected) option.setAttribute("selected", "");
+        else option.removeAttribute("selected");
+      });
+    } else if (kind === "checkbox" || kind === "radio") {
+      if (element.checked) twin.setAttribute("checked", "");
+      else twin.removeAttribute("checked");
+      if (name && element.checked && !element.disabled) typed[name] = element.value || "on";
+      return;
+    } else if (kind !== "file" && kind !== "password") {
+      twin.setAttribute("value", element.value);
+    }
+    if (name && !element.disabled && kind !== "file" && kind !== "password") typed[name] = element.value;
+  });
+  copy.removeAttribute("data-rs-form");
+  return { html: copy.outerHTML.slice(0, 300000), typed };
+}
+
+// Type a value into the named control of a form, as a visitor would (the
+// page's scripts see it typed). Whether that could be done.
+async function typeInto(form, name, value) {
+  const control = form.locator(`[name="${String(name).replace(/["\\]/g, "\\$&")}"]`).first();
+  try {
+    const tag = await control.evaluate((element) => element.tagName, null, { timeout: 2000 });
+    if (tag === "SELECT") await control.selectOption(String(value), { timeout: 2000 });
+    else await control.fill(String(value), { timeout: 2000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// In the page: what the marked form shows about one of its fields — whether
+// the browser holds it valid, and what the page says beside it.
+function readField(name) {
+  const form = document.querySelector('form[data-rs-form="1"]');
+  const field = form && form.querySelector(`[name="${CSS.escape(name)}"]`);
+  if (!field) return null;
+  const texts = [];
+  const add = (node) => {
+    if (!node || node === field || node.offsetParent === null) return;
+    const text = (node.innerText || "").trim().replace(/\s+/g, " ");
+    if (text) texts.push(text.slice(0, 200));
+  };
+  for (const attribute of ["aria-errormessage", "aria-describedby"]) {
+    for (const id of (field.getAttribute(attribute) || "").split(/\s+/)) {
+      if (id) add(document.getElementById(id));
+    }
+  }
+  // What is beside the field: the largest box around it that holds no
+  // other control.
+  const controls = "input:not([type=hidden]), textarea, select";
+  let box = field.parentElement;
+  while (
+    box && box !== form && box.parentElement && box.parentElement !== form &&
+    box.parentElement.querySelectorAll(controls).length <= 1
+  ) {
+    box = box.parentElement;
+  }
+  const said = '[role="alert"], [aria-live], [class*="error" i], [class*="invalid" i], [class*="danger" i]';
+  if (box && box !== form) box.querySelectorAll(said).forEach(add);
+  form.querySelectorAll('[role="alert"]').forEach(add);
+  const buttons = [...form.querySelectorAll('button:not([type="button"]), input[type="submit"]')];
+  return {
+    valid: field.validity ? field.validity.valid : true,
+    message: String(field.validationMessage || "").slice(0, 200),
+    ariaInvalid: field.getAttribute("aria-invalid") === "true",
+    texts: [...new Set(texts)].slice(0, 8),
+    disabled: buttons.length > 0 && buttons.every((button) => button.disabled),
+  };
+}
+
+// Have the marked form submitted with every way out closed, and say whether
+// its page would have sent it: a request it made (stopped in serve()), or
+// the browser's own sending of the form (cancelled in the page).
+async function press(tab, form, page, waitMs) {
+  page.attempts = 0;
+  page.pressing = true;
+  try {
+    await form
+      .evaluate((element) => {
+        window.__rsNative = 0;
+        if (!window.__rsHeld) {
+          window.__rsHeld = true;
+          // After the page's own handlers: what they did not stop, the
+          // browser would now send. It does not.
+          window.addEventListener("submit", (event) => {
+            if (!event.defaultPrevented) {
+              window.__rsNative += 1;
+              event.preventDefault();
+            }
+          });
+        }
+        if (typeof element.requestSubmit === "function") element.requestSubmit();
+      })
+      .catch(() => {});
+    const until = Date.now() + waitMs;
+    let native = 0;
+    while (Date.now() < until) {
+      native = await tab.evaluate(() => window.__rsNative || 0).catch(() => 0);
+      if (page.attempts > 0 || native > 0) break;
+      await tab.waitForTimeout(40);
+    }
+    return page.attempts > 0 || native > 0;
+  } finally {
+    page.pressing = false;
+  }
+}
+
+// What the page newly says about a field: its reason for refusing a value.
+function saysNow(before, after) {
+  if (!after) return "";
+  if (!after.valid && after.message && (!before || before.valid)) return after.message;
+  const had = new Set(before ? before.texts : []);
+  const fresh = after.texts.find((text) => !had.has(text));
+  if (fresh) return fresh;
+  if (after.ariaInvalid && !(before && before.ariaInvalid)) return "the page marks the field invalid";
+  if (after.disabled && !(before && before.disabled)) return "the page disables the form's button";
+  return "";
+}
+
+// Load a page, fill one of its forms, and say for each case — a field and a
+// value — whether the page refuses that value there. Nothing is sent.
+async function probe(context, url, wanted) {
+  tally = freshTally(config.maxRequestsPerPage, null);
+  const page = tally;
+  const result = { url, status: null, error: "", found: 0, sends: false, verdicts: [] };
+  const tab = await context.newPage();
+  tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  try {
+    const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
+    result.status = response ? response.status() : null;
+    await settle(tab, config.settleMs);
+    const names = (wanted.fields || []).map(String).slice(0, 60);
+    result.found = await tab.evaluate(markForm, names);
+    if (!result.found) return result;
+    const form = tab.locator('form[data-rs-form="1"]');
+    const valid = Object.entries(wanted.values || {});
+    const fill = async () => {
+      for (const [name, value] of valid) await typeInto(form, name, value);
+    };
+    await fill();
+    // With the values it was given, does the page send the form at all?
+    result.sends = await press(tab, form, page, config.probeWaitMs);
+    const started = Date.now();
+    for (const item of (wanted.cases || []).slice(0, config.maxProbeCases)) {
+      if (Date.now() - started > config.probeBudgetMs) break;
+      const name = String(item.name);
+      const verdict = { name, value: String(item.value), refused: false, says: "", typed: false };
+      await fill();
+      // A page that does not send its form shows what it says of the values
+      // it holds only when asked: asked with the valid ones, to compare.
+      if (!result.sends) await press(tab, form, page, config.probeWaitMs);
+      const before = await tab.evaluate(readField, name).catch(() => null);
+      verdict.typed = before !== null && (await typeInto(form, name, verdict.value));
+      if (!verdict.typed) {
+        result.verdicts.push(verdict);
+        continue;
+      }
+      await form.evaluate(() => document.activeElement && document.activeElement.blur()).catch(() => {});
+      const sent = await press(tab, form, page, config.probeWaitMs);
+      const after = await tab.evaluate(readField, name).catch(() => null);
+      verdict.says = saysNow(before, after);
+      if (result.sends) {
+        verdict.refused = !sent;
+        if (!sent) {
+          // Refused — or is the page past sending anything? With the given
+          // values again it must send, or nothing was learned.
+          await fill();
+          if (!(await press(tab, form, page, config.probeWaitMs))) {
+            verdict.refused = false;
+            result.error = "the page stopped sending its form";
+            result.verdicts.push(verdict);
+            break;
+          }
+        } else {
+          verdict.says = "";
+        }
+      } else {
+        // A form the page does not send from here: only what it shows.
+        verdict.refused = verdict.says !== "";
+      }
+      result.verdicts.push(verdict);
+    }
+  } catch (error) {
+    result.error = String(error.message || error).split("\n")[0].slice(0, 300);
+  } finally {
+    tally = null;
+    await tab.close().catch(() => {});
+  }
+  return { ...result, requests: page.requests.length, refused: page.refused, writes_total: page.writesTotal };
+}
+
+// ── Signing in ──────────────────────────────────────────────────────────────
+
+const USER_FIELD = [
+  'input[autocomplete="username"]', 'input[type="email"]', 'input[name*="user" i]',
+  'input[name*="email" i]', 'input[name*="login" i]', 'input[id*="user" i]', 'input[id*="email" i]',
+  'input[id*="login" i]', 'input[type="text"]', "input:not([type])",
+].join(", ");
+const CODE_FIELD = [
+  'input[autocomplete="one-time-code"]', 'input[name*="otp" i]', 'input[name*="totp" i]',
+  'input[name*="code" i]', 'input[id*="otp" i]', 'input[id*="code" i]', 'input[inputmode="numeric"]',
+].join(", ");
+const KEYS = new Set(["Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "Space", " "]);
+
+async function firstVisible(tab, selector) {
+  const found = tab.locator(selector);
+  const count = Math.min(await found.count().catch(() => 0), 12);
+  for (let index = 0; index < count; index += 1) {
+    const one = found.nth(index);
+    if (await one.isVisible().catch(() => false) && await one.isEditable().catch(() => false)) return one;
+  }
+  return null;
+}
+
+// Where the tab is, without what its address may carry (a code, a token).
+function place(tab) {
+  try {
+    const parts = new URL(tab.url());
+    return parts.origin + parts.pathname;
+  } catch {
+    return "";
+  }
+}
+
+// Send the form a field is in, as a person does: by its own button where it
+// has one, by Enter where it has none.
+async function submitted(tab, field) {
+  const buttons = field
+    .locator("xpath=ancestor::form[1]")
+    .locator('button[type="submit"], input[type="submit"], button:not([type])');
+  let pressed = false;
+  const count = Math.min(await buttons.count().catch(() => 0), 6);
+  for (let index = 0; index < count && !pressed; index += 1) {
+    const button = buttons.nth(index);
+    if (await button.isVisible().catch(() => false) && await button.isEnabled().catch(() => false)) {
+      pressed = await button.click({ timeout: 5000 }).then(() => true).catch(() => false);
+    }
+  }
+  if (!pressed) await field.press("Enter").catch(() => {});
+  await tab.waitForLoadState("load", { timeout: config.pageTimeoutMs }).catch(() => {});
+  await settle(tab, config.settleMs);
+  await tab.waitForTimeout(300);
+}
+
+// Sign in by what the pages show: a user name, a password, a one-time code —
+// together or a page each, in whatever order they are asked for.
+async function signInByLooking(tab, wanted, result) {
+  const done = { user: false, password: false, code: false };
+  for (let pageNumber = 0; pageNumber < 5; pageNumber += 1) {
+    const password = done.password ? null : await firstVisible(tab, 'input[type="password"]');
+    const user = done.user ? null : await firstVisible(tab, USER_FIELD);
+    const code = done.code || !wanted.code ? null : await firstVisible(tab, CODE_FIELD);
+    const at = place(tab);
+    if (password) {
+      const did = [];
+      if (user) {
+        await user.fill(String(wanted.username || "")).catch(() => {});
+        done.user = true;
+        did.push("user name");
+      }
+      await password.fill(String(wanted.password || "")).catch(() => {});
+      done.password = true;
+      did.push("password");
+      if (code && code !== password) {
+        await code.fill(String(wanted.code)).catch(() => {});
+        done.code = true;
+        did.push("one-time code");
+      }
+      result.steps.push({ did: `typed the ${did.join(", ")} and sent the form`, at });
+      await submitted(tab, password);
+    } else if (code) {
+      await code.fill(String(wanted.code)).catch(() => {});
+      done.code = true;
+      result.steps.push({ did: "typed the one-time code and sent the form", at });
+      await submitted(tab, code);
+    } else if (user && !done.password) {
+      await user.fill(String(wanted.username || "")).catch(() => {});
+      done.user = true;
+      result.steps.push({ did: "typed the user name and sent the form", at });
+      await submitted(tab, user);
+    } else {
+      break;
+    }
+  }
+  if (!done.password) result.error = "no password field was shown";
+}
+
+// Sign in by repeating recorded steps (a Chrome DevTools Recorder export,
+// checked and reduced when it was imported: app/scanning/login_steps.py).
+async function signInByRecording(tab, wanted, result) {
+  const typed = { "{{username}}": wanted.username, "{{password}}": wanted.password, "{{otp}}": wanted.code };
+  for (const step of (wanted.steps || []).slice(0, 60)) {
+    const said = { did: String(step.type), at: place(tab), ok: true };
+    const target = step.selector ? tab.locator(String(step.selector)).first() : null;
+    try {
+      if (step.type === "navigate") {
+        await tab.goto(String(step.url), { waitUntil: "load", timeout: config.pageTimeoutMs });
+      } else if (step.type === "click" && target) {
+        await target.click({ timeout: 8000 });
+      } else if (step.type === "change" && target) {
+        const value = String(step.value ?? "");
+        await target.fill(Object.hasOwn(typed, value) ? String(typed[value] || "") : value, { timeout: 8000 });
+      } else if ((step.type === "keyDown" || step.type === "keyUp") && KEYS.has(String(step.key))) {
+        if (step.type === "keyDown") await tab.keyboard.down(String(step.key));
+        else await tab.keyboard.up(String(step.key));
+      } else if (step.type === "waitForElement" && target) {
+        await target.waitFor({ state: "visible", timeout: 10000 });
+      } else {
+        said.ok = false;
+        said.error = "not a step this browser repeats";
+      }
+    } catch (error) {
+      said.ok = false;
+      said.error = String(error.message || error).split("\n")[0].slice(0, 200);
+    }
+    result.steps.push(said);
+    if (!said.ok) {
+      result.error = `step ${result.steps.length} (${said.did}) could not be repeated`;
+      break;
+    }
+    await tab.waitForLoadState("load", { timeout: config.pageTimeoutMs }).catch(() => {});
+    await tab.waitForTimeout(150);
+  }
+  await settle(tab, config.settleMs);
+}
+
+async function login(context, wanted) {
+  tally = freshTally(config.maxRequestsPerPage * 4, null);
+  const page = tally;
+  page.login = {
+    hosts: new Set((wanted.hosts || []).map((host) => String(host).toLowerCase())),
+    authorization: "",
+    refused: [],
+  };
+  const result = { error: "", steps: [], cookies: [], authorization: "", ended_at: "", refused_hosts: [] };
+  // A sign-in starts from nothing: no session of an earlier one.
+  await context.clearCookies().catch(() => {});
+  const tab = await context.newPage();
+  tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  try {
+    const response = await tab.goto(String(wanted.url), { waitUntil: "load", timeout: config.pageTimeoutMs });
+    result.status = response ? response.status() : null;
+    await settle(tab, config.settleMs);
+    if (Array.isArray(wanted.steps) && wanted.steps.length) await signInByRecording(tab, wanted, result);
+    else await signInByLooking(tab, wanted, result);
+    if (wanted.check_url && !result.error) {
+      // The page only a signed-in visitor is shown: opening it makes the
+      // application send what it sends when signed in.
+      await tab.goto(String(wanted.check_url), { waitUntil: "load", timeout: config.pageTimeoutMs }).catch(() => {});
+      await settle(tab, config.settleMs);
+    }
+    result.ended_at = place(tab);
+    const host = new URL(ORIGIN).hostname;
+    const mine = (cookie) => {
+      const domain = String(cookie.domain || "").replace(/^\./, "").toLowerCase();
+      return domain === host || host.endsWith("." + domain);
+    };
+    const jar = new Map();
+    const held = [...(await api.storageState()).cookies, ...(await context.cookies())];
+    for (const cookie of held) {
+      if (mine(cookie)) jar.set(cookie.name, { name: cookie.name, value: cookie.value, sameSite: cookie.sameSite || "" });
+    }
+    result.cookies = [...jar.values()].slice(0, 60);
+    result.authorization = page.login.authorization;
+  } catch (error) {
+    result.error = String(error.message || error).split("\n")[0].slice(0, 300);
+  } finally {
+    result.refused_hosts = page.login.refused;
+    tally = null;
+    await tab.close().catch(() => {});
+  }
+  return { ...result, requests: page.asked, refused: page.refused, off_origin: page.offOrigin };
+}
+
+// Load a page, fill one of its forms, and hand back the request its script
+// makes when it is submitted. That request is stopped in serve().
+async function capture(context, url, wanted) {
+  tally = freshTally(config.maxRequestsPerPage, null);
+  const page = tally;
+  const result = {
+    url, status: null, error: "", found: 0, html: "", typed: {}, request: null, not_typed: [],
+  };
+  const tab = await context.newPage();
+  tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  try {
+    const response = await tab.goto(url, { waitUntil: "load", timeout: config.pageTimeoutMs });
+    result.status = response ? response.status() : null;
+    await settle(tab, config.settleMs);
+    const names = (wanted.fields || []).map(String).slice(0, 60);
+    result.found = await tab.evaluate(markForm, names);
+    if (!result.found) return result;
+    const form = tab.locator('form[data-rs-form="1"]');
+    for (const [name, value] of Object.entries(wanted.values || {})) {
+      // Hidden, disabled, read-only, or a kind that cannot be typed into:
+      // left as the page has it.
+      if (!(await typeInto(form, name, value)) && result.not_typed.length < 60) {
+        result.not_typed.push(name);
+      }
+    }
+    const read = await tab.evaluate(readForm);
+    if (read) {
+      result.html = read.html;
+      result.typed = read.typed;
+    }
+    if (wanted.submit) {
+      page.capturing = true;
+      await form
+        .evaluate((element) => {
+          if (typeof element.requestSubmit === "function") element.requestSubmit();
+          else element.submit();
+        })
+        .catch(() => {});
+      const until = Date.now() + config.captureWaitMs;
+      while (page.captured === null && page.navigated === null && Date.now() < until) {
+        await tab.waitForTimeout(50);
+      }
+      result.request = page.captured;
+      result.navigated = page.navigated;
+    }
+  } catch (error) {
+    result.error = String(error.message || error).split("\n")[0].slice(0, 300);
+  } finally {
+    tally = null;
+    await tab.close().catch(() => {});
+  }
+  return { ...result, requests: page.requests.length, refused: page.refused, writes_total: page.writesTotal };
 }
 
 // Load one address and say whether the script the scan put in it ran.
@@ -374,7 +1056,10 @@ async function render(context, url) {
       ...(config.chromiumPath ? { executablePath: config.chromiumPath } : {}),
       chromiumSandbox: !config.noSandbox,
       args: [
-        "--no-zygote", "--disable-gpu", "--disable-background-networking",
+        // Without its sandbox Chromium needs no zygote; with it, it refuses
+        // to start when told to do without one.
+        ...(config.noSandbox ? ["--no-zygote"] : []),
+        "--disable-gpu", "--disable-background-networking",
         "--disable-component-update", "--disable-sync", "--disable-default-apps",
         "--disable-domain-reliability", "--no-first-run", "--no-pings",
         "--disable-features=OptimizationHints,MediaRouter,Translate,InterestFeedContentSuggestions",
@@ -396,6 +1081,7 @@ async function render(context, url) {
     acceptDownloads: false,
     permissions: [],
   });
+  await context.addInitScript(LISTENING);
   api = await apiRequest.newContext({
     proxy: { server: config.proxy, bypass: "<-loopback>" },
     ignoreHTTPSErrors: !!config.ignoreHTTPSErrors,
@@ -437,6 +1123,12 @@ async function render(context, url) {
       busy = busy.then(async () =>
         out({ result: await confirm(context, message.url, message.token) }),
       );
+    } else if (message.cmd === "capture") {
+      busy = busy.then(async () => out({ result: await capture(context, message.url, message) }));
+    } else if (message.cmd === "login") {
+      busy = busy.then(async () => out({ result: await login(context, message) }));
+    } else if (message.cmd === "probe") {
+      busy = busy.then(async () => out({ result: await probe(context, message.url, message) }));
     } else if (message.cmd === "quit") {
       // Whatever still waits for an answer is refused, so the page can end.
       for (const resolve of waiting.values()) resolve({ allow: false });

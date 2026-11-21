@@ -26,7 +26,7 @@ from app.enums import (
 from app.models import Scan, Target, User
 from app.rbac import Role
 from app.scanning import input_tests, inputs, markup
-from tests.input_shop import SETTINGS, serving
+from tests.input_shop import CART, SETTINGS, serving
 from tests.test_ai_safety import FakeProvider
 
 _FORM = """<form action="/order" method="post">
@@ -134,7 +134,12 @@ def test_the_designer_plans_input_tests_and_the_engine_runs_them(
             by_name
         )
         assert inventory["truncated"] is False and len(inventory["inputs"]) == counted["found"]
-        assert inventory["tests"][by_name["age"]["key"]] == ["wrong_type", "below_min", "above_max"]
+        assert inventory["tests"][by_name["age"]["key"]] == [
+            "wrong_type",
+            "below_min",
+            "above_max",
+            "decimal_places",
+        ]
         # Not the engine's to send: the field kept from visitors, the form
         # named for deleting.
         assert by_name["website"]["visible"] is False
@@ -199,7 +204,12 @@ def test_the_designer_plans_input_tests_and_the_engine_runs_them(
         assert "/settings" in ran["put_back"] and shop.settings == SETTINGS
         assert shop.bio == {"headline": "", "about": ""}
         assert shop.passwords_set == 0
-        assert ran["asked"]["/signup age"] == ["below_min", "above_max", "wrong_type"]
+        assert ran["asked"]["/signup age"] == [
+            "below_min",
+            "above_max",
+            "decimal_places",
+            "wrong_type",
+        ]
 
         findings = c.get(f"/api/targets/{target.id}/findings").json()
         filed = {(f["endpoint"], f["param"], f["cwe"]) for f in findings}
@@ -218,6 +228,24 @@ def test_the_designer_plans_input_tests_and_the_engine_runs_them(
             f["param"] in ("email", "q", "note") or f["endpoint"] in ("/newsletter", "/broken")
             for f in findings
         )
+        # Beyond the rules a page states: a price its page fixes and the
+        # server takes from the request, an amount with no rule anywhere, and
+        # a comment found again — unescaped — on the page of comments.
+        assert {
+            ("/cart", "unit_price", "CWE-472"),
+            ("/cart", "amount", "CWE-1284"),
+            ("/comment", "comment", "CWE-79"),
+        } <= filed
+        assert outcome[("/comment", "comment", "special_characters")] == "reflected"
+        assert outcome[("/comment", "signed", "special_characters")] == "handled"
+        # The date the server checks, and the bundle it knows better: nothing.
+        assert ("/cart", "delivery_date", "CWE-1284") not in filed
+        # …and the cart is as it was, hidden price included.
+        assert shop.cart == CART and "/cart" in ran["put_back"]
+        # The page of comments has no input: it is read again because the
+        # crawl found it.
+        assert any(p.endswith("/comments") for p in done["plan"]["input_tests"]["sweep"])
+        assert any("read once more" in note for note in done["plan"]["notes"])
         listed = next(f for f in findings if (f["endpoint"], f["param"]) == ("/signup", "age"))
         age_finding = c.get(f"/api/findings/{listed['id']}").json()
         assert "(an age)" in age_finding["description"]

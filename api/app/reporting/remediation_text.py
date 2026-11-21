@@ -305,6 +305,297 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "400 (or a normal page), not a 5xx.",
         "id": "400 (atau halaman normal), bukan 5xx.",
     },
+    # ── A value outside what a field holds ───────────────────────────────────
+    "mit.quantity.title": {
+        "en": "Decide on the server what '{param}' may hold",
+        "id": "Tentukan di server apa yang boleh diisi pada '{param}'",
+    },
+    "mit.quantity.short": {
+        "en": "Look at what the application did with the values that were taken — an order "
+        "of zero, an amount with three decimals, a number of twenty digits — and correct any "
+        "record they left.",
+        "id": "Periksa apa yang dilakukan aplikasi dengan nilai yang diterima — pesanan nol, "
+        "jumlah dengan tiga desimal, angka dua puluh digit — dan perbaiki catatan yang "
+        "ditinggalkannya.",
+    },
+    "mit.quantity.permanent": {
+        "en": "Give the field a server-side rule of its own: its smallest and largest value, "
+        "how many decimal places, and which notation (no exponent, no sign where none makes "
+        "sense). Parse it into a number of fixed precision and refuse the request when it "
+        "does not fit — whatever the page lets a visitor type.",
+        "id": "Beri field itu aturan sisi server sendiri: nilai terkecil dan terbesarnya, "
+        "jumlah angka desimal, dan notasinya (tanpa eksponen, tanpa tanda bila tidak masuk "
+        "akal). Urai menjadi angka dengan presisi tetap dan tolak permintaan bila tidak "
+        "sesuai — apa pun yang diizinkan halaman untuk diketik pengunjung.",
+    },
+    "mit.quantity.action": {
+        "en": "Validate the range, precision and notation of '{param}' on the server.",
+        "id": "Validasi rentang, presisi, dan notasi '{param}' di server.",
+    },
+    "mit.quantity.expect": {
+        "en": "400 (or the form shown again with an error), not the answer a valid value gets.",
+        "id": "400 (atau formulir ditampilkan lagi dengan pesan kesalahan), bukan jawaban "
+        "yang diterima nilai valid.",
+    },
+    # ── A field of an API function's body, outside its specification ─────────
+    "mit.apifield.title": {
+        "en": "Check '{param}' against the function's contract on the server",
+        "id": "Periksa '{param}' terhadap kontrak fungsi di server",
+    },
+    "mit.apifield.short": {
+        "en": "Look at what the function did with the values it took — a record with a "
+        "quantity out of range, a text longer than its column, a choice nobody offered — and "
+        "correct what they left. Until the fix, refuse such a body at the gateway if it "
+        "validates requests against the specification.",
+        "id": "Periksa apa yang dilakukan fungsi dengan nilai yang diterimanya — catatan "
+        "dengan jumlah di luar rentang, teks lebih panjang dari kolomnya, pilihan yang tidak "
+        "ditawarkan — dan perbaiki yang ditinggalkannya. Sampai diperbaiki, tolak body "
+        "seperti itu di gateway bila gateway memvalidasi permintaan terhadap spesifikasi.",
+    },
+    "mit.apifield.permanent": {
+        "en": "Validate every request body on the server against the same schema the "
+        "specification publishes: the type, range, length and allowed choices of each "
+        "field, and which fields are required. Use the framework's schema validation "
+        "rather than checks written by hand, and answer a body that does not fit with a "
+        "4xx that names the field. A specification tells a client what to send; it holds "
+        "no request to it.",
+        "id": "Validasi setiap body permintaan di server terhadap skema yang sama dengan "
+        "yang diterbitkan spesifikasi: tipe, rentang, panjang, dan pilihan yang diizinkan "
+        "untuk tiap field, serta field mana yang wajib. Gunakan validasi skema dari "
+        "framework, bukan pemeriksaan buatan tangan, dan jawab body yang tidak sesuai "
+        "dengan 4xx yang menyebut field-nya. Spesifikasi memberi tahu klien apa yang "
+        "dikirim; spesifikasi tidak mengikat permintaan mana pun.",
+    },
+    "mit.apifield.action": {
+        "en": "Validate '{param}' on the server against the function's specification.",
+        "id": "Validasi '{param}' di server terhadap spesifikasi fungsi.",
+    },
+    "mit.apifield.expect": {
+        "en": "A 4xx that refuses the body, not the answer a valid body gets.",
+        "id": "4xx yang menolak body, bukan jawaban yang diterima body yang valid.",
+    },
+    # ── A field the page fixes, changed by the request ───────────────────────
+    "mit.keptfield.title": {
+        "en": "Do not take '{param}' from the request",
+        "id": "Jangan ambil '{param}' dari permintaan",
+    },
+    "mit.keptfield.short": {
+        "en": "Check what the changed value did — a price charged, a role or a state set — "
+        "and put the record right. Until the fix, compare the value that arrives with the "
+        "one the server holds and refuse the request when they differ.",
+        "id": "Periksa apa akibat nilai yang diubah — harga yang ditagihkan, peran atau "
+        "status yang ditetapkan — dan perbaiki catatannya. Sampai diperbaiki, bandingkan "
+        "nilai yang datang dengan yang disimpan server dan tolak permintaan bila berbeda.",
+    },
+    "mit.keptfield.permanent": {
+        "en": "A hidden, read-only or disabled field is a convenience of the page, not a "
+        "control: a request can carry any value in it. Read what the visitor may not choose "
+        "— a price, a total, a role, a state — from the server's own records for the session "
+        "and the object in question, and ignore or refuse the field. Where the page must "
+        "carry it, sign it and verify the signature.",
+        "id": "Field tersembunyi, hanya-baca, atau nonaktif adalah kemudahan halaman, bukan "
+        "kontrol: permintaan dapat membawa nilai apa pun di dalamnya. Baca apa yang tidak "
+        "boleh dipilih pengunjung — harga, total, peran, status — dari catatan server "
+        "sendiri untuk sesi dan objek terkait, dan abaikan atau tolak field itu. Bila "
+        "halaman harus membawanya, tanda tangani dan verifikasi tanda tangannya.",
+    },
+    "mit.keptfield.action": {
+        "en": "Take '{param}' from the server's own records, not from the form.",
+        "id": "Ambil '{param}' dari catatan server sendiri, bukan dari formulir.",
+    },
+    "mit.keptfield.expect": {
+        "en": "The request is refused, or answered as before with the stored value unchanged.",
+        "id": "Permintaan ditolak, atau dijawab seperti sebelumnya dengan nilai tersimpan "
+        "tidak berubah.",
+    },
+    # ── Who is answered (app/scanning/access_matrix.py) ──────────────────────
+    "mit.access.title": {
+        "en": "Check who is asking at {path}, not only that somebody is",
+        "id": "Periksa siapa yang meminta di {path}, bukan hanya bahwa ada yang meminta",
+    },
+    "mit.access.short": {
+        "en": "Refuse the page to every account it is not for — at the application, or at "
+        "the gateway until the application does. Look in the access log for requests to it "
+        "by accounts that should not have had it.",
+        "id": "Tolak halaman ini bagi setiap akun yang tidak berhak — di aplikasi, atau di "
+        "gateway sampai aplikasi melakukannya. Periksa log akses untuk permintaan ke "
+        "halaman ini oleh akun yang seharusnya tidak mendapatkannya.",
+    },
+    "mit.access.short_nobody": {
+        "en": "Require a session for the page — at the application, or at the gateway until "
+        "the application does. It was readable by anyone with its address: look in the "
+        "access log for who asked, and treat what it shows as disclosed.",
+        "id": "Wajibkan sesi untuk halaman ini — di aplikasi, atau di gateway sampai "
+        "aplikasi melakukannya. Halaman ini dapat dibaca siapa pun yang tahu alamatnya: "
+        "periksa log akses untuk melihat siapa yang meminta, dan anggap isinya sudah "
+        "terungkap.",
+    },
+    "mit.access.permanent": {
+        "en": "Hiding a link is not a check. On the server, for every request: is there a "
+        "session, may this account's role do this, and does this object belong to this "
+        "account. Put the check where every route passes through it (a middleware, a base "
+        "controller, a policy layer) and deny by default, so that a new page is closed "
+        "until someone opens it. Add a test per role that asks for the other roles' pages.",
+        "id": "Menyembunyikan tautan bukanlah pemeriksaan. Di server, untuk setiap "
+        "permintaan: adakah sesi, bolehkah peran akun ini melakukannya, dan apakah objek "
+        "ini milik akun ini. Letakkan pemeriksaan di tempat yang dilalui setiap rute "
+        "(middleware, controller dasar, lapisan kebijakan) dan tolak secara bawaan, "
+        "sehingga halaman baru tertutup sampai seseorang membukanya. Tambahkan pengujian "
+        "per peran yang meminta halaman peran lain.",
+    },
+    "mit.access.action": {
+        "en": "Check the session, the role and the owner on the server for {path}.",
+        "id": "Periksa sesi, peran, dan pemilik di server untuk {path}.",
+    },
+    "mit.access.expect": {
+        "en": "403 or 404 (or a redirect to the login) for an account the page is not for.",
+        "id": "403 atau 404 (atau pengalihan ke halaman masuk) bagi akun yang tidak berhak.",
+    },
+    "mit.access.expect_nobody": {
+        "en": "401, 403 or a redirect to the login: not 200.",
+        "id": "401, 403, atau pengalihan ke halaman masuk: bukan 200.",
+    },
+    # ── Sessions (app/scanning/session_checks.py) ────────────────────────────
+    "mit.sessionfix.title": {
+        "en": "Issue a new session at sign-in",
+        "id": "Terbitkan sesi baru saat masuk",
+    },
+    "mit.sessionfix.short": {
+        "en": "Until the fix, shorten the life of sessions that are not signed in and bind "
+        "a session to the address family and user agent it began with, so that a planted "
+        "one is harder to use.",
+        "id": "Sampai diperbaiki, perpendek masa hidup sesi yang belum masuk dan ikat sesi "
+        "pada keluarga alamat dan user agent tempat ia dimulai, agar sesi yang ditanam "
+        "lebih sulit dipakai.",
+    },
+    "mit.sessionfix.permanent": {
+        "en": "When the credentials are accepted, throw the visitor's session away and make "
+        "a new one with a new identifier (the framework's own call: regenerate, "
+        "cycle_key, changeSessionId), then copy over only what is needed. Do the same "
+        "whenever the rights of a session change — after the one-time code, on a role "
+        "switch.",
+        "id": "Saat kredensial diterima, buang sesi pengunjung dan buat sesi baru dengan "
+        "pengenal baru (pemanggilan milik framework: regenerate, cycle_key, "
+        "changeSessionId), lalu salin hanya yang diperlukan. Lakukan hal yang sama setiap "
+        "kali hak sesi berubah — setelah kode sekali pakai, saat berganti peran.",
+    },
+    "mit.sessionfix.action": {
+        "en": "Regenerate the session identifier ('{cookie}') when a visitor signs in.",
+        "id": "Buat ulang pengenal sesi ('{cookie}') saat pengunjung masuk.",
+    },
+    "mit.sessionfix.expect": {
+        "en": "Sign in with the cookie saved in before.txt: the session cookie afterwards "
+        "has another value.",
+        "id": "Masuk dengan cookie yang tersimpan di before.txt: cookie sesi sesudahnya "
+        "bernilai lain.",
+    },
+    "mit.logout.title": {
+        "en": "End the session on the server at logout",
+        "id": "Akhiri sesi di server saat logout",
+    },
+    "mit.logout.short": {
+        "en": "Until the fix, shorten how long a session lasts, so that one left standing "
+        "by a logout ends soon by itself.",
+        "id": "Sampai diperbaiki, perpendek masa berlaku sesi, agar sesi yang tertinggal "
+        "setelah logout segera berakhir dengan sendirinya.",
+    },
+    "mit.logout.permanent": {
+        "en": "Logging out must delete the session where the server keeps it — not only "
+        "tell the browser to forget the cookie. For tokens that are not kept on the server, "
+        "keep them short-lived and keep a list of the ones withdrawn until they expire; "
+        "withdraw the refresh token too.",
+        "id": "Logout harus menghapus sesi di tempat server menyimpannya — bukan hanya "
+        "menyuruh peramban melupakan cookie. Untuk token yang tidak disimpan di server, "
+        "buat berumur pendek dan simpan daftar token yang dicabut sampai kedaluwarsa; "
+        "cabut juga refresh token.",
+    },
+    "mit.logout.action": {
+        "en": "Invalidate the session server-side when a user logs out.",
+        "id": "Batalkan sesi di sisi server saat pengguna logout.",
+    },
+    "mit.logout.expect": {
+        "en": "401 or a redirect to the login: the copied session is no longer accepted.",
+        "id": "401 atau pengalihan ke halaman masuk: sesi yang disalin tidak lagi diterima.",
+    },
+    "mit.codestep.title": {
+        "en": "Do not sign anyone in before the one-time code",
+        "id": "Jangan anggap masuk sebelum kode sekali pakai",
+    },
+    "mit.codestep.short": {
+        "en": "The second factor is not protecting these accounts now: treat the password "
+        "as their only protection until the fix, and watch for sign-ins that never reach "
+        "the code step.",
+        "id": "Faktor kedua saat ini tidak melindungi akun-akun ini: anggap kata sandi "
+        "sebagai satu-satunya perlindungan sampai diperbaiki, dan pantau proses masuk yang "
+        "tidak pernah mencapai langkah kode.",
+    },
+    "mit.codestep.permanent": {
+        "en": "After the password, keep the session in a state of its own — password "
+        "accepted, code pending — that no page but the code step accepts. Mark it signed "
+        "in only when the code was verified, and issue a new session identifier at that "
+        "moment. Check that state in the same place every route's session is checked.",
+        "id": "Setelah kata sandi, simpan sesi dalam keadaan tersendiri — kata sandi "
+        "diterima, kode menunggu — yang tidak diterima halaman mana pun selain langkah "
+        "kode. Tandai sudah masuk hanya setelah kode diverifikasi, dan terbitkan pengenal "
+        "sesi baru saat itu. Periksa keadaan itu di tempat yang sama dengan pemeriksaan "
+        "sesi setiap rute.",
+    },
+    "mit.codestep.action": {
+        "en": "Treat a session as signed in only after the one-time code was verified.",
+        "id": "Anggap sesi sudah masuk hanya setelah kode sekali pakai diverifikasi.",
+    },
+    "mit.codestep.expect": {
+        "en": "A redirect to the code step or to the login: not the signed-in page.",
+        "id": "Pengalihan ke langkah kode atau ke halaman masuk: bukan halaman setelah masuk.",
+    },
+    "mit.token.title": {
+        "en": "Sign session tokens with a secret of your own, and let them expire",
+        "id": "Tanda tangani token sesi dengan rahasia sendiri, dan beri masa berlaku",
+    },
+    "mit.token.short_unsigned": {
+        "en": "Refuse tokens without a signature now (pin the accepted algorithms; never "
+        "accept 'none'), and sign every new token. Every token in circulation can be "
+        "rewritten by its holder: have everyone sign in again.",
+        "id": "Tolak token tanpa tanda tangan sekarang (tetapkan algoritma yang diterima; "
+        "jangan pernah menerima 'none'), dan tanda tangani setiap token baru. Setiap token "
+        "yang beredar dapat ditulis ulang pemegangnya: minta semua orang masuk kembali.",
+    },
+    "mit.token.short_secret": {
+        "en": "Replace the signing secret now with a long random one (32 bytes or more from "
+        "the system's random source) and have everyone sign in again: every token signed "
+        "with the old secret, and any forged with it, stops working.",
+        "id": "Ganti rahasia penandatangan sekarang dengan yang panjang dan acak (32 byte "
+        "atau lebih dari sumber acak sistem) dan minta semua orang masuk kembali: setiap "
+        "token yang ditandatangani dengan rahasia lama, dan yang dipalsukan dengannya, "
+        "berhenti berlaku.",
+    },
+    "mit.token.short_expiry": {
+        "en": "Give new tokens an expiry (exp) of minutes to hours, and refuse tokens "
+        "without one after a changeover period.",
+        "id": "Beri token baru masa berlaku (exp) beberapa menit hingga jam, dan tolak "
+        "token tanpa masa berlaku setelah masa peralihan.",
+    },
+    "mit.token.permanent": {
+        "en": "Keep the signing key out of the code and its samples: generate it per "
+        "environment, store it with the other secrets, rotate it. Accept only the "
+        "algorithm you issue. Give every token an expiry and check it; pair a short-lived "
+        "access token with a refresh token the server can withdraw. Verify the signature "
+        "before reading any claim.",
+        "id": "Jauhkan kunci penandatangan dari kode dan contohnya: buat per lingkungan, "
+        "simpan bersama rahasia lain, rotasi berkala. Terima hanya algoritma yang Anda "
+        "terbitkan. Beri setiap token masa berlaku dan periksa; pasangkan access token "
+        "berumur pendek dengan refresh token yang dapat dicabut server. Verifikasi tanda "
+        "tangan sebelum membaca klaim apa pun.",
+    },
+    "mit.token.action": {
+        "en": "Use a strong signing secret, pin the algorithm, and set an expiry on tokens.",
+        "id": "Gunakan rahasia penandatangan yang kuat, tetapkan algoritmanya, dan beri "
+        "token masa berlaku.",
+    },
+    "mit.token.expect": {
+        "en": "401: a token issued before the fix is no longer accepted.",
+        "id": "401: token yang diterbitkan sebelum perbaikan tidak lagi diterima.",
+    },
     # ── Sensitive file ───────────────────────────────────────────────────────
     "mit.file.title": {
         "en": "Take {path} off the web and rotate what it held",

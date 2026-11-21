@@ -13,7 +13,7 @@ import { usePagination } from "@/lib/usePagination";
 import { isInFlight, scanStatusLabel } from "./queue";
 import { PlanAgainButton, ScanActions } from "./ScanActions";
 import { ScanChangeSummary } from "./ScanChangeSummary";
-import { InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
+import { FoundSpecification, InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
 import { ScanStages } from "./ScanStages";
 import { engineAtWork, progressTitle, stageLabel } from "./stages";
 
@@ -112,8 +112,13 @@ function Coverage({
   selected: string | null;
   onSelect: (tc: string | null) => void;
 }) {
-  // The crawl (when the plan had one) ran before the checks and has its own entry.
-  const rows = [...(scan.engines.crawl ? ["crawl"] : []), ...(scan.plan.test_classes ?? [])].map((tc) => ({
+  // The crawl (when the plan had one) ran before the checks and has its own
+  // entry; the destructive classes ran after them, and have one each once run.
+  const rows = [
+    ...(scan.engines.crawl ? ["crawl"] : []),
+    ...(scan.plan.test_classes ?? []),
+    ...(scan.plan.destructive_classes ?? []).filter((dc) => scan.engines[dc]),
+  ].map((tc) => ({
     tc,
     c: scan.engines[tc],
   }));
@@ -165,6 +170,8 @@ function Coverage({
                   {c.refused_example ? ` (${c.refused_example})` : ""}
                 </span>
               )}
+              {/* What a destructive class says beside its findings: a file it left, a form it left alone. */}
+              {c?.said && <span className="ml-1.5 text-fg-subtle">· {c.said}</span>}
               {/* Left out on purpose, before the engine started: not a run cut short. */}
               {c?.held_back && <span className="ml-1.5 text-fg-subtle">· {c.held_back}</span>}
               {tc === "crawl" && c?.pages && !c.detail && (
@@ -599,6 +606,7 @@ export function ScanDetailDialog({
 
           {ran && <ScanFindings key={scan.id} scan={scan} />}
           {ran && <InputTestResults key={`input-tests-${scan.id}`} scan={scan} />}
+          {ran && <FoundSpecification key={`found-spec-${scan.id}`} scan={scan} />}
           {ran && Object.keys(scan.engines).length > 0 && (
             <Coverage scan={scan} selected={checkFilter} onSelect={setCheckFilter} />
           )}

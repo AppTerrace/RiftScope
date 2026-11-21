@@ -126,7 +126,7 @@ export interface TargetScanSettings {
   accept_invalid_certificate?: boolean;
 }
 
-export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form";
+export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form" | "browser";
 
 /** A target's auth configuration, with every secret value withheld. */
 export interface TargetAuth {
@@ -134,6 +134,15 @@ export interface TargetAuth {
   config: Record<string, unknown>;
   secret_set: boolean;
   updated_at: string | null;
+  /** What the account may do, against the target's other accounts: higher is more. */
+  rank?: number;
+}
+
+/** A further account of a target: the same login shapes, with a label. */
+export interface TargetIdentity extends TargetAuth {
+  id: string;
+  label: string;
+  rank: number;
 }
 
 export interface TargetAuthTestResult {
@@ -280,6 +289,8 @@ export type TestClass =
   | "out_of_band"
   | "graphql"
   | "input_validation"
+  | "access_matrix"
+  | "session_management"
   | "host_discovery"
   | "network_services"
   | "nuclei"
@@ -319,11 +330,18 @@ export interface Scan {
       refused_example?: string;
       /** Templates an engine left out on purpose, in a sentence: it ran all it was allowed to. */
       held_back?: string;
+      /** A destructive class's entry: what it says beside its findings, and
+       *  the places it attacked — per path, the parameters it tried there. */
+      said?: string;
+      asked?: Record<string, string[]>;
       /** The "crawl" entry only: paths handed to the per-page checks, and whether the page cap cut it short. */
       pages?: string[];
       truncated?: boolean;
       /** The network checks of a range's scan only: the hosts discovery found. */
       hosts?: string[];
+      /** The "api_exposure" entry: where the scan was served the target's own
+       *  machine-readable API specification, which it kept. */
+      spec?: string;
       /** The "crawl" entry: how many inputs its pages ask a visitor to fill
        *  in, and how each is sent. The inventory itself is asked for by
        *  itself (`GET /scans/{id}/inputs`): this travels with every scan. */
@@ -358,6 +376,9 @@ export interface Scan {
   stop_requested?: boolean;
   /** The schedule that created this run under its standing approval, if any. */
   schedule_id?: string | null;
+  /** A round of a pentest: which pentest, and which round of it. */
+  pentest_id?: string | null;
+  round?: number | null;
   /** What changed against the target's previous completed scan (completed runs). */
   summary?: import("./types_scans").ScanSummary | null;
   /** The stages the run went through, once it has ended (absent on older runs). */
@@ -401,6 +422,10 @@ export interface ScanInput {
   autocomplete: string;
   inputmode: string;
   options: string[];
+  /** For a field the page keeps from its visitor (hidden, read-only,
+   *  disabled): the kind of value its page wrote there — "number", "word",
+   *  "generated", "empty" — never the value. "" for every other field. */
+  value_shape?: string;
   /** "html", "browser", or both. */
   source: string;
   /** How many of the crawl's pages showed it. */
@@ -441,6 +466,10 @@ export interface InputTestCase {
   outcome: InputTestOutcome;
   why: string;
   status?: number;
+  /** What the page's own script said in refusing the value, where the scan's
+   *  browser saw it refuse ("" when it refused and said nothing). Absent when
+   *  it was not seen to. */
+  page_says?: string;
 }
 
 export interface ScanProgress {
@@ -490,6 +519,11 @@ export interface ScanPlan {
   nuclei_rate_limit?: number;
   nuclei_timeout_seconds?: number;
   zap_timeout_seconds?: number;
+  /** ZAP attacks in this plan (both keys): the rules it runs, by id, and
+   *  whether the persistent cross-site-scripting ones are among them. */
+  zap_active?: boolean;
+  zap_active_rules?: number[];
+  zap_active_stored_xss?: boolean;
   /** Checks the selection asked for but Scan configuration has switched off. */
   skipped_checks?: string[];
   /** The approval policy requires someone other than the requester. */
@@ -509,6 +543,9 @@ export interface ScanPlan {
     /** POST forms kept aside by a plan that may not send them. */
     held?: PlannedInputForm[];
     left_out?: { key: string; name: string; test: string; reason: string }[];
+    /** The pages read once more when the tests are done, for a value a form
+     *  kept that is written back somewhere else. */
+    sweep?: string[];
   };
 }
 
@@ -522,6 +559,8 @@ export interface PlannedInputForm {
   samples?: Record<string, string>;
   purposes?: Record<string, string>;
   conceal?: string[];
+  /** Tests of the form as a whole: "csrf" — sent as another site would send it. */
+  form_tests?: string[];
 }
 
 export interface ScanRow extends Scan {
@@ -720,14 +759,26 @@ export interface Report {
 
 // ── Phase 4: Focus Scan — spec ingest & Function Catalog ───────────────────
 
-export type SpecFormat = "markdown" | "openapi" | "postman" | "docx" | "pdf";
+export type SpecFormat = "markdown" | "openapi" | "postman" | "docx" | "pdf" | "har";
 export type DataSensitivity = "public" | "internal" | "confidential" | "restricted";
 export type CatalogFunctionStatus = "pending" | "approved" | "excluded";
 
 export interface CatalogParam {
   name: string;
+  /** "path", "query", "header" — or, for a field of the request body, "body"
+   *  (a property of a JSON document) or "form". */
   in: string;
   required: boolean;
+  /** A body field only: its type and the rules the specification states. */
+  type?: string;
+  min?: number;
+  max?: number;
+  min_length?: number;
+  max_length?: number;
+  enum?: string[];
+  format?: string;
+  /** A password, a token: never tested, and no example of it is kept. */
+  secret?: boolean;
 }
 
 export interface CatalogFunction {
