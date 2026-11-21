@@ -1828,6 +1828,59 @@ approved scan, a schedule) is checked again when it starts.
     (an approver and a requester); flows in a pentest's rounds — a flow is a
     scan a person starts.
 
+- **Indonesian regulators' rules** *(done)*: a finding could be mapped to
+  PCI DSS, ISO 27001 and OWASP ASVS / MASVS. A bank's auditor asks about
+  OJK's rules, a payment provider's about Bank Indonesia's, and both about
+  the personal data protection law.
+  - **Three frameworks join the catalog** (`api/app/compliance.py`): OJK's
+    rules for commercial banks (POJK 11/POJK.03/2022, SEOJK 29/SEOJK.03/2022,
+    POJK 21/2023), Bank Indonesia's for the payment system (PBI 2/2024, PADG
+    24/2024, PBI 23/6 and 23/7/PBI/2021, and the national open payment API
+    standard SNAP v1.0.2), and UU 27/2022. **Each control is cited by the
+    article, section or annex it was read in** — in the regulator's own
+    published text, on 21 November 2026 — and each framework says which
+    instruments those are and where they are published. Titles are our own
+    words, in English and in Bahasa Indonesia.
+  - **By weakness class, coarsely — because the rules are coarse.** They say
+    that code must be written securely, access managed, data protected and
+    testing done; not what a test must find. A flaw in how an application
+    was written bears on the duty to code securely, whatever the flaw. The
+    data protection law is suggested only for a finding classed as exposing
+    personal data. Five provisions are in the catalog and suggested for no
+    class, because whether they apply depends on what the application is:
+    two factors for a financial transaction, SNAP's three sections (a
+    payment API), and unlawful processing.
+  - **A project chooses its frameworks** (Project → Compliance): a bank is
+    not a payment provider, and a mapping to rules that do not bind the
+    client is noise. A project that chooses nothing is held to the four the
+    catalog always carried, so nothing changes for it. The Compliance agent
+    is shown the chosen frameworks' controls and no other's, and a control
+    of another framework that a model names is dropped.
+  - **Reports** list what was mapped among the chosen frameworks, titled in
+    the report's language — the 82 controls that were there before now have
+    Bahasa titles too. The technical report says under which provisions a
+    periodic security test is due (for a bank, POJK 11/2022 Ps. 24 and
+    SEOJK 29/2022 VII; for a payment provider, PADG 24/2024 Ps. 29 and the
+    yearly test by a registered independent auditor of PBI 23/6 Ps. 71 and
+    23/7 Ps. 88), with where the rules were read.
+  - **For a bank, an annex in OJK's reporting format** (PADK OJK 1/2026,
+    Format 3.2.14): scope, purpose and method; findings with their
+    criticality and follow-up status; supporting information. A draft to
+    lift into the yearly report: what only the bank knows — whether an asset
+    is development or production, what a finding means for the continuity
+    of its business — is marked for the bank to state.
+  - **It sends nothing.**
+  - **Not legal advice**, and the catalog says so: have someone who holds
+    the regulations read it before an assessment relies on it. Which of the
+    2021 payment regulations' provisions survive PBI 10/2025 (in force since
+    31 March 2026) was not settled by reading them; they are cited as "in
+    force as far as not in conflict".
+  - **Not mapped**: PP 33/2026 implementing the data protection law (not in
+    force until 16 January 2027), POJK 34/2025 for rural banks (from
+    mid-December 2026), and the rules for non-bank institutions, lending
+    platforms and digital-asset traders. The annex is in the HTML and PDF
+    technical report, not in the DOCX.
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes

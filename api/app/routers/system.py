@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import audit, uploads
 from app.config import get_settings
-from app.deps import DbSession, HumanOnly, client_ip, require
+from app.deps import CurrentUser, DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature, require_feature
 from app.enums import BASELINE_TEST_CLASSES
 from app.models import ScanSettingsRow, ScanWordlistEntry, SecurityHeaderRule, User
@@ -162,6 +162,26 @@ def _wordlists_payload(db: DbSession) -> WordlistsOut:
             )
         )
     return WordlistsOut(categories=cats, source=_source_out(current.source))
+
+
+@router.get("/compliance-frameworks")
+def compliance_frameworks(_: CurrentUser) -> list[dict]:
+    """The compliance frameworks a project can be held to: each with its
+    name, whether it is among the four a project is held to that chose
+    nothing, and — for a regulator's rules — the instruments it was read in."""
+    from app import compliance
+
+    return [
+        {
+            "key": key,
+            "label": fw.label,
+            "short": fw.short,
+            "default": key in compliance.DEFAULT_FRAMEWORKS,
+            "controls": len(compliance.CONTROLS[key]),
+            "instruments": [{"title": title, "url": url} for title, url in fw.citation],
+        }
+        for key, fw in compliance.FRAMEWORKS.items()
+    ]
 
 
 @router.get("/scan-engines")

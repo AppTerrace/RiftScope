@@ -397,6 +397,110 @@ _STRINGS: dict[str, dict[str, str]] = {
             "telah terpenuhi."
         ),
     },
+    "compliance.duty": {
+        "en": "What this test serves",
+        "id": "Kewajiban yang dipenuhi pengujian ini",
+    },
+    "compliance.duty_text": {
+        "en": (
+            "The provisions, among the frameworks this project is held to, under which "
+            "security testing of this kind is due. Whether this test meets one of them — "
+            "who must carry it out, how often, what must be reported and to whom — is for "
+            "the organization and its compliance function to judge: this is not legal advice."
+        ),
+        "id": (
+            "Ketentuan, di antara kerangka yang berlaku bagi proyek ini, yang mewajibkan "
+            "pengujian keamanan semacam ini. Apakah pengujian ini memenuhi salah satunya — "
+            "siapa yang harus melaksanakannya, seberapa sering, apa yang harus dilaporkan "
+            "dan kepada siapa — dinilai oleh organisasi dan fungsi kepatuhannya: ini bukan "
+            "nasihat hukum."
+        ),
+    },
+    "compliance.read_in": {
+        "en": "The rules were read in the regulators' own published texts on 21 November 2026:",
+        "id": "Ketentuan dibaca dari naskah terbitan regulator sendiri pada 21 November 2026:",
+    },
+    "sec.ojk_annex": {
+        "en": "Result of the security test, in OJK's reporting format",
+        "id": "Hasil pengujian keamanan siber berdasarkan analisis kerentanan",
+    },
+    "ojk.text": {
+        "en": (
+            "What this report holds of a vulnerability-based security test, in the order "
+            "a commercial bank reports one to OJK with its yearly report on the state of "
+            "its IT (PADK OJK 1/2026, Format 3.2.14). A draft for the bank to complete: "
+            "what only the bank knows is marked."
+        ),
+        "id": (
+            "Isi laporan ini mengenai pengujian keamanan siber berdasarkan analisis "
+            "kerentanan, dalam urutan yang dilaporkan bank umum kepada OJK bersama laporan "
+            "kondisi terkini penyelenggaraan TI (PADK OJK 1/2026, Format 3.2.14). Sebuah "
+            "draf untuk dilengkapi bank: hal yang hanya diketahui bank diberi tanda."
+        ),
+    },
+    "ojk.scope": {"en": "Scope of the test", "id": "Informasi ruang lingkup pengujian"},
+    "ojk.asset": {"en": "Asset tested", "id": "Aset yang diuji"},
+    "ojk.address": {"en": "Address", "id": "Alamat"},
+    "ojk.environment": {"en": "Environment", "id": "Lingkungan"},
+    "ojk.environment_unknown": {
+        "en": "development or production — for the bank to state",
+        "id": "development atau production — diisi oleh bank",
+    },
+    "ojk.method_grey": {
+        "en": (
+            "Purpose: to find vulnerabilities in the assets above within the authorized "
+            "scope and window. Method: grey box — tested from outside, with accounts the "
+            "owner supplied; no source code or design documents were used."
+        ),
+        "id": (
+            "Tujuan: menemukan kerentanan pada aset di atas dalam ruang lingkup dan jangka "
+            "waktu yang diotorisasi. Metode: grey box — diuji dari luar, dengan akun yang "
+            "disediakan pemilik; kode sumber dan dokumen rancangan tidak digunakan."
+        ),
+    },
+    "ojk.method_black": {
+        "en": (
+            "Purpose: to find vulnerabilities in the assets above within the authorized "
+            "scope and window. Method: black box — tested from outside, without accounts, "
+            "source code or design documents."
+        ),
+        "id": (
+            "Tujuan: menemukan kerentanan pada aset di atas dalam ruang lingkup dan jangka "
+            "waktu yang diotorisasi. Metode: black box — diuji dari luar, tanpa akun, kode "
+            "sumber, maupun dokumen rancangan."
+        ),
+    },
+    "ojk.findings": {
+        "en": "Findings, their criticality and their follow-up",
+        "id": "Informasi temuan, tingkat kritikalitas, dan status tindak lanjut",
+    },
+    "ojk.finding": {"en": "Finding", "id": "Temuan"},
+    "ojk.criticality": {"en": "Criticality", "id": "Tingkat kritikalitas"},
+    "ojk.follow_up": {"en": "Follow-up status", "id": "Status tindak lanjut"},
+    "ojk.impact": {
+        "en": (
+            "Summary of the findings' impact on the continuity of the bank's business: for "
+            "the bank to state. Each finding's technical impact is in its detail above."
+        ),
+        "id": (
+            "Ringkasan dampak temuan terhadap kelangsungan bisnis bank: diisi oleh bank. "
+            "Dampak teknis setiap temuan ada pada rinciannya di atas."
+        ),
+    },
+    "ojk.support": {
+        "en": "Supporting information (attached)",
+        "id": "Informasi pendukung lain (dilampirkan)",
+    },
+    "ojk.support_text": {
+        "en": (
+            "This technical report: scope and coverage, each finding with its evidence and "
+            "the request that showed it, and the test-coverage matrix."
+        ),
+        "id": (
+            "Laporan teknis ini: ruang lingkup dan cakupan, setiap temuan beserta buktinya "
+            "dan permintaan yang menunjukkannya, serta matriks cakupan pengujian."
+        ),
+    },
     "compliance.control": {"en": "Control", "id": "Kontrol"},
     "compliance.requirement": {"en": "What it requires", "id": "Yang dipersyaratkan"},
     "compliance.findings": {"en": "Findings", "id": "Temuan"},

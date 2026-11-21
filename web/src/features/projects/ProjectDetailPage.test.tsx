@@ -29,10 +29,24 @@ const project = (over: Partial<Project> = {}): Project => ({
   allow_private_ips: false,
   allow_port_scan: false,
   keep_screenshots: false,
+  compliance_frameworks: ["pci_dss", "iso_27001", "owasp_asvs", "owasp_masvs"],
   window_open: true,
   created_at: "2026-01-01T00:00:00Z",
   ...over,
 });
+
+const FRAMEWORKS = [
+  { key: "pci_dss", label: "PCI DSS v4.0.1", short: "PCI DSS", default: true, controls: 17, instruments: [] },
+  { key: "iso_27001", label: "ISO/IEC 27001:2022 Annex A", short: "ISO 27001", default: true, controls: 14, instruments: [] },
+  {
+    key: "ojk_bank",
+    label: "OJK — commercial banks",
+    short: "OJK",
+    default: false,
+    controls: 13,
+    instruments: [{ title: "POJK 11/POJK.03/2022", url: "https://ojk.go.id/x.pdf" }],
+  },
+];
 
 function serve(initial: Project, extra: (method: string, path: string) => unknown = () => undefined) {
   let current = initial;
@@ -42,6 +56,7 @@ function serve(initial: Project, extra: (method: string, path: string) => unknow
     if (path === "/projects/p1" && method === "GET") return current;
     if (path === "/projects/p1/targets") return [];
     if (path === "/projects/p1/reports") return [];
+    if (path === "/system/compliance-frameworks") return FRAMEWORKS;
     if (path === "/projects/p1/activate" && method === "POST") return (current = { ...current, status: "active" });
     return undefined;
   });
@@ -321,5 +336,51 @@ describe("ProjectDetailPage · deleting the project", () => {
     );
     expect(screen.getByRole("dialog", { name: "Delete this project?" })).toBeInTheDocument();
     expect(screen.queryByText("The projects list")).not.toBeInTheDocument();
+  });
+});
+
+describe("ProjectDetailPage · the frameworks a project is held to", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function serveFrameworks(initial: Project) {
+    let current = initial;
+    const sent: unknown[] = [];
+    const calls = stubApi((method, path, body) => {
+      if (path === "/projects/p1" && method === "PATCH") {
+        sent.push(body);
+        return (current = { ...current, ...(body as Partial<Project>) });
+      }
+      if (path === "/projects/p1" && method === "GET") return current;
+      if (path === "/system/compliance-frameworks") return FRAMEWORKS;
+      if (path === "/projects/p1/targets") return [];
+      return undefined;
+    });
+    return { sent, calls };
+  }
+
+  it("shows the catalog with what is chosen, and adds a regulator's rules with a PATCH", async () => {
+    const { sent } = serveFrameworks(project());
+    renderPage(["projects:read", "projects:manage"]);
+    expect(await screen.findByRole("switch", { name: "PCI DSS v4.0.1" })).toBeChecked();
+    const ojk = screen.getByRole("switch", { name: "OJK — commercial banks" });
+    expect(ojk).not.toBeChecked();
+    expect(screen.getByText(/13 controls · read in 1 published instruments/)).toBeInTheDocument();
+    await userEvent.click(ojk);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ compliance_frameworks: ["pci_dss", "iso_27001", "ojk_bank"] });
+  });
+
+  it("does not let the last framework be switched off", async () => {
+    const { sent } = serveFrameworks(project({ compliance_frameworks: ["iso_27001"] }));
+    renderPage(["projects:read", "projects:manage"]);
+    await userEvent.click(await screen.findByRole("switch", { name: "ISO/IEC 27001:2022 Annex A" }));
+    expect(sent).toHaveLength(0);
+  });
+
+  it("is read-only for someone who is not a manager", async () => {
+    serveFrameworks(project());
+    renderPage(["projects:read"]);
+    expect(await screen.findByRole("switch", { name: "PCI DSS v4.0.1" })).toBeDisabled();
+    expect(screen.getByText("Only a manager can change which frameworks apply.")).toBeInTheDocument();
   });
 });

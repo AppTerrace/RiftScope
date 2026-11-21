@@ -26,6 +26,7 @@ const project = (over: Partial<Project>): Project => ({
   allow_private_ips: false,
   allow_port_scan: false,
   keep_screenshots: false,
+  compliance_frameworks: ["pci_dss", "iso_27001", "owasp_asvs", "owasp_masvs"],
   window_open: true,
   created_at: "2026-01-01T00:00:00Z",
   ...over,

@@ -89,6 +89,8 @@ export interface Project {
   allow_port_scan: boolean;
   /** A finding the scan's browser witnessed keeps a picture of the page. */
   keep_screenshots: boolean;
+  /** The compliance frameworks this project is held to (catalog keys). */
+  compliance_frameworks: string[];
   window_open: boolean;
   created_at: string;
 }
@@ -133,6 +135,18 @@ export interface TargetScanSettings {
   reset_account?: string;
   /** The reset form is sent as JSON rather than as a form. */
   reset_json?: boolean;
+}
+
+/** A compliance framework a project can be held to. */
+export interface ComplianceFramework {
+  key: string;
+  label: string;
+  short: string;
+  /** Among the four a project is held to that chose nothing. */
+  default: boolean;
+  controls: number;
+  /** For a regulator's rules: the instruments it was read in. */
+  instruments: { title: string; url: string }[];
 }
 
 /** What a reviewer said the tests of a flow may rest on. */

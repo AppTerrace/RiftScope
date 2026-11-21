@@ -25,6 +25,7 @@ from app.enums import (
     ScanEngine,
     ScanStatus,
     Severity,
+    TargetAuthKind,
     TargetType,
 )
 from app.findings_scope import in_latest_scan, latest_scans
@@ -236,6 +237,42 @@ def _attach_proof(db: Session, rows: list[dict]) -> None:
             "size": shot.size,
             "data": base64.b64encode(shot.data).decode("ascii"),
         }
+
+
+def _any_login(targets: list[Target]) -> list[Target]:
+    return [t for t in targets if getattr(t, "auth_kind", None) not in (None, TargetAuthKind.NONE)]
+
+
+def _ojk_annex(targets: list[Target], findings: list[dict], with_accounts: bool) -> dict:
+    """What a bank reports of a vulnerability-based security test, in the
+    order of PADK OJK 1/2026 Format 3.2.14 — as far as this report knows it.
+    What only the bank knows (whether an asset is development or production,
+    what a finding means for the continuity of its business) is left for the
+    bank to state, and said to be."""
+    return {
+        # A. Scope: the assets tested; the purpose and the method.
+        "assets": [
+            {
+                "name": t.label or t.hostname,
+                "address": t.base_url or t.hostname,
+                "type": t.type.value,
+            }
+            for t in targets
+        ],
+        "method": "grey" if with_accounts else "black",
+        # B. Findings and their criticality; C. where each stands.
+        "findings": [
+            {
+                "ref": f["ref"],
+                "title": f["title"],
+                "severity": f["severity"],
+                "status": f["status"],
+                "assignee": f.get("assignee") or "",
+                "fix_note": f.get("fix_note") or "",
+            }
+            for f in findings
+        ],
+    }
 
 
 def _compliance_summary(findings: list[dict]) -> list[dict]:
@@ -614,6 +651,7 @@ def build_dataset(
             not_observed.append(d)
     if with_proof:
         _attach_proof(db, current)
+    frameworks = compliance.chosen(project.compliance_frameworks)
 
     def order(f: dict) -> tuple:
         return (
@@ -632,6 +670,10 @@ def build_dataset(
         row["resolution"] = row["mitigation"]
         row["cwe_name"] = CWE_NAMES.get(row["cwe"], "")
         row["owasp_label"] = _owasp_label(row["owasp_category"]) if row["owasp_category"] else ""
+        # The controls it was mapped to, among the frameworks the project is
+        # held to, and titled in the report's language.
+        row["compliance"] = compliance.resolve(row["compliance"], lang, frameworks=frameworks)
+        row["compliance_text"] = compliance.short_of(row["compliance"])
 
     stats = _stats(current)
     stats["risk_rating"] = _risk_rating(stats)
@@ -675,6 +717,17 @@ def build_dataset(
             for t in targets
         ],
         "stats": stats,
+        # The compliance frameworks the project is held to; under which
+        # provision of them a periodic test is due; where they were read; and,
+        # for a bank, the test's result in the shape it reports it in.
+        "compliance_frameworks": list(frameworks),
+        "testing_duties": compliance.testing_duties(frameworks, lang),
+        "regulations": compliance.cited(frameworks, lang),
+        "ojk_annex": (
+            _ojk_annex(targets, current, bool(_any_login(targets)))
+            if compliance.OJK in frameworks
+            else None
+        ),
         "findings": current,
         "not_observed": not_observed,
         "categories": _categories(current),

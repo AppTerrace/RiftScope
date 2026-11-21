@@ -180,6 +180,9 @@ class ProjectOut(BaseModel):
     allow_metadata_ip: bool
     allow_port_scan: bool = False
     keep_screenshots: bool = False
+    # The compliance frameworks this project is held to, in the catalog's
+    # order (the default four where it chose none), and every one there is.
+    compliance_frameworks: list[str] = Field(default_factory=list)
     allow_destructive: bool
     destructive_authorized_by: _uuid.UUID | None
     destructive_authorized_at: datetime | None
@@ -215,6 +218,10 @@ class ProjectUpdateIn(BaseModel):
     # Keep a picture of the page for a finding the scan's browser witnessed.
     # A picture cannot be masked the way text is: off unless switched on.
     keep_screenshots: bool | None = None
+    # The compliance frameworks this project is held to: keys of the catalog
+    # (GET /api/compliance/frameworks). A bank is not a payment provider: a
+    # mapping to rules that do not bind the client is noise.
+    compliance_frameworks: list[str] | None = Field(default=None, max_length=12)
 
     # Leaving a field out keeps its value. An explicit null is only meaningful
     # for the one column that can be empty; for the rest it is a client error,

@@ -31,6 +31,7 @@ def me_out(user: User) -> MeOut:
 
 from datetime import UTC, datetime  # noqa: E402
 
+from app import compliance  # noqa: E402
 from app.models import AuditLog, Document, Organization, Project, Target, VerificationAttempt  # noqa: E402
 from app.schemas import (  # noqa: E402
     AuditLogOut,
@@ -70,6 +71,7 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         allow_metadata_ip=eng.allow_metadata_ip,
         allow_port_scan=eng.allow_port_scan,
         keep_screenshots=eng.keep_screenshots,
+        compliance_frameworks=list(compliance.chosen(eng.compliance_frameworks)),
         allow_destructive=eng.allow_destructive,
         destructive_authorized_by=eng.destructive_authorized_by,
         destructive_authorized_at=eng.destructive_authorized_at,

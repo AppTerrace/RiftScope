@@ -171,6 +171,12 @@ class Project(TimestampMixin, Base):
     keep_screenshots: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # The compliance frameworks this engagement is held to (app/compliance.py):
+    # what a finding may be mapped to, and what a report lists. Empty = the
+    # four the catalog has always carried.
+    compliance_frameworks: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     roe_document_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("documents.id"), nullable=True
     )
