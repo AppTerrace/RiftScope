@@ -232,7 +232,9 @@ class Basis:
                 ),
             },
         }
-        if classes & ({t.value for t in ACCOUNT_TEST_CLASSES} | {_WRITES_AS_ACCOUNTS}):
+        if classes & (
+            {t.value for t in ACCOUNT_TEST_CLASSES} | {_WRITES_AS_ACCOUNTS, _TESTS_SIGN_INS}
+        ):
             # Only for a plan that asks as an account: who it would ask as.
             # As with the target's own login, when each changed stands in
             # for what it is.
@@ -279,17 +281,23 @@ def fingerprint(db: Session, target: Target, test_classes: list[str]) -> dict[st
 # functions, is a plan for the target's accounts as one of the account
 # checks is.
 _WRITES_AS_ACCOUNTS = DestructiveClass.API_ACCESS_CONTROL.value
+# …and the class that sends the target's own sign-in wrong sign-ins
+# (app/scanning/signin_tests.py), for an account of the target: the
+# lowest-ranked further one where there is one.
+_TESTS_SIGN_INS = DestructiveClass.BRUTE_FORCE.value
 
 
 def classes_of(plan: dict[str, Any] | None) -> list[str]:
     """What a plan runs, as far as its fingerprint goes by it: its checks,
-    and the class above where the plan would send it to functions."""
+    and the two classes above where the plan would send them."""
     plan = plan or {}
     classes = [str(c) for c in plan.get("test_classes") or []]
     if plan.get("scoped_endpoints") and _WRITES_AS_ACCOUNTS in (
         plan.get("destructive_classes") or []
     ):
         classes.append(_WRITES_AS_ACCOUNTS)
+    if _TESTS_SIGN_INS in (plan.get("destructive_classes") or []):
+        classes.append(_TESTS_SIGN_INS)
     return classes
 
 

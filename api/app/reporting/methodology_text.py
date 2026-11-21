@@ -401,10 +401,14 @@ LEFT: dict[str, dict[str, str]] = {
         "Siapa yang dapat membuat, mengubah, dan menghapus akun, dan apakah itu diperiksa.",
     ),
     "WSTG-IDNT-04": _t(
-        "Whether sign-in, registration and password reset answer differently for a name that "
-        "exists.",
-        "Apakah proses masuk, pendaftaran, dan pengaturan ulang kata sandi menjawab berbeda "
-        "untuk nama yang ada.",
+        "Registration, and any sign-in or reset form but the ones the target was set up "
+        "with: a scan asks the sign-in it signs in with itself, and a reset form only where "
+        "the target's settings name one. Time is measured three times, which is a lead and "
+        "no more.",
+        "Pendaftaran, serta formulir masuk atau pengaturan ulang selain yang dikonfigurasi "
+        "pada target: pemindaian menguji proses masuk yang dipakainya sendiri, dan formulir "
+        "pengaturan ulang hanya bila pengaturan target menyebutkannya. Waktu diukur tiga "
+        "kali, yang hanya merupakan petunjuk.",
     ),
     "WSTG-IDNT-05": _t(
         "How user names are formed, and whether they can be guessed from one another.",
@@ -419,8 +423,12 @@ LEFT: dict[str, dict[str, str]] = {
         "Kredensial khas produk yang digunakan: pemindaian mencoba selusin pasangan umum.",
     ),
     "WSTG-ATHN-03": _t(
-        "How long a lock lasts and how it is lifted.",
-        "Berapa lama penguncian berlangsung dan bagaimana dibuka.",
+        "How long a lock lasts and how it is lifted, and a limit that begins later than a "
+        "scan goes: it sends three wrong passwords to one account and ten wrong one-time "
+        "codes to one login.",
+        "Berapa lama penguncian berlangsung dan bagaimana dibuka, serta batas yang baru "
+        "berlaku setelah jumlah yang dikirim pemindaian: tiga kata sandi salah untuk satu "
+        "akun dan sepuluh kode sekali pakai yang salah untuk satu proses masuk.",
     ),
     "WSTG-ATHN-04": _t(
         "Parameters and cookies that say who the caller is, and pages no account of the "
@@ -444,9 +452,13 @@ LEFT: dict[str, dict[str, str]] = {
         "Apakah pertanyaan dapat ditebak atau dicari jawabannya.",
     ),
     "WSTG-ATHN-09": _t(
-        "Walk the change and reset flows: tokens, links, what the old password is asked for.",
+        "Walk the change and reset flows: tokens, links, what the old password is asked for. "
+        "A scan reads no mail: of a reset it sees only whether the form tells an account "
+        "that exists from one that does not, which is the case of account enumeration.",
         "Telusuri alur penggantian dan pengaturan ulang: token, tautan, kapan kata sandi lama "
-        "diminta.",
+        "diminta. Pemindaian tidak membaca surel: dari pengaturan ulang ia hanya melihat "
+        "apakah formulir membedakan akun yang ada dari yang tidak ada, yaitu kasus enumerasi "
+        "akun.",
     ),
     "WSTG-ATHN-10": _t(
         "Mobile sites, apps, call centres and older interfaces that sign the same users in.",
@@ -729,10 +741,17 @@ LEFT: dict[str, dict[str, str]] = {
         "Masa berlaku token, alur refresh dan reset, dan bagaimana kredensial dapat dipulihkan.",
     ),
     "API3:2023": _t(
-        "Send properties the documentation does not list, and read what answers hold that "
-        "the caller should not see.",
-        "Kirim properti yang tidak tercantum di dokumentasi, dan baca apa yang ada di "
-        "jawaban yang tidak semestinya dilihat pemanggil.",
+        "Read what answers hold that the caller should not see, and send what a scan leaves "
+        "alone: a property no object shows, a role or a state (a text of one word — the "
+        "scan knows no other value it takes), a switch that is already on, and a function "
+        "that creates (what it made could not be taken back). A scan changes up to three "
+        "properties of up to six functions, and only those an earlier run noted.",
+        "Baca apa yang ada di jawaban yang tidak semestinya dilihat pemanggil, dan kirim apa "
+        "yang tidak disentuh pemindaian: properti yang tidak ditampilkan objek mana pun, "
+        "peran atau status (teks satu kata — pemindaian tidak mengetahui nilai lain yang "
+        "diterimanya), sakelar yang sudah menyala, dan fungsi yang membuat objek (yang "
+        "dibuatnya tidak dapat ditarik kembali). Pemindaian mengubah hingga tiga properti "
+        "dari hingga enam fungsi, dan hanya yang dicatat oleh pemindaian sebelumnya.",
     ),
     "API4:2023": _t(
         "Page sizes, upload sizes and how many calls a caller may make.",

@@ -56,6 +56,21 @@ class Shop:
     logout_ends: bool = True
     code_enforced: bool = True
     catch_all: bool = False
+    # Whether the sign-in says which of the two was wrong: the user name, or
+    # the password (a shop that tells its user names apart).
+    tells_users: bool = False
+    # Wrong one-time codes a login takes before it is ended (None: any number).
+    code_attempts: int | None = None
+    # Whether the code step looks at the code at all.
+    code_checked: bool = True
+    # Wrong passwords an account takes before it is locked (None: any number).
+    lock_after: int | None = None
+    wrong_passwords: dict[str, int] = field(default_factory=dict)
+    wrong_codes: int = 0
+    # Whether the reset form at /forgot says that no such account exists, and
+    # the accounts it sent a mail to.
+    reset_tells: bool = False
+    reset_mails: list[str] = field(default_factory=list)
     port: int = 0
     # ── what happened ──
     requests: list[tuple[str, str, str]] = field(default_factory=list)  # method, path, who
@@ -181,6 +196,14 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                     '<input type="text" name="code">\n<input type="submit" value="Verify">\n'
                     "</form>",
                 )
+            if path == "/forgot":
+                return self._page(
+                    "Forgot your password",
+                    '<form action="/forgot" method="post">\n'
+                    '<input type="hidden" name="step" value="ask">\n'
+                    '<input type="text" name="account">\n'
+                    '<input type="submit" value="Send me a link">\n</form>',
+                )
             if path == "/logout":
                 shop.logouts += 1
                 if shop.logout_ends:
@@ -244,7 +267,22 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
             shop.requests.append(("POST", self.path, self._user() or "nobody"))
             if path == "/login":
                 name, password = form.get("username", ""), form.get("password", "")
-                if PASSWORDS.get(name) != password:
+                locked = (
+                    shop.lock_after is not None
+                    and shop.wrong_passwords.get(name, 0) >= shop.lock_after
+                )
+                if PASSWORDS.get(name) != password or locked:
+                    if name in PASSWORDS:
+                        shop.wrong_passwords[name] = shop.wrong_passwords.get(name, 0) + 1
+                    if locked:
+                        return self._login_form("This account is locked", 200)
+                    if shop.tells_users:
+                        return self._login_form(
+                            f"Wrong password for {name}"
+                            if name in PASSWORDS
+                            else f"No account is called {name}",
+                            200,
+                        )
                     return self._login_form("Wrong user name or password", 200)
                 shop.logins.append(name)
                 old = self._sid()
@@ -258,12 +296,41 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                 shop.sessions[sid] = {"user": name, "awaits_code": name == "carol"}
                 headers["Location"] = "/login/code" if name == "carol" else "/dashboard"
                 return self._send(302, "", headers)
+            if path == "/forgot":
+                name = form.get("account", "")
+                if form.get("step") != "ask":
+                    return self._page("Forgot your password", "<p>Start again.</p>", 400)
+                if name in PASSWORDS:
+                    shop.reset_mails.append(name)
+                elif shop.reset_tells:
+                    return self._page(
+                        "Forgot your password", "<p>We know no account of that name.</p>"
+                    )
+                return self._page(
+                    "Forgot your password",
+                    "<p>If that account exists, a link is on its way.</p>",
+                )
             if path == "/login/code":
                 session = self._session()
                 if not session.get("user"):
                     return self._to_login()
-                if form.get("code") != totp.code(TOTP_SECRET):
-                    return self._page("One-time code", "<p>Wrong code.</p>", 200)
+                if shop.code_checked and form.get("code") != totp.code(TOTP_SECRET):
+                    shop.wrong_codes += 1
+                    session["codes_wrong"] = session.get("codes_wrong", 0) + 1
+                    if shop.code_attempts is not None and (
+                        session["codes_wrong"] >= shop.code_attempts
+                    ):
+                        # Too many: the login is ended, and starts again.
+                        shop.sessions.pop(self._sid(), None)
+                        return self._to_login()
+                    return self._page(
+                        "One-time code",
+                        "<p>Wrong code.</p>\n"
+                        '<form action="/login/code" method="post">\n'
+                        '<input type="text" name="code">\n'
+                        '<input type="submit" value="Verify">\n</form>',
+                        200,
+                    )
                 session["awaits_code"] = False
                 return self._send(302, "", {"Location": "/dashboard"})
             return self._page("Not found", "<p>No such page.</p>", 404)

@@ -109,6 +109,14 @@ FORGED_TOKENS = 2
 MAX_OBJECT_WRITES = 6
 OBJECT_WRITE_REQUESTS = 24
 OBJECT_REMOVE_REQUESTS = 6
+# Properties an object shows and its write's specification does not offer,
+# sent back changed (app/scanning/api_properties.py): the functions of one
+# run, the properties of one function, and what one function is sent — its
+# lists and its object read, then for each property the write, the object
+# read, the write that puts it back and the object read once more.
+MAX_PROPERTY_FUNCTIONS = 6
+MAX_PROPERTIES_PER_FUNCTION = 3
+PROPERTY_REQUESTS = 4 + MAX_PROPERTIES_PER_FUNCTION * 4
 
 # Functions that write which one run sends, the rules of one function's body
 # it breaks, and the text fields of one the injection classes write into.
@@ -135,6 +143,7 @@ RUN_BOUND: dict[DestructiveClass, int] = {
         MAX_ACCESS_FUNCTIONS * ACCESS_REQUESTS_PER_FUNCTION
         + FORGED_TOKENS
         + MAX_OBJECT_WRITES * (OBJECT_WRITE_REQUESTS + OBJECT_REMOVE_REQUESTS)
+        + MAX_PROPERTY_FUNCTIONS * PROPERTY_REQUESTS
     ),
     DestructiveClass.API_INPUT_VALIDATION: MAX_WRITE_FUNCTIONS * WRITE_REQUESTS_PER_FUNCTION,
 }
@@ -154,7 +163,14 @@ EFFECTS: dict[DestructiveClass, str] = {
         "account's own password the same way: if the first account can then no longer sign "
         "in, its password is set back — AN ACCOUNT MAY BE LEFT WITH ANOTHER'S PASSWORD if "
         "that fails, and the run says so. A DELETE is sent as another account only for an "
-        "object this run made itself (a POST of its collection), never for one that was there"
+        "object this run made itself (a POST of its collection), never for one that was "
+        "there. Where an earlier run noted properties an object shows and its write's "
+        f"specification does not offer: up to {MAX_PROPERTIES_PER_FUNCTION} of them a "
+        f"function, for up to {MAX_PROPERTY_FUNCTIONS} functions — the ones this plan lists "
+        "— are sent changed one at a time by the lowest-ranked further account for an object "
+        "of its own (a boolean that is off turned on, a number raised by one, a marker added "
+        "to a text), read back, and sent back what they held: FOR A MOMENT THAT ACCOUNT HOLDS "
+        "WHAT IT WAS GIVEN, and the run says so if it could not be taken back"
     ),
     DestructiveClass.API_INPUT_VALIDATION: (
         "each function that writes and whose specification states its body (POST, PUT, "

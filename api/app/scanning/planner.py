@@ -35,6 +35,7 @@ from app.scanning import (
     active_probes,
     api_attacks,
     api_objects,
+    api_properties,
     attacks,
     focus,
     graphql_check,
@@ -374,6 +375,11 @@ class ScanPlan:
     # The accounts the checks that ask as an account will ask as, beside
     # nobody: ``{"label", "rank"}`` each, the scan's own first.
     accounts: list[dict] = field(default_factory=list)
+    # Properties the objects of approved functions show and their writes'
+    # specifications do not offer, which this plan sends changed
+    # (app/scanning/api_properties.py): ``{"function", "properties"}`` each.
+    # What an earlier run noted; nothing that is not listed here is sent.
+    unoffered_properties: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -415,6 +421,11 @@ class ScanPlan:
             **({"input_tests": self.input_tests} if self.input_tests else {}),
             **({"pages": self.pages} if self.pages else {}),
             **({"accounts": self.accounts} if self.accounts else {}),
+            **(
+                {"unoffered_properties": self.unoffered_properties}
+                if self.unoffered_properties
+                else {}
+            ),
         }
 
 
@@ -503,6 +514,72 @@ def normalize_intensity(intensity: ScanIntensity) -> ScanIntensity:
     return ScanIntensity.ACTIVE if intensity == ScanIntensity.SAFE else intensity
 
 
+_SENDS_ITS_OWN_LOGIN = (TargetAuthKind.FORM,)
+
+
+def _sign_in_tests_note(
+    target: Target,
+    further: Sequence[Any],
+    tsettings: target_settings.TargetScanSettings,
+    signs_in: bool,
+) -> str:
+    """What the brute-force class sends the target's own sign-in, and for
+    which account (scanning/signin_tests.py)."""
+    reset = (
+        f"The password-reset form at {tsettings.reset_url} is sent twice — for a name that "
+        f"does not exist and for the account '{tsettings.reset_account}', which the target's "
+        "settings name as one whose mailbox the tester owns: ONE RESET MAIL IS SENT, to that "
+        "account, and nothing in it is used"
+        if tsettings.has_reset_test
+        else "No password-reset form is sent: the target's settings name none"
+    )
+    if not signs_in:
+        return (
+            "Destructive: the target's own sign-in is not tested for telling user names "
+            "apart — the scan does not sign in, so it knows no account that exists. " + reset
+        )
+    usable = sorted(
+        (
+            (int(a.rank), str(a.label), a)
+            for a in further
+            if getattr(a, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN
+        ),
+        key=lambda t: t[:2],
+    )
+    if usable:
+        who, holder = f"the account '{usable[0][1]}'", usable[0][2]
+    elif getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN:
+        who, holder = (
+            "THE SCAN'S OWN ACCOUNT (the target has no further account that signs in with a "
+            "form: add one under Login to spare this one)",
+            target,
+        )
+    else:
+        return (
+            "Destructive: the target's own sign-in is not tested for telling user names "
+            "apart — no account of the target signs in with a form or a JSON login the scan "
+            "sends itself. " + reset
+        )
+    config = getattr(holder, "auth_config", None) or {}
+    coded = str(config.get("totp_step") or "") == "next"
+    return (
+        "Destructive: the target's own sign-in is sent "
+        f"{attacks.SIGN_IN_WRONG_PASSWORDS} wrong passwords for a user name that does not "
+        f"exist and {attacks.SIGN_IN_WRONG_PASSWORDS} for {who}, turn about, and that "
+        "account is then signed in once, properly. No password that could be right is "
+        "guessed. "
+        + (
+            "Its login asks for a one-time code on a step of its own: a second session of "
+            f"the account is sent up to {attacks.SIGN_IN_WRONG_CODES} wrong codes, and then "
+            "the right one. "
+            if coded
+            else ""
+        )
+        + reset
+        + f". At most {attacks.SIGN_IN_TEST_REQUESTS} request(s), within the class's bound"
+    )
+
+
 def build_plan(
     profile: ScanProfile,
     intensity: ScanIntensity,
@@ -529,6 +606,7 @@ def build_plan(
     attack_only: list[DestructiveClass] | None = None,
     pages: list[dict] | None = None,
     accounts: Sequence[Any] = (),
+    unoffered: Any = None,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -649,9 +727,15 @@ def build_plan(
         and DestructiveClass.API_ACCESS_CONTROL in destructive_classes
         and destructive_checks.is_implemented(DestructiveClass.API_ACCESS_CONTROL)
     )
+    # …and so does the class that sends the target's own sign-in wrong
+    # sign-ins (scanning/signin_tests.py): for the lowest-ranked further
+    # account, or the scan's own where there is none.
+    tests_sign_ins = signs_in and any(
+        destructive_checks.tests_sign_ins(d) for d in destructive_classes
+    )
     functions = api_attacks.functions_of(scoped) if scoped else []
     listed: list[dict] = []
-    if asks_as_accounts or writes_as_accounts:
+    if asks_as_accounts or writes_as_accounts or tests_sign_ins:
         listed = [
             {"label": access_matrix.PRIMARY_LABEL, "rank": target_auth.rank_of(target)},
             *({"label": str(a.label), "rank": int(a.rank)} for a in further),
@@ -662,6 +746,12 @@ def build_plan(
         est += access_matrix.request_bound(1 + len(further), cfg.crawl_max_pages)
         # …and the objects under the approved functions, asked for the same way.
         est += api_objects.request_bound(1 + len(further), functions)
+        # …and read once each for what they show beside what their writes offer.
+        est += api_properties.note_bound(1 + len(further), functions)
+    # Of what an earlier run noted of those objects, what this plan sends
+    # changed: only with the class that writes as an account, and a further
+    # account to write as.
+    listed_properties = api_properties.planned(unoffered, functions) if writes_as_accounts else []
     if TestClass.SESSION_MANAGEMENT in checks:
         est += session_checks.request_bound(max([login, *(login_requests(a) for a in further)]))
     if port_scan:
@@ -782,6 +872,16 @@ def build_plan(
                 "then as the accounts of the same rank and below and as nobody (up to "
                 f"{api_objects.MAX_READ_FUNCTIONS} functions; at most "
                 f"{api_objects.request_bound(len(listed), functions):,} request(s)). GET only"
+            )
+        noting = api_properties.note_bound(len(listed), functions)
+        if noting:
+            notes.append(
+                "Access matrix: for the approved functions that write to an object (PUT, "
+                f"PATCH; up to {api_properties.MAX_FUNCTIONS}), an object of the lowest-ranked "
+                "account is read once, and the properties it shows that the write's "
+                "specification does not offer are kept with the scan — their names, no value "
+                f"(at most {noting:,} request(s)). GET only: nothing is sent changed. A later "
+                "plan that holds both keys lists them, and sends only what it lists"
             )
     if TestClass.SESSION_MANAGEMENT in checks:
         notes.append(
@@ -1102,6 +1202,32 @@ def build_plan(
                             f"removed. Functions: {shown}"
                             + (", …" if len(changing) + len(removing) > 8 else "")
                         )
+                        if listed_properties:
+                            lowest = min(further, key=lambda a: int(a.rank))
+                            shown = "; ".join(
+                                f"{e['function']}: {', '.join(e['properties'])}"
+                                for e in listed_properties
+                            )
+                            notes.append(
+                                "Destructive: properties the specification does not offer — "
+                                "an earlier scan noted that the objects of these functions "
+                                "show them, and their writes do not state them. Each is sent "
+                                f"changed, one at a time, by the account '{lowest.label}' "
+                                "(the lowest-ranked further account that has such an object) "
+                                "for an object of its own: a boolean that is off turned on, a "
+                                "number raised by one, a marker added to a text. The object is "
+                                "read back, the property sent back what it held, and the "
+                                "object read once more — for that moment the account holds "
+                                "what it was given, and the run says in capitals if it could "
+                                f"not be taken back. Nothing that is not listed is sent: {shown}"
+                            )
+                        elif api_properties.note_bound(1, functions):
+                            notes.append(
+                                "Destructive: no property the specification does not offer is "
+                                "sent changed — no earlier scan of these functions noted one "
+                                "(the access matrix check notes them, reading only: run it "
+                                "on the approved functions first, and plan again)"
+                            )
                     else:
                         notes.append(
                             f"Destructive: the {len(changing) + len(removing)} approved "
@@ -1113,6 +1239,8 @@ def build_plan(
                                 else "the scan does not sign in"
                             )
                         )
+            if any(destructive_checks.tests_sign_ins(d) for d in runnable):
+                notes.append(_sign_in_tests_note(target, further, tsettings, signs_in))
             if given_pages:
                 shown = ", ".join(str(p["path"]) for p in given_pages[:6])
                 notes.append(
@@ -1239,6 +1367,7 @@ def build_plan(
         input_tests=input_plan if (run_inputs or input_left_out) else {},
         pages=given_pages,
         accounts=listed,
+        unoffered_properties=listed_properties,
     )
 
 

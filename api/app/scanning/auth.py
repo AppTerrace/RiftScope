@@ -317,6 +317,18 @@ class AuthSession:
         # How a wait for the next code is made (a test passes its own).
         self.sleep: Callable[[float], None] = time.sleep
         self.clock: Callable[[], float] = time.time
+        # What the last step of the last form login was answered with — the
+        # login itself, or the step after it that ended it — whether or not
+        # the login was accepted: (status, where it led, the answer's text).
+        # For the tests that compare how a sign-in answers
+        # (app/scanning/signin_tests.py).
+        self.answered: tuple[int, str, str] | None = None
+        # Where a login that was stopped before its one-time code stands: the
+        # code step's fields, its address, and the page that asks for the
+        # code (``try_code``). None when no login stands there.
+        self._code_step: tuple[dict[str, str], str, str, str] | None = None
+        # A code to send in place of the one the secret gives (``try_code``).
+        self._code_override: str | None = None
 
     # ── request decoration ────────────────────────────────────────────────
     def decorate(self, url: str, headers: dict[str, str]) -> tuple[str, dict[str, str]]:
@@ -530,9 +542,12 @@ class AuthSession:
         self.verified, self.unverified_reason = False, ""
         held_before = dict(self._cookies)
         self.pre_login_cookies = dict(held_before)
+        self.answered = None
+        self._code_step = None
         status, resp_headers, text, final_url, hops = self._send_following(
             send, spec.login_method, post_url, headers, body
         )
+        self.answered = (status, final_url, text)
         # 401/403 is a rejected credential.
         if status in spec.logged_out_statuses:
             raise AuthError(f"login rejected (HTTP {status})")
@@ -540,7 +555,10 @@ class AuthSession:
             if status >= 400:
                 break  # said below, as for a login of one request
             if without_code and what == "one-time code":
-                break  # everything before the code was sent; the code is not
+                # Everything before the code was sent; the code is not. Where
+                # the login stands is kept, for a code to be tried there.
+                self._code_step = (dict(step_fields), step_url, text, final_url)
+                break
             # A token the first answer gave (an API's "now send the code")
             # rides on the next request.
             if as_json and not _json_reports_failure(resp_headers, text):
@@ -589,12 +607,66 @@ class AuthSession:
                 "whose value cannot be sent in a request header"
             )
 
+    @property
+    def at_code_step(self) -> bool:
+        """Whether a login stopped before its one-time code stands there."""
+        return self._code_step is not None
+
+    def try_code(self, send: LoginSender, code: str | None = None) -> tuple[bool, str]:
+        """Send one code at the code step a login stopped before
+        (``login(…, without_code=True)``): ``code`` as given, or — None — the
+        one the account's secret gives now. (whether the step took it, and
+        when it did not, what the answer said of it).
+
+        The session is not called signed in for a code that was taken: what
+        it then holds is for whoever asked to weigh. A code that was not
+        taken leaves the login where it was, at the page the answer showed
+        where that page asks for the code again."""
+        if self._code_step is None:
+            return False, "no login stands at its code step"
+        fields, url, page, page_url = self._code_step
+        self._code_override = code
+        try:
+            status, headers, text, final_url, _hops = self._next_step(
+                send, "one-time code", dict(fields), url, page, page_url
+            )
+        except AuthError as e:
+            if self.answered is not None and self.answered[0] < 400:
+                # Asked for again: the next code goes into the form as it is
+                # shown now (a token in it is good once).
+                self._code_step = (fields, url, self.answered[2], self.answered[1])
+            return False, str(e)
+        finally:
+            self._code_override = None
+        if status >= 400 or _json_reports_failure(headers, text):
+            return False, f"the code was answered HTTP {status}"
+        held = self._token
+        if self.spec.login_format == "json":
+            self._token = find_bearer_token(headers, text) or self._token
+        if self.spec.logged_in_url:
+            # A step that shows no form again has not thereby taken the
+            # code: the logged-in check says whether the session signs in.
+            try:
+                self._verify(send)
+            except AuthError as e:
+                self._token = held
+                if self.spec.login_format != "json":
+                    # Not signed in, and the page no longer asks for a code:
+                    # the login was ended, and no further code can be tried.
+                    self._code_step = None
+                return False, f"the code step answered, and the session is not signed in: {e}"
+        self._code_step = None
+        return True, ""
+
     def _fill_code(self, fields: dict[str, str]) -> None:
         """Put the current one-time code where ``fields`` asks for one. A code
         is good once: when the last one sent was this same 30-second step's,
         the next step is waited for."""
         spec = self.spec
         if not spec.totp_secret or spec.totp_field not in fields:
+            return
+        if self._code_override is not None:
+            fields[spec.totp_field] = self._code_override
             return
         now = self.clock()
         if totp.counter(now) == self._totp_counter:
@@ -650,6 +722,7 @@ class AuthSession:
         status, resp_headers, text, final_url, hops = self._send_following(
             send, "POST", post_url, headers, body
         )
+        self.answered = (status, final_url, text)
         if status in spec.logged_out_statuses:
             raise AuthError(f"the {what} was rejected (HTTP {status})")
         if not as_json and status < 400 and _form_with(_read_forms(text), wanted) is not None:

@@ -19,6 +19,9 @@ Weak, and beside each the twin that is sound:
 - ``DELETE /notes/{id}`` removes any note;
   ``DELETE /orders/{id}`` removes for its owner only.
 
+- ``PUT /profiles/{id}`` fills a profile from whatever the body holds, though
+  its specification offers two properties; ``PUT /cards/{id}`` takes those two.
+
 Beside them: ``GET /teams/{id}``, an object two accounts share, and
 ``GET /products/{id}``, a catalogue that is nobody's.
 
@@ -39,6 +42,24 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 PASSWORDS = {"alice": "alice-pass-1", "bob": "bob-pass-22", "root": "root-pass-333"}
+
+
+def _profile(number: int, owner: str) -> dict[str, Any]:
+    """What an account says of itself, and what the application keeps beside
+    it: what it may do, what it is owed, what the staff wrote."""
+    return {
+        "id": number,
+        "owner": owner,
+        "display": f"{owner.title()} of the shop",
+        "about": f"All about {owner}",
+        "is_admin": owner == "root",
+        "credit": 5,
+        "plan": "free",
+        "active": True,
+        "staff_note": "checked by hand",
+        "revision": 1,
+        "created_at": "2026-01-05T08:00:00Z",
+    }
 
 
 def _fresh() -> dict[str, Any]:
@@ -62,6 +83,8 @@ def _fresh() -> dict[str, Any]:
             21: {"id": 21, "owner": "alice", "name": "alice.pdf", "phone": "5550101"},
             22: {"id": 22, "owner": "bob", "name": "bob.pdf", "phone": "5550102"},
         },
+        "profiles": {n: _profile(n, who) for n, who in ((51, "alice"), (52, "bob"), (53, "root"))},
+        "cards": {n: _profile(n, who) for n, who in ((61, "alice"), (62, "bob"), (63, "root"))},
         "teams": {31: {"id": 31, "name": "Shared team", "members": ["alice", "bob"]}},
         "products": {41: {"id": 41, "name": "Lamp", "price": 10}, 42: {"id": 42, "name": "Desk"}},
     }
@@ -201,6 +224,33 @@ def _handler(api: Api) -> type[http.server.BaseHTTPRequestHandler]:
                     del held[found["id"]]
                     return self._say(204)
 
+            # ── profiles (filled from whatever the body holds) and cards
+            #    (two properties, by name) ──────────────────────────────────
+            if kind in ("profiles", "cards"):
+                if not who:
+                    return self._say(401, {"error": "sign in"})
+                held = s[kind]
+                if len(parts) == 1:
+                    if method != "GET":
+                        return self._say(405, {"error": "no"})
+                    return self._say(200, [o for o in held.values() if o["owner"] == who])
+                found = held.get(_number(parts[1]))
+                if found is None or found["owner"] != who:
+                    return self._say(404, {"error": "not found"})
+                if method == "GET":
+                    return self._say(200, found)
+                if method == "PUT":
+                    taken = (
+                        body
+                        if kind == "profiles"
+                        else {k: v for k, v in body.items() if k in ("display", "about")}
+                    )
+                    for key, value in taken.items():
+                        if key not in ("id", "owner", "revision", "created_at"):
+                            found[key] = value
+                    found["revision"] += 1
+                    return self._say(200, found)
+
             # ── a user's own: /users writes to the one named, /accounts and
             #    /profiles to the caller ───────────────────────────────────
             if kind in ("users", "accounts") and len(parts) >= 2:
@@ -249,6 +299,10 @@ _TEXT = [
     {"name": "title", "in": "body", "type": "string", "required": True, "max_length": 80},
     {"name": "text", "in": "body", "type": "string"},
 ]
+_SAID = [
+    {"name": "display", "in": "body", "type": "string", "required": True, "max_length": 80},
+    {"name": "about", "in": "body", "type": "string"},
+]
 _PASSWORD = [{"name": "password", "in": "body", "type": "string", "required": True}]
 _EMAIL = [{"name": "email", "in": "body", "type": "string", "required": True, "format": "email"}]
 
@@ -268,6 +322,19 @@ def _object(kind: str) -> list[dict[str, Any]]:
             "methods": ["GET", "PUT", "DELETE"],
             "role": "authenticated",
             "bodies": {"PUT": _TEXT},
+        },
+    ]
+
+
+def _said_of(kind: str) -> list[dict[str, Any]]:
+    return [
+        {"path": f"/{kind}", "method": "GET", "role": "authenticated"},
+        {
+            "path": f"/{kind}/{{id}}",
+            "method": "GET",
+            "methods": ["GET", "PUT"],
+            "role": "authenticated",
+            "bodies": {"PUT": _SAID},
         },
     ]
 
@@ -303,6 +370,8 @@ SCOPED: dict[str, list[dict[str, Any]]] = {
     "files": _read_only("files"),
     "teams": _read_only("teams"),
     "products": _read_only("products", "public"),
+    "profiles": _said_of("profiles"),
+    "cards": _said_of("cards"),
     "users": _own("users"),
     "accounts": _own("accounts"),
 }
@@ -312,9 +381,9 @@ def scoped(*kinds: str) -> list[dict[str, Any]]:
     return [entry for kind in kinds for entry in SCOPED[kind]]
 
 
-def openapi_document() -> str:
+def openapi_document(*, profiles: bool = False) -> str:
     """This API as it would describe itself: what a person uploads to the
-    Function Catalog."""
+    Function Catalog. ``profiles`` = the profile and card functions alone."""
     text = {
         "type": "object",
         "required": ["title"],
@@ -367,6 +436,23 @@ def openapi_document() -> str:
             "parameters": named,
             "put": op("Set an e-mail address", requestBody=body(email)),
         }
+    if profiles:
+        said = {
+            "type": "object",
+            "required": ["display"],
+            "properties": {
+                "display": {"type": "string", "maxLength": 80},
+                "about": {"type": "string"},
+            },
+        }
+        paths = {}
+        for kind in ("profiles", "cards"):
+            paths[f"/{kind}"] = {"get": op(f"List {kind}")}
+            paths[f"/{kind}/{{id}}"] = {
+                "parameters": ident,
+                "get": op(f"Read one of the {kind}"),
+                "put": op(f"Change one of the {kind}", requestBody=body(said)),
+            }
     return json.dumps(
         {
             "openapi": "3.0.3",

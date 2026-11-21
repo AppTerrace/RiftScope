@@ -80,6 +80,7 @@ from app.scanning import (
     active_probes,
     api_attacks,
     api_objects,
+    api_properties,
     attacks,
     checks,
     cve_feed,
@@ -94,6 +95,7 @@ from app.scanning import (
     netscan,
     nuclei,
     render,
+    signin_tests,
     target_settings,
     wordlists,
     xss_confirm,
@@ -1177,11 +1179,20 @@ def _run_scan(
     # scan's own login. A scan without those checks never touches them.
     further: list[tuple[str, int, str, AuthSession]] = []
     unusable_accounts: list[str] = []
-    asks_as_accounts = any(t in ACCOUNT_TEST_CLASSES for t in baseline_classes) or (
-        # …or a class that writes to an object as another account.
-        allow_destructive
-        and bool(scoped)
-        and DestructiveClass.API_ACCESS_CONTROL in _destructive_classes(scan)
+    asks_as_accounts = (
+        any(t in ACCOUNT_TEST_CLASSES for t in baseline_classes)
+        or (
+            # …or a class that writes to an object as another account,
+            allow_destructive
+            and bool(scoped)
+            and DestructiveClass.API_ACCESS_CONTROL in _destructive_classes(scan)
+        )
+        or (
+            # …or the one that sends the target's sign-in wrong sign-ins: for
+            # the lowest-ranked further account, where there is one.
+            allow_destructive
+            and any(destructive.tests_sign_ins(d) for d in _destructive_classes(scan))
+        )
     )
     if auth_session is not None and asks_as_accounts:
         held, unusable_accounts = target_identities.sessions(db, target)
@@ -1844,6 +1855,26 @@ def _run_scan(
                             client, target.base_url, api_functions, check_ctx.accounts
                         ):
                             keep(rf)
+                        # …and the properties this plan lists, sent changed
+                        # (scanning/api_properties.py).
+                        for rf in api_properties.check(
+                            client,
+                            target.base_url,
+                            api_functions,
+                            check_ctx.accounts,
+                            scan.plan.get("unoffered_properties"),
+                        ):
+                            keep(rf)
+                    if destructive.tests_sign_ins(dc) and check_ctx.accounts:
+                        # …and the target's own sign-in, sent wrong sign-ins
+                        # (scanning/signin_tests.py).
+                        for rf in signin_tests.check(
+                            client,
+                            target.base_url,
+                            check_ctx.accounts,
+                            reset=signin_tests.reset_of(tsettings),
+                        ):
+                            keep(rf)
                 except RequestBudgetExhausted as e:
                     budget_spent = True
                     dc_state = stage.STOPPED
@@ -2037,6 +2068,11 @@ def _run_scan(
             # Per page, who it was asked as: what "no longer observed" may
             # be said about (app/findings_scope.py).
             coverage[tc.value]["asked"] = dict(check_ctx.matrix_asked.pages)
+            if check_ctx.functions and tc.value in finished:
+                # What the objects of the approved functions show beside what
+                # their writes offer — names only; empty where it looked and
+                # found none. A later plan lists them (api_properties.py).
+                coverage[tc.value][api_properties.KEPT_UNDER] = list(check_ctx.unoffered)
         if tc in ACCOUNT_TEST_CLASSES:
             coverage[tc.value]["accounts"] = [a.label for a in check_ctx.accounts]
         if tc in NETWORK_TEST_CLASSES and check_ctx.network:

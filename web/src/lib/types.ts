@@ -126,6 +126,13 @@ export interface TargetScanSettings {
   extra_headers?: Record<string, string>;
   /** The scanner's requests skip certificate verification for this target. */
   accept_invalid_certificate?: boolean;
+  /** The one password-reset test: the reset form's path, the field the
+   *  account goes in, an account whose mailbox the tester owns. All or none. */
+  reset_url?: string;
+  reset_field?: string;
+  reset_account?: string;
+  /** The reset form is sent as JSON rather than as a form. */
+  reset_json?: boolean;
 }
 
 export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form" | "browser";

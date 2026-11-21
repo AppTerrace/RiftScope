@@ -225,7 +225,14 @@ CATALOG: tuple[Item, ...] = (
     _w("IDNT-01"),
     _w("IDNT-02"),
     _w("IDNT-03"),
-    _w("IDNT-04", cwes=("CWE-203", "CWE-204")),
+    # The target's own sign-in, sent wrong passwords for a name that exists
+    # and one that does not, and the reset form its settings name
+    # (scanning/signin_tests.py).
+    _w(
+        "IDNT-04",
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-204", "CWE-208"),
+        cwes=("CWE-203", "CWE-204", "CWE-208"),
+    ),
     _w("IDNT-05"),
     # ── Authentication ───────────────────────────────────────────────────────
     _w(
@@ -243,6 +250,8 @@ CATALOG: tuple[Item, ...] = (
         # signed-in page asked for before the one-time code.
         _c(T.ACCESS_MATRIX, PARTLY, "CWE-306"),
         _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-304"),
+        # …and a one-time code that was made up, sent to the code step.
+        _a(D.BRUTE_FORCE, PARTLY, "CWE-304"),
         cwes=("CWE-287", "CWE-304", "CWE-306"),
     ),
     _w("ATHN-05"),
@@ -396,7 +405,9 @@ CATALOG: tuple[Item, ...] = (
         _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-347"),
         cwes=("CWE-287", "CWE-347", "CWE-1392", "CWE-307"),
     ),
-    _api(3, cwes=("CWE-915",)),
+    # A property an object shows and its write does not offer, noted by one
+    # run and sent back changed by a later one (scanning/api_properties.py).
+    _api(3, _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-915"), cwes=("CWE-915",)),
     _api(4, _c(T.GRAPHQL, PARTLY, "CWE-799"), cwes=("CWE-770", "CWE-799")),
     _api(
         5,

@@ -1291,6 +1291,22 @@ class ScopedHttpClient:
             captured.extend(b)
         self._scrub = Scrubber(tuple(stated), tuple(captured))
 
+    def account_names(self) -> set[str]:
+        """The user names of every account this run holds, lower-cased: the
+        scan's own and each further one, whichever way it signs in. What a
+        class that guesses at sign-ins must not guess for — a wrong password
+        too many locks an account the run needs."""
+        names: set[str] = set()
+        for session in (self.auth, *(s for s, _label in self._others.values())):
+            spec = getattr(session, "spec", None)
+            if spec is None:
+                continue
+            fields = getattr(spec, "login_fields", None) or {}
+            for value in (fields.get(getattr(spec, "username_field", "")), spec.username):
+                if value:
+                    names.add(str(value).lower())
+        return names
+
     def secret_strings(self) -> list[str]:
         """Every credential of every session of this run, as text: what the
         scan's browser blanks in a page before it takes a picture of it."""
@@ -1349,6 +1365,18 @@ class ScopedHttpClient:
         session.browser_sign_in = self._browser_sign_in
         try:
             session.login(self._login_send, without_code=without_code)
+        finally:
+            self._sending_as = ""
+            self._rescrub()
+
+    def send_code(self, session: AuthSession, code: str | None = None) -> tuple[bool, str]:
+        """Send one code at the code step of a session this client signed in
+        up to its code (``sign_in(…, without_code=True)``): ``code``, or the
+        account's own. A request of the login like any other of it, logged
+        under the session's label."""
+        self._sending_as = self._label_of(session)
+        try:
+            return session.try_code(self._login_send, code)
         finally:
             self._sending_as = ""
             self._rescrub()

@@ -179,6 +179,10 @@ class CheckContext:
     # (app/scanning/api_attacks.py: ``ApiFunction``): the access matrix asks
     # for the objects under them as it asks for pages.
     functions: list = dc_field(default_factory=list, compare=False)
+    # Per function that writes to an object: the properties its object shows
+    # that its specification does not offer (app/scanning/api_properties.py)
+    # — names, kept with the scan for a later plan to list.
+    unoffered: list = dc_field(default_factory=list, compare=False)
     # Logout links the run's crawl came across and left alone.
     logout_links: list = dc_field(default_factory=list, compare=False)
     # The run's browser (app/scanning/render.py), once it is started: held in
@@ -3448,6 +3452,13 @@ def check_access_matrix(
 
         yield from api_objects.check_reads(
             client, base_url, ctx.functions, list(ctx.accounts), limits=ctx.limits
+        )
+        # …and what the objects show beside what their writes offer: noted,
+        # names only, for a later plan to list (scanning/api_properties.py).
+        from app.scanning import api_properties
+
+        ctx.unoffered.extend(
+            api_properties.note(client, base_url, ctx.functions, list(ctx.accounts))
         )
 
 

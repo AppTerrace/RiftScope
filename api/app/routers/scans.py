@@ -23,6 +23,7 @@ from app.oast import tokens as oast_tokens
 from app.rbac import Permission
 from app.scan_schemas import ScanCompareOut
 from app.scanning import (
+    api_properties,
     approval,
     dispatch,
     engines,
@@ -189,6 +190,8 @@ def plan_scan(
         # The target's further accounts: who the checks that ask as an
         # account ask as.
         accounts=target_identities.all_for(db, target.id),
+        # What an earlier scan noted of the objects of the approved functions.
+        unoffered=api_properties.noted_for(db, target.id) if scoped else None,
     )
     if again and TestClass.INPUT_VALIDATION not in plan.test_classes:
         left = "; ".join(

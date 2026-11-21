@@ -144,6 +144,13 @@ def run_api_check(
         yield rf
 
 
+def tests_sign_ins(test_class: DestructiveClass) -> bool:
+    """Whether a run of ``test_class`` also sends the target's own sign-in
+    wrong sign-ins (scanning/signin_tests.py): the built-in brute force. A
+    deployment's own function in its place sends what it sends, and no more."""
+    return test_class == DestructiveClass.BRUTE_FORCE and _built_in(test_class)
+
+
 def request_bound(test_class: DestructiveClass, scoped: bool = False) -> int:
     """The most ``test_class`` sends in one run, for the plan's estimate: the
     built-in class's own bound, a nominal figure for a deployment's own

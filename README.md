@@ -1670,6 +1670,65 @@ approved scan, a schedule) is checked again when it starts.
     object no approved function lists and that is not the account itself;
     and a write whose effect cannot be read back.
 
+- **What a sign-in gives away, and a property nobody offered** *(done)*:
+  four tests an earlier phase named and left unbuilt. Three are part of the
+  class *brute force* and one of *API access control*; all need both keys.
+  - **User names told apart** (CWE-204). The target's own sign-in — the form
+    or JSON login the scan signs in with itself — is sent a wrong password
+    for a user name that does not exist and for an account of the target,
+    three times each, turn about. Answered alike within each and differently
+    between them (status, where it leads, or its text with the name taken
+    out), it tells an attacker which names exist. The account is the
+    lowest-ranked further account, or the scan's own where there is none —
+    the plan says which, in capitals when it is the scan's own. It is then
+    signed in once, properly: a lock after three wrong passwords is found,
+    and said in capitals. Time alone (three measurements) is filed as a Low
+    lead for a person, never as the finding.
+  - **One-time codes without a limit** (CWE-307), for a login whose code is
+    a step of its own: a second session of that account signs in up to the
+    code and sends ten codes that are not the right one — nor the one
+    before or after it. All refused and the right one then still taken,
+    nothing counts the attempts. A step that ends the login, answers 429 or
+    stops taking the right code has a limit. A made-up code that is *taken*
+    is its own, Critical, finding (CWE-304).
+  - **A password reset that tells accounts apart** (CWE-204): one test, and
+    off unless the target's scan settings name the reset form, the field
+    the account goes in, and an account whose mailbox the tester owns. The
+    form is sent twice — a name that does not exist, then that account — and
+    the answers compared. **One reset mail is sent**, to that account; the
+    plan says so and the scan reads no mail. Everything else about a reset
+    (the token, the link, how long it lives) is in the mail, and a person's.
+  - **A property the specification does not offer** (CWE-915), in two
+    rounds so that the plan names every property that is sent. A scan that
+    only reads (the access matrix check, on approved functions) reads one
+    object under each function that writes to an object and keeps, with the
+    scan, the properties it shows that the write's specification does not
+    offer — names, no value — and which of them it would leave alone and
+    why. A later plan with both keys lists up to three of them for up to
+    six functions and sends only those: as the lowest-ranked further
+    account, for an object of its own, one property at a time — a boolean
+    that is off turned on, a number raised by one, a marker added to a text
+    — reads the object, sends the property back what it held, and reads
+    once more. A property that took the change and took it back is the
+    caller's to set. For that moment the account holds what it was given;
+    if it could not be taken back the run and the finding say so first.
+  - **Never changed**: what says whose the object is (an id, an owner, a
+    tenant), a secret, a time, a counter, a switch that could shut the
+    account out (active, locked, verified), a boolean that is already on,
+    and a text of one word — a role or a state, of which the test knows no
+    other value. Those are named in the note for a person to try.
+  - **Also fixed**: the default-password check kept only the scan's own user
+    name out of what it guessed at; it now keeps every account's of the
+    target out.
+  - **Bounds**: 48 requests for the sign-in tests of one run, 90 for the
+    properties; both are in the class's estimate.
+  - **Not built**: enumeration through registration; a sign-in or reset form
+    the target was not set up with (found on a page); the reset token and
+    link; lock-out that begins after more than three wrong passwords or ten
+    codes; a property sent to a function that *creates* (what it made could
+    not be taken back); a property no object shows; the same for HTML forms,
+    which show no object to compare.
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes

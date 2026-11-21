@@ -12,6 +12,7 @@ the code; each section names the file it is drawn from.
 - [6. What ends a run early, and what it keeps](#6-what-ends-a-run-early-and-what-it-keeps)
 - [7. Rounds: a pentest as a chain of scans](#7-rounds-a-pentest-as-a-chain-of-scans)
 - [8. Asking as another account](#8-asking-as-another-account)
+- [8a. Wrong sign-ins, on purpose](#8a-wrong-sign-ins-on-purpose)
 - [9. The browser as a witness: script rules and script-sent forms](#9-the-browser-as-a-witness-script-rules-and-script-sent-forms)
 - [10. Signing in with the scan's browser](#10-signing-in-with-the-scans-browser)
 - [11. ZAP, attacking](#11-zap-attacking)
@@ -519,6 +520,65 @@ sequenceDiagram
 | A password | is sent as another account only where both accounts sign in with a form and their passwords differ; that the owner still signs in is asked before and after, and the password is set back |
 | A DELETE | is sent as another account only for an object the run made itself, by an approved POST as its owner |
 | The plan | names the accounts and lists the functions; add or change an account and it is planned again |
+
+### A property the write does not offer: noted by one scan, sent by a later one
+
+`api/app/scanning/api_properties.py`
+
+Which properties are sent can only be known once an object has been read. So
+that the plan a person approves names each of them, the reading and the
+sending are two scans.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant S as Scan 1 (reads only)
+    participant T as Target
+    participant S2 as Scan 2 (both keys)
+    S->>T: GET one object under each function that writes to an object
+    S-->>P: kept with the scan: the properties it shows that the write's specification does not offer (names, no value)
+    P->>S2: plan — lists function and property, up to 3 a function, 6 functions
+    P->>S2: approve
+    S2->>T: GET the object, as the lowest-ranked further account (its own object)
+    loop each listed property
+        S2->>T: PUT what the object holds, with the one property changed
+        S2->>T: GET the object — does it hold the change?
+        S2->>T: PUT what the property held
+        S2->>T: GET the object — does it hold that again?
+    end
+```
+
+| What | Holds |
+|---|---|
+| A change | a boolean that is off is turned on; a number is raised by one; a text of several words gets a marker |
+| Never changed | an id, an owner, a tenant; a secret; a time; a counter; a switch that could shut the account out; a boolean that is on; a text of one word |
+| A finding | the property took the change *and* took it back: shown twice, as an ordinary account |
+| Not a finding | a number that is neither what was sent nor what was sent back — it counts by itself |
+| The newest note | replaces an earlier one: what a later reading scan no longer sees is not sent |
+| Nothing unlisted | the run reads the plan's list again and sends nothing that is not on it |
+
+## 8a. Wrong sign-ins, on purpose
+
+`api/app/scanning/signin_tests.py` — part of the class *brute force*, both keys.
+
+```mermaid
+flowchart TD
+    A[The class brute force runs] --> B{The scan signs in with a form or a JSON login?}
+    B -- no --> Z[Said in the plan and in the run: not tested]
+    B -- yes --> C[3 wrong passwords for a made-up name, 3 for an account, turn about]
+    C --> D[The account signs in once, properly — a lock is said in capitals]
+    D --> E{Its login has a code step of its own?}
+    E -- yes --> F[A second session: up to 10 wrong codes, then the right one]
+    E -- no --> G
+    F --> G{The target's settings name a reset form and an account?}
+    G -- yes --> H[The form sent twice: a made-up name, then that account — one mail]
+    G -- no --> I[No reset form is sent]
+```
+
+The account is the lowest-ranked further account; the scan's own only where
+there is no other, and then the plan says so in capitals. No password that
+could be right is guessed here. The reset test is off until a person names,
+in the target's scan settings, an account whose mailbox they own.
 
 ## 9. The browser as a witness: script rules and script-sent forms
 

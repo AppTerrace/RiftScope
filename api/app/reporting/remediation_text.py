@@ -606,6 +606,142 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "A redirect to the code step or to the login: not the signed-in page.",
         "id": "Pengalihan ke langkah kode atau ke halaman masuk: bukan halaman setelah masuk.",
     },
+    "mit.properties.title": {
+        "en": "Take only the properties {place} is meant to set",
+        "id": "Terima hanya properti yang memang boleh diatur oleh {place}",
+    },
+    "mit.properties.short": {
+        "en": "Until the fix, look through the objects this function writes for properties "
+        "that changed without anyone meant to change them — what an account may do, what "
+        "it is owed — and drop every property the function does not document at the "
+        "gateway, by name.",
+        "id": "Sampai diperbaiki, periksa objek yang ditulis fungsi ini untuk properti yang "
+        "berubah tanpa ada yang semestinya mengubahnya — apa yang boleh dilakukan akun, apa "
+        "haknya — dan buang setiap properti yang tidak didokumentasikan fungsi ini di "
+        "gateway, berdasarkan nama.",
+    },
+    "mit.properties.permanent": {
+        "en": "Do not fill an object from a request body. Read each property the function "
+        "sets out of the body by name — an input type of its own, with those properties "
+        "and no others — and refuse or ignore the rest. What an administrator may set and "
+        "an ordinary account may not goes through a function of its own, which checks the "
+        "caller. The same holds for the function that creates the object: a scan does not "
+        "test it, because what it made could not be taken back.",
+        "id": "Jangan isi objek langsung dari badan permintaan. Baca setiap properti yang "
+        "diatur fungsi dari badan berdasarkan nama — tipe masukan tersendiri, dengan "
+        "properti itu dan tidak ada yang lain — dan tolak atau abaikan sisanya. Apa yang "
+        "boleh diatur administrator dan tidak boleh diatur akun biasa harus melalui fungsi "
+        "tersendiri yang memeriksa pemanggilnya. Hal yang sama berlaku untuk fungsi yang "
+        "membuat objek: pemindaian tidak mengujinya, karena yang dibuatnya tidak dapat "
+        "ditarik kembali.",
+    },
+    "mit.properties.action": {
+        "en": "Bind request bodies to an allow-list of properties in {place}.",
+        "id": "Ikat badan permintaan pada daftar properti yang diizinkan di {place}.",
+    },
+    "mit.properties.expect": {
+        "en": "Refused (400 or 422), or taken with the property unchanged when the object "
+        "is read again.",
+        "id": "Ditolak (400 atau 422), atau diterima dengan properti tidak berubah ketika "
+        "objek dibaca kembali.",
+    },
+    "mit.enumeration.title": {
+        "en": "Answer alike whether or not the account exists",
+        "id": "Jawab sama, baik akunnya ada maupun tidak",
+    },
+    "mit.enumeration.short_said": {
+        "en": "Until the fix, limit how many sign-ins one address may try and watch for "
+        "runs of failed sign-ins over many user names: that is what collecting names "
+        "looks like.",
+        "id": "Sampai diperbaiki, batasi jumlah percobaan masuk dari satu alamat dan pantau "
+        "rentetan kegagalan masuk pada banyak nama pengguna: begitulah rupa pengumpulan "
+        "nama.",
+    },
+    "mit.enumeration.short_timed": {
+        "en": "Confirm it first: three measurements over a network are a lead. Time a few "
+        "dozen wrong sign-ins for a name that exists and for one that does not, from "
+        "close to the server, before changing anything.",
+        "id": "Pastikan dulu: tiga pengukuran lewat jaringan hanyalah petunjuk. Ukur waktu "
+        "beberapa puluh percobaan masuk yang salah untuk nama yang ada dan yang tidak ada, "
+        "dari dekat server, sebelum mengubah apa pun.",
+    },
+    "mit.enumeration.short_reset": {
+        "en": "Until the fix, limit how many resets one address may ask for, and put the "
+        "form behind a challenge where it is asked often: each answer tells the asker "
+        "whether a name is an account.",
+        "id": "Sampai diperbaiki, batasi jumlah permintaan pengaturan ulang dari satu "
+        "alamat, dan beri tantangan pada formulir bila sering diminta: setiap jawaban "
+        "memberi tahu peminta apakah sebuah nama adalah akun.",
+    },
+    "mit.enumeration.permanent": {
+        "en": "Give every failure the same answer — the same status, the same page or "
+        "redirect, the same words (“wrong user name or password”; “if that account exists, "
+        "a mail was sent”) — and say the rest only to the account's owner, by mail. Take "
+        "the same time too: hash a password even when no account matched (against a fixed "
+        "dummy hash), and send mail from a queue, not while the request waits. Check the "
+        "registration form and the '{field}' field of every other form the same way.",
+        "id": "Beri setiap kegagalan jawaban yang sama — status yang sama, halaman atau "
+        "pengalihan yang sama, kata-kata yang sama (“nama pengguna atau kata sandi salah”; "
+        "“jika akun itu ada, surel telah dikirim”) — dan sampaikan sisanya hanya kepada "
+        "pemilik akun, lewat surel. Samakan juga waktunya: hitung hash kata sandi meskipun "
+        "tidak ada akun yang cocok (terhadap hash tiruan yang tetap), dan kirim surel dari "
+        "antrean, bukan saat permintaan menunggu. Periksa formulir pendaftaran dan kolom "
+        "'{field}' pada setiap formulir lain dengan cara yang sama.",
+    },
+    "mit.enumeration.action": {
+        "en": "Make the answer to a failed sign-in or reset the same for every name.",
+        "id": "Samakan jawaban atas kegagalan masuk atau pengaturan ulang untuk setiap nama.",
+    },
+    "mit.enumeration.expect": {
+        "en": "Sent once for a name that exists and once for one that does not: the same "
+        "status, the same text and about the same time.",
+        "id": "Dikirim sekali untuk nama yang ada dan sekali untuk yang tidak ada: status "
+        "yang sama, teks yang sama, dan waktu yang kira-kira sama.",
+    },
+    "mit.codelimit.title": {
+        "en": "Check the one-time code, and end the login after a few wrong ones",
+        "id": "Periksa kode sekali pakai, dan akhiri proses masuk setelah beberapa kali salah",
+    },
+    "mit.codelimit.short_unlimited": {
+        "en": "Until the fix, limit requests to the code step per session and per address "
+        "at the proxy, and alert on logins that send more than a handful of codes.",
+        "id": "Sampai diperbaiki, batasi permintaan ke langkah kode per sesi dan per alamat "
+        "di proxy, dan beri peringatan untuk proses masuk yang mengirim lebih dari beberapa "
+        "kode.",
+    },
+    "mit.codelimit.short_unchecked": {
+        "en": "The second factor is not protecting these accounts now: treat the password "
+        "as their only protection until the code is verified on the server.",
+        "id": "Faktor kedua saat ini tidak melindungi akun-akun ini: anggap kata sandi "
+        "sebagai satu-satunya perlindungan sampai kode diverifikasi di server.",
+    },
+    "mit.codelimit.permanent": {
+        "en": "Verify the code on the server, against the account's own secret, and count "
+        "the wrong ones with the half-signed-in session: after three to five, end that "
+        "login so the password must be given again. Count failed logins per account as "
+        "well, and slow the account down after a few — ending one login is no limit if "
+        "the next begins at once. Take a code only once, and only within its own time "
+        "window and the one before.",
+        "id": "Verifikasi kode di server, terhadap rahasia milik akun itu sendiri, dan "
+        "hitung kode yang salah pada sesi yang baru setengah masuk: setelah tiga sampai "
+        "lima, akhiri proses masuk itu agar kata sandi harus diberikan lagi. Hitung juga "
+        "proses masuk yang gagal per akun, dan perlambat akun setelah beberapa kali — "
+        "mengakhiri satu proses masuk bukanlah batas bila yang berikutnya langsung dimulai. "
+        "Terima sebuah kode hanya sekali, dan hanya dalam jendela waktunya sendiri serta "
+        "yang sebelumnya.",
+    },
+    "mit.codelimit.action": {
+        "en": "Verify one-time codes server-side and limit wrong attempts per login and "
+        "per account.",
+        "id": "Verifikasi kode sekali pakai di sisi server dan batasi percobaan salah per "
+        "proses masuk dan per akun.",
+    },
+    "mit.codelimit.expect": {
+        "en": "Sent six times in one login: refused each time, and by the sixth the login "
+        "has ended (a redirect to the sign-in, or 429).",
+        "id": "Dikirim enam kali dalam satu proses masuk: ditolak setiap kali, dan pada "
+        "kali keenam proses masuk telah berakhir (pengalihan ke halaman masuk, atau 429).",
+    },
     "mit.token.title": {
         "en": "Sign session tokens with a secret of your own, and let them expire",
         "id": "Tanda tangani token sesi dengan rahasia sendiri, dan beri masa berlaku",

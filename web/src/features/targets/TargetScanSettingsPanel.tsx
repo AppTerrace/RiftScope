@@ -16,6 +16,10 @@ interface FormState {
   rate: string; // "" = no ceiling
   headers: string; // "Name: value" per line
   acceptCertificate: boolean;
+  resetUrl: string;
+  resetField: string;
+  resetAccount: string;
+  resetJson: boolean;
 }
 
 function toForm(s: TargetScanSettings | undefined): FormState {
@@ -26,6 +30,10 @@ function toForm(s: TargetScanSettings | undefined): FormState {
       .map(([name, value]) => `${name}: ${value}`)
       .join("\n"),
     acceptCertificate: s?.accept_invalid_certificate ?? false,
+    resetUrl: s?.reset_url ?? "",
+    resetField: s?.reset_field ?? "",
+    resetAccount: s?.reset_account ?? "",
+    resetJson: s?.reset_json ?? false,
   };
 }
 
@@ -80,13 +88,25 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
       ? "'/' would exclude the whole site"
       : `"${badPath}" must start with a single "/"`
     : null;
-  const invalid = !!(parsed.error || rateError || pathError);
+  const reset = [form.resetUrl.trim(), form.resetField.trim(), form.resetAccount.trim()];
+  const resetGiven = reset.filter(Boolean).length;
+  const resetError =
+    resetGiven > 0 && resetGiven < 3
+      ? "The reset test needs all three: the form's path, the field and the account"
+      : reset[0] && (!reset[0].startsWith("/") || reset[0].startsWith("//"))
+        ? "The reset form is a path of this target, starting with a single \"/\""
+        : null;
+  const invalid = !!(parsed.error || rateError || pathError || resetError);
 
   const body = (): TargetScanSettings => ({
     excluded_paths: lines(form.excluded),
     max_rate_per_second: rate,
     extra_headers: parsed.headers,
     accept_invalid_certificate: form.acceptCertificate,
+    reset_url: reset[0],
+    reset_field: reset[1],
+    reset_account: reset[2],
+    reset_json: resetGiven === 3 && form.resetJson,
   });
   const dirty = JSON.stringify(toForm(saved)) !== JSON.stringify(form);
   const customised = Object.keys(saved ?? {}).length > 0;
@@ -223,6 +243,66 @@ export function TargetScanSettingsPanel({ target }: { target: TargetRow }) {
             </span>
           </div>
         </div>
+
+        <fieldset
+          className={cn(
+            "rounded-[var(--radius-md)] border p-3",
+            resetGiven === 3
+              ? "border-[color-mix(in_srgb,var(--accent)_40%,var(--border))]"
+              : "border-border",
+          )}
+        >
+          <legend className="px-1 text-sm font-medium text-fg">Password-reset test</legend>
+          <p className="mb-3 text-xs text-fg-muted">
+            Empty, no scan sends a reset form. Filled in, a scan that holds both destructive keys
+            and runs the default-passwords class sends the form twice: once for a name that does
+            not exist, once for the account below. <strong>That sends one reset mail to the
+            account</strong>, so name one whose mailbox you own. The scan reads no mail; it only
+            compares the two answers.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field id="ts-reset-url" label="Reset form path" error={resetError}>
+              <Input
+                id="ts-reset-url"
+                disabled={!canManage}
+                aria-invalid={!!resetError}
+                value={form.resetUrl}
+                onChange={(e) => set("resetUrl", e.target.value)}
+                placeholder="/forgot-password"
+                className="font-mono text-xs"
+              />
+            </Field>
+            <Field id="ts-reset-field" label="Field for the account">
+              <Input
+                id="ts-reset-field"
+                disabled={!canManage}
+                value={form.resetField}
+                onChange={(e) => set("resetField", e.target.value)}
+                placeholder="email"
+                className="font-mono text-xs"
+              />
+            </Field>
+            <Field id="ts-reset-account" label="Account you own the mailbox of">
+              <Input
+                id="ts-reset-account"
+                disabled={!canManage}
+                value={form.resetAccount}
+                onChange={(e) => set("resetAccount", e.target.value)}
+                placeholder="pentest@example.com"
+                className="font-mono text-xs"
+              />
+            </Field>
+          </div>
+          <div className="mt-3 flex items-center gap-2 text-xs text-fg-muted">
+            <Switch
+              checked={form.resetJson}
+              disabled={!canManage || resetGiven < 3}
+              onCheckedChange={(v) => set("resetJson", v)}
+              aria-label="Send the reset form as JSON"
+            />
+            <span>Send it as JSON (an API&apos;s reset function) rather than as a form</span>
+          </div>
+        </fieldset>
         </>
         )}
 
