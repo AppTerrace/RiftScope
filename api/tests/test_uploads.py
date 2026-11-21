@@ -73,8 +73,10 @@ def test_each_kind_of_file_has_its_own_limit_and_permission(make_user, login, mo
     for kind in ("nuclei_templates", "bundle"):
         r = begin(tester, kind, DATA)
         assert r.status_code == 403 and "system:manage" in r.json()["detail"]
+    # …and reads a browser's recording for a target's functions.
+    assert begin(tester, "har", DATA).status_code == 201
     r = begin(tester, "firmware", DATA)
-    assert r.status_code == 422 and "apk, bundle, nuclei_templates" in r.json()["detail"]
+    assert r.status_code == 422 and "apk, bundle, har, nuclei_templates" in r.json()["detail"]
     tester.post("/api/auth/logout")
     assert begin(tester, "apk", DATA).status_code == 401
 
