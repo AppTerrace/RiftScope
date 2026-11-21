@@ -1378,9 +1378,10 @@ approved scan, a schedule) is checked again when it starts.
     with any certainty, and the plan kept blind guesses (`role=admin`) out
     for the same reason.
 
-- **Reach** *(first part done)*: a test is only as wide as what it is given
-  to test. Three ways a target's functions now reach the Function Catalog,
-  and one more thing a scan does with them.
+- **Reach** *(done)*: a test is only as wide as what it is given to test.
+  Three ways a target's functions now reach the Function Catalog, one more
+  thing a scan does with them, and a login for the applications a request
+  cannot sign in to.
   - **Request bodies** (`api/app/specs/parsers.py`): an OpenAPI
     `requestBody` (JSON or a form; Swagger 2's `body` and `formData`) and a
     Postman request's body are read for their fields — each with its type
@@ -1434,8 +1435,54 @@ approved scan, a schedule) is checked again when it starts.
       function named for what it does; and, on a scan that signs in, one
       whose body takes a password or another secret — it would set the
       scan's own.
-  - **Still to come in this phase**: logins that need a real browser, a
-    recorded login, and sign-in hosts for single sign-on.
+  - **A login the scan's browser signs in to** (login method *Sign in with
+    a browser*, for the target's own account and every further one;
+    `api/app/scanning/auth.py`, `render_page.cjs` `login`): for a login a
+    request cannot replay — a page built by script, a token kept in the
+    page instead of a cookie, single sign-on. The scan's Chromium opens the
+    login page and types the user name, the password and, where a page
+    asks, a one-time code (TOTP), each into the field made for it — on one
+    page or a page each, up to five — and sends the form by its own button.
+    The session it is given is what the scan then carries: the cookies the
+    target set, and the `Authorization` header its pages send once signed
+    in. The built-in checks, Nuclei and ZAP use it as they use any session;
+    lost, it is signed in to again.
+    - **Every request of the login is the scan's**, asked first, one at a
+      time: scope, window, rate, budget and kill switch as for any other.
+      It is the one thing the browser does for which a POST is sent —
+      signing in is authorized, as for a form login — and a POST is sent
+      for nothing else. Neither the password nor the session is in the
+      request log, a finding, or anything a model is shown.
+    - **Sign-in hosts** (single sign-on): the hosts beside the target's own
+      that the browser may reach while it signs in are named in the login's
+      settings — exactly, with a port where the sign-in is not on 443, five
+      at most, no wildcard. They are reachable **by the login browser, for
+      the login, and by nothing else**: the scan's own scope does not
+      change. Every plan names them, setting them is audited by name, and
+      what the scan writes down of a request there has no query — which at
+      a sign-in host carries the codes of the exchange. A login that tried
+      a host nobody named says which.
+    - **A recorded login** (`api/app/scanning/login_steps.py`): for a login
+      that cannot be found by looking at its pages, record signing in once
+      (Chrome DevTools → Recorder → export as JSON) and choose the file.
+      Only plain steps are taken — go to an address, click, type, a key,
+      wait for an element; a step that runs script (`waitForExpression`,
+      `customStep`) refuses the recording. **What was typed while recording
+      is not kept**: a value typed into a field named for a password or a
+      code, or equal to the login's password or user name, is stored as a
+      placeholder and filled in from the login's own settings when the step
+      is repeated.
+    - **Test login** shows what the browser did, step by step — where it
+      typed what kind of thing, never what — and the hosts it was refused.
+    - **What a browser cannot answer by itself** is said, not worked
+      around: a CAPTCHA, a code sent by SMS or e-mail, a push approval, a
+      passkey, an identity provider that turns automated browsers away.
+      Such a login is given no session, and the scan does not start signed
+      out pretending otherwise.
+    - A page of a rendering crawl that keeps its token in the page's own
+      storage is still rendered without it: the scan adds the session to
+      every request the page makes, but a script that looks in its storage
+      first may show its sign-in page instead.
 
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the

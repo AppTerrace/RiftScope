@@ -11,6 +11,7 @@
 //         {"cmd":"confirm","url":"…","token":123456}
 //         {"cmd":"capture","url":"…","fields":["…"],"values":{"…":"…"},"submit":true}
 //         {"cmd":"probe","url":"…","fields":["…"],"values":{"…":"…"},"cases":[{"name":"…","value":"…"}]}
+//         {"cmd":"login","url":"…","username":"…","password":"…","code":"…","hosts":["…"],"steps":[…]}
 //         {"answer":<id>,"allow":true,"url":"…","headers":{…}}   or  {"answer":<id>,"allow":false}
 //   out:  {"ready":true}   {"fatal":"…"}
 //         {"ask":<id>,"method":"GET","url":"…","type":"fetch","nav":false}
@@ -41,6 +42,17 @@
 // What is read is whether the page *would* have sent it: a page that sends
 // the form with the given values and does not with the case's value refuses
 // that value, and what it shows beside the field is its reason.
+//
+// "login" signs in as a person would: it opens the login page, types the
+// user name, the password and — where a page asks — a one-time code, each
+// into the field made for it, and presses Enter; or, given recorded steps,
+// repeats those. It is the one command for which a request that is not a
+// GET is sent: signing in is what the scan is authorized to do before it
+// tests anything (app/scanning/auth.py). Every such request is still asked
+// of the scan first, one at a time, and may go only to the target itself
+// or to a sign-in host the login's settings name (single sign-on). What
+// comes back is the session — the cookies the target set, and the
+// Authorization header its pages then send — never a page.
 //
 // The page decides nothing about what is sent, and neither does Chromium.
 //
@@ -97,6 +109,121 @@ function mergeCookies(own, given) {
 let tally = null; // the page being rendered: what it asked for
 let api = null; // what sends the admitted requests, through the scope proxy
 
+// One request of a page that is signing in. Asked of the scan like every
+// other; unlike every other it may be a POST, and may go to a sign-in host.
+async function serveLogin(route, page) {
+  const request = route.request();
+  let method = request.method();
+  const type = request.resourceType();
+  const nav = request.isNavigationRequest();
+  let url = request.url();
+  let body = request.postDataBuffer();
+  const allowed = (address) => {
+    try {
+      const parts = new URL(address);
+      return parts.origin === ORIGIN || page.login.hosts.has(parts.hostname.toLowerCase());
+    } catch {
+      return false;
+    }
+  };
+  if (!/^https?:/.test(url) || NOT_FETCHED.has(type)) return route.abort("blockedbyclient");
+  if (!allowed(url)) {
+    let host = "";
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      host = "";
+    }
+    // Named for whoever sets the login up: a sign-in host that is missing
+    // from its settings shows here.
+    if (host && (nav || type === "fetch" || type === "xhr") && page.login.refused.length < 20) {
+      if (!page.login.refused.includes(host)) page.login.refused.push(host);
+    }
+    page.offOrigin += 1;
+    return route.abort("blockedbyclient");
+  }
+  const ownHeaders = await request.allHeaders().catch(() => request.headers());
+  if (ownHeaders.authorization && new URL(url).origin === ORIGIN) {
+    // What the target's own pages send once signed in: the session of an
+    // application that keeps its token in the page, not in a cookie.
+    page.login.authorization = ownHeaders.authorization;
+  }
+  for (let hop = 0; hop <= MAX_HOPS; hop += 1) {
+    if (page.asked >= page.cap) {
+      page.overCap += 1;
+      return route.abort("blockedbyclient");
+    }
+    page.asked += 1;
+    const answer = await ask({ method, url, type, nav, login: true });
+    if (!answer.allow) {
+      page.refused += 1;
+      return route.abort("blockedbyclient");
+    }
+    const headers = {};
+    for (const [name, value] of Object.entries(ownHeaders)) {
+      if (!name.startsWith(":") && !NOT_FORWARDED.has(name.toLowerCase())) headers[name] = value;
+    }
+    for (const [name, value] of Object.entries(answer.headers || {})) headers[name.toLowerCase()] = value;
+    if (SAFE.has(method)) delete headers["content-type"];
+    const started = Date.now();
+    let response;
+    try {
+      response = await api.fetch(answer.url || url, {
+        method,
+        headers,
+        data: SAFE.has(method) || body === null ? undefined : body,
+        maxRedirects: 0,
+        timeout: config.requestTimeoutMs,
+      });
+    } catch (error) {
+      out({ done: answer.id, status: null, error: String(error.message || error).split("\n")[0] });
+      return route.abort("failed").catch(() => {});
+    }
+    const status = response.status();
+    out({ done: answer.id, status, ms: Date.now() - started });
+    const cookies = response
+      .headersArray()
+      .filter((header) => header.name.toLowerCase() === "set-cookie")
+      .map((header) => header.value);
+    const location = response.headers()["location"];
+    if (status >= 300 && status < 400 && location) {
+      let next = null;
+      try {
+        next = new URL(location, url).href;
+      } catch {
+        next = null;
+      }
+      if (next !== null) {
+        if (nav) {
+          // A document's redirect: the browser goes there itself — with the
+          // cookies this answer set, which a sign-in sets exactly here.
+          const target = JSON.stringify(next).replace(/</g, "\\u003c");
+          return route.fulfill({
+            status: 200,
+            headers: {
+              "content-type": "text/html; charset=utf-8",
+              ...(cookies.length ? { "set-cookie": cookies.join("\n") } : {}),
+            },
+            body: `<!doctype html><script>location.replace(${target})</script>`,
+          });
+        }
+        if (!allowed(next)) {
+          page.offOrigin += 1;
+          return route.abort("blockedbyclient");
+        }
+        url = next;
+        if (status !== 307 && status !== 308) {
+          method = "GET";
+          body = null;
+        }
+        continue;
+      }
+    }
+    return route.fulfill({ response }).catch(() => {});
+  }
+  return route.abort("blockedbyclient");
+}
+
 async function serve(route) {
   const request = route.request();
   const method = request.method();
@@ -105,6 +232,7 @@ async function serve(route) {
   let url = request.url();
   const page = tally;
   if (page === null) return route.abort("blockedbyclient");
+  if (page.login) return serveLogin(route, page);
   let origin = "";
   try {
     origin = new URL(url).origin;
@@ -360,6 +488,7 @@ function freshTally(cap, only) {
     asked: 0, refused: 0, offOrigin: 0, offOriginScripts: 0, overCap: 0,
     writes: [], writesTotal: 0, requests: [], redirects: [], cap, only,
     capturing: false, captured: null, navigated: null, pressing: false, attempts: 0,
+    login: null,
   };
 }
 
@@ -595,6 +724,189 @@ async function probe(context, url, wanted) {
   return { ...result, requests: page.requests.length, refused: page.refused, writes_total: page.writesTotal };
 }
 
+// ── Signing in ──────────────────────────────────────────────────────────────
+
+const USER_FIELD = [
+  'input[autocomplete="username"]', 'input[type="email"]', 'input[name*="user" i]',
+  'input[name*="email" i]', 'input[name*="login" i]', 'input[id*="user" i]', 'input[id*="email" i]',
+  'input[id*="login" i]', 'input[type="text"]', "input:not([type])",
+].join(", ");
+const CODE_FIELD = [
+  'input[autocomplete="one-time-code"]', 'input[name*="otp" i]', 'input[name*="totp" i]',
+  'input[name*="code" i]', 'input[id*="otp" i]', 'input[id*="code" i]', 'input[inputmode="numeric"]',
+].join(", ");
+const KEYS = new Set(["Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "Space", " "]);
+
+async function firstVisible(tab, selector) {
+  const found = tab.locator(selector);
+  const count = Math.min(await found.count().catch(() => 0), 12);
+  for (let index = 0; index < count; index += 1) {
+    const one = found.nth(index);
+    if (await one.isVisible().catch(() => false) && await one.isEditable().catch(() => false)) return one;
+  }
+  return null;
+}
+
+// Where the tab is, without what its address may carry (a code, a token).
+function place(tab) {
+  try {
+    const parts = new URL(tab.url());
+    return parts.origin + parts.pathname;
+  } catch {
+    return "";
+  }
+}
+
+// Send the form a field is in, as a person does: by its own button where it
+// has one, by Enter where it has none.
+async function submitted(tab, field) {
+  const buttons = field
+    .locator("xpath=ancestor::form[1]")
+    .locator('button[type="submit"], input[type="submit"], button:not([type])');
+  let pressed = false;
+  const count = Math.min(await buttons.count().catch(() => 0), 6);
+  for (let index = 0; index < count && !pressed; index += 1) {
+    const button = buttons.nth(index);
+    if (await button.isVisible().catch(() => false) && await button.isEnabled().catch(() => false)) {
+      pressed = await button.click({ timeout: 5000 }).then(() => true).catch(() => false);
+    }
+  }
+  if (!pressed) await field.press("Enter").catch(() => {});
+  await tab.waitForLoadState("load", { timeout: config.pageTimeoutMs }).catch(() => {});
+  await settle(tab, config.settleMs);
+  await tab.waitForTimeout(300);
+}
+
+// Sign in by what the pages show: a user name, a password, a one-time code —
+// together or a page each, in whatever order they are asked for.
+async function signInByLooking(tab, wanted, result) {
+  const done = { user: false, password: false, code: false };
+  for (let pageNumber = 0; pageNumber < 5; pageNumber += 1) {
+    const password = done.password ? null : await firstVisible(tab, 'input[type="password"]');
+    const user = done.user ? null : await firstVisible(tab, USER_FIELD);
+    const code = done.code || !wanted.code ? null : await firstVisible(tab, CODE_FIELD);
+    const at = place(tab);
+    if (password) {
+      const did = [];
+      if (user) {
+        await user.fill(String(wanted.username || "")).catch(() => {});
+        done.user = true;
+        did.push("user name");
+      }
+      await password.fill(String(wanted.password || "")).catch(() => {});
+      done.password = true;
+      did.push("password");
+      if (code && code !== password) {
+        await code.fill(String(wanted.code)).catch(() => {});
+        done.code = true;
+        did.push("one-time code");
+      }
+      result.steps.push({ did: `typed the ${did.join(", ")} and sent the form`, at });
+      await submitted(tab, password);
+    } else if (code) {
+      await code.fill(String(wanted.code)).catch(() => {});
+      done.code = true;
+      result.steps.push({ did: "typed the one-time code and sent the form", at });
+      await submitted(tab, code);
+    } else if (user && !done.password) {
+      await user.fill(String(wanted.username || "")).catch(() => {});
+      done.user = true;
+      result.steps.push({ did: "typed the user name and sent the form", at });
+      await submitted(tab, user);
+    } else {
+      break;
+    }
+  }
+  if (!done.password) result.error = "no password field was shown";
+}
+
+// Sign in by repeating recorded steps (a Chrome DevTools Recorder export,
+// checked and reduced when it was imported: app/scanning/login_steps.py).
+async function signInByRecording(tab, wanted, result) {
+  const typed = { "{{username}}": wanted.username, "{{password}}": wanted.password, "{{otp}}": wanted.code };
+  for (const step of (wanted.steps || []).slice(0, 60)) {
+    const said = { did: String(step.type), at: place(tab), ok: true };
+    const target = step.selector ? tab.locator(String(step.selector)).first() : null;
+    try {
+      if (step.type === "navigate") {
+        await tab.goto(String(step.url), { waitUntil: "load", timeout: config.pageTimeoutMs });
+      } else if (step.type === "click" && target) {
+        await target.click({ timeout: 8000 });
+      } else if (step.type === "change" && target) {
+        const value = String(step.value ?? "");
+        await target.fill(Object.hasOwn(typed, value) ? String(typed[value] || "") : value, { timeout: 8000 });
+      } else if ((step.type === "keyDown" || step.type === "keyUp") && KEYS.has(String(step.key))) {
+        if (step.type === "keyDown") await tab.keyboard.down(String(step.key));
+        else await tab.keyboard.up(String(step.key));
+      } else if (step.type === "waitForElement" && target) {
+        await target.waitFor({ state: "visible", timeout: 10000 });
+      } else {
+        said.ok = false;
+        said.error = "not a step this browser repeats";
+      }
+    } catch (error) {
+      said.ok = false;
+      said.error = String(error.message || error).split("\n")[0].slice(0, 200);
+    }
+    result.steps.push(said);
+    if (!said.ok) {
+      result.error = `step ${result.steps.length} (${said.did}) could not be repeated`;
+      break;
+    }
+    await tab.waitForLoadState("load", { timeout: config.pageTimeoutMs }).catch(() => {});
+    await tab.waitForTimeout(150);
+  }
+  await settle(tab, config.settleMs);
+}
+
+async function login(context, wanted) {
+  tally = freshTally(config.maxRequestsPerPage * 4, null);
+  const page = tally;
+  page.login = {
+    hosts: new Set((wanted.hosts || []).map((host) => String(host).toLowerCase())),
+    authorization: "",
+    refused: [],
+  };
+  const result = { error: "", steps: [], cookies: [], authorization: "", ended_at: "", refused_hosts: [] };
+  // A sign-in starts from nothing: no session of an earlier one.
+  await context.clearCookies().catch(() => {});
+  const tab = await context.newPage();
+  tab.on("dialog", (dialog) => dialog.dismiss().catch(() => {}));
+  try {
+    const response = await tab.goto(String(wanted.url), { waitUntil: "load", timeout: config.pageTimeoutMs });
+    result.status = response ? response.status() : null;
+    await settle(tab, config.settleMs);
+    if (Array.isArray(wanted.steps) && wanted.steps.length) await signInByRecording(tab, wanted, result);
+    else await signInByLooking(tab, wanted, result);
+    if (wanted.check_url && !result.error) {
+      // The page only a signed-in visitor is shown: opening it makes the
+      // application send what it sends when signed in.
+      await tab.goto(String(wanted.check_url), { waitUntil: "load", timeout: config.pageTimeoutMs }).catch(() => {});
+      await settle(tab, config.settleMs);
+    }
+    result.ended_at = place(tab);
+    const host = new URL(ORIGIN).hostname;
+    const mine = (cookie) => {
+      const domain = String(cookie.domain || "").replace(/^\./, "").toLowerCase();
+      return domain === host || host.endsWith("." + domain);
+    };
+    const jar = new Map();
+    const held = [...(await api.storageState()).cookies, ...(await context.cookies())];
+    for (const cookie of held) {
+      if (mine(cookie)) jar.set(cookie.name, { name: cookie.name, value: cookie.value, sameSite: cookie.sameSite || "" });
+    }
+    result.cookies = [...jar.values()].slice(0, 60);
+    result.authorization = page.login.authorization;
+  } catch (error) {
+    result.error = String(error.message || error).split("\n")[0].slice(0, 300);
+  } finally {
+    result.refused_hosts = page.login.refused;
+    tally = null;
+    await tab.close().catch(() => {});
+  }
+  return { ...result, requests: page.asked, refused: page.refused, off_origin: page.offOrigin };
+}
+
 // Load a page, fill one of its forms, and hand back the request its script
 // makes when it is submitted. That request is stopped in serve().
 async function capture(context, url, wanted) {
@@ -813,6 +1125,8 @@ async function render(context, url) {
       );
     } else if (message.cmd === "capture") {
       busy = busy.then(async () => out({ result: await capture(context, message.url, message) }));
+    } else if (message.cmd === "login") {
+      busy = busy.then(async () => out({ result: await login(context, message) }));
     } else if (message.cmd === "probe") {
       busy = busy.then(async () => out({ result: await probe(context, message.url, message) }));
     } else if (message.cmd === "quit") {

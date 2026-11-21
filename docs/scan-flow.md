@@ -536,3 +536,39 @@ Where each field of a captured request is, is found by value: the engine
 typed a value of its own into every field, and the place in the body holding
 it is that field's place. A field whose value is nowhere in the body — left
 out, or changed on the way — is not tested, and the result says so.
+
+## 10. Signing in with the scan's browser
+
+`api/app/scanning/auth.py`, `api/app/scanning/transport.py` (`admit_login`),
+`api/app/scanning/render_page.cjs` (`login`), `api/app/scanning/login_steps.py`
+
+A form login is replayed by the scan's client. A login that needs a browser
+is signed in to by one — started for the login and gone when it is done — and
+what comes back is a session for the client to carry.
+
+```mermaid
+sequenceDiagram
+    participant C as The scan's one client
+    participant B as A browser, for the login
+    participant T as Target
+    participant I as Sign-in host (if named)
+    C->>B: sign in: the login page, the user name, the password, a code
+    loop each request the pages make
+        B->>C: may I? (method, address)
+        C-->>B: yes — the target's own host, or a named sign-in host
+        B->>T: through the login's scope proxy
+        B->>I: …or to the sign-in host
+    end
+    B-->>C: the target's cookies, the Authorization header its pages send
+    Note over B: closed
+    C->>T: the logged-in check, with that session
+```
+
+| What | Holds |
+|---|---|
+| A request of the login | is asked of the scan's client first (`admit_login`): kill switch, window, excluded paths, rate, budget; any method — signing in is authorized; the target's hosts and the login's sign-in hosts, nothing else |
+| A sign-in host | is in the login browser's scope only, and only while it signs in. The scan's own scope is unchanged: a check that asks for it is refused |
+| What is written down | the address of each request without its query; never a body. The password, the code and the session are masked everywhere, as for any login |
+| The session | the cookies of the target's own host and a bearer token its pages sent; verified by the logged-in check the scan's client then makes itself |
+| A recorded login | plain steps only, checked when it is saved; a step that runs script refuses it; typed secrets are placeholders |
+| Lost | the session is signed in to again, by a new browser, within the same bounds as a form login |

@@ -59,6 +59,11 @@ interface FormState {
   totp_step: "with_password" | "next";
   totp_url: string;
   totp_secret: string;
+  /** A browser login: the hosts beside the target's own its browser may
+   *  reach while it signs in (one a line), and a recorded login to repeat
+   *  — null: what is stored stands; "": remove it. */
+  sign_in_hosts: string;
+  recorded_login: string | null;
   /** Where the account signs out ("" = a logout link a crawl finds). */
   logout_url: string;
   /** Its rank among the target's accounts, as typed. */
@@ -100,6 +105,8 @@ function initialForm(auth: TargetAuth | undefined): FormState {
     totp_step: c.totp_step === "with_password" ? "with_password" : "next",
     totp_url: str(c.totp_url),
     totp_secret: "",
+    sign_in_hosts: (Array.isArray(c.sign_in_hosts) ? c.sign_in_hosts : []).map(String).join("\n"),
+    recorded_login: null,
     logout_url: str(c.logout_url),
     rank: String(auth?.rank ?? PRIMARY_RANK),
   };
@@ -275,6 +282,22 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
         if (stored.totp_digits === 8) p.totp_digits = 8;
       }
     }
+    if (form.kind === "browser") {
+      Object.assign(p, {
+        login_url: form.login_url,
+        username: form.username,
+        sign_in_hosts: form.sign_in_hosts
+          .split("\n")
+          .map((h) => h.trim())
+          .filter(Boolean),
+      });
+      if (form.recorded_login !== null) p.recorded_login = form.recorded_login;
+      if (form.totp_field.trim()) {
+        p.totp_field = "code";
+        if (form.totp_secret) p.totp_secret = form.totp_secret;
+        if (stored.totp_digits === 8) p.totp_digits = 8;
+      }
+    }
     if (form.kind !== "none") {
       if (form.logout_url.trim()) p.logout_url = form.logout_url.trim();
       // The rank is sent when it was changed; unsent, what is stored stands.
@@ -313,7 +336,7 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
     mutationFn: () => api.putJson<TargetAuth>(base, payload()),
     onSuccess: (data) => {
       invalidate();
-      setForm((f) => ({ ...f, secret: "", totp_secret: "" }));
+      setForm((f) => ({ ...f, secret: "", totp_secret: "", recorded_login: null }));
       toast(data.kind === "none" ? "Authentication cleared" : "Authentication saved", {
         tone: "success",
       });
@@ -337,7 +360,12 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
   // configured for this login.
   const storedConfig = (authQ.data?.config ?? {}) as Record<string, unknown>;
   const totpKept = secretKept && typeof storedConfig.totp_field === "string" && !!storedConfig.totp_field;
-  const needsTotpSecret = form.kind === "form" && !!form.totp_field.trim() && !totpKept && !form.totp_secret;
+  const needsTotpSecret =
+    (form.kind === "form" || form.kind === "browser") &&
+    !!form.totp_field.trim() &&
+    !totpKept &&
+    !form.totp_secret;
+  const storedSteps = Array.isArray(storedConfig.steps) && form.kind === authQ.data?.kind ? storedConfig.steps.length : 0;
   // Edits not saved yet. The secret field starts empty, so typing one counts.
   const dirty = JSON.stringify(form) !== JSON.stringify(initialForm(authQ.data));
 
@@ -722,6 +750,118 @@ export function TargetAuthPanel({ target }: { target: TargetRow }) {
                     value={form.extra_fields}
                     onChange={(e) => set("extra_fields", e.target.value)}
                   />
+                </Field>
+              </>
+            )}
+
+            {form.kind === "browser" && (
+              <>
+                <Field
+                  id="auth-browser-login-url"
+                  label="Login page"
+                  hint="Where signing in starts. The scanner's browser opens it and types the user name, the password and — where a page asks — a one-time code, as a person would."
+                >
+                  <Input
+                    id="auth-browser-login-url"
+                    value={form.login_url}
+                    disabled={!canManage}
+                    onChange={(e) => set("login_url", e.target.value)}
+                    placeholder={`${target.base_url}/login`}
+                  />
+                </Field>
+                <Field id="auth-browser-username" label="User name">
+                  <Input
+                    id="auth-browser-username"
+                    value={form.username}
+                    disabled={!canManage}
+                    onChange={(e) => set("username", e.target.value)}
+                    autoComplete="off"
+                  />
+                </Field>
+                <div className="flex items-start gap-2 text-sm text-fg">
+                  <Switch
+                    checked={!!form.totp_field.trim()}
+                    disabled={!canManage}
+                    onCheckedChange={(v) => set("totp_field", v ? "code" : "")}
+                    aria-label="The login asks for a one-time code"
+                  />
+                  <span>
+                    The login asks for a one-time code
+                    <span className="block text-xs text-fg-subtle">
+                      From an authenticator app (TOTP). A code sent by SMS or e-mail, a push approval, a passkey
+                      and a CAPTCHA are not something the browser can answer by itself.
+                    </span>
+                  </span>
+                </div>
+                {form.totp_field.trim() && (
+                  <Field
+                    id="auth-browser-totp-secret"
+                    label="Authenticator secret"
+                    hint={
+                      totpKept
+                        ? "A secret is stored. Leave blank to keep it, or enter a new one."
+                        : "Enrol the scanner as an authenticator and paste the key shown (base32, or the otpauth:// address). Stored encrypted; never shown again."
+                    }
+                  >
+                    <Input
+                      id="auth-browser-totp-secret"
+                      type="password"
+                      value={form.totp_secret}
+                      disabled={!canManage}
+                      onChange={(e) => set("totp_secret", e.target.value)}
+                      autoComplete="off"
+                    />
+                  </Field>
+                )}
+                <Field
+                  id="auth-sign-in-hosts"
+                  label="Sign-in hosts"
+                  hint="For single sign-on: the hosts beside the target's own that the browser may reach while it signs in, one a line (login.example.com, or login.example.com:8443). The password is sent there. They are reachable for the login only — never by a scan's checks — and every plan names them."
+                >
+                  <textarea
+                    id="auth-sign-in-hosts"
+                    rows={2}
+                    spellCheck={false}
+                    disabled={!canManage}
+                    className={cn(inputClass, "h-auto min-h-12 resize-y py-2 font-mono text-xs leading-5")}
+                    placeholder="login.example.com"
+                    value={form.sign_in_hosts}
+                    onChange={(e) => set("sign_in_hosts", e.target.value)}
+                  />
+                </Field>
+                <Field
+                  id="auth-recorded-login"
+                  label="Recorded login (optional)"
+                  hint="For a login that cannot be found by looking at its pages: record signing in once in Chrome DevTools → Recorder, export it as JSON, and choose the file. Only plain steps are repeated (go to, click, type, a key, wait for an element); what was typed while recording is not kept — the user name and the password above are typed instead."
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+                    <input
+                      id="auth-recorded-login"
+                      type="file"
+                      accept=".json,application/json"
+                      disabled={!canManage}
+                      className="text-xs"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void f.text().then((text) => set("recorded_login", text));
+                        e.target.value = "";
+                      }}
+                    />
+                    <span>
+                      {form.recorded_login === null
+                        ? storedSteps > 0
+                          ? `${storedSteps} recorded step(s) stored`
+                          : "None: the browser finds the fields itself"
+                        : form.recorded_login === ""
+                          ? "The recording will be removed"
+                          : "A new recording will be read when saved"}
+                    </span>
+                    {canManage && (storedSteps > 0 || form.recorded_login) && form.recorded_login !== "" && (
+                      <Button size="sm" variant="ghost" onClick={() => set("recorded_login", "")}>
+                        Remove recording
+                      </Button>
+                    )}
+                  </div>
                 </Field>
               </>
             )}

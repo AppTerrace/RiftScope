@@ -4,6 +4,8 @@ into it; and the body written again with one field changed."""
 
 import json
 
+import pytest
+
 from app.scanning import script_forms
 from app.scanning.script_forms import Captured
 from tests.spa_shop import script_of
@@ -674,3 +676,101 @@ def test_a_scan_asks_the_page_and_sends_what_it_refuses(
         filed = {(f["endpoint"], f["param"], f["cwe"]) for f in findings}
         assert ("/profile", "display", "CWE-602") in filed
         assert not any(param == "bio" for _e, param, _c in filed)
+
+
+# ── the real browser, where one is installed ─────────────────────────────────
+
+
+@pytest.fixture
+def real_browser(monkeypatch):
+    """A renderer on the scan's own Chromium; skipped where there is none.
+    As root, without its sandbox (Chromium refuses to run sandboxed as root)."""
+    import os
+
+    from app.config import get_settings
+    from app.scanning import render
+
+    if not render.available():
+        pytest.skip("Node is not installed: the browser is not tested here")
+    if os.geteuid() == 0:
+        monkeypatch.setattr(get_settings(), "render_no_sandbox", True)
+    started: list = []
+
+    def start(spa: Spa, client: ScopedHttpClient | None = None):
+        renderer = render.Renderer(
+            client or _client(), spa.url + "/", user_agent="RiftScope-test/1.0"
+        )
+        try:
+            renderer.start()
+        except render.RenderUnavailable as e:
+            pytest.skip(f"no browser here: {e}")
+        started.append(renderer)
+        return renderer
+
+    yield start
+    for renderer in started:
+        renderer.close()
+
+
+def test_the_browser_hands_back_what_a_script_sends_and_sends_none_of_it(real_browser) -> None:
+    with serving() as spa:
+        browser = real_browser(spa)
+        typed = {"email": "a.b@example.test", "age": "33", "nickname": "nick7", "plan": "plus"}
+        got = browser.capture(spa.url + "/signup", list(typed), typed, submit=True)
+        assert got is not None and got["typed"] == {**typed, "news": "yes"}
+        request = got["request"]
+        assert (request["method"], request["url"]) == ("POST", f"{spa.url}/api/signup")
+        assert json.loads(request["body"]) == {
+            "user": {"email": "a.b@example.test", "nickname": "nick7"},
+            "age": 33,
+            "plan": "plus",
+            "news": True,
+        }
+        assert request["headers"]["x-requested-with"] == "fetch"
+        assert spa.calls == []  # stopped in the browser
+        # A form the browser itself sends, by GET: said, and not sent either.
+        found = browser.capture(spa.url + "/find", ["q"], {"q": "kettle"}, submit=True)
+        assert found is not None and found["request"] is None
+        assert found["navigated"] == f"{spa.url}/find?q=kettle" and spa.searches == []
+
+
+def test_the_browser_says_what_a_page_refuses_without_sending_anything(real_browser) -> None:
+    with serving() as spa:
+        client = _client()
+        browser = real_browser(spa, client)
+        said = browser.probe(
+            spa.url + "/booking",
+            ["guest", "seats"],
+            {"guest": "Riley", "seats": "2"},
+            [("guest", ""), ("seats", "0"), ("seats", "3"), ("guest", "a" * 300)],
+        )
+        assert said == {
+            ("guest", ""): "Please give a name",
+            ("seats", "0"): "Between 1 and 8 seats",
+        }
+        # An ordinary form whose script checks before it lets the browser send it.
+        said = browser.probe(
+            spa.url + "/profile",
+            ["display", "bio"],
+            {"display": "Riley Stone", "bio": "hello"},
+            [("display", "a"), ("bio", "b" * 300), ("bio", "")],
+        )
+        assert said == {
+            ("display", "a"): "Name must be 3 to 30 characters",
+            ("bio", "b" * 300): "Bio must be 100 characters or fewer",
+        }
+        assert spa.calls == [] and {r.method for r in client.records} == {"GET"}
+
+
+def test_a_rendered_page_says_which_of_its_forms_a_script_listens_to(real_browser) -> None:
+    with serving() as spa:
+        browser = real_browser(spa)
+        heard = {}
+        for path in ("/signup", "/find", "/profile"):
+            shown = browser.render(spa.url + path)
+            assert shown is not None and shown.error == ""
+            heard[path] = {c["name"]: c["form"] for c in shown.controls if c.get("form")}
+        assert heard["/signup"]["email"]["handled"] is True
+        assert heard["/signup"]["email"]["has_action"] is False
+        assert heard["/find"]["q"]["handled"] is False  # the browser's own to send
+        assert heard["/profile"]["display"]["has_action"] is True

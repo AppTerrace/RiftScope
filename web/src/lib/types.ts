@@ -126,7 +126,7 @@ export interface TargetScanSettings {
   accept_invalid_certificate?: boolean;
 }
 
-export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form";
+export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form" | "browser";
 
 /** A target's auth configuration, with every secret value withheld. */
 export interface TargetAuth {

@@ -729,6 +729,12 @@ Chromium for PDF reports; nothing is installed for this.
   Chromium in a way it refuses with its sandbox kept, so rendering worked
   only with `RS_RENDER_NO_SANDBOX=true`; with the sandbox allowed as above,
   it now starts.)
+- **Signing in.** A target whose login method is *Sign in with a browser*
+  is signed in to by this browser too — for a scan, and for **Test login**
+  on the API host. It is the one thing for which the browser sends a POST,
+  and the only time it may reach a host other than the target's: the
+  sign-in hosts its login names, for the login alone. Without a browser on
+  the host that runs the scan, such a scan fails at its login and says so.
 - **Typing and submitting.** The same browser is used by the input tests:
   to ask a page what its script says of a value, and to see the request a
   script-sent form makes. For both it fills a form and submits it — and

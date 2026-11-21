@@ -56,8 +56,8 @@ from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from app.scanning.actions import action_word
-from app.scanning.auth import AuthError, AuthSession, Scrubber
-from app.scanning.policy import EgressContext, evaluate
+from app.scanning.auth import AuthError, AuthSession, Scrubber, sign_in_places
+from app.scanning.policy import EgressContext, evaluate, normalize_host
 from app.scanning.ratelimit import RateLimiter
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -1298,6 +1298,7 @@ class ScopedHttpClient:
         does not pass, so the scan fails loudly rather than silently running
         unauthenticated."""
         if self.auth is not None:
+            self.auth.browser_sign_in = self._browser_sign_in
             self.auth.ensure_logged_in(self._login_send)
             # Captured session cookies are secrets too; refresh the scrubber.
             self._rescrub()
@@ -1316,6 +1317,7 @@ class ScopedHttpClient:
         self._others[id(session)] = (session, label or "another account")
         self._rescrub()
         self._sending_as = self._others[id(session)][1]
+        session.browser_sign_in = self._browser_sign_in
         try:
             session.login(self._login_send, without_code=without_code)
         finally:
@@ -1550,7 +1552,7 @@ class ScopedHttpClient:
         a form's action is not the page that shows it. The page a redirect
         leads to is looked at once (same origin only, and never more than
         MAX_LOGIN_PAGE_LOOKUPS pages in a run): does it hold a login form?"""
-        if not auth.spec.is_form or not auth.established:
+        if not auth.spec.signs_in or not auth.established:
             return False
         target = auth.redirect_target(resp.status, resp.headers, url)
         if target is None or not auth.carries_to(target):
@@ -1672,13 +1674,94 @@ class ScopedHttpClient:
         )
         return status, resp_headers, text
 
-    def _vet(self, url: str, method: str) -> tuple[list[str], str]:
+    # ── a login the scan's browser signs in to ───────────────────────────────
+
+    def login_context(self, sign_in_hosts: frozenset[str]) -> EgressContext:
+        """The scan's scope with the hosts a browser login may also reach
+        while it signs in (single sign-on): named in the login's settings by
+        whoever set it up, and nothing else's to use."""
+        if not sign_in_hosts:
+            return self.ctx
+        names, served_on = sign_in_places(sign_in_hosts)
+        ports = self.ctx.allowed_ports
+        return replace(
+            self.ctx,
+            allowed_hosts=self.ctx.allowed_hosts | names,
+            allowed_ports=None if ports is None else ports | served_on,
+        )
+
+    def admit_login(
+        self, method: str, url: str, sign_in_hosts: frozenset[str] = frozenset()
+    ) -> tuple[str, dict[str, str], str]:
+        """Vet a request the scan's browser makes while it signs in
+        (render_page.cjs, ``login``), as :meth:`admit` vets a rendered
+        page's — with what signing in needs and a page does not get: any
+        method (signing in is authorized, as for a form login), and the
+        login's sign-in hosts beside the target's own. No session is added:
+        there is none yet. The target's extra headers go to the target only.
+        The address is logged without its query, which at a sign-in host
+        carries the codes of the exchange."""
+        method = method.upper()
+        self._halt_guard()
+        host = normalize_host(urlsplit(url).hostname or "")
+        own = host in self.ctx.allowed_hosts
+        logged = self._scrub(url.split("?", 1)[0].split("#", 1)[0])
+        if not own and host not in sign_in_places(sign_in_hosts)[0]:
+            reason = "not the target, and not a sign-in host of its login"
+            self._record(RequestRecord(logged, method, False, None, [reason], who="login"))
+            raise EgressDenied(url, [reason])
+        _ips, logged = self._vet(
+            url, method, ctx=None if own else self.login_context(sign_in_hosts), logged=logged
+        )
+        return url, dict(self.extra_headers) if own else {}, logged
+
+    def _browser_sign_in(self, session: AuthSession, code: str) -> dict[str, Any] | None:
+        """Sign a browser login in: a browser of this client's own, started
+        for the login and gone when it is done. The session it brings back is
+        the target's — the cookies of the target's own host — wherever the
+        login itself is served."""
+        from app.scanning import render
+
+        spec = session.spec
+
+        if not render.available():
+            raise AuthError(
+                "this login is signed in to with a browser, and none is installed on this scanner"
+            )
+        browser = render.Renderer(
+            self,
+            session.base_url or spec.login_url,
+            user_agent=self.user_agent,
+            verify_tls=self.verify_tls,
+            halt_check=self.halt_check,
+            request_timeout=self.timeout,
+            sign_in_hosts=frozenset(spec.sign_in_hosts),
+        )
+        try:
+            browser.start()
+        except render.RenderUnavailable as e:
+            raise AuthError(f"the browser this login needs did not start ({str(e)[:200]})") from e
+        try:
+            return browser.sign_in(spec, code)
+        finally:
+            browser.close()
+
+    def _vet(
+        self,
+        url: str,
+        method: str,
+        *,
+        ctx: EgressContext | None = None,
+        logged: str | None = None,
+    ) -> tuple[list[str], str]:
         """The checks every outbound connection passes, in order: kill switch /
         stop, the target's excluded paths, the egress policy (scope, port,
         window, resolved addresses), the request budget, then the rate limiter.
-        Returns (vetted ips, url as logged); raises when refused."""
+        Returns (vetted ips, url as logged); raises when refused. ``ctx``: a
+        scope other than the scan's own (a login's, with its sign-in hosts);
+        ``logged``: the address as it is written down, when not as sent."""
         self._halt_guard()
-        logged_url = self._scrub(url)
+        logged_url = logged if logged is not None else self._scrub(url)
         excluded = path_is_excluded(url, self.excluded_paths)
         if excluded is not None:
             self._record(RequestRecord(logged_url, method, False, None, ["excluded path skipped"]))
@@ -1687,7 +1770,7 @@ class ScopedHttpClient:
             )
         host = urlsplit(url).hostname or ""
         ips = self._addresses(host)
-        decision = evaluate(self.ctx, host, ips, self.now(), url_port(url))
+        decision = evaluate(ctx or self.ctx, host, ips, self.now(), url_port(url))
         if not decision.allowed:
             self._record(RequestRecord(logged_url, method, False, None, decision.reasons))
             raise EgressDenied(url, decision.reasons)

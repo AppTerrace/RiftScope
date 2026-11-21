@@ -151,3 +151,58 @@ describe("TargetAuthPanel · further accounts", () => {
     expect(calls).toContain("DELETE /targets/t1/identities/i2");
   });
 });
+
+describe("TargetAuthPanel · a login the scanner's browser signs in to", () => {
+  const BROWSER: TargetAuth = {
+    kind: "browser",
+    config: {
+      login_url: "https://shop.example.test/signin",
+      username: "ada",
+      sign_in_hosts: ["login.example.com"],
+      steps: [{ type: "navigate" }, { type: "change" }, { type: "change" }],
+    },
+    secret_set: true,
+    updated_at: "2026-11-21T08:00:00Z",
+    rank: 100,
+  };
+
+  it("shows what is stored, and sends the sign-in hosts and a new recording when saved", async () => {
+    const bodies: unknown[] = [];
+    stubApi((method, path, body) => {
+      if (path === "/targets/t1/identities" && method === "GET") return [];
+      if (path === "/targets/t1/auth" && method === "GET") return BROWSER;
+      if (path === "/targets/t1/auth" && method === "PUT") {
+        bodies.push(body);
+        return BROWSER;
+      }
+      return undefined;
+    });
+    renderApp(<TargetAuthPanel target={TARGET} />, { permissions: PERMISSIONS });
+
+    expect(await screen.findByDisplayValue("https://shop.example.test/signin")).toBeInTheDocument();
+    expect(screen.getByLabelText("Sign-in hosts")).toHaveValue("login.example.com");
+    expect(screen.getByText("3 recorded step(s) stored")).toBeInTheDocument();
+
+    const hosts = screen.getByLabelText("Sign-in hosts");
+    await userEvent.type(hosts, "{enter}sso.example.com:8443");
+    const recording = new File(['{"steps":[]}'], "login.json", { type: "application/json" });
+    await userEvent.upload(screen.getByLabelText("Recorded login (optional)"), recording);
+    expect(await screen.findByText("A new recording will be read when saved")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: "The login asks for a one-time code" }));
+    await userEvent.type(screen.getByLabelText("Authenticator secret"), "JBSWY3DPEHPK3PXP");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({
+      kind: "browser",
+      login_url: "https://shop.example.test/signin",
+      username: "ada",
+      sign_in_hosts: ["login.example.com", "sso.example.com:8443"],
+      recorded_login: '{"steps":[]}',
+      totp_field: "code",
+      totp_secret: "JBSWY3DPEHPK3PXP",
+    });
+    // The password was not typed again: the stored one stands.
+    expect(bodies[0]).not.toHaveProperty("secret");
+  });
+});

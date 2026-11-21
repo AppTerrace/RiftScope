@@ -359,6 +359,15 @@ class TargetAuthIn(BaseModel):
     totp_digits: Literal[6, 8] = 6
     logout_markers: list[str] = Field(default_factory=list, max_length=32)
     logged_out_statuses: list[int] = Field(default_factory=list, max_length=16)
+    # A login the scan's browser signs in to (kind "browser"). It uses
+    # ``login_url``, ``username``, ``secret`` (the password) and, where
+    # ``totp_field`` is set (to anything), ``totp_secret``.
+    # The hosts beside the target's own the browser may reach while it signs
+    # in — an identity provider. Exact names; a password is sent there.
+    sign_in_hosts: list[str] = Field(default_factory=list, max_length=5)
+    # A recorded login to repeat (a Chrome DevTools Recorder export, as
+    # text): None keeps the stored one, "" removes it.
+    recorded_login: str | None = Field(default=None, max_length=200_000)
     # Where this account signs out: an address of the target a GET ends the
     # session at. The scan never asks for it as itself; the session checks
     # sign a spare session out there (app/scanning/session_checks.py). Left

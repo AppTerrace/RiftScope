@@ -182,6 +182,10 @@ def login_requests(target: Target) -> int:
     config = getattr(target, "auth_config", None) or {}
     if kind in (None, TargetAuthKind.NONE):
         return 0
+    if kind == TargetAuthKind.BROWSER:
+        # What the browser may ask for while it signs in (render_page.cjs,
+        # ``login``), and the logged-in check the scan's client then makes.
+        return rendering.MAX_REQUESTS_PER_PAGE * 4 + MAX_LOGIN_REDIRECTS + 1
     if kind != TargetAuthKind.FORM:
         # Nothing is sent to log in; only a session with a check is watched.
         checked = (config.get("logged_in_url") or "").strip()
@@ -902,6 +906,36 @@ def build_plan(
             f"Login: the estimate allows for logging in (up to {login} request(s)) and "
             f"for logging in again up to {MAX_RELOGINS + MAX_NEEDLESS_RELOGINS} times when "
             "the target answers as logged out"
+        )
+    by_browser = [
+        holder
+        for holder in (target, *accounts)
+        if getattr(holder, "auth_kind", None) == TargetAuthKind.BROWSER
+    ]
+    if by_browser:
+        hosts = sorted(
+            {
+                str(h)
+                for holder in by_browser
+                for h in (getattr(holder, "auth_config", None) or {}).get("sign_in_hosts") or []
+            }
+        )
+        notes.append(
+            "Login: the scan signs in with a browser inside the scanner — it opens the login "
+            "page and types the user name and the password as a person would, and the session "
+            "it is given is what the scan then carries. Each request of the login is this "
+            "scan's, asked first"
+            + (
+                "; while it signs in, and only then, the browser may also reach the sign-in "
+                f"host(s) named in the login's settings: {', '.join(hosts)}"
+                if hosts
+                else ""
+            )
+            + (
+                ""
+                if input_tests.has_browser()
+                else ". No browser is installed on this host: the scan will not be able to sign in"
+            )
         )
     if destructive_classes:
         # Only what this build can do is presented as something the scan does.

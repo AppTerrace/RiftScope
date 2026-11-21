@@ -186,6 +186,7 @@ class RenderStats:
     # Loads made to read a form its script sends, or to have it submitted.
     capture_loads: int = 0
     probe_loads: int = 0  # pages loaded to ask what their script says of a value
+    login_loads: int = 0  # logins signed in to
     error: str = ""  # why rendering stopped ("" = it did not)
 
     def note(self) -> str:
@@ -262,9 +263,13 @@ class Renderer:
         verify_tls: bool = True,
         halt_check: Callable[[], bool] | None = None,
         request_timeout: float = 10.0,
+        sign_in_hosts: frozenset[str] = frozenset(),
     ) -> None:
         self.client = client
         self.base_url = base_url
+        # For a browser that signs in (:meth:`sign_in`): the hosts beside
+        # the target's own its login may reach while it does.
+        self.sign_in_hosts = frozenset(h.lower() for h in sign_in_hosts)
         parts = urlsplit(base_url)
         self._origin = (parts.scheme.lower(), (parts.hostname or "").lower(), url_port(base_url))
         self.user_agent = user_agent
@@ -280,6 +285,9 @@ class Renderer:
         # Requests admitted and not yet reported back: id -> (url as logged, method, started).
         self._open: dict[int, tuple[str, str, float]] = {}
         self._dead = False
+        # Whether a login is under way: only then is a request of the
+        # browser's vetted as a login's (any method, the sign-in hosts).
+        self._signing_in = False
         self._proxy: Any = None
         self._dead_end: _DeadEnd | None = None
 
@@ -299,7 +307,7 @@ class Renderer:
             os.mkdir(tmp, 0o700)
             proxy = self._cleanup.enter_context(
                 ProxyThread(
-                    self.client.ctx,
+                    self.client.login_context(self.sign_in_hosts),
                     halt_check=self.halt_check,
                     excluded_paths=self.client.excluded_paths,
                 )
@@ -472,12 +480,16 @@ class Renderer:
         """Decide one request the page wants to make."""
         ident = message.get("ask")
         url, method = str(message.get("url") or ""), str(message.get("method") or "GET")
-        if not self._same_origin(url):
+        signing_in = message.get("login") is True and self._signing_in
+        if not signing_in and not self._same_origin(url):
             self.stats.off_origin += 1
             self._send({"answer": ident, "allow": False})
             return
         try:
-            send_url, headers, logged = self.client.admit(method, url)
+            if signing_in:
+                send_url, headers, logged = self.client.admit_login(method, url, self.sign_in_hosts)
+            else:
+                send_url, headers, logged = self.client.admit(method, url)
         except (EgressDenied, NonDestructiveViolation):
             self.stats.refused += 1
             self._send({"answer": ident, "allow": False})
@@ -564,6 +576,43 @@ class Renderer:
         self.stats.writes += int(result.get("writes_total") or 0)
         if result.get("error") or not result.get("found") or not result.get("html"):
             return None
+        return result
+
+    def sign_in(self, spec: Any, code: str = "") -> dict[str, Any] | None:
+        """Sign in to the login ``spec`` describes (an
+        :class:`app.scanning.auth.AuthSpec` of the browser kind) as a person
+        would, and hand back what the browser was given: ``cookies`` (the
+        target's own: name, value), ``authorization`` (the header the
+        target's pages then send, if any), ``steps`` (what was done, and
+        where — never what was typed), ``refused_hosts`` and ``error``.
+
+        Each request of the login is vetted by the scan's client first
+        (:meth:`ScopedHttpClient.admit_login`): the target's own hosts and
+        the login's sign-in hosts, nothing else — and it is the one thing
+        this browser does for which a POST is sent.
+
+        None once the browser has failed."""
+        self._signing_in = True
+        try:
+            result = self._ask_browser(
+                {
+                    "cmd": "login",
+                    "url": spec.login_url,
+                    "username": spec.username,
+                    "password": spec.password,
+                    "code": code,
+                    # By name: which port each is served on is the scan's
+                    # client's to hold it to.
+                    "hosts": sorted({h.partition(":")[0] for h in self.sign_in_hosts}),
+                    "steps": [dict(step) for step in spec.recorded_steps],
+                    "check_url": spec.logged_in_url,
+                }
+            )
+        finally:
+            self._signing_in = False
+        if not isinstance(result, dict):
+            return None
+        self.stats.login_loads += 1
         return result
 
     def probe(

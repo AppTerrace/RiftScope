@@ -469,8 +469,13 @@ def set_target_auth(
         project_id=target.project_id,
         target_id=target.id,
         ip=client_ip(request),
-        # Never the secret: only its kind and which non-secret fields were set.
-        details={"kind": kind.value, "config_fields": sorted(config.keys())},
+        # Never the secret: only its kind and which non-secret fields were set
+        # — and, by name, the hosts a browser login may reach to sign in.
+        details={
+            "kind": kind.value,
+            "config_fields": sorted(config.keys()),
+            **({"sign_in_hosts": config["sign_in_hosts"]} if config.get("sign_in_hosts") else {}),
+        },
     )
     db.commit()
     return target_auth.auth_out(target)
@@ -611,7 +616,7 @@ def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
         check_url = spec.logged_in_url or target.base_url
         resp = client.get(check_url)
     except AuthError as e:
-        return TargetAuthTestOut(ok=False, detail=scrub(str(e)))
+        return TargetAuthTestOut(ok=False, detail=scrub(str(e) + _browser_steps(session)))
     except EgressDenied as e:
         reasons = "; ".join(e.reasons)
         return TargetAuthTestOut(ok=False, detail=f"Blocked by egress policy: {reasons}")
@@ -628,7 +633,16 @@ def _run_auth_test(target: Target, cfg=None, spec=None) -> TargetAuthTestOut:
         # The request was answered, which is all that is known: without a
         # logged-in check, a public page answers an expired cookie just as well.
         detail += f" — {client.session_note}"
-    return TargetAuthTestOut(ok=ok, detail=scrub(detail))
+    return TargetAuthTestOut(ok=ok, detail=scrub(detail + _browser_steps(session)))
+
+
+def _browser_steps(session) -> str:
+    """What a browser login did, step by step, for whoever sets it up: where
+    it typed what kind of thing — never what it typed."""
+    steps = getattr(session, "browser_steps", [])
+    if not steps:
+        return ""
+    return " — the browser: " + "; ".join(f"{n}. {step}" for n, step in enumerate(steps[:12], 1))
 
 
 # ── Further accounts of a target ─────────────────────────────────────────────

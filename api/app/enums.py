@@ -101,6 +101,9 @@ class TargetAuthKind(StrEnum):
     COOKIE = "cookie"  # a static Cookie header value, e.g. session=<value>
     API_KEY = "api_key"  # a key sent as a header or a query parameter
     FORM = "form"  # replay a form login, then carry the session cookies
+    # Sign in with the scan's own browser (a page built by script, single
+    # sign-on), then carry the session it was given.
+    BROWSER = "browser"
 
 
 class TestClass(StrEnum):

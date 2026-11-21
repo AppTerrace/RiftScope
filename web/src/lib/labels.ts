@@ -66,6 +66,10 @@ export const TARGET_AUTH_KIND: Record<
     label: "Login with username & password",
     hint: "Replay the sign-in — an HTML form or a JSON API — and carry the session",
   },
+  browser: {
+    label: "Sign in with a browser",
+    hint: "For a login a request cannot replay — a page built by script, single sign-on: the scanner's own browser signs in, and the scan carries the session it is given",
+  },
 };
 
 /** One-line summary of an audit entry's details, e.g. `profile=full  intensity=active`. */

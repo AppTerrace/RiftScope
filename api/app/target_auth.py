@@ -7,10 +7,12 @@ ready-to-use :class:`~app.scanning.auth.AuthSpec` back out of them.
 from __future__ import annotations
 
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from app.crypto import SecretDecryptError, decrypt_json
 from app.enums import TargetAuthKind
-from app.scanning.auth import AuthSpec, build_auth_spec
+from app.scanning import login_steps
+from app.scanning.auth import AuthSpec, build_auth_spec, sign_in_hosts
 from app.schemas import TargetAuthIn, TargetAuthOut
 
 # The rank of a target's own account when its settings give none.
@@ -34,6 +36,7 @@ _SECRET_FIELD: dict[TargetAuthKind, str] = {
     TargetAuthKind.COOKIE: "cookie",
     TargetAuthKind.API_KEY: "key",
     TargetAuthKind.FORM: "password",
+    TargetAuthKind.BROWSER: "password",
 }
 
 
@@ -57,6 +60,17 @@ def _config_for(body: TargetAuthIn) -> dict:
     elif kind == TargetAuthKind.API_KEY:
         config["name"] = (body.name or "").strip()
         config["location"] = body.location
+    elif kind == TargetAuthKind.BROWSER:
+        config.update(
+            {
+                "login_url": (body.login_url or "").strip(),
+                "username": body.username,
+                "sign_in_hosts": list(sign_in_hosts(body.sign_in_hosts)),
+            }
+        )
+        if body.totp_field.strip():
+            # A browser finds the field itself: this only says a code is asked.
+            config.update({"totp_field": "code", "totp_digits": body.totp_digits})
     elif kind == TargetAuthKind.FORM:
         config.update(
             {
@@ -123,6 +137,23 @@ def to_storage(body: TargetAuthIn, target: Holder) -> tuple[TargetAuthKind, dict
             secret["totp_secret"] = existing["totp_secret"]
         else:
             raise ValueError("a one-time-code secret is required")
+
+    if kind == TargetAuthKind.BROWSER:
+        if body.recorded_login is None:
+            # Not sent: what was recorded for this login stands.
+            steps = login_steps.stored(target.auth_config) if kind == target.auth_kind else []
+        elif not body.recorded_login.strip():
+            steps = []
+        else:
+            host = (urlsplit(config["login_url"]).hostname or "").lower()
+            steps = login_steps.from_recording(  # a refusal is a ValueError
+                body.recorded_login,
+                frozenset({host, *config["sign_in_hosts"]}) - {""},
+                username=body.username,
+                password=secret[field],
+            )
+        if steps:
+            config["steps"] = steps
 
     # Validate by building the spec the scanner will actually use.
     build_auth_spec(kind=kind, config=config, secret=secret)
