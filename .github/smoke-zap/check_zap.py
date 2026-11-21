@@ -33,7 +33,9 @@ non-zero unless:
     the parameter's own name, and the form was sent more than once;
   - it attacked nothing it found by itself: a page that is only linked was
     never asked for (no spider), and no method a vetted rule does not send
-    (DELETE, PUT, TRACE) arrived.
+    (DELETE, PUT, TRACE) arrived;
+  - what it found carries the request it sent and the answer it got (a
+    finding's proof, app/scanning/exchanges.py).
 """
 
 import http.server
@@ -263,6 +265,11 @@ if not any(
     problems.append(
         "the parameter that is written back unescaped was not reported as cross-site "
         "scripting under its own name: the vetted rules did not run, or not on what was handed"
+    )
+if not any(f.proof for f in attacked.findings if f.cwe == "CWE-79"):
+    problems.append(
+        "the reflected parameter's finding carries no request and answer: ZAP's report "
+        f"template ({zap.REPORT_TEMPLATE}) does not hold them as zap._proof reads them"
     )
 if sum(1 for m, p in methods if (m, p) == ("POST", "/form")) < 2:
     problems.append("the form was not attacked: it was sent once, or not at all")

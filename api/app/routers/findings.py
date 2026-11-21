@@ -22,16 +22,27 @@ from app.deps import DbSession, HumanOnly, client_ip, require
 from app.enums import FindingStatus, Priority, ResolutionStack, ScanEngine, Severity
 from app.findings_scope import latest_run, latest_scans
 from app.gate import TargetNotActionable, assert_actionable
-from app.models import Finding, ResolutionGuide, Scan, Target, User
+from app.models import (
+    Finding,
+    FindingExchange,
+    FindingScreenshot,
+    ResolutionGuide,
+    Scan,
+    Target,
+    User,
+)
 from app.rbac import Permission, Role
-from app.scanning import cvss4, killswitch
+from app.scanning import cvss4, exchanges, killswitch
 from app.scanning import retest as retest_mod
 from app.scanning.normalize import canonical_cves
 from app.schemas import (
     AssigneeOut,
+    FindingExchangeOut,
     FindingOut,
+    FindingProofOut,
     FindingRemediationOut,
     FindingRowOut,
+    FindingScreenshotOut,
     FindingSummaryOut,
     FindingTriageIn,
     ManualFindingIn,
@@ -385,6 +396,72 @@ def _get_finding(
 @router.get("/findings/{finding_id}", response_model=FindingOut)
 def get_finding(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingOut:
     return finding_out(_get_finding(db, user, finding_id), viewer=user)
+
+
+def _exchanges(db: DbSession, finding_id: uuid.UUID) -> list[FindingExchange]:
+    """A finding's kept requests and answers: the scan's first, in the order
+    its check gave them, then a retest's."""
+    rows = db.scalars(
+        select(FindingExchange)
+        .where(FindingExchange.finding_id == finding_id)
+        .order_by(
+            (FindingExchange.role == exchanges.RETEST).asc(),
+            FindingExchange.position,
+            FindingExchange.created_at,
+        )
+    ).all()
+    return list(rows)
+
+
+@router.get("/findings/{finding_id}/proof", response_model=FindingProofOut)
+def get_finding_proof(finding_id: uuid.UUID, user: Reader, db: DbSession) -> FindingProofOut:
+    """The requests and answers that showed the finding, as the scan sent and
+    got them — masked — and whether a screenshot was kept."""
+    finding = _get_finding(db, user, finding_id)
+    rows = []
+    for row in _exchanges(db, finding.id):
+        out = FindingExchangeOut.model_validate(row)
+        out.curl = exchanges.curl(row)
+        rows.append(out)
+    shot = db.scalar(select(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
+    return FindingProofOut(
+        exchanges=rows,
+        screenshot=FindingScreenshotOut.model_validate(shot) if shot is not None else None,
+    )
+
+
+@router.get("/findings/{finding_id}/proof.har")
+def get_finding_proof_har(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Response:
+    """The same as an HTTP Archive, for a proxy or a browser's developer tools."""
+    finding = _get_finding(db, user, finding_id)
+    rows = _exchanges(db, finding.id)
+    if not rows:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No request was kept for this finding")
+    return JSONResponse(
+        exchanges.har(rows),
+        headers={
+            "Content-Disposition": f'attachment; filename="finding-{finding.id}.har"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/findings/{finding_id}/screenshot")
+def get_finding_screenshot(finding_id: uuid.UUID, user: Reader, db: DbSession) -> Response:
+    """What the scan's browser showed when it witnessed the finding."""
+    finding = _get_finding(db, user, finding_id)
+    shot = db.scalar(select(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
+    if shot is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No screenshot was kept for this finding")
+    return Response(
+        shot.data,
+        media_type=shot.content_type,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+        },
+    )
 
 
 @router.post(

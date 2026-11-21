@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Target, TargetIdentity
 from app.redaction import RedactionResult, redact, redact_mapping
-from app.scanning.auth import AuthSession, Scrubber
+from app.scanning.auth import AuthSession, Scrubber, secret_fragments
 
 __all__ = [
     "RedactionResult",
@@ -40,20 +40,6 @@ __all__ = [
 ]
 
 _CREDENTIAL_MARK = "[REDACTED:credential]"
-# The shortest fragment of a stored secret worth masking on its own.
-_MIN_FRAGMENT = 8
-
-
-def _fragments(secret: str) -> list[str]:
-    """The parts of a stored secret that are secrets by themselves: the token
-    in ``Bearer <token>``, each value in ``a=<v1>; b=<v2>``. A tester pasting
-    evidence rarely pastes the stored string whole."""
-    parts: list[str] = []
-    for chunk in secret.replace(";", " ").split():
-        parts.append(chunk)
-        if "=" in chunk:
-            parts.append(chunk.split("=", 1)[1])
-    return [p for p in parts if len(p) >= _MIN_FRAGMENT and p != secret]
 
 
 def credential_scrubber(db: Session, project_id: uuid.UUID | None) -> Scrubber:
@@ -82,7 +68,7 @@ def credential_scrubber(db: Session, project_id: uuid.UUID | None) -> Scrubber:
                 if value == username:
                     continue
                 secrets.append(value)
-                secrets.extend(_fragments(value))
+                secrets.extend(secret_fragments(value))
     return Scrubber(tuple(secrets))
 
 

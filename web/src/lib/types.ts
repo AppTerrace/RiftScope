@@ -87,6 +87,8 @@ export interface Project {
   allow_private_ips: boolean;
   /** The RoE authorizes a port scan of the targets' hosts. */
   allow_port_scan: boolean;
+  /** A finding the scan's browser witnessed keeps a picture of the page. */
+  keep_screenshots: boolean;
   window_open: boolean;
   created_at: string;
 }
@@ -823,4 +825,35 @@ export interface FindingTrace {
   source_section: string;
   spec_document_id: string;
   spec_filename: string;
+}
+
+/** A request a scan sent and its answer, kept as proof of a finding: masked
+ *  before it was stored, and cut to size. */
+export interface FindingExchange {
+  id: string;
+  scan_id: string | null;
+  role: "proof" | "compared" | "observed" | "retest";
+  /** "" the scan's own session, "anonymous", or another account's label. */
+  who: string;
+  method: string;
+  url: string;
+  request_headers: [string, string][];
+  request_body: string;
+  request_body_bytes: number;
+  request_body_cut: boolean;
+  status: number;
+  response_headers: [string, string][];
+  response_body: string;
+  response_body_bytes: number;
+  response_body_cut: boolean;
+  elapsed_ms: number;
+  note: string;
+  created_at: string;
+  /** The same request as a command to send it again. */
+  curl: string;
+}
+
+export interface FindingProof {
+  exchanges: FindingExchange[];
+  screenshot: { content_type: string; size: number; created_at: string } | null;
 }

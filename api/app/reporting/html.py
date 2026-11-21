@@ -40,6 +40,7 @@ from app.reporting.i18n import (
     status_label,
     t,
 )
+from app.reporting.proof import PRINTED_ANSWER_LINES, PRINTED_REQUEST_LINES, printed
 from app.reporting.theme import SEV_COLOR, SEV_ORDER, SEVERITY, STATUS, STATUS_ORDER
 
 # Rating scale, left to right: least to most severe, and the ramp step each uses.
@@ -1053,6 +1054,31 @@ def _finding_detail(f: dict, lang: str) -> str:
         body += block(t(lang, "fld.description"), f'<p class="desc">{_e(f["description"])}</p>')
     if f["evidence"]:
         body += block(t(lang, "fld.evidence"), _term(_listing(f["evidence"], f["param"])))
+    # What showed it: the request and the answer, for the proof itself and
+    # for what it was compared with — no more than two exchanges a finding.
+    for kept in (f.get("proof") or [])[:2]:
+        said = t(lang, f"proof.role.{kept['role']}")
+        if kept.get("who"):
+            said += f" · {t(lang, 'proof.as')} {kept['who']}"
+        if kept.get("note"):
+            said += f" · {kept['note']}"
+        body += block(
+            t(lang, "fld.proof_request"),
+            _term(_listing(printed(kept["request"], PRINTED_REQUEST_LINES), f["param"]), said),
+        )
+        body += block(
+            t(lang, "fld.proof_answer"),
+            _term(
+                _listing(printed(kept["answer"], PRINTED_ANSWER_LINES)),
+                t(lang, "proof.masked"),
+            ),
+        )
+    shot = f.get("screenshot")
+    if shot and shot.get("data") and shot.get("content_type") in ("image/jpeg", "image/png"):
+        body += block(
+            t(lang, "fld.screenshot"),
+            f'<img class="shot" alt="" src="data:{shot["content_type"]};base64,{shot["data"]}">',
+        )
     if f["trace"]:
         tr = f["trace"]
         cells = [

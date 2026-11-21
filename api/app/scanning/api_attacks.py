@@ -66,7 +66,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
-from app.scanning import attacks, input_tests, reflection
+from app.scanning import attacks, exchanges, input_tests, reflection
 from app.scanning.auth import find_bearer_token
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
@@ -759,7 +759,9 @@ def check_access_control(
     if not signed_in:
         # A scan with no session is the anonymous asker itself.
         if says_guarded or personal:
-            yield _open_function(fn, mine, None, fields, personal, says_guarded)
+            finding = _open_function(fn, mine, None, fields, personal, says_guarded)
+            finding.proof = exchanges.proof(mine, "asked with no session")
+            yield finding
         return
 
     anonymous = attacks._send(client, _READS, url, anonymous=True)
@@ -767,7 +769,11 @@ def check_access_control(
         return
     if _same_answer(mine, anonymous):
         if says_guarded or personal or _PERSONAL_PATH.search(fn.path):
-            yield _open_function(fn, mine, anonymous, fields, personal, says_guarded)
+            finding = _open_function(fn, mine, anonymous, fields, personal, says_guarded)
+            finding.proof = exchanges.proof(anonymous, "asked with no session") + (
+                exchanges.compared(mine, "the same function with the scan's session")
+            )
+            yield finding
         return  # whoever asks is answered: whose the object is no longer matters
 
     if anonymous.status in (401, 403) and not state.done.get("forged token"):
@@ -840,6 +846,7 @@ def _neighbours(
         return
     name = counted[-1]
     answered: list[tuple[str, dict[str, Any]]] = [("1", dict(fields))]
+    shown: list[exchanges.Proof] = []
     for step in range(NEIGHBOURS):
         number = str(2 + step)
         resp = attacks._send(client, _READS, fn.url(base_url, {name: number}))
@@ -853,6 +860,7 @@ def _neighbours(
         if len(set(theirs) & set(fields)) * 2 < len(fields):
             continue
         answered.append((number, theirs))
+        shown = shown or exchanges.proof(resp, f"'{name}' = {number}, with the scan's session")
     if len(answered) < 2:
         return
     owners = sorted(
@@ -865,6 +873,7 @@ def _neighbours(
         return  # a catalogue: products are numbered and handed to everyone
     numbers = ", ".join(n for n, _obj in answered)
     yield RawFinding(
+        proof=shown + exchanges.compared(mine, f"'{name}' = 1, the object asked for first"),
         title=f"Objects of other accounts are served by number ('{name}')",
         description=(
             f"With the scan's one session, {fn.path} answered for {len(answered)} different "

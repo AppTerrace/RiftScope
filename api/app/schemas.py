@@ -179,6 +179,7 @@ class ProjectOut(BaseModel):
     allow_private_ips: bool
     allow_metadata_ip: bool
     allow_port_scan: bool = False
+    keep_screenshots: bool = False
     allow_destructive: bool
     destructive_authorized_by: _uuid.UUID | None
     destructive_authorized_at: datetime | None
@@ -211,6 +212,9 @@ class ProjectUpdateIn(BaseModel):
     allow_metadata_ip: bool | None = None
     # The RoE authorizes a port scan of the targets' hosts.
     allow_port_scan: bool | None = None
+    # Keep a picture of the page for a finding the scan's browser witnessed.
+    # A picture cannot be masked the way text is: off unless switched on.
+    keep_screenshots: bool | None = None
 
     # Leaving a field out keeps its value. An explicit null is only meaningful
     # for the one column that can be empty; for the rest it is a client error,
@@ -999,6 +1003,53 @@ class FindingSummaryOut(BaseModel):
     total: int
     by_severity: dict[Severity, int]
     by_status: dict[FindingStatus, int]
+
+
+class FindingExchangeOut(BaseModel):
+    """A request a scan sent and its answer, kept as proof of a finding:
+    masked before it was stored, and cut to size."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    scan_id: _uuid.UUID | None
+    # proof (it showed the weakness) | compared (what the proof was held
+    # against) | observed (the check's last request at this address; the
+    # check named no proof) | retest
+    role: str
+    # Who it was sent as: "" the scan's own session, "anonymous", or the
+    # label of another account of the target.
+    who: str
+    method: str
+    url: str
+    request_headers: list[list[str]]
+    request_body: str
+    request_body_bytes: int
+    request_body_cut: bool
+    status: int
+    response_headers: list[list[str]]
+    response_body: str
+    response_body_bytes: int
+    response_body_cut: bool
+    elapsed_ms: int
+    note: str
+    created_at: datetime
+    # The same request as a command to send it again. A session is masked in
+    # it: whoever replays it puts their own in its place.
+    curl: str = ""
+
+
+class FindingScreenshotOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    content_type: str
+    size: int
+    created_at: datetime
+
+
+class FindingProofOut(BaseModel):
+    exchanges: list[FindingExchangeOut]
+    screenshot: FindingScreenshotOut | None = None
 
 
 class FindingRowOut(BaseModel):

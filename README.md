@@ -1537,9 +1537,77 @@ approved scan, a schedule) is checked again when it starts.
     from ZAP's documentation, and the tests put a script in ZAP's place.
     The check that runs the image's own ZAP with an active plan against a
     small vulnerable server is `.github/smoke-zap`.
-  - **Not built** of what was planned here: ZAP's report with the full
-    request and answer of each alert (the plain report is read, with what
-    ZAP sent), and a count of ZAP's requests from its own statistics.
+  - **Not built** of what was planned here: a count of ZAP's requests from
+    its own statistics. (ZAP's fuller report, with the request and answer of
+    each alert, is read since *Proof*, below.)
+  - **What the real ZAP showed** (2.17.0, run outside CI): the plan and the
+    vetted policy are accepted and behave as described here. It also prints
+    each request it could not make twice — where it happened and in the
+    summary that ends its plan — and both lines had been counted, so that one
+    failed address read as two. They are counted once now.
+
+- **Proof** *(done)*: a finding's evidence was a few lines its check wrote.
+  A client's own tester needs what was sent and what came back — to see the
+  finding, and to send it again. Each finding now keeps the request and the
+  answer that showed it (`api/app/scanning/exchanges.py`,
+  `finding_exchanges`).
+  - **What is kept**: up to three exchanges a finding — the one that showed
+    the weakness, and where a check compares, what it was compared with —
+    each saying which account sent it. A check names its proof where the
+    order of its requests would not (the access matrix: what the other
+    account was answered, and the owner's own page). Where a check names
+    none, the run attaches the last request that check made at the finding's
+    address, or the page of the run's own cache it read, and says that this
+    is what it is (*the check's last request here*), not proof by name.
+  - **Masked before it is stored**, never after:
+    - headers that carry a session (`Authorization`, `Cookie`, `Set-Cookie`,
+      key headers) are masked whatever they hold — a cookie's name and a
+      scheme stay, since a replay needs to know which;
+    - everything else passes the two passes evidence passes: the client's
+      mask and the shared redactor. The client's mask is every account's
+      secrets — a scan's findings were masked with the scan's own session
+      only until now, though a check may ask as another account — as they
+      were when the request was sent *and* as they are at the end of the
+      run: a session renewed since is no longer in the mask, and was in the
+      answers of its time;
+    - the mask now also holds the parts of a stated secret that are secrets
+      by themselves (the token in `Bearer <token>`), as the mask for model
+      input already did;
+    - an address and a form body are masked a pair at a time, so that one
+      `token=` does not cost every parameter after it.
+    A test seeds each account's session into the address, a header, the body
+    and the answer of a request sent as it, and fails if one is stored.
+  - **Cut to size**: a request body to 8 KiB, an answer to 16 KiB (around
+    what matched, where the check says what did), headers to 4 KiB, and
+    24 MiB a scan. The newest scan's proof replaces an older one's; nothing
+    accumulates.
+  - **A retest keeps its own**, beside the scan's: what it asked at the
+    finding's address and what it was answered, whichever way it came out. A
+    finding closed as fixed has a before and an after.
+  - **ZAP's findings** carry the request ZAP sent and the answer it got: its
+    report is now the one that holds them (`traditional-json-plus`), tried
+    against ZAP 2.17.0.
+  - **Screenshots** (`finding_screenshots`; a project's *Keep screenshots*,
+    **off unless switched on**): where the scan's browser witnessed a
+    finding — a page refusing a value the server then took, a script seen to
+    run — it hands back one JPEG of the page (300 KiB at most; nothing is
+    asked of the target for it). Password fields, and any text equal to a
+    secret of the run, are blanked in the page first. That is best effort: a
+    picture cannot be masked the way text is, and a page may show a name or
+    an address — which is why a manager has to ask for them, and the switch
+    says so.
+  - **Where it shows**: on the finding (**Proof**: request, answer, a `curl`
+    line with the session left masked for whoever replays it, a HAR file,
+    the screenshot; `GET /api/findings/{id}/proof`, `…/proof.har`,
+    `…/screenshot`), and per finding in the technical report — PDF and Word
+    print the request and the answer cut to what a page holds, JSON carries
+    all that was kept. SARIF stays without evidence. No model is shown any
+    of it.
+  - **Not built** of what was planned here: the request and answer for a
+    finding of Nuclei's at the scan that found it (Nuclei runs with its raw
+    output off in a scan — an answer can be megabytes — so only its retest
+    keeps both, as text, as before); and a screenshot of a form its script
+    sent.
 
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the

@@ -195,6 +195,22 @@ class AuthSpec:
 MIN_CAPTURED_SECRET_LENGTH = 8
 
 
+# The shortest part of a stated secret worth masking by itself.
+MIN_SECRET_FRAGMENT = 8
+
+
+def secret_fragments(secret: str) -> list[str]:
+    """The parts of a stated secret that are secrets by themselves: the token
+    in ``Bearer <token>``, each value in ``a=<v1>; b=<v2>``. A target that
+    echoes a session echoes the token, seldom the header it came in."""
+    parts: list[str] = []
+    for chunk in secret.replace(";", " ").split():
+        parts.append(chunk)
+        if "=" in chunk:
+            parts.append(chunk.split("=", 1)[1])
+    return [p for p in parts if len(p) >= MIN_SECRET_FRAGMENT and p != secret]
+
+
 class Scrubber:
     """Masks exact secret strings out of free text (evidence, logged URLs).
 
@@ -1050,7 +1066,11 @@ class AuthSession:
         """What to mask, in the two kinds a :class:`Scrubber` takes: what was
         configured or issued as a credential, and the cookies picked up."""
         token = (self._token,) if self._token else ()
-        return tuple(self.spec.secrets) + token, tuple(self._cookies.values())
+        stated = tuple(self.spec.secrets)
+        # …and what of a stated secret is one by itself: a header kept as
+        # "Bearer <token>" is the token wherever a target writes it back.
+        parts = tuple(part for secret in stated for part in secret_fragments(secret))
+        return stated + parts + token, tuple(self._cookies.values())
 
     def scrubber(self) -> Scrubber:
         return Scrubber(*self.secret_parts())

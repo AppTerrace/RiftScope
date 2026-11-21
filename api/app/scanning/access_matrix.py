@@ -47,6 +47,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from app.enums import Confidence, Severity
+from app.scanning import exchanges
 from app.scanning.answers import Usual, pieces
 from app.scanning.auth import AuthSession
 from app.scanning.crawl import SEED_REQUESTS, Crawler
@@ -392,7 +393,12 @@ def check(
                     record.shells += 1
                     break  # an address that does not exist is answered with it too
                 settled.add(key)
-                yield _finding(owner, viewer, seen, got, own)
+                finding = _finding(owner, viewer, seen, got, own)
+                # What the other was answered, and the owner's own page.
+                finding.proof = exchanges.proof(
+                    got, f"asked as '{viewer.label}'"
+                ) + exchanges.compared(again, f"the same address as '{owner.label}', whose it is")
+                yield finding
                 break  # the lowest asker it answers is the finding
     if gaps is not None:
         if record.left_out:

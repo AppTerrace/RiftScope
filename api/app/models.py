@@ -165,6 +165,12 @@ class Project(TimestampMixin, Base):
     allow_port_scan: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # A finding the scan's browser witnessed keeps a picture of the page
+    # (finding_screenshots). Off unless switched on: a picture cannot be
+    # masked the way text is, and a page may show personal data.
+    keep_screenshots: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     roe_document_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("documents.id"), nullable=True
     )
@@ -709,6 +715,68 @@ class Finding(TimestampMixin, Base):
     )
 
     assignee: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[assignee_id])
+
+
+class FindingExchange(Base):
+    """A request a scan sent and the answer it got, kept as proof of a finding
+    (app/scanning/exchanges.py): masked before it is written, and cut to size.
+
+    The newest scan that reported the finding replaces what an earlier one
+    kept; a retest keeps its own (role ``retest``) beside them."""
+
+    __tablename__ = "finding_exchanges"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # proof | compared | observed | retest
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Who it was sent as: "" the scan's own session, "anonymous", an account's label.
+    who: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    method: Mapped[str] = mapped_column(String(10), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    # Headers as [name, value] pairs, in the order they were sent.
+    request_headers: Mapped[list[list[str]]] = mapped_column(JSONB, nullable=False, default=list)
+    request_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    request_body_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    request_body_cut: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[int] = mapped_column(Integer, nullable=False)
+    response_headers: Mapped[list[list[str]]] = mapped_column(JSONB, nullable=False, default=list)
+    response_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # How long the answer was, before it was cut to what is kept.
+    response_body_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    response_body_cut: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    elapsed_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    note: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class FindingScreenshot(Base):
+    """What the scan's browser showed when it witnessed a finding: one picture
+    a finding, kept only where the project keeps screenshots."""
+
+    __tablename__ = "finding_screenshots"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    content_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class ResolutionGuide(TimestampMixin, Base):

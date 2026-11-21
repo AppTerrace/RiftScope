@@ -29,6 +29,7 @@ from app.enums import (
     ProjectStatus,
     ScanIntensity,
     ScanProfile,
+    Severity,
     TargetStatus,
     TestClass,
     VerificationMethod,
@@ -37,7 +38,7 @@ from app.enums import (
 from app.models import Target, User
 from app.oast import listener as oast_listener
 from app.rbac import Role
-from app.scanning import render, xss_confirm
+from app.scanning import exchanges, render, xss_confirm
 from app.scanning.crawl import Crawler
 from app.scanning.planner import build_plan
 from app.scanning.policy import EgressContext
@@ -612,3 +613,41 @@ def test_a_single_page_application_is_crawled_probed_and_heard(
     spa.fixed = True
     fixed = retested("CWE-22")
     assert fixed["status"] == "closed" and fixed["retest_reproduced"] is False
+
+
+def test_a_script_that_ran_is_pictured_only_where_screenshots_are_kept(spa, browser) -> None:
+    """A project that keeps screenshots gets the page with the script having
+    run; one that does not is handed none. Nothing is asked of the target
+    for the picture."""
+    from app.scanning.normalize import RawFinding
+
+    def finding() -> RawFinding:
+        return RawFinding(
+            title="Reflected input",
+            description="",
+            severity=Severity.MEDIUM,
+            confidence=Confidence.MEDIUM,
+            cwe="CWE-79",
+            owasp_category="",
+            cvss_vector="",
+            endpoint="/api/greet",
+            param="name",
+        )
+
+    without = browser(_scan_client(spa), spa.url + "/")
+    ran = xss_confirm.confirm(without, spa.url + "/api/greet?name=bob", "name")
+    assert ran.ran and ran.shot is None
+
+    client = _scan_client(spa)
+    kept = browser(client, spa.url + "/", screenshots=True)
+    before = client.request_count
+    ran = xss_confirm.confirm(kept, spa.url + "/api/greet?name=bob", "name")
+    assert ran.ran and ran.shot is not None
+    data, kind = ran.shot
+    assert kind == "image/jpeg" and data.startswith(b"\xff\xd8")
+    assert 1000 < len(data) <= exchanges.MAX_SCREENSHOT
+    # The picture cost no request beyond the loads the confirmation makes.
+    assert client.request_count - before == ran.tried
+    rf = finding()
+    xss_confirm.apply(rf, ran)
+    assert rf.screenshot == ran.shot

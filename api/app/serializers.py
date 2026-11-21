@@ -69,6 +69,7 @@ def project_out(eng: Project, now: datetime | None = None) -> ProjectOut:
         allow_private_ips=eng.allow_private_ips,
         allow_metadata_ip=eng.allow_metadata_ip,
         allow_port_scan=eng.allow_port_scan,
+        keep_screenshots=eng.keep_screenshots,
         allow_destructive=eng.allow_destructive,
         destructive_authorized_by=eng.destructive_authorized_by,
         destructive_authorized_at=eng.destructive_authorized_at,

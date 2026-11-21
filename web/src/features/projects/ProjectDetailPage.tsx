@@ -187,6 +187,7 @@ export function ProjectDetailPage() {
           <RoePanel project={e} />
           <DestructiveAuthPanel project={e} />
           <NetworkAuthPanel project={e} />
+          <EvidencePanel project={e} />
           <TrackerPanel projectId={e.id} />
         </div>
       </PageBody>
@@ -480,6 +481,58 @@ function NetworkAuthPanel({ project: e }: { project: Project }) {
         ))}
         {!canManage ? (
           <p className="text-xs text-fg-subtle">Only a manager can change what is authorized on the network.</p>
+        ) : !editable ? (
+          <p className="text-xs text-fg-subtle">A closed project can&apos;t be changed.</p>
+        ) : null}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+/** Whether a finding the scan's browser witnessed keeps a picture of the page.
+ *  Off until a manager switches it on: a picture cannot be masked the way
+ *  text is, and a page may show personal data. */
+function EvidencePanel({ project: e }: { project: Project }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const canManage = can("projects:manage");
+  const editable = canManage && e.status !== "closed";
+  const label = "Keep screenshots";
+
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => api.patch<Project>(`/projects/${e.id}`, { keep_screenshots: on }),
+    onSuccess: (_data, on) => {
+      invalidateProject(qc, e.id);
+      toast(on ? "Screenshots are kept from the next scan" : "Screenshots are no longer kept", {
+        tone: on ? "success" : "default",
+      });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+
+  return (
+    <Panel>
+      <PanelHeader eyebrow="Evidence" title="Screenshots" />
+      <PanelBody className="space-y-3">
+        <div className="flex items-start justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2.5">
+          <span>
+            <span className="block text-sm text-fg">{label}</span>
+            <span className="mt-0.5 block text-xs text-fg-muted">
+              Where the scan&apos;s browser witnesses a finding, keep a picture of the page with it. Password fields
+              and the scan&apos;s own session are blanked first; anything else the page shows — a name, an address —
+              is in the picture. The request and the answer are kept either way, masked.
+            </span>
+          </span>
+          <Switch
+            checked={e.keep_screenshots}
+            onCheckedChange={(on) => toggle.mutate(on)}
+            disabled={!editable || toggle.isPending}
+            aria-label={label}
+            className="mt-0.5"
+          />
+        </div>
+        {!canManage ? (
+          <p className="text-xs text-fg-subtle">Only a manager can change what evidence is kept.</p>
         ) : !editable ? (
           <p className="text-xs text-fg-subtle">A closed project can&apos;t be changed.</p>
         ) : null}

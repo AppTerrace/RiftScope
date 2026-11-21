@@ -49,14 +49,23 @@ import time
 import urllib.request
 import warnings
 import zlib
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from app.scanning import exchanges
 from app.scanning.actions import action_word
-from app.scanning.auth import AuthError, AuthSession, Scrubber, sign_in_places
+from app.scanning.auth import (
+    MIN_CAPTURED_SECRET_LENGTH,
+    AuthError,
+    AuthSession,
+    Scrubber,
+    sign_in_places,
+)
+from app.scanning.exchanges import Exchange
 from app.scanning.policy import EgressContext, evaluate, normalize_host
 from app.scanning.ratelimit import RateLimiter
 
@@ -153,6 +162,9 @@ class ScopedResponse:
     text: str
     elapsed_ms: int
     resolved_ips: list[str]
+    # The request this answers, with the answer: what a finding keeps as its
+    # proof (app/scanning/exchanges.py). None from a stand-in for the client.
+    exchange: Exchange | None = None
 
 
 @dataclass
@@ -1198,6 +1210,11 @@ class ScopedHttpClient:
         self._scrub: Callable[[str | None], str] = lambda s: s or ""
         self._rescrub()
         self.records: list[RequestRecord] = []
+        # The last requests of the run with their answers, newest last: where
+        # a finding's proof is looked for when its check named none
+        # (app/scanning/exchanges.py). In memory only, and bounded.
+        self.exchanges: deque[Exchange] = deque(maxlen=exchanges.REMEMBERED)
+        self.exchange_seq = 0
         # Logging in again mid-scan: how often it was done, and the paths that
         # answered "logged out" again straight after a fresh login — they answer
         # that way with a session too (a directory behind its own password).
@@ -1273,6 +1290,18 @@ class ScopedHttpClient:
             stated.extend(a)
             captured.extend(b)
         self._scrub = Scrubber(tuple(stated), tuple(captured))
+
+    def secret_strings(self) -> list[str]:
+        """Every credential of every session of this run, as text: what the
+        scan's browser blanks in a page before it takes a picture of it."""
+        out: set[str] = set()
+        for session in (self.auth, *(s for s, _label in self._others.values())):
+            if session is None:
+                continue
+            stated, captured = session.secret_parts()
+            out.update(s for s in stated if s and len(s) >= 3)
+            out.update(s for s in captured if s and len(s) >= MIN_CAPTURED_SECRET_LENGTH)
+        return sorted(out, key=len, reverse=True)
 
     def masked(self, text: str | None) -> str:
         """``text`` with every credential of every session of this run masked."""
@@ -1633,15 +1662,17 @@ class ScopedHttpClient:
             send_url, headers = url, _merge_headers(self.extra_headers, extra)
         else:
             send_url, headers = self._decorate(url, extra, auth)
-        self._sending_as = (
-            "anonymous" if anonymous else (self._label_of(session) if session else "")
-        )
+        who = "anonymous" if anonymous else (self._label_of(session) if session else "")
+        self._sending_as = who
         try:
             status, resp_headers, text, elapsed, ips = self._egress_send(
                 method, send_url, headers or None, body, max_body
             )
         finally:
             self._sending_as = ""
+        # The mask as it stood when this was sent: a session the answer
+        # renews is in the request, and is no longer in the mask afterwards.
+        sent_with = self._scrub
         if (
             auth is not None
             and "set-cookie" in resp_headers
@@ -1651,6 +1682,26 @@ class ScopedHttpClient:
             # A session cookie the target renewed with this answer: the next
             # request carries the new value, and the log masks it.
             self._rescrub()
+        renewed = self._scrub
+
+        def scrub(text: str | None) -> str:
+            return renewed(sent_with(text))
+
+        self.exchange_seq += 1
+        exchange = Exchange(
+            method=method,
+            url=send_url,
+            request_headers={"User-Agent": self.user_agent, **(headers or {})},
+            request_body=body,
+            status=status,
+            response_headers=resp_headers,
+            response_text=text[: exchanges.MAX_REMEMBERED_BODY],
+            elapsed_ms=elapsed,
+            who=who,
+            seq=self.exchange_seq,
+            scrub=scrub if renewed is not sent_with else sent_with,
+        )
+        self.exchanges.append(exchange)
         return ScopedResponse(
             url=send_url,
             status=status,
@@ -1658,6 +1709,7 @@ class ScopedHttpClient:
             text=text,
             elapsed_ms=elapsed,
             resolved_ips=ips,
+            exchange=exchange,
         )
 
     def _login_send(

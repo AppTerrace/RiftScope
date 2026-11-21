@@ -8,12 +8,13 @@ the renderers' job (via i18n).
 
 from __future__ import annotations
 
+import base64
 import uuid
 from collections.abc import Collection
 from datetime import UTC, datetime
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from app import compliance, methodology, pentests, triage
 from app.apk.scope import ApkScope
@@ -30,6 +31,8 @@ from app.findings_scope import in_latest_scan, latest_scans
 from app.models import (
     ApkAnalysis,
     Finding,
+    FindingExchange,
+    FindingScreenshot,
     Pentest,
     Project,
     ResolutionGuide,
@@ -38,6 +41,7 @@ from app.models import (
     User,
 )
 from app.reporting.mitigation import mitigation_for
+from app.reporting.proof import exchange_dict
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
 _SEV_RANK = {s: i for i, s in enumerate(_SEVERITIES)}
@@ -197,7 +201,41 @@ def _finding_dict(
         "stack": stack.value,
         "trace": trace,
         "guide": _resolution_for(idx, f.cwe, stack) if f.cwe else None,
+        # The requests and answers that showed it, and the picture the scan's
+        # browser took: filled in by :func:`_attach_proof` for a whole report.
+        "proof": [],
+        "screenshot": None,
     }
+
+
+def _attach_proof(db: Session, rows: list[dict]) -> None:
+    """Give each finding of a report what was kept as its proof."""
+    by_id = {uuid.UUID(d["id"]): d for d in rows}
+    if not by_id:
+        return
+    kept = db.scalars(
+        select(FindingExchange)
+        .where(FindingExchange.finding_id.in_(list(by_id)))
+        .order_by(
+            FindingExchange.finding_id,
+            (FindingExchange.role == "retest").asc(),
+            FindingExchange.position,
+            FindingExchange.created_at,
+        )
+    ).all()
+    for row in kept:
+        by_id[row.finding_id]["proof"].append(exchange_dict(row))
+    shots = db.scalars(
+        select(FindingScreenshot)
+        .where(FindingScreenshot.finding_id.in_(list(by_id)))
+        .options(undefer(FindingScreenshot.data))
+    ).all()
+    for shot in shots:
+        by_id[shot.finding_id]["screenshot"] = {
+            "content_type": shot.content_type,
+            "size": shot.size,
+            "data": base64.b64encode(shot.data).decode("ascii"),
+        }
 
 
 def _compliance_summary(findings: list[dict]) -> list[dict]:
@@ -526,8 +564,13 @@ def build_dataset(
     lang: str,
     generated_by: User,
     target_ids: Collection[uuid.UUID] | None = None,
+    *,
+    with_proof: bool = False,
 ) -> dict:
     """The single source every renderer consumes.
+
+    ``with_proof`` adds to each finding the requests and answers kept as its
+    proof and its screenshot (the technical report prints them).
 
     ``target_ids`` narrows the report to those targets of the project: their
     findings, their statistics, their coverage. ``None`` is the whole project.
@@ -569,6 +612,8 @@ def build_dataset(
             current.append(d)
         else:
             not_observed.append(d)
+    if with_proof:
+        _attach_proof(db, current)
 
     def order(f: dict) -> tuple:
         return (

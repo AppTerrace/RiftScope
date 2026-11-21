@@ -65,7 +65,16 @@ from app.enums import (
     TargetType,
     TestClass,
 )
-from app.models import Finding, Project, Scan, ScanLiveProgress, ScanRequest, Target
+from app.models import (
+    Finding,
+    FindingExchange,
+    FindingScreenshot,
+    Project,
+    Scan,
+    ScanLiveProgress,
+    ScanRequest,
+    Target,
+)
 from app.oast import session as oob_session
 from app.scanning import (
     active_probes,
@@ -76,6 +85,7 @@ from app.scanning import (
     cvss4,
     destructive,
     engines,
+    exchanges,
     focus,
     header_rules,
     input_tests,
@@ -1284,6 +1294,26 @@ def _run_scan(
 
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
+    # The client's last request when the check now running began: what it
+    # sent since is where a finding's proof is looked for.
+    check_began = 0
+
+    def keep(rf: RawFinding, func_id: uuid.UUID | None = None) -> None:
+        """Take a finding of a check or a class, with its proof: what the
+        check named, else the last request it made at the finding's address,
+        else the page of the run's own cache it read (exchanges.py)."""
+        if not rf.proof:
+            recent = [ex for ex in getattr(client, "exchanges", ()) if ex.seq > check_began]
+            rf.proof = exchanges.observed(recent, rf.endpoint, rf.param) or exchanges.observed(
+                [
+                    page.exchange
+                    for page in check_ctx.pages.values()
+                    if page is not None and page.exchange is not None
+                ],
+                rf.endpoint,
+            )
+        raw_pairs.append((rf, func_id))
+
     # Requests each baseline check sent, for the per-check coverage report.
     check_requests: dict[str, int] = {}
     # Per check: why it did not run to the end ("" = it did).
@@ -1345,6 +1375,7 @@ def _run_scan(
                 verify_tls=not tsettings.accept_invalid_certificate,
                 halt_check=halted_now,
                 request_timeout=timeout,
+                screenshots=project.keep_screenshots,
             )
             cleanup.callback(renderer.close)
 
@@ -1433,7 +1464,7 @@ def _run_scan(
         given = pages_given.setdefault(tc.value, [])
         base_ctx = context_for(urlsplit(target.base_url).path or "/")
         for rf in checks.iter_check(tc, client, target.base_url, base_ctx):
-            raw_pairs.append((rf, None))
+            keep(rf)
             confirm_xss(rf, target.base_url)
         if tc in checks.HOST_LEVEL_CHECKS:
             return  # host-wide probes: nothing new to ask per endpoint
@@ -1449,13 +1480,13 @@ def _run_scan(
             # The names the specification gives the function are probed there.
             spec_ctx = context_for("function:" + path, focus.query_names(ep))
             for rf in checks.iter_check(tc, client, url, spec_ctx):
-                raw_pairs.append((rf, func_id))
+                keep(rf, func_id)
         # Pages the crawl discovered: checked like scoped endpoints, with no
         # function to trace to.
         for page in crawler.checkable() if crawler is not None else ():
             given.append(page.url)
             for rf in checks.iter_check(tc, client, page.url, context_for(page.path)):
-                raw_pairs.append((rf, None))
+                keep(rf)
                 confirm_xss(rf, page.url)
         if tc == TestClass.INPUT_REFLECTION and renderer is not None:
             # The browser was kept for this check; nothing after it needs one.
@@ -1463,7 +1494,7 @@ def _run_scan(
         if tc == TestClass.OUT_OF_BAND:
             # The last probe is given its time to be answered, once per run.
             for rf in active_probes.settle(check_ctx):
-                raw_pairs.append((rf, None))
+                keep(rf)
 
     def attack_pages() -> Iterator[tuple[str, uuid.UUID | None]]:
         """The addresses a destructive class is given, as the built-in checks
@@ -1566,6 +1597,7 @@ def _run_scan(
                 partial.append("the project no longer authorizes a port scan")
                 continue
             request_log.check = tc.value
+            check_began = getattr(client, "exchange_seq", 0)
             stages.begin(tc.value, stage.CHECK)
             _show(scan_id, {"phase": "checks", "check": tc.value})
             before = client.request_count
@@ -1587,6 +1619,7 @@ def _run_scan(
                     verify_tls=not tsettings.accept_invalid_certificate,
                     halt_check=halted_now,
                     request_timeout=timeout,
+                    screenshots=project.keep_screenshots,
                 )
                 cleanup.callback(form_browser.close)
                 try:
@@ -1779,6 +1812,7 @@ def _run_scan(
                     }
                     continue
                 request_log.check = dc.value
+                check_began = getattr(client, "exchange_seq", 0)
                 stages.begin(dc.value, stage.DESTRUCTIVE)
                 _show(scan_id, {"phase": "destructive", "check": dc.value})
                 before = client.request_count
@@ -1786,18 +1820,14 @@ def _run_scan(
                 try:
                     for url, func_id in attack_pages():
                         for rf in destructive.run_destructive_check(dc, client, url):
-                            raw_pairs.append((rf, func_id))
+                            keep(rf, func_id)
                     # …and each approved function as what it is: a function of
                     # an API, the placeholders of its path filled in.
                     for function in api_functions:
                         for rf in destructive.run_api_check(dc, client, target.base_url, function):
-                            raw_pairs.append(
-                                (
-                                    rf,
-                                    uuid.UUID(function.function_id)
-                                    if function.function_id
-                                    else None,
-                                )
+                            keep(
+                                rf,
+                                uuid.UUID(function.function_id) if function.function_id else None,
                             )
                 except RequestBudgetExhausted as e:
                     budget_spent = True
@@ -1875,7 +1905,11 @@ def _run_scan(
     floor = Severity(scan.severity_floor)
     normalized: list[NormalizedFinding] = []
     below_floor: dict[str, int] = {}
-    scrub = auth_session.scrubber() if auth_session is not None else None
+    # Every account's secrets, not the scan's own session's alone: a check
+    # that asks as another account has that account's session in its answers.
+    scrub = getattr(client, "masked", None)
+    if scrub is None and auth_session is not None:
+        scrub = auth_session.scrubber()
     for rf, func_id in raw_pairs:
         if not _meets_floor(rf.severity, floor):
             below_floor[rf.test_class] = below_floor.get(rf.test_class, 0) + 1
@@ -1887,6 +1921,14 @@ def _run_scan(
             # Belt-and-braces: a credential must never land in saved evidence,
             # even if a probe echoed the authenticated request back to us.
             n.evidence = scrub(n.evidence)
+        # The proof is masked here, where the run's mask is: with the mask of
+        # the moment each request was sent, and with the mask as it is now.
+        n.proof = [
+            exchanges.stored(p, scrub or exchanges.no_mask, position)
+            for position, p in enumerate(rf.proof[: exchanges.MAX_PER_FINDING])
+        ]
+        if project.keep_screenshots:
+            n.screenshot = rf.screenshot
         normalized.append(n)
 
     # One finding per fingerprint. Where two checks report the same weakness
@@ -2418,6 +2460,8 @@ def upsert_findings(
     hit: list[Finding] = []
     events: list[dict] = []
     now = datetime.now(UTC)
+    # What this store may still keep of requests and answers, in all.
+    proof_room = exchanges.MAX_PER_SCAN
 
     resolved: list[tuple[NormalizedFinding, Finding | None, bool]] = []
     taken: set[uuid.UUID] = set()
@@ -2501,6 +2545,8 @@ def upsert_findings(
                         events=owed,
                     )
                 db.flush()
+                if n.proof or n.screenshot:
+                    proof_room = _keep_proof(db, finding, n, scan_id, proof_room)
         except Exception as e:
             if report is None:
                 raise
@@ -2530,6 +2576,53 @@ def upsert_findings(
         for event in events:
             audit.record(db, **event)
     return new, reopened, hit
+
+
+def _keep_proof(
+    db: Session,
+    finding: Finding,
+    n: NormalizedFinding,
+    scan_id: uuid.UUID | None,
+    room: int,
+) -> int:
+    """Store the proof a run brought for a finding in place of what an earlier
+    run kept — a retest's stays beside it — and its screenshot. Returns what
+    is left of the store's room: past it, a finding is stored without proof."""
+    rows = []
+    for row in n.proof:
+        cost = exchanges.size_of(row)
+        if cost > room:
+            break
+        room -= cost
+        rows.append(row)
+    if rows:
+        db.execute(
+            delete(FindingExchange).where(
+                FindingExchange.finding_id == finding.id,
+                FindingExchange.role != exchanges.RETEST,
+            )
+        )
+        db.add_all(FindingExchange(finding_id=finding.id, scan_id=scan_id, **row) for row in rows)
+    if n.screenshot is not None:
+        data, content_type = n.screenshot
+        if (
+            0 < len(data) <= exchanges.MAX_SCREENSHOT
+            and content_type in exchanges.SCREENSHOT_TYPES
+            and len(data) <= room
+        ):
+            room -= len(data)
+            db.execute(delete(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
+            db.add(
+                FindingScreenshot(
+                    finding_id=finding.id,
+                    scan_id=scan_id,
+                    content_type=content_type,
+                    size=len(data),
+                    data=data,
+                )
+            )
+    db.flush()
+    return room
 
 
 _WITHDRAWN_ERROR = "Stopped: the authorization to scan this target ended during the run"

@@ -41,6 +41,8 @@ goes on without rendering and says why.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import json
 import logging
@@ -61,6 +63,7 @@ from urllib.parse import urlsplit
 
 from app import workdirs
 from app.config import get_settings
+from app.scanning import exchanges
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.transport import (
     EgressDenied,
@@ -238,6 +241,20 @@ def _environment(home: str, tmp: str) -> dict[str, str]:
     return env
 
 
+def _picture(encoded: object) -> tuple[bytes, str] | None:
+    """A screenshot the browser handed back (base64 JPEG), or None where it
+    handed none, or one that is not a JPEG of a size that is kept."""
+    if not isinstance(encoded, str) or not encoded:
+        return None
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if not data.startswith(b"\xff\xd8") or len(data) > exchanges.MAX_SCREENSHOT:
+        return None
+    return data, "image/jpeg"
+
+
 def _cookies_of(headers: dict[str, str]) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     for name, value in headers.items():
@@ -264,9 +281,18 @@ class Renderer:
         halt_check: Callable[[], bool] | None = None,
         request_timeout: float = 10.0,
         sign_in_hosts: frozenset[str] = frozenset(),
+        screenshots: bool = False,
     ) -> None:
         self.client = client
         self.base_url = base_url
+        # Whether the browser hands back a picture of the page with what it
+        # witnessed (a page refusing a value, a script that ran): only for a
+        # project that keeps screenshots. ``shots`` are those of the last
+        # :meth:`probe`, by (field, value); ``last_shot`` the last
+        # :meth:`confirm`'s.
+        self.screenshots = screenshots
+        self.shots: dict[tuple[str, str], tuple[bytes, str]] = {}
+        self.last_shot: tuple[bytes, str] | None = None
         # For a browser that signs in (:meth:`sign_in`): the hosts beside
         # the target's own its login may reach while it does.
         self.sign_in_hosts = frozenset(h.lower() for h in sign_in_hosts)
@@ -336,6 +362,12 @@ class Renderer:
                 "maxProbeCases": MAX_PROBE_CASES,
                 "confirmWaitMs": int(CONFIRM_WAIT * 1000),
                 "maxHashRoutes": MAX_HASH_ROUTES,
+                "screenshots": bool(self.screenshots),
+                "maxScreenshotBytes": exchanges.MAX_SCREENSHOT,
+                # What a picture must not show: the run's secrets, blanked in
+                # the page before it is taken (best effort: a picture cannot
+                # be masked afterwards).
+                "mask": self.client.secret_strings() if self.screenshots else [],
             }
             # The session's cookies are in it: this user's alone.
             config_path = os.path.join(work, "config.json")
@@ -534,9 +566,11 @@ class Renderer:
         scripts are fetched, each asked of the scan's client like any other
         request of a page."""
         result = self._ask_browser({"cmd": "confirm", "url": url, "token": token})
+        self.last_shot = None
         if not isinstance(result, dict) or result.get("error"):
             return None
         self.stats.confirm_loads += 1
+        self.last_shot = _picture(result.get("shot"))
         return bool(result.get("ran"))
 
     def capture(
@@ -656,10 +690,13 @@ class Renderer:
         if not result.get("found"):
             return None
         refused: dict[tuple[str, str], str] = {}
+        self.shots = {}
         for verdict in result.get("verdicts") or []:
             if isinstance(verdict, dict) and verdict.get("refused") is True:
                 key = (str(verdict.get("name")), str(verdict.get("value")))
                 refused[key] = str(verdict.get("says") or "")[:200]
+                if picture := _picture(verdict.get("shot")):
+                    self.shots[key] = picture
         return refused
 
     def _ask_browser(self, command: dict) -> Any:

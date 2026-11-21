@@ -12,6 +12,10 @@ the code; each section names the file it is drawn from.
 - [6. What ends a run early, and what it keeps](#6-what-ends-a-run-early-and-what-it-keeps)
 - [7. Rounds: a pentest as a chain of scans](#7-rounds-a-pentest-as-a-chain-of-scans)
 - [8. Asking as another account](#8-asking-as-another-account)
+- [9. The browser as a witness: script rules and script-sent forms](#9-the-browser-as-a-witness-script-rules-and-script-sent-forms)
+- [10. Signing in with the scan's browser](#10-signing-in-with-the-scans-browser)
+- [11. ZAP, attacking](#11-zap-attacking)
+- [12. What a finding keeps as proof](#12-what-a-finding-keeps-as-proof)
 
 ## 1. Lifecycle: the states of a scan
 
@@ -609,3 +613,35 @@ sequenceDiagram
 | The host, the port, the window, the kill switch | the scope proxy's, as for a passive run. Inside HTTPS it sees the host, not the path: the list of what to attack and the excluded paths bind ZAP through its own plan |
 | A finding | per address and parameter, under the parameter's own name: the same fingerprint as a built-in class's finding of the same weakness there |
 | The session | asked about again when ZAP is done; lost, the run is partial and says why |
+
+## 12. What a finding keeps as proof
+
+`api/app/scanning/exchanges.py`, `api/app/scanning/transport.py`,
+`api/app/scanning/runner.py` (`keep`, `_keep_proof`), `api/app/scanning/retest.py`
+
+Nothing here sends anything. It is what is kept of what sections 2 and 3
+already sent.
+
+```mermaid
+flowchart TD
+    sent[A request is answered<br/>section 3] --> ring[The client remembers it:<br/>the last 48 of the run, in memory]
+    ring --> found{A check reports<br/>a finding}
+    found -- it names its proof --> named[proof, and what it was compared with]
+    found -- it names none --> last[the check's last request<br/>at the finding's address,<br/>else the cached page it read]
+    named --> mask
+    last --> mask[Masked: session headers by name,<br/>then every account's secrets as they were<br/>when it was sent and as they are now,<br/>then the shared redactor]
+    mask --> cut[Cut to size]
+    cut --> store[(finding_exchanges:<br/>three a finding, 24 MiB a scan,<br/>the newest scan's replace the older)]
+    retest[A retest] --> mask
+```
+
+| What | Holds |
+|---|---|
+| What is remembered | the last 48 exchanges of a run, an answer cut to 256 KiB; gone when the run ends |
+| A login | is never among them: the requests that sign in go another way and are not remembered |
+| A finding of a check that named nothing | is given a request only if that check made one at the finding's address since it began, or read that page from the run's cache — never another check's request |
+| Masking | happens before the row is written, with the client's whole mask (section 8's accounts included); a header that carries a session is masked whatever it holds |
+| An engine's finding | ZAP's carries the request and answer of ZAP's own report; Nuclei's carries none from a scan |
+| A screenshot | only where the project keeps them; taken by the scan's browser of a page it already has, with password fields and the run's secrets blanked in the page first |
+| A model | is shown none of it |
+

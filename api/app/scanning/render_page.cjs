@@ -654,6 +654,48 @@ function saysNow(before, after) {
 
 // Load a page, fill one of its forms, and say for each case — a field and a
 // value — whether the page refuses that value there. Nothing is sent.
+// ── A picture of what the browser shows ─────────────────────────────────────
+
+// Runs in the page: blank what a picture must not show. Every password field,
+// and every piece of text or field value that holds one of the scan's secrets.
+function blankSecrets(secrets) {
+  const blank = "\u2588".repeat(8);
+  for (const field of document.querySelectorAll("input[type=password]")) field.value = "";
+  if (!secrets.length) return;
+  const clean = (text) => {
+    let out = text;
+    for (const secret of secrets) out = out.split(secret).join(blank);
+    return out;
+  };
+  for (const field of document.querySelectorAll("input, textarea")) {
+    if (typeof field.value === "string" && field.value !== clean(field.value)) {
+      field.value = clean(field.value);
+    }
+  }
+  const walker = document.createTreeWalker(document.body || document, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const cleaned = clean(node.nodeValue || "");
+    if (cleaned !== node.nodeValue) node.nodeValue = cleaned;
+  }
+}
+
+// A JPEG of the tab as it stands, base64 — "" where the project keeps no
+// screenshots, where none could be taken, or where it would be too large.
+// Nothing is asked of the target for it.
+async function shot(tab) {
+  if (!config.screenshots) return "";
+  try {
+    await tab.evaluate(blankSecrets, config.mask || []);
+    for (const quality of [55, 30]) {
+      const picture = await tab.screenshot({ type: "jpeg", quality, timeout: 5000 });
+      if (picture.length <= config.maxScreenshotBytes) return picture.toString("base64");
+    }
+  } catch {
+    // A page that cannot be pictured costs the picture, nothing else.
+  }
+  return "";
+}
+
 async function probe(context, url, wanted) {
   tally = freshTally(config.maxRequestsPerPage, null);
   const page = tally;
@@ -676,6 +718,7 @@ async function probe(context, url, wanted) {
     // With the values it was given, does the page send the form at all?
     result.sends = await press(tab, form, page, config.probeWaitMs);
     const started = Date.now();
+    let shots = 0;
     for (const item of (wanted.cases || []).slice(0, config.maxProbeCases)) {
       if (Date.now() - started > config.probeBudgetMs) break;
       const name = String(item.name);
@@ -712,6 +755,11 @@ async function probe(context, url, wanted) {
       } else {
         // A form the page does not send from here: only what it shows.
         verdict.refused = verdict.says !== "";
+      }
+      // The page as it stands, refusing the value: a few a form at most.
+      if (verdict.refused && shots < 3) {
+        verdict.shot = await shot(tab);
+        if (verdict.shot) shots += 1;
       }
       result.verdicts.push(verdict);
     }
@@ -974,6 +1022,7 @@ async function confirm(context, url, token) {
     // An event handler (onerror, onfocus) fires a moment after the load.
     await tab.waitForTimeout(config.confirmWaitMs);
     result.ran = await tab.evaluate((wanted) => window.__rsx === wanted, token);
+    if (result.ran) result.shot = await shot(tab);
   } catch (error) {
     result.error = String(error.message || error).split("\n")[0].slice(0, 300);
   } finally {

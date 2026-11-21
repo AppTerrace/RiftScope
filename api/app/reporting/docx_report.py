@@ -17,6 +17,7 @@ Two things keep the layout the same in Word and in LibreOffice:
 
 from __future__ import annotations
 
+import base64
 import io
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -44,6 +45,7 @@ from app.reporting.i18n import (
     status_label,
     t,
 )
+from app.reporting.proof import PRINTED_ANSWER_LINES, PRINTED_REQUEST_LINES, printed
 from app.reporting.textsafe import scrub
 from app.reporting.theme import (
     CARD,
@@ -1259,6 +1261,30 @@ def _finding_block(ctx: _Ctx, f: dict) -> None:
         table = _table(doc, [W])
         (cell,) = _row(table, split=True)
         _code(cell, f["evidence"])
+
+    # What showed it: the request and the answer, two exchanges at most.
+    for kept in (f.get("proof") or [])[:2]:
+        said = t(lang, f"proof.role.{kept['role']}")
+        if kept.get("who"):
+            said += f" · {t(lang, 'proof.as')} {kept['who']}"
+        _block_label(doc, t(lang, "fld.proof_request"))
+        (cell,) = _row(_table(doc, [W]), split=True)
+        _code(cell, printed(kept["request"], PRINTED_REQUEST_LINES), caption=said)
+        _block_label(doc, t(lang, "fld.proof_answer"))
+        (cell,) = _row(_table(doc, [W]), split=True)
+        _code(
+            cell,
+            printed(kept["answer"], PRINTED_ANSWER_LINES),
+            caption=t(lang, "proof.masked"),
+        )
+    shot = f.get("screenshot")
+    if shot and shot.get("data"):
+        _block_label(doc, t(lang, "fld.screenshot"))
+        try:
+            picture = io.BytesIO(base64.b64decode(shot["data"]))
+            doc.add_picture(picture, width=Twips(W))
+        except Exception:  # noqa: BLE001, S110 — a picture Word cannot place is left out
+            pass
 
     res = f.get("resolution")
     if res:

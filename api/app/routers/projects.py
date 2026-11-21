@@ -128,6 +128,7 @@ def update_project(
         "allow_private_ips",
         "allow_metadata_ip",
         "allow_port_scan",
+        "keep_screenshots",
     ):
         if field in data:
             setattr(eng, field, data[field])
