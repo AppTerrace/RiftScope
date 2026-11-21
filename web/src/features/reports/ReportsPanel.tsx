@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Download, Ellipsis, FileText, RotateCw } from "lucide-react";
+import { Archive, Check, Download, Ellipsis, FileText, RotateCw } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import {
@@ -128,6 +128,35 @@ function Freshness({ report }: { report: Report }) {
   );
 }
 
+/** One zip an auditor can be handed: that the test was authorized, who
+ *  decided each step and when, what was tested, what was found and what
+ *  became of it. Built when asked for; making one is in the audit log. It
+ *  holds the project's audit entries, so it takes the permission to read them. */
+function AuditPackMenu({ projectId }: { projectId: string }) {
+  return (
+    <span className="flex items-center">
+      <Button asChild size="sm" variant="secondary">
+        <a
+          href={`/api/projects/${projectId}/audit-pack.zip?lang=en`}
+          download
+          title="One zip for an auditor: the authorization, who decided each step, what was tested and found. Making it is recorded in the audit log."
+        >
+          <Archive /> Audit pack
+        </a>
+      </Button>
+      <Button asChild size="sm" variant="ghost">
+        <a
+          href={`/api/projects/${projectId}/audit-pack.zip?lang=id`}
+          download
+          aria-label={`Audit pack in ${REPORT_LANG.id}`}
+        >
+          ID
+        </a>
+      </Button>
+    </span>
+  );
+}
+
 function DownloadLink({ report, label }: { report: Report; label: boolean }) {
   return (
     <Button asChild size={label ? "sm" : "icon-sm"} variant={label ? "secondary" : "ghost"}>
@@ -246,6 +275,7 @@ export function ReportsPanel({ projectId }: { projectId: string }) {
                 ]}
               />
             )}
+            {canGenerate && can("audit:read") && <AuditPackMenu projectId={projectId} />}
             {canGenerate && <GenerateReportDialog projectId={projectId} reports={reports} />}
           </span>
         }

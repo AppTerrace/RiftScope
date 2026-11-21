@@ -1881,6 +1881,43 @@ approved scan, a schedule) is checked again when it starts.
     platforms and digital-asset traders. The annex is in the HTML and PDF
     technical report, not in the DOCX.
 
+- **Audit pack** *(done)*: an auditor asks five things of a security test —
+  was it authorized, who decided each step and when, what was tested, what
+  was found, and what became of it. Every answer was in the database, and
+  nowhere a person could be handed.
+  - **One zip per project** (`GET /api/projects/{id}/audit-pack.zip`, in
+    English or Bahasa Indonesia; Project → Reports → Audit pack):
+    `01-authorization` — the Rules of Engagement as uploaded, who signed and
+    uploaded it, the window, each grant, every change to the project;
+    `02-targets` — how ownership was verified, every attempt, the letter,
+    and the login by kind and account labels; `03-scans` — each scan's plan
+    as approved, who asked for it, who approved or rejected it and when,
+    what ran and what it could not do, pentests, and AI proposals with who
+    reviewed each; `04-coverage` — the coverage matrix and each mark a
+    person made; `05-findings` — the tracker, and each finding with its
+    history from the audit log and the request and answer kept as its
+    proof; `06-reports` — the newest report of each kind, as generated;
+    `07-audit-log` — the project's audit entries with their hashes.
+  - **A manifest** lists every file with its SHA-256 and says whether the
+    audit chain verified when the pack was made; `index.html` (and a PDF
+    where the renderer is installed) says the same for a person.
+  - **Making one is audited**, with the hash of its manifest: a pack shown
+    later can be told from one that was changed.
+  - **Built when asked for, not stored**: with documents and proof it can be
+    large, and a stored copy would go stale.
+  - **No stored secret is in it**: a target's login is its kind and its
+    accounts' labels; evidence and proof are as stored, masked.
+  - **Who may have it**: whoever may generate reports *and* read the audit
+    log, under the reports key — it carries the project's audit entries.
+  - **It sends nothing.**
+  - **A limit, said in the pack too**: the audit chain is one chain for the
+    installation. A project's entries are part of it and cannot be verified
+    alone; the pack carries each entry's hashes and the result of verifying
+    the whole chain at that moment.
+  - **Not built**: a signature over the pack (the manifest's hash in the
+    audit log is what vouches for it); request logs of scans (they are
+    large, and kept with the scan).
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes

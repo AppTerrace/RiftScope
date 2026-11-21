@@ -1,10 +1,11 @@
 """Phase 6: reporting API. Generate, list and download reports — every one
 rendered from the same stored findings (single source)."""
 
+import re
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import undefer
 
@@ -13,8 +14,8 @@ from app.deps import DbSession, client_ip, require
 from app.entitlements import Entitlements, Feature, require_feature
 from app.enums import ReportKind
 from app.models import Project, Report, Target, User
-from app.rbac import Permission
-from app.reporting import freshness
+from app.rbac import Permission, has_permission
+from app.reporting import audit_pack, freshness
 from app.reporting.generate import ReportFormatError, generate
 from app.reporting.pdf import PdfUnavailable
 from app.schemas import ReportGenerateIn, ReportOut
@@ -180,6 +181,55 @@ def create_report(
     )
     db.commit()
     return report_out(report)
+
+
+@router.get("/projects/{project_id}/audit-pack.zip")
+def download_audit_pack(
+    project_id: uuid.UUID,
+    actor: Generator,
+    db: DbSession,
+    request: Request,
+    ent: Annotated[Entitlements, require_feature(Feature.REPORTS)],
+    lang: Annotated[str, Query(pattern="^(en|id)$")] = "en",
+) -> Response:
+    """One zip an auditor can be handed (app/reporting/audit_pack.py): that
+    the test was authorized, who decided each step and when, what was
+    tested, what was found and what became of it. Built now, not stored; its
+    making is in the audit log with the hash of its manifest. It carries the
+    project's audit entries, so it takes the permission to read those too."""
+    if not has_permission(actor.role, Permission.AUDIT_READ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "An audit pack holds the project's audit log: it takes the permission to read it",
+        )
+    eng = get_project_or_404(db, actor, project_id)
+    body, manifest = audit_pack.build(db, eng, lang, actor)
+    audit.record(
+        db,
+        actor=actor,
+        action="project.audit_pack",
+        entity_type="project",
+        entity_id=eng.id,
+        project_id=eng.id,
+        ip=client_ip(request),
+        details={
+            "manifest_sha256": audit_pack.manifest_hash(manifest),
+            "files": len(manifest["files"]),
+            "bytes": len(body),
+            "lang": lang,
+            "audit_chain_verified": manifest["audit_chain"]["verified"],
+        },
+    )
+    db.commit()
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", eng.name).strip("-")[:60] or "project"
+    return Response(
+        content=body,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="audit-pack-{name}.zip"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 def _get_report(db: DbSession, user: User, report_id: uuid.UUID, with_data: bool = False) -> Report:

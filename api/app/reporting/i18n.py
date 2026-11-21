@@ -397,6 +397,133 @@ _STRINGS: dict[str, dict[str, str]] = {
             "telah terpenuhi."
         ),
     },
+    "pack.title": {"en": "Audit pack", "id": "Paket audit"},
+    "pack.made": {"en": "Made", "id": "Dibuat"},
+    "pack.intro": {
+        "en": (
+            "What the records hold of this security test: that it was authorized, who "
+            "decided each step and when, what was tested, what was found and what became "
+            "of it. Every file is as it was stored; findings, evidence and proof were "
+            "masked when they were written, and no stored credential is in the pack."
+        ),
+        "id": (
+            "Isi catatan mengenai pengujian keamanan ini: bahwa pengujian diotorisasi, "
+            "siapa yang memutuskan setiap langkah dan kapan, apa yang diuji, apa yang "
+            "ditemukan, dan bagaimana kelanjutannya. Setiap berkas sebagaimana disimpan; "
+            "temuan, bukti, dan pembuktian telah disamarkan saat ditulis, dan tidak ada "
+            "kredensial tersimpan di dalam paket."
+        ),
+    },
+    "pack.contents": {"en": "What is in it", "id": "Isi paket"},
+    "pack.folder": {"en": "Folder", "id": "Folder"},
+    "pack.holds": {"en": "Holds", "id": "Berisi"},
+    "pack.files": {"en": "Files", "id": "Berkas"},
+    "pack.file": {"en": "File", "id": "Berkas"},
+    "pack.bytes": {"en": "Bytes", "id": "Byte"},
+    "pack.every_file": {"en": "Every file, and its hash", "id": "Setiap berkas dan hash-nya"},
+    "pack.hash_note": {
+        "en": (
+            "The same list is in manifest.json. The hash of manifest.json itself is in the "
+            "audit log, in the entry that records this pack being made: a pack shown later "
+            "can be told from one that was changed."
+        ),
+        "id": (
+            "Daftar yang sama ada di manifest.json. Hash manifest.json sendiri tercatat di "
+            "log audit, pada entri yang mencatat pembuatan paket ini: paket yang ditunjukkan "
+            "kemudian dapat dibedakan dari paket yang telah diubah."
+        ),
+    },
+    "pack.chain": {"en": "The audit chain", "id": "Rantai audit"},
+    "pack.chain_ok": {
+        "en": "When this pack was made, the installation's audit chain verified: {n} entries, "
+        "each carrying the hash of the one before it.",
+        "id": "Saat paket ini dibuat, rantai audit instalasi terverifikasi: {n} entri, "
+        "masing-masing membawa hash entri sebelumnya.",
+    },
+    "pack.chain_broken": {
+        "en": "WHEN THIS PACK WAS MADE, THE AUDIT CHAIN DID NOT VERIFY: entry {bad} is not "
+        "what its hash says ({n} entries in all). The records in this pack cannot be relied "
+        "on as unaltered.",
+        "id": "SAAT PAKET INI DIBUAT, RANTAI AUDIT TIDAK TERVERIFIKASI: entri {bad} tidak "
+        "sesuai dengan hash-nya (seluruhnya {n} entri). Catatan dalam paket ini tidak dapat "
+        "diandalkan sebagai tidak berubah.",
+    },
+    "pack.chain_note": {
+        "en": (
+            "The audit chain is one chain for the whole installation. This project's "
+            "entries are a part of it and cannot be verified alone: the pack carries each "
+            "entry's own hash and the hash of the entry before it, and the result of "
+            "verifying the whole chain at the moment the pack was made."
+        ),
+        "id": (
+            "Rantai audit adalah satu rantai untuk seluruh instalasi. Entri proyek ini "
+            "merupakan bagian darinya dan tidak dapat diverifikasi tersendiri: paket "
+            "memuat hash setiap entri dan hash entri sebelumnya, serta hasil verifikasi "
+            "seluruh rantai pada saat paket dibuat."
+        ),
+    },
+    "pack.no_matrix": {
+        "en": "The coverage matrix does not apply to this project's targets.",
+        "id": "Matriks cakupan tidak berlaku bagi target proyek ini.",
+    },
+    "pack.part.authorization": {
+        "en": "The Rules of Engagement as uploaded, who signed and uploaded it, the window, "
+        "each grant, and every change to the project",
+        "id": "Rules of Engagement sebagaimana diunggah, siapa yang menandatangani dan "
+        "mengunggahnya, jangka waktu, setiap izin, dan setiap perubahan proyek",
+    },
+    "pack.part.targets": {
+        "en": "Per target: how ownership was verified, every attempt, the letter; the kind "
+        "of login and the accounts by label — never a secret",
+        "id": "Per target: cara kepemilikan diverifikasi, setiap percobaan, suratnya; jenis "
+        "login dan akun menurut labelnya — tanpa rahasia apa pun",
+    },
+    "pack.part.scans": {
+        "en": "Per scan: the plan as approved, who asked for it, who approved or rejected "
+        "it and when, what ran and what it could not do; pentests; AI proposals and who "
+        "reviewed each",
+        "id": "Per pemindaian: rencana sebagaimana disetujui, siapa yang memintanya, siapa "
+        "yang menyetujui atau menolaknya dan kapan, apa yang dijalankan dan apa yang tidak "
+        "dapat dilakukan; pentest; proposal AI dan siapa yang meninjaunya",
+    },
+    "pack.part.coverage": {
+        "en": "The coverage matrix per target, with each mark a person made",
+        "id": "Matriks cakupan per target, dengan setiap tanda yang dibuat orang",
+    },
+    "pack.part.findings": {
+        "en": "The tracker; each finding with its history from the audit log and the "
+        "request and answer kept as its proof",
+        "id": "Tracker; setiap temuan dengan riwayatnya dari log audit serta permintaan dan "
+        "jawaban yang disimpan sebagai buktinya",
+    },
+    "pack.part.reports": {
+        "en": "The newest report of each kind, as it was generated",
+        "id": "Laporan terbaru dari setiap jenis, sebagaimana dihasilkan",
+    },
+    "pack.part.audit": {
+        "en": "The project's audit entries, with their hashes",
+        "id": "Entri audit proyek, beserta hash-nya",
+    },
+    "pack.count.targets": {"en": "Targets", "id": "Target"},
+    "pack.count.audit_entries": {"en": "Audit entries", "id": "Entri audit"},
+    "pack.count.roe_document": {"en": "Rules of Engagement on file", "id": "Dokumen RoE tersimpan"},
+    "pack.count.verification_attempts": {
+        "en": "Ownership verification attempts",
+        "id": "Percobaan verifikasi kepemilikan",
+    },
+    "pack.count.scans": {"en": "Scans", "id": "Pemindaian"},
+    "pack.count.pentests": {"en": "Pentests", "id": "Pentest"},
+    "pack.count.ai_proposals": {"en": "AI proposals", "id": "Proposal AI"},
+    "pack.count.findings": {"en": "Findings", "id": "Temuan"},
+    "pack.count.findings_no_longer_observed": {
+        "en": "Findings no longer observed",
+        "id": "Temuan yang tidak lagi teramati",
+    },
+    "pack.count.proof_exchanges": {
+        "en": "Requests and answers kept as proof",
+        "id": "Permintaan dan jawaban yang disimpan sebagai bukti",
+    },
+    "pack.count.reports": {"en": "Reports", "id": "Laporan"},
     "compliance.duty": {
         "en": "What this test serves",
         "id": "Kewajiban yang dipenuhi pengujian ini",
