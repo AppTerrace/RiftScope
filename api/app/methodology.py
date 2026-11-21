@@ -159,7 +159,8 @@ def _api(n: int, *sources: Source, cwes: tuple[str, ...] = ()) -> Item:
 
 
 # The rules a page states for a field, which the input tests ask the server
-# to keep (app/scanning/input_tests.py).
+# to keep (app/scanning/input_tests.py) — and what a field should not hold
+# though its page states no rule against it.
 _STATED_RULES = (
     "required_empty",
     "too_long",
@@ -170,6 +171,13 @@ _STATED_RULES = (
     "above_max",
     "negative_number",
     "not_an_option",
+)
+_BY_PURPOSE = (
+    "zero_amount",
+    "huge_number",
+    "decimal_places",
+    "exponent_number",
+    "impossible_date",
 )
 
 CATALOG: tuple[Item, ...] = (
@@ -254,7 +262,12 @@ CATALOG: tuple[Item, ...] = (
     _w("SESS-02", _c(T.INSECURE_COOKIES), cwes=("CWE-614", "CWE-1004", "CWE-1275")),
     _w("SESS-03", cwes=("CWE-384",)),
     _w("SESS-04", _c(T.PAGE_CONTENT, PARTLY, "CWE-525"), needs_session=True),
-    _w("SESS-05", _c(T.PAGE_CONTENT, PARTLY, "CWE-352"), cwes=("CWE-352",)),
+    _w(
+        "SESS-05",
+        _c(T.PAGE_CONTENT, PARTLY, "CWE-352"),
+        *(_i(kind) for kind in input_tests.FORM_TESTS),
+        cwes=("CWE-352",),
+    ),
     _w("SESS-06", cwes=("CWE-613",)),
     _w("SESS-07"),
     _w("SESS-08"),
@@ -268,7 +281,7 @@ CATALOG: tuple[Item, ...] = (
     ),
     _w("INPV-02", _i("special_characters")),
     _w("INPV-03"),
-    _w("INPV-04", cwes=("CWE-235",)),
+    _w("INPV-04", _i("duplicate_parameter"), cwes=("CWE-235",)),
     _w(
         "INPV-05",
         _a(D.ACTIVE_SQL_INJECTION, PARTLY),
@@ -297,6 +310,9 @@ CATALOG: tuple[Item, ...] = (
         _c(T.VERBOSE_ERRORS),
         _c(T.INPUT_REFLECTION, PARTLY, "CWE-209", "CWE-20"),
         _i("oversized"),
+        _i("unicode_text"),
+        _i("nul_byte"),
+        _i("array_parameter"),
         cwes=("CWE-209",),
     ),
     _w("ERRH-02", _c(T.VERBOSE_ERRORS), _c(T.GRAPHQL, PARTLY, "CWE-209"), cwes=("CWE-209",)),
@@ -315,8 +331,12 @@ CATALOG: tuple[Item, ...] = (
     ),
     _w("CRYP-04"),
     # ── Business logic ───────────────────────────────────────────────────────
-    _w("BUSL-01", *(_i(kind) for kind in _STATED_RULES), cwes=("CWE-602",)),
-    _w("BUSL-02", cwes=("CWE-472",)),
+    _w(
+        "BUSL-01",
+        *(_i(kind) for kind in (*_STATED_RULES, *_BY_PURPOSE)),
+        cwes=("CWE-602", "CWE-1284"),
+    ),
+    _w("BUSL-02", *(_i(kind) for kind in input_tests.KEPT_TESTS), cwes=("CWE-472",)),
     _w("BUSL-03"),
     _w("BUSL-04"),
     _w("BUSL-05"),
@@ -485,13 +505,20 @@ def _read_one(scan: Scan, source: Source, needs_session: bool) -> tuple[str, str
             if isinstance(kinds, list)
             for kind in kinds
         }
-        planned = {
-            str(case.get("test"))
+        forms = [
+            form
             for form in ((scan.plan or {}).get("input_tests") or {}).get("forms") or []
             if isinstance(form, dict)
+        ]
+        planned = {
+            str(case.get("test"))
+            for form in forms
             for case in form.get("cases") or []
             if isinstance(case, dict)
         }
+        if any(form.get("form_tests") for form in forms):
+            # The tests of a form as a whole: planned for the form, not a field.
+            planned |= set(input_tests.FORM_TESTS)
         if source.key in judged:
             return RAN, ""
         if source.key in planned:

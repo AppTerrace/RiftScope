@@ -484,8 +484,11 @@ LEFT: dict[str, dict[str, str]] = {
         "Pengenal di alamat, di log, dan pada apa yang disimpan proxy.",
     ),
     "WSTG-SESS-05": _t(
-        "Send a form without its token: a scan only reads whether a form carries one.",
-        "Kirim formulir tanpa tokennya: pemindaian hanya membaca apakah formulir membawanya.",
+        "Forms a plan of input tests did not include, and requests a page's script sends: "
+        "a scan sends the planned forms without their token and as another site would.",
+        "Formulir yang tidak termasuk dalam rencana uji masukan, dan permintaan yang dikirim "
+        "skrip halaman: pemindaian mengirim formulir yang direncanakan tanpa tokennya dan "
+        "seperti situs lain mengirimnya.",
     ),
     "WSTG-SESS-06": _t(
         "Whether a session still works after logging out.",
@@ -509,18 +512,21 @@ LEFT: dict[str, dict[str, str]] = {
         "klik.",
     ),
     "WSTG-INPV-02": _t(
-        "Follow where a stored value is shown: to other users, in an administrator's view, "
-        "in e-mail.",
-        "Ikuti di mana nilai tersimpan ditampilkan: kepada pengguna lain, di tampilan "
-        "administrator, di surel.",
+        "Where a stored value is shown that the scan does not read: to other users, in an "
+        "administrator's view, in e-mail. A scan reads the pages its crawl found.",
+        "Di mana nilai tersimpan ditampilkan yang tidak dibaca pemindaian: kepada pengguna "
+        "lain, di tampilan administrator, di surel. Pemindaian membaca halaman yang ditemukan "
+        "perayapannya.",
     ),
     "WSTG-INPV-03": _t(
         "Ask protected pages with another method and see whether the check still holds.",
         "Minta halaman terlindungi dengan metode lain dan lihat apakah pemeriksaan tetap berlaku.",
     ),
     "WSTG-INPV-04": _t(
-        "Send a parameter twice and see which value each layer reads.",
-        "Kirim parameter dua kali dan lihat nilai mana yang dibaca setiap lapisan.",
+        "Which value each layer reads when a parameter comes twice: a scan sends it twice "
+        "and reports only a failure.",
+        "Nilai mana yang dibaca setiap lapisan saat parameter dikirim dua kali: pemindaian "
+        "mengirimnya dua kali dan hanya melaporkan kegagalan.",
     ),
     "WSTG-INPV-05": _t(
         "Second-order injection, and inputs in headers, cookies and JSON bodies.",
@@ -603,10 +609,11 @@ LEFT: dict[str, dict[str, str]] = {
         "akal bagi bisnis.",
     ),
     "WSTG-BUSL-02": _t(
-        "Change what a page fixes: hidden fields, prices, identifiers a visitor is not "
-        "meant to choose.",
-        "Ubah apa yang ditetapkan halaman: field tersembunyi, harga, pengenal yang tidak "
-        "semestinya dipilih pengunjung.",
+        "Identifiers a visitor is not meant to choose, and what a script sends: a scan "
+        "changes the hidden, read-only and disabled fields of the forms in its plan.",
+        "Pengenal yang tidak semestinya dipilih pengunjung, dan apa yang dikirim skrip: "
+        "pemindaian mengubah field tersembunyi, hanya-baca, dan nonaktif pada formulir "
+        "dalam rencananya.",
     ),
     "WSTG-BUSL-03": _t(
         "Whether values the application relies on can be changed where they are kept.",

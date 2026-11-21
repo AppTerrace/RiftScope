@@ -305,6 +305,72 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "400 (or a normal page), not a 5xx.",
         "id": "400 (atau halaman normal), bukan 5xx.",
     },
+    # ── A value outside what a field holds ───────────────────────────────────
+    "mit.quantity.title": {
+        "en": "Decide on the server what '{param}' may hold",
+        "id": "Tentukan di server apa yang boleh diisi pada '{param}'",
+    },
+    "mit.quantity.short": {
+        "en": "Look at what the application did with the values that were taken — an order "
+        "of zero, an amount with three decimals, a number of twenty digits — and correct any "
+        "record they left.",
+        "id": "Periksa apa yang dilakukan aplikasi dengan nilai yang diterima — pesanan nol, "
+        "jumlah dengan tiga desimal, angka dua puluh digit — dan perbaiki catatan yang "
+        "ditinggalkannya.",
+    },
+    "mit.quantity.permanent": {
+        "en": "Give the field a server-side rule of its own: its smallest and largest value, "
+        "how many decimal places, and which notation (no exponent, no sign where none makes "
+        "sense). Parse it into a number of fixed precision and refuse the request when it "
+        "does not fit — whatever the page lets a visitor type.",
+        "id": "Beri field itu aturan sisi server sendiri: nilai terkecil dan terbesarnya, "
+        "jumlah angka desimal, dan notasinya (tanpa eksponen, tanpa tanda bila tidak masuk "
+        "akal). Urai menjadi angka dengan presisi tetap dan tolak permintaan bila tidak "
+        "sesuai — apa pun yang diizinkan halaman untuk diketik pengunjung.",
+    },
+    "mit.quantity.action": {
+        "en": "Validate the range, precision and notation of '{param}' on the server.",
+        "id": "Validasi rentang, presisi, dan notasi '{param}' di server.",
+    },
+    "mit.quantity.expect": {
+        "en": "400 (or the form shown again with an error), not the answer a valid value gets.",
+        "id": "400 (atau formulir ditampilkan lagi dengan pesan kesalahan), bukan jawaban "
+        "yang diterima nilai valid.",
+    },
+    # ── A field the page fixes, changed by the request ───────────────────────
+    "mit.keptfield.title": {
+        "en": "Do not take '{param}' from the request",
+        "id": "Jangan ambil '{param}' dari permintaan",
+    },
+    "mit.keptfield.short": {
+        "en": "Check what the changed value did — a price charged, a role or a state set — "
+        "and put the record right. Until the fix, compare the value that arrives with the "
+        "one the server holds and refuse the request when they differ.",
+        "id": "Periksa apa akibat nilai yang diubah — harga yang ditagihkan, peran atau "
+        "status yang ditetapkan — dan perbaiki catatannya. Sampai diperbaiki, bandingkan "
+        "nilai yang datang dengan yang disimpan server dan tolak permintaan bila berbeda.",
+    },
+    "mit.keptfield.permanent": {
+        "en": "A hidden, read-only or disabled field is a convenience of the page, not a "
+        "control: a request can carry any value in it. Read what the visitor may not choose "
+        "— a price, a total, a role, a state — from the server's own records for the session "
+        "and the object in question, and ignore or refuse the field. Where the page must "
+        "carry it, sign it and verify the signature.",
+        "id": "Field tersembunyi, hanya-baca, atau nonaktif adalah kemudahan halaman, bukan "
+        "kontrol: permintaan dapat membawa nilai apa pun di dalamnya. Baca apa yang tidak "
+        "boleh dipilih pengunjung — harga, total, peran, status — dari catatan server "
+        "sendiri untuk sesi dan objek terkait, dan abaikan atau tolak field itu. Bila "
+        "halaman harus membawanya, tanda tangani dan verifikasi tanda tangannya.",
+    },
+    "mit.keptfield.action": {
+        "en": "Take '{param}' from the server's own records, not from the form.",
+        "id": "Ambil '{param}' dari catatan server sendiri, bukan dari formulir.",
+    },
+    "mit.keptfield.expect": {
+        "en": "The request is refused, or answered as before with the stored value unchanged.",
+        "id": "Permintaan ditolak, atau dijawab seperti sebelumnya dengan nilai tersimpan "
+        "tidak berubah.",
+    },
     # ── Sensitive file ───────────────────────────────────────────────────────
     "mit.file.title": {
         "en": "Take {path} off the web and rotate what it held",

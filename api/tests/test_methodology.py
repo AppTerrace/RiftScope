@@ -83,7 +83,8 @@ def test_every_source_is_something_a_scan_does() -> None:
             elif s.kind == m.ATTACK:
                 assert s.key in attacks, (item.id, s.key)
             elif s.kind == m.INPUT:
-                assert s.key in input_tests.TESTS, (item.id, s.key)
+                known = s.key in input_tests.TESTS or s.key in input_tests.FORM_TESTS
+                assert known, (item.id, s.key)
             else:
                 assert (s.kind, s.key) == (m.CRAWL, "crawl")
             assert s.depth in (m.FULL, m.PARTLY)
@@ -101,7 +102,7 @@ def test_everything_a_scan_does_is_named_by_a_case() -> None:
         assert (kind, tc.value) in named, tc.value
     for dc in DestructiveClass:
         assert (m.ATTACK, dc.value) in named, dc.value
-    for kind in input_tests.TESTS:
+    for kind in (*input_tests.TESTS, *input_tests.FORM_TESTS):
         assert (m.INPUT, kind) in named, kind
 
 

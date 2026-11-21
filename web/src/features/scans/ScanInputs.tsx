@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { Badge, Button, Pagination, Spinner } from "@/components/ui";
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
-import { INPUT_SUBMIT, INPUT_TEST, INPUT_TEST_OUTCOME } from "@/lib/labels";
+import { INPUT_SUBMIT, INPUT_TEST, INPUT_TEST_OUTCOME, KEPT_FIELD_TESTS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { InputTestCase, PlannedInputForm, Scan, ScanInput, ScanInputs as Inventory, ScanPlan } from "@/lib/types";
 import type { AiProposal } from "@/lib/types_ext";
@@ -257,6 +257,13 @@ export function PlannedInputTests({ plan }: { plan: Partial<ScanPlan> }) {
   if (forms.length === 0 && left.length === 0) return null;
   const tests = forms.reduce((n, f) => n + f.cases.length, 0);
   const posted = forms.filter((f) => f.method === "POST").length;
+  // What the plan changes that a visitor could not: named, so that whoever
+  // approves it sees which prices, roles or states are being put to the test.
+  const keptFields = [
+    ...new Set(forms.flatMap((f) => f.cases.filter((c) => KEPT_FIELD_TESTS.has(c.test)).map((c) => c.name))),
+  ];
+  const forged = forms.filter((f) => (f.form_tests ?? []).includes("csrf")).length;
+  const swept = plan.input_tests?.sweep?.length ?? 0;
   return (
     <div className="border-t border-border px-3 py-2">
       <div className="label-mono mb-1.5">
@@ -269,6 +276,27 @@ export function PlannedInputTests({ plan }: { plan: Partial<ScanPlan> }) {
           message sent) makes one each time, and that stays on the target. A form that keeps what it is sent (a
           profile, settings) is put back as its page first showed it once its tests are done, and is sent no
           password or other secret.
+        </p>
+      )}
+      {keptFields.length > 0 && (
+        <p role="note" className="mb-1.5 border-l-2 border-danger bg-danger-weak px-2.5 py-1.5 text-xs text-fg">
+          {keptFields.length} field{keptFields.length === 1 ? "" : "s"} the page keeps from its visitor{" "}
+          {keptFields.length === 1 ? "is" : "are"} sent with another value of the same kind (a number one lower, a
+          yes for a no): <span className="font-mono">{keptFields.join(", ")}</span>. Where the application takes
+          it, what the page fixed there is changed until the form's own values are put back.
+        </p>
+      )}
+      {forged > 0 && (
+        <p className="mb-1.5 text-xs text-fg-muted">
+          {forged} form{forged === 1 ? " is" : "s are"} also sent as another site would send {forged === 1 ? "it" : "them"}{" "}
+          — without the anti-forgery token, with another site named as the origin, and both: up to three
+          submissions more a form.
+        </p>
+      )}
+      {swept > 0 && posted > 0 && (
+        <p className="mb-1.5 text-xs text-fg-muted">
+          Afterwards up to {swept} page{swept === 1 ? "" : "s"} of the target {swept === 1 ? "is" : "are"} read once
+          more, to see whether a marked value a form kept is written back there.
         </p>
       )}
       <ul className="space-y-1.5">

@@ -250,6 +250,9 @@ class AuthSession:
         # Cookies a response set that were not kept, by name (a value that
         # cannot be put in a request header).
         self._dropped_cookies: list[str] = []
+        # Per cookie the session was handed, its SameSite attribute ("" when
+        # it came without one). A pasted cookie's is not known: it has none.
+        self.same_site: dict[str, str] = {}
         # The 30-second step of the last one-time code that was sent: a server
         # accepts a code once, so a login that follows closely waits for the
         # next step rather than send the same one again.
@@ -820,6 +823,9 @@ class AuthSession:
         self._logged_in = False
 
     def _store_cookies(self, resp_headers: dict[str, str]) -> None:
+        # How each cookie was marked for requests another site makes: what a
+        # forged request can and cannot carry (app/scanning/input_tests.py).
+        self.same_site.update(_same_site(resp_headers))
         for name, value, deleted in _parse_set_cookies(resp_headers):
             if deleted:
                 # What a browser does with it: the cookie is gone, not held
@@ -1167,6 +1173,23 @@ def _parse_set_cookies(resp_headers: dict[str, str]) -> list[tuple[str, str, boo
             elif key == "expires" and _is_past(setting):
                 deleted = True
         out.append((name, value, deleted))
+    return out
+
+
+def _same_site(resp_headers: dict[str, str]) -> dict[str, str]:
+    """Per cookie a response sets, its ``SameSite`` attribute, lower-cased —
+    "" for a cookie set without one."""
+    out: dict[str, str] = {}
+    for chunk in _set_cookie_values(resp_headers):
+        crumb, _, attributes = chunk.partition(";")
+        name = crumb.partition("=")[0].strip()
+        if not name:
+            continue
+        out[name] = ""
+        for attribute in attributes.split(";"):
+            key, _, setting = attribute.strip().partition("=")
+            if key.strip().lower() == "samesite":
+                out[name] = setting.strip().lower()
     return out
 
 

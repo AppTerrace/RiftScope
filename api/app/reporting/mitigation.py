@@ -986,6 +986,42 @@ def _csrf(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _post(f: dict, fields: str) -> str:
+    """A form sent by hand: the request an input test made, for whoever
+    checks the fix."""
+    return (
+        f"curl -s -o /dev/null -w '%{{http_code}}\\n' -X POST {shlex.quote(_page(f))} -d {fields}"
+    )
+
+
+def _quantity(f: dict, lang: str, stack: str) -> dict:
+    param = f.get("param") or "amount"
+    return _advice(
+        "quantity",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Input_Validation_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/1284.html",
+        ],
+        verify=[_step(_post(f, shlex.quote(f"{param}=0")), t(lang, "mit.quantity.expect"))],
+        param=param,
+    )
+
+
+def _kept_field(f: dict, lang: str, stack: str) -> dict:
+    param = f.get("param") or "price"
+    return _advice(
+        "keptfield",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Input_Validation_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/472.html",
+        ],
+        verify=[_step(_post(f, shlex.quote(f"{param}=1")), t(lang, "mit.keptfield.expect"))],
+        param=param,
+    )
+
+
 # What the built-in checks title their findings, mapped to the playbook for it.
 # Titles are stable engine output; a manual finding worded the same way gets the
 # same advice, which is what its author would want.
@@ -994,13 +1030,21 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
     (re.compile(r"^Cookie set without ", re.I), _cookie),
     (re.compile(r"^(Permissive CORS policy|CORS policy trusts|CORS origin check)", re.I), _cors),
     (re.compile(r"^Open redirect via parameter", re.I), _redirect),
-    (re.compile(r"^Unescaped reflection of parameter", re.I), _xss),
+    (
+        re.compile(r"^(Unescaped reflection of parameter|Stored value of '.*' is written)", re.I),
+        _xss,
+    ),
+    (re.compile(r"^Field '.*' takes values outside what it holds", re.I), _quantity),
+    (re.compile(r"^Server takes a changed value for field", re.I), _kept_field),
     (re.compile(r"^Parameter '.*' triggers a server error", re.I), _input),
     (re.compile(r"^Parameter '.*' causes a database error", re.I), _sqli),
     (_SECRET_TITLE_RE, _client_secret),
     (re.compile(r"^Source map exposed", re.I), _source_map),
     (re.compile(r"^Forwarded host header is trusted", re.I), _forwarded_host),
-    (re.compile(r"^Form submits without an anti-CSRF token", re.I), _csrf),
+    (
+        re.compile(r"^(Form submits without an anti-CSRF token|Form is taken when another)", re.I),
+        _csrf,
+    ),
     (re.compile(r"^Sensitive file exposed", re.I), _file),
     (re.compile(r"^Directory listing enabled", re.I), _dirlist),
     (re.compile(r"^Verbose error message", re.I), _errors),

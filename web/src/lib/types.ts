@@ -405,6 +405,10 @@ export interface ScanInput {
   autocomplete: string;
   inputmode: string;
   options: string[];
+  /** For a field the page keeps from its visitor (hidden, read-only,
+   *  disabled): the kind of value its page wrote there — "number", "word",
+   *  "generated", "empty" — never the value. "" for every other field. */
+  value_shape?: string;
   /** "html", "browser", or both. */
   source: string;
   /** How many of the crawl's pages showed it. */
@@ -513,6 +517,9 @@ export interface ScanPlan {
     /** POST forms kept aside by a plan that may not send them. */
     held?: PlannedInputForm[];
     left_out?: { key: string; name: string; test: string; reason: string }[];
+    /** The pages read once more when the tests are done, for a value a form
+     *  kept that is written back somewhere else. */
+    sweep?: string[];
   };
 }
 
@@ -526,6 +533,8 @@ export interface PlannedInputForm {
   samples?: Record<string, string>;
   purposes?: Record<string, string>;
   conceal?: string[];
+  /** Tests of the form as a whole: "csrf" — sent as another site would send it. */
+  form_tests?: string[];
 }
 
 export interface ScanRow extends Scan {

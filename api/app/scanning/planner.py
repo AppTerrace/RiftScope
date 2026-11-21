@@ -638,7 +638,9 @@ def build_plan(
             "target's inputs and approved with this plan. Each form's page is read and the "
             "form sent as a browser would send it, once with valid values and then once per "
             "test with one field breaking a rule the page states (required, length, pattern, "
-            "type, range, the choices it offers); where a submission redirects on the "
+            "type, range, the choices it offers) or holding what a field of its kind should "
+            "not (an amount of zero, a date that does not exist); where a submission "
+            "redirects on the "
             f"target's own site, that is followed (up to {input_tests.MAX_FOLLOW} steps). At "
             f"most {input_tests.request_bound(input_plan):,} request(s). A form named for what "
             "it does (delete, cancel, purchase), a login and a file upload are left alone, and "
@@ -664,6 +666,40 @@ def build_plan(
                 "without a password or another secret in it, and once more when its tests "
                 "are done, to put back what they changed — which a scan stopped in between "
                 "cannot do"
+            )
+        planned_forms = [f for f in input_plan.get("forms") or [] if isinstance(f, dict)]
+        kept_fields = [
+            f"{c.get('name', '')}"
+            for f in planned_forms
+            for c in f.get("cases") or []
+            if isinstance(c, dict) and c.get("test") in input_tests.KEPT_TESTS
+        ]
+        if kept_fields:
+            named = ", ".join(dict.fromkeys(kept_fields[:8]))
+            notes.append(
+                f"Input tests: {len(kept_fields)} test(s) change a field its page keeps from "
+                f"the visitor — hidden, read-only or disabled ({named}"
+                + (", …" if len(set(kept_fields)) > 8 else "")
+                + "): the form is sent with another value of the same kind there (a number one "
+                "lower, a yes for a no). Where the application takes it, what the page fixed "
+                "is changed — a price, a state — until the form's own values are put back; a "
+                "form that makes something new keeps what it made"
+            )
+        forged = sum(1 for f in planned_forms if f.get("form_tests"))
+        if forged:
+            notes.append(
+                f"Input tests: {forged} of the forms sent by POST are also sent as another "
+                "site would send them — without their anti-forgery token, with another site "
+                f"named as where the request comes from ({input_tests.FOREIGN_SITE}), and "
+                "both: up to three submissions more a form, each doing what the form does. "
+                "Nothing is sent to another site"
+            )
+        swept = len(input_tests.sweep_pages(input_plan))
+        if swept:
+            notes.append(
+                f"Input tests: when the tests are done, {swept} page(s) of the target are read "
+                "once more, to see whether a marked value a form kept is written back there "
+                "unescaped. The value is a marker and four characters, not a script"
             )
         if getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE):
             notes.append(

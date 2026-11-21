@@ -315,6 +315,66 @@ BUILT_IN = [
 ]
 
 
+# What the input tests file (app/scanning/input_tests.py). Their findings are
+# looked for again by planning the same tests again, not by Retest.
+INPUT_TESTS = [
+    _finding(
+        "Form is taken when another site sends it",
+        param="anti-csrf-token",
+        endpoint="/transfer",
+        cwe="CWE-352",
+        test_class="input_validation",
+    ),
+    _finding(
+        "Stored value of 'comment' is written back unescaped",
+        param="comment",
+        endpoint="/comment",
+        cwe="CWE-79",
+        test_class="input_validation",
+    ),
+    _finding(
+        "Field 'amount' takes values outside what it holds",
+        param="amount",
+        endpoint="/cart",
+        cwe="CWE-1284",
+        severity="low",
+        test_class="input_validation",
+    ),
+    _finding(
+        "Server takes a changed value for field 'unit_price', which its page fixes",
+        param="unit_price",
+        endpoint="/cart",
+        cwe="CWE-472",
+        test_class="input_validation",
+    ),
+]
+
+
+@pytest.mark.parametrize("f", INPUT_TESTS, ids=lambda f: f["title"][:40])
+@pytest.mark.parametrize("lang", ["en", "id"])
+def test_every_input_test_finding_gets_specific_complete_advice(f: dict, lang: str) -> None:
+    m = mitigation_for(f, None, lang)
+    assert m["source"] == "playbook"
+    for field in ("title", "short_term", "permanent_fix", "action"):
+        assert m[field].strip(), field
+        assert not m[field].startswith("mit."), m[field]
+        assert not re.search(r"\{[a-z_]+\}", m[field]), m[field]
+    assert m["references"] and all(r.startswith("https://") for r in m["references"])
+    runnable = [v for v in m["verify"] if v["run"]]
+    assert runnable and all(v["run"].startswith("curl ") and v["expect"] for v in runnable)
+    # No Retest for these: the same tests are planned again.
+    assert not any("Retest" in v["expect"] for v in m["verify"])
+
+
+def test_the_advice_for_a_field_names_the_field() -> None:
+    by_cwe = {f["cwe"]: mitigation_for(f, None, "en") for f in INPUT_TESTS}
+    assert "'unit_price'" in by_cwe["CWE-472"]["title"]
+    assert "-d unit_price=1" in by_cwe["CWE-472"]["verify"][0]["run"]
+    assert "'amount'" in by_cwe["CWE-1284"]["action"]
+    assert "'comment'" in by_cwe["CWE-79"]["title"]
+    assert "Jangan ambil 'unit_price'" in mitigation_for(INPUT_TESTS[3], None, "id")["title"]
+
+
 @pytest.mark.parametrize("f", BUILT_IN, ids=lambda f: f["title"][:40])
 @pytest.mark.parametrize("lang", ["en", "id"])
 def test_every_built_in_finding_gets_specific_complete_advice(f: dict, lang: str) -> None:

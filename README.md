@@ -415,8 +415,8 @@ approved scan, a schedule) is checked again when it starts.
      and that stays on the target. A form named for what it does (delete,
      cancel), a login, a file upload and a form of nothing but passwords are
      left alone — not proposed, and the inventory says why — as is a form
-     whose page could not be read whole; a run sends at most 20 forms and 80
-     tests: up to eight requests a form, four a test.
+     whose page could not be read whole; a run sends at most 20 forms and
+     160 tests, eight a field: up to eight requests a form, four a test.
   What the target's pages say is the target's text, and is read as such: a
   length or a bound is honoured only within fixed sizes, and a `pattern` is
   matched only once it is known to be quick to match
@@ -426,6 +426,59 @@ approved scan, a schedule) is checked again when it starts.
   rests on. The AI never sends anything: a person approves the design and
   the scan, and the scope proxy, the rate, the request budget and the kill
   switch bind every request.
+- **Input tests beyond the rules a page states** *(done)*: a person testing
+  an input box does not stop at the rules its page writes down. Four things
+  more, all through the same designer, plan and approval
+  (`api/app/scanning/input_tests.py`); a form sent by GET in any scan, one
+  sent by POST only with both keys of the destructive authorization.
+  - **By what a field holds.** Where a page states no rule, the field's type
+    and the words of its name and label (English and Indonesian) say what it
+    holds — a quantity (an amount of money, a count, an age) or a date typed
+    as text — and that says what a server ought to refuse: zero, twenty
+    digits, more decimals than an amount has, an exponent, a day the calendar
+    does not have. The classes are fixed and read by the engine
+    (`input_tests.holds`); the words a model finds for a field decide
+    nothing. A value that is taken is filed as *Field takes values outside
+    what it holds* (CWE-1284, Low, low confidence): no rule of the page was
+    broken, so it is a lead for a person, and says so. Free text is also
+    sent Unicode, a NUL byte, the field twice and the field as a list
+    (`name[]`): how an application reads what it is sent — only a failure or
+    an echo counts.
+  - **A field the page keeps from its visitor.** A hidden field, a
+    read-only one, one the page disables: sent with another value of the
+    kind the page wrote there (a number one lower, a yes for a no, a word
+    with a suffix). The form's page is read once more: the changed value
+    there means the application kept it — *Server takes a changed value for
+    a field its page fixes* (CWE-472, Medium); taken and not seen again, a
+    lead (Low). Left as they are: a token of the form's own (by its name, or
+    by holding what a generator made), a field that says whose or which
+    something is (a question for a second account), an empty one. The
+    inventory records what *kind* of value such a field holds (`value_shape`:
+    a number, a word, generated, empty) — never the value — so that a token
+    is not proposed in the first place. What a test changed is held to the
+    page's first value in every submission after it, and put back at the
+    end, a disabled field included.
+  - **A value a form keeps, found again.** The marked value of the *quotes
+    and brackets* test is looked for where a kept value is shown: on the
+    form's own page while it is there (a form that keeps one value has it
+    only until the next test), and — once every form is done — on up to 30
+    pages the crawl found, each read once. Written back with the characters
+    that end its context, it is *Stored value is written back unescaped*
+    (CWE-79). What is planted is a marker and four characters, never a
+    script.
+  - **A form sent as another site would send it.** In a scan that signs in
+    with a cookie, a form sent by POST is sent up to three times more:
+    without its anti-forgery token, with another site as `Origin` and
+    `Referer`, and both — the request another site can really make. Only
+    that one being taken is the weakness (*Form is taken when another site
+    sends it*, CWE-352; Low where the session cookie is seen to be
+    `SameSite=Lax` or `Strict`). A token is known by its name, by what it
+    holds, or by holding something else when the page is read again. Filed
+    where the page check files a form without a token, so the two are one
+    finding — the one that was shown.
+
+  Each of the four findings has fix advice in English and Bahasa Indonesia,
+  and a place in the coverage matrix.
 - **Reflected XSS, confirmed** *(done)*: where a scan renders pages, its
   browser is asked whether a script placed in a reflecting parameter runs
   (`api/app/scanning/xss_confirm.py`): a few values, each made for a context,

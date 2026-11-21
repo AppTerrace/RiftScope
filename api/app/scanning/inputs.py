@@ -13,7 +13,10 @@ plan names (app/scanning/input_tests.py).
 
 Nothing here sends anything, and no value is kept: what a page pre-fills (a
 hidden field's token, a default) is not in the inventory, only that the field
-is there. Every word in it — a label, a placeholder, a pattern, an option —
+is there — and, for a field the page keeps from its visitor, what kind of
+thing it holds (``value_shape``: a number, a word, something made by a
+generator, nothing), which says whether changing it would ask anything.
+Every word in it — a label, a placeholder, a pattern, an option —
 was written by the target's pages: it is data, never an instruction, and the
 designer is given it fenced as such.
 
@@ -31,6 +34,7 @@ How an input can be tested is in ``submit``:
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -87,6 +91,11 @@ class InputEntry:
     autocomplete: str = ""
     inputmode: str = ""
     options: list[str] = field(default_factory=list)
+    # For a field the page keeps from its visitor (hidden, read-only,
+    # disabled): the kind of value its page wrote there (:func:`value_shape`)
+    # — never the value. "" where it was not read (a field only a browser
+    # showed), and for every field that is the visitor's to fill in.
+    value_shape: str = ""
     # Where it was read: "html", "browser", or both.
     source: str = "html"
     pages: int = 1  # how many of the crawl's pages showed it
@@ -246,7 +255,7 @@ class Inventory:
                 known.source = f"{known.source}+{source}"
             # What one reading lacks, the other may have: a browser knows
             # whether a field is shown, and the label a script attached.
-            for attr in ("label", "placeholder"):
+            for attr in ("label", "placeholder", "value_shape"):
                 if not getattr(known, attr) and fields.get(attr):
                     setattr(known, attr, fields[attr])
             # A browser's word on whether it is shown is the better one; the
@@ -282,6 +291,39 @@ def _submit(origin: tuple[str, str, int] | None, action: str, name: str, sendabl
     return SUBMIT_HTTP if sendable else SUBMIT_SCRIPT
 
 
+EMPTY, NUMBER, WORD, GENERATED = "empty", "number", "word", "generated"
+_A_NUMBER = re.compile(r"-?\d{1,9}(?:\.\d{1,6})?")
+_HEX = re.compile(r"[0-9a-fA-F-]+")
+
+
+def value_shape(value: str) -> str:
+    """What kind of thing ``value`` is, for a field the page fills in itself:
+    nothing, a number, a word — or something long, or mixed of letters and
+    digits as a generator makes it (a token, a key, an identifier, whatever
+    the field is called). The first three are what a page decides; the last
+    is what it was handed."""
+    v = value.strip()
+    if not v:
+        return EMPTY
+    if len(v) > 64 or any(ord(c) < 32 for c in v):
+        return GENERATED
+    if _A_NUMBER.fullmatch(v):
+        return NUMBER
+    if len(v) >= 16 and " " not in v:
+        letters = sum(1 for c in v if c.isalpha())
+        digits = sum(1 for c in v if c.isdigit())
+        # Hexadecimal of that length, or letters and digits mixed.
+        if _HEX.fullmatch(v) or (digits >= 3 and letters >= 3):
+            return GENERATED
+    return WORD if len(v) <= 40 else GENERATED
+
+
+def kept_from_visitor(control: Any) -> bool:
+    """Whether a control's value is the page's to write: a hidden one, a
+    read-only one, one the page disables."""
+    return bool(control.kind == "hidden" or control.readonly or control.disabled)
+
+
 def _from_control(control: markup.Control) -> dict[str, Any]:
     return {
         "name": control.name,
@@ -304,6 +346,7 @@ def _from_control(control: markup.Control) -> dict[str, Any]:
         "autocomplete": control.autocomplete,
         "inputmode": control.inputmode,
         "options": list(control.options),
+        "value_shape": value_shape(control.value) if kept_from_visitor(control) else "",
     }
 
 
@@ -347,7 +390,7 @@ _TEXT_FIELDS = (
     ("key", 64), ("page", 2048), ("name", 100), ("tag", 16), ("kind", 30), ("id", 100),
     ("form_method", 8), ("form_action", 2048), ("submit", 16), ("label", 120),
     ("placeholder", 120), ("pattern", 200), ("min", 40), ("max", 40), ("step", 40),
-    ("autocomplete", 60), ("inputmode", 30), ("source", 20),
+    ("autocomplete", 60), ("inputmode", 30), ("source", 20), ("value_shape", 12),
 )  # fmt: skip
 
 

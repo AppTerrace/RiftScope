@@ -192,6 +192,40 @@ describe("scan detail · input tests", () => {
     expect(screen.getByText(/coupon = “XYZ99” \(valid sample\); plan = “enterprise” \(Choice not offered\)/)).toBeInTheDocument();
   });
 
+  it("names the fields a plan changes that a visitor could not, and what else it sends", () => {
+    renderApp(
+      <PlannedInputTests
+        plan={{
+          input_tests: {
+            forms: [
+              {
+                page: "https://shop.example/cart",
+                method: "POST",
+                action: "https://shop.example/cart",
+                form_tests: ["csrf"],
+                cases: [
+                  { key: "p", name: "unit_price", test: "hidden_changed" },
+                  { key: "r", name: "region", test: "disabled_sent" },
+                  { key: "a", name: "amount", test: "zero_amount" },
+                ],
+              },
+            ],
+            sweep: ["https://shop.example/cart", "https://shop.example/comments"],
+          },
+        }}
+      />,
+    );
+    const notes = screen.getAllByRole("note");
+    expect(notes).toHaveLength(2);
+    // The fields are named: whoever approves sees which price or state is put to the test.
+    expect(notes[1]).toHaveTextContent("2 fields the page keeps from its visitor are sent with another value");
+    expect(notes[1]).toHaveTextContent("unit_price, region");
+    expect(screen.getByText(/Hidden field changed/)).toBeInTheDocument();
+    expect(screen.getByText(/Zero amount/)).toBeInTheDocument();
+    expect(screen.getByText(/1 form is also sent as another site would send it/)).toBeInTheDocument();
+    expect(screen.getByText(/Afterwards up to 2 pages of the target are read once more/)).toBeInTheDocument();
+  });
+
   it("says which tests a plan leaves out, and that the forms are kept for later", () => {
     const held = { page: "https://shop.example/signup", method: "POST", action: "https://shop.example/signup", cases: [{ key: "a", name: "age", test: "below_min" }] };
     renderApp(

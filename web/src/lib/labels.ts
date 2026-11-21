@@ -357,7 +357,29 @@ export const INPUT_TEST: Record<string, string> = {
   not_an_option: "Choice not offered",
   special_characters: "Quotes and brackets",
   oversized: "5,000 characters",
+  // By what the field holds, where the page states no rule.
+  zero_amount: "Zero amount",
+  huge_number: "Twenty digits",
+  decimal_places: "Extra decimals",
+  exponent_number: "Exponent notation",
+  impossible_date: "Date that does not exist",
+  unicode_text: "Unicode text",
+  nul_byte: "NUL byte",
+  duplicate_parameter: "Sent twice",
+  array_parameter: "Sent as a list",
+  // A field the page keeps from its visitor, sent with another value.
+  hidden_changed: "Hidden field changed",
+  readonly_changed: "Read-only field changed",
+  disabled_sent: "Disabled field sent",
+  // The form as a whole, sent from somewhere other than its own page.
+  csrf_no_token: "Without its token",
+  csrf_cross_site: "From another site",
+  csrf_forged: "Without its token, from another site",
 };
+
+/** The tests that change a field its page keeps from the visitor: where the
+ *  application takes one, what the page fixed (a price, a state) is changed. */
+export const KEPT_FIELD_TESTS = new Set(["hidden_changed", "readonly_changed", "disabled_sent"]);
 
 /** How the server answered an input test. "Accepted" is the bad one: it took
  *  a value the page refuses. "No effect" is a test that breaks no rule of the

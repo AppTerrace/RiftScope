@@ -131,7 +131,7 @@ flowchart TD
     page -- "gone, a login, an upload, only passwords,<br/>named for what it does, not read whole" --> skip["Its tests: not sent"]
     page --> valid["Send it once, valid<br/>as a browser would; follow where it leads<br/>(a form that shows what is kept:<br/>as its page shows it)"]
     valid -- "refused: 4xx, form again<br/>with errors, JSON says so" --> incon["Its validation tests:<br/>inconclusive, not sent"]
-    valid --> case["For each test of each field<br/>(80 at most)"]
+    valid --> case["For each test of each field<br/>(160 at most, 8 a field)"]
     case --> fresh["Read the page again<br/>where the form carries a token"]
     fresh --> probe["Send it with one field broken,<br/>the others as first read;<br/>follow where it leads"]
     probe --> judge{"How does the answer<br/>stand against the valid one?"}
@@ -139,11 +139,30 @@ flowchart TD
     judge -- "the marked value came back<br/>where it is markup or script" --> echo["reflected"]
     judge -- "4xx, led elsewhere, form again,<br/>field marked, words of refusal" --> refused["refused"]
     judge -- "nothing sets it apart" --> accepted["accepted"]
+    accepted -- "a field the page keeps<br/>from its visitor" --> kept["Read the form's page:<br/>does it have the changed value?"]
     fail --> file["Findings, field by field<br/>as each field's tests are done"]
     echo --> file
     accepted --> file
-    file --> back["Read its page again: where it shows<br/>something else than at first,<br/>send what it first had, and look again"]
+    kept --> file
+    file --> forged["A form of a signed-in scan, sent by POST:<br/>without its token, from another site, and both"]
+    forged --> back["Read its page again: where it shows<br/>something else than at first,<br/>send what it first had, and look again"]
+    back --> sweep["When every form is done: read up to 30 pages<br/>for the marked values the forms kept"]
 ```
+
+A field is tested by more than the rules its page states. Where the page
+states none, what the field holds (a quantity, a date typed as text — read
+off its type and the words of its name, by the engine) says what a server
+ought to refuse: zero, twenty digits, a day the calendar does not have. A
+field the page keeps from its visitor — hidden, read-only, disabled — is sent
+with another value of the kind the page wrote there, unless it is a token of
+the form's own or says whose something is; the form's page is then read once
+more, and the value there means it was kept. What such a test changed is held
+to the page's first value in every submission after it, and put back at the
+end. The marked value of the *quotes and brackets* test is looked for where a
+kept value is shown: on the form's own page while it is there, and at the
+end on the pages the crawl found. And a form that changes something for a
+signed-in visitor is sent as another site would send it — only that request
+being taken is cross-site request forgery.
 
 The engine makes the values it sends from the rules the page states *now*; a
 plan may carry three kinds of its own (a valid sample for a field with a
@@ -153,7 +172,10 @@ approver. A POST form is planned only in a scan that carries both keys of
 the destructive authorization (the plan then authorizes state-changing
 requests and attacks nothing else); a GET form needs no more than an active
 scan. Each request passes the chain in section 3; at most eight are sent for
-a form and four for a test, which is what the plan's estimate counts.
+a form and four for a test (five for a test of a field the page keeps from
+its visitor, twelve more for a form sent as another site would send it, and
+one for each page read again at the end), which is what the plan's estimate
+counts.
 
 A form is sent as its page has it: the values the page wrote, the boxes it
 ticked, the options it shows as chosen, the text of its text areas, in the
