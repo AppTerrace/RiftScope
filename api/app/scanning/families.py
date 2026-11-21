@@ -1,0 +1,286 @@
+"""The families of tests a round of a pentest can hold.
+
+A pentest (app/pentests.py) is a chain of scans, its rounds. What a round
+runs is chosen — by the round designer (app/ai/agents/rounds.py), and then by
+the person who approves it — from this list and from nothing else: a family
+is a fixed set of what the engine already does (built-in checks, the input
+tests, one destructive class, an external engine), with what it needs before
+it can run and what it does to the target. A name that is not here is not
+something a round can do, whoever wrote it.
+
+This module decides nothing about a target by itself: :class:`Situation` is
+what the caller found out (app/pentests.py reads it from the database), and
+:func:`unavailable` and :func:`plan_arguments` are pure functions of it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.enums import DestructiveClass, TestClass
+from app.scanning import destructive, input_tests, planner
+
+# What a family is made of.
+RECON, CHECKS, INPUTS, ATTACK, ENGINE = "recon", "checks", "inputs", "attack", "engine"
+
+# Coverage keys beside the test classes: what a run records under.
+CRAWL_KEY = "crawl"
+
+
+@dataclass(frozen=True)
+class Family:
+    key: str
+    title: str
+    kind: str
+    # What it does, and what that does to the target, in a sentence: what a
+    # person approving a round reads beside its name.
+    does: str
+    # The built-in checks it runs (a reconnaissance or a family of checks).
+    checks: tuple[TestClass, ...] = ()
+    # The destructive class it is, or the engine.
+    attack: DestructiveClass | None = None
+    engine: TestClass | None = None
+    # It sends state-changing requests: both keys, the project's and the
+    # scan's (README: non-destructive by default).
+    both_keys: bool = False
+
+    @property
+    def coverage_keys(self) -> tuple[str, ...]:
+        """Where a run records what this family did (``Scan.engines``)."""
+        if self.kind == RECON:
+            return (CRAWL_KEY, *(c.value for c in self.checks))
+        if self.kind == CHECKS:
+            return tuple(c.value for c in self.checks)
+        if self.kind == INPUTS:
+            return (TestClass.INPUT_VALIDATION.value,)
+        if self.attack is not None:
+            return (self.attack.value,)
+        if self.engine is not None:
+            return (self.engine.value,)
+        return ()
+
+
+def _attack(d: DestructiveClass, title: str, does: str) -> Family:
+    return Family(d.value, title, ATTACK, does, attack=d, both_keys=True)
+
+
+RECONNAISSANCE = "recon"
+ENUMERATION = "enumeration"
+NETWORK_SERVICES = "network_services"
+INPUT_TESTS = "input_tests"
+
+_ALL: tuple[Family, ...] = (
+    Family(
+        RECONNAISSANCE,
+        "Reconnaissance",
+        RECON,
+        "Crawls the target's own pages, rendering each in a browser, keeps what it finds "
+        "(pages, parameters, every input a page asks a visitor to fill in) and runs the "
+        "Active checks on each page. GET only; nothing is changed",
+        # Read where the planner keeps them, so a check moved to another
+        # intensity is not described by the old one here.
+        checks=tuple(planner._ACTIVE_CHECKS),
+    ),
+    Family(
+        ENUMERATION,
+        "Directories and sensitive files",
+        CHECKS,
+        "Asks the host for a list of directory names and of files that should not be "
+        "served (backups, configuration, version control). GET only; nothing is changed",
+        checks=(TestClass.DIRECTORY_LISTING, TestClass.SENSITIVE_FILES),
+    ),
+    Family(
+        NETWORK_SERVICES,
+        "Network services",
+        CHECKS,
+        "Opens a TCP connection to the common ports of the host, listens for a moment and "
+        "closes it. Nothing is sent and no login is tried",
+        checks=(TestClass.NETWORK_SERVICES,),
+    ),
+    Family(
+        INPUT_TESTS,
+        "Input tests",
+        INPUTS,
+        "Sends each chosen form as a browser would, once with valid values and once per "
+        "test with one field breaking a rule or holding what a field of its kind should "
+        "not. Forms sent by GET change nothing; forms sent by POST do what the form does "
+        "each time, and are sent only with the destructive authorization",
+    ),
+    _attack(
+        DestructiveClass.ACTIVE_SQL_INJECTION,
+        "SQL injection",
+        "Sends the parameters and forms of the round's pages conditions and pauses that "
+        "show whether a value reaches a database query. Reads nothing out of the database",
+    ),
+    _attack(
+        DestructiveClass.COMMAND_INJECTION,
+        "Command injection",
+        "Sends the parameters and forms of the round's pages values that show whether a "
+        "value reaches a shell: a pause, an echo. Runs nothing else",
+    ),
+    _attack(
+        DestructiveClass.BRUTE_FORCE,
+        "Default passwords",
+        "Sends each login of the round's pages a short list of default sign-ins",
+    ),
+    _attack(
+        DestructiveClass.FILE_UPLOAD_ABUSE,
+        "File upload",
+        "Sends each upload form of the round's pages small marked files of kinds a server "
+        "should refuse, and asks whether they are served back",
+    ),
+    _attack(
+        DestructiveClass.API_ACCESS_CONTROL,
+        "API access control",
+        "Asks each approved function of the API as nobody, and for objects of another "
+        "number, to see who is answered. The functions that are read (GET) only",
+    ),
+    Family(
+        TestClass.NUCLEI.value,
+        "Nuclei templates",
+        ENGINE,
+        "Runs the imported Nuclei templates (known vulnerabilities and misconfigurations) "
+        "against the target. Without the destructive authorization only templates whose "
+        "requests are GET, HEAD or OPTIONS",
+        engine=TestClass.NUCLEI,
+    ),
+    Family(
+        TestClass.ZAP.value,
+        "ZAP passive scan",
+        ENGINE,
+        "Has ZAP walk the site and read every answer for what it gives away. It attacks nothing",
+        engine=TestClass.ZAP,
+    ),
+)
+
+FAMILIES: dict[str, Family] = {f.key: f for f in _ALL}
+
+# The round a pentest starts with, which needs no design: there is nothing
+# yet to design from.
+FIRST_ROUND: tuple[str, ...] = (RECONNAISSANCE,)
+
+
+def effects(family: Family) -> str:
+    """What the family does to the target beside showing a weakness — the
+    class's own words, where it is a destructive class ("" otherwise)."""
+    return destructive.effects(family.attack) if family.attack is not None else ""
+
+
+@dataclass
+class Situation:
+    """What is so for one target at one moment, as far as it decides which
+    families can run. Found out by the caller; nothing here is the model's."""
+
+    # Both keys can be turned: the project authorizes destructive testing and
+    # the license carries it.
+    destructive: bool = False
+    # The project's Rules of Engagement authorize a port scan.
+    port_scan: bool = False
+    nuclei: bool = False  # installed, templates imported, licensed
+    zap: bool = False  # installed, licensed
+    render: bool = False  # a browser is installed
+    # Approved functions of the target's API (0 where the license has no
+    # Focus scans: they cannot be scoped to).
+    functions: int = 0
+    # What the pentest's rounds have found so far.
+    pages: int = 0
+    forms: int = 0  # forms with at least one input the engine can test
+    post_forms: int = 0
+    # Checks switched off in Scan configuration.
+    disabled: frozenset[TestClass] = field(default_factory=frozenset)
+
+
+def unavailable(family: Family, s: Situation) -> str:
+    """Why ``family`` cannot run for a target in situation ``s`` ("" = it
+    can). Said to the designer and to the person, so that what was left out
+    is not read as what was not thought of."""
+    if family.both_keys and not s.destructive:
+        return (
+            "it sends state-changing requests, and the project does not carry the "
+            "destructive authorization (or the license does not include it)"
+        )
+    if family.kind in (RECON, CHECKS):
+        left = [c for c in family.checks if c not in s.disabled]
+        if not left:
+            return "its checks are switched off in Scan configuration"
+    if family.key == NETWORK_SERVICES and not s.port_scan:
+        return "the project's Rules of Engagement do not authorize a port scan"
+    if family.kind == INPUTS:
+        if TestClass.INPUT_VALIDATION in s.disabled:
+            return "input validation is switched off in Scan configuration"
+        if not s.forms:
+            return (
+                "no round has found an input the engine can test yet: a reconnaissance comes first"
+            )
+        if s.forms == s.post_forms and not s.destructive:
+            return (
+                "every form found is sent by POST, and the project does not carry the "
+                "destructive authorization"
+            )
+    if family.attack is not None:
+        if not destructive.is_implemented(family.attack):
+            return "this build does not implement it"
+        if family.attack == DestructiveClass.API_ACCESS_CONTROL:
+            if not s.functions:
+                return "the target has no approved functions in the Function Catalog"
+        elif not s.pages:
+            return "no round has found the target's pages yet: a reconnaissance comes first"
+    if family.engine == TestClass.NUCLEI and not s.nuclei:
+        return "Nuclei is not installed here, has no templates, or is not licensed"
+    if family.engine == TestClass.ZAP and not s.zap:
+        return "ZAP is not installed here or is not licensed"
+    return ""
+
+
+def applicable(s: Situation) -> list[Family]:
+    return [f for f in FAMILIES.values() if not unavailable(f, s)]
+
+
+def known(keys: list[Any]) -> list[Family]:
+    """The families ``keys`` names, in the list's own order, each once. A key
+    that names none is left out: the caller counts what it dropped."""
+    wanted = {str(k) for k in keys if isinstance(k, str)}
+    return [f for f in FAMILIES.values() if f.key in wanted]
+
+
+def plan_arguments(chosen: list[Family], s: Situation) -> dict[str, Any]:
+    """What :func:`app.scanning.planner.build_plan` is asked for a round of
+    ``chosen``: which checks, whether it crawls, which classes attack, which
+    engines run. Families that cannot run in ``s`` are the caller's to have
+    left out; one that slipped through asks for nothing it may not have —
+    the planner and the runner hold the two keys themselves."""
+    keys = {f.key for f in chosen}
+    checks: list[TestClass] = []
+    for f in chosen:
+        if f.kind in (RECON, CHECKS):
+            checks.extend(c for c in f.checks if c not in checks)
+    attack = [f.attack for f in chosen if f.attack is not None]
+    with_inputs = INPUT_TESTS in keys
+    return {
+        # The port scan is asked for by its own argument, as a person's plan
+        # asks for it.
+        "only_checks": [c for c in checks if c != TestClass.NETWORK_SERVICES],
+        "port_scan": NETWORK_SERVICES in keys and s.port_scan,
+        "crawl": RECONNAISSANCE in keys,
+        "render": RECONNAISSANCE in keys and s.render,
+        "use_nuclei": TestClass.NUCLEI.value in keys and s.nuclei,
+        "use_zap": TestClass.ZAP.value in keys and s.zap,
+        # State-changing requests: for a class that attacks, and for the POST
+        # forms of input tests where there are any.
+        "destructive": s.destructive and (bool(attack) or (with_inputs and s.post_forms > 0)),
+        "attack_classes": bool(attack),
+        "attack_only": attack,
+    }
+
+
+def request_note(chosen: list[Family]) -> str:
+    """What bounds a round, in a sentence for its proposal."""
+    parts = []
+    if any(f.kind == INPUTS for f in chosen):
+        parts.append(
+            f"input tests: at most {input_tests.MAX_FORMS} forms and {input_tests.MAX_CASES} tests"
+        )
+    if any(f.attack is not None for f in chosen):
+        parts.append("each attack class is bounded for the whole run, however many pages")
+    return "; ".join(parts)

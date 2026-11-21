@@ -1,8 +1,12 @@
 # RiftScope
 
 A web platform for **authorized** penetration testing and security assessment.
-RiftScope is *manual-first*: a human tester drives, while automated scanners and
-optional AI only assist.
+RiftScope does a tester's passes over an application — look at it, try what
+the look suggests, try again what the answers suggest — as rounds of scans,
+and keeps a record of what was tested as well as what was found. A person
+decides each step: every round is a plan somebody approves before anything is
+sent, and what no scanner does (business logic, a flow of several steps) is
+listed as theirs to test, not passed over.
 
 > **Authorized use only.** Nothing is scanned until target ownership is verified
 > and a signed Rules of Engagement is on file. Unauthorized scanning is illegal.
@@ -1187,6 +1191,64 @@ approved scan, a schedule) is checked again when it starts.
     before, every such finding stayed *not re-checked* for ever. And a report
     says "non-destructive testing" only when none of its scans carried the
     destructive authorization.
+
+- **Pentest rounds** *(done)*: a person tests an application in passes — look
+  at it, try what the look suggests, try again what the answers suggest. A
+  **pentest** of a target is that, as a chain of scans (`api/app/pentests.py`,
+  **Pentest** on a target's page). Each round is an ordinary scan: the gate,
+  the plan, a person's approval, the queue and the kill switch are a scan's
+  own, and nothing about a pentest starts one.
+  - **Round 1 needs no design**: *Start pentest* plans a reconnaissance — a
+    crawl (rendered in a browser where one is installed) and the Active
+    checks. A crawl now keeps each page as it was asked for, query included
+    (`scans.site_map`); until now only the path was kept, and a later scan
+    could not go back to `/item?id=5`.
+  - **Each later round is chosen from a fixed list** of families
+    (`scanning/families.py`): reconnaissance, directories and sensitive
+    files, network services, input tests, each destructive class, the
+    engines. A family is made of what the engine already does; a name that is
+    not on the list is not something a round can do, whoever wrote it. Each
+    says what it does to the target, and what it needs — a family that
+    cannot run (no destructive authorization, an engine that is not
+    installed, no approved functions) is listed with the reason, not left
+    out silently.
+  - **The round designer** (`ai/agents/rounds.py`) proposes the next round
+    from what the rounds found: the pages and their parameters, the forms,
+    the approved functions, how each family ended, the findings, and the
+    test cases still open — all of it fenced as data. It answers with
+    families by key and pages and forms by the reference they were shown
+    under; what names nothing is dropped and counted. It writes no address,
+    parameter or value: those are the engine's, from its own crawl. It also
+    says what it leaves for a person. Without a model, the built-in proposer
+    gives every family that can run and has not been taken to its end — and
+    stops when none is left, or one was cut short twice. A round can also be
+    chosen by hand, from the same list (`POST /api/pentests/{id}/rounds`).
+  - **Plans that combine and aim**: one plan can hold checks, input tests
+    and classes together; `build_plan` takes the classes by name
+    (`attack_only`) and the pages to go back to (`pages` — the target's own
+    origin only, never in a plan that crawls). The classes are given those
+    pages beside the base address, each asked for as the crawl asked for it.
+    The two keys are where they were: without the project's destructive
+    authorization a round holds nothing that changes state.
+  - **One step, the same rules**: whoever holds both `ai:approve` and
+    `scans:run` can read the exact plan a proposal makes
+    (`GET /api/ai/proposals/{id}/plan` — it plans nothing and sends nothing)
+    and then approve the proposal and that plan together
+    (`POST …/approve-and-start`, a signed-in person only). The step carries
+    the digest of the plan that was read: where the plan made at that moment
+    is another, nothing is approved. Both decisions are audited as
+    themselves. Where the approval policy asks for a second person, the
+    proposal is approved and its plan waits for them, as any plan would.
+    Approving a scan plan now goes through one function
+    (`scanning/approval.py`) from both places.
+  - **Coverage and the report**: the coverage matrix can be read for a
+    pentest's rounds alone, which is what the designer is shown as still
+    open. The technical report's method says the work ran in rounds, and its
+    coverage appendix lists them: what each ran, when, and who approved it.
+  - A pentest is closed by a person (`POST /api/pentests/{id}/close`), with
+    a note of what was left; a target has one open at a time. What no round
+    does — business logic, a flow of several steps, a role the scan does not
+    have — stays on the coverage matrix as a person's.
 
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the

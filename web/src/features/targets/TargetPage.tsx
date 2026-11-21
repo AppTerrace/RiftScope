@@ -19,6 +19,7 @@ import { AuditTimeline } from "@/features/audit/AuditTimeline";
 import { useAuth } from "@/features/auth/useAuth";
 import { FindingsPanel } from "@/features/findings/FindingsPanel";
 import { CoveragePanel } from "@/features/methodology/CoveragePanel";
+import { PentestPanel } from "@/features/pentests/PentestPanel";
 import { EditionBadge } from "@/features/licensing/EditionBadge";
 import { useEntitlements } from "@/features/licensing/useEntitlements";
 import { RunScanDialog } from "@/features/scans/RunScanDialog";
@@ -167,6 +168,8 @@ export function TargetPage() {
               can("targets:read") && <ApkBuildsPanel key={t.id} target={t} />
             : can("targets:read") && (
                 <>
+                  {/* The rounds of a pentest are scans: they are approved and followed below. */}
+                  {!range && <PentestPanel target={t} />}
                   <ScansPanel targetId={t.id} />
                   <SchedulesPanel targetId={t.id} range={range} />
                   {!range && <EarlierApkBuilds key={t.id} target={t} />}

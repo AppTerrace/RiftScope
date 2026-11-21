@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import compliance, methodology, triage
+from app import compliance, methodology, pentests, triage
 from app.apk.scope import ApkScope
 from app.enums import (
     FindingStatus,
@@ -27,7 +27,16 @@ from app.enums import (
     TargetType,
 )
 from app.findings_scope import in_latest_scan, latest_scans
-from app.models import ApkAnalysis, Finding, Project, ResolutionGuide, Scan, Target, User
+from app.models import (
+    ApkAnalysis,
+    Finding,
+    Pentest,
+    Project,
+    ResolutionGuide,
+    Scan,
+    Target,
+    User,
+)
 from app.reporting.mitigation import mitigation_for
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
@@ -425,6 +434,40 @@ def _ran_destructive(db: Session, targets: list[Target]) -> bool:
     )
 
 
+def _rounds(db: Session, target: Target) -> list[dict]:
+    """The rounds of the target's newest pentest that were started
+    (app/pentests.py): what each ran, when, and who approved it. A round
+    that was planned and never ran is not part of how the target was
+    assessed."""
+    pentest = db.scalar(
+        select(Pentest)
+        .where(Pentest.target_id == target.id)
+        .order_by(Pentest.created_at.desc())
+        .limit(1)
+    )
+    if pentest is None:
+        return []
+    scans = [s for s in pentests.rounds(db, pentest.id) if s.started_at is not None]
+    approvers = {s.approved_by for s in scans if s.approved_by is not None}
+    names = (
+        {u.id: (u.name or u.email) for u in db.scalars(select(User).where(User.id.in_(approvers)))}
+        if approvers
+        else {}
+    )
+    return [
+        {
+            "round": s.round,
+            "families": [f.key for f in pentests.planned_families(s)],
+            "at": s.started_at.isoformat() if s.started_at else None,
+            "approved_by": names.get(s.approved_by, "") if s.approved_by else "",
+            "destructive": bool(s.destructive),
+            "findings_new": s.findings_new,
+            "status": s.status.value,
+        }
+        for s in scans
+    ]
+
+
 def _methodology(
     db: Session, targets: list[Target], lang: str, ref_by_id: dict[str, str]
 ) -> list[dict]:
@@ -441,6 +484,8 @@ def _methodology(
                 "target_id": str(t.id),
                 "hostname": t.hostname,
                 "summary": methodology.summary(rows),
+                # How it was assessed, where that was a pentest: its rounds.
+                "rounds": _rounds(db, t),
                 "items": [
                     {
                         "id": r["id"],

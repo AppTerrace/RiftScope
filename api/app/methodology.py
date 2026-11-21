@@ -613,12 +613,16 @@ def _status(item: Item, readings: list[tuple[Source, Reading]], mark: str, found
     return NOT_TESTED
 
 
-def _scans(db: Session, target: Target) -> list[Scan]:
+def _scans(db: Session, target: Target, pentest_id: uuid.UUID | None = None) -> list[Scan]:
     """The target's scans that recorded something of themselves, newest
-    first — also a run that was stopped or killed and kept what it had."""
+    first — also a run that was stopped or killed and kept what it had. With
+    ``pentest_id``, the rounds of that pentest only."""
+    of = [Scan.target_id == target.id]
+    if pentest_id is not None:
+        of.append(Scan.pentest_id == pentest_id)
     rows = db.scalars(
         select(Scan)
-        .where(Scan.target_id == target.id)
+        .where(*of)
         .options(defer(Scan.finding_ids), defer(Scan.summary))
         .order_by(Scan.finished_at.desc().nulls_last(), Scan.created_at.desc())
         .limit(MAX_SCANS)
@@ -626,8 +630,13 @@ def _scans(db: Session, target: Target) -> list[Scan]:
     return [s for s in rows if s.engines]
 
 
-def status_for(db: Session, target: Target, lang: str = "en") -> list[dict[str, Any]]:
-    """One row per case kept for ``target``, in catalog order."""
+def status_for(
+    db: Session, target: Target, lang: str = "en", *, pentest_id: uuid.UUID | None = None
+) -> list[dict[str, Any]]:
+    """One row per case kept for ``target``, in catalog order. ``pentest_id``
+    reads what tested a case from the rounds of that pentest alone — where
+    the pentest stands, whatever the target's other scans did. Findings and
+    marks are the target's either way."""
     has_functions = (
         db.scalar(select(CatalogFunction.id).where(CatalogFunction.target_id == target.id).limit(1))
         is not None
@@ -635,7 +644,7 @@ def status_for(db: Session, target: Target, lang: str = "en") -> list[dict[str, 
     items = items_for(target, has_functions)
     if not items:
         return []
-    scans = _scans(db, target)
+    scans = _scans(db, target, pentest_id)
     findings = db.scalars(select(Finding).where(Finding.target_id == target.id)).all()
     latest = latest_scans(db, {target.id})
     apk = ApkScope(db, {f.target_id for f in findings if f.engine == ScanEngine.APK})

@@ -39,6 +39,7 @@ from app.reporting.i18n import (
     closure_summary,
     confirmed_count,
     method_text,
+    round_line,
     sev_label,
     status_label,
     t,
@@ -997,6 +998,13 @@ def _methodology_tables(ctx: _Ctx, dataset: dict) -> None:
             mono=True,
             colour=MUTED,
         )
+        for entry in target.get("rounds") or []:
+            _run(
+                _body(doc, after=3),
+                round_line(lang, entry, _fmt_dt(entry["at"])),
+                size=8,
+                colour=MUTED,
+            )
         table = _table(doc, [1500, 3250, 1650, 3500])
         head = _row(table, header=True, height=20)
         for cell, key in zip(head, ("mth.id", "mth.case", "mth.status", "mth.basis"), strict=True):

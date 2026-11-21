@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from app.enums import (
     BASELINE_TEST_CLASSES,
@@ -341,6 +342,11 @@ class ScanPlan:
     # Approved input tests (app/scanning/input_tests.py): the forms, and the
     # tests each of their fields is sent; those the plan cannot run, and why.
     input_tests: dict = field(default_factory=dict)
+    # Pages an earlier round of a pentest was served, which the destructive
+    # classes of this plan are given beside the base address: ``{"url",
+    # "path", "params"}`` each. Empty for a plan that crawls (it finds its
+    # own) and for one that attacks nothing.
+    pages: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -370,6 +376,7 @@ class ScanPlan:
             **({"ports": self.ports} if self.ports else {}),
             **({"network": self.network} if self.network else {}),
             **({"input_tests": self.input_tests} if self.input_tests else {}),
+            **({"pages": self.pages} if self.pages else {}),
         }
 
 
@@ -441,6 +448,8 @@ def build_plan(
     render_available: bool = False,
     input_test_plan: dict | None = None,
     attack_classes: bool = True,
+    attack_only: list[DestructiveClass] | None = None,
+    pages: list[dict] | None = None,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -467,7 +476,11 @@ def build_plan(
     ``destructive`` plan. ``attack_classes`` False keeps the destructive
     classes out of a ``destructive`` plan: it is authorized for
     state-changing requests (an input-test plan's POST forms) and attacks
-    nothing."""
+    nothing. ``attack_only`` narrows the classes of a ``destructive`` plan to
+    those named (a round of a pentest holds the classes that were chosen for
+    it); it adds none. ``pages`` are pages an earlier round was served, which
+    the classes are given beside the base address — the target's own only,
+    and only for a plan that attacks and does not crawl."""
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
@@ -542,6 +555,14 @@ def build_plan(
     # here when the caller has already verified the two-key authorization.
     destructive_classes = (
         destructive_checks.planned(bool(scoped)) if destructive and attack_classes else []
+    )
+    if attack_only is not None:
+        destructive_classes = [d for d in destructive_classes if d in attack_only]
+    # Pages to go back to: for the classes, where no crawl finds them anew.
+    given_pages = (
+        _own_pages(target, pages, cfg.crawl_max_pages)
+        if destructive_classes and not run_crawl
+        else []
     )
     if destructive:
         method_note = (
@@ -775,15 +796,17 @@ def build_plan(
             # Each class is given every address the run looks at. They read
             # each page once between them; beyond that a class is bounded for
             # the whole run, however many pages there are.
-            pages = 1 + len(scoped) + (cfg.crawl_max_pages if run_crawl else 0)
+            attacked = (
+                1 + len(scoped) + (cfg.crawl_max_pages if run_crawl else 0) + len(given_pages)
+            )
             signed_in = getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE)
-            attack = attacks.page_reads(pages, signed_in) + sum(
+            attack = attacks.page_reads(attacked, signed_in) + sum(
                 destructive_checks.request_bound(d, scoped=bool(scoped)) for d in runnable
             )
             notes.append(
                 f"Destructive: {len(runnable)} authorized attack class(es) — "
                 + ", ".join(d.value.replace("_", " ") for d in runnable)
-                + f" — on {pages} address(es), at most {attack:,} request(s)"
+                + f" — on {attacked} address(es), at most {attack:,} request(s)"
             )
             # What the reviewer approves beside the traffic: what the attacks
             # do to the target, class by class.
@@ -811,6 +834,15 @@ def build_plan(
                     "and in their query parameters, a sign-in among the others with the default "
                     "passwords; the other functions that write (POST, PUT, PATCH, DELETE) are "
                     "not sent at all"
+                )
+            if given_pages:
+                shown = ", ".join(str(p["path"]) for p in given_pages[:6])
+                notes.append(
+                    f"Destructive: {len(given_pages)} page(s) an earlier round of this pentest "
+                    "was served are attacked beside the base address, each asked for as that "
+                    f"round's crawl asked for it, query included ({shown}"
+                    + (", …" if len(given_pages) > 6 else "")
+                    + "). Nothing is crawled in this round"
                 )
             est += attack
         if stubs:
@@ -917,7 +949,39 @@ def build_plan(
         crawl_render=run_render,
         ports=list(port_list) if port_scan else [],
         input_tests=input_plan if (run_inputs or input_left_out) else {},
+        pages=given_pages,
     )
+
+
+def _own_pages(target: Target, pages: list[dict] | None, cap: int) -> list[dict]:
+    """``pages`` as a plan carries them: those of the target's own origin,
+    each once, ``cap`` at most. Whatever else is in the list is left out —
+    the scan's transport would refuse another origin anyway, and a plan
+    should not show what will not be asked."""
+    base = urlsplit(target.base_url)
+    origin = (base.scheme.lower(), (base.hostname or "").lower(), base.port)
+    kept: list[dict] = []
+    seen: set[str] = set()
+    for page in pages or []:
+        if not isinstance(page, dict):
+            continue
+        url = str(page.get("url") or "")
+        parts = urlsplit(url)
+        if (parts.scheme.lower(), (parts.hostname or "").lower(), parts.port) != origin:
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        kept.append(
+            {
+                "url": url,
+                "path": parts.path or "/",
+                "params": [str(n) for n in page.get("params") or [] if isinstance(n, str)][:20],
+            }
+        )
+        if len(kept) >= max(1, cap):
+            break
+    return kept
 
 
 # What a port scan does to a port, said the same way wherever a plan has one.

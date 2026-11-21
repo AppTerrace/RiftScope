@@ -19,6 +19,9 @@ class AgentKind(StrEnum):
     # The inputs a scan found, each given a purpose and the validation tests
     # of the catalog to send it (app/scanning/input_tests.py).
     INPUT_TESTS = "input_tests"
+    # The next round of a pentest: which families of tests, on which pages
+    # and forms (app/ai/agents/rounds.py).
+    ROUND_DESIGNER = "round_designer"
 
 
 class ProposalStatus(StrEnum):

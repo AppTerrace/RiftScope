@@ -35,6 +35,7 @@ from app.reporting.i18n import (
     closure_summary,
     confirmed_count,
     method_text,
+    round_line,
     sev_label,
     status_label,
     t,
@@ -859,9 +860,13 @@ def _methodology(dataset: dict, lang: str, num: str) -> str:
             finding=n["finding"],
             open=n["not_tested"] + n["person"] + n["incomplete"],
         )
+        rounds = "".join(
+            f'<p class="note">{_e(round_line(lang, r, _fmt_dt(r["at"])))}</p>'
+            for r in target.get("rounds") or []
+        )
         cards += (
             f'<div class="card cmp"><div class="card-h"><h3>{_e(target["hostname"])}</h3>'
-            f'<span class="small">{_e(line)}</span></div>'
+            f'<span class="small">{_e(line)}</span></div>{rounds}'
             f'<div class="tw"><table class="tbl"><thead><tr>{head}</tr></thead>'
             f"<tbody>{rows}</tbody></table></div></div>"
         )

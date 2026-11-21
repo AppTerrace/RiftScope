@@ -582,6 +582,9 @@ class ScanOut(BaseModel):
     timeline: list[dict] = Field(default_factory=list)
     # Which executor claimed the run ("api", or a worker's id).
     claimed_by: str | None = None
+    # A round of a pentest: which pentest, and which round of it.
+    pentest_id: _uuid.UUID | None = None
+    round: int | None = None
 
 
 class ScanRowOut(ScanOut):
@@ -1574,6 +1577,15 @@ class AiPromoteIn(BaseModel):
 
 
 class AiRejectIn(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+class AiApproveAndStartIn(BaseModel):
+    """Approve a proposal and the scan plan it makes, in one step. The digest
+    names the plan the person read (``GET /ai/proposals/{id}/plan``): a plan
+    that is not that one is not started."""
+
+    plan_digest: str = Field(min_length=64, max_length=64, pattern="^[0-9a-f]{64}$")
     note: str = Field(default="", max_length=2000)
 
 

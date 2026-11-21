@@ -410,6 +410,19 @@ class Scan(TimestampMixin, Base):
     # "truncated": bool}``. NULL for a run that did not crawl. It can be a few
     # hundred entries, and is read by few: loaded only when asked for.
     inputs: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # A round of a pentest (app/pentests.py): which pentest, and which round
+    # of it. NULL for a scan that is nobody's round.
+    pentest_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("pentests.id", ondelete="SET NULL", name="fk_scans_pentest_id"),
+        nullable=True,
+        index=True,
+    )
+    round: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The pages a run's crawl fetched, each as it was asked for (query
+    # included), with its answer and the parameters read off it:
+    # ``{"pages": [{"url", "path", "status", "params"}]}``. What a later round
+    # goes back to. NULL for a run that did not crawl; loaded only when asked.
+    site_map: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
 
     target: Mapped[Target] = relationship(lazy="joined")
 
@@ -1347,6 +1360,47 @@ class MethodologyMark(TimestampMixin, Base):
     )
 
     marker: Mapped["User | None"] = relationship(lazy="joined")
+
+
+class Pentest(TimestampMixin, Base):
+    """A pentest of one target: a chain of scans, its rounds
+    (``Scan.pentest_id``, ``Scan.round``). The first round looks at the
+    target; each later one is designed from what the earlier ones found, and
+    is approved by a person like any scan. A target has one open at a time."""
+
+    __tablename__ = "pentests"
+    __table_args__ = (
+        CheckConstraint("status IN ('open', 'closed')", name="ck_pentest_status"),
+        Index(
+            "uq_pentests_open_target",
+            "target_id",
+            unique=True,
+            postgresql_where=text("status = 'open'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="open", server_default="open"
+    )
+    started_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    closed_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What whoever closed it had to say: what was left for a person, or why
+    # it ends here.
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+
+    target: Mapped[Target] = relationship(lazy="joined")
 
 
 class FindingIssueLink(TimestampMixin, Base):

@@ -374,6 +374,9 @@ class ScanOutcome:
     # The input inventory of a run that crawled (app/scanning/inputs.py); None
     # for a run that did not.
     inputs: dict | None = None
+    # The pages a crawl fetched, as it asked for them; None for a run that
+    # did not crawl.
+    site_map: dict | None = None
     # New findings a false-positive rule marked, and new High or Critical ones
     # a rule matched but left open for a person (app/suppressions.py).
     findings_suppressed: int = 0
@@ -1388,6 +1391,12 @@ def _run_scan(
             )
         for page in crawler.checkable() if crawler is not None else ():
             yield page.url, None
+        # …and, in a round of a pentest that does not crawl, the pages an
+        # earlier round was served (the plan's own list, vetted when it was
+        # made; the transport refuses what is not the target's all the same).
+        for page in scan.plan.get("pages") or [] if crawler is None else ():
+            if isinstance(page, dict) and isinstance(page.get("url"), str):
+                yield page["url"], None
 
     # The functions a scoped scan attacks as an API's (scanning/api_attacks.py).
     api_functions = api_attacks.functions_of(scoped)
@@ -1903,7 +1912,22 @@ def _run_scan(
         audit_events=stored.audit_events,
         # What a crawl found to fill in — also of one that was cut short.
         inputs=_storable(crawler.inputs.as_document()) if crawler is not None else None,
+        site_map=_storable(_site_map(crawler)) if crawler is not None else None,
     )
+
+
+def _site_map(crawler: Crawler) -> dict:
+    """The pages a crawl fetched, each as it was asked for: what a later
+    round of a pentest goes back to. A crawl keeps a page by its path; the
+    address it was first linked by — its query included — is what the checks
+    asked, and is what is kept here."""
+    return {
+        "pages": [
+            {"url": p.url, "path": p.path, "status": p.status, "params": list(p.params)}
+            for p in crawler.pages.values()
+            if p.fetched
+        ]
+    }
 
 
 # A human closed these as fixed; seeing the issue again is a regression.
@@ -2477,6 +2501,8 @@ def execute(
     scan.engines = outcome.engines
     if outcome.inputs is not None:
         scan.inputs = outcome.inputs
+    if outcome.site_map is not None:
+        scan.site_map = outcome.site_map
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
     scan.timeline = outcome.timeline

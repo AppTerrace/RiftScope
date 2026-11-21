@@ -264,6 +264,10 @@ HUMAN_ONLY = {
     ("POST", "/api/projects/{project_id}/verify/letter/{document_id}/approve"),
     ("POST", "/api/ai/proposals/{proposal_id}/approve"),
     ("POST", "/api/ai/proposals/{proposal_id}/reject"),
+    # Approves a proposal and the plan it makes, in one step.
+    ("POST", "/api/ai/proposals/{proposal_id}/approve-and-start"),
+    # Not an approval, but a statement that an assessment is over.
+    ("POST", "/api/pentests/{pentest_id}/close"),
     ("POST", "/api/findings/{finding_id}/risk-accept"),
     ("POST", "/api/projects/{project_id}/destructive-authorization"),
     ("POST", "/api/system/resume"),

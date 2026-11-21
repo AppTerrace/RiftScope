@@ -328,6 +328,38 @@ _STRINGS: dict[str, dict[str, str]] = {
     "mth.by_hand": {"en": "By hand: {who}", "id": "Manual: {who}"},
     "mth.findings": {"en": "Findings: {refs}", "id": "Temuan: {refs}"},
     "mth.left": {"en": "For a person: {text}", "id": "Untuk orang: {text}"},
+    # A pentest's rounds (app/pentests.py), in the coverage appendix.
+    "mth.round": {
+        "en": "Round {n} — {date}: {families}. Approved by {who}.",
+        "id": "Putaran {n} — {date}: {families}. Disetujui oleh {who}.",
+    },
+    "mth.round_destructive": {
+        "en": " State-changing requests were authorized for it.",
+        "id": " Permintaan yang mengubah keadaan diotorisasi untuk putaran ini.",
+    },
+    "method.rounds": {
+        "en": " Where a target was assessed as a pentest, the work ran in rounds: each was "
+        "designed from the results of those before it and approved by a person before it ran. "
+        "The test coverage appendix lists them.",
+        "id": " Bila sebuah target dinilai sebagai pentest, pekerjaan berjalan dalam putaran: "
+        "setiap putaran dirancang dari hasil putaran sebelumnya dan disetujui oleh seseorang "
+        "sebelum dijalankan. Lampiran cakupan pengujian mencantumkannya.",
+    },
+    # The families of tests a round holds (app/scanning/families.py).
+    "fam.recon": {"en": "reconnaissance", "id": "pengintaian"},
+    "fam.enumeration": {
+        "en": "directories and sensitive files",
+        "id": "direktori dan berkas sensitif",
+    },
+    "fam.network_services": {"en": "network services", "id": "layanan jaringan"},
+    "fam.input_tests": {"en": "input tests", "id": "uji masukan"},
+    "fam.active_sql_injection": {"en": "SQL injection", "id": "injeksi SQL"},
+    "fam.command_injection": {"en": "command injection", "id": "injeksi perintah"},
+    "fam.brute_force": {"en": "default passwords", "id": "kata sandi bawaan"},
+    "fam.file_upload_abuse": {"en": "file upload", "id": "unggah berkas"},
+    "fam.api_access_control": {"en": "API access control", "id": "kontrol akses API"},
+    "fam.nuclei": {"en": "Nuclei templates", "id": "templat Nuclei"},
+    "fam.zap": {"en": "ZAP passive scan", "id": "pemindaian pasif ZAP"},
     "mth.summary": {
         "en": "{tested} tested · {partly} partly · {finding} with findings · {open} not tested",
         "id": "{tested} diuji · {partly} sebagian · {finding} dengan temuan · {open} belum diuji",
@@ -648,7 +680,28 @@ def method_text(dataset: dict, lang: str) -> str:
     is said only of a report none of whose scans carried the destructive
     authorization."""
     destructive = (dataset.get("coverage") or {}).get("destructive")
-    return t(lang, "method.text_destructive" if destructive else "method.text")
+    text = t(lang, "method.text_destructive" if destructive else "method.text")
+    if any(m.get("rounds") for m in dataset.get("methodology") or []):
+        text += t(lang, "method.rounds")
+    return text
+
+
+def round_line(lang: str, entry: dict, when: str) -> str:
+    """One round of a pentest, as the coverage appendix says it. ``when`` is
+    its date as the document writes dates."""
+    ran = ", ".join(
+        t(lang, f"fam.{key}") if f"fam.{key}" in _STRINGS else key.replace("_", " ")
+        for key in entry.get("families") or []
+    )
+    line = t(
+        lang,
+        "mth.round",
+        n=entry.get("round") or "—",
+        date=when or "—",
+        families=ran or "—",
+        who=entry.get("approved_by") or "—",
+    )
+    return line + (t(lang, "mth.round_destructive") if entry.get("destructive") else "")
 
 
 def sev_label(lang: str, severity: str) -> str:

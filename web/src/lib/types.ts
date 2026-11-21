@@ -362,6 +362,9 @@ export interface Scan {
   stop_requested?: boolean;
   /** The schedule that created this run under its standing approval, if any. */
   schedule_id?: string | null;
+  /** A round of a pentest: which pentest, and which round of it. */
+  pentest_id?: string | null;
+  round?: number | null;
   /** What changed against the target's previous completed scan (completed runs). */
   summary?: import("./types_scans").ScanSummary | null;
   /** The stages the run went through, once it has ended (absent on older runs). */

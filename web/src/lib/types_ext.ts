@@ -291,7 +291,8 @@ export type AgentKind =
   | "remediation"
   | "apk_review"
   | "compliance"
-  | "input_tests";
+  | "input_tests"
+  | "round_designer";
 export type ProposalStatus = "pending" | "applied" | "approved" | "rejected";
 
 export interface AiStatus {
@@ -602,4 +603,98 @@ export interface MethodologyMatrix {
   frameworks: Record<string, string>;
   summary: Record<MethodologyStatus | "total", number>;
   items: MethodologyItem[];
+}
+
+/* ── Pentests: a target's chain of scans, its rounds ───────────────────── */
+
+/** One round of a pentest: a scan, with the families of tests its plan holds. */
+export interface PentestRound {
+  scan_id: string;
+  round: number | null;
+  status: string;
+  families: { key: string; title: string }[];
+  destructive: boolean;
+  estimated_requests: number;
+  requests_made: number;
+  findings_total: number;
+  findings_new: number;
+  partial_reason: string;
+  requested_by_name: string;
+  approved_by_name: string;
+  created_at: string | null;
+  approved_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+/** A family of tests a round can hold, and how far the pentest has taken it. */
+export interface PentestFamily {
+  key: string;
+  title: string;
+  /** What it does, and what that does to the target. */
+  does: string;
+  effects: string;
+  /** Sends state-changing requests: needs the destructive authorization. */
+  both_keys: boolean;
+  available: boolean;
+  /** Why it cannot run for this target now; empty when it can. */
+  reason: string;
+  tries: number;
+  done: boolean;
+  last_round: number | null;
+  last_detail: string;
+  findings: number;
+  /** What the built-in proposer would put into the next round. */
+  suggested: boolean;
+}
+
+export interface Pentest {
+  id: string;
+  target_id: string;
+  status: "open" | "closed";
+  note: string;
+  started_by_name: string;
+  closed_by_name: string;
+  created_at: string | null;
+  closed_at: string | null;
+  rounds: PentestRound[];
+  /* For the open one only. */
+  families?: PentestFamily[];
+  waiting_round?: number | null;
+  next_round?: number;
+  /** Why no round can be planned now; empty when one can. */
+  blocked?: string;
+  proposal?: { id: string; title: string; summary: string } | null;
+  pages_found?: number;
+  forms_found?: number;
+}
+
+/** The plan a round proposal would make, as things stand now: what a person
+ *  reads before approving and starting it in one step. */
+export interface RoundPlanPreview {
+  proposal_id: string;
+  /** Handed back with "approve and start": the plan made then must match. */
+  digest: string;
+  round: number;
+  destructive: boolean;
+  families: { key: string; title: string }[];
+  left_out: string[];
+  plan: {
+    test_classes: string[];
+    destructive_classes: string[];
+    notes: string[];
+    estimated_requests: number;
+    rate_per_second: number;
+  };
+  /** The approval policy asks for a second person: this user can approve the
+   *  proposal, and the round then waits for someone else. */
+  second_person: boolean;
+}
+
+export interface RoundStartResult {
+  proposal: AiProposal;
+  scan_id: string | null;
+  started: boolean;
+  /** Why the round was planned but not started; empty when it started. */
+  detail: string;
 }

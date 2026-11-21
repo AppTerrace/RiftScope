@@ -10,6 +10,7 @@ the code; each section names the file it is drawn from.
 - [4. Who talks to whom](#4-who-talks-to-whom)
 - [5. Watching it](#5-watching-it)
 - [6. What ends a run early, and what it keeps](#6-what-ends-a-run-early-and-what-it-keeps)
+- [7. Rounds: a pentest as a chain of scans](#7-rounds-a-pentest-as-a-chain-of-scans)
 
 ## 1. Lifecycle: the states of a scan
 
@@ -387,3 +388,46 @@ curl -fsS -H "Authorization: Bearer $RS_TOKEN" \
 
 A partial or interrupted scan never makes earlier findings count as "no longer
 observed": coverage marks which checks did not run to their end.
+
+## 7. Rounds: a pentest as a chain of scans
+
+`api/app/pentests.py`, `api/app/scanning/families.py`, `api/app/ai/agents/rounds.py`,
+`api/app/scanning/approval.py`
+
+A pentest of a target is scans run one after another, each designed from what
+the ones before it found. Every round is a scan of sections 1 to 6: nothing
+below adds a way to send anything, and nothing below approves anything.
+
+```mermaid
+flowchart TD
+    start([Start pentest]) --> r1[Round 1 is planned:<br/>a reconnaissance]
+    r1 --> wait{{A human approves<br/>the plan}}
+    wait --> run[The scan runs<br/>sections 2 to 6]
+    run --> kept[Kept for the next round:<br/>pages as they were asked for,<br/>the input inventory, coverage]
+    kept --> left{A family that can run<br/>and is not done?}
+    left -- no --> person[What remains is a person's:<br/>the coverage matrix lists it]
+    person --> close([A human closes the pentest])
+    left -- yes --> design[The next round is chosen<br/>from the fixed list:<br/>by the round designer, or by hand]
+    design --> proposal{{A human reads the plan<br/>the proposal makes}}
+    proposal --> wait
+```
+
+| Step | Who | What holds it |
+|---|---|---|
+| Start | a user with `scans:run` | the gate, the kill switch, the license; one open pentest a target |
+| Design | the round designer (`ai:propose` asks it), or a user with `scans:run` by hand | only families of `scanning/families.py`; only pages and forms the engine's own crawl found; a family that cannot run is left out with its reason |
+| Read the plan | whoever may propose | a dry run: plans nothing, writes nothing, sends nothing; answers with the plan's digest |
+| Approve the proposal | a human with `ai:approve` and `scans:run` | the proposal still describes the pentest (no round since); the gate; the license |
+| Approve the plan | a human — in the same step where they hold both permissions and hand back the digest of the plan they read, otherwise as section 1 | everything of section 1's *Approve*, four-eyes policy included: whoever approved the proposal planned the round, so a second person approves its plan where the policy asks for one |
+
+What a later round goes back to is the engine's own record. A crawl keeps
+each page it fetched as it asked for it — `/item?id=5`, not `/item` — and a
+round that does not crawl hands those pages to its destructive classes beside
+the base address. The plan lists them; the scan's transport checks each
+request as it checks any other (section 3).
+
+How far a family has been taken is read from the rounds: *done* when every
+check, class or engine of it that a round planned recorded that it ran to the
+end; *cut short* otherwise, with what the run said. The built-in proposer
+puts a family into a round while it is not done and has been tried fewer than
+twice, and proposes nothing when none is left.

@@ -11,20 +11,24 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from app import entitlements
+from app import entitlements, pentests
 from app.ai import service
 from app.ai.agents import REGISTRY, AgentError
 from app.ai.agents.remediation import GuideExists
+from app.ai.agents.rounds import RoundDesignerAgent
 from app.ai.providers import AiConfigError, AiDisabled, ProviderError
 from app.ai.types import AgentKind, ProposalStatus
 from app.config import get_settings
-from app.deps import DbSession, HumanOnly, require
-from app.models import AiProposal, User
+from app.deps import DbSession, HumanOnly, client_ip, require
+from app.models import AiProposal, Scan, User
 from app.rbac import Permission, has_permission
+from app.scanning import approval, plan_basis
+from app.scanning import settings as scan_settings
 from app.schemas import (
     AiAgentOut,
+    AiApproveAndStartIn,
     AiBatchEligibleOut,
     AiBatchIn,
     AiBatchOut,
@@ -230,6 +234,107 @@ def approve_proposal(proposal_id: uuid.UUID, actor: Approver, db: DbSession) -> 
     except AgentError as e:
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
     return _out(proposal)
+
+
+def _round_proposal(db: DbSession, proposal_id: uuid.UUID) -> tuple[AiProposal, RoundDesignerAgent]:
+    proposal = service.get(db, proposal_id)
+    if proposal is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Proposal not found")
+    agent = REGISTRY[AgentKind(proposal.agent)]
+    if not isinstance(agent, RoundDesignerAgent):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Only the proposal of a pentest's round plans a scan that can be read first",
+        )
+    return proposal, agent
+
+
+@router.get("/proposals/{proposal_id}/plan")
+def proposal_plan(proposal_id: uuid.UUID, user: Proposer, db: DbSession) -> dict:
+    """The scan plan approving this proposal would make, as things stand now
+    — what a person reads before deciding. Plans nothing, writes nothing,
+    sends nothing. ``digest`` names this plan: handed back with
+    ``approve-and-start``, it holds that step to what was read here."""
+    proposal, agent = _round_proposal(db, proposal_id)
+    try:
+        service.assert_fresh(db, proposal)
+        pentest, made = agent.round_plan(db, proposal)
+    except AgentError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    document = made.document(db, pentest.target)
+    shown = {k: v for k, v in document.items() if k != plan_basis.KEY}
+    return {
+        "proposal_id": str(proposal.id),
+        "digest": pentests.digest(document, made.destructive),
+        "round": pentests.next_round(db, pentest.id),
+        "destructive": made.destructive,
+        "families": [{"key": f.key, "title": f.title} for f in made.families],
+        "left_out": made.left_out,
+        "plan": shown,
+        # Whoever approves the proposal is who planned the round: where the
+        # policy asks for two people, the plan then waits for another.
+        "second_person": bool(
+            made.plan.second_approver_required
+            or scan_settings.load(db).needs_second_approver(destructive=made.destructive)
+        ),
+    }
+
+
+@router.post("/proposals/{proposal_id}/approve-and-start", dependencies=[HumanOnly])
+def approve_and_start(
+    proposal_id: uuid.UUID,
+    body: AiApproveAndStartIn,
+    actor: Approver,
+    db: DbSession,
+    request: Request,
+) -> dict:
+    """Approve a round's proposal and the scan plan it makes, in one step.
+
+    Two decisions, each held to its own rules and each recorded as itself:
+    the proposal (``ai:approve``), and the plan (``scans:run``, the gate, the
+    license, the destructive grant, the approval policy). The plan made here
+    must be the one that was read: with another digest nothing is approved.
+    Where the policy asks for a second person, the proposal is approved and
+    its plan waits for them — ``started`` is false and ``detail`` says why."""
+    proposal, agent = _round_proposal(db, proposal_id)
+    if not has_permission(actor.role, agent.apply_permission):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"Approving this proposal requires {agent.apply_permission.value}",
+        )
+
+    def same_plan(ref: str) -> None:
+        scan = db.get(Scan, uuid.UUID(ref.split(":", 1)[1]))
+        if scan is None or pentests.digest(scan.plan, scan.destructive) != body.plan_digest:
+            raise AgentError(
+                "the plan this proposal makes has changed since it was read: read it "
+                "again before approving it"
+            )
+
+    try:
+        proposal = service.approve(db, proposal, actor, before_commit=same_plan)
+    except AgentError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+    scan = db.get(Scan, uuid.UUID(proposal.apply_ref.split(":", 1)[1]))
+    if scan is None:  # gone between the two decisions, with its target
+        raise HTTPException(status.HTTP_409_CONFLICT, "The round's scan no longer exists")
+    started, detail = True, ""
+    try:
+        approval.approve(db, scan, actor, note=body.note, ip=client_ip(request))
+    except (approval.Refused, HTTPException) as e:
+        # The proposal is approved and its plan stands; what kept the plan
+        # from starting is said, not raised — the first decision was made.
+        started = False
+        said = e.detail
+        detail = str(said.get("message") if isinstance(said, dict) else said)
+        if isinstance(said, dict) and said.get("reasons"):
+            detail += ": " + "; ".join(str(r) for r in said["reasons"])
+    return {
+        "proposal": _out(proposal),
+        "scan_id": str(scan.id),
+        "started": started,
+        "detail": detail,
+    }
 
 
 # Filing guidance in the shared library changes what every project reads: a
