@@ -42,6 +42,8 @@ from app.scanning import (
     session_checks,
     target_settings,
     xss_confirm,
+    zap,
+    zap_rules,
 )
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
@@ -340,6 +342,12 @@ class ScanPlan:
     nuclei_rate_limit: int = scan_settings.DEFAULTS.nuclei_rate_limit
     nuclei_timeout_seconds: int = scan_settings.DEFAULTS.nuclei_timeout_seconds
     zap_timeout_seconds: int = scan_settings.DEFAULTS.zap_timeout_seconds
+    # ZAP's active scan: whether this plan runs it, and — frozen with the
+    # plan — the rules it runs and whether the persistent-XSS ones are among
+    # them (app/scanning/zap_rules.py).
+    zap_active: bool = False
+    zap_active_stored_xss: bool = False
+    zap_active_rules: list[int] = field(default_factory=list)
     # Checks the intensity would run but Scan configuration has switched off.
     skipped_checks: list[TestClass] = field(default_factory=list)
     # True when the approval policy requires someone other than the requester.
@@ -382,6 +390,16 @@ class ScanPlan:
             "nuclei_rate_limit": self.nuclei_rate_limit,
             "nuclei_timeout_seconds": self.nuclei_timeout_seconds,
             "zap_timeout_seconds": self.zap_timeout_seconds,
+            # Only where it is so: a plan without it reads as it always has.
+            **(
+                {
+                    "zap_active": True,
+                    "zap_active_stored_xss": self.zap_active_stored_xss,
+                    "zap_active_rules": self.zap_active_rules,
+                }
+                if self.zap_active
+                else {}
+            ),
             "skipped_checks": [t.value for t in self.skipped_checks],
             "second_approver_required": self.second_approver_required,
             "crawl": self.crawl,
@@ -397,6 +415,45 @@ class ScanPlan:
             **({"pages": self.pages} if self.pages else {}),
             **({"accounts": self.accounts} if self.accounts else {}),
         }
+
+
+def _zap_active_notes(cfg: ScanSettings, rate: float) -> list[str]:
+    """What a reviewer is told about a plan in which ZAP attacks."""
+    zap_rate = max(1, math.floor(rate))
+    rules = zap_rules.enabled(cfg.zap_active_stored_xss)
+    never = len(zap_rules.NEVER)
+    return [
+        "ZAP: an ACTIVE scan — ZAP sends attack requests. It attacks what this plan hands "
+        "it and nothing it finds by itself: its spider does not run; each page of the run, "
+        "each form and link of those pages as a browser would send it, and each approved "
+        f"function is requested once (up to {zap.MAX_SEEDS}), and ZAP then writes its attack "
+        "values into the parameters of exactly those requests — of the address and of the "
+        "body, not of the path, a header or a cookie. A login, a form that sends a file, a "
+        "logout and anything named for what sending it does (delete, cancel, pay) are not "
+        "handed over, by the rules the built-in attack classes keep. A form sent by POST is "
+        "sent many times over, each time doing what it does: what it creates stays. "
+        f"At most {zap_rate} request(s)/second for at most "
+        f"{format_duration(cfg.zap_active_timeout_seconds)}; its requests are not counted "
+        "against this plan's request budget",
+        f"ZAP: only vetted rules run — {len(rules)} of them, by id: "
+        + ", ".join(str(r.id) for r in rules)
+        + ". Every other rule of the installed ZAP is switched off, so one a newer ZAP adds "
+        f"does not run until it is vetted. {never} rule(s) never run whatever is switched "
+        "on: those that try to exhaust or crash the target, read memory out of it, send "
+        "DELETE or PUT, upload files, or need a service outside the target. "
+        + (
+            "Persistent cross-site scripting IS among the rules of this plan (switched on in "
+            "Scan configuration): it writes script text into whatever the target keeps, and "
+            "that stays there"
+            if cfg.zap_active_stored_xss
+            else "Persistent cross-site scripting is not among them: it leaves script text "
+            "on the target, and is off unless an Admin switches it on in Scan configuration"
+        ),
+        "ZAP: inside HTTPS the scope proxy sees which host ZAP talks to, not which path — "
+        "the excluded paths and the list of what to attack bind ZAP through its own "
+        "configuration, not through the proxy. The host, the port, the window and the "
+        "kill switch are held by the proxy as for everything else",
+    ]
 
 
 def _zap_notes(
@@ -460,6 +517,7 @@ def build_plan(
     crawl: bool = False,
     use_zap: bool = False,
     zap_available: bool = False,
+    zap_active: bool = False,
     port_scan: bool = False,
     ports: tuple[int, ...] | None = None,
     oob_available: bool = False,
@@ -534,6 +592,10 @@ def build_plan(
     run_nuclei = use_nuclei and nuclei_available
     # ZAP likewise: only when asked for and installed.
     run_zap = use_zap and zap_available
+    # ZAP attacks only in a scan that may send what an attack sends: both
+    # keys. Asked for without them, ZAP reads passively — the caller has
+    # refused the request before it got here; this is the second lock.
+    run_zap_active = run_zap and zap_active and destructive
     floor = _PROFILE_FLOOR[profile]
     scoped = scoped_endpoints or []
     # A Focus scan stays on the functions a human approved; a crawl would widen it.
@@ -608,7 +670,8 @@ def build_plan(
     # Pages to go back to: for the classes, where no crawl finds them anew.
     given_pages = (
         _own_pages(target, pages, cfg.crawl_max_pages)
-        if destructive_classes and not run_crawl
+        # …and for ZAP, where it attacks: what it is handed is read off them.
+        if (destructive_classes or run_zap_active) and not run_crawl
         else []
     )
     if destructive:
@@ -1074,7 +1137,10 @@ def build_plan(
                 "paths must not be requested under any circumstances"
             )
         est += nuclei_rate * limit
-    if run_zap:
+    if run_zap_active:
+        notes.extend(_zap_active_notes(cfg, rate))
+        est += _ZAP_NOMINAL_REQUESTS
+    elif run_zap:
         notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
         est += _ZAP_NOMINAL_REQUESTS
     needs_second = cfg.needs_second_approver(destructive=destructive)
@@ -1094,7 +1160,14 @@ def build_plan(
         user_agent=cfg.user_agent,
         nuclei_rate_limit=nuclei_rate,
         nuclei_timeout_seconds=cfg.nuclei_timeout_seconds,
-        zap_timeout_seconds=cfg.zap_timeout_seconds,
+        zap_timeout_seconds=(
+            cfg.zap_active_timeout_seconds if run_zap_active else cfg.zap_timeout_seconds
+        ),
+        zap_active=run_zap_active,
+        zap_active_stored_xss=run_zap_active and cfg.zap_active_stored_xss,
+        zap_active_rules=(
+            [r.id for r in zap_rules.enabled(cfg.zap_active_stored_xss)] if run_zap_active else []
+        ),
         skipped_checks=skipped,
         second_approver_required=needs_second,
         crawl=run_crawl,

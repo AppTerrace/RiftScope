@@ -16,6 +16,8 @@ const SETTINGS = {
   nuclei_rate_limit: 20,
   nuclei_timeout_seconds: 3600,
   zap_timeout_seconds: 900,
+  zap_active_timeout_seconds: 1800,
+  zap_active_stored_xss: false,
   max_concurrent_scans: 2,
   crawl_max_pages: 30,
   crawl_max_depth: 2,

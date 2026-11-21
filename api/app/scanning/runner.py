@@ -70,6 +70,7 @@ from app.oast import session as oob_session
 from app.scanning import (
     active_probes,
     api_attacks,
+    attacks,
     checks,
     cve_feed,
     cvss4,
@@ -85,6 +86,7 @@ from app.scanning import (
     target_settings,
     wordlists,
     xss_confirm,
+    zap,
 )
 from app.scanning import changes as scan_changes
 from app.scanning import settings as scan_settings
@@ -101,7 +103,9 @@ from app.scanning.target_rate import limiter as target_limiter
 from app.scanning.transport import (
     ACTION_LINK_SKIPPED,
     TLS_LEGACY_VERSIONS,
+    EgressDenied,
     RequestBudgetExhausted,
+    RequestFailed,
     RequestRecord,
     ScanHalted,
     ScopedHttpClient,
@@ -477,6 +481,7 @@ def _run_engines(
     severity_floor: Severity | None = None,
     auth: object | None = None,
     results: dict | None = None,
+    zap_active: zap.Active | None = None,
 ) -> tuple[list, dict]:
     """``timeout`` and ``rate_limit`` are Nuclei's; ZAP has its own time limit,
     and keeps to the plan's own request rate. ``request_timeout`` and
@@ -541,6 +546,7 @@ def _run_engines(
                     result = engine.run(
                         base_url,
                         proxy.proxy_url,
+                        **({"active": zap_active} if tc == TestClass.ZAP and zap_active else {}),
                         templates_dir=nuclei_templates_dir,
                         timeout=zap_timeout if tc == TestClass.ZAP else timeout,
                         halt_check=halt_check,
@@ -885,6 +891,40 @@ def _engine_ran_fully(entry: dict) -> bool:
         and not entry.get("incomplete")
         and not coverage_gap(entry)
     )
+
+
+def _after_zap_attack(
+    entry: dict,
+    client: ScopedHttpClient,
+    session: AuthSession | None,
+    base_url: str,
+    left: list[str],
+    halted: Callable[[], bool],
+) -> None:
+    """What is said of an active ZAP scan beside what ZAP said itself: what
+    it was not handed, and — for a scan that signs in — whether the session
+    was still there when it was done. An attack can end a session (a value
+    written where the logout is, a lockout), and what ZAP attacked after
+    that, it attacked signed out: that is not the scan the plan described."""
+    said = [str(entry.get("detail") or "")]
+    if left:
+        said.append(
+            f"{len(left)} form(s) or link(s) named for what sending them does were not "
+            "handed to ZAP"
+        )
+    if session is not None and not halted():
+        before = client.relogins
+        with contextlib.suppress(EgressDenied, RequestFailed, RequestBudgetExhausted):
+            client.get(session.spec.logged_in_url or base_url)
+        if client.relogins > before or client.session_state == "lost":
+            why = (
+                "the scan's session did not survive ZAP's active scan: what ZAP attacked "
+                "after it ended, it attacked signed out"
+            )
+            said.append(why)
+            entry.setdefault("incomplete", why)
+            entry["partial"] = True
+    entry["detail"] = "; ".join(part for part in said if part)
 
 
 def _engine_partial_reason(name: str, entry: dict) -> str:
@@ -1639,12 +1679,29 @@ def _run_scan(
         # take an hour: nothing of the client's is left open on the target
         # meanwhile. (What follows them opens a connection again.)
         client.close()
+        zap_attack: zap.Active | None = None
+        zap_left: list[str] = []
+        if scan.plan.get("zap_active") and TestClass.ZAP in engine_classes and allow_destructive:
+            # What ZAP is handed to attack: the pages of this run and what
+            # each offers, by the rules the attack classes keep, and each
+            # approved function. Read by the scan's own client, now — ZAP
+            # itself finds nothing.
+            pages = [url for url, _fid in attack_pages()]
+            pages += engine_urls(target.base_url, scoped, tsettings.excluded_paths)
+            requests_to_attack, zap_left = attacks.requests_of(
+                client, list(dict.fromkeys(pages)), zap.MAX_SEEDS
+            )
+            zap_attack = zap.Active(
+                tuple(zap.Seed(m, u, b) for m, u, b in requests_to_attack),
+                stored_xss=bool(scan.plan.get("zap_active_stored_xss")),
+            )
         engine_raw, engines_report = _run_engines(
             engine_classes,
             target.base_url,
             ctx,
             nuclei_templates_dir,
             scan.id,
+            zap_active=zap_attack,
             # The target's extra headers reach the external engines too; the
             # session's credentials win over a header of the same name.
             auth_headers=_merge_headers(
@@ -1675,6 +1732,15 @@ def _run_scan(
         )
         for rf in engine_raw:
             raw_pairs.append((rf, None))
+        if zap_attack is not None and TestClass.ZAP.value in engines_report:
+            _after_zap_attack(
+                engines_report[TestClass.ZAP.value],
+                client,
+                auth_session,
+                target.base_url,
+                zap_left,
+                halted_now,
+            )
         if engine_classes and halted_now():
             # An engine stops itself when halted and returns what it had.
             raise ScanHalted("Scanning halted")

@@ -517,6 +517,10 @@ class ScanStartIn(BaseModel):
     # Opt in to ZAP's passive scan (its spider, then what ZAP reads in the
     # responses). Honored only when ZAP is installed; silently ignored otherwise.
     use_zap: bool = False
+    # ZAP attacks, with its vetted rules, the pages, forms and functions the
+    # run hands it — instead of reading passively. Needs ``use_zap`` and
+    # ``destructive`` (and the project's grant): refused otherwise.
+    zap_active: bool = False
     # Run only these built-in checks instead of the intensity's preset. Checks
     # switched off in Scan configuration are still not run.
     checks: list[TestClass] | None = None

@@ -519,6 +519,11 @@ export interface ScanPlan {
   nuclei_rate_limit?: number;
   nuclei_timeout_seconds?: number;
   zap_timeout_seconds?: number;
+  /** ZAP attacks in this plan (both keys): the rules it runs, by id, and
+   *  whether the persistent cross-site-scripting ones are among them. */
+  zap_active?: boolean;
+  zap_active_rules?: number[];
+  zap_active_stored_xss?: boolean;
   /** Checks the selection asked for but Scan configuration has switched off. */
   skipped_checks?: string[];
   /** The approval policy requires someone other than the requester. */

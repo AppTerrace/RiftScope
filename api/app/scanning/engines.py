@@ -43,7 +43,7 @@ import yaml
 from app import workdirs
 from app.config import get_settings
 from app.enums import Confidence, ScanEngine, Severity
-from app.scanning import nuclei_screen, zap
+from app.scanning import nuclei_screen, zap, zap_rules
 from app.scanning import settings as scan_settings
 from app.scanning.normalize import RawFinding, canonical_cves
 from app.scanning.policy import scope_ports
@@ -967,10 +967,24 @@ class ZapEngine(Engine):
         allow_unsafe_methods: bool = False,
         request_timeout: float | None = None,
         severity_floor: Severity | None = None,
+        active: zap.Active | None = None,
     ) -> EngineResult:
+        """``active`` makes the run an active scan (app/scanning/zap.py): only
+        with the destructive authorization — without it the scope proxy would
+        refuse every attack that is not a GET, and a scan that attacked half
+        of what it said is not one to run."""
         if not self.is_available():
             return EngineResult(
                 self.engine, False, [], "ZAP (zap.sh) is not installed on this host"
+            )
+        if active is not None and not allow_unsafe_methods:
+            return EngineResult(
+                self.engine,
+                True,
+                [],
+                "ZAP's active scan was not run: this scan does not carry the destructive "
+                "authorization",
+                incomplete="the active scan was not run",
             )
         settings = get_settings()
         # Scan configuration → Engine settings, frozen into the plan.
@@ -998,6 +1012,7 @@ class ZapEngine(Engine):
                         auth_headers=auth_headers,
                         excluded_paths=excluded_paths,
                         user_agent=user_agent,
+                        active=active,
                     ),
                     fh,
                     sort_keys=False,
@@ -1092,6 +1107,17 @@ class ZapEngine(Engine):
         elif proc.returncode == 1:
             # The plan reported an error, and still wrote a report.
             detail = f"zap exited with code 1: {zap.error_line(output)} — what it reported is kept"
+        elif active is not None:
+            seeds = len(zap.seed_requests(base_url, active, excluded_paths))
+            failed = min(zap.requests_failed(output), seeds)
+            detail = (
+                f"active scan of {seeds - failed} request(s) with "
+                f"{len(zap_rules.enabled(active.stored_xss))} vetted rule(s)"
+            )
+            if failed:
+                incomplete = f"{failed} of {seeds} requests to attack could not be made"
+            elif not seeds:
+                incomplete = "nothing to attack was handed over"
         elif scoped:
             # Only what was asked for and answered: not an address left out
             # for its path, and not one whose request failed.

@@ -124,3 +124,57 @@ describe("RunScanDialog · rendering the crawl's pages", () => {
     expect(bodies[0]).toMatchObject({ crawl: true, render: false });
   });
 });
+
+describe("RunScanDialog · ZAP's active scan", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is offered with ZAP, needs destructive testing switched on, and is asked for by name", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    stubApi((method, path, body) => {
+      if (method === "POST" && path === "/targets/t1/scans") {
+        bodies.push(body as Record<string, unknown>);
+        return apiError(409, "not planned in this test");
+      }
+      if (path === "/system/scan-state") return { scanning_halted: false, halted_at: null, halt_reason: "" };
+      if (path === "/system/scan-engines")
+        return { nuclei: { available: false, templates: false }, zap: { available: true } };
+      if (path === "/system/scan-presets") return [];
+      if (path === "/projects/p1") return { id: "p1", allow_destructive: true };
+      if (path === "/system/entitlements")
+        return {
+          edition: "enterprise",
+          state: "valid",
+          features: ["scan", "scan.zap", "scan.destructive", "scan.authenticated"],
+          needs: {},
+          limits: {},
+        };
+      return undefined;
+    });
+    renderApp(
+      <RunScanDialog
+        target={TARGET}
+        trigger={
+          <DialogTrigger asChild>
+            <Button>Run scan</Button>
+          </DialogTrigger>
+        }
+      />,
+      { permissions: ["scans:run", "scans:approve"] },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Run scan" }));
+    // Part of ZAP: not offered until ZAP is in the plan.
+    expect(screen.queryByRole("switch", { name: "Have ZAP attack (active scan)" })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("switch", { name: "Include ZAP passive scan" }));
+    const attack = await screen.findByRole("switch", { name: "Have ZAP attack (active scan)" });
+    // An attack needs the destructive authorization: held until it is switched on.
+    expect(attack).toBeDisabled();
+    expect(screen.getByText(/Needs destructive testing switched on below/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: "Include destructive checks" }));
+    expect(attack).toBeEnabled();
+    await userEvent.click(attack);
+    expect(screen.getByText(/nothing it finds by itself — with a vetted list of rules/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Build plan" }));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ use_zap: true, zap_active: true, destructive: true });
+  });
+});

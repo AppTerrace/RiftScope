@@ -63,6 +63,14 @@ class ScanSettings(BaseModel):
     # scan of what the spider fetched. The spider is given part of it, so that
     # ZAP normally ends by itself with a report; at the cap it is stopped.
     zap_timeout_seconds: int = Field(default=900, ge=180, le=86_400)
+    # Wall-clock cap on one ZAP *active* scan (app/scanning/zap.py): the
+    # requests it starts from, the attack, and the report. Longer than a
+    # passive run's: an attack sends many requests a parameter.
+    zap_active_timeout_seconds: int = Field(default=1800, ge=300, le=86_400)
+    # Whether an active scan runs ZAP's persistent cross-site-scripting rules,
+    # which write script text into whatever the target keeps — and leave it
+    # there (app/scanning/zap_rules.py). Off unless an Admin switches it on.
+    zap_active_stored_xss: bool = False
     # How many scans may run at once (and never two on one target). An approved
     # scan beyond that waits in the queue. Read by the dispatcher when it starts
     # a scan — unlike the values above it is not frozen into a plan.

@@ -572,3 +572,40 @@ sequenceDiagram
 | The session | the cookies of the target's own host and a bearer token its pages sent; verified by the logged-in check the scan's client then makes itself |
 | A recorded login | plain steps only, checked when it is saved; a step that runs script refuses it; typed secrets are placeholders |
 | Lost | the session is signed in to again, by a new browser, within the same bounds as a form login |
+
+## 11. ZAP, attacking
+
+`api/app/scanning/zap.py` (`Active`), `api/app/scanning/zap_rules.py`,
+`api/app/scanning/attacks.py` (`requests_of`), `api/app/scanning/runner.py`
+
+A passive ZAP run walks the site and reads. An active one — both keys — is a
+different plan for the same engine: nothing is walked, and what is attacked
+is decided before ZAP starts.
+
+```mermaid
+sequenceDiagram
+    participant R as Runner
+    participant C as The scan's one client
+    participant Z as ZAP (behind the scope proxy)
+    participant T as Target
+    R->>C: read the pages of this run (GET)
+    C->>T: each page, once
+    R->>R: one request per page, form and link — by the attack classes' rules
+    R->>Z: plan: those requests, the vetted rules, no spider
+    Z->>T: each handed request, once (requestor)
+    loop each vetted rule, each parameter
+        Z->>T: the request with an attack value in that parameter
+    end
+    Z-->>R: report: alerts per address and parameter
+    R->>C: the logged-in check, once more
+```
+
+| What | Holds |
+|---|---|
+| Whether ZAP attacks | the plan says (`zap_active`), and only a plan made with both keys can; the engine refuses an active run without the destructive authorization, and the scope proxy refuses a POST without it |
+| What ZAP attacks | the requests it is handed — no spider. A login, an upload, a logout, an excluded path and anything named for what it does are not among them |
+| Where a value is written | the parameters of an address and of a body; not the path, a header or a cookie |
+| Which rules | every rule off, then the vetted list on, by id, frozen into the plan; the "never" list is on no list that runs |
+| The host, the port, the window, the kill switch | the scope proxy's, as for a passive run. Inside HTTPS it sees the host, not the path: the list of what to attack and the excluded paths bind ZAP through its own plan |
+| A finding | per address and parameter, under the parameter's own name: the same fingerprint as a built-in class's finding of the same weakness there |
+| The session | asked about again when ZAP is done; lost, the run is partial and says why |

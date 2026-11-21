@@ -1484,6 +1484,63 @@ approved scan, a schedule) is checked again when it starts.
       every request the page makes, but a script that looks in its storage
       first may show its sign-in page instead.
 
+- **Full active scan** *(done)*: ZAP read what a site gives away; it can
+  now attack it — with both keys, and held to what the plan hands it.
+  - **Both keys, asked for by name**: **Have ZAP attack (active scan)**
+    under ZAP in the scan dialog (`zap_active`), offered only with
+    destructive testing switched on and the project's authorization for it;
+    asked for without them, the request is refused, not turned into a
+    passive scan. In a pentest it is a family of a round (*ZAP active
+    scan*). It needs the editions that carry ZAP and destructive testing.
+  - **ZAP attacks what the plan lists, not what it finds**
+    (`api/app/scanning/zap.py`, `Active`): its spider does not run. The
+    scan's own client reads the pages of the run — the base address, the
+    pages a crawl or an earlier round found, the approved functions — and
+    hands ZAP one request for each page and for each form and link a page
+    offers, as a browser would send it (150 at most). ZAP's active scanner
+    then writes its values into the parameters of exactly those requests:
+    of the address and of the body — not of the path, a header or a cookie,
+    where the session is. A login, a form that sends a file, a logout, an
+    excluded path and anything named for what sending it does are not
+    handed over: the rules the built-in attack classes keep
+    (`attacks.points_of`), kept in one place.
+  - **Only vetted rules run** (`api/app/scanning/zap_rules.py`): the policy
+    handed to ZAP switches every rule off and then switches on a list of
+    52, by id — injection into a parameter (SQL, NoSQL, commands, code,
+    templates, XPath, XXE, LDAP, CRLF), path traversal and file inclusion,
+    reflected cross-site scripting, redirects, a few known server flaws,
+    and read-only requests for what a server gives away. A rule a newer ZAP
+    adds does not run until it is on the list. **Never run**, whatever is
+    switched on: rules that try to exhaust or crash the target, read memory
+    out of it, send DELETE or PUT, upload files, or need a service outside
+    the target — each listed with why. **Off unless an Admin switches it
+    on** (Scan configuration → *Run ZAP's persistent cross-site-scripting
+    rules*): persistent XSS, which leaves script text on the target. The
+    switch and the list of ids are frozen into the plan, and the plan prints
+    them. The ids and names are those of ZAP's published alert list, not
+    written from memory.
+  - **Findings** of an active rule are filed per address and parameter,
+    under the parameter's own name, with what ZAP sent — so a weakness a
+    built-in class also found at the same place is the same finding, not a
+    second one. A passive rule stays one finding with the pages it fired on.
+  - **What the plan says**, before anyone approves: that ZAP attacks, what
+    it is handed and what is left out, that a form sent by POST is sent
+    many times and what it creates stays, the rules by id, whether
+    persistent XSS is among them, the rate and the time limit (*ZAP active
+    time limit*, 30 minutes by default) — and that inside HTTPS the scope
+    proxy sees which host ZAP talks to, not which path, so the excluded
+    paths bind ZAP through its own configuration.
+  - **Afterwards**: a scan that signs in asks its logged-in check once
+    more. A session that did not survive the attack is said, and the run is
+    not a whole one: what ZAP attacked after that, it attacked signed out.
+  - **Proven in CI, not here**: the plan's schema and the rule ids come
+    from ZAP's documentation, and the tests put a script in ZAP's place.
+    The check that runs the image's own ZAP with an active plan against a
+    small vulnerable server is `.github/smoke-zap`.
+  - **Not built** of what was planned here: ZAP's report with the full
+    request and answer of each alert (the plain report is read, with what
+    ZAP sent), and a count of ZAP's requests from its own statistics.
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes

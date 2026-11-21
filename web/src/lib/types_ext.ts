@@ -506,6 +506,11 @@ export interface ScanSettings {
   nuclei_timeout_seconds: number;
   /** Seconds one ZAP passive scan may take before it is stopped. */
   zap_timeout_seconds: number;
+  /** Seconds one ZAP active scan may take: what it starts from, the attack, the report. */
+  zap_active_timeout_seconds: number;
+  /** Whether an active scan runs ZAP's persistent cross-site-scripting rules,
+   *  which leave script text on the target. Off unless an Admin switches it on. */
+  zap_active_stored_xss: boolean;
   /** Scans that may run at once (never two on one target); the rest queue. */
   max_concurrent_scans: number;
   /** An opted-in crawl stops after this many pages, this many links from the base URL. */

@@ -61,7 +61,7 @@ import html
 import re
 import secrets
 import weakref
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -487,6 +487,19 @@ def _points(
     """The parameters of one page that are this class's to attack: those of
     its own address, of its forms and of the links it offers to its own site."""
     state = state_of(client)
+    for point in points_of(client, page_url, lambda text: state.note(test_class, text)):
+        if state.claim(test_class, (point.method, point.path, point.name), MAX_POINTS_PER_RUN):
+            yield point
+
+
+def points_of(
+    client: ScopedHttpClient, page_url: str, note: Callable[[str], None] | None = None
+) -> list[Point]:
+    """Every parameter of one page that may be attacked, whoever attacks it:
+    those of its own address, of its forms and of the links it offers to its
+    own site — without a login (brute force's), a form that sends a file
+    (the upload class's), a logout or an excluded path, and without anything
+    named for what sending it does (``note`` is told of each of those)."""
     page = _read(client, page_url)
     found: list[Point] = []
 
@@ -505,11 +518,11 @@ def _points(
             return
         word = _deletes(url, fields)
         if word is not None:
-            state.note(
-                test_class,
-                f'{urlsplit(target).path or "/"} is named for what sending it does ("{word}") '
-                "and was not attacked: each probe would do it again",
-            )
+            if note is not None:
+                note(
+                    f"{urlsplit(target).path or '/'} is named for what sending it does "
+                    f'("{word}") and was not attacked: each probe would do it again'
+                )
             return
         sent = {n for n, _v in fields}
         for name in names:
@@ -552,9 +565,39 @@ def _points(
             except ValueError:
                 continue
             add("GET", link, query, list(dict.fromkeys(n for n, _ in query)))
-    for point in found:
-        if state.claim(test_class, (point.method, point.path, point.name), MAX_POINTS_PER_RUN):
-            yield point
+    return found
+
+
+def requests_of(
+    client: ScopedHttpClient, page_urls: Sequence[str], limit: int
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """The requests the pages of a run offer an engine to attack — each page
+    as it is asked for, and each of its forms and links as a browser would
+    send it: (method, address, body), without repeats, ``limit`` at most.
+    And what was left out, in sentences. The same rules as the attack
+    classes keep (:func:`points_of`): what they leave alone, an engine is
+    not handed either."""
+    out: list[tuple[str, str, str]] = []
+    left: list[str] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def add(method: str, url: str, body: str = "") -> None:
+        key = (method, url, body)
+        if key not in seen and len(out) < limit:
+            seen.add(key)
+            out.append(key)
+
+    for page_url in page_urls:
+        if client.would_skip(page_url) is not None or _deletes(page_url, []) is not None:
+            continue
+        add("GET", page_url)
+        for point in points_of(client, page_url, left.append):
+            sent = forms.encoded(list(point.fields), point.charset)
+            if point.method == "GET":
+                add("GET", f"{point.url}?{sent}" if sent else point.url)
+            else:
+                add("POST", point.url, sent)
+    return out, list(dict.fromkeys(left))
 
 
 def _number() -> int:

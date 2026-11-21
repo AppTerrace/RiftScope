@@ -83,6 +83,14 @@ def plan_scan(
         ),
     )
 
+    if body.zap_active and not (body.use_zap and body.destructive):
+        # Asked for by name, an attack is not quietly turned into a reading.
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "ZAP's active scan sends attack requests: it needs ZAP in the plan and the "
+            "destructive authorization — the scan's own and the project's",
+        )
+
     # The hard gate: refuse to even plan a scan on an unauthorized target.
     try:
         assert_actionable(target)
@@ -168,6 +176,7 @@ def plan_scan(
         crawl=body.crawl and not again,
         use_zap=body.use_zap and not again,
         zap_available=engines.zap_available(),
+        zap_active=body.zap_active and not again,
         port_scan=body.port_scan and not again,
         ports=netscan.parse_ports(body.ports),
         oob_available=bool(oast_tokens.public_url()),

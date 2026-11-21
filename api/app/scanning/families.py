@@ -69,6 +69,8 @@ RECONNAISSANCE = "recon"
 ENUMERATION = "enumeration"
 NETWORK_SERVICES = "network_services"
 INPUT_TESTS = "input_tests"
+# ZAP attacking, beside ZAP reading: the same engine, another plan.
+ZAP_ACTIVE = "zap_active"
 
 _ALL: tuple[Family, ...] = (
     Family(
@@ -159,6 +161,16 @@ _ALL: tuple[Family, ...] = (
         "Has ZAP walk the site and read every answer for what it gives away. It attacks nothing",
         engine=TestClass.ZAP,
     ),
+    Family(
+        ZAP_ACTIVE,
+        "ZAP active scan",
+        ENGINE,
+        "Has ZAP attack, with its vetted rules, the pages earlier rounds found and what "
+        "each offers — nothing it finds by itself. A form sent by POST is sent many times, "
+        "each time doing what it does",
+        engine=TestClass.ZAP,
+        both_keys=True,
+    ),
 )
 
 FAMILIES: dict[str, Family] = {f.key: f for f in _ALL}
@@ -237,6 +249,8 @@ def unavailable(family: Family, s: Situation) -> str:
         return "Nuclei is not installed here, has no templates, or is not licensed"
     if family.engine == TestClass.ZAP and not s.zap:
         return "ZAP is not installed here or is not licensed"
+    if family.key == ZAP_ACTIVE and not (s.pages or s.functions):
+        return "no round has found the target's pages yet: a reconnaissance comes first"
     return ""
 
 
@@ -272,10 +286,14 @@ def plan_arguments(chosen: list[Family], s: Situation) -> dict[str, Any]:
         "crawl": RECONNAISSANCE in keys,
         "render": RECONNAISSANCE in keys and s.render,
         "use_nuclei": TestClass.NUCLEI.value in keys and s.nuclei,
-        "use_zap": TestClass.ZAP.value in keys and s.zap,
+        "use_zap": bool({TestClass.ZAP.value, ZAP_ACTIVE} & keys) and s.zap,
+        # ZAP attacks where its active family was chosen (both keys; the
+        # planner holds them again), and reads passively otherwise.
+        "zap_active": ZAP_ACTIVE in keys and s.zap and s.destructive,
         # State-changing requests: for a class that attacks, and for the POST
         # forms of input tests where there are any.
-        "destructive": s.destructive and (bool(attack) or (with_inputs and s.post_forms > 0)),
+        "destructive": s.destructive
+        and (bool(attack) or ZAP_ACTIVE in keys or (with_inputs and s.post_forms > 0)),
         "attack_classes": bool(attack),
         "attack_only": attack,
     }
