@@ -48,6 +48,11 @@
   title: "State-changing HTTP methods advertised: *"
   verdict: "true"
   note: "OPTIONS on these paths answers Allow with DELETE in it: the route /users/v1/{username} takes them for a user name."
+- target: "vampi*"
+  title: "Object of an account is served by the API without a session"
+  endpoint: "/users/v1/{username}"
+  verdict: "true"
+  note: "GET /users/v1/name1 answers 200 with that user's name and e-mail address to a request with no token, with vulnerable=1 and with vulnerable=0. VAmPI means it to, as it means the list above; it is one account's record served to anyone all the same. The severity is the engine's."
 
 # ── DVWA (both levels), each checked with curl against the pinned image ─────
 # Signed in as admin on both containers; the level is the one each was started
@@ -189,6 +194,11 @@
   endpoint: "/vulnerabilities/csp/*"
   verdict: "true"
   note: "At low a POST of include=<url> is answered with <script src='<url>'> in the page: the value is written into a script tag. The policy then decides whether it loads, which is the exercise."
+- target: "dvwa"
+  title: "Session is not renewed at sign-in"
+  endpoint: "/login.php"
+  verdict: "true"
+  note: "At low the PHPSESSID the login page set before the sign-in is the one that is signed in after it: the answer to the sign-in sets the same value again. (At impossible the page sets a new one.)"
 
 # ── DVWA at impossible only ─────────────────────────────────────────────────
 - target: "dvwa-hardened"

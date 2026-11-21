@@ -7,9 +7,11 @@
     requests, so on DVWA a request sent as nobody carried the scan's own
     session and the second account could not sign in during a scan. Fixed in
     the transport (a correction, not a fitting: no check was changed to find
-    more here). It removes false "served without a session" findings on any
-    site that keeps its session id at sign-in, and lets the account checks
-    run on DVWA at all.
+    more here). It keeps a request sent as nobody from being answered as the
+    scan's own account on any site that keeps its session id at sign-in, and
+    lets the account checks run on DVWA at all. (The "served without a
+    session" findings DVWA still draws are another matter: those pages are
+    public, and the check reports them all the same.)
 - when: 2026-11-21
   what: >-
     A pentest's rounds were scoped to no function, so the checks that ask as

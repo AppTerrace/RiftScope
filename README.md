@@ -1971,6 +1971,66 @@ approved scan, a schedule) is checked again when it starts.
     iOS report was read from its source and tested against a report of that
     shape, not against a running MobSF.
 
+- **Benchmark** *(done)*: nothing said how much of what an application has
+  RiftScope finds. A number a buyer can check is worth more than a claim.
+  - **One command** (`tools/benchmark/run.py`, with `stack.sh` for a
+    RiftScope to run): it starts deliberately vulnerable applications in
+    containers on loopback — VAmPI, DVWA and OWASP Juice Shop, each pinned
+    by digest, VAmPI and DVWA also as a hardened twin — registers each as a
+    customer would (Rules of Engagement, ownership verified by a second
+    person, logins, both keys), runs a pentest of it in rounds, and holds
+    the findings against a list of what the application is known to have
+    (`tools/benchmark/truth/`). No gate is bypassed.
+  - **The result is a document**: `docs/benchmark/scorecard.md`, written by
+    the run and not edited by hand, with the run's findings kept under
+    `tools/benchmark/history/`.
+  - **A regression fails a check**: the run exits non-zero where it is
+    worse than `tools/benchmark/baseline.json` — a weakness found before
+    and missed now, more false reports, or a finding nobody has judged. The
+    workflow `.github/workflows/benchmark.yml` runs it by hand and nightly.
+  - **Every finding is judged**: one that matches no known weakness is true
+    (found beside the list) or false only when a person said so, with what
+    it was checked against (`tools/benchmark/adjudicated.yaml`).
+  - **The run of 2026-11-21**, RiftScope's own checks and ZAP: VAmPI 3 of
+    the 8 weaknesses in reach of a scan; DVWA at its lowest level 9 of 13;
+    Juice Shop 3 of 21, with 61 more of its challenges left to a person.
+    The hardened VAmPI drew no false report; the hardened DVWA drew 17.
+  - **What it misses, plainly.** On Juice Shop, most of it: a single-page
+    application over an API that publishes no description, so the checks
+    that work from a function catalog had nothing to work from — another
+    customer's basket, the administrator's functions, the role taken at
+    registration, the negative quantity. Also there: injection in the
+    sign-in, markup written by the page's own script, the open folders
+    and logs, the unsigned token. On DVWA: markup the page writes from its
+    own address, the login without a limit, the default password, the
+    policy that lets scripts in. On VAmPI: the token signed with a guessable
+    key, injection in a path, the administrator made at registration, and
+    what the sign-in gives away. A pentest of an API plans no round for
+    wrong sign-ins or injection into its functions; that is why the two
+    newest checks of sign-ins did not run there.
+  - **Its false reports, plainly.** The largest group is one check: a page
+    the crawl found only after signing in, served the same without a
+    session, is reported as behind the login — and DVWA's README, About and
+    instructions pages are public on purpose (11 on each DVWA). The rest
+    are ZAP's informational notes, counted as false because they are not
+    weaknesses.
+  - **The rule about tuning**: the engine is not changed to raise a number
+    here without that being said. `tools/benchmark/tuning.yaml` lists each
+    change the benchmark led to, and the scorecard prints it. Two so far,
+    both corrections that apply to every target: the client that keeps
+    connections open no longer keeps cookies, and a pentest's account
+    checks are handed the approved functions. (VAmPI stood at 1 of 8 on the
+    first run: the object checks built since found the other two, and a
+    pentest reaches them because of the second change.) No check was
+    fitted to these applications.
+  - **What it cannot say**: these applications are built to be broken into.
+    A rate here is not a rate to expect on a real application, and three
+    applications are not a sample.
+  - **Not built**: more targets (crAPI, WebGoat); Nuclei in the run (it
+    was not installed where this ran, and the scorecard names the engines
+    that were); a comparison with other scanners; the false-report class
+    above is reported, not yet fixed.
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes
