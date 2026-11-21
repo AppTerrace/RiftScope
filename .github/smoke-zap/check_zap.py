@@ -209,6 +209,9 @@ with ProxyThread(site_ctx) as proxy:
         auth_headers={HEADER: HEADER_VALUE},
     )
     scoped_denials = list(proxy.denials)
+# What the scoped run asked for. The active run below asks for more of the
+# same site, and is given no session: its requests are not this run's.
+scoped_received = list(received)
 
 # ── An active scan of what it is handed ──────────────────────────────────────
 
@@ -272,7 +275,7 @@ if attack_denials:
     problems.append(f"the active run asked for something out of scope: {attack_denials[:5]}")
 
 print(f"scoped run: detail {scoped.detail!r}; incomplete {scoped.incomplete!r}")
-for path, headers in received:
+for path, headers in scoped_received:
     print(f"  the server saw GET {path}  {HEADER}={headers.get(HEADER.lower())!r}")
 for f in scoped.findings:
     print(f"scoped finding: [{f.severity.value}] {f.title} — {f.endpoint} ({f.cwe})")
@@ -284,14 +287,19 @@ if not scoped.findings:
         "one failing request cost the scoped run its report: nothing was read of the "
         f"addresses that answered ({scoped.detail})"
     )
-if not any(path.startswith("/ok") for path, _ in received):
+if not any(path.startswith("/ok") for path, _ in scoped_received):
     problems.append("the address after the failing one was not requested")
 if not scoped.incomplete and "exited with code 1" not in scoped.detail:
     problems.append(
         f"a request failed and the run reads as a whole one: {scoped.detail!r} — ZAP "
         "neither exited with 1 nor said so in a way zap.requests_failed reads"
     )
-for path, headers in received:
+if scoped.incomplete and not scoped.incomplete.startswith("1 of 3 "):
+    problems.append(
+        f"one request failed and the run counts another number: {scoped.incomplete!r} — "
+        "ZAP says a failure more than once, or in words zap.requests_failed does not read"
+    )
+for path, headers in scoped_received:
     if headers.get(HEADER.lower()) != HEADER_VALUE:
         problems.append(
             f"GET {path} came without the session header ({headers.get(HEADER.lower())!r}): "

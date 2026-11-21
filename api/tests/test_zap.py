@@ -521,6 +521,25 @@ def test_a_scoped_run_counts_only_what_it_requested_and_read(tmp_path, monkeypat
     assert result.incomplete == "1 of 2 addresses could not be requested"
     assert len(result.findings) == 3  # what the other address showed is kept
 
+    # As ZAP 2.17.0 says it: where it happened, and once more in the summary
+    # that ends the plan. That is one request that failed, not two.
+    said = "Error sending message  in job requestor : NoHttpResponseException: failed to respond"
+    _stand_in(
+        tmp_path,
+        monkeypatch,
+        'echo "Job requestor started"\n'
+        f'echo "{said}"\n'
+        'echo "Job requestor finished, time taken: 00:00:00"\n'
+        + report
+        + 'echo "Automation plan warnings:"\n'
+        f'printf "\\t{said}\\n"\n',
+    )
+    result = ZapEngine().run("https://app.example", PROXY, urls=urls[:1])
+    assert result.incomplete == "1 of 2 addresses could not be requested"
+    assert zap.requests_failed(f"Automation plan warnings:\n\t{said}\n\t{said}\n") == 2
+    twice = f"{said}\nAutomation plan warnings:\n\t{said}\nJob report started\n{said}"
+    assert zap.requests_failed(twice) == 2
+
     # In a scan, that is a partial result.
     class _Zap:
         engine = ScanEngine.ZAP

@@ -614,10 +614,29 @@ def urls_found(output: str) -> int | None:
 _REQUEST_FAILED = re.compile(r"\brequestor\b.*\b(?:error|failed|unable)\b", re.IGNORECASE)
 
 
+# ZAP ends a plan by saying once more what went wrong in it: a heading, and
+# under it each warning or error it already printed where it happened.
+_PLAN_SUMMARY = re.compile(r"^Automation plan (?:warnings|errors):", re.IGNORECASE)
+
+
 def requests_failed(output: str) -> int:
     """How many of a scoped scan's addresses ZAP said it could not request,
-    from its progress lines (one requestor job an address)."""
-    return sum(1 for line in output.splitlines() if _REQUEST_FAILED.search(line))
+    from its progress lines (one requestor job an address). A failure ZAP
+    names where it happened and again in the summary that ends its plan is
+    one failure: the summary is counted only where nothing was said before."""
+    said, summed, summary = 0, 0, False
+    for line in output.splitlines():
+        if _PLAN_SUMMARY.match(line):
+            summary = True
+        elif summary and not line[:1].isspace():
+            summary = False
+        if not _REQUEST_FAILED.search(line):
+            continue
+        if summary:
+            summed += 1
+        else:
+            said += 1
+    return said or summed
 
 
 def error_line(output: str) -> str:
