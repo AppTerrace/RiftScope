@@ -1664,6 +1664,11 @@ approved scan, a schedule) is checked again when it starts.
     for the accounts it was made with here too: add or change one and it is
     planned again. With one account the functions are still read as nobody,
     and the class says that nothing was written for want of a second.
+  - **In a pentest**: a round is scoped to no function, so the account
+    checks of its reconnaissance are handed the target's approved functions
+    themselves — to read their objects as another account, and nothing else:
+    no other check of the round is run on them and no class attacks them
+    that the round did not choose.
   - **Bounds**: twelve functions read as another, six written to, three
     askers; the class's estimate allows for all of it.
   - **Not built**: an object named in a body rather than in the address; an

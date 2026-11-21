@@ -1550,7 +1550,11 @@ def _run_scan(
 
     # The functions a scoped scan attacks as an API's (scanning/api_attacks.py).
     api_functions = api_attacks.functions_of(scoped)
-    check_ctx.functions.extend(api_functions)
+    # …and those handed to the checks that ask as an account alone, in a plan
+    # scoped to none (a round of a pentest): nothing attacks these.
+    check_ctx.functions.extend(
+        api_functions or api_attacks.functions_of(scan.plan.get("account_functions") or [])
+    )
 
     def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
         """Every answer the check went by: the requests it sent, and the pages

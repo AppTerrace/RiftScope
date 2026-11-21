@@ -384,6 +384,10 @@ class ScanPlan:
     # The one flow this plan walks or tests (app/flows.py): for a test, every
     # request of every test, and the print of what it was made for.
     flow: dict = field(default_factory=dict)
+    # The approved functions handed to the checks that ask as an account, in
+    # a plan that is scoped to none (a round of a pentest): their objects are
+    # asked for as its pages are. Nothing else of the plan is about them.
+    account_functions: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -431,6 +435,7 @@ class ScanPlan:
                 else {}
             ),
             **({"flow": self.flow} if self.flow else {}),
+            **({"account_functions": self.account_functions} if self.account_functions else {}),
         }
 
 
@@ -613,6 +618,7 @@ def build_plan(
     accounts: Sequence[Any] = (),
     unoffered: Any = None,
     flow: dict | None = None,
+    account_functions: list[dict] | None = None,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -744,7 +750,13 @@ def build_plan(
     tests_sign_ins = signs_in and any(
         destructive_checks.tests_sign_ins(d) for d in destructive_classes
     )
-    functions = api_attacks.functions_of(scoped) if scoped else []
+    # The functions whose objects the account checks ask for: those the scan
+    # is scoped to, or — in a round of a pentest that is scoped to none —
+    # the target's approved functions, handed to those checks alone.
+    for_accounts = scoped or (
+        list(account_functions or []) if TestClass.ACCESS_MATRIX in checks else []
+    )
+    functions = api_attacks.functions_of(for_accounts) if for_accounts else []
     listed: list[dict] = []
     if asks_as_accounts or writes_as_accounts or tests_sign_ins:
         listed = [
@@ -1389,6 +1401,7 @@ def build_plan(
         accounts=listed,
         unoffered_properties=listed_properties,
         flow=flow_plan,
+        account_functions=[] if scoped else for_accounts,
     )
 
 

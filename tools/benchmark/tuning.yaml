@@ -10,3 +10,13 @@
     more here). It removes false "served without a session" findings on any
     site that keeps its session id at sign-in, and lets the account checks
     run on DVWA at all.
+- when: 2026-11-21
+  what: >-
+    A pentest's rounds were scoped to no function, so the checks that ask as
+    an account never asked for the objects under an API's approved functions
+    in a pentest — only in a Focus scan. The benchmark runs pentests, and
+    showed VAmPI's objects unasked. A round's account checks are now handed
+    the target's approved functions (reading only; nothing else of the round
+    is scoped to them). A change to how a pentest is planned for every
+    target with a catalog, not a check fitted to VAmPI — but its number here
+    moves because of it.

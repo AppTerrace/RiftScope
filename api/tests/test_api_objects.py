@@ -412,3 +412,88 @@ def test_a_scan_of_approved_functions_asks_and_writes_as_another_account(
         add_account("root")
         r = client.post(f"/api/scans/{again['id']}/approve", json={})
         assert r.status_code == 409 and "account" in r.text.lower()
+
+
+def test_a_round_of_a_pentest_asks_for_the_objects_of_the_approved_functions(
+    client, make_user, login, make_project, db, monkeypatch
+) -> None:
+    """A pentest's rounds are scoped to no function. Its reconnaissance asks
+    as each account all the same — and so asks for the objects under the
+    target's approved functions as it asks for its pages, reading only."""
+    import time
+
+    from app.rbac import Role
+    from tests.objects_api import openapi_document
+    from tests.test_destructive import _destructive_target
+
+    monkeypatch.setattr("app.pentests.render.available", lambda: False)
+
+    def login_of(api: Api, name: str) -> dict:
+        return {
+            "kind": "form",
+            "login_url": f"{api.url}/login",
+            "login_format": "json",
+            "username_field": "username",
+            "password_field": "password",
+            "username": name,
+            "secret": PASSWORDS[name],
+            "prefetch_login": False,
+            "logged_in_url": f"{api.url}/me",
+            "logged_in_contains": name,
+            "rank": RANK[name],
+        }
+
+    with serving() as api:
+        target = _destructive_target(db, make_project, api.port, granted=False)
+        target.base_url, target.hostname = api.url, "127.0.0.1"
+        db.commit()
+        admin = login(make_user(Role.ADMIN, email="admin@example.test"))
+        current = admin.get("/api/system/scan-settings").json()
+        assert (
+            admin.put("/api/system/scan-settings", json={**current, "rate_active": 50}).status_code
+            == 200
+        )
+        r = client.post(
+            f"/api/targets/{target.id}/specs/text",
+            json={"filename": "objects.openapi.json", "content": openapi_document()},
+        )
+        assert r.status_code == 201, r.text
+        assert client.post(f"/api/specs/{r.json()['id']}/approve", json={}).status_code == 200
+        assert (
+            client.put(f"/api/targets/{target.id}/auth", json=login_of(api, "alice")).status_code
+            == 200
+        )
+        r = client.post(
+            f"/api/targets/{target.id}/identities", json={"label": "bob", "rank": RANK["bob"]}
+        )
+        assert (
+            client.put(
+                f"/api/targets/{target.id}/identities/{r.json()['id']}", json=login_of(api, "bob")
+            ).status_code
+            == 200
+        )
+
+        r = client.post(f"/api/targets/{target.id}/pentests")
+        assert r.status_code == 201, r.text
+        scan_id = r.json()["rounds"][0]["scan_id"]
+        plan = client.get(f"/api/scans/{scan_id}").json()["plan"]
+        # Scoped to nothing — and the account checks are handed the functions.
+        assert plan["scoped_endpoints"] == [] and plan.get("destructive_classes") == []
+        assert {e["path"] for e in plan["account_functions"]} >= {"/notes/{id}", "/orders/{id}"}
+        assert "Access matrix: of the approved functions" in "\n".join(plan["notes"])
+        assert client.post(f"/api/scans/{scan_id}/approve", json={}).status_code == 200
+        deadline = time.time() + 180
+        while time.time() < deadline:
+            done = client.get(f"/api/scans/{scan_id}").json()
+            if done["status"] in ("completed", "failed", "killed", "blocked", "cancelled"):
+                break
+            time.sleep(0.2)
+        assert done["status"] == "completed", done
+        found = client.get(f"/api/scans/{scan_id}/findings").json()
+        where = {(f["title"], f["endpoint"]) for f in found}
+        assert ("Object of one account is served to another by the API", "/notes/{id}") in where
+        assert not [f for f in found if f["endpoint"].startswith("/orders")]
+        # Reading only: nothing was written to, and nothing removed.
+        assert {m for m, path, _w in api.received if path != "/login"} == {"GET"}
+        # What the objects show beside what their writes offer was noted too.
+        assert "unoffered" in done["engines"]["access_matrix"]
