@@ -39,7 +39,7 @@ const PROJECT = {
 } as unknown as Project;
 
 const NO_FINDINGS = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
-const REASON = "A mobile app is analysed from its APK; it is not scanned over the network";
+const REASON = "A mobile app is analysed from its APK or IPA; it is not scanned over the network";
 
 const WEB = {
   id: "t1",

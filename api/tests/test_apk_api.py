@@ -742,7 +742,7 @@ def test_a_mobile_app_target_is_never_scanned_or_verified(lead, db, make_app):
     gate = lead.get(f"/api/targets/{target.id}/gate").json()
     assert gate["actionable"] is False
     assert gate["reasons"] == [
-        "A mobile app is analysed from its APK; it is not scanned over the network"
+        "A mobile app is analysed from its APK or IPA; it is not scanned over the network"
     ]
     row = lead.get(f"/api/targets/{target.id}").json()
     assert row["type"] == "mobile_app" and row["actionable"] is False
