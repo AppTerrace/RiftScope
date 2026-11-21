@@ -513,6 +513,33 @@ STRINGS: dict[str, dict[str, str]] = {
         "en": "401, 403 or a redirect to the login: not 200.",
         "id": "401, 403, atau pengalihan ke halaman masuk: bukan 200.",
     },
+    "mit.openpages.title": {
+        "en": "Decide which of the listed pages are public, and require a session for the rest",
+        "id": "Tentukan halaman mana dalam daftar yang publik, dan wajibkan sesi untuk sisanya",
+    },
+    "mit.openpages.short": {
+        "en": "Go through the list with someone who knows the application. A page meant for "
+        "everyone needs nothing. For one that is not, require a session at the gateway "
+        "until the application does, and look in the access log for who asked for it.",
+        "id": "Telusuri daftar bersama orang yang mengenal aplikasinya. Halaman yang memang "
+        "untuk semua orang tidak perlu apa-apa. Untuk yang bukan, wajibkan sesi di gateway "
+        "sampai aplikasi melakukannya, dan periksa log akses untuk melihat siapa yang "
+        "memintanya.",
+    },
+    "mit.openpages.permanent": {
+        "en": "Hiding a link is not a check. Put the session check where every route passes "
+        "through it and deny by default, and list the routes that are public on purpose in "
+        "one place — so that a page is public because someone decided it, not because "
+        "nobody closed it.",
+        "id": "Menyembunyikan tautan bukanlah pemeriksaan. Letakkan pemeriksaan sesi di tempat "
+        "yang dilewati setiap rute dan tolak secara bawaan, lalu daftarkan rute yang sengaja "
+        "publik di satu tempat — agar sebuah halaman publik karena diputuskan demikian, "
+        "bukan karena tidak ada yang menutupnya.",
+    },
+    "mit.openpages.action": {
+        "en": "Confirm which listed pages are meant to be public; close the others.",
+        "id": "Pastikan halaman mana dalam daftar yang memang publik; tutup yang lain.",
+    },
     # ── Sessions (app/scanning/session_checks.py) ────────────────────────────
     "mit.sessionfix.title": {
         "en": "Issue a new session at sign-in",

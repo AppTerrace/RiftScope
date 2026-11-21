@@ -1075,6 +1075,25 @@ def _access(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _open_pages(f: dict, lang: str, stack: str) -> dict:
+    """Pages linked only for the signed-in and served to anyone, where nothing
+    says whose they are: a person decides which are meant to be public."""
+    return _advice(
+        "openpages",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Authorization_Cheat_Sheet.html",
+            f"{_WSTG}/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema",
+        ],
+        verify=[
+            _step(
+                _status(_root(f) + "/<a page of the list that is not public>", ""),
+                t(lang, "mit.access.expect_nobody"),
+            )
+        ],
+    )
+
+
 def _object(f: dict, lang: str, stack: str) -> dict:
     """An object of one account served to, written by or removed by another
     (app/scanning/api_objects.py)."""
@@ -1359,6 +1378,7 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
         re.compile(r"^(Form submits without an anti-CSRF token|Form is taken when another)", re.I),
         _csrf,
     ),
+    (re.compile(r"^Pages linked only after signing in", re.I), _open_pages),
     (
         re.compile(
             r"^(Page behind the login is served|Page of a higher account|Page of one account)",
