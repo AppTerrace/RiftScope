@@ -347,7 +347,13 @@ _DIRLIST_SIGNATURES = (
     "[to parent directory]",
     "<title>directory: /",
     "<h1>directory: /",
+    # serve-index, which Express applications list a folder with.
+    "<title>listing directory /",
 )
+# Folders a robots.txt asks robots to stay out of that the directory check
+# asks for beside its own list: what a site hides from a search engine is
+# where a tester looks.
+MAX_ROBOTS_DIRS = 10
 # A benign off-site marker; a Location pointing here proves an open redirect.
 _REDIRECT_MARKER = "riftscope-oob.example"
 
@@ -1076,11 +1082,43 @@ def check_verbose_errors(
     )
 
 
+def robots_directories(body: str, limit: int = MAX_ROBOTS_DIRS) -> list[str]:
+    """The places a robots.txt asks robots to stay out of, as paths that can
+    be asked for: a plain path, not a pattern, not the whole site and not a
+    file by its extension. ``limit`` at most, in the file's order."""
+    out: list[str] = []
+    for line in body.splitlines():
+        m = _ROBOTS_RULE_RE.match(line.split("#", 1)[0])
+        if m is None or not m.group(1):
+            continue  # an Allow line is the crawl's to follow
+        path = m.group(2)[:300]
+        if not path.startswith("/") or path == "/" or any(c in path for c in "*$?#"):
+            continue
+        last = path.rstrip("/").rsplit("/", 1)[-1]
+        if "." in last.lstrip("."):
+            continue  # a file: the sensitive-files check has its own list
+        if path not in out:
+            out.append(path)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def check_directory_listing(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
     parts = urlsplit(base_url)
-    for d in ctx.wordlists.dirs:
+    asked = list(ctx.wordlists.dirs)
+    # …and the folders the site's own robots.txt keeps robots out of.
+    robots = _page(client, urlunsplit((parts.scheme, parts.netloc, "/robots.txt", "", "")), ctx)
+    if (
+        robots is not None
+        and robots.status == 200
+        and not markup.looks_like_html(robots.headers.get("content-type", ""), robots.text or "")
+    ):
+        known = {d.rstrip("/") for d in asked}
+        asked += [d for d in robots_directories(robots.text or "") if d.rstrip("/") not in known]
+    for d in asked:
         url = urlunsplit((parts.scheme, parts.netloc, d, "", ""))
         resp = _safe_get(client, url)
         if resp is None or resp.status != 200:

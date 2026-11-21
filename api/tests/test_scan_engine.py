@@ -349,6 +349,8 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     from app.scanning.tls_check import MAX_PROBES
 
     host = 2 + 2 + len(wl.dirs) + len(wl.sensitive_files) + checks.MAX_SENSITIVE_CATCH_ALLS
+    # …and, for the directories, robots.txt and the folders it keeps robots out of
+    host += 1 + checks.MAX_ROBOTS_DIRS
     host += MAX_PROBES + 3
     host += len(wl.api_docs) + 1 + len(checks.GRAPHQL_PATHS)
     # once per run: the CORS look-alike origins, the target's own script files

@@ -60,6 +60,7 @@ from app.scanning.checks import (
     MAX_PAGE_PARAMS,
     MAX_REDIRECT_BYPASS_PARAMS,
     MAX_REDIRECT_HOPS,
+    MAX_ROBOTS_DIRS,
     MAX_SCRIPT_FETCHES,
     MAX_SENSITIVE_CATCH_ALLS,
     MAX_SOURCE_MAP_PROBES,
@@ -290,7 +291,8 @@ def estimate_requests(
         # each documentation path, one catch-all probe, each GraphQL endpoint
         host += len(wordlists.api_docs) + 1 + len(GRAPHQL_PATHS)
     if TestClass.DIRECTORY_LISTING in present:
-        host += len(wordlists.dirs)
+        # Its own list, robots.txt, and the folders that file keeps robots out of.
+        host += len(wordlists.dirs) + 1 + MAX_ROBOTS_DIRS
     if TestClass.SENSITIVE_FILES in present:
         # Each path, and a made-up name of the same shape for those that
         # answered with what looks like the file (a bounded number).
