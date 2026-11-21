@@ -143,6 +143,9 @@ class AuthSpec:
     # and would otherwise trigger a needless re-login on every one.
     logged_out_statuses: frozenset[int] = field(default_factory=lambda: frozenset({401}))
     logout_markers: tuple[str, ...] = _DEFAULT_LOGOUT_MARKERS
+    # Where the account signs out ("" = not said): never asked for by the
+    # session itself, whatever its path looks like.
+    logout_url: str = ""
     # Every plaintext secret value, for scrubbing (never logged or returned).
     secrets: tuple[str, ...] = ()
 
@@ -253,6 +256,11 @@ class AuthSession:
         # Per cookie the session was handed, its SameSite attribute ("" when
         # it came without one). A pasted cookie's is not known: it has none.
         self.same_site: dict[str, str] = {}
+        # The cookies held when the last form login sent its credentials:
+        # what the login page had handed a visitor who was not signed in yet.
+        # Compared with what is held afterwards, to see whether signing in
+        # issued a new session (app/scanning/session_checks.py).
+        self.pre_login_cookies: dict[str, str] = {}
         # The 30-second step of the last one-time code that was sent: a server
         # accepts a code once, so a login that follows closely waits for the
         # next step rather than send the same one again.
@@ -303,7 +311,11 @@ class AuthSession:
             return False
         parts = urlsplit(url)
         where = f"{parts.path}?{parts.query}".lower()
-        return any(m in where for m in self.spec.logout_markers if m)
+        if any(m in where for m in self.spec.logout_markers if m):
+            return True
+        # The address the account's own settings name, whatever it is called.
+        named = urlsplit(self.spec.logout_url) if self.spec.logout_url else None
+        return named is not None and (parts.path or "/") == (named.path or "/")
 
     # ── logging in ─────────────────────────────────────────────────────────
     def ensure_logged_in(self, send: LoginSender) -> None:
@@ -315,15 +327,22 @@ class AuthSession:
             return
         self.login(send)
 
-    def login(self, send: LoginSender) -> None:
+    def login(self, send: LoginSender, *, without_code: bool = False) -> None:
         """Establish the session — again, when it was lost.
 
         A form login is replayed and its session captured; credentials that
         are sent as they are (a header, a cookie, a key) have nothing to
-        replay, so for them this is the logged-in check alone."""
+        replay, so for them this is the logged-in check alone.
+
+        ``without_code`` stops a form login at the step that asks for a
+        one-time code: what comes before it is sent, the code is not, and
+        nothing is checked — whether the target takes that for signed in is
+        what the caller is asking."""
         self.login_set_cookies = []
         if self.spec.is_form:
-            self._form_login(send)
+            self._form_login(send, without_code=without_code)
+            if without_code:
+                return
         else:
             self._verify(send)
             self._logged_in = True
@@ -331,7 +350,7 @@ class AuthSession:
                 self.login_detail = "credentials applied; the logged-in check passed"
         self._established = True
 
-    def _form_login(self, send: LoginSender) -> None:
+    def _form_login(self, send: LoginSender, *, without_code: bool = False) -> None:
         """Replay the form login and capture the session cookie(s).
 
         When ``prefetch_login`` is set (the default) the login page is fetched
@@ -390,6 +409,7 @@ class AuthSession:
         self._token = ""
         self.verified, self.unverified_reason = False, ""
         held_before = dict(self._cookies)
+        self.pre_login_cookies = dict(held_before)
         status, resp_headers, text, final_url, hops = self._send_following(
             send, spec.login_method, post_url, headers, body
         )
@@ -399,6 +419,8 @@ class AuthSession:
         for what, step_fields, step_url in later:
             if status >= 400:
                 break  # said below, as for a login of one request
+            if without_code and what == "one-time code":
+                break  # everything before the code was sent; the code is not
             # A token the first answer gave (an API's "now send the code")
             # rides on the next request.
             if as_json and not _json_reports_failure(resp_headers, text):
@@ -424,6 +446,9 @@ class AuthSession:
         # A body that reports a failure holds no session, whatever else is in it.
         refused_in_body = _json_reports_failure(resp_headers, text)
         self._token = "" if refused_in_body else find_bearer_token(resp_headers, text)
+        if without_code:
+            self.login_detail = "signed in up to the one-time code; the code was not sent"
+            return
         if spec.logged_in_url:
             # The logged-in check decides.
             self._verify(send)
@@ -910,9 +935,18 @@ class AuthSession:
         token = (self._token,) if self._token else ()
         return tuple(self.spec.secrets) + tuple(self._cookies.values()) + token
 
-    def scrubber(self) -> Scrubber:
+    def secret_parts(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """What to mask, in the two kinds a :class:`Scrubber` takes: what was
+        configured or issued as a credential, and the cookies picked up."""
         token = (self._token,) if self._token else ()
-        return Scrubber(tuple(self.spec.secrets) + token, tuple(self._cookies.values()))
+        return tuple(self.spec.secrets) + token, tuple(self._cookies.values())
+
+    def scrubber(self) -> Scrubber:
+        return Scrubber(*self.secret_parts())
+
+    def cookies(self) -> dict[str, str]:
+        """The cookies the session holds now, by name (a copy)."""
+        return dict(self._cookies)
 
 
 # Where a JavaScript sign-in page's API login is found, said once.
@@ -1481,6 +1515,7 @@ def build_auth_spec(
             int(s) for s in (config.get("logged_out_statuses") or [401])
         ),
         "logout_markers": logout_markers,
+        "logout_url": str(config.get("logout_url") or "").strip(),
     }
 
     if kind == TargetAuthKind.HEADER:

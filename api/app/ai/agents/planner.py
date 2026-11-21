@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, entitlements, notify
+from app import audit, entitlements, notify, target_identities
 from app.ai.agents.base import Agent, AgentError, AgentInput
 from app.ai.types import AgentKind
 from app.enums import (
@@ -180,6 +180,7 @@ class PlannerAgent(Agent):
             wordlists=wordlists.load(db),
             settings=scan_settings.load(db),
             oob_available=bool(oast_tokens.public_url()),
+            accounts=target_identities.all_for(db, target.id),
         )
         if not plan.test_classes:
             raise AgentError(

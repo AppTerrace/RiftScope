@@ -6,11 +6,27 @@ ready-to-use :class:`~app.scanning.auth.AuthSpec` back out of them.
 
 from __future__ import annotations
 
+from typing import Any, Protocol
+
 from app.crypto import SecretDecryptError, decrypt_json
 from app.enums import TargetAuthKind
-from app.models import Target
 from app.scanning.auth import AuthSpec, build_auth_spec
 from app.schemas import TargetAuthIn, TargetAuthOut
+
+# The rank of a target's own account when its settings give none.
+PRIMARY_RANK = 100
+
+
+class Holder(Protocol):
+    """What keeps a login: a target, for the account its scans run as, or one
+    of its further accounts (app/target_identities.py). The same three
+    columns either way."""
+
+    auth_kind: Any
+    auth_config: Any
+    auth_secret_enc: Any
+    auth_updated_at: Any
+
 
 # The single secret field each kind stores, keyed by kind.
 _SECRET_FIELD: dict[TargetAuthKind, str] = {
@@ -27,6 +43,8 @@ def _config_for(body: TargetAuthIn) -> dict:
     config: dict = {}
     if body.logout_markers:
         config["logout_markers"] = body.logout_markers
+    if (body.logout_url or "").strip():
+        config["logout_url"] = (body.logout_url or "").strip()
     # The logged-in check is asked of every kind of credential, not only of a
     # form login: a pasted cookie expires, a key is revoked.
     if (body.logged_in_url or "").strip():
@@ -70,7 +88,7 @@ def _config_for(body: TargetAuthIn) -> dict:
     return config
 
 
-def to_storage(body: TargetAuthIn, target: Target) -> tuple[TargetAuthKind, dict, dict]:
+def to_storage(body: TargetAuthIn, target: Holder) -> tuple[TargetAuthKind, dict, dict]:
     """Translate an input into ``(kind, config, secret)`` for persistence.
 
     If ``body.secret`` is omitted on an edit that keeps the same kind, the stored
@@ -83,6 +101,11 @@ def to_storage(body: TargetAuthIn, target: Target) -> tuple[TargetAuthKind, dict
         return kind, {}, {}
 
     config = _config_for(body)
+    # A target's own rank is kept with its settings (a further account has a
+    # column for it): what was stored stands when an edit does not say.
+    rank = body.rank if body.rank is not None else (target.auth_config or {}).get("rank")
+    if isinstance(rank, int):
+        config["rank"] = rank
     field = _SECRET_FIELD[kind]
     existing = _stored_secret(target) if kind == target.auth_kind else {}
     if body.secret is not None:
@@ -106,14 +129,14 @@ def to_storage(body: TargetAuthIn, target: Target) -> tuple[TargetAuthKind, dict
     return kind, config, secret
 
 
-def _stored_secret(target: Target) -> dict:
+def _stored_secret(target: Holder) -> dict:
     try:
         return decrypt_json(target.auth_secret_enc)
     except SecretDecryptError:
         return {}
 
 
-def spec_from_target(target: Target) -> AuthSpec:
+def spec_from_target(target: Holder) -> AuthSpec:
     """Build the scan-time auth spec from a target's stored config + secret."""
     return build_auth_spec(
         kind=target.auth_kind,
@@ -122,11 +145,18 @@ def spec_from_target(target: Target) -> AuthSpec:
     )
 
 
-def auth_out(target: Target) -> TargetAuthOut:
+def rank_of(target: Holder) -> int:
+    """The rank a login's own settings give it."""
+    rank = (target.auth_config or {}).get("rank")
+    return rank if isinstance(rank, int) and 0 <= rank <= 1000 else PRIMARY_RANK
+
+
+def auth_out(target: Holder) -> TargetAuthOut:
     """A target's auth config for the API, with every secret value withheld."""
     return TargetAuthOut(
         kind=target.auth_kind,
         config=target.auth_config or {},
         secret_set=target.auth_secret_enc is not None,
         updated_at=target.auth_updated_at,
+        rank=rank_of(target),
     )

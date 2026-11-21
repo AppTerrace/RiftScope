@@ -236,7 +236,15 @@ CATALOG: tuple[Item, ...] = (
     ),
     _w("ATHN-02", _a(D.BRUTE_FORCE, PARTLY, "CWE-1392"), cwes=("CWE-1392", "CWE-798")),
     _w("ATHN-03", _a(D.BRUTE_FORCE, PARTLY, "CWE-307"), cwes=("CWE-307",)),
-    _w("ATHN-04", _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306"), cwes=("CWE-287", "CWE-306")),
+    _w(
+        "ATHN-04",
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306"),
+        # Pages behind the login asked for with no session, and the
+        # signed-in page asked for before the one-time code.
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-306"),
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-304"),
+        cwes=("CWE-287", "CWE-304", "CWE-306"),
+    ),
     _w("ATHN-05"),
     _w("ATHN-06", _c(T.PAGE_CONTENT, FULL, "CWE-525"), cwes=("CWE-525",), needs_session=True),
     _w("ATHN-07", cwes=("CWE-521",)),
@@ -248,19 +256,29 @@ CATALOG: tuple[Item, ...] = (
     _w(
         "ATHZ-02",
         _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-306"),
+        # What a higher account is shown, asked for as a lower one.
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-862"),
         cwes=("CWE-285", "CWE-862", "CWE-863"),
     ),
     _w("ATHZ-03", cwes=("CWE-269",)),
-    _w("ATHZ-04", _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639"), cwes=("CWE-639",)),
+    _w(
+        "ATHZ-04",
+        _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-639"),
+        # What one account is shown, asked for as another of the same rank.
+        _c(T.ACCESS_MATRIX, PARTLY, "CWE-639"),
+        cwes=("CWE-639",),
+    ),
     # ── Session management ───────────────────────────────────────────────────
     _w(
         "SESS-01",
         _c(T.INSECURE_COOKIES, PARTLY),
         _a(D.API_ACCESS_CONTROL, PARTLY, "CWE-347"),
-        cwes=("CWE-347",),
+        # A token read offline: no signature, or a well-known secret.
+        _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-347", "CWE-321"),
+        cwes=("CWE-321", "CWE-347"),
     ),
     _w("SESS-02", _c(T.INSECURE_COOKIES), cwes=("CWE-614", "CWE-1004", "CWE-1275")),
-    _w("SESS-03", cwes=("CWE-384",)),
+    _w("SESS-03", _c(T.SESSION_MANAGEMENT, FULL, "CWE-384"), cwes=("CWE-384",)),
     _w("SESS-04", _c(T.PAGE_CONTENT, PARTLY, "CWE-525"), needs_session=True),
     _w(
         "SESS-05",
@@ -268,7 +286,7 @@ CATALOG: tuple[Item, ...] = (
         *(_i(kind) for kind in input_tests.FORM_TESTS),
         cwes=("CWE-352",),
     ),
-    _w("SESS-06", cwes=("CWE-613",)),
+    _w("SESS-06", _c(T.SESSION_MANAGEMENT, PARTLY, "CWE-613"), cwes=("CWE-613",)),
     _w("SESS-07"),
     _w("SESS-08"),
     _w("SESS-09", _c(T.INSECURE_COOKIES, PARTLY), _c(T.TRANSPORT_SECURITY, PARTLY)),
@@ -418,6 +436,13 @@ _NEEDS_BY_KEY = {
         "a scan at Active intensity or above, with the callback listener set up"
     ),
     TestClass.NETWORK_SERVICES.value: "a scan that includes network services",
+    TestClass.ACCESS_MATRIX.value: (
+        "a scan at Active intensity or above of a target with a login (and further "
+        "accounts, to ask as another)"
+    ),
+    TestClass.SESSION_MANAGEMENT.value: (
+        "a scan at Active intensity or above of a target with a form login"
+    ),
     TestClass.HOST_DISCOVERY.value: "a scan of a network range",
     TestClass.NUCLEI.value: "a scan that includes Nuclei",
     TestClass.ZAP.value: "a scan that includes ZAP",

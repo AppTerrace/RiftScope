@@ -79,6 +79,8 @@ const ACTIVE: TestClass[] = [
   "injection_probes",
   "out_of_band",
   "graphql",
+  "access_matrix",
+  "session_management",
 ];
 const PRESET: Record<ScanIntensity, TestClass[]> = {
   passive: PASSIVE,
@@ -159,6 +161,13 @@ export function RunScanDialog({
   // shown as unavailable rather than counted.
   const oobAvailable = engines.data?.out_of_band?.available ?? false;
   if (!oobAvailable) disabledChecks.add("out_of_band");
+  // The checks that ask as an account need one: the server plans them only
+  // for a target that has a login.
+  const signsIn = (target.auth_kind ?? "none") !== "none";
+  if (!signsIn) {
+    disabledChecks.add("access_matrix");
+    disabledChecks.add("session_management");
+  }
   const renderAvailable = engines.data?.render?.available ?? false;
   const defaultRate = settings.data
     ? { passive: settings.data.settings.rate_passive, thorough: settings.data.settings.rate_thorough }[
@@ -555,7 +564,9 @@ export function RunScanDialog({
                             off
                               ? c === "out_of_band" && !oobAvailable
                                 ? "Needs the callback listener: set RS_OAST_PUBLIC_URL and run it"
-                                : "Switched off in Scan configuration"
+                                : TEST_CLASS[c].accounts && !signsIn
+                                  ? "Needs a login: set one under Login on the target's page"
+                                  : "Switched off in Scan configuration"
                               : TEST_CLASS[c].hint
                           }
                           className={cn(

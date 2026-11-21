@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 
-from app import audit, entitlements, notify
+from app import audit, entitlements, notify, target_identities
 from app.config import get_settings
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature
@@ -177,6 +177,9 @@ def plan_scan(
         # The destructive authorization of a run of input tests is for their
         # POST forms: it attacks nothing else.
         attack_classes=not again,
+        # The target's further accounts: who the checks that ask as an
+        # account ask as.
+        accounts=target_identities.all_for(db, target.id),
     )
     if again and TestClass.INPUT_VALIDATION not in plan.test_classes:
         left = "; ".join(

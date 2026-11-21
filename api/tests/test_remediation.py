@@ -350,7 +350,75 @@ INPUT_TESTS = [
 ]
 
 
-@pytest.mark.parametrize("f", INPUT_TESTS, ids=lambda f: f["title"][:40])
+# What the checks that ask as an account file (app/scanning/access_matrix.py,
+# session_checks.py). Looked for again by a scan, not by Retest: one finding's
+# retest has neither the accounts nor what each of them is shown.
+ACCOUNT_CHECKS = [
+    _finding(
+        "Page behind the login is served without a session",
+        endpoint="/account/export",
+        cwe="CWE-306",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Page of a higher account is served to a lower one",
+        endpoint="/admin/users",
+        cwe="CWE-862",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Page of one account is served to another",
+        endpoint="/orders/1041",
+        cwe="CWE-639",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Session is not renewed at sign-in",
+        param="sid",
+        endpoint="/login",
+        cwe="CWE-384",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session is still accepted after logout",
+        endpoint="/logout",
+        cwe="CWE-613",
+        test_class="session_management",
+    ),
+    _finding(
+        "Signed-in pages are served before the one-time code is given",
+        endpoint="/dashboard",
+        cwe="CWE-304",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session token is not signed",
+        param="token",
+        endpoint="/api/login",
+        cwe="CWE-347",
+        severity="critical",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session token is signed with a well-known secret",
+        param="token",
+        endpoint="/api/login",
+        cwe="CWE-321",
+        severity="critical",
+        test_class="session_management",
+    ),
+    _finding(
+        "Session token carries no expiry",
+        param="token-expiry",
+        endpoint="/api/login",
+        cwe="CWE-613",
+        severity="low",
+        test_class="session_management",
+    ),
+]
+
+
+@pytest.mark.parametrize("f", INPUT_TESTS + ACCOUNT_CHECKS, ids=lambda f: f["title"][:40])
 @pytest.mark.parametrize("lang", ["en", "id"])
 def test_every_input_test_finding_gets_specific_complete_advice(f: dict, lang: str) -> None:
     m = mitigation_for(f, None, lang)
@@ -364,6 +432,24 @@ def test_every_input_test_finding_gets_specific_complete_advice(f: dict, lang: s
     assert runnable and all(v["run"].startswith("curl ") and v["expect"] for v in runnable)
     # No Retest for these: the same tests are planned again.
     assert not any("Retest" in v["expect"] for v in m["verify"])
+
+
+def test_the_advice_for_an_account_finding_follows_what_was_found() -> None:
+    by_title = {f["title"]: mitigation_for(f, None, "en") for f in ACCOUNT_CHECKS}
+    nobody = by_title["Page behind the login is served without a session"]
+    lower = by_title["Page of a higher account is served to a lower one"]
+    assert "/account/export" in nobody["title"] and "Require a session" in nobody["short_term"]
+    assert "Cookie" not in nobody["verify"][0]["run"]  # asked for with no session at all
+    assert "the other account" in lower["verify"][0]["run"]
+    assert "'sid'" in by_title["Session is not renewed at sign-in"]["action"]
+    # One token playbook, three first steps.
+    shorts = {by_title[t]["short_term"] for t in by_title if t.startswith("Session token")}
+    assert len(shorts) == 3
+    # And none of them is offered a retest it could not make.
+    from app.scanning import retest
+
+    for f in ACCOUNT_CHECKS:
+        assert f["test_class"] not in retest._BASELINE_VALUES
 
 
 def test_the_advice_for_a_field_names_the_field() -> None:

@@ -47,9 +47,10 @@ from urllib.parse import urlsplit
 from sqlalchemy import ColumnElement, and_, delete, or_, select
 from sqlalchemy.orm import Session
 
-from app import audit, suppressions, triage
+from app import audit, suppressions, target_identities, triage
 from app.db import get_sessionmaker
 from app.enums import (
+    ACCOUNT_TEST_CLASSES,
     BASELINE_TEST_CLASSES,
     INPUT_TEST_CLASSES,
     NETWORK_TEST_CLASSES,
@@ -87,6 +88,7 @@ from app.scanning import (
 from app.scanning import changes as scan_changes
 from app.scanning import settings as scan_settings
 from app.scanning import stages as stage
+from app.scanning.access_matrix import Account
 from app.scanning.auth import AuthError, AuthSession
 from app.scanning.crawl import Crawler
 from app.scanning.engines import ENGINES
@@ -743,6 +745,9 @@ def _turned_away(
       an anonymous visitor gets, and stays an answer."""
     # Answers that carry an HTTP status (a TLS probe logs 0).
     answered = [r for r in records if r.allowed and r.got_answer and r.status]
+    # …and, of those, the ones sent as the scan itself: a request sent on
+    # purpose as nobody, or as another account, being refused is its answer.
+    own = [r for r in answered if not r.who]
     limited = [r for r in answered if r.status == _RATE_LIMITED]
     down = [r for r in answered if r.status in _UNAVAILABLE]
     parts: list[str] = []
@@ -755,10 +760,10 @@ def _turned_away(
             "the target was unavailable"
         )
     if authenticated:
-        logged_out = [r for r in answered if r.status == _LOGGED_OUT]
-        shown = [r for r in answered if r.url in pages]
+        logged_out = [r for r in own if r.status == _LOGGED_OUT]
+        shown = [r for r in own if r.url in pages]
         refused = [r for r in shown if r.status in _NO_SESSION]
-        if (logged_out and 2 * len(logged_out) >= len(answered)) or (
+        if (logged_out and 2 * len(logged_out) >= len(own)) or (
             refused and 2 * len(refused) >= len(shown)
         ):
             shut_out = len({id(r) for r in (*logged_out, *refused)})
@@ -1106,6 +1111,14 @@ def _run_scan(
         raise
     if auth_session is None and stages.total and target.auth_kind != TargetAuthKind.NONE:
         stages.skip(stage.LOGIN_KEY, "no credentials are active for this target")
+    # The target's further accounts, for the checks that ask as an account:
+    # read now, with everything else the run reads, and signed in after the
+    # scan's own login. A scan without those checks never touches them.
+    further: list[tuple[str, int, str, AuthSession]] = []
+    unusable_accounts: list[str] = []
+    if auth_session is not None and any(t in ACCOUNT_TEST_CLASSES for t in baseline_classes):
+        held, unusable_accounts = target_identities.sessions(db, target)
+        further = [(i.label, i.rank, target_identities.name_of(i), session) for i, session in held]
 
     # Resolve the (possibly operator-tuned) probe wordlists, security-header
     # rules, the imported CVE feed and the engine's templates once for the
@@ -1135,6 +1148,10 @@ def _run_scan(
         ),
         # The input tests a person approved with this plan (app/scanning/input_tests.py).
         input_tests=dict(scan.plan.get("input_tests") or {}),
+        # How far the site is crawled as each account by the checks that ask
+        # as one: the plan's own crawl caps.
+        account_pages=int(scan.plan.get("crawl_max_pages", scan_settings.DEFAULTS.crawl_max_pages)),
+        account_depth=int(scan.plan.get("crawl_max_depth", scan_settings.DEFAULTS.crawl_max_depth)),
     )
     nuclei_templates_dir: str | None = None
     if any(t == TestClass.NUCLEI for t in engine_classes):
@@ -1193,6 +1210,28 @@ def _run_scan(
             detail=client.session_note if client.session_state == "unverified" else "",
         )
 
+    # The accounts the run can ask as: its own, and each further one that
+    # signs in. One that is refused is left out and said so — the scan is the
+    # scan of its own account, and goes on.
+    accounts_note: list[str] = list(unusable_accounts)
+    if auth_session is not None:
+        own = target_identities.own_account(target, auth_session)
+        if own is not None:
+            check_ctx.accounts.append(own)
+        for label, rank, name, their in further:
+            try:
+                client.sign_in(their, label)
+            except AuthError as e:
+                accounts_note.append(f"account '{label}' could not sign in: {str(e)[:160]}")
+                continue
+            except RequestBudgetExhausted as e:
+                accounts_note.append(
+                    f"account '{label}' was not signed in: the request budget of {e.limit} "
+                    "was reached"
+                )
+                break
+            check_ctx.accounts.append(Account(label, rank, their, name=name))
+
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
     # Requests each baseline check sent, for the per-check coverage report.
@@ -1213,7 +1252,7 @@ def _run_scan(
     finished: set[str] = set()
     check_failed: set[str] = set()
     halted = False
-    partial: list[str] = []
+    partial: list[str] = list(accounts_note)
     # Checks that ran to the end without seeing everything they asked for.
     unseen: list[str] = []
     # …and those that were answered, but not with the site: turned away by a
@@ -1461,6 +1500,9 @@ def _run_scan(
                 stages.end(
                     stage.CRAWL_KEY, crawl_state, requests=crawl_requests, detail=crawl_detail
                 )
+                # Logout links it left alone: where a session of its own is
+                # signed out by the session checks.
+                check_ctx.logout_links.extend(crawler.logout_links)
         for tc in baseline_classes:
             if budget_spent:
                 check_requests[tc.value] = 0
@@ -1478,6 +1520,7 @@ def _run_scan(
             _show(scan_id, {"phase": "checks", "check": tc.value})
             before = client.request_count
             gaps_before = len(check_ctx.gaps)
+            limits_before = len(check_ctx.limits)
             try:
                 run_baseline(tc)
                 finished.add(tc.value)
@@ -1492,8 +1535,12 @@ def _run_scan(
                     auth_session is not None,
                     set(pages_given.get(tc.value, ())),
                 )
-                if lost or away:
-                    check_detail[tc.value] = "Incomplete — " + "; ".join((*lost, *away))
+                # …and was there, on this target as it is set up, anything it
+                # could not ask at all? The check is then not complete — but
+                # nothing was refused, and the run is not cut short by it.
+                limited = [x for x in check_ctx.limits[limits_before:] if x]
+                if lost or away or limited:
+                    check_detail[tc.value] = "Incomplete — " + "; ".join((*lost, *away, *limited))
                     if lost:
                         unseen.append(tc.value)
                     if away:
@@ -1823,6 +1870,12 @@ def _run_scan(
             # The forms that keep something (a profile, settings) and got
             # their page's own values back once their tests were done.
             coverage[tc.value]["put_back"] = list(check_ctx.input_put_back)
+        if tc == TestClass.ACCESS_MATRIX:
+            # Per page, who it was asked as: what "no longer observed" may
+            # be said about (app/findings_scope.py).
+            coverage[tc.value]["asked"] = dict(check_ctx.matrix_asked.pages)
+        if tc in ACCOUNT_TEST_CLASSES:
+            coverage[tc.value]["accounts"] = [a.label for a in check_ctx.accounts]
         if tc in NETWORK_TEST_CLASSES and check_ctx.network:
             # The hosts discovery found: the ones whose services were asked,
             # which is what "no longer observed" may be said about.

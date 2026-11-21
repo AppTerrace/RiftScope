@@ -371,6 +371,194 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Permintaan ditolak, atau dijawab seperti sebelumnya dengan nilai tersimpan "
         "tidak berubah.",
     },
+    # ── Who is answered (app/scanning/access_matrix.py) ──────────────────────
+    "mit.access.title": {
+        "en": "Check who is asking at {path}, not only that somebody is",
+        "id": "Periksa siapa yang meminta di {path}, bukan hanya bahwa ada yang meminta",
+    },
+    "mit.access.short": {
+        "en": "Refuse the page to every account it is not for — at the application, or at "
+        "the gateway until the application does. Look in the access log for requests to it "
+        "by accounts that should not have had it.",
+        "id": "Tolak halaman ini bagi setiap akun yang tidak berhak — di aplikasi, atau di "
+        "gateway sampai aplikasi melakukannya. Periksa log akses untuk permintaan ke "
+        "halaman ini oleh akun yang seharusnya tidak mendapatkannya.",
+    },
+    "mit.access.short_nobody": {
+        "en": "Require a session for the page — at the application, or at the gateway until "
+        "the application does. It was readable by anyone with its address: look in the "
+        "access log for who asked, and treat what it shows as disclosed.",
+        "id": "Wajibkan sesi untuk halaman ini — di aplikasi, atau di gateway sampai "
+        "aplikasi melakukannya. Halaman ini dapat dibaca siapa pun yang tahu alamatnya: "
+        "periksa log akses untuk melihat siapa yang meminta, dan anggap isinya sudah "
+        "terungkap.",
+    },
+    "mit.access.permanent": {
+        "en": "Hiding a link is not a check. On the server, for every request: is there a "
+        "session, may this account's role do this, and does this object belong to this "
+        "account. Put the check where every route passes through it (a middleware, a base "
+        "controller, a policy layer) and deny by default, so that a new page is closed "
+        "until someone opens it. Add a test per role that asks for the other roles' pages.",
+        "id": "Menyembunyikan tautan bukanlah pemeriksaan. Di server, untuk setiap "
+        "permintaan: adakah sesi, bolehkah peran akun ini melakukannya, dan apakah objek "
+        "ini milik akun ini. Letakkan pemeriksaan di tempat yang dilalui setiap rute "
+        "(middleware, controller dasar, lapisan kebijakan) dan tolak secara bawaan, "
+        "sehingga halaman baru tertutup sampai seseorang membukanya. Tambahkan pengujian "
+        "per peran yang meminta halaman peran lain.",
+    },
+    "mit.access.action": {
+        "en": "Check the session, the role and the owner on the server for {path}.",
+        "id": "Periksa sesi, peran, dan pemilik di server untuk {path}.",
+    },
+    "mit.access.expect": {
+        "en": "403 or 404 (or a redirect to the login) for an account the page is not for.",
+        "id": "403 atau 404 (atau pengalihan ke halaman masuk) bagi akun yang tidak berhak.",
+    },
+    "mit.access.expect_nobody": {
+        "en": "401, 403 or a redirect to the login: not 200.",
+        "id": "401, 403, atau pengalihan ke halaman masuk: bukan 200.",
+    },
+    # ── Sessions (app/scanning/session_checks.py) ────────────────────────────
+    "mit.sessionfix.title": {
+        "en": "Issue a new session at sign-in",
+        "id": "Terbitkan sesi baru saat masuk",
+    },
+    "mit.sessionfix.short": {
+        "en": "Until the fix, shorten the life of sessions that are not signed in and bind "
+        "a session to the address family and user agent it began with, so that a planted "
+        "one is harder to use.",
+        "id": "Sampai diperbaiki, perpendek masa hidup sesi yang belum masuk dan ikat sesi "
+        "pada keluarga alamat dan user agent tempat ia dimulai, agar sesi yang ditanam "
+        "lebih sulit dipakai.",
+    },
+    "mit.sessionfix.permanent": {
+        "en": "When the credentials are accepted, throw the visitor's session away and make "
+        "a new one with a new identifier (the framework's own call: regenerate, "
+        "cycle_key, changeSessionId), then copy over only what is needed. Do the same "
+        "whenever the rights of a session change — after the one-time code, on a role "
+        "switch.",
+        "id": "Saat kredensial diterima, buang sesi pengunjung dan buat sesi baru dengan "
+        "pengenal baru (pemanggilan milik framework: regenerate, cycle_key, "
+        "changeSessionId), lalu salin hanya yang diperlukan. Lakukan hal yang sama setiap "
+        "kali hak sesi berubah — setelah kode sekali pakai, saat berganti peran.",
+    },
+    "mit.sessionfix.action": {
+        "en": "Regenerate the session identifier ('{cookie}') when a visitor signs in.",
+        "id": "Buat ulang pengenal sesi ('{cookie}') saat pengunjung masuk.",
+    },
+    "mit.sessionfix.expect": {
+        "en": "Sign in with the cookie saved in before.txt: the session cookie afterwards "
+        "has another value.",
+        "id": "Masuk dengan cookie yang tersimpan di before.txt: cookie sesi sesudahnya "
+        "bernilai lain.",
+    },
+    "mit.logout.title": {
+        "en": "End the session on the server at logout",
+        "id": "Akhiri sesi di server saat logout",
+    },
+    "mit.logout.short": {
+        "en": "Until the fix, shorten how long a session lasts, so that one left standing "
+        "by a logout ends soon by itself.",
+        "id": "Sampai diperbaiki, perpendek masa berlaku sesi, agar sesi yang tertinggal "
+        "setelah logout segera berakhir dengan sendirinya.",
+    },
+    "mit.logout.permanent": {
+        "en": "Logging out must delete the session where the server keeps it — not only "
+        "tell the browser to forget the cookie. For tokens that are not kept on the server, "
+        "keep them short-lived and keep a list of the ones withdrawn until they expire; "
+        "withdraw the refresh token too.",
+        "id": "Logout harus menghapus sesi di tempat server menyimpannya — bukan hanya "
+        "menyuruh peramban melupakan cookie. Untuk token yang tidak disimpan di server, "
+        "buat berumur pendek dan simpan daftar token yang dicabut sampai kedaluwarsa; "
+        "cabut juga refresh token.",
+    },
+    "mit.logout.action": {
+        "en": "Invalidate the session server-side when a user logs out.",
+        "id": "Batalkan sesi di sisi server saat pengguna logout.",
+    },
+    "mit.logout.expect": {
+        "en": "401 or a redirect to the login: the copied session is no longer accepted.",
+        "id": "401 atau pengalihan ke halaman masuk: sesi yang disalin tidak lagi diterima.",
+    },
+    "mit.codestep.title": {
+        "en": "Do not sign anyone in before the one-time code",
+        "id": "Jangan anggap masuk sebelum kode sekali pakai",
+    },
+    "mit.codestep.short": {
+        "en": "The second factor is not protecting these accounts now: treat the password "
+        "as their only protection until the fix, and watch for sign-ins that never reach "
+        "the code step.",
+        "id": "Faktor kedua saat ini tidak melindungi akun-akun ini: anggap kata sandi "
+        "sebagai satu-satunya perlindungan sampai diperbaiki, dan pantau proses masuk yang "
+        "tidak pernah mencapai langkah kode.",
+    },
+    "mit.codestep.permanent": {
+        "en": "After the password, keep the session in a state of its own — password "
+        "accepted, code pending — that no page but the code step accepts. Mark it signed "
+        "in only when the code was verified, and issue a new session identifier at that "
+        "moment. Check that state in the same place every route's session is checked.",
+        "id": "Setelah kata sandi, simpan sesi dalam keadaan tersendiri — kata sandi "
+        "diterima, kode menunggu — yang tidak diterima halaman mana pun selain langkah "
+        "kode. Tandai sudah masuk hanya setelah kode diverifikasi, dan terbitkan pengenal "
+        "sesi baru saat itu. Periksa keadaan itu di tempat yang sama dengan pemeriksaan "
+        "sesi setiap rute.",
+    },
+    "mit.codestep.action": {
+        "en": "Treat a session as signed in only after the one-time code was verified.",
+        "id": "Anggap sesi sudah masuk hanya setelah kode sekali pakai diverifikasi.",
+    },
+    "mit.codestep.expect": {
+        "en": "A redirect to the code step or to the login: not the signed-in page.",
+        "id": "Pengalihan ke langkah kode atau ke halaman masuk: bukan halaman setelah masuk.",
+    },
+    "mit.token.title": {
+        "en": "Sign session tokens with a secret of your own, and let them expire",
+        "id": "Tanda tangani token sesi dengan rahasia sendiri, dan beri masa berlaku",
+    },
+    "mit.token.short_unsigned": {
+        "en": "Refuse tokens without a signature now (pin the accepted algorithms; never "
+        "accept 'none'), and sign every new token. Every token in circulation can be "
+        "rewritten by its holder: have everyone sign in again.",
+        "id": "Tolak token tanpa tanda tangan sekarang (tetapkan algoritma yang diterima; "
+        "jangan pernah menerima 'none'), dan tanda tangani setiap token baru. Setiap token "
+        "yang beredar dapat ditulis ulang pemegangnya: minta semua orang masuk kembali.",
+    },
+    "mit.token.short_secret": {
+        "en": "Replace the signing secret now with a long random one (32 bytes or more from "
+        "the system's random source) and have everyone sign in again: every token signed "
+        "with the old secret, and any forged with it, stops working.",
+        "id": "Ganti rahasia penandatangan sekarang dengan yang panjang dan acak (32 byte "
+        "atau lebih dari sumber acak sistem) dan minta semua orang masuk kembali: setiap "
+        "token yang ditandatangani dengan rahasia lama, dan yang dipalsukan dengannya, "
+        "berhenti berlaku.",
+    },
+    "mit.token.short_expiry": {
+        "en": "Give new tokens an expiry (exp) of minutes to hours, and refuse tokens "
+        "without one after a changeover period.",
+        "id": "Beri token baru masa berlaku (exp) beberapa menit hingga jam, dan tolak "
+        "token tanpa masa berlaku setelah masa peralihan.",
+    },
+    "mit.token.permanent": {
+        "en": "Keep the signing key out of the code and its samples: generate it per "
+        "environment, store it with the other secrets, rotate it. Accept only the "
+        "algorithm you issue. Give every token an expiry and check it; pair a short-lived "
+        "access token with a refresh token the server can withdraw. Verify the signature "
+        "before reading any claim.",
+        "id": "Jauhkan kunci penandatangan dari kode dan contohnya: buat per lingkungan, "
+        "simpan bersama rahasia lain, rotasi berkala. Terima hanya algoritma yang Anda "
+        "terbitkan. Beri setiap token masa berlaku dan periksa; pasangkan access token "
+        "berumur pendek dengan refresh token yang dapat dicabut server. Verifikasi tanda "
+        "tangan sebelum membaca klaim apa pun.",
+    },
+    "mit.token.action": {
+        "en": "Use a strong signing secret, pin the algorithm, and set an expiry on tokens.",
+        "id": "Gunakan rahasia penandatangan yang kuat, tetapkan algoritmanya, dan beri "
+        "token masa berlaku.",
+    },
+    "mit.token.expect": {
+        "en": "401: a token issued before the fix is no longer accepted.",
+        "id": "401: token yang diterbitkan sebelum perbaikan tidak lagi diterima.",
+    },
     # ── Sensitive file ───────────────────────────────────────────────────────
     "mit.file.title": {
         "en": "Take {path} off the web and rotate what it held",

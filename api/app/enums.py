@@ -136,6 +136,12 @@ class TestClass(StrEnum):
     # page states. Never part of an intensity: planned only with the tests
     # a person approved for the target's inputs.
     INPUT_VALIDATION = "input_validation"
+    # What one account of the target, and nobody, reaches of what another is
+    # shown (app/scanning/access_matrix.py), and how a session is renewed and
+    # ended (app/scanning/session_checks.py). Planned only for a target the
+    # scan signs in to.
+    ACCESS_MATRIX = "access_matrix"
+    SESSION_MANAGEMENT = "session_management"
     NUCLEI = "nuclei"
     ZAP = "zap"
     # The network around the application (app/scanning/netscan.py): which
@@ -173,7 +179,11 @@ BASELINE_TEST_CLASSES = (
     TestClass.INJECTION_PROBES,
     TestClass.OUT_OF_BAND,
     TestClass.GRAPHQL,
+    TestClass.ACCESS_MATRIX,
+    TestClass.SESSION_MANAGEMENT,
 )
+# The checks that ask as an account: planned only where the scan signs in.
+ACCOUNT_TEST_CLASSES = (TestClass.ACCESS_MATRIX, TestClass.SESSION_MANAGEMENT)
 
 
 class Severity(StrEnum):

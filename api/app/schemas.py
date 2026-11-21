@@ -359,6 +359,14 @@ class TargetAuthIn(BaseModel):
     totp_digits: Literal[6, 8] = 6
     logout_markers: list[str] = Field(default_factory=list, max_length=32)
     logged_out_statuses: list[int] = Field(default_factory=list, max_length=16)
+    # Where this account signs out: an address of the target a GET ends the
+    # session at. The scan never asks for it as itself; the session checks
+    # sign a spare session out there (app/scanning/session_checks.py). Left
+    # empty, a logout link a crawl comes across is used.
+    logout_url: str | None = Field(default=None, max_length=2048)
+    # What the account may do, against the target's other accounts: a higher
+    # number is more (app/target_identities.py). Unset keeps what is stored.
+    rank: int | None = Field(default=None, ge=0, le=1000)
 
 
 class TargetAuthOut(BaseModel):
@@ -368,6 +376,29 @@ class TargetAuthOut(BaseModel):
     config: dict = Field(default_factory=dict)
     secret_set: bool = False
     updated_at: datetime | None = None
+    rank: int = 100
+
+
+_ACCOUNT_LABEL = r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$"
+
+
+class TargetIdentityCreateIn(BaseModel):
+    """A further account of a target, before it has a login: what it is
+    called in plans, logs and findings, and its rank."""
+
+    label: str = Field(min_length=1, max_length=40, pattern=_ACCOUNT_LABEL)
+    rank: int = Field(default=50, ge=0, le=1000)
+
+
+class TargetIdentityIn(TargetAuthIn):
+    """The login of a further account: the same shapes as the target's own."""
+
+    label: str | None = Field(default=None, min_length=1, max_length=40, pattern=_ACCOUNT_LABEL)
+
+
+class TargetIdentityOut(TargetAuthOut):
+    id: _uuid.UUID
+    label: str
 
 
 class TargetAuthTestOut(BaseModel):

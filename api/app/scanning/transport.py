@@ -56,7 +56,7 @@ from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from app.scanning.actions import action_word
-from app.scanning.auth import AuthError, AuthSession
+from app.scanning.auth import AuthError, AuthSession, Scrubber
 from app.scanning.policy import EgressContext, evaluate
 from app.scanning.ratelimit import RateLimiter
 
@@ -167,6 +167,11 @@ class RequestRecord:
     # response has one). A TLS probe has no HTTP status: a server that refuses
     # a handshake has still answered, and one that completes it logs status 0.
     answered: bool | None = None
+    # Who it was sent as, when not as the scan's own session (or, on a scan
+    # without one, as the visitor it is): "anonymous" for a request that left
+    # the session off on purpose, else the label of another account of the
+    # target. An answer to one of these says nothing of the scan's session.
+    who: str = ""
 
     @property
     def got_answer(self) -> bool:
@@ -1181,9 +1186,17 @@ class ScopedHttpClient:
         self.halt_check = halt_check
         self.on_record = on_record  # e.g. a scan's live request log
         self.auth = auth
+        # Further accounts of the target this client was handed (``sign_in``),
+        # by the label their requests are logged under. A request is sent as
+        # one of them only when it says so (``session=``).
+        self._others: dict[int, tuple[AuthSession, str]] = {}
+        # Who the request being sent is sent as ("" = the scan itself).
+        self._sending_as = ""
         # Mask any credential (static secrets + captured cookies) out of logged
         # URLs — an API key carried in the query string must not leak to the log.
-        self._scrub = auth.scrubber() if auth is not None else (lambda s: s or "")
+        # Every account's: a request as another account is logged like any other.
+        self._scrub: Callable[[str | None], str] = lambda s: s or ""
+        self._rescrub()
         self.records: list[RequestRecord] = []
         # Logging in again mid-scan: how often it was done, and the paths that
         # answered "logged out" again straight after a fresh login — they answer
@@ -1246,7 +1259,28 @@ class ScopedHttpClient:
         the next request looks it up again rather than trusting what is kept."""
         self._resolved.pop((urlsplit(url).hostname or "").lower(), None)
 
+    def _rescrub(self) -> None:
+        """Rebuild the mask from every session this client holds: what each
+        was configured with, and what each has been handed since."""
+        sessions = [s for s in (self.auth, *(s for s, _label in self._others.values())) if s]
+        if not sessions:
+            self._scrub = lambda s: s or ""
+            return
+        stated: list[str] = []
+        captured: list[str] = []
+        for session in sessions:
+            a, b = session.secret_parts()
+            stated.extend(a)
+            captured.extend(b)
+        self._scrub = Scrubber(tuple(stated), tuple(captured))
+
+    def masked(self, text: str | None) -> str:
+        """``text`` with every credential of every session of this run masked."""
+        return self._scrub(text)
+
     def _record(self, rec: RequestRecord) -> None:
+        if self._sending_as and not rec.who:
+            rec.who = self._sending_as
         self.records.append(rec)
         if self.on_record is not None:
             self.on_record(rec)
@@ -1266,7 +1300,49 @@ class ScopedHttpClient:
         if self.auth is not None:
             self.auth.ensure_logged_in(self._login_send)
             # Captured session cookies are secrets too; refresh the scrubber.
-            self._scrub = self.auth.scrubber()
+            self._rescrub()
+
+    def sign_in(self, session: AuthSession, label: str = "", *, without_code: bool = False) -> None:
+        """Hand this client another account of the target, and sign it in
+        (a form login, or the logged-in check of credentials sent as they
+        are). Requests are sent as it only where they say so (``session=``).
+
+        Its secrets are masked from here on, before its login is sent.
+        ``without_code`` signs in up to the step that asks for a one-time
+        code and leaves the code unsent (app/scanning/session_checks.py).
+        Raises :class:`AuthError` when the login is refused."""
+        if session is self.auth:
+            raise ValueError("the scan's own session is signed in by prepare()")
+        self._others[id(session)] = (session, label or "another account")
+        self._rescrub()
+        self._sending_as = self._others[id(session)][1]
+        try:
+            session.login(self._login_send, without_code=without_code)
+        finally:
+            self._sending_as = ""
+            self._rescrub()
+
+    def _label_of(self, session: AuthSession) -> str:
+        held = self._others.get(id(session))
+        if held is None:
+            raise ValueError("a request is sent as an account only after sign_in() of it")
+        return held[1]
+
+    def end_session(self, session: AuthSession, url: str) -> ScopedResponse:
+        """GET a logout address as ``session`` — one of the further accounts,
+        never the scan's own: the one request a scan sends that ends a
+        session, and only a session opened to be ended. Everything else of a
+        request holds: the scope, the excluded paths, the rate, the budget,
+        the kill switch, the log."""
+        if session is self.auth:
+            raise ValueError("the scan's own session is never ended")
+        label = self._label_of(session)
+        self._halt_guard()
+        skip = self.would_skip(url)
+        if skip is not None and skip != "logout link":
+            self._record(RequestRecord(self._scrub(url), "GET", False, None, [skip], who=label))
+            raise EgressDenied(url, [skip])
+        return self._dispatch("GET", url, None, MAX_BODY_BYTES, None, False, session)
 
     def _halt_guard(self) -> None:
         if self.halt_check is not None and self.halt_check():
@@ -1285,6 +1361,7 @@ class ScopedHttpClient:
         max_body: int = MAX_BODY_BYTES,
         body: bytes | None = None,
         anonymous: bool = False,
+        session: AuthSession | None = None,
     ) -> ScopedResponse:
         """Send one probe. ``headers`` are extra request headers a check needs
         (e.g. an ``Origin`` to test a CORS policy); the session's own credentials
@@ -1296,8 +1373,17 @@ class ScopedHttpClient:
         file): only a method the destructive authorization allows may have
         one. ``anonymous`` sends the request without the scan's session — a
         guessed login is made as someone who is not signed in — and an answer
-        to it is never taken for the session having been lost."""
+        to it is never taken for the session having been lost. ``session``
+        sends it as another account of the target (one handed over with
+        :meth:`sign_in`) in place of the scan's own: the same request in every
+        other respect, and its answer says nothing of the scan's session
+        either — nobody is signed in again because another account was
+        turned away."""
         method = method.upper()
+        if session is self.auth:
+            session = None
+        if session is not None:
+            self._label_of(session)  # ValueError for one this client was not handed
         self._halt_guard()
         skip = self.would_skip(url)
         if skip == "logout link":
@@ -1325,9 +1411,14 @@ class ScopedHttpClient:
             )
         if body is not None and method not in DESTRUCTIVE_METHODS:
             raise NonDestructiveViolation(f"{method} with a body is not a request a scan sends")
-        resp = self._dispatch(method, url, headers, max_body, body, anonymous)
+        resp = self._dispatch(method, url, headers, max_body, body, anonymous, session)
         auth = self.auth
-        if not anonymous and auth is not None and self._looks_logged_out(auth, url, resp):
+        if (
+            not anonymous
+            and session is None
+            and auth is not None
+            and self._looks_logged_out(auth, url, resp)
+        ):
             resp = self._log_in_again(auth, method, url, headers, max_body, resp, body)
         return resp
 
@@ -1361,7 +1452,7 @@ class ScopedHttpClient:
             self.relogins += 1
             self._session_lost(f"re-login failed: {e}", seen_at)
             return resp  # couldn't re-establish the session; return as-is
-        self._scrub = auth.scrubber()
+        self._rescrub()
         resp = self._dispatch(method, url, headers, max_body, body)
         if self._says_logged_out(auth, url, resp):
             # Fresh session, same answer: this path says so to everyone. The
@@ -1500,15 +1591,19 @@ class ScopedHttpClient:
                 return f"{_ACTION_LINK} ({word})"
         return None
 
-    def _decorate(self, url: str, own: dict[str, str] | None) -> tuple[str, dict[str, str]]:
+    def _decorate(
+        self, url: str, own: dict[str, str] | None, auth: AuthSession | None = None
+    ) -> tuple[str, dict[str, str]]:
         """The URL and headers to send: the target's extra headers, then the
         request's own, then the credentials — each later layer wins. Cookies
         are the one header both of the last two may have a say in: the
         session's stand, and the request's own go along where the session has
-        none of that name."""
-        if self.auth is None:
+        none of that name. ``auth`` is the account it is sent as (the scan's
+        own when none is named)."""
+        auth = auth or self.auth
+        if auth is None:
             return url, _merge_headers(self.extra_headers, own)
-        send_url, creds = self.auth.decorate(url, {})
+        send_url, creds = auth.decorate(url, {})
         headers = _merge_headers(self.extra_headers, own, creds)
         session, mine = _cookie_of(creds), _cookie_of(own)
         if session and mine:
@@ -1523,28 +1618,37 @@ class ScopedHttpClient:
         max_body: int = MAX_BODY_BYTES,
         body: bytes | None = None,
         anonymous: bool = False,
+        session: AuthSession | None = None,
     ) -> ScopedResponse:
         """One probe: apply auth, egress-check, rate-limit, send, record. An
         ``anonymous`` one carries the target's extra headers and its own, and
         nothing of the session: neither its credentials nor what it answers
-        (a cookie it sets belongs to whoever just tried to sign in)."""
+        (a cookie it sets belongs to whoever just tried to sign in). One sent
+        as another account (``session``) carries that account's credentials,
+        and what it answers is that account's."""
+        auth = None if anonymous else (session or self.auth)
         if anonymous:
             send_url, headers = url, _merge_headers(self.extra_headers, extra)
         else:
-            send_url, headers = self._decorate(url, extra)
-        status, resp_headers, text, elapsed, ips = self._egress_send(
-            method, send_url, headers or None, body, max_body
+            send_url, headers = self._decorate(url, extra, auth)
+        self._sending_as = (
+            "anonymous" if anonymous else (self._label_of(session) if session else "")
         )
+        try:
+            status, resp_headers, text, elapsed, ips = self._egress_send(
+                method, send_url, headers or None, body, max_body
+            )
+        finally:
+            self._sending_as = ""
         if (
-            not anonymous
-            and self.auth is not None
+            auth is not None
             and "set-cookie" in resp_headers
-            and self.auth.carries_to(url)
-            and self.auth.absorb(resp_headers)
+            and auth.carries_to(url)
+            and auth.absorb(resp_headers)
         ):
             # A session cookie the target renewed with this answer: the next
             # request carries the new value, and the log masks it.
-            self._scrub = self.auth.scrubber()
+            self._rescrub()
         return ScopedResponse(
             url=send_url,
             status=status,

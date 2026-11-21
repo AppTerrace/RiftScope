@@ -11,6 +11,7 @@ the code; each section names the file it is drawn from.
 - [5. Watching it](#5-watching-it)
 - [6. What ends a run early, and what it keeps](#6-what-ends-a-run-early-and-what-it-keeps)
 - [7. Rounds: a pentest as a chain of scans](#7-rounds-a-pentest-as-a-chain-of-scans)
+- [8. Asking as another account](#8-asking-as-another-account)
 
 ## 1. Lifecycle: the states of a scan
 
@@ -431,3 +432,49 @@ check, class or engine of it that a round planned recorded that it ran to the
 end; *cut short* otherwise, with what the run said. The built-in proposer
 puts a family into a round while it is not done and has been tried fewer than
 twice, and proposes nothing when none is left.
+
+## 8. Asking as another account
+
+`api/app/target_identities.py`, `api/app/scanning/access_matrix.py`,
+`api/app/scanning/session_checks.py`, `api/app/scanning/transport.py`
+
+A scan runs as one account: the target's own login. Two checks ask as others
+— the target's further accounts, and nobody — and each such request is an
+ordinary request of section 3 with another session on it.
+
+```mermaid
+sequenceDiagram
+    participant R as Runner
+    participant C as The scan's one client
+    participant T as Target
+    R->>C: prepare(): the scan's own login
+    loop each further account
+        R->>C: sign_in(session, label)
+        C->>T: its login (logged as that account)
+    end
+    Note over R,C: access matrix
+    loop nobody, then each account
+        C->>T: crawl, GET only, as that party
+    end
+    loop a page one account was shown and another was not
+        C->>T: GET as its owner, once more
+        C->>T: GET as the other (or with no session)
+    end
+    Note over R,C: session handling
+    C->>T: a second login of one account: a session of its own
+    C->>T: GET the logout address, as that session only
+    C->>T: GET the logged-in check with what it held before
+```
+
+| What | Holds |
+|---|---|
+| A request as another account | everything of section 3: scope, excluded paths, method (GET), rate, budget, kill switch, the log — which names who it was sent as and masks every account's secrets |
+| An answer to it | is that account's: a cookie it renews goes to that session; a refusal is never read as the scan having lost its own, and nobody is signed in again for it |
+| The logout address | is never requested as the scan's own session; `end_session` sends it for a further session only |
+| An account that cannot sign in | is left out, and the scan says so in what it could not do |
+| A plan | names the accounts, counts their crawls and logins, and is for those accounts: a change to one blocks it at approval |
+
+What makes an answer "the same page" is said in `access_matrix.py`: the
+owner's page is read twice, what the owner's home page has too is taken off,
+and the asker's answer must be served and hold four fifths of what is left —
+and an address that does not exist must not get it too.

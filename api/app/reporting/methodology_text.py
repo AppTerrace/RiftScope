@@ -423,10 +423,12 @@ LEFT: dict[str, dict[str, str]] = {
         "Berapa lama penguncian berlangsung dan bagaimana dibuka.",
     ),
     "WSTG-ATHN-04": _t(
-        "Pages of the application asked for without signing in, and parameters that say who "
-        "the caller is: a scan asks this of approved API functions only.",
-        "Halaman aplikasi yang diminta tanpa masuk, dan parameter yang menyatakan siapa "
-        "pemanggilnya: pemindaian hanya menanyakan ini pada fungsi API yang disetujui.",
+        "Parameters and cookies that say who the caller is, and pages no account of the "
+        "scan was shown: a scan asks without a session only for what one of its accounts "
+        "was linked to.",
+        "Parameter dan cookie yang menyatakan siapa pemanggilnya, serta halaman yang tidak "
+        "ditampilkan kepada akun pemindaian mana pun: pemindaian hanya meminta tanpa sesi "
+        "apa yang ditautkan bagi salah satu akunnya.",
     ),
     "WSTG-ATHN-05": _t(
         "How 'remember me' keeps a visitor signed in, and what it stores.",
@@ -457,27 +459,41 @@ LEFT: dict[str, dict[str, str]] = {
         "lolos dari filter.",
     ),
     "WSTG-ATHZ-02": _t(
-        "Pages and functions of one role asked for as another: a scan has one account.",
-        "Halaman dan fungsi satu peran diminta sebagai peran lain: pemindaian hanya memiliki "
-        "satu akun.",
+        "Roles the scan was given no account for, and what a role may do rather than see: "
+        "a scan asks, with GET, for the pages a higher account is linked to as each lower "
+        "one, and sends no form as another role.",
+        "Peran yang akunnya tidak diberikan kepada pemindaian, dan apa yang boleh dilakukan "
+        "suatu peran, bukan hanya dilihatnya: pemindaian meminta, dengan GET, halaman yang "
+        "ditautkan bagi akun lebih tinggi sebagai tiap akun di bawahnya, dan tidak mengirim "
+        "formulir sebagai peran lain.",
     ),
     "WSTG-ATHZ-03": _t(
         "Whether a user can give themselves a higher role.",
         "Apakah pengguna dapat memberi dirinya peran yang lebih tinggi.",
     ),
     "WSTG-ATHZ-04": _t(
-        "Objects in pages and forms, and with a second account: a scan asks approved API "
-        "functions for neighbouring numbers with one.",
-        "Objek pada halaman dan formulir, dan dengan akun kedua: pemindaian meminta nomor "
-        "bertetangga pada fungsi API yang disetujui dengan satu akun.",
+        "Objects named in forms and in requests a script sends, and objects neither account "
+        "is linked to: a scan asks for the pages one account is shown as another of the "
+        "same rank, and approved API functions for neighbouring numbers.",
+        "Objek yang disebut dalam formulir dan dalam permintaan yang dikirim skrip, serta "
+        "objek yang tidak ditautkan bagi kedua akun: pemindaian meminta halaman yang "
+        "ditampilkan kepada satu akun sebagai akun lain yang setingkat, dan nomor "
+        "bertetangga pada fungsi API yang disetujui.",
     ),
     "WSTG-SESS-01": _t(
-        "How unpredictable the identifier is, and what it encodes.",
-        "Seberapa sulit pengenal sesi ditebak, dan apa yang dikodekan di dalamnya.",
+        "How unpredictable the identifier is, and what it encodes: a scan reads a token's "
+        "algorithm, its expiry and whether a well-known secret signs it, and judges no "
+        "identifier's randomness.",
+        "Seberapa sulit pengenal sesi ditebak, dan apa yang dikodekan di dalamnya: "
+        "pemindaian membaca algoritma token, masa berlakunya, dan apakah token ditandatangani "
+        "dengan rahasia yang umum dikenal, tetapi tidak menilai keacakan pengenal.",
     ),
     "WSTG-SESS-03": _t(
-        "Whether the session identifier changes when a visitor signs in.",
-        "Apakah pengenal sesi berubah saat pengunjung masuk.",
+        "Whether an identifier an attacker chose is taken — one put into the address or "
+        "set from another host: a scan sees whether signing in issues a new one.",
+        "Apakah pengenal yang dipilih penyerang diterima — yang diletakkan di alamat atau "
+        "ditetapkan dari host lain: pemindaian melihat apakah proses masuk menerbitkan "
+        "pengenal baru.",
     ),
     "WSTG-SESS-04": _t(
         "Identifiers in addresses, in logs and in what a proxy keeps.",
@@ -491,8 +507,12 @@ LEFT: dict[str, dict[str, str]] = {
         "seperti situs lain mengirimnya.",
     ),
     "WSTG-SESS-06": _t(
-        "Whether a session still works after logging out.",
-        "Apakah sesi masih berfungsi setelah keluar.",
+        "A logout that is a button or a script's request, and every other place the "
+        "session lives (a refresh token, a second cookie): a scan follows a logout link "
+        "with a session of its own and sends what it held once more.",
+        "Logout berupa tombol atau permintaan skrip, dan setiap tempat lain sesi berada "
+        "(refresh token, cookie kedua): pemindaian mengikuti tautan logout dengan sesinya "
+        "sendiri lalu mengirim sekali lagi apa yang dipegangnya.",
     ),
     "WSTG-SESS-07": _t(
         "How long an idle session lasts: it takes waiting.",

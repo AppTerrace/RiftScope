@@ -48,6 +48,10 @@ _HOST_LEVEL = frozenset(
         TestClass.GRAPHQL.value,
         TestClass.HOST_DISCOVERY.value,
         TestClass.NETWORK_SERVICES.value,
+        # Asked of the target's accounts and sessions as a whole, once a run.
+        # (What the access matrix asked, page by page, is read before this.)
+        TestClass.ACCESS_MATRIX.value,
+        TestClass.SESSION_MANAGEMENT.value,
         # Its tests name their own fields; which were asked is in its coverage.
         TestClass.INPUT_VALIDATION.value,
     }
@@ -253,6 +257,16 @@ def could_reobserve(scan: Scan, f: Finding) -> bool:
         judged = asked.get(f"{_path(f.endpoint or '/')} {f.param}")
         behind = input_tests.tests_behind(f.evidence or "", f.cwe or "")
         return bool(behind) and isinstance(judged, list) and behind <= set(judged)
+    if tc == TestClass.ACCESS_MATRIX.value:
+        # Its findings are pages one account was shown, asked for as another:
+        # only a run that asked for the same page again looked again. (Which
+        # pages there are to ask for depends on the accounts and on what each
+        # is shown, and both change.)
+        asked = entry.get("asked")
+        where = _path(f.endpoint or "/")
+        return isinstance(asked, dict) and any(
+            _path(str(page).split("?", 1)[0]) == where for page in asked
+        )
     if tc in _HOST_LEVEL:
         return True
     if tc in _ENGINES:

@@ -531,7 +531,8 @@ def test_a_person_marks_a_case_and_takes_the_mark_back(
     r = client.delete(url)
     assert r.status_code == 200, r.text
     row = next(i for i in r.json()["items"] if i["id"] == "WSTG-SESS-06")
-    assert row["status"] == m.PERSON and row["mark"] is None
+    # Back to what the scans say of it: none of this target's has tested it.
+    assert row["status"] == m.NOT_TESTED and row["mark"] is None
     assert client.delete(url).status_code == 404
     assert db.scalars(select(AuditLog).where(AuditLog.action == "methodology.unmark")).one()
 

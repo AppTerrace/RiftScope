@@ -593,6 +593,8 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/targets/{target_id}/methodology/{item_id}"),
         # Bookkeeping: it plans nothing and sends nothing.
         ("POST", "/pentests/{pentest_id}/close"),
+        # Removing credentials never needs the edition (as clearing a target's).
+        ("DELETE", "/targets/{target_id}/identities/{identity_id}"),
         ("DELETE", "/notifications/channels/{channel_id}"),
         ("POST", "/system/license"),
         ("POST", "/system/license/activate-online"),

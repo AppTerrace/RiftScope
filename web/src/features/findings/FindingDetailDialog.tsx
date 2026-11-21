@@ -21,7 +21,7 @@ import {
 import { useAuth } from "@/features/auth/useAuth";
 import { api, ApiError } from "@/lib/api";
 import { absoluteTime, dateTime } from "@/lib/format";
-import { BASELINE_TEST_CLASSES, CONFIDENCE, ENGINE_LABEL, FINDING_STATUS, PRIORITY } from "@/lib/labels";
+import { CONFIDENCE, ENGINE_LABEL, FINDING_STATUS, PRIORITY, RETESTABLE_TEST_CLASSES } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import type { Assignee, Finding, FindingStatus, Priority } from "@/lib/types";
 import { Cvss4Builder } from "./Cvss4Builder";
@@ -52,7 +52,7 @@ const ACTION_LABEL: Partial<Record<FindingStatus, string>> = {
 function isAutoRetestable(f: Pick<Finding, "is_manual" | "test_class" | "param">): boolean {
   if (f.is_manual) return false;
   if (f.test_class === "nuclei") return !!f.param;
-  return (BASELINE_TEST_CLASSES as string[]).includes(f.test_class);
+  return (RETESTABLE_TEST_CLASSES as string[]).includes(f.test_class);
 }
 
 function invalidateFindings(qc: ReturnType<typeof useQueryClient>, id: string) {

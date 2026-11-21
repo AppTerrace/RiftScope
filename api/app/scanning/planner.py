@@ -12,10 +12,14 @@ before anything runs. No AI: the plan is a pure function of the inputs.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
+from app import target_auth
 from app.enums import (
+    ACCOUNT_TEST_CLASSES,
     BASELINE_TEST_CLASSES,
     DestructiveClass,
     ScanIntensity,
@@ -27,6 +31,7 @@ from app.enums import (
 )
 from app.models import Target
 from app.scanning import (
+    access_matrix,
     active_probes,
     api_attacks,
     attacks,
@@ -34,6 +39,7 @@ from app.scanning import (
     graphql_check,
     input_tests,
     netscan,
+    session_checks,
     target_settings,
     xss_confirm,
 )
@@ -101,6 +107,11 @@ _ACTIVE_CHECKS = [
     # The fields of a GraphQL endpoint's query type, each with a quote in a
     # string argument. Queries only, by GET.
     TestClass.GRAPHQL,
+    # What one account of the target, and nobody, reaches of what another is
+    # shown; and how a session is renewed and ended. GET, and the logins of
+    # the accounts. Planned only for a target the scan signs in to.
+    TestClass.ACCESS_MATRIX,
+    TestClass.SESSION_MANAGEMENT,
 ]
 # Thorough = active plus wider enumeration (directories, sensitive files).
 _THOROUGH_CHECKS = [
@@ -347,6 +358,9 @@ class ScanPlan:
     # "path", "params"}`` each. Empty for a plan that crawls (it finds its
     # own) and for one that attacks nothing.
     pages: list[dict] = field(default_factory=list)
+    # The accounts the checks that ask as an account will ask as, beside
+    # nobody: ``{"label", "rank"}`` each, the scan's own first.
+    accounts: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -377,6 +391,7 @@ class ScanPlan:
             **({"network": self.network} if self.network else {}),
             **({"input_tests": self.input_tests} if self.input_tests else {}),
             **({"pages": self.pages} if self.pages else {}),
+            **({"accounts": self.accounts} if self.accounts else {}),
         }
 
 
@@ -450,6 +465,7 @@ def build_plan(
     attack_classes: bool = True,
     attack_only: list[DestructiveClass] | None = None,
     pages: list[dict] | None = None,
+    accounts: Sequence[Any] = (),
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -480,7 +496,11 @@ def build_plan(
     those named (a round of a pentest holds the classes that were chosen for
     it); it adds none. ``pages`` are pages an earlier round was served, which
     the classes are given beside the base address — the target's own only,
-    and only for a plan that attacks and does not crawl."""
+    and only for a plan that attacks and does not crawl. ``accounts`` are the
+    target's further accounts that have a login (app/target_identities.py):
+    the checks that ask as an account ask as each of them, as the scan's own
+    and as nobody. Those checks are planned only for a target the scan signs
+    in to."""
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
@@ -497,6 +517,12 @@ def build_plan(
     oob_left_out = TestClass.OUT_OF_BAND in selected and not oob_available
     if oob_left_out:
         selected = [c for c in selected if c != TestClass.OUT_OF_BAND]
+    # The checks that ask as an account need one: without a login there is
+    # nobody to ask as, and they are not part of the plan.
+    signs_in = getattr(target, "auth_kind", None) not in (None, TargetAuthKind.NONE)
+    accounts_left_out = not signs_in and any(c in ACCOUNT_TEST_CLASSES for c in selected)
+    if not signs_in:
+        selected = [c for c in selected if c not in ACCOUNT_TEST_CLASSES]
     skipped = [c for c in selected if c in cfg.disabled]
     checks = [c for c in selected if c not in cfg.disabled]
     # The Nuclei engine is added only when requested AND actually runnable
@@ -535,6 +561,20 @@ def build_plan(
     if run_inputs:
         checks.append(TestClass.INPUT_VALIDATION)
         est += input_tests.request_bound(input_plan)
+    further = [a for a in accounts if getattr(a, "auth_kind", None) != TargetAuthKind.NONE]
+    asks_as_accounts = [c for c in checks if c in ACCOUNT_TEST_CLASSES]
+    listed: list[dict] = []
+    if asks_as_accounts:
+        listed = [
+            {"label": access_matrix.PRIMARY_LABEL, "rank": target_auth.rank_of(target)},
+            *({"label": str(a.label), "rank": int(a.rank)} for a in further),
+        ]
+        # Each further account signs in once before the checks.
+        est += sum(login_requests(a) for a in further)
+    if TestClass.ACCESS_MATRIX in checks:
+        est += access_matrix.request_bound(1 + len(further), cfg.crawl_max_pages)
+    if TestClass.SESSION_MANAGEMENT in checks:
+        est += session_checks.request_bound(max([login, *(login_requests(a) for a in further)]))
     if port_scan:
         # Run with the built-in checks, before the engines: it goes through
         # the scan's own client, not the scope proxy.
@@ -633,6 +673,36 @@ def build_plan(
             "handed an address of RiftScope's callback listener; a request arriving there "
             "shows that the server fetches what it is handed. The listener answers every "
             "request with two bytes and serves nothing else"
+        )
+    if TestClass.ACCESS_MATRIX in checks:
+        named = ", ".join(f"'{a['label']}'" for a in listed)
+        most = access_matrix.request_bound(len(listed), cfg.crawl_max_pages)
+        notes.append(
+            f"Access matrix: the site is crawled once more as each account ({named}) and as "
+            f"a visitor without a session — up to {cfg.crawl_max_pages} page(s) each, GET "
+            f"only — and up to {access_matrix.MAX_ASKED} pages one of them is shown are asked "
+            "for as the accounts below it, as those of the same rank, and as nobody. Nothing "
+            f"is changed; at most {most:,} request(s)"
+            + (
+                ""
+                if further
+                else ". This target has one account: only what it is shown is asked for, "
+                "and only as nobody — add accounts under Login to ask as another"
+            )
+        )
+    if TestClass.SESSION_MANAGEMENT in checks:
+        notes.append(
+            "Session handling: one account is signed in a second time, in a session of its "
+            "own, and that session is signed out by the target's own logout address (a "
+            "further account where there is one, otherwise the scan's own account — its "
+            "running session is not the one signed out). For a login that asks for a "
+            "one-time code on a page of its own, the steps before the code are sent once "
+            "more and the code is not. Tokens are read without sending anything"
+        )
+    if accounts_left_out and only_checks is not None:
+        notes.append(
+            "Access matrix and session handling not included: this target has no login, so "
+            "there is no account to ask as"
         )
     if TestClass.GRAPHQL in checks:
         notes.append(
@@ -950,6 +1020,7 @@ def build_plan(
         ports=list(port_list) if port_scan else [],
         input_tests=input_plan if (run_inputs or input_left_out) else {},
         pages=given_pages,
+        accounts=listed,
     )
 
 

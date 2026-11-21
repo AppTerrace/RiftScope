@@ -1,0 +1,408 @@
+"""Who is answered: the pages one account is shown, asked for as another.
+
+A scan with one session cannot show the weakness a manual test finds most:
+a page that checks whether the visitor is signed in, and not who they are.
+With several accounts of a target (app/target_identities.py) this check
+asks, with GET only:
+
+  - **as nobody**, for the pages an account was shown and a visitor without a
+    session was not — a page behind the login that answers without one;
+  - **as a lower account**, for the pages only a higher one was shown — the
+    administration a customer can open by typing its address;
+  - **as another account of the same rank**, for the pages only one of them
+    was shown — one customer's order, read by another.
+
+What an account "is shown" is what a crawl as that account comes across:
+each account, and nobody, crawls the site once (bounded like any crawl).
+A page counts as another's only when the asker's own crawl did not come
+across it and a visitor without a session did not either.
+
+An answer is a leak when it holds what makes the page that page. The owner's
+page is read twice, to know what of it stays put
+(:class:`~app.scanning.answers.Usual`); what the owner's home page has too —
+navigation, header, footer, which a site writes differently for each visitor
+— is taken off, and what is left is the page's own. The asker's answer must
+be served (2xx) and hold four fifths of that. A page with nothing of its own
+— the shell of a single-page application, which answers every address alike
+— tells nothing and is left out; so is a page whose own content the asker is
+also given at an address that does not exist.
+
+Pages are told apart by path and query: ``/orders?id=7`` shown to one account
+and ``/orders?id=8`` to another are two pages.
+
+Nothing is changed on the target: every request is a GET, sent through the
+scan's one client (its scope, rate, budget and log), with the session of the
+account it is asked as. Evidence names pages and statuses, never what a page
+held.
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urljoin, urlsplit
+
+from app.enums import Confidence, Severity
+from app.scanning.answers import Usual, pieces
+from app.scanning.auth import AuthSession
+from app.scanning.crawl import SEED_REQUESTS, Crawler
+from app.scanning.normalize import RawFinding
+from app.scanning.transport import (
+    EgressDenied,
+    NonDestructiveViolation,
+    RequestFailed,
+    ScopedHttpClient,
+    ScopedResponse,
+)
+
+# Pages another account is asked for in one run, whatever the crawls found.
+MAX_ASKED = 60
+# A page needs this much of its own before an answer can be told to be it…
+MIN_OWN_PIECES = 2
+# …and an answer has to hold this share of it (in fifths).
+SHARE_OF_OWN = 4
+# Each costs: the owner's page once more, and the asker's answer.
+REQUESTS_PER_ASKED = 2
+# The crawl of one account, when the plan says nothing else.
+DEFAULT_PAGES = 30
+DEFAULT_DEPTH = 2
+
+NOBODY_LABEL = "nobody"
+# How the scan's own account is called where it was given no label.
+PRIMARY_LABEL = "primary"
+
+
+@dataclass(frozen=True)
+class Account:
+    """One party the target can be asked as: an account with its session, or
+    — ``session`` None — a visitor without one. ``own`` is the session the
+    scan itself runs with; ``name`` the user name the account signs in with,
+    lower-cased, where it has one."""
+
+    label: str
+    rank: int = 0
+    session: AuthSession | None = None
+    own: bool = False
+    name: str = ""
+
+
+NOBODY = Account(NOBODY_LABEL, -1)
+
+
+def request_bound(accounts: int, pages: int = DEFAULT_PAGES) -> int:
+    """The most the check sends for ``accounts`` accounts (the scan's own
+    among them): a crawl as each and as nobody, a made-up address for each
+    asker, and the pages that are asked."""
+    if accounts < 1:
+        return 0
+    parties = accounts + 1
+    return parties * (pages + SEED_REQUESTS) + parties + MAX_ASKED * REQUESTS_PER_ASKED
+
+
+@dataclass
+class _Seen:
+    url: str
+    response: ScopedResponse
+
+
+@dataclass
+class Asked:
+    """What the check did, for its coverage entry: per page, who it was asked
+    as; and what it could not judge."""
+
+    pages: dict[str, list[str]] = field(default_factory=dict)
+    unclear: int = 0
+    shells: int = 0
+    left_out: int = 0
+
+
+def _ask(
+    client: ScopedHttpClient, url: str, account: Account, pages: dict[str, Any] | None = None
+) -> ScopedResponse | None:
+    """``url`` as ``account``. The scan's own account reads through the run's
+    page cache: what the crawl already fetched is not fetched again."""
+    try:
+        if account.session is None:
+            return client.request("GET", url, anonymous=True)
+        if not account.own:
+            return client.request("GET", url, session=account.session)
+        if pages is not None and pages.get(url) is not None:
+            cached: ScopedResponse = pages[url]
+            return cached
+        resp = client.get(url)
+        if pages is not None:
+            pages[url] = resp
+        return resp
+    except (EgressDenied, RequestFailed, NonDestructiveViolation):
+        return None
+
+
+def _shown(
+    client: ScopedHttpClient,
+    base_url: str,
+    account: Account,
+    max_pages: int,
+    max_depth: int,
+    cache: dict[str, Any] | None,
+    logout_links: list[str] | None = None,
+) -> dict[str, _Seen]:
+    """The pages ``account`` is served when it follows the site's own links
+    from the base address: by path, each with its answer."""
+    answers: dict[str, ScopedResponse] = {}
+
+    def fetch(url: str) -> ScopedResponse | None:
+        resp = _ask(client, url, account, cache)
+        if resp is not None:
+            answers[url] = resp
+        return resp
+
+    crawler = Crawler(
+        base_url, fetch, max_pages=max_pages, max_depth=max_depth, skip=client.would_skip
+    )
+    crawler.run()
+    if logout_links is not None:
+        # The logout links it left alone: where a session is signed out.
+        logout_links.extend(u for u in crawler.logout_links if u not in logout_links)
+    return {
+        _key(page.url): _Seen(page.url, answers[page.url])
+        for page in crawler.pages.values()
+        if page.answered_ok and page.url in answers
+    }
+
+
+def _key(url: str) -> str:
+    """What tells one page from another: its path and its query."""
+    parts = urlsplit(url)
+    return (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+
+
+def _own(usual: Usual, template: Counter[str]) -> Counter[str]:
+    """What of a page is the page's own: what stays put when its owner reads
+    it twice, less what the owner's home page has too."""
+    return usual.steady - template
+
+
+def _is_the_page(own: Counter[str], resp: ScopedResponse | None) -> bool:
+    """Whether ``resp`` holds what makes the page that page."""
+    if resp is None or not 200 <= resp.status < 300:
+        return False
+    total = sum(own.values())
+    held = sum((own & pieces(resp.text or "")).values())
+    return total >= MIN_OWN_PIECES and held * 5 >= total * SHARE_OF_OWN
+
+
+# A page that is somebody's by its address: a number or an identifier in the
+# path, or a parameter that names whose it is.
+_NAMES_AN_OBJECT = re.compile(
+    r"/\d+(?:/|$)"
+    r"|/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:/|$)"
+    r"|[?&](?:id|uid|user|user_?id|account|account_?id|order|order_?id|invoice|customer)[a-z_]*=",
+    re.IGNORECASE,
+)
+
+
+def _confidence(owner: Account, seen: _Seen, own: Counter[str]) -> Confidence:
+    """How sure it is that the page is the owner's and nobody else's: its
+    address names an object, or what is the page's own names its owner (the
+    navigation naming them says nothing: it is on every page)."""
+    named = bool(owner.name) and len(owner.name) >= 3
+    if _NAMES_AN_OBJECT.search(seen.url) or (
+        named and any(owner.name in piece.lower() for piece in own)
+    ):
+        return Confidence.MEDIUM
+    return Confidence.LOW
+
+
+def _finding(
+    owner: Account, viewer: Account, seen: _Seen, got: ScopedResponse, own: Counter[str]
+) -> RawFinding:
+    path = urlsplit(seen.url).path or "/"
+    address = _key(seen.url)
+    confidence = _confidence(owner, seen, own)
+    sure = confidence != Confidence.LOW
+    evidence = (
+        f"GET {address} as '{owner.label}' -> HTTP {seen.response.status}, twice with the "
+        "same content\n"
+        f"GET {address} as '{viewer.label}' -> HTTP {got.status}, with the page's own "
+        "content (what it has beyond the site's navigation)\n"
+        f"'{viewer.label}' was not shown this address when following the site's own links, "
+        "and neither was a visitor without a session; an address that does not exist is "
+        "not answered with it"
+    )
+    unsure = (
+        " Whether the page is meant for everyone who is signed in a person must confirm: "
+        "nothing in its address or its text says whose it is."
+        if confidence == Confidence.LOW
+        else ""
+    )
+    if viewer.session is None:
+        return RawFinding(
+            title="Page behind the login is served without a session",
+            description=(
+                f"{path} is shown to '{owner.label}' when signed in, and is not linked for "
+                "a visitor who is not. Asked for by its address with no session at all, it "
+                "is answered with the same page. The application hides the link and does "
+                "not check the visitor: whoever knows or guesses the address reads the page."
+                + unsure
+            ),
+            # What it holds is somebody's when its address or its text says
+            # so; otherwise how much is given away is not known.
+            severity=Severity.HIGH if sure else Severity.LOW,
+            confidence=confidence,
+            cwe="CWE-306",
+            owasp_category="A01:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+            if sure
+            else "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+            endpoint=path,
+            param="",
+            evidence=evidence,
+        )
+    if viewer.rank < owner.rank:
+        return RawFinding(
+            title="Page of a higher account is served to a lower one",
+            description=(
+                f"{path} is shown to '{owner.label}' and is not linked for "
+                f"'{viewer.label}', an account with fewer rights. Asked for by its address "
+                f"as '{viewer.label}', it is answered with the same page. The application "
+                "checks that the visitor is signed in, not what they may see: any account "
+                "reaches what is meant for a higher one." + unsure
+            ),
+            severity=Severity.MEDIUM if sure else Severity.LOW,
+            confidence=confidence,
+            cwe="CWE-862",
+            owasp_category="A01:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+            if sure
+            else "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N",
+            endpoint=path,
+            param="",
+            evidence=evidence,
+        )
+    return RawFinding(
+        title="Page of one account is served to another",
+        description=(
+            f"{path} is shown to '{owner.label}' and is not linked for '{viewer.label}', "
+            f"an account of the same kind. Asked for by its address as '{viewer.label}', "
+            "it is answered with the same page. The application checks that the visitor "
+            "is signed in, not that the page is theirs: one account reads another's by "
+            "changing an address." + unsure
+        ),
+        severity=Severity.MEDIUM if sure else Severity.LOW,
+        confidence=confidence,
+        cwe="CWE-639",
+        owasp_category="A01:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+        if sure
+        else "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N",
+        endpoint=path,
+        param="",
+        evidence=evidence,
+    )
+
+
+def _made_up(base_url: str) -> str:
+    return urljoin(base_url, f"/riftscope-{secrets.token_hex(6)}")
+
+
+def check(
+    client: ScopedHttpClient,
+    base_url: str,
+    accounts: list[Account],
+    *,
+    max_pages: int = DEFAULT_PAGES,
+    max_depth: int = DEFAULT_DEPTH,
+    cache: dict[str, Any] | None = None,
+    asked: Asked | None = None,
+    gaps: list[str] | None = None,
+    logout_links: list[str] | None = None,
+    limits: list[str] | None = None,
+) -> Iterator[RawFinding]:
+    """Ask for each account's pages as the accounts below it, as those beside
+    it, and as nobody. ``accounts`` are the accounts with a session, the
+    scan's own among them; ``cache`` the run's page cache; ``asked`` and
+    ``gaps`` are filled in for the run's coverage, and ``logout_links`` with
+    the logout links the crawls came across and left alone."""
+    record = asked if asked is not None else Asked()
+    parties = [a for a in accounts if a.session is not None]
+    if not parties:
+        return
+    # What each is shown. Nobody first: what a visitor without a session is
+    # served is public, and is nobody's page.
+    shown: dict[str, dict[str, _Seen]] = {
+        NOBODY.label: _shown(client, base_url, NOBODY, max_pages, max_depth, None)
+    }
+    for account in parties:
+        shown[account.label] = _shown(
+            client, base_url, account, max_pages, max_depth, cache, logout_links
+        )
+    public = set(shown[NOBODY.label])
+    base_key = _key(base_url)
+    # One made-up address per asker, asked when it is first needed.
+    nowhere: dict[str, ScopedResponse | None] = {}
+    budget = MAX_ASKED
+    # Pages a finding was filed for: several accounts are shown the same
+    # page, and it is one page.
+    settled: set[str] = set()
+    # The pages of the highest accounts first: they are what matters most,
+    # and the bound is for the whole run.
+    for owner in sorted(parties, key=lambda a: -a.rank):
+        viewers = [NOBODY] + sorted(
+            (a for a in parties if a is not owner and a.rank <= owner.rank),
+            key=lambda a: a.rank,
+        )
+        home = shown[owner.label].get(base_key)
+        template = pieces(home.response.text or "") if home is not None else Counter()
+        for key, seen in shown[owner.label].items():
+            if key in public or key == base_key or key in settled:
+                continue
+            own: Counter[str] | None = None
+            for viewer in viewers:
+                if viewer.session is not None and key in shown[viewer.label]:
+                    continue  # shown to it by the site itself: not another's page
+                if viewer.label in record.pages.get(key, ()):
+                    continue  # asked as this one already, for another owner
+                if budget <= 0:
+                    record.left_out += 1
+                    continue
+                if own is None:
+                    again = _ask(client, seen.url, owner, None)
+                    usual = Usual.of(seen.response, again) if again is not None else None
+                    if usual is None:
+                        # A page that is not the same twice for its own owner
+                        # cannot be told from another's answer.
+                        record.unclear += 1
+                        break
+                    own = _own(usual, template)
+                    if sum(own.values()) < MIN_OWN_PIECES:
+                        record.shells += 1
+                        break  # nothing of its own: every address is this page
+                budget -= 1
+                record.pages.setdefault(key, []).append(viewer.label)
+                got = _ask(client, seen.url, viewer, None)
+                if not _is_the_page(own, got) or got is None:
+                    continue
+                if viewer.label not in nowhere:
+                    nowhere[viewer.label] = _ask(client, _made_up(base_url), viewer, None)
+                if _is_the_page(own, nowhere[viewer.label]):
+                    record.shells += 1
+                    break  # an address that does not exist is answered with it too
+                settled.add(key)
+                yield _finding(owner, viewer, seen, got, own)
+                break  # the lowest asker it answers is the finding
+    if gaps is not None:
+        if record.left_out:
+            gaps.append(
+                f"{record.left_out} page(s) were not asked as another account: the check "
+                f"asks {MAX_ASKED} a run"
+            )
+        if record.unclear:
+            # How those pages are, not something this run was refused.
+            (limits if limits is not None else gaps).append(
+                f"{record.unclear} page(s) differ each time their own account reads them, "
+                "and could not be compared with another account's answer"
+            )

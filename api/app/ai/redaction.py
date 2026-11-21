@@ -26,7 +26,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Target
+from app.models import Target, TargetIdentity
 from app.redaction import RedactionResult, redact, redact_mapping
 from app.scanning.auth import AuthSession, Scrubber
 
@@ -63,7 +63,13 @@ def credential_scrubber(db: Session, project_id: uuid.UUID | None) -> Scrubber:
 
     secrets: list[str] = []
     if project_id is not None:
-        for target in db.scalars(select(Target).where(Target.project_id == project_id)):
+        # The login of each target, and of each further account of one
+        # (app/target_identities.py): kept the same way, masked the same way.
+        holders: list[Any] = [
+            *db.scalars(select(Target).where(Target.project_id == project_id)),
+            *db.scalars(select(TargetIdentity).where(TargetIdentity.project_id == project_id)),
+        ]
+        for target in holders:
             try:
                 spec = spec_from_target(target)
             except Exception:  # noqa: BLE001, S112 — unreadable credentials: nothing to scrub

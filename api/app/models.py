@@ -1362,6 +1362,46 @@ class MethodologyMark(TimestampMixin, Base):
     marker: Mapped["User | None"] = relationship(lazy="joined")
 
 
+class TargetIdentity(TimestampMixin, Base):
+    """A further account of a target's application, beside the one its scans
+    sign in with (the ``auth_*`` columns of :class:`Target`): another role,
+    or another user of the same role. Kept the same way — settings as plain
+    configuration, the secret encrypted — and used only to ask as someone
+    else (app/target_identities.py). ``rank`` orders the target's accounts
+    by what they may do: a higher number is more."""
+
+    __tablename__ = "target_identities"
+    __table_args__ = (
+        UniqueConstraint("target_id", "label", name="uq_target_identity_label"),
+        CheckConstraint("rank >= 0 AND rank <= 1000", name="ck_target_identity_rank"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # What it is called in plans, logs and findings ("customer", "auditor").
+    label: Mapped[str] = mapped_column(String(40), nullable=False)
+    rank: Mapped[int] = mapped_column(Integer, nullable=False, default=50, server_default="50")
+    auth_kind: Mapped[TargetAuthKind] = mapped_column(
+        pg_enum(TargetAuthKind, "target_auth_kind"),
+        nullable=False,
+        default=TargetAuthKind.NONE,
+        server_default=TargetAuthKind.NONE.value,
+    )
+    auth_config: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    auth_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    auth_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    auth_updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class Pentest(TimestampMixin, Base):
     """A pentest of one target: a chain of scans, its rounds
     (``Scan.pentest_id``, ``Scan.round``). The first round looks at the

@@ -42,7 +42,13 @@ from sqlalchemy.orm import Session
 
 from app import audit, entitlements
 from app.db import get_sessionmaker
-from app.enums import BASELINE_TEST_CLASSES, FindingStatus, ScanStatus, TestClass
+from app.enums import (
+    ACCOUNT_TEST_CLASSES,
+    BASELINE_TEST_CLASSES,
+    FindingStatus,
+    ScanStatus,
+    TestClass,
+)
 from app.gate import TargetNotActionable, assert_actionable
 from app.models import Finding, Project, Scan, ScanRequest, Target
 from app.oast import session as oob_session
@@ -72,7 +78,13 @@ from app.scanning.transport import (
 
 log = logging.getLogger("riftscope.retest")
 
-_BASELINE_VALUES = {t.value for t in BASELINE_TEST_CLASSES}
+# The checks a retest can run again for one finding. Not the ones that ask as
+# an account: what they find rests on the target's accounts and on what each
+# is shown, which one finding's retest does not set up — it would send
+# nothing and call the finding gone. They are looked for again by a scan.
+_BASELINE_VALUES = {t.value for t in BASELINE_TEST_CLASSES} - {
+    t.value for t in ACCOUNT_TEST_CLASSES
+}
 
 # The most one retest sends, whatever its check would ask for: a retest is one
 # finding looked at again, not a scan.

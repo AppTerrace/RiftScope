@@ -283,7 +283,7 @@ export const TEST_CLASS: Record<
   TestClass,
   /** `approved`: planned only with the input tests a person approved, never
    *  chosen as a check or part of an intensity. */
-  { label: string; hint: string; engine?: boolean; network?: boolean; approved?: boolean }
+  { label: string; hint: string; engine?: boolean; network?: boolean; approved?: boolean; accounts?: boolean }
 > = {
   security_headers: { label: "Security headers", hint: "Missing or weak HSTS, CSP, nosniff, …" },
   banner_disclosure: { label: "Version disclosure", hint: "Server / X-Powered-By banners" },
@@ -319,6 +319,16 @@ export const TEST_CLASS: Record<
     hint: "The approved tests of the inputs a crawl found: what the server takes that the page refuses",
     approved: true,
   },
+  access_matrix: {
+    label: "Access matrix",
+    hint: "What one account of the target, and nobody, reaches of what another account is shown — GET only",
+    accounts: true,
+  },
+  session_management: {
+    label: "Session handling",
+    hint: "Whether signing in renews the session, logging out ends it, and a one-time code is waited for; tokens read offline",
+    accounts: true,
+  },
   host_discovery: {
     label: "Host discovery",
     hint: "Which addresses of a network range have a host behind them",
@@ -342,6 +352,12 @@ export const TEST_CLASS: Record<
 export const BASELINE_TEST_CLASSES = (Object.keys(TEST_CLASS) as TestClass[]).filter(
   (t) => !TEST_CLASS[t].engine && !TEST_CLASS[t].network && !TEST_CLASS[t].approved,
 );
+
+/** The checks one finding's retest can run again: the built-in ones, less
+ *  those that ask as an account — what they find rests on the target's
+ *  accounts and on what each is shown, which a scan sets up and a retest
+ *  does not (the API's `is_retestable`). */
+export const RETESTABLE_TEST_CLASSES = BASELINE_TEST_CLASSES.filter((t) => !TEST_CLASS[t].accounts);
 
 /** The input-test catalog (api/app/scanning/input_tests.py, `TESTS`), as a
  *  person reads it: what each test sends. */

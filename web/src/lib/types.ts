@@ -134,6 +134,15 @@ export interface TargetAuth {
   config: Record<string, unknown>;
   secret_set: boolean;
   updated_at: string | null;
+  /** What the account may do, against the target's other accounts: higher is more. */
+  rank?: number;
+}
+
+/** A further account of a target: the same login shapes, with a label. */
+export interface TargetIdentity extends TargetAuth {
+  id: string;
+  label: string;
+  rank: number;
 }
 
 export interface TargetAuthTestResult {
@@ -280,6 +289,8 @@ export type TestClass =
   | "out_of_band"
   | "graphql"
   | "input_validation"
+  | "access_matrix"
+  | "session_management"
   | "host_discovery"
   | "network_services"
   | "nuclei"

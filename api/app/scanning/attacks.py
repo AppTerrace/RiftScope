@@ -61,14 +61,14 @@ import html
 import re
 import secrets
 import weakref
-from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
 from app.scanning import forms, markup, reflection
 from app.scanning.actions import action_word
+from app.scanning.answers import Usual as _Usual
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
     EgressDenied,
@@ -555,70 +555,6 @@ def _points(
     for point in found:
         if state.claim(test_class, (point.method, point.path, point.name), MAX_POINTS_PER_RUN):
             yield point
-
-
-# ── Reading an answer against the page as it is ──────────────────────────────
-
-_PIECES = re.compile(r"(?<=>)|\n")
-# An API's answer is one line of JSON: its pieces are its members.
-_JSON_PIECES = re.compile(r"(?<=[,{\[])|(?=[}\]])|\n")
-
-
-def _pieces(text: str) -> Counter[str]:
-    pieces = _JSON_PIECES if text.lstrip()[:1] in ("{", "[") else _PIECES
-    return Counter(p.strip() for p in pieces.split(text) if p.strip())
-
-
-def _written_back(body: str, sent: str, plain: str) -> str:
-    """``body`` with the value that was sent put back to what the page had
-    there, however the page wrote it out: a page that shows what was searched
-    for differs by that alone, and that is not the database answering."""
-    for form in {sent, html.escape(sent), html.escape(sent, quote=False), quote(sent)} | {
-        quote_plus(sent)
-    }:
-        if form and form != plain:
-            body = body.replace(form, plain)
-    return body
-
-
-@dataclass
-class _Usual:
-    """A page as it answers when nothing is attacked, read twice: what is the
-    same both times is the page, what differs is what it varies by itself."""
-
-    status: int
-    steady: Counter[str]
-    varies: int
-    elapsed_ms: int
-    text: str
-
-    @classmethod
-    def of(cls, first: ScopedResponse, second: ScopedResponse) -> _Usual | None:
-        if first.status != second.status:
-            return None
-        a, b = _pieces(first.text or ""), _pieces(second.text or "")
-        steady = a & b
-        if len(steady) < 2:
-            return None  # nothing that stays put to compare an answer with
-        varies = max(sum((a - steady).values()), sum((b - steady).values()))
-        return cls(
-            first.status,
-            steady,
-            varies,
-            max(first.elapsed_ms, second.elapsed_ms),
-            first.text or "",
-        )
-
-    def missing(self, resp: ScopedResponse, sent: str, plain: str) -> frozenset[str]:
-        """The pieces of the page that this answer lacks."""
-        got = _pieces(_written_back(resp.text or "", sent, plain))
-        return frozenset((self.steady - got).keys())
-
-    def same(self, resp: ScopedResponse, sent: str, plain: str) -> bool:
-        if resp.status != self.status:
-            return False
-        got = _pieces(_written_back(resp.text or "", sent, plain))
-        return not (self.steady - got) and sum((got - self.steady).values()) <= self.varies
 
 
 def _number() -> int:

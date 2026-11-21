@@ -1250,6 +1250,57 @@ approved scan, a schedule) is checked again when it starts.
     does — business logic, a flow of several steps, a role the scan does not
     have — stays on the coverage matrix as a person's.
 
+- **Accounts and sessions** *(done)*: broken access control is what a manual
+  test finds most, and a scan with one account cannot show it. A target can
+  now have **further accounts** beside the one its scans run as
+  (`api/app/target_identities.py`, **Login → Account** on a target's page):
+  another role, or another user of the same role, each with a label and a
+  **rank** (a higher number may do more).
+  - **Kept as the target's own login is**: the same shapes (header, cookie,
+    key, form or JSON login, two steps, a one-time code), the secret
+    encrypted, never returned, never audited, masked before any model
+    (`ai/redaction.py`) and in every log. Five at most. They need the edition
+    that scans signed in. Nothing else uses them: the checks, the crawl, the
+    input tests, the destructive classes and the engines run as the target's
+    own account, as before.
+  - **One client, another account**: `ScopedHttpClient.request(…, session=)`
+    sends a request as one of them — the same scope, rate, budget, kill
+    switch and log; its answer is never taken for the scan's session being
+    lost. The log says who each request was sent as.
+  - **Access matrix** (check `access_matrix`, Active and above, GET only;
+    `scanning/access_matrix.py`): the site is crawled once as each account
+    and once as nobody; then the pages one account was shown are asked for
+    as the accounts below it, as accounts of the same rank, and with no
+    session. A leak is filed when the answer holds what makes the page that
+    page — what it has beyond the navigation, read twice to know what stays
+    put — and a made-up address does not get the same: *page behind the
+    login served without a session* (CWE-306), *page of a higher account
+    served to a lower one* (CWE-862), *page of one account served to
+    another* (CWE-639). Pages are told apart by path and query. Where
+    neither the address nor the page says whose it is, the finding is a
+    lead at low confidence for a person to confirm. With one account, its
+    pages are still asked for as nobody.
+  - **Session handling** (check `session_management`;
+    `scanning/session_checks.py`): with a session of its own, signed in a
+    second time so that the scan's is left alone — whether signing in issues
+    a new session (CWE-384); whether the session is still accepted after the
+    target's own logout link, or the logout address its settings name
+    (CWE-613); for a login with a one-time code on a step of its own,
+    whether the signed-in page answers before the code (CWE-304). Tokens are
+    read offline: no signature, a signing secret from a short public list,
+    no expiry. What cannot be told — no logged-in check, a check a visitor
+    without a session passes, no logout address — is said, not guessed.
+  - **In a plan**: both checks are planned only for a target with a login.
+    The plan names the accounts it will ask as and counts their crawls and
+    logins; a plan is for the accounts it was made with — add or change one
+    and it is planned again. Their findings are looked for again by a scan,
+    not by Retest: one finding's retest has neither the accounts nor what
+    each is shown. The coverage matrix names them under authentication,
+    authorization and session management.
+  - **Not built yet** of what was planned here: user-name enumeration at
+    sign-in and the limit on repeated one-time codes (both would send wrong
+    sign-ins, and need both keys).
+
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the
   `/.well-known` ownership check obeys the egress address policy; four-eyes
