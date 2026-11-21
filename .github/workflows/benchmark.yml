@@ -29,9 +29,11 @@ jobs:
     env:
       RS_ADMIN_PASSWORD: Benchmark-admin-2026
       RS_ZAP_PATH: /opt/zap/zap.sh
-      RS_BENCHMARK_RUN: ${{ runner.temp }}/riftscope-benchmark
     steps:
       - uses: actions/checkout@v4
+      # Where the benchmark's RiftScope keeps its log and files. Set in a step:
+      # the runner's own paths cannot be named in a job's env.
+      - run: echo "RS_BENCHMARK_RUN=$RUNNER_TEMP/riftscope-benchmark" >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
