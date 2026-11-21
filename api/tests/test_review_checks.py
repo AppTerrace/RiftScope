@@ -1361,6 +1361,40 @@ def test_a_script_policy_that_names_its_hosts_is_sound(policy) -> None:
     assert c.weak_header_value("content-security-policy", policy) is None
 
 
+@pytest.mark.parametrize(
+    ("policy", "named"),
+    [
+        ("script-src 'self' https://pastebin.com https://code.example.net", "https://pastebin.com"),
+        ("script-src 'self' cdn.jsdelivr.net", "cdn.jsdelivr.net"),
+        ("default-src 'self' *.github.io", "*.github.io"),
+        ("script-src 'self' https://www.unpkg.com/", "https://www.unpkg.com/"),
+        ("script-src 'self'; script-src-elem https://raw.githubusercontent.com", "script-src-elem"),
+    ],
+)
+def test_a_script_policy_that_lets_in_a_host_anyone_can_publish_on_is_weak(policy, named) -> None:
+    """An allowlist is as tight as its loosest host: a paste site, a package
+    mirror, every site of a hosting platform."""
+    weakness = c.weak_header_value("content-security-policy", policy)
+    assert weakness is not None and named in weakness
+    assert "anyone can publish on" in weakness
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        # One site of a platform is its owner's to answer for; so is one file.
+        "script-src 'self' https://team.github.io",
+        "script-src 'self' https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js",
+        "script-src 'self' https://mypastebin.com https://pastebin.com.example.net",
+        "script-src 'nonce-abc' 'strict-dynamic' https://pastebin.com",
+        # Only script: an image or a style from there runs nothing.
+        "script-src 'self'; img-src https://pastebin.com; style-src cdn.jsdelivr.net",
+    ],
+)
+def test_a_script_policy_that_names_one_site_or_one_file_there_is_sound(policy) -> None:
+    assert c.weak_header_value("content-security-policy", policy) is None
+
+
 def test_a_meta_policy_that_upgrades_requests_counts_for_mixed_content() -> None:
     mixed = '<script src="http://cdn.example.net/a.js" integrity="sha384-x"></script>'
     meta = '<meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">'

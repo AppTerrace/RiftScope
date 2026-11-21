@@ -566,6 +566,62 @@ def _csp_directives(value: str) -> dict[str, list[str]]:
     return out
 
 
+# Hosts on which anyone can publish a file and have it served as it is: a
+# paste, a repository, a package, a site of one's own. A policy that lets
+# script in from one of them lets it in from whoever opens an account there.
+# (Sites that serve their visitors' files are many; these are the ones an
+# allowlist most often names. A wildcard of a hosting platform counts where
+# the platform gives every customer a name under it.)
+_ANYONES_HOSTS = frozenset(
+    {
+        "pastebin.com",
+        "hastebin.com",
+        "gist.githubusercontent.com",
+        "raw.githubusercontent.com",
+        "cdn.jsdelivr.net",
+        "unpkg.com",
+        "cdn.rawgit.com",
+        "rawgit.com",
+        "codepen.io",
+        "jsfiddle.net",
+        "jsbin.com",
+        "storage.googleapis.com",
+        "s3.amazonaws.com",
+    }
+)
+_ANYONES_SUFFIXES = (
+    ".github.io",
+    ".herokuapp.com",
+    ".netlify.app",
+    ".vercel.app",
+    ".pages.dev",
+    ".web.app",
+    ".firebaseapp.com",
+    ".appspot.com",
+    ".glitch.me",
+    ".s3.amazonaws.com",
+    ".blob.core.windows.net",
+    ".cloudfront.net",
+)
+
+
+def _anyones_host(source: str) -> bool:
+    """Whether a host source of a policy names a host anyone can publish on."""
+    if source.startswith("'") or source.endswith(":"):
+        return False
+    rest = source.split("://", 1)[-1]
+    if rest.partition("/")[2]:
+        return False  # one path of it: the file its owner chose, not the host
+    host = rest.split("/", 1)[0].rsplit(":", 1)[0].lower().strip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    if host in _ANYONES_HOSTS:
+        return True
+    # "*.github.io" names every site there; "team.github.io" names one, which
+    # is its owner's to answer for.
+    return host.startswith("*.") and any(host[1:] == suffix for suffix in _ANYONES_SUFFIXES)
+
+
 def _loose_script_sources(sources: list[str]) -> list[str]:
     """The sources of one script directive that let injected script run."""
     # A nonce or hash makes browsers ignore 'unsafe-inline'. Only
@@ -582,6 +638,15 @@ def _loose_script_sources(sources: list[str]) -> list[str]:
         problems += [t for t in ("*", "http:", "https:", "data:") if t in sources]
         # Every host of a scheme is every host: "https://*" is "https:".
         problems += [t for t in sources if _ANY_HOST_SOURCE_RE.fullmatch(t) and t not in problems]
+        open_hosts = [t for t in sources if _anyones_host(t)]
+        if open_hosts:
+            problems.append(
+                "script from "
+                + ", ".join(open_hosts[:4])
+                + (" …" if len(open_hosts) > 4 else "")
+                + (" (hosts" if len(open_hosts) > 1 else " (a host")
+                + " anyone can publish on)"
+            )
     return problems
 
 

@@ -209,6 +209,24 @@ DEFAULT_ERROR_SIGNATURES: tuple[str, ...] = (
     "Uncaught Error",
     "Whitelabel Error Page",
     "DEBUG = True",
+    # Node and what runs on it: a stack printed into the answer, a database
+    # driver's error passed on as it came.
+    "SQLITE_ERROR",
+    "SequelizeDatabaseError",
+    "at Layer.handle [as handle_request]",
+    "node:internal/",
+    "node_modules/express/lib/router",
+    "UnhandledPromiseRejection",
+    # Go, Ruby on Rails, Django, Laravel, PostgreSQL and SQL Server drivers.
+    "goroutine 1 [running]",
+    "panic: runtime error",
+    "ActionController::",
+    "ActiveRecord::",
+    "Request Method:</th>",
+    "Illuminate\\Foundation",
+    "PG::SyntaxError",
+    "Unclosed quotation mark after the character string",
+    "Microsoft OLE DB Provider",
 )
 
 
