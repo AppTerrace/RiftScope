@@ -225,6 +225,29 @@ def test_the_same_application_without_its_weaknesses_is_sent_the_same_and_nothin
         assert len(app.notes) == 1 and len(app.comments) == 1
 
 
+def test_chosen_with_a_reconnaissance_the_round_still_reads_the_pages_it_knows(
+    client, make_user, login, make_project, db, quick, no_browser
+) -> None:
+    with serving() as app:
+        target = _target(db, make_project, app.port)
+        c = login(make_user(Role.LEAD))
+        _first_round(c, target.id)
+        waiting = _round(c, _open(c, target.id), "recon", "graphql_mutations")
+        assert [f["key"] for f in waiting["families"]] == ["recon", "graphql_mutations"]
+        plan = c.get(f"/api/scans/{waiting['scan_id']}").json()["plan"]
+        # It crawls anew, and the pages read again for a stored value are
+        # still the ones the earlier round was served — named in the plan.
+        assert plan["crawl"] is True and "pages" not in plan
+        assert {f"{app.url}/", f"{app.url}/notes", f"{app.url}/board"} <= set(
+            plan["graphql_mutations"]["pages"]
+        )
+        assert c.post(f"/api/scans/{waiting['scan_id']}/approve", json={}).status_code == 200
+        done = _finished(c, waiting["scan_id"])
+        assert done["status"] == "completed", done
+        assert ("mutation:createNote.title", "CWE-79") in _findings(c, target)
+        assert done["requests_made"] <= plan["estimated_requests"]
+
+
 def test_the_round_is_not_offered_without_both_keys_or_without_a_mutation_to_send(
     client, make_user, login, make_project, db, quick, no_browser
 ) -> None:

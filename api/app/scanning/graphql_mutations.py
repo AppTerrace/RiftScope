@@ -752,6 +752,7 @@ def _stored(
         return
     origin = checks._origin(endpoint.url)
     swept: list[str] = []
+    calls: list[str] = []  # the pages whose own text names the endpoint
     for page in dict.fromkeys(pages):
         if len(swept) >= MAX_SWEEP_PAGES:
             break
@@ -763,6 +764,8 @@ def _stored(
             continue
         if "html" not in resp.headers.get("content-type", "").lower():
             continue
+        if endpoint.path in resp.text:
+            calls.append(page)
         where = urlsplit(page).path or "/"
         for p in planted:
             if p.found or p.marker not in resp.text.lower():
@@ -795,7 +798,9 @@ def _stored(
                 "was not seen showing it"
             )
         return
-    for page in swept[:MAX_DRAWN_PAGES]:
+    # Drawn first: the pages that name the endpoint, which are the ones a
+    # script of their own most likely fills from it.
+    for page in [*calls, *(p for p in swept if p not in calls)][:MAX_DRAWN_PAGES]:
         waiting = [p for p in planted if not p.found]
         if not waiting:
             break

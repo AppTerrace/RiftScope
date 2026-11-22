@@ -667,6 +667,7 @@ def build_plan(
     flow: dict | None = None,
     account_functions: list[dict] | None = None,
     graphql_mutations: Any = None,
+    graphql_pages: list[dict] | None = None,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -708,7 +709,9 @@ def build_plan(
     lists them — each by name — only where it is ``destructive`` and holds
     the GraphQL check, and the run sends nothing that is not listed. The
     ``pages`` are then also the ones read again for a value one of them
-    stored."""
+    stored — or ``graphql_pages`` where those are given: a plan that
+    crawls is handed no ``pages``, and still has to say which pages it reads
+    again."""
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
@@ -986,7 +989,8 @@ def build_plan(
             if any(e["test"] == graphql_mutation_tests.STORED for e in sent):
                 most = graphql_mutation_tests.MAX_SWEEP_PAGES
                 # The base address is read first, whatever a crawl found.
-                given = [str(p["url"]) for p in _own_pages(target, pages, most)]
+                known = graphql_pages if graphql_pages is not None else pages
+                given = [str(p["url"]) for p in _own_pages(target, known, most)]
                 read_again = list(dict.fromkeys([target.base_url, *given]))[:most]
             listed_mutations = {"mutations": sent, "pages": read_again}
             est += graphql_mutation_tests.request_bound(sent, len(read_again), render_available)
