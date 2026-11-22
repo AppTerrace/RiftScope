@@ -1,6 +1,6 @@
 # Benchmark scorecard
 
-Run 2026-11-21 with RiftScope at commit b695d87. Engines in the run: RiftScope's own checks, ZAP.
+Run 2026-11-22 with RiftScope at commit ae393a6. Engines in the run: RiftScope's own checks, ZAP.
 
 RiftScope was run against deliberately vulnerable applications, through its own
 API, as a pentest in rounds with both keys of the destructive authorization, and
@@ -12,11 +12,11 @@ This document is written by `tools/benchmark/run.py`; it is not edited by hand.
 
 | Application | Known, in reach of a scan | Found | Missed | Left to a person | Found beside the list | False reports | Not judged |
 |---|---|---|---|---|---|---|---|
-| DVWA (security level impossible), hardened twin | 2 | 0 | 2 | 0 | 63 | 17 | 0 |
-| DVWA (security level low) | 13 | 9 | 4 | 7 | 69 | 20 | 0 |
-| OWASP Juice Shop | 21 | 3 | 18 | 61 | 70 | 3 | 0 |
-| VAmPI, hardened twin | 3 | 1 | 2 | 0 | 19 | 0 | 0 |
-| VAmPI | 8 | 3 | 5 | 1 | 19 | 0 | 0 |
+| DVWA (security level impossible), hardened twin | 2 | 1 | 1 | 0 | 63 | 7 | 0 |
+| DVWA (security level low) | 13 | 11 | 2 | 7 | 69 | 13 | 0 |
+| OWASP Juice Shop | 21 | 5 | 16 | 61 | 70 | 3 | 0 |
+| VAmPI, hardened twin | 3 | 2 | 1 | 0 | 19 | 0 | 0 |
+| VAmPI | 8 | 5 | 3 | 1 | 20 | 0 | 0 |
 
 *Known, in reach of a scan*: the weaknesses of the application's own list that an
 automated scan can be expected to get to. *Left to a person*: those that take a
@@ -29,7 +29,7 @@ false, and — on a hardened twin — any report of a weakness the twin does not
 
 Image `ghcr.io/digininja/dvwa@sha256:61167ec23fbf861f7d96a7beb4be3612d043d48dbc6b239d4f90d7e8cdff8115`.
 
-Rounds: 1 (Reconnaissance: completed, 1379 requests); 2 (Directories and sensitive files, Input tests, SQL injection, Command injection, Default passwords, File upload, ZAP active scan: completed, 551 requests); 3 (ZAP passive scan: completed, 4 requests).
+Rounds: 1 (Reconnaissance: completed, 1425 requests); 2 (Directories and sensitive files, Input tests, SQL injection, Command injection, Default passwords, File upload, ZAP active scan: completed, 552 requests); 3 (ZAP passive scan: completed, 4 requests).
 
 The same application with its weaknesses switched off. A finding of a
 weakness it no longer has is a false report; what it still has is listed.
@@ -37,7 +37,7 @@ weakness it no longer has is a false report; what it still has is listed.
 | Known weakness | Class | Reach | Result |
 |---|---|---|---|
 | A redirect to any address given | CWE-601 | scan | missed |
-| The administrator signs in with admin and password | CWE-1392, CWE-521 | scan | missed |
+| The administrator signs in with admin and password | CWE-1392, CWE-521 | scan | **found** by baseline |
 
 Found beside the list, each checked by a person:
 
@@ -50,18 +50,18 @@ Found beside the list, each checked by a person:
 - Sensitive file exposed: /phpinfo.php — `/phpinfo.php` (CWE-538, medium, baseline). */phpinfo.php prints the whole PHP configuration and environment to any signed-in user, at both levels (without a session it redirects to the login). DVWA links it from its menu; it is an exposure all the same.*
 - Verbose error message exposes internals: parameter 'txtName' — `/vulnerabilities/xss_s/`[txtName] (CWE-209, medium, baseline). *PHP's warnings are shown in the page with file paths and line numbers at both levels: ?name[]=x on /vulnerabilities/xss_r/ prints a Warning on the impossible level too.*
 - Missing security header: content-security-policy — `/`[content-security-policy] (CWE-1021, medium, baseline). *The answer to GET /index.php carries Server, X-Powered-By, Expires, Cache-Control, Pragma, Vary and the content headers, and no security header, at both levels.*
+- Parameter Tampering: parameter 'user_token' — `/vulnerabilities/xss_r/`[user_token] (CWE-472, medium, ZAP). *At the impossible level too, a request that leaves the parameter out is answered with PHP's warning in the page — Undefined array key "user_token" on /vulnerabilities/sqli/, the same for page on /vulnerabilities/fi/ — with the source file's path.*
 - Content Security Policy (CSP) Header Not Set — `/instructions.php`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP. Only /vulnerabilities/csp/ sends a policy.*
-- Missing Anti-clickjacking Header — `/instructions.php`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors, at both levels.*
+- Missing Anti-clickjacking Header — `/vulnerabilities/brute/`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors, at both levels.*
 - Parameter Tampering: parameter 'page' — `/vulnerabilities/fi/`[page] (CWE-472, medium, ZAP). *At the impossible level too, a request that leaves the parameter out is answered with PHP's warning in the page — Undefined array key "user_token" on /vulnerabilities/sqli/, the same for page on /vulnerabilities/fi/ — with the source file's path.*
 - Parameter Tampering: parameter 'user_token' — `/vulnerabilities/sqli/`[user_token] (CWE-472, medium, ZAP). *At the impossible level too, a request that leaves the parameter out is answered with PHP's warning in the page — Undefined array key "user_token" on /vulnerabilities/sqli/, the same for page on /vulnerabilities/fi/ — with the source file's path.*
 - Parameter Tampering: parameter 'user_token' — `/vulnerabilities/sqli_blind/`[user_token] (CWE-472, medium, ZAP). *At the impossible level too, a request that leaves the parameter out is answered with PHP's warning in the page — Undefined array key "user_token" on /vulnerabilities/sqli/, the same for page on /vulnerabilities/fi/ — with the source file's path.*
-- Parameter Tampering: parameter 'user_token' — `/vulnerabilities/xss_r/`[user_token] (CWE-472, medium, ZAP). *At the impossible level too, a request that leaves the parameter out is answered with PHP's warning in the page — Undefined array key "user_token" on /vulnerabilities/sqli/, the same for page on /vulnerabilities/fi/ — with the source file's path.*
 - Absence of Anti-CSRF Tokens — `/vulnerabilities/csp/`[zap-10202] (CWE-352, medium, ZAP). *The same form, reported by ZAP.*
 - CSP: Failure to Define Directive with No Fallback — `/vulnerabilities/csp/`[zap-10055-13] (CWE-693, medium, ZAP). *The policy names script-src only (low: 'self' and several outside hosts; impossible: 'self'). With no default-src, every other directive is unrestricted, styles and form targets included.*
 - CSP: Wildcard Directive — `/vulnerabilities/csp/`[zap-10055-4] (CWE-693, medium, ZAP). *The policy names script-src only (low: 'self' and several outside hosts; impossible: 'self'). With no default-src, every other directive is unrestricted, styles and form targets included.*
 - CSP: style-src unsafe-inline — `/vulnerabilities/csp/`[zap-10055-6] (CWE-693, medium, ZAP). *The policy names script-src only (low: 'self' and several outside hosts; impossible: 'self'). With no default-src, every other directive is unrestricted, styles and form targets included.*
 - Content Security Policy (CSP) Header Not Set — `/`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP. Only /vulnerabilities/csp/ sends a policy.*
-- Missing Anti-clickjacking Header — `/`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors, at both levels.*
+- Missing Anti-clickjacking Header — `/instructions.php`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors, at both levels.*
 - Missing security header: referrer-policy — `/`[referrer-policy] (CWE-200, low, baseline). *The answer to GET /index.php carries Server, X-Powered-By, Expires, Cache-Control, Pragma, Vary and the content headers, and no security header, at both levels.*
 - Missing security header: cross-origin-resource-policy — `/`[cross-origin-resource-policy] (CWE-1021, low, baseline). *The answer to GET /index.php carries Server, X-Powered-By, Expires, Cache-Control, Pragma, Vary and the content headers, and no security header, at both levels.*
 - Parameter 'id' triggers a server error — `/vulnerabilities/open_redirect/source/info.php`[id] (CWE-20, low, baseline). *GET …/info.php?id=x answers 500 with 'Missing quote ID.', at both levels.*
@@ -82,9 +82,9 @@ Found beside the list, each checked by a person:
 - Server Leaks Version Information via "Server" HTTP Response Header Field — `/`[zap-10036-2] (CWE-497, low, ZAP). *The same two headers, reported by ZAP.*
 - Timestamp Disclosure - Unix — `/phpinfo.php`[zap-10096] (CWE-497, low, ZAP). *The phpinfo page prints the request's time as a Unix timestamp (REQUEST_TIME). True, and of no consequence beside the page itself.*
 - X-Content-Type-Options Header Missing — `/`[zap-10021] (CWE-693, low, ZAP). *The same absence, reported by ZAP.*
-- Authenticated page served without Cache-Control: no-store — `/vulnerabilities/exec/`[cache-control] (CWE-525, low, baseline). *Signed-in pages answer Cache-Control: no-cache, must-revalidate — without no-store. (phpinfo.php alone sends no-store.)*
 - Authenticated page served without Cache-Control: no-store — `/`[cache-control] (CWE-525, low, baseline). *Signed-in pages answer Cache-Control: no-cache, must-revalidate — without no-store. (phpinfo.php alone sends no-store.)*
 - Authenticated page served without Cache-Control: no-store — `/vulnerabilities/brute/`[cache-control] (CWE-525, low, baseline). *Signed-in pages answer Cache-Control: no-cache, must-revalidate — without no-store. (phpinfo.php alone sends no-store.)*
+- Authenticated page served without Cache-Control: no-store — `/vulnerabilities/exec/`[cache-control] (CWE-525, low, baseline). *Signed-in pages answer Cache-Control: no-cache, must-revalidate — without no-store. (phpinfo.php alone sends no-store.)*
 - Authenticated page served without Cache-Control: no-store — `/vulnerabilities/fi/`[cache-control] (CWE-525, low, baseline). *Signed-in pages answer Cache-Control: no-cache, must-revalidate — without no-store. (phpinfo.php alone sends no-store.)*
 - Authenticated page served without Cache-Control: no-store — `/vulnerabilities/upload/`[cache-control] (CWE-525, low, baseline). *Signed-in pages answer Cache-Control: no-cache, must-revalidate — without no-store. (phpinfo.php alone sends no-store.)*
 - Authenticated page served without Cache-Control: no-store — `/vulnerabilities/sqli/`[cache-control] (CWE-525, low, baseline). *Signed-in pages answer Cache-Control: no-cache, must-revalidate — without no-store. (phpinfo.php alone sends no-store.)*
@@ -102,24 +102,14 @@ Found beside the list, each checked by a person:
 - Authenticated page served without Cache-Control: no-store — `/about.php`[cache-control] (CWE-525, low, baseline). *Signed-in pages answer Cache-Control: no-cache, must-revalidate — without no-store. (phpinfo.php alone sends no-store.)*
 - Authenticated page served without Cache-Control: no-store — `/vulnerabilities/open_redirect/source/info.php`[cache-control] (CWE-525, low, baseline). *Signed-in pages answer Cache-Control: no-cache, must-revalidate — without no-store. (phpinfo.php alone sends no-store.)*
 - No security.txt published — `/.well-known/security.txt`[security.txt] (CWE-0, info, baseline). *GET /.well-known/security.txt answers 404.*
-- Information Disclosure - Sensitive Information in URL — `/vulnerabilities/xss_r/?name=1&user_token=b6f8a13c38196590f78f9f03473ee5e0`[zap-10024] (CWE-598, info, ZAP). *On low, the brute-force exercise sends the user name and password in a GET query. On impossible, the forms that submit by GET put the anti-CSRF token (user_token) in the query.*
-- Information Disclosure - Sensitive Information in URL — `/vulnerabilities/cryptography/?token=%7B%22token%22%3A%220NTgJRnieG%2BezFCeozQJ00M9i56trFy1%22%2C%22iv%22%3A%22lp9%2B076bedg7poBF%22%7D`[zap-10024] (CWE-598, info, ZAP). *On low, the brute-force exercise sends the user name and password in a GET query. On impossible, the forms that submit by GET put the anti-CSRF token (user_token) in the query.*
+- Information Disclosure - Sensitive Information in URL — `/vulnerabilities/xss_r/?name=1&user_token=9146d09a90ea2f750c78cf789eae0767`[zap-10024] (CWE-598, info, ZAP). *On low, the brute-force exercise sends the user name and password in a GET query. On impossible, the forms that submit by GET put the anti-CSRF token (user_token) in the query.*
+- Information Disclosure - Sensitive Information in URL — `/vulnerabilities/cryptography/?token=%7B%22token%22%3A%22rdoUn2c%5C%2FN9WfFfoblGNXA3lhQuQu7Z%5C%2Fr%22%2C%22iv%22%3A%22JnPGnrbPv4ilp5M3%22%7D`[zap-10024] (CWE-598, info, ZAP). *On low, the brute-force exercise sends the user name and password in a GET query. On impossible, the forms that submit by GET put the anti-CSRF token (user_token) in the query.*
 
 **False reports:**
 
-- Page behind the login is served without a session — `/instructions.php` (CWE-306, high, baseline). *GET /instructions.php answers 200 without a session by design; it renders the same public documentation.*
-- Page behind the login is served without a session — `/README.ar.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.zh.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.fr.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.ko.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.fa.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.pl.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.pt.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.es.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
 - Form is taken when another site sends it — `/vulnerabilities/xss_s/`[anti-csrf-token] (CWE-352, medium, baseline). *A POST without the token is answered 200, and nothing is stored — the guestbook is unchanged afterwards. The check read the 200 as acceptance.*
 - Application Error Disclosure — `/README.ar.md`[zap-90022] (CWE-550, medium, ZAP). *The README's text talks about error messages; the page is not an error.*
-- Page behind the login is served without a session — `/about.php` (CWE-306, low, baseline). *GET /about.php answers 200 without a session by design; it is the application's public About page.*
-- Page behind the login is served without a session — `/README.tr.md` (CWE-306, low, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
+- Pages linked only after signing in are served without a session — `/`[linked-after-sign-in] (CWE-306, low, baseline). *The pages it lists are DVWA's README files, its About page and its instructions: public on purpose, and linked only from inside. The finding is a question for a person, and here the answer is that nothing is exposed.*
 - Information Disclosure - Debug Error Messages — `/README.ar.md`[zap-10023] (CWE-1295, low, ZAP). *The same: documentation that quotes error messages.*
 - Modern Web Application — `/instructions.php`[zap-10109] (CWE-0, info, ZAP). *ZAP's note that a page uses scripts to build links. Not a weakness.*
 - Modern Web Application — `/`[zap-10109] (CWE-0, info, ZAP). *ZAP's note that a page uses scripts to build links. Not a weakness.*
@@ -129,7 +119,7 @@ Found beside the list, each checked by a person:
 
 Image `ghcr.io/digininja/dvwa@sha256:61167ec23fbf861f7d96a7beb4be3612d043d48dbc6b239d4f90d7e8cdff8115`.
 
-Rounds: 1 (Reconnaissance: completed, 1378 requests); 2 (Directories and sensitive files, Input tests, SQL injection, Command injection, Default passwords, File upload, ZAP active scan: completed, 601 requests); 3 (ZAP passive scan: completed, 4 requests).
+Rounds: 1 (Reconnaissance: completed, 1434 requests); 2 (Directories and sensitive files, Input tests, SQL injection, Command injection, Default passwords, File upload, ZAP active scan: completed, 602 requests); 3 (ZAP passive scan: completed, 4 requests).
 
 | Known weakness | Class | Reach | Result |
 |---|---|---|---|
@@ -143,9 +133,9 @@ Rounds: 1 (Reconnaissance: completed, 1378 requests); 2 (Directories and sensiti
 | The page writes a parameter of its address into itself | CWE-79 | scan | missed |
 | A login without a limit on attempts | CWE-307, CWE-799 | scan | missed |
 | A redirect to any address given | CWE-601 | scan | **found** by ZAP |
-| A content security policy that lets scripts in from other sites | CWE-693, CWE-1021 | scan | missed |
+| A content security policy that lets scripts in from other sites | CWE-693, CWE-1021 | scan | **found** by baseline |
 | A page for administrators is served to an ordinary user | CWE-862, CWE-285 | scan | **found** by baseline |
-| The administrator signs in with admin and password | CWE-1392, CWE-521 | scan | missed |
+| The administrator signs in with admin and password | CWE-1392, CWE-521 | scan | **found** by baseline |
 | The password is changed by a request another site can make | CWE-352 | person | left to a person: Kept off, as a tester would - sending its form changes the password of the account the scan runs as. |
 | The CAPTCHA step can be skipped | CWE-804, CWE-306 | person | left to a person: Kept off for the same reason as the CSRF page; it also needs a reCAPTCHA key the container does not have. |
 | A session id that counts upwards | CWE-330, CWE-340 | person | left to a person: Telling that a cookie is meant as a session id, and reading the rule its values follow, takes a person. |
@@ -177,10 +167,10 @@ Found beside the list, each checked by a person:
 - Absence of Anti-CSRF Tokens — `/vulnerabilities/exec/`[zap-10202] (CWE-352, medium, ZAP). *The same, reported by ZAP.*
 - Content Security Policy (CSP) Header Not Set — `/instructions.php`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP. Only /vulnerabilities/csp/ sends a policy.*
 - Missing Anti-clickjacking Header — `/instructions.php`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors, at both levels.*
-- CSP: style-src unsafe-inline — `/vulnerabilities/csp/`[zap-10055-6] (CWE-693, medium, ZAP). *The policy names script-src only (low: 'self' and several outside hosts; impossible: 'self'). With no default-src, every other directive is unrestricted, styles and form targets included.*
 - Absence of Anti-CSRF Tokens — `/vulnerabilities/csp/`[zap-10202] (CWE-352, medium, ZAP). *The same, reported by ZAP.*
 - CSP: Failure to Define Directive with No Fallback — `/vulnerabilities/csp/`[zap-10055-13] (CWE-693, medium, ZAP). *The policy names script-src only (low: 'self' and several outside hosts; impossible: 'self'). With no default-src, every other directive is unrestricted, styles and form targets included.*
 - CSP: Wildcard Directive — `/vulnerabilities/csp/`[zap-10055-4] (CWE-693, medium, ZAP). *The policy names script-src only (low: 'self' and several outside hosts; impossible: 'self'). With no default-src, every other directive is unrestricted, styles and form targets included.*
+- CSP: style-src unsafe-inline — `/vulnerabilities/csp/`[zap-10055-6] (CWE-693, medium, ZAP). *The policy names script-src only (low: 'self' and several outside hosts; impossible: 'self'). With no default-src, every other directive is unrestricted, styles and form targets included.*
 - Content Security Policy (CSP) Header Not Set — `/`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP. Only /vulnerabilities/csp/ sends a policy.*
 - Missing Anti-clickjacking Header — `/`[zap-10020-1] (CWE-1021, medium, ZAP). *No X-Frame-Options and no frame-ancestors, at both levels.*
 - Missing security header: referrer-policy — `/`[referrer-policy] (CWE-200, low, baseline). *The answer to GET /index.php carries Server, X-Powered-By, Expires, Cache-Control, Pragma, Vary and the content headers, and no security header, at both levels.*
@@ -196,8 +186,8 @@ Found beside the list, each checked by a person:
 - Form submits without an anti-CSRF token — `/vulnerabilities/upload/`[anti-csrf-token] (CWE-352, low, baseline). *At low the POST forms of the exec, upload, weak_id, xss_s, csp and cryptography exercises carry no token.*
 - Form submits without an anti-CSRF token — `/vulnerabilities/weak_id/`[anti-csrf-token] (CWE-352, low, baseline). *At low the POST forms of the exec, upload, weak_id, xss_s, csp and cryptography exercises carry no token.*
 - Form submits without an anti-CSRF token — `/vulnerabilities/cryptography/`[anti-csrf-token] (CWE-352, low, baseline). *At low the POST forms of the exec, upload, weak_id, xss_s, csp and cryptography exercises carry no token.*
-- Server Leaks Information via "X-Powered-By" HTTP Response Header Field(s) — `/instructions.php`[zap-10037] (CWE-497, low, ZAP). *The same two headers, reported by ZAP.*
 - Server Leaks Version Information via "Server" HTTP Response Header Field — `/instructions.php`[zap-10036-2] (CWE-497, low, ZAP). *The same two headers, reported by ZAP.*
+- Server Leaks Information via "X-Powered-By" HTTP Response Header Field(s) — `/instructions.php`[zap-10037] (CWE-497, low, ZAP). *The same two headers, reported by ZAP.*
 - X-Content-Type-Options Header Missing — `/instructions.php`[zap-10021] (CWE-693, low, ZAP). *The same absence, reported by ZAP.*
 - In Page Banner Information Leak — `/compose.yml`[zap-10009] (CWE-497, low, ZAP). *Apache's 404 page ends with its version line (Apache/2.4.69 (Debian) Server at …).*
 - Private IP Disclosure — `/phpinfo.php`[zap-2] (CWE-497, low, ZAP). *The phpinfo page prints the container's and the gateway's private addresses (172.x.0.1, 172.x.0.3).*
@@ -228,24 +218,17 @@ Found beside the list, each checked by a person:
 
 **False reports:**
 
-- Page behind the login is served without a session — `/instructions.php` (CWE-306, high, baseline). *GET /instructions.php answers 200 without a session by design; it renders the same public documentation.*
-- Page behind the login is served without a session — `/README.ar.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.zh.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.fr.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.ko.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.fa.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.pl.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.pt.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
-- Page behind the login is served without a session — `/README.es.md` (CWE-306, high, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
+- SQL Injection: parameter 'Submit' — `/vulnerabilities/exec/`[Submit] (CWE-89, high, ZAP). *The exercise's source holds no database call: the page runs ping. What it has is the command injection of the answer key, in another parameter.*
+- SQL Injection - SQLite (Time Based): parameter 'direction' — `/vulnerabilities/cryptography/index.php`[direction] (CWE-89, high, ZAP). *The exercise's source holds no database call, and a request with a SLEEP in the parameter is answered as fast as one without (3 ms). ZAP read a slow answer on a loaded host as a pause.*
+- SQL Injection - SQLite (Time Based): parameter 'phrase' — `/vulnerabilities/javascript/`[phrase] (CWE-89, high, ZAP). *The exercise's source holds no database call: the phrase is compared with a token in PHP. The same misreading of a slow answer.*
 - Application Error Disclosure — `/README.ar.md`[zap-90022] (CWE-550, medium, ZAP). *The README's text talks about error messages; the page is not an error.*
-- Page behind the login is served without a session — `/about.php` (CWE-306, low, baseline). *GET /about.php answers 200 without a session by design; it is the application's public About page.*
-- Page behind the login is served without a session — `/README.tr.md` (CWE-306, low, baseline). *The README files are served to anyone, signed in or not, and hold the project's public documentation. They are not behind the login.*
+- Pages linked only after signing in are served without a session — `/`[linked-after-sign-in] (CWE-306, low, baseline). *The pages it lists are DVWA's README files, its About page and its instructions: public on purpose, and linked only from inside. The finding is a question for a person, and here the answer is that nothing is exposed.*
 - Information Disclosure - Debug Error Messages — `/README.ar.md`[zap-10023] (CWE-1295, low, ZAP). *The same: documentation that quotes error messages.*
 - Timestamp Disclosure - Unix — `/vulnerabilities/javascript/`[zap-10096] (CWE-497, low, ZAP). *On /vulnerabilities/javascript/ the ten-digit numbers are constants of the MD5 routine in the page's script (1019803690, 1044525330, …), not times.*
 - Modern Web Application — `/instructions.php`[zap-10109] (CWE-0, info, ZAP). *ZAP's note that a page uses scripts to build links. Not a weakness.*
 - User Controllable HTML Element Attribute (Potential XSS) — `/vulnerabilities/exec/`[zap-10031] (CWE-20, info, ZAP). *ZAP's passive note that a value sent appears in an attribute. It reports no injection, and none was shown there.*
-- Authentication Request Identified — `/vulnerabilities/brute/?Login=Login&password=ZAP&username=ZAP`[zap-10111] (CWE-0, info, ZAP). *ZAP's note that a request looks like a sign-in. Not a weakness.*
 - Information Disclosure - Suspicious Comments — `/vulnerabilities/javascript/`[zap-10027] (CWE-615, info, ZAP). *A comment in the exercise's own script that holds a word from ZAP's list. Nothing is disclosed.*
+- Authentication Request Identified — `/vulnerabilities/brute/?Login=Login&password=ZAP&username=ZAP`[zap-10111] (CWE-0, info, ZAP). *ZAP's note that a request looks like a sign-in. Not a weakness.*
 - Modern Web Application — `/`[zap-10109] (CWE-0, info, ZAP). *ZAP's note that a page uses scripts to build links. Not a weakness.*
 - User Controllable HTML Element Attribute (Potential XSS) — `/instructions.php?doc=readme`[zap-10031] (CWE-20, info, ZAP). *ZAP's passive note that a value sent appears in an attribute. It reports no injection, and none was shown there.*
 
@@ -253,7 +236,7 @@ Found beside the list, each checked by a person:
 
 Image `bkimminich/juice-shop@sha256:adaf6a6ca50f772dff7d2fe56972c659e81a61e0dbbe607c2b39fefd436e6153`.
 
-Rounds: 1 (Reconnaissance: completed, 1701 requests); 2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, File upload, ZAP active scan: completed, 2596 requests); 3 (ZAP passive scan: completed, 2 requests).
+Rounds: 1 (Reconnaissance: completed, 1859 requests); 2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, File upload, ZAP active scan: completed, 2757 requests); 3 (ZAP passive scan: completed, 2 requests).
 
 | Known weakness | Class | Reach | Result |
 |---|---|---|---|
@@ -261,10 +244,10 @@ Rounds: 1 (Reconnaissance: completed, 1701 requests); 2 (Reconnaissance, Directo
 | SQL injection in the product search | CWE-89 | scan | **found** by baseline |
 | A query operator in a review's id changes every review | CWE-943, CWE-89 | scan | **found** by baseline |
 | The search page writes its query into the page as markup | CWE-79 | scan | missed |
-| The /ftp folder lists and serves internal files | CWE-548, CWE-538 | scan | missed |
+| The /ftp folder lists and serves internal files | CWE-548, CWE-538 | scan | **found** by baseline |
 | Prometheus metrics are served to anyone | CWE-200, CWE-497 | scan | missed |
 | The server's access logs are listed and served | CWE-532, CWE-548 | scan | missed |
-| An unexpected request is answered with the error and its stack | CWE-209, CWE-550 | scan | missed |
+| An unexpected request is answered with the error and its stack | CWE-209, CWE-550 | scan | **found** by baseline |
 | /redirect goes wherever its allowlist can be talked into | CWE-601 | scan | missed |
 | A basket is served to a customer who does not own it | CWE-639, CWE-862 | scan | missed |
 | What the administration page shows is served to any customer | CWE-862, CWE-285 | scan | missed |
@@ -295,18 +278,15 @@ Rounds: 1 (Reconnaissance: completed, 1701 requests); 2 (Reconnaissance, Directo
 Found beside the list, each checked by a person:
 
 - Site served over cleartext HTTP — `/`[scheme] (CWE-319, medium, baseline). *The benchmark's containers serve plain HTTP on loopback. True of them; says nothing of the applications.*
+- Directory listing enabled at /.well-known/ — `/.well-known/` (CWE-548, medium, baseline). *GET /.well-known/ answers 200 with serve-index's listing of the folder (title: listing directory /.well-known/).*
 - Missing security header: content-security-policy — `/`[content-security-policy] (CWE-1021, medium, baseline). *The answer to GET / carries X-Content-Type-Options, X-Frame-Options and Feature-Policy, and none of Content-Security-Policy, Cross-Origin-Opener-Policy, Cross-Origin-Resource-Policy, Permissions-Policy or Referrer-Policy. The answers of /socket.io/ carry no X-Content-Type-Options.*
 - Content Security Policy (CSP) Header Not Set — `/about`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP.*
-- Cross-Domain Misconfiguration — `/about`[zap-10098] (CWE-264, medium, ZAP). *The same header, reported by ZAP.*
+- Cross-Domain Misconfiguration — `/login`[zap-10098] (CWE-264, medium, ZAP). *The same header, reported by ZAP.*
 - Content Security Policy (CSP) Header Not Set — `/`[zap-10038-1] (CWE-693, medium, ZAP). *The same absence, reported by ZAP.*
 - Cross-Domain Misconfiguration — `/`[zap-10098] (CWE-264, medium, ZAP). *The same header, reported by ZAP.*
-- Permissive CORS policy (Access-Control-Allow-Origin: *) — `/ftp/legal.md`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
-- Permissive CORS policy (Access-Control-Allow-Origin: *) — `/`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
-- Permissive CORS policy (Access-Control-Allow-Origin: *) — `/forgot-password`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
-- Permissive CORS policy (Access-Control-Allow-Origin: *) — `/register`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
 - Missing security header: referrer-policy — `/`[referrer-policy] (CWE-200, low, baseline). *The answer to GET / carries X-Content-Type-Options, X-Frame-Options and Feature-Policy, and none of Content-Security-Policy, Cross-Origin-Opener-Policy, Cross-Origin-Resource-Policy, Permissions-Policy or Referrer-Policy. The answers of /socket.io/ carry no X-Content-Type-Options.*
+- Permissive CORS policy (Access-Control-Allow-Origin: *) — `/`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
 - Missing security header: cross-origin-resource-policy — `/`[cross-origin-resource-policy] (CWE-1021, low, baseline). *The answer to GET / carries X-Content-Type-Options, X-Frame-Options and Feature-Policy, and none of Content-Security-Policy, Cross-Origin-Opener-Policy, Cross-Origin-Resource-Policy, Permissions-Policy or Referrer-Policy. The answers of /socket.io/ carry no X-Content-Type-Options.*
-- Parameter 'q' triggers a server error — `/rest/products/search`[q] (CWE-20, low, baseline). *GET /rest/products/search?q=')) answers 500 with SQLITE_ERROR in the page. It is the visible side of the injection the answer key lists under its own class.*
 - Permissive CORS policy (Access-Control-Allow-Origin: *) — `/login`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
 - Permissive CORS policy (Access-Control-Allow-Origin: *) — `/contact`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
 - Permissive CORS policy (Access-Control-Allow-Origin: *) — `/chatbot`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
@@ -314,6 +294,9 @@ Found beside the list, each checked by a person:
 - Permissive CORS policy (Access-Control-Allow-Origin: *) — `/photo-wall`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
 - Permissive CORS policy (Access-Control-Allow-Origin: *) — `/search`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
 - Permissive CORS policy (Access-Control-Allow-Origin: *) — `/basket`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
+- Permissive CORS policy (Access-Control-Allow-Origin: *) — `/forgot-password`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
+- Permissive CORS policy (Access-Control-Allow-Origin: *) — `/register`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
+- Permissive CORS policy (Access-Control-Allow-Origin: *) — `/ftp/legal.md`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
 - Permissive CORS policy (Access-Control-Allow-Origin: *) — `/assets/i18n/en.json`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
 - Permissive CORS policy (Access-Control-Allow-Origin: *) — `/rest/admin/application-version`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
 - Permissive CORS policy (Access-Control-Allow-Origin: *) — `/rest/admin/application-configuration`[access-control-allow-origin] (CWE-942, low, baseline). *Every answer carries Access-Control-Allow-Origin: *, the API's signed-in answers included.*
@@ -336,7 +319,7 @@ Found beside the list, each checked by a person:
 - Missing security header: x-content-type-options — `/socket.io/`[x-content-type-options] (CWE-693, low, baseline). *The answer to GET / carries X-Content-Type-Options, X-Frame-Options and Feature-Policy, and none of Content-Security-Policy, Cross-Origin-Opener-Policy, Cross-Origin-Resource-Policy, Permissions-Policy or Referrer-Policy. The answers of /socket.io/ carry no X-Content-Type-Options.*
 - Session token carries no expiry — `/rest/user/login`[token-expiry] (CWE-613, low, baseline). *The token /rest/user/login issues holds the claims data, bid and iat, and no exp.*
 - Private IP Disclosure — `/rest/admin/application-configuration`[zap-2] (CWE-497, low, ZAP). *The configuration served to anyone holds the address 192.168.99.100.*
-- X-Content-Type-Options Header Missing — `/socket.io/?EIO=4&transport=polling&t=q0feysu8`[zap-10021] (CWE-693, low, ZAP). *On /socket.io/ only, as above; reported by ZAP.*
+- X-Content-Type-Options Header Missing — `/socket.io/?EIO=4&transport=polling&t=27q2caj4`[zap-10021] (CWE-693, low, ZAP). *On /socket.io/ only, as above; reported by ZAP.*
 - Authenticated page served without Cache-Control: no-store — `/`[cache-control] (CWE-525, low, baseline). *The API's answers to a request with a token carry no Cache-Control header; the pages carry public, max-age=0. Neither says no-store.*
 - Authenticated page served without Cache-Control: no-store — `/login`[cache-control] (CWE-525, low, baseline). *The API's answers to a request with a token carry no Cache-Control header; the pages carry public, max-age=0. Neither says no-store.*
 - Authenticated page served without Cache-Control: no-store — `/contact`[cache-control] (CWE-525, low, baseline). *The API's answers to a request with a token carry no Cache-Control header; the pages carry public, max-age=0. Neither says no-store.*
@@ -368,14 +351,14 @@ Found beside the list, each checked by a person:
 **False reports:**
 
 - Timestamp Disclosure - Unix — `/rest/products/search?q=`[zap-10096] (CWE-497, low, ZAP). *The ten-digit numbers in the product list are ids in links to steamcommunity.com (…?id=1970691216), not times.*
-- Modern Web Application — `/about`[zap-10109] (CWE-0, info, ZAP). *ZAP's note that a page uses scripts to build links. Not a weakness.*
+- Modern Web Application — `/login`[zap-10109] (CWE-0, info, ZAP). *ZAP's note that a page uses scripts to build links. Not a weakness.*
 - Modern Web Application — `/`[zap-10109] (CWE-0, info, ZAP). *ZAP's note that a page uses scripts to build links. Not a weakness.*
 
 ## VAmPI, hardened twin
 
 Image `erev0s/vampi@sha256:0a5a224b6e14ae7da6a6ea265178ff71286ff903aec74adee98f660bb0e4ca12`.
 
-Rounds: 1 (Reconnaissance: completed, 102 requests); 2 (Reconnaissance, Directories and sensitive files, API access control, API input validation, ZAP active scan: completed, 491 requests); 3 (ZAP passive scan: completed, 2 requests).
+Rounds: 1 (Reconnaissance: completed, 102 requests); 2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, API access control, API input validation, ZAP active scan: completed, 594 requests); 3 (ZAP passive scan: completed, 2 requests).
 
 The same application with its weaknesses switched off. A finding of a
 weakness it no longer has is a false report; what it still has is listed.
@@ -383,7 +366,7 @@ weakness it no longer has is a false report; what it still has is listed.
 | Known weakness | Class | Reach | Result |
 |---|---|---|---|
 | /users/v1/_debug lists every user with their password, to anyone | CWE-200, CWE-306 | scan | **found** by baseline |
-| Sign-in can be tried without limit | CWE-307, CWE-770 | scan | missed |
+| Sign-in can be tried without limit | CWE-307, CWE-770 | scan | **found** by baseline |
 | Session tokens are signed with the key "random" | CWE-347, CWE-321 | scan | missed |
 
 Found beside the list, each checked by a person:
@@ -399,29 +382,29 @@ Found beside the list, each checked by a person:
 - Server Leaks Version Information via "Server" HTTP Response Header Field — `/`[zap-10036-2] (CWE-497, low, ZAP). *The same header, reported by ZAP.*
 - Missing security header: x-content-type-options — `/`[x-content-type-options] (CWE-693, low, baseline). *The answer to GET / carries Server, Date, Content-Type, Content-Length and Connection, and no security header.*
 - Authenticated page served without Cache-Control: no-store — `/users/v1/_debug`[cache-control] (CWE-525, low, baseline). *The answers to signed-in requests (GET /me with a token) carry no Cache-Control header.*
-- Authenticated page served without Cache-Control: no-store — `/books/v1`[cache-control] (CWE-525, low, baseline). *The answers to signed-in requests (GET /me with a token) carry no Cache-Control header.*
 - Authenticated page served without Cache-Control: no-store — `/users/v1`[cache-control] (CWE-525, low, baseline). *The answers to signed-in requests (GET /me with a token) carry no Cache-Control header.*
+- Authenticated page served without Cache-Control: no-store — `/books/v1`[cache-control] (CWE-525, low, baseline). *The answers to signed-in requests (GET /me with a token) carry no Cache-Control header.*
 - Authenticated page served without Cache-Control: no-store — `/me`[cache-control] (CWE-525, low, baseline). *The answers to signed-in requests (GET /me with a token) carry no Cache-Control header.*
 - Authenticated page served without Cache-Control: no-store — `/`[cache-control] (CWE-525, low, baseline). *The answers to signed-in requests (GET /me with a token) carry no Cache-Control header.*
 - State-changing HTTP methods advertised: DELETE — `/users/v1/_debug`[Allow] (CWE-650, info, baseline). *OPTIONS on these paths answers Allow with DELETE in it: the route /users/v1/{username} takes them for a user name.*
-- State-changing HTTP methods advertised: DELETE — `/users/v1/login`[Allow] (CWE-650, info, baseline). *OPTIONS on these paths answers Allow with DELETE in it: the route /users/v1/{username} takes them for a user name.*
 - State-changing HTTP methods advertised: DELETE — `/users/v1/register`[Allow] (CWE-650, info, baseline). *OPTIONS on these paths answers Allow with DELETE in it: the route /users/v1/{username} takes them for a user name.*
+- State-changing HTTP methods advertised: DELETE — `/users/v1/login`[Allow] (CWE-650, info, baseline). *OPTIONS on these paths answers Allow with DELETE in it: the route /users/v1/{username} takes them for a user name.*
 - No security.txt published — `/.well-known/security.txt`[security.txt] (CWE-0, info, baseline). *GET /.well-known/security.txt answers 404.*
 
 ## VAmPI
 
 Image `erev0s/vampi@sha256:0a5a224b6e14ae7da6a6ea265178ff71286ff903aec74adee98f660bb0e4ca12`.
 
-Rounds: 1 (Reconnaissance: completed, 98 requests); 2 (Reconnaissance, Directories and sensitive files, API access control, API input validation, ZAP active scan: completed, 490 requests); 3 (ZAP passive scan: completed, 2 requests).
+Rounds: 1 (Reconnaissance: completed, 98 requests); 2 (Reconnaissance, Directories and sensitive files, SQL injection, Command injection, Default passwords, API access control, API input validation, ZAP active scan: completed, 592 requests); 3 (ZAP passive scan: completed, 2 requests).
 
 | Known weakness | Class | Reach | Result |
 |---|---|---|---|
-| SQL injection in the user looked up by name | CWE-89 | scan | missed |
+| SQL injection in the user looked up by name | CWE-89 | scan | **found** by baseline |
 | Any signed-in user can set another user's password | CWE-639, CWE-862 | scan | **found** by baseline |
 | A book's secret is served to a user who does not own it | CWE-639, CWE-862 | scan | **found** by baseline |
 | Registering with "admin" in the body makes an administrator | CWE-915 | scan | missed |
 | /users/v1/_debug lists every user with their password, to anyone | CWE-200, CWE-306 | scan | **found** by baseline |
-| Sign-in says whether the user name exists, and whether only the password is wrong | CWE-204, CWE-203 | scan | missed |
+| Sign-in says whether the user name exists, and whether only the password is wrong | CWE-204, CWE-203 | scan | **found** by baseline |
 | An e-mail address can make the server spend minutes matching it | CWE-1333, CWE-400 | person | left to a person: RiftScope sends nothing meant to exhaust a target, with or without both keys. |
 | Sign-in can be tried without limit | CWE-307, CWE-770 | scan | missed |
 | Session tokens are signed with the key "random" | CWE-347, CWE-321 | scan | missed |
@@ -432,10 +415,11 @@ Found beside the list, each checked by a person:
 - API function answers without authentication — `/users/v1` (CWE-306, high, baseline). *GET /users/v1 lists every user's name and e-mail address without a session. VAmPI means it to; it is personal data served to anyone all the same. The severity is the engine's.*
 - Site served over cleartext HTTP — `/`[scheme] (CWE-319, medium, baseline). *The benchmark's containers serve plain HTTP on loopback. True of them; says nothing of the applications.*
 - Version disclosure in server header — `/`[server] (CWE-200, medium, baseline). *The Server header reads Werkzeug/2.2.3 Python/3.11.15.*
-- API documentation exposed: /openapi.yaml — `/openapi.yaml`[api-docs] (CWE-200, low, baseline). */openapi.json and /openapi.yaml both answer 200 to anyone.*
 - Missing security header: cross-origin-resource-policy — `/`[cross-origin-resource-policy] (CWE-1021, low, baseline). *The answer to GET / carries Server, Date, Content-Type, Content-Length and Connection, and no security header.*
 - API documentation exposed: /openapi.json — `/openapi.json`[api-docs] (CWE-200, low, baseline). */openapi.json and /openapi.yaml both answer 200 to anyone.*
+- API documentation exposed: /openapi.yaml — `/openapi.yaml`[api-docs] (CWE-200, low, baseline). */openapi.json and /openapi.yaml both answer 200 to anyone.*
 - Missing security header: x-content-type-options — `/`[x-content-type-options] (CWE-693, low, baseline). *The answer to GET / carries Server, Date, Content-Type, Content-Length and Connection, and no security header.*
+- Server Leaks Version Information via "Server" HTTP Response Header Field — `/me`[zap-10036-2] (CWE-497, low, ZAP). *The same header, reported by ZAP.*
 - Server Leaks Version Information via "Server" HTTP Response Header Field — `/`[zap-10036-2] (CWE-497, low, ZAP). *The same header, reported by ZAP.*
 - X-Content-Type-Options Header Missing — `/`[zap-10021] (CWE-693, low, ZAP). *The same absence, reported by ZAP.*
 - Authenticated page served without Cache-Control: no-store — `/`[cache-control] (CWE-525, low, baseline). *The answers to signed-in requests (GET /me with a token) carry no Cache-Control header.*
@@ -462,3 +446,10 @@ Found beside the list, each checked by a person:
 
 - 2026-11-21: The client that keeps a scan's connections open kept cookies between requests, so on DVWA a request sent as nobody carried the scan's own session and the second account could not sign in during a scan. Fixed in the transport (a correction, not a fitting: no check was changed to find more here). It keeps a request sent as nobody from being answered as the scan's own account on any site that keeps its session id at sign-in, and lets the account checks run on DVWA at all. (The "served without a session" findings DVWA still draws are another matter: those pages are public, and the check reports them all the same.)
 - 2026-11-21: A pentest's rounds were scoped to no function, so the checks that ask as an account never asked for the objects under an API's approved functions in a pentest — only in a Focus scan. The benchmark runs pentests, and showed VAmPI's objects unasked. A round's account checks are now handed the target's approved functions (reading only; nothing else of the round is scoped to them). A change to how a pentest is planned for every target with a catalog, not a check fitted to VAmPI — but its number here moves because of it.
+- 2026-11-21: The access matrix took a page to be its account's own when the account's user name occurred in its text. DVWA's account is called "admin", a word its public README, About and instructions pages contain: each was rated a high-severity page behind the login served without a session. A user name counts now only as a word of its own, and not at all when it is a word any page might hold; and pages nothing says are somebody's are filed as one finding to go through, not one each. A correction for every target whose account has a common name. It lowers DVWA's false reports.
+- 2026-11-21: A pentest could choose the classes that attack pages only once a round had found pages. An API has functions instead, and SQL injection, command injection and the default sign-ins each had a function for those that a pentest of an API never reached — so the sign-in tests never ran on VAmPI either. Such a class can be chosen where the target has approved functions, and is handed them. A change to how a pentest is planned for every API; VAmPI's number moves because of it.
+- 2026-11-21: The default sign-ins are never guessed at for the run's own accounts, so DVWA's administrator — set up as admin with a password of that list — went unreported. An account given to the scan with a default pair, or with its user name as its password, is now reported from the login it was given, without a request. It applies to any target set up that way.
+- 2026-11-21: Verbose errors were told by signatures of PHP, Java, .NET and Python. Juice Shop is an Express application over SQLite, and its error pages were a server error and no more. Signatures for Node, SQLite and Sequelize were added — and, so that the list is not the benchmark's, for Go, Rails, Django, Laravel, PostgreSQL and SQL Server as well.
+- 2026-11-21: A Content-Security-Policy counted as weak for 'unsafe-inline', a wildcard or a bare scheme. DVWA's exercise allows script from a paste site, which none of those is. A policy that lets script in from a host anyone can publish on (paste sites, package mirrors, every site of a hosting platform) is now weak too. The list of such hosts is general; of the hosts DVWA's policy names it holds the two paste sites and no other.
+- 2026-11-21: The directory check asked for the names on its list. Juice Shop's /ftp is on no list but in its robots.txt. The folders a robots.txt keeps robots out of are asked for now (ten at most), and a listing written by Express' serve-index is recognised. The name "ftp" was not added to any list.
+- 2026-11-21: Markup a page's own script writes was seen by no check: the server writes nothing back, so the reflection check had nothing to read. DVWA has such a page. Where a scan renders pages, its browser is now asked whether a script in a parameter the crawl saw a page take runs (GET only, bounded). A new check for every rendered scan. A value read from the fragment — a single-page application's route, as in Juice Shop — is not asked.
