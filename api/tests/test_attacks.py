@@ -113,6 +113,43 @@ def test_sql_injection_is_found_where_a_condition_is_followed_and_not_where_it_i
     assert not {p for p in by_place if p[0].startswith("/safe")}
 
 
+def test_a_page_that_changes_by_itself_is_not_taken_for_one_that_follows_a_condition() -> None:
+    """A page that prints how long it took, read at an unlucky moment: the
+    same figure for the page as it is and for each true condition, another
+    for two false ones. Two pairs are not proof. Asked again — as it is, true,
+    false — the figure moves by itself, and nothing is filed."""
+    with serving() as target:
+        client = _client()
+        found = _run(
+            DestructiveClass.ACTIVE_SQL_INJECTION, client, target.url + "/safe-clock?q=unread"
+        )
+        asked = [path for _method, path in target.requests if path.startswith("/safe-clock")]
+    assert found == []
+    # It got as far as asking the page as it is once more, and stopped there:
+    # no second condition was tried on a page that had shown it varies.
+    assert asked[8] == "/safe-clock?q=unread"
+    assert sum("%27+AND+%27" in path for path in asked) == 4
+    # (The second way of writing a condition begins by closing a wildcard.)
+    assert not any("unread%25%27+AND" in path for path in asked)
+    assert len(asked) <= 1 + attacks.SQL_REQUESTS_PER_POINT
+
+
+def test_a_condition_that_is_followed_is_asked_again_before_it_is_believed() -> None:
+    with serving() as target:
+        found = _run(DestructiveClass.ACTIVE_SQL_INJECTION, _client(), target.url + "/item?id=1")
+        asked = [path for _method, path in target.requests]
+    assert [(f.endpoint, f.param, f.confidence) for f in found] == [
+        ("/item", "id", Confidence.HIGH)
+    ]
+    assert f"{2 + attacks.CONFIRM_ROUNDS} times over" in found[0].description
+    # Two pairs, then the page as it is and a pair, CONFIRM_ROUNDS times.
+    conditions = sum("AND" in path.upper() for path in asked)
+    assert conditions == 2 * (2 + attacks.CONFIRM_ROUNDS)
+    # (The page is read once to find its parameters, and twice as it is.)
+    assert asked.count("/item?id=1") == 3 + attacks.CONFIRM_ROUNDS
+    assert len(asked) <= 1 + attacks.SQL_REQUESTS_PER_POINT
+
+
 def test_sql_conditions_are_never_ones_that_are_true_for_every_row() -> None:
     with serving() as target:
         _run(DestructiveClass.ACTIVE_SQL_INJECTION, _client(), target.url + "/")
@@ -240,16 +277,19 @@ def test_a_class_stays_inside_what_the_plan_counted_for_it() -> None:
 
 def test_the_request_budget_ends_a_class_and_keeps_what_it_found() -> None:
     with serving() as target:
-        client = _client(max_requests=40, timeout=2.0)
+        # Enough for one parameter to be proven (it is asked again before it
+        # is believed) and not for the pages that come after it.
+        budget = 40
+        client = _client(max_requests=budget, timeout=2.0)
         kept = []
         with pytest.raises(RequestBudgetExhausted):
             for f in destructive.run_destructive_check(
                 DestructiveClass.ACTIVE_SQL_INJECTION, client, target.url + "/"
             ):
                 kept.append(f)
-        assert len(target.requests) == 40
+        assert len(target.requests) == budget
         # What it had proven before the budget ran out is kept.
-        assert [f.endpoint for f in kept] == ["/search", "/item"]
+        assert [f.endpoint for f in kept] == ["/search"]
 
 
 # ── Brute force ──────────────────────────────────────────────────────────────
