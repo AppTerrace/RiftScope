@@ -7,6 +7,7 @@ the weaknesses (tests/graphql_app.py) and beside it the same one without."""
 import json
 import os
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -355,6 +356,26 @@ def test_without_a_listener_the_fetch_test_sends_nothing_and_says_so() -> None:
         _found, _c, context = _send(app, listed, oob=silent)
         assert app.sent() == []
         assert any("listener is not running" in gap for gap in context.gaps)
+
+
+def test_each_test_asks_after_the_addresses_it_handed_over_and_no_other() -> None:
+    with serving() as app, listening() as heard:
+        session = _session(heard)
+        # An address the out-of-band check handed over earlier in the run,
+        # called back late — while the fetch test waits for its own.
+        theirs = session.plant("/", "url", "url={url}")
+        heard.paths.append((urlsplit(theirs.url).path, "late-fetcher/1.0"))
+        listed = _listed(app, [n for n in NOTED if n["test"] == "fetch"])
+        found, _c, _context = _send(app, listed, oob=session)
+        # The fetch test files its own, and leaves the other alone…
+        assert {key[0] for key in found if key[1] == "CWE-918"} == {
+            "mutation:addBookmark.url",
+            "mutation:importFeed.host",
+        }
+        assert all(f.test_class == "graphql" for f in found.values())
+        # …for the out-of-band check, which asks after its own and only those.
+        assert [(p.param, p.owner) for p, _hits in session.heard()] == [("url", "")]
+        assert session.heard(gm.OOB_OWNER) == [] and session.unanswered_of() == 0
 
 
 def test_a_mutation_gone_from_the_schema_is_not_sent(monkeypatch) -> None:

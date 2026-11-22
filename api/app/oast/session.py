@@ -25,6 +25,10 @@ class Planted:
     param: str  # the finding's param: a parameter's name, or "header:<Name>"
     sent: str  # how it was sent, for the evidence
     at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # Which test planted it ("" = the out-of-band check). One run's tests
+    # share a session, and each asks after its own: a callback is filed by
+    # the test that handed the address over, in that test's words.
+    owner: str = ""
 
 
 class OobSession:
@@ -61,19 +65,22 @@ class OobSession:
             self._heard_listener = bool(self._listening())
         return self._heard_listener
 
-    def plant(self, endpoint: str, param: str, sent: str) -> Planted:
+    def plant(self, endpoint: str, param: str, sent: str, *, owner: str = "") -> Planted:
         """An address for one probe. ``sent`` says how the probe carries it,
-        with ``{url}`` where the address goes."""
+        with ``{url}`` where the address goes; ``owner``, which test it is."""
         token = tokens.mint()
         url = tokens.url_for(token, self.public_url)
-        planted = Planted(token, url, endpoint, param, sent.replace("{url}", url))
+        planted = Planted(token, url, endpoint, param, sent.replace("{url}", url), owner=owner)
         self.planted[token] = planted
         self._last_sent = time.monotonic()
         return planted
 
-    def heard(self) -> list[tuple[Planted, list[store.Hit]]]:
-        """The probes that have been called back since this was last asked."""
-        waiting = [t for t in self.planted if t not in self._reported]
+    def heard(self, owner: str = "") -> list[tuple[Planted, list[store.Hit]]]:
+        """The probes of ``owner`` that have been called back since this was
+        last asked. Another test's are left for it to ask after."""
+        waiting = [
+            t for t, p in self.planted.items() if t not in self._reported and p.owner == owner
+        ]
         if not waiting:
             return []
         out: list[tuple[Planted, list[store.Hit]]] = []
@@ -96,6 +103,12 @@ class OobSession:
     @property
     def unanswered(self) -> int:
         return len(self.planted) - len(self._reported)
+
+    def unanswered_of(self, owner: str = "") -> int:
+        """How many of ``owner``'s probes have not been called back yet."""
+        return sum(
+            1 for t, p in self.planted.items() if p.owner == owner and t not in self._reported
+        )
 
 
 def from_database(

@@ -332,7 +332,7 @@ def settle(ctx: CheckContext) -> Iterator[RawFinding]:
     oob: OobSession | None = ctx.oob
     if oob is None or not oob.planted:
         return
-    if oob.unanswered:
+    if oob.unanswered_of():
         oob.wait()
     yield from heard(ctx)
 

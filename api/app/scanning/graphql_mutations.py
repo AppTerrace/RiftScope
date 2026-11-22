@@ -101,6 +101,9 @@ LEFT_UNDER = "mutations_left"
 SENT_UNDER = "mutations_sent"
 # What a finding's parameter begins with: "mutation:<name>.<argument>".
 PARAM_PREFIX = "mutation:"
+# Whose the callback listener's addresses the fetch test hands over are, in
+# the run's out-of-band session (app/oast/session.py).
+OOB_OWNER = "graphql_mutations"
 
 _NAME = re.compile(r"[_A-Za-z]\w{0,100}")
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
@@ -880,8 +883,6 @@ def _fetch(
     ctx: CheckContext,
     sent: list[str],
 ) -> Iterator[RawFinding]:
-    from app.scanning import active_probes
-
     oob = _listener(ctx, len(chosen))
     if oob is None:
         return
@@ -897,6 +898,7 @@ def _fetch(
                 _param(m.name, argument),
                 f"the mutation '{m.name}' with "
                 + (f"{argument} = {{url}}" if whole else "the parts of {url} in its arguments"),
+                owner=OOB_OWNER,
             )
             values = {argument: planted.url} if whole else _in_parts(m, planted.url)
             if values is None:
@@ -914,15 +916,11 @@ def _fetch(
                 proofs[planted.token] = exchanges.proof(
                     resp, "the mutation, sent with the callback listener's address"
                 )
-    if oob.unanswered:
+    if oob.unanswered_of(OOB_OWNER):
         oob.wait()
-    for planted, hits in oob.heard():
-        if not planted.param.startswith(PARAM_PREFIX):
-            # Another check's probe, heard while this one waited: its own to file.
-            rf = active_probes._oob_finding(planted, hits, ctx.target_ips)
-            rf.test_class = "out_of_band"
-            yield rf
-            continue
+    # Its own addresses only: what another check handed over is that check's
+    # to ask after, and to file in its own words.
+    for planted, hits in oob.heard(OOB_OWNER):
         first = hits[0]
         from_target = first.remote_addr in ctx.target_ips
         mutation, argument = planted.param[len(PARAM_PREFIX) :].split(".", 1)
@@ -996,7 +994,6 @@ def _command(
     ctx: CheckContext,
     sent: list[str],
 ) -> Iterator[RawFinding]:
-
     for m, arguments in chosen:
         usual = endpoint.send({"query": m.call()})
         if usual is None:
