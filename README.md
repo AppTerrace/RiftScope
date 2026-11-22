@@ -2192,7 +2192,28 @@ approved scan, a schedule) is checked again when it starts.
     - DVGA corrected the GraphQL check: fields that run for a POST only
       answered every GET with an error, and the endpoint passed for clean.
       With both keys the fields are asked by POST; without, the run says
-      they were not tested.
+      they were not tested. And SQLite's syntax error is recognised where
+      the text it stopped at holds a quote.
+  - **What an application drawn in the browser corrected** (Juice Shop):
+    - *Its views were never opened.* It keeps them in the fragment
+      (`#/basket`) and names them by its router's attribute
+      (`routerLink="/basket"`), which the crawl read as a path of the
+      server. Where a page's anchors show its views are kept in the
+      fragment, such a name is opened as the route it is; a page may open
+      ten routes and make sixty requests (six and forty before).
+    - *A finding a later round proved stayed "possible".* The
+      reconnaissance suspected the search's SQL injection, the next round
+      showed it, and the stored finding kept the first round's title and
+      medium confidence — a lead, under the proof. A finding seen again by
+      a check that is surer takes that check's title and confidence; seen
+      again by one that is less sure, it keeps what it had
+      (`api/app/scanning/runner.py`, `_refresh`).
+    - *How it is signed in to matters.* A login replayed as a request signs
+      the scan's client in, not its browser; the crawl's browser then opens
+      every view as a visitor. The benchmark signs in to it by a recorded
+      sign-in now, as a tester would set such an application up — which is
+      configuration, not engine, and is said in `tuning.yaml` because it
+      moves the numbers.
   - **Run for real, which had only been claimed**:
     - *ZAP inside the worker image.* The image was built from
       `api/Dockerfile` and `.github/smoke-zap/check_zap.py` was run in it as

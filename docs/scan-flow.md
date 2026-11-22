@@ -785,7 +785,9 @@ flowchart TD
 | Two orders | `/orders/17` and `/orders/18` are one function, `/orders/{id}`: the calls are read by the parser a person's own recording is read by |
 | Sending them to the catalog | asks nothing of the target and tests nothing. A function the catalog holds already — from a description, a recording, an earlier scan — is not added again |
 | Testing | only a function a person approved, by a scan a person approved: the scan proposes, a person approves, the engine sends |
-| What it does not see | what a script calls only after a click, a form being filled in or a route in the fragment being opened by hand; the fields of a body; the operations of a GraphQL API, which all go to one address |
+| A view in the fragment | is opened where the page links to it (`#/orders`) or names it by its router's attribute (`routerLink="/orders"`, on a page whose anchors show that its views are kept in the fragment): ten routes a page at most. What the view asks the API for is seen like any other call |
+| Signed in or not | the crawl's browser starts each page with what a browser sign-in left in the page's storage (section 10). A target signed in to by a replayed request has a signed-in client and a browser that is a visitor: the views of an account are opened as such only with a browser sign-in |
+| What it does not see | what a script calls only after a click or a form being filled in, and the views nothing on the page names (a menu that is built when it is opened); the fields of a body; the operations of a GraphQL API, which all go to one address |
 
 ## 10. Signing in with the scan's browser
 
@@ -950,7 +952,7 @@ flowchart TD
 | What | Holds |
 |---|---|
 | A lead | a finding that is open, below high confidence, and not written by a person. Nothing else is one |
-| What makes it a finding | a person's decision on it: confirming it, accepting its risk, assigning it. The engine's own confidence is never raised by this |
+| What makes it a finding | a person's decision on it: confirming it, accepting its risk, assigning it — or a later run whose check is sure of it: a finding seen again by a check that shows what an earlier one suspected takes that check's title and confidence (`runner.py`, `_refresh`). Seen again by a check that is less sure, it keeps what it had |
 | A report | counts what is established. Its totals, severities, risk rating, weakness ranking, compliance tables and the OJK annex do not move for a lead |
 | Where leads are shown | a section of their own in the PDF and Word technical reports (reference `LEAD-001`…), how many in the executive report and the closure letter, `leads` in the JSON export, `leads.json` in the audit pack. The tracker exports hold none |
 | SARIF | a lead is a result of kind `review` with level `none`, in a report and from the CI endpoints: a job that fails a build on `error` does not fail on a lead |

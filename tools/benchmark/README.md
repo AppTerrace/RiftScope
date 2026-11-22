@@ -71,6 +71,15 @@ published on loopback only.
 Each is a file under `targets/`, its image pinned by digest: an answer key is
 about one build of an application.
 
+A target file is also where an application is set up as a tester would set it
+up, and that is part of what is measured: the paths a scan is kept off
+(DVWA's and DVGA's switch between their vulnerable and hardened modes, the
+pages that empty a database), and how each account signs in. Juice Shop's
+first account signs in by a recorded sign-in the scan's browser repeats —
+the way to sign in to an application drawn in the browser, since it leaves
+the crawl's browser signed in — and its second by the request the page
+sends.
+
 ## The answer keys
 
 `truth/<application>.yaml` lists what the application is known to have. The
