@@ -680,7 +680,7 @@ def test_the_report_carries_the_matrix(client, make_user, login, make_target, db
     assert "Test coverage" in page and "WSTG-INPV-01" in page
     assert "Scan: banner disclosure" in page
     assert f"By hand: {lead.name}" in page and "Session ends at logout." in page
-    assert "Findings: RS-001" in page
+    assert "Findings: LEAD-001" in page
     assert "For a person: Search the engines" in page
     # The executive report is not where the matrix goes.
     assert "WSTG-INPV-01" not in html_r.render_html(data, "executive", "en")

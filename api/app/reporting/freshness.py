@@ -5,6 +5,8 @@ and priority — at generation time (app/reporting/delta.py). It is *up to date*
 while the findings a report of the same scope would list now are the same
 ones, in the same state. A newer scan that changes nothing leaves it up to
 date; a new finding, one no longer observed, or a triage decision does not.
+A lead (app/triage.py) is in neither: a new one leaves a report up to date,
+and confirming one does not.
 """
 
 from __future__ import annotations
@@ -38,7 +40,9 @@ def current_findings(db: Session, project_id: uuid.UUID) -> Current:
             f.priority.value if f.priority else None,
         )
         for f in findings
-        if in_latest_scan(f, latest, apk) or not triage.is_active(f.status)
+        # A lead is in no report's body, so it is in no report's snapshot.
+        if not triage.is_lead(f.status, f.confidence, f.is_manual)
+        and (in_latest_scan(f, latest, apk) or not triage.is_active(f.status))
     }
 
 

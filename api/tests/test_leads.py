@@ -234,3 +234,31 @@ def test_ci_sarif_marks_a_lead_for_review_and_fails_no_build_on_it(make_target, 
     assert first["properties"]["lead"] is False
     assert (second["kind"], second["level"]) == ("review", "none")
     assert second["properties"]["lead"] is True
+
+
+def test_a_new_lead_leaves_a_report_up_to_date_and_confirming_one_does_not(
+    make_user, make_target, db
+) -> None:
+    """A stored report is up to date while one made now would list the same
+    findings in the same state (app/reporting/freshness.py). A lead is in no
+    report's body, so it is not part of that comparison either."""
+    from app.models import Report
+    from app.reporting import freshness
+
+    target = make_target(ready=True)
+    _finding(db, target, "SQL injection, shown", Confidence.HIGH)
+    unsure = _finding(db, target, "Possible SQL injection")
+    db.expire_all()
+    project = db.get(Project, target.project_id)
+    data = build_dataset(db, project, "en", make_user(Role.LEAD))
+    report = Report(snapshot=delta_mod.build_snapshot(data), scope_targets=[])
+    assert freshness.up_to_date(report, freshness.current_findings(db, project.id))
+
+    # Another lead arrives: the report still says what one made now would.
+    _finding(db, target, "Digits that could be a date", Confidence.LOW)
+    assert freshness.up_to_date(report, freshness.current_findings(db, project.id))
+
+    # A person confirms one: a report made now would carry it.
+    db.get(Finding, unsure.id).status = FindingStatus.CONFIRMED
+    db.commit()
+    assert not freshness.up_to_date(report, freshness.current_findings(db, project.id))
