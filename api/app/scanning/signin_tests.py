@@ -16,6 +16,16 @@ knows how those are sent, and whose account each is.
     in once, properly, which also shows that three wrong passwords did not
     lock it.
 
+  - **No limit on wrong passwords** (CWE-307). A further account of the
+    target — never the scan's own, and only where there is one — is sent ten
+    wrong passwords in a row, and then signed in properly. Each answered the
+    way the first was and the right password then still taken, nothing limits
+    guessing at that account's password: not a lock, not a pause, not a
+    challenge. A sign-in that begins to answer differently, or no longer
+    takes the right password, has a limit — and where that limit is a lock,
+    THE ACCOUNT IS LOCKED and the run says so; it cannot be unlocked from
+    here.
+
   - **No limit on one-time codes** (CWE-307). For a login whose code goes on
     a step of its own: a session of the spare account signs in up to that
     step and sends ten codes that are not the right one. Each refused the
@@ -66,11 +76,21 @@ _CLASS = DestructiveClass.BRUTE_FORCE
 ENUMERATION_PAIRS = attacks.SIGN_IN_WRONG_PASSWORDS
 # Wrong one-time codes sent before the right one.
 WRONG_CODES = attacks.SIGN_IN_WRONG_CODES
+# Wrong passwords in a row for one further account.
+PASSWORD_TRIES = attacks.SIGN_IN_PASSWORD_TRIES
 # What one run sends at most, for the plan: the wrong sign-ins (each may take
-# a login's requests), the sign-in that follows, the code step, the reset.
+# a login's requests), the sign-in that follows, the wrong passwords in a row
+# and the sign-in after them, the code step, the reset.
 LOGIN_REQUESTS = 4
 REQUEST_BOUND = (
-    2 * ENUMERATION_PAIRS * LOGIN_REQUESTS + LOGIN_REQUESTS + LOGIN_REQUESTS + WRONG_CODES + 2 + 4
+    2 * ENUMERATION_PAIRS * LOGIN_REQUESTS
+    + LOGIN_REQUESTS
+    + PASSWORD_TRIES * LOGIN_REQUESTS
+    + LOGIN_REQUESTS
+    + LOGIN_REQUESTS
+    + WRONG_CODES
+    + 2
+    + 4
 )
 # A sign-in that takes this much longer for a name that exists, and this many
 # times as long, is worth a person's look.
@@ -260,6 +280,16 @@ def _check(
             "the sign-in was not tested for telling user names apart: no account of the "
             "target signs in with a form or a JSON login the scan sends itself",
         )
+    further = [a for a in usable if not a.own]
+    if further:
+        yield from _password_limit(client, base_url, further[0])
+    elif usable:
+        _say(
+            client,
+            "whether the sign-in limits wrong passwords for one account was not tested: the "
+            "target has no further account that signs in with a form, and the scan's own is "
+            "not sent wrong passwords in a row",
+        )
     coded = [
         a
         for a in usable
@@ -364,6 +394,90 @@ def _enumeration(client: ScopedHttpClient, base_url: str, account: Account) -> I
                 f"that does not exist, {slow:.2f} s for the account '{account.label}'."
             ),
         )
+
+
+# ── Wrong passwords in a row ─────────────────────────────────────────────────
+
+
+def _password_limit(
+    client: ScopedHttpClient, base_url: str, account: Account
+) -> Iterator[RawFinding]:
+    """Ten wrong passwords for one further account, then the right one."""
+    assert account.session is not None  # noqa: S101 — _form_accounts
+    spec = account.session.spec
+    real = str(spec.login_fields.get(spec.username_field) or account.name)
+    path = urlsplit(spec.login_url).path or "/"
+    answers: list[_Answer] = []
+    for tried in range(1, PASSWORD_TRIES + 1):
+        answer = _wrong_sign_in(client, spec, base_url, real, "a wrong password in a row")
+        if answer is None:
+            _say(
+                client,
+                f"a wrong password for '{account.label}' could not be sent after "
+                f"{tried - 1}: whether the sign-in limits them was not judged",
+            )
+            return
+        answers.append(answer)
+        refusing = answer.status == 429 or bool(attacks._REFUSING.search(answer.said))
+        if refusing or not _alike([answers[0], answer]):
+            # It answers differently now: a limit, of whatever kind. Whether
+            # the account is locked by it is what the sign-in below shows.
+            still = _signs_in(client, account, base_url)
+            _say(
+                client,
+                f"the sign-in at {path} began to answer differently after {tried} wrong "
+                f"password(s) for '{account.label}' (HTTP {answer.status}): it limits them"
+                + (
+                    f". THE ACCOUNT '{account.label}' NO LONGER SIGNS IN: it may be locked, "
+                    "and the run cannot unlock it"
+                    if still is False
+                    else ""
+                ),
+            )
+            return
+    still = _signs_in(client, account, base_url)
+    if still is None:
+        _say(client, f"'{account.label}' could not be signed in again: the limit was not judged")
+        return
+    if still is False:
+        _say(
+            client,
+            f"AFTER {PASSWORD_TRIES} WRONG PASSWORDS THE ACCOUNT '{account.label}' NO LONGER "
+            "SIGNS IN, though each was answered like the first: the sign-in limits them "
+            "without saying so, and the account may be locked. The run cannot unlock it",
+        )
+        return
+    first = answers[0]
+    yield RawFinding(
+        title="Sign-in does not limit wrong passwords for one account",
+        description=(
+            f"The sign-in at {path} was sent {PASSWORD_TRIES} wrong passwords in a row for "
+            f"the account '{account.label}'. Each was answered the way the first was — none "
+            "slowed, refused or met with a challenge — and the right password was then "
+            "taken as before. Nothing limits guessing at an account's password: not a lock, "
+            "not a pause that grows, not a limit per address. Whoever knows a user name can "
+            "try passwords at whatever rate the server answers. More attempts than these "
+            "may still trip a limit; these ten did not."
+        ),
+        severity=Severity.MEDIUM,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-307",
+        owasp_category="A07:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        endpoint=path,
+        param=spec.username_field,
+        evidence=(
+            f"{PASSWORD_TRIES} wrong passwords for the account '{account.label}' -> each "
+            f"HTTP {first.status}"
+            + (f", leading to {first.led_to}" if first.led_to else "")
+            + f": “{first.said}”\nThe right password after them -> signed in."
+        ),
+        remediation=(
+            "Limit failed sign-ins per account and per address: a pause that grows with "
+            "each failure, a challenge after a few, and an alert to the account's owner. "
+            "Prefer a pause to a hard lock, which lets anyone lock an account out."
+        ),
+    )
 
 
 # ── One-time codes ───────────────────────────────────────────────────────────

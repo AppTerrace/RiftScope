@@ -59,8 +59,13 @@ def _said(client) -> str:
 # ── User names ───────────────────────────────────────────────────────────────
 
 
+# A shop that refuses further wrong passwords after a few in a row: sound in
+# that, so that a test about something else finds only what it is about.
+LIMITED = signin_tests.ENUMERATION_PAIRS + 1
+
+
 def test_a_sign_in_that_tells_user_names_apart_is_found() -> None:
-    with serving(Shop(tells_users=True)) as shop:
+    with serving(Shop(tells_users=True, limit_after=LIMITED)) as shop:
         client, accounts = _run(shop, "alice")
         before = len(shop.requests)
         found = list(signin_tests.check(client, shop.url, accounts))
@@ -77,19 +82,89 @@ def test_a_sign_in_that_tells_user_names_apart_is_found() -> None:
         assert "Wrong password for <name>" in finding.evidence
         assert "alice" not in finding.evidence.replace("'alice'", "")
         # The further account was the one asked about, not the scan's own…
-        assert shop.wrong_passwords == {"alice": signin_tests.ENUMERATION_PAIRS}
-        # …and it was signed in once afterwards, properly.
-        assert shop.logins.count("alice") == 2
+        assert set(shop.wrong_passwords) == {"alice"}
+        # …and it was signed in once afterwards, properly — and once more
+        # after the wrong passwords in a row, which this shop put an end to.
+        assert shop.logins.count("alice") == 3
         posts = [r for r in shop.requests[before:] if r[0] == "POST" and r[1] == "/login"]
-        assert len(posts) == 2 * signin_tests.ENUMERATION_PAIRS + 1
+        assert len(posts) == 2 * signin_tests.ENUMERATION_PAIRS + 1 + (LIMITED + 1) + 1
         assert "NO LONGER SIGNS IN" not in _said(client)
+        assert f"began to answer differently after {LIMITED + 1} wrong" in _said(client)
 
 
 def test_nothing_is_found_where_every_failure_is_answered_alike() -> None:
-    with serving(Shop()) as shop:
+    with serving(Shop(limit_after=LIMITED)) as shop:
         client, accounts = _run(shop, "alice")
         assert list(signin_tests.check(client, shop.url, accounts)) == []
-        assert shop.wrong_passwords == {"alice": signin_tests.ENUMERATION_PAIRS}
+        assert set(shop.wrong_passwords) == {"alice"}
+
+
+# ── Wrong passwords in a row ─────────────────────────────────────────────────
+
+
+def test_a_sign_in_that_never_limits_wrong_passwords_is_found() -> None:
+    with serving(Shop()) as shop:
+        client, accounts = _run(shop, "alice", "bob")
+        before = len(shop.requests)
+        (finding,) = list(signin_tests.check(client, shop.url, accounts))
+        assert finding.title == "Sign-in does not limit wrong passwords for one account"
+        assert (finding.cwe, finding.severity, finding.confidence) == (
+            "CWE-307",
+            Severity.MEDIUM,
+            Confidence.MEDIUM,
+        )
+        assert (finding.endpoint, finding.param) == ("/login", "username")
+        assert finding.test_class == "brute_force"
+        assert f"{signin_tests.PASSWORD_TRIES} wrong passwords for the account 'alice'" in (
+            finding.evidence
+        )
+        assert "signed in" in finding.evidence and PASSWORDS["alice"] not in finding.evidence
+        # One further account was sent them — not the other, and never the scan's own.
+        assert shop.wrong_passwords == {
+            "alice": signin_tests.ENUMERATION_PAIRS + signin_tests.PASSWORD_TRIES
+        }
+        # It was signed in properly after each of the two tests.
+        assert shop.logins.count("alice") == 3 and shop.logins.count("admin") == 1
+        assert client.request_count - before <= signin_tests.REQUEST_BOUND + before
+        assert "NO LONGER SIGNS IN" not in _said(client)
+
+
+def test_a_sign_in_that_begins_to_refuse_has_a_limit_and_is_not_a_finding() -> None:
+    with serving(Shop(limit_after=6)) as shop:
+        client, accounts = _run(shop, "alice")
+        assert list(signin_tests.check(client, shop.url, accounts)) == []
+        # It stopped at the first answer that differed, and said what it saw.
+        assert shop.wrong_passwords["alice"] == signin_tests.ENUMERATION_PAIRS + 7
+        said = _said(client)
+        assert "began to answer differently after 7 wrong password(s) for 'alice'" in said
+        assert "it limits them" in said and "NO LONGER SIGNS IN" not in said
+
+
+@pytest.mark.parametrize("silent", [False, True])
+def test_an_account_the_wrong_passwords_in_a_row_locked_is_said_in_capitals(silent: bool) -> None:
+    """A lock is a limit, and no finding. That the account is now locked is
+    the run's doing, and it says so: it cannot unlock it."""
+    lock = signin_tests.ENUMERATION_PAIRS + 5
+    with serving(Shop(lock_after=lock, lock_silent=silent)) as shop:
+        client, accounts = _run(shop, "alice")
+        assert list(signin_tests.check(client, shop.url, accounts)) == []
+        said = _said(client)
+        assert "NO LONGER SIGNS IN" in said and "'alice'" in said
+        assert "cannot unlock it" in said.lower()
+        if silent:  # every wrong password was answered alike: all ten were sent
+            assert f"AFTER {signin_tests.PASSWORD_TRIES} WRONG PASSWORDS" in said
+        else:
+            assert "began to answer differently" in said
+
+
+def test_with_no_further_account_no_wrong_passwords_in_a_row_are_sent() -> None:
+    """The scan's own account is the one the run needs: it is asked about for
+    user names, and spared the rest."""
+    with serving(Shop()) as shop:
+        client, accounts = _run(shop)
+        assert list(signin_tests.check(client, shop.url, accounts)) == []
+        assert shop.wrong_passwords == {"admin": signin_tests.ENUMERATION_PAIRS}
+        assert "the scan's own is not sent wrong passwords in a row" in _said(client)
 
 
 def test_with_no_further_account_the_scans_own_is_asked_about() -> None:
@@ -163,9 +238,10 @@ def test_a_wrong_code_that_is_taken_is_its_own_finding() -> None:
         assert finding.severity == Severity.CRITICAL
         # The first made-up code was taken, and no other was sent.
         posts = [r for r in shop.requests if r[0] == "POST" and r[1] == "/login/code"]
-        # carol's sign-in as an account of the run, the proper sign-in that
-        # follows the wrong passwords, and the one made-up code.
-        assert len(posts) == 3
+        # carol's sign-in as an account of the run, the proper sign-in after
+        # the wrong passwords and the one after those sent in a row, and the
+        # one made-up code.
+        assert len(posts) == 4
 
 
 def test_wrong_codes_are_never_the_right_one() -> None:
@@ -368,6 +444,8 @@ def test_a_scan_with_both_keys_tests_the_sign_in_and_says_so_first(
         notes = "\n".join(plan["notes"])
         assert "3 wrong passwords for a user name that does not exist" in notes
         assert "3 for the account 'alice'" in notes
+        assert "The account 'alice' is then sent 10 more wrong passwords in a row" in notes
+        assert "THE RUN CANNOT UNLOCK IT" in notes
         assert "No password-reset form is sent" in notes
         assert plan["accounts"] == [
             {"label": "primary", "rank": 100},
@@ -404,9 +482,11 @@ def test_a_scan_with_both_keys_tests_the_sign_in_and_says_so_first(
         proof = c.get(f"/api/findings/{reset.id}/proof").json()["exchanges"]
         assert [p["role"] for p in proof] == ["proof", "compared"]
         assert c.get(f"/api/findings/{told.id}/proof").json()["exchanges"]
-        # Three wrong passwords for alice, none of the sign-in tests' for the
-        # scan's own account; one mail, to the account the settings name.
-        assert shop.wrong_passwords.get("alice", 0) - before.get("alice", 0) == 3
+        # Three wrong passwords for alice and then ten in a row, none of the
+        # sign-in tests' for the scan's own account; one mail, to the account
+        # the settings name.
+        assert shop.wrong_passwords.get("alice", 0) - before.get("alice", 0) == 13
+        assert "Sign-in does not limit wrong passwords for one account" in found
         assert shop.reset_mails == ["alice"]
         # Both accounts sign in afterwards.
         _run(shop, "alice")  # raises where either is refused

@@ -132,9 +132,12 @@ UPLOAD_REQUESTS_PER_FORM = UPLOAD_KINDS * (1 + MAX_UPLOAD_LOOKUPS)
 # (app/scanning/signin_tests.py, ``REQUEST_BOUND``; a test holds the two equal):
 # wrong passwords for a name that does not exist and for one that does, the
 # sign-in that follows, wrong one-time codes, and the reset form.
-SIGN_IN_TEST_REQUESTS = 48
+SIGN_IN_TEST_REQUESTS = 92
 SIGN_IN_WRONG_PASSWORDS = 3
 SIGN_IN_WRONG_CODES = 10
+# Wrong passwords in a row for one further account, to see whether a sign-in
+# ever limits them.
+SIGN_IN_PASSWORD_TRIES = 10
 
 # The most each class sends in one run, beyond the one read of each page the
 # classes share (:func:`page_reads`). The planner's estimate adds these up.
@@ -168,7 +171,11 @@ EFFECTS: dict[DestructiveClass, str] = {
         f"wrong passwords for a user name that does not exist and {SIGN_IN_WRONG_PASSWORDS} "
         "for an account of the target, turn about, to see whether it tells them apart — and "
         "that account is then signed in once, properly: AN ACCOUNT THAT LOCKS AFTER "
-        f"{SIGN_IN_WRONG_PASSWORDS} WRONG PASSWORDS IS LOCKED, and the run says so. Where a "
+        f"{SIGN_IN_WRONG_PASSWORDS} WRONG PASSWORDS IS LOCKED, and the run says so. Where "
+        "the target has a further account that signs in with a form, that account — never "
+        f"the scan's own — is then sent {SIGN_IN_PASSWORD_TRIES} more wrong passwords in a "
+        "row and signed in once more, to see whether the sign-in ever limits them: AN "
+        "ACCOUNT THAT LOCKS IS LOCKED, AND THE RUN CANNOT UNLOCK IT. Where a "
         "login asks for a one-time code on a step of its own, a second session of that "
         f"account is sent up to {SIGN_IN_WRONG_CODES} wrong codes and then the right one"
     ),

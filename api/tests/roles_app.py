@@ -65,6 +65,12 @@ class Shop:
     code_checked: bool = True
     # Wrong passwords an account takes before it is locked (None: any number).
     lock_after: int | None = None
+    # Whether a locked account says so, or answers as to a wrong password.
+    lock_silent: bool = False
+    # Wrong passwords in a row an account takes before further ones are
+    # refused (HTTP 429) until it is signed in properly (None: any number).
+    limit_after: int | None = None
+    in_a_row: dict[str, int] = field(default_factory=dict)
     wrong_passwords: dict[str, int] = field(default_factory=dict)
     wrong_codes: int = 0
     # Whether the reset form at /forgot says that no such account exists, and
@@ -274,8 +280,14 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                 if PASSWORDS.get(name) != password or locked:
                     if name in PASSWORDS:
                         shop.wrong_passwords[name] = shop.wrong_passwords.get(name, 0) + 1
-                    if locked:
+                        shop.in_a_row[name] = shop.in_a_row.get(name, 0) + 1
+                    if locked and not shop.lock_silent:
                         return self._login_form("This account is locked", 200)
+                    if (
+                        shop.limit_after is not None
+                        and shop.in_a_row.get(name, 0) > shop.limit_after
+                    ):
+                        return self._login_form("Too many attempts. Try again later.", 429)
                     if shop.tells_users:
                         return self._login_form(
                             f"Wrong password for {name}"
@@ -285,6 +297,7 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                         )
                     return self._login_form("Wrong user name or password", 200)
                 shop.logins.append(name)
+                shop.in_a_row[name] = 0
                 old = self._sid()
                 headers = {}
                 if shop.renews or old not in shop.sessions:

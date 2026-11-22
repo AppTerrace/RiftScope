@@ -484,7 +484,8 @@ _NOT_A_SIGN_IN = re.compile(
 )
 # What a sign-in says of a wrong password, when its status alone does not.
 _SAYS_WRONG = re.compile(
-    r"invalid|incorrect|wrong|unauthori[sz]ed|denied|not found|no such|failed|bad credentials",
+    r"invalid|incorrect|not correct|wrong|unauthori[sz]ed|denied|not found|no such|"
+    r"does not exist|doesn't exist|unknown user|failed|bad credentials|mismatch",
     re.I,
 )
 _JSON_TYPE = {"Content-Type": "application/json", "Accept": "application/json"}

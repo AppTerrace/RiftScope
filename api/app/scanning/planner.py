@@ -583,6 +583,15 @@ def _sign_in_tests_note(
         "account is then signed in once, properly. No password that could be right is "
         "guessed. "
         + (
+            f"The account '{usable[0][1]}' is then sent {attacks.SIGN_IN_PASSWORD_TRIES} more "
+            "wrong passwords in a row and signed in once more, to see whether the sign-in "
+            "ever limits them: IF IT LOCKS AN ACCOUNT, THAT ACCOUNT IS LOCKED AND THE RUN "
+            "CANNOT UNLOCK IT. "
+            if usable
+            else "Wrong passwords in a row are not sent: the scan's own account is spared, "
+            "and the target has no further account that signs in with a form. "
+        )
+        + (
             "Its login asks for a one-time code on a step of its own: a second session of "
             f"the account is sent up to {attacks.SIGN_IN_WRONG_CODES} wrong codes, and then "
             "the right one. "
