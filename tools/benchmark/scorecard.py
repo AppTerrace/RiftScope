@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from score import PERSON, SCAN, Score, Weakness
+from score import PERSON, SCAN, Score, Weakness, differences, is_lead
 
 ENGINES = {
     "builtin": "RiftScope",
+    "baseline": "RiftScope",
     "zap": "ZAP",
     "nuclei": "Nuclei",
     "apk": "RiftScope",
@@ -43,9 +44,11 @@ def render(
     version: str,
     engines: list[str],
     tuning: list[dict[str, Any]] | None = None,
+    repeats: list[str] | None = None,
 ) -> str:
     """``runs``: per target what was run (name, title, image, twin, rounds).
-    ``keys``: per answer key its document and weaknesses."""
+    ``keys``: per answer key its document and weaknesses. ``repeats``: what
+    holding this run against others of the same engine said (:func:`repeated`)."""
     out: list[str] = [
         "# Benchmark scorecard",
         "",
@@ -54,14 +57,19 @@ def render(
         "RiftScope was run against deliberately vulnerable applications, through its own",
         "API, as a pentest in rounds with both keys of the destructive authorization, and",
         "its findings were held against a list of what each application is known to have.",
+        "Where an application serves a description of its API, its functions were approved;",
+        "after each round, the calls the scan's browser had seen an application's scripts",
+        "make were sent to the Function Catalog and approved too — all of them, as a",
+        "tester who knows the application would the ones that are its functions.",
         "How to run it, and how the lists were made, is in `tools/benchmark/README.md`.",
         "This document is written by `tools/benchmark/run.py`; it is not edited by hand.",
         "",
         "## Summary",
         "",
-        "| Application | Known, in reach of a scan | Found | Missed | Left to a person | "
-        "Found beside the list | False reports | Not judged |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Application | Known, in reach of a scan | Found | of them established | Missed | "
+        "Left to a person | Found beside the list | False reports | of them established | "
+        "Not judged |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for run in runs:
         s = scores[run["name"]]
@@ -70,8 +78,9 @@ def render(
         person = sum(1 for w in weaknesses if w.reach == PERSON and (w.in_twin or not s.twin))
         left = sum(len(g.get("challenges") or ()) for g in doc.get("left_to_a_person") or ())
         out.append(
-            f"| {run['title']} | {of} | {found} | {of - found} | {person + left} | "
-            f"{len(s.unlisted)} | {len(s.false)} | {len(s.unjudged)} |"
+            f"| {run['title']} | {of} | {found} | {len(s.established(weaknesses))} | "
+            f"{of - found} | {person + left} | {len(s.unlisted)} | {len(s.false)} | "
+            f"{len(s.false_established())} | {len(s.unjudged)} |"
         )
     out += [
         "",
@@ -82,7 +91,15 @@ def render(
         "application's list does not name. *False reports*: findings a person judged",
         "false, and — on a hardened twin — any report of a weakness the twin does not have.",
         "",
+        "*Established*: a finding the engine was sure of. RiftScope puts those in a report;",
+        "everything else it lists apart as a lead, for a person to confirm or dismiss",
+        "(`api/app/triage.py`). So *found, of them established* is what a report would",
+        "show with no person in between, and *false reports, of them established* is what",
+        "it would wrongly show. The other findings and false reports are leads.",
+        "",
     ]
+    if repeats:
+        out += ["## The same run, repeated", "", *repeats, ""]
     for run in runs:
         s = scores[run["name"]]
         doc, weaknesses = keys[run["truth"]]
@@ -103,6 +120,8 @@ def render(
                 hits = s.found.get(w.id)
                 if hits:
                     result = f"**found** by {_by(hits)}"
+                    if all(is_lead(f) for f in hits):
+                        result += ", as a lead"
                 elif w.reach == PERSON:
                     result = "left to a person" + (f": {w.note}" if w.note else "")
                 else:
@@ -127,7 +146,10 @@ def render(
             out.append("")
         if s.false:
             out += ["**False reports:**", ""]
-            out += [f"- {_line(f)}. *{_cell(why)}*" for f, why in s.false]
+            out += [
+                f"- {_line(f)}{' — a lead' if is_lead(f) else ' — **established**'}. *{_cell(why)}*"
+                for f, why in s.false
+            ]
             out.append("")
         if s.unjudged:
             out += ["**Not judged** — add each to the answer key or to `adjudicated.yaml`:", ""]
@@ -152,3 +174,56 @@ def render(
         out.append("None.")
     out.append("")
     return "\n".join(out)
+
+
+def repeated(
+    names: list[str],
+    runs: list[dict[str, Any]],
+    summaries: list[dict[str, dict[str, Any]]],
+) -> tuple[list[str], list[str]]:
+    """Several stored runs of the same engine held against each other.
+    ``names``: what each run is called; ``runs``: the runs as stored;
+    ``summaries``: per run, per target, its score as kept. Returns (the
+    section of the scorecard, what differs in a score — which fails a run)."""
+    out = [
+        f"{len(runs)} runs of the same engine against the same images: "
+        + ", ".join(f"`{n}`" for n in names)
+        + ". A finding is the same finding when its engine, title, address, parameter and "
+        "class are.",
+        "",
+        "| Application | Findings in every run | In some runs only | Found, per run | "
+        "False reports, per run |",
+        "|---|---|---|---|---|",
+    ]
+    unequal: list[str] = []
+    some_lines: list[str] = []
+    order = [t["name"] for t in runs[0]["targets"]]
+    for name in order:
+        per_run = [
+            next((t["findings"] for t in run["targets"] if t["name"] == name), None) for run in runs
+        ]
+        if any(found is None for found in per_run):
+            out.append(f"| {name} | — | — | not in every run | — |")
+            unequal.append(f"{name}: not in every one of the runs")
+            continue
+        in_all, some = differences([f or [] for f in per_run])
+        scores = [s.get(name, {}) for s in summaries]
+        found = [str(s.get("in_reach_found")) for s in scores]
+        false = [str(s.get("false")) for s in scores]
+        out.append(
+            f"| {name} | {in_all} | {len(some)} | {' · '.join(found)} | {' · '.join(false)} |"
+        )
+        if len({tuple(s.get("found") or ()) for s in scores}) > 1:
+            unequal.append(f"{name}: the weaknesses found are not the same in every run")
+        if len(set(false)) > 1:
+            unequal.append(f"{name}: the false reports are not as many in every run")
+        some_lines += [
+            f"- {name}, in {n} of {len(runs)}: {_line(f)}"
+            f"{' — a lead' if is_lead(f) else ' — **established**'}"
+            for f, n in some
+        ]
+    if some_lines:
+        out += ["", "In some runs only:", "", *some_lines]
+    else:
+        out += ["", "Every run has the same findings."]
+    return out, unequal

@@ -12,6 +12,14 @@ weakness its own published list leaves out. It is false only where a person
 judged it so, or where it reports, on an application's hardened twin, a
 weakness the twin does not have. A finding nobody has judged is counted as
 unjudged, and a run with one does not pass.
+
+A finding is established or a lead as RiftScope itself has it
+(api/app/triage.py, ``is_lead``): a run's findings are all open and none is a
+person's, so a finding is a lead unless the engine was sure of it. A report
+carries what is established; a lead waits for a person. Both are scored, and
+the two numbers that speak of a report made with no person in between —
+weaknesses found by an established finding, false reports among the
+established — are kept beside the totals.
 """
 
 from __future__ import annotations
@@ -110,6 +118,29 @@ class Score:
         """(found, of) among the weaknesses a scan can be expected to reach."""
         reach = self.in_reach(weaknesses)
         return sum(1 for w in reach if w.id in self.found), len(reach)
+
+    def established(self, weaknesses: list[Weakness]) -> list[str]:
+        """The weaknesses in reach that an established finding showed: found
+        with no person in between."""
+        return sorted(
+            w.id
+            for w in self.in_reach(weaknesses)
+            if any(not is_lead(f) for f in self.found.get(w.id, ()))
+        )
+
+    def false_established(self) -> list[tuple[dict[str, Any], str]]:
+        """The false reports a report would carry as findings."""
+        return [(f, why) for f, why in self.false if not is_lead(f)]
+
+
+def is_lead(finding: dict[str, Any]) -> bool:
+    """Whether RiftScope lists the finding as a lead and not in a report."""
+    return str(finding.get("confidence") or "").lower() != "high"
+
+
+def same(finding: dict[str, Any]) -> tuple[str, ...]:
+    """What makes two runs' findings the same finding."""
+    return tuple(str(finding.get(k) or "") for k in ("engine", "title", "endpoint", "param", "cwe"))
 
 
 def _cwe(finding: dict[str, Any]) -> str:
@@ -240,8 +271,10 @@ def summary(s: Score, weaknesses: list[Weakness]) -> dict[str, Any]:
         "missed": sorted(s.missed),
         "in_reach_found": found,
         "in_reach": of,
+        "established": s.established(weaknesses),
         "unlisted": len(s.unlisted),
         "false": len(s.false),
+        "false_established": len(s.false_established()),
         "unjudged": len(s.unjudged),
     }
 
@@ -259,6 +292,14 @@ def regressions(now: dict[str, dict[str, Any]], baseline: dict[str, dict[str, An
         more = int(now[target].get("false") or 0) - int(was.get("false") or 0)
         if more > 0:
             out.append(f"{target}: {more} more false report(s) than before")
+        sure = int(now[target].get("false_established") or 0) - int(
+            was.get("false_established") or 0
+        )
+        if sure > 0:
+            out.append(
+                f"{target}: {sure} more false report(s) among the established findings — "
+                "what a report carries with no person in between"
+            )
     for target, is_ in sorted(now.items()):
         if is_.get("unjudged"):
             out.append(
@@ -266,3 +307,16 @@ def regressions(now: dict[str, dict[str, Any]], baseline: dict[str, dict[str, An
                 "the answer key or to adjudicated.yaml"
             )
     return out
+
+
+def differences(runs: list[list[dict[str, Any]]]) -> tuple[int, list[tuple[dict[str, Any], int]]]:
+    """Several runs of one application held against each other: how many
+    findings every run has, and those only some have — each with the number
+    of runs it is in."""
+    seen: dict[tuple[str, ...], tuple[dict[str, Any], set[int]]] = {}
+    for n, findings in enumerate(runs):
+        for finding in findings:
+            seen.setdefault(same(finding), (finding, set()))[1].add(n)
+    in_all = sum(1 for _f, where in seen.values() if len(where) == len(runs))
+    some = [(f, len(where)) for f, where in seen.values() if len(where) < len(runs)]
+    return in_all, sorted(some, key=lambda item: same(item[0]))

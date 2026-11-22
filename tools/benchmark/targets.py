@@ -196,7 +196,36 @@ def _juice_shop(t: Target, http: httpx.Client) -> None:
             raise Unusable(f"{t.name}: registering {email} answered {r.status_code}")
 
 
-PREPARE = {"vampi": _vampi, "dvwa": _dvwa, "juice_shop": _juice_shop}
+def _gitea(t: Target, http: httpx.Client) -> None:
+    """Gitea starts with no account. Its own command line makes the two the
+    benchmark signs in as, and its API gives each a private repository, so
+    that there is something of one account's for the other to be kept from."""
+    for account, admin in ((t.login, True), *((i, False) for i in t.identities)):
+        name, password = str(account.get("username")), str(account.get("secret"))
+        made = ""
+        for _attempt in range(10):  # its database is made on first start
+            made = _docker(
+                "exec", "-u", "git", t.container, "gitea", "admin", "user", "create",
+                "--username", name, "--password", password,
+                "--email", f"{name}@benchmark.invalid", "--must-change-password=false",
+                *(["--admin"] if admin else []),
+                check=False,
+            )  # fmt: skip
+            if "successfully created" in made or "already exists" in made:
+                break
+            time.sleep(3)
+        else:
+            raise Unusable(f"{t.name}: account {name} could not be made: {made[:200]}")
+        r = http.post(
+            t.url + "/api/v1/user/repos",
+            auth=(name, password),
+            json={"name": f"{name}-ledger", "private": True, "auto_init": True},
+        )
+        if r.status_code not in (201, 409):
+            raise Unusable(f"{t.name}: a repository of {name} answered {r.status_code}")
+
+
+PREPARE = {"vampi": _vampi, "dvwa": _dvwa, "juice_shop": _juice_shop, "gitea": _gitea}
 
 
 def prepare(t: Target) -> None:
