@@ -18,7 +18,7 @@ from app.apk import mobsf, pipeline
 from app.apk.container import ApkError
 from app.config import get_settings
 from app.db import get_sessionmaker
-from app.enums import TargetType
+from app.enums import Severity, TargetType
 from app.ipa import analyzer, excerpts
 from app.ipa import macho as macho_reader
 from app.models import AiProposal, ApkAnalysis, Finding, Target
@@ -442,6 +442,41 @@ def test_mobsfs_report_of_an_ipa_is_read_in_its_own_shape() -> None:
 )
 def test_an_ios_report_of_another_shape_is_read_without_raising(report) -> None:
     assert mobsf.parse_report(report, fx.BUNDLE_ID, platform="ios").findings == []
+
+
+def test_a_report_of_the_real_mobsf_is_read_whole() -> None:
+    """Not a shape written from the documentation: the report MobSF v4.6.6
+    (the release compose.yaml pins) made of its own public sample
+    (github.com/MobSF/test_files, ios.ipa), as its API returned it."""
+    import json
+    import os
+
+    path = os.path.join(os.path.dirname(__file__), "fixtures", "mobsf_ios_helloworld_v4.6.6.json")
+    with open(path, encoding="utf-8") as fh:
+        report = json.load(fh)
+    result = mobsf.parse_report(report, "com.kthcorp.helloworld", platform="ios")
+    assert result.unread == []
+    assert result.summary["version"] == "v4.6.6" and result.summary["security_score"] == 78
+    assert len(result.urls) == 11
+    by = {f.title: f for f in result.findings}
+    assert sorted(by) == [
+        # Its table of the executable is under "findings" in this release.
+        "Application is provisioned for Enterprise / All-Devices distribution",
+        "The executable is not encrypted",
+        "The executable is not stripped of debug symbols",
+        "The executable is without stack canaries",
+    ]
+    provisioned = by["Application is provisioned for Enterprise / All-Devices distribution"]
+    assert provisioned.cwe == "CWE-284" and provisioned.severity == Severity.MEDIUM
+    assert "ProvisionsAllDevices" in provisioned.description
+    # What it says right of the app (NX, PIE, ARC, a code signature) is no finding.
+    assert not any("NX" in title or "PIE" in title for title in by)
+    # What the built-in check of this build already said is not filed again.
+    again = mobsf.parse_report(
+        report, "com.kthcorp.helloworld", {"no_stack_canary"}, platform="ios"
+    )
+    assert "The executable is without stack canaries" not in {f.title for f in again.findings}
+    assert list(again.corroborated) == ["no_stack_canary"]
 
 
 def test_an_ipa_is_sent_to_mobsf_under_an_ipa_name(tmp_path, mobsf_settings) -> None:  # noqa: F811

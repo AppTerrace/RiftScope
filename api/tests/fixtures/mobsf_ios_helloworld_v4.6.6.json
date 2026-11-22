@@ -1,0 +1,498 @@
+{
+ "app_name": "helloworld",
+ "app_type": "Objective C",
+ "app_version": "1.0",
+ "appsec": {
+  "app_name": "helloworld",
+  "file_name": "ios.ipa",
+  "hash": "6c23c2970551be15f32bbab0b5db0c71",
+  "high": [
+   {
+    "description": "This binary does not have a stack canary value added to the stack. Stack canaries are used to detect and prevent exploits from overwriting return address. Use the option -fstack-protector-all to enable stack canaries.",
+    "section": "macho",
+    "title": "Stack Canary is not properly configured for this application"
+   }
+  ],
+  "hotspot": [],
+  "info": [],
+  "secure": [
+   {
+    "description": "This application does not include any user or device trackers. Unable to find trackers during static analysis.",
+    "section": "trackers",
+    "title": "This application has no privacy trackers"
+   }
+  ],
+  "security_score": 78,
+  "total_trackers": 432,
+  "trackers": 0,
+  "version_name": "1.0",
+  "warning": [
+   {
+    "description": "The embedded.mobileprovision profile has ProvisionsAllDevices set to true (Team: M8ZCXDJQW4). This build is provisioned with an In-House Enterprise profile allowing installation on any iOS device outside App Store review.",
+    "section": "binary",
+    "title": "Application is provisioned for Enterprise / All-Devices distribution"
+   },
+   {
+    "description": "Debug Symbols are available. To strip debugging symbols, set Strip Debug Symbols During Copy to YES, Deployment Postprocessing to YES, and Strip Linked Product to YES in project's build settings.",
+    "section": "macho",
+    "title": "Application binary does not have symbols stripped"
+   }
+  ]
+ },
+ "appstore_details": {
+  "error": true
+ },
+ "ats_analysis": {
+  "ats_findings": [],
+  "ats_summary": {}
+ },
+ "average_cvss": null,
+ "base_url": "file:///home/mobsf/Mobile-Security-Framework-MobSF/mobsf",
+ "binary_analysis": {
+  "findings": {
+   "Application is provisioned for Enterprise / All-Devices distribution": {
+    "cvss": 4.3,
+    "cwe": "CWE-284: Improper Access Control",
+    "detailed_desc": "The embedded.mobileprovision profile has ProvisionsAllDevices set to true (Team: M8ZCXDJQW4). This build is provisioned with an In-House Enterprise profile allowing installation on any iOS device outside App Store review.",
+    "masvs": "MSTG-ARCH-1",
+    "owasp-mobile": "M1: Improper Platform Usage",
+    "severity": "warning"
+   }
+  },
+  "summary": {
+   "high": 0,
+   "info": 0,
+   "secure": 0,
+   "suppressed": 0,
+   "warning": 1
+  }
+ },
+ "binary_info": {
+  "arch": "ARM",
+  "bit": "32-bit",
+  "code_signing": "Signer: User ID: M8ZCXDJQW4; Common Name: iPhone Distribution: KT Hitel Co., Ltd.; Organizational Unit: M8ZCXDJQW4; Organization: M8ZCXDJQW4; Country: KR\nTeam ID: M8ZCXDJQW4\nApplication ID: M8ZCXDJQW4.com.kthcorp.helloworld\nProvisioning Profile: helloworld\n\nEntitlements:\n  application-identifier: M8ZCXDJQW4.com.kthcorp.helloworld\n  get-task-allow: False\n  keychain-access-groups: ['M8ZCXDJQW4.com.kthcorp.helloworld']",
+  "endian": "<",
+  "subarch": "CPU_SUBTYPE_ARM_V7"
+ },
+ "build": "1.0",
+ "bundle_id": "com.kthcorp.helloworld",
+ "bundle_supported_platforms": [
+  "iPhoneOS"
+ ],
+ "bundle_url_types": [],
+ "code_analysis": {
+  "findings": {},
+  "summary": {}
+ },
+ "domains": {},
+ "dwd_dir": "file:///home/mobsf/.MobSF/downloads/",
+ "dylib_analysis": [],
+ "emails": [],
+ "file_analysis": [
+  {
+   "files": [
+    {
+     "file_path": "helloworld.app/Info.plist",
+     "hash": "6c23c2970551be15f32bbab0b5db0c71",
+     "type": "ipa"
+    },
+    {
+     "file_path": "helloworld.app/ResourceRules.plist",
+     "hash": "6c23c2970551be15f32bbab0b5db0c71",
+     "type": "ipa"
+    },
+    {
+     "file_path": "helloworld.app/en.lproj/MainStoryboard_iPad.storyboardc/Info.plist",
+     "hash": "6c23c2970551be15f32bbab0b5db0c71",
+     "type": "ipa"
+    },
+    {
+     "file_path": "helloworld.app/en.lproj/MainStoryboard_iPhone.storyboardc/Info.plist",
+     "hash": "6c23c2970551be15f32bbab0b5db0c71",
+     "type": "ipa"
+    }
+   ],
+   "issue": "Plist Files"
+  }
+ ],
+ "file_name": "ios.ipa",
+ "files": [
+  "helloworld.app/Info.plist",
+  "helloworld.app/embedded.mobileprovision",
+  "helloworld.app/helloworld",
+  "helloworld.app/PkgInfo",
+  "helloworld.app/ResourceRules.plist",
+  "helloworld.app/_CodeSignature/CodeResources",
+  "helloworld.app/en.lproj/InfoPlist.strings",
+  "helloworld.app/en.lproj/MainStoryboard_iPad.storyboardc/Info.plist",
+  "helloworld.app/en.lproj/MainStoryboard_iPad.storyboardc/2-view-5.nib",
+  "helloworld.app/en.lproj/MainStoryboard_iPad.storyboardc/UIViewController-2.nib",
+  "helloworld.app/en.lproj/MainStoryboard_iPhone.storyboardc/2-view-3.nib",
+  "helloworld.app/en.lproj/MainStoryboard_iPhone.storyboardc/Info.plist",
+  "helloworld.app/en.lproj/MainStoryboard_iPhone.storyboardc/UIViewController-2.nib"
+ ],
+ "firebase_urls": [],
+ "framework_analysis": [],
+ "host_os": "nix",
+ "icon_path": "",
+ "info_plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>BuildMachineOSBuild</key>\n\t<string>11D50b</string>\n\t<key>CFBundleDevelopmentRegion</key>\n\t<string>en</string>\n\t<key>CFBundleDisplayName</key>\n\t<string>helloworld</string>\n\t<key>CFBundleExecutable</key>\n\t<string>helloworld</string>\n\t<key>CFBundleIconFiles</key>\n\t<array/>\n\t<key>CFBundleIdentifier</key>\n\t<string>com.kthcorp.helloworld</string>\n\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n\t<key>CFBundleName</key>\n\t<string>helloworld</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleResourceSpecification</key>\n\t<string>ResourceRules.plist</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>CFBundleSignature</key>\n\t<string>????</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array>\n\t\t<string>iPhoneOS</string>\n\t</array>\n\t<key>CFBundleVersion</key>\n\t<string>1.0</string>\n\t<key>DTCompiler</key>\n\t<string>com.apple.compilers.llvm.clang.1_0</string>\n\t<key>DTPlatformBuild</key>\n\t<string>9A334</string>\n\t<key>DTPlatformName</key>\n\t<string>iphoneos</string>\n\t<key>DTPlatformVersion</key>\n\t<string>5.0</string>\n\t<key>DTSDKBuild</key>\n\t<string>9A334</string>\n\t<key>DTSDKName</key>\n\t<string>iphoneos5.0</string>\n\t<key>DTXcode</key>\n\t<string>0421</string>\n\t<key>DTXcodeBuild</key>\n\t<string>4D502</string>\n\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n\t<key>MinimumOSVersion</key>\n\t<string>5.0</string>\n\t<key>UIDeviceFamily</key>\n\t<array>\n\t\t<integer>1</integer>\n\t\t<integer>2</integer>\n\t</array>\n\t<key>UIMainStoryboardFile</key>\n\t<string>MainStoryboard_iPhone</string>\n\t<key>UIMainStoryboardFile~ipad</key>\n\t<string>MainStoryboard_iPad</string>\n\t<key>UIRequiredDeviceCapabilities</key>\n\t<array>\n\t\t<string>armv7</string>\n\t</array>\n\t<key>UISupportedInterfaceOrientations</key>\n\t<array>\n\t\t<string>UIInterfaceOrientationPortrait</string>\n\t\t<string>UIInterfaceOrientationLandscapeLeft</string>\n\t\t<string>UIInterfaceOrientationLandscapeRight</string>\n\t</array>\n\t<key>UISupportedInterfaceOrientations~ipad</key>\n\t<array>\n\t\t<string>UIInterfaceOrientationPortrait</string>\n\t\t<string>UIInterfaceOrientationPortraitUpsideDown</string>\n\t\t<string>UIInterfaceOrientationLandscapeLeft</string>\n\t\t<string>UIInterfaceOrientationLandscapeRight</string>\n\t</array>\n</dict>\n</plist>\n",
+ "ios_api": {},
+ "js_analysis": {
+  "findings": {},
+  "frameworks": [],
+  "hermes": {},
+  "summary": {}
+ },
+ "libraries": [
+  "/System/Library/Frameworks/UIKit.framework/UIKit (compatibility version: 1.0.0, current version: 1600.0.0)",
+  "/System/Library/Frameworks/Foundation.framework/Foundation (compatibility version: 300.0.0, current version: 881.0.0)",
+  "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics (compatibility version: 64.0.0, current version: 600.0.0)",
+  "/usr/lib/libSystem.B.dylib (compatibility version: 1.0.0, current version: 161.1.0)",
+  "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation (compatibility version: 150.0.0, current version: 675.0.0)",
+  "/usr/lib/libobjc.A.dylib (compatibility version: 1.0.0, current version: 228.0.0)"
+ ],
+ "logs": [
+  {
+   "exception": null,
+   "status": "iOS Binary (IPA) Analysis Started",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Generating Hashes",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Extracting IPA",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Unzipping",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "iOS File Analysis and Normalization",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "iOS Info.plist Analysis Started",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Finding Info.plist in iOS Binary",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Fetching Details from App Store: com.kthcorp.helloworld",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": "SSLError(MaxRetryError(\"HTTPSConnectionPool(host='23.200.224.30', port=443): Max retries exceeded with url: /lookup?bundleId=com.kthcorp.helloworld&country=us&entity=software (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1035)')))\"))",
+   "status": "Failed to get app details",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Searching for secrets in plist files",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Starting Binary Analysis",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Dumping Classes from the binary",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Running jtool against the binary for dumping classes",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Analyzing Mach-O Entitlements and Provisioning Profile",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Library Binary Analysis Started",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Framework Binary Analysis Started",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Extracting String Metadata",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Extracting URL and Email from IPA",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Fetching IPA icon path",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Detecting Trackers from Domains",
+   "timestamp": "2026-11-22 03:52:59"
+  },
+  {
+   "exception": null,
+   "status": "Saving to Database",
+   "timestamp": "2026-11-22 03:52:59"
+  }
+ ],
+ "macho_analysis": {
+  "arc": {
+   "description": "The binary is compiled with Automatic Reference Counting (ARC) flag. ARC is a compiler feature that provides automatic memory management of Objective-C objects and is an exploit mitigation mechanism against memory corruption vulnerabilities.",
+   "has_arc": true,
+   "severity": "info"
+  },
+  "code_signature": {
+   "description": "This binary has a code signature.",
+   "has_code_signature": true,
+   "severity": "info"
+  },
+  "encrypted": {
+   "description": "This binary is not encrypted.",
+   "is_encrypted": false,
+   "severity": "warning"
+  },
+  "name": "helloworld",
+  "nx": {
+   "description": "The binary has NX bit set. This marks a memory page non-executable making attacker injected shellcode non-executable.",
+   "has_nx": true,
+   "severity": "info"
+  },
+  "pie": {
+   "description": "The binary is build with -fPIC flag which enables Position independent code. This makes Return Oriented Programming (ROP) attacks much more difficult to execute reliably.",
+   "has_pie": true,
+   "severity": "info"
+  },
+  "rpath": {
+   "description": "The binary does not have Runpath Search Path (@rpath) set.",
+   "has_rpath": false,
+   "severity": "info"
+  },
+  "stack_canary": {
+   "description": "This binary does not have a stack canary value added to the stack. Stack canaries are used to detect and prevent exploits from overwriting return address. Use the option -fstack-protector-all to enable stack canaries.",
+   "has_canary": false,
+   "severity": "high"
+  },
+  "symbol": {
+   "description": "Debug Symbols are available. To strip debugging symbols, set Strip Debug Symbols During Copy to YES, Deployment Postprocessing to YES, and Strip Linked Product to YES in project's build settings.",
+   "is_stripped": false,
+   "severity": "warning"
+  }
+ },
+ "md5": "6c23c2970551be15f32bbab0b5db0c71",
+ "min_os_version": "5.0",
+ "permissions": {},
+ "platform": "5.0",
+ "sbom": {
+  "sbom_packages": [],
+  "sbom_versioned": []
+ },
+ "sdk_name": "iphoneos5.0",
+ "secrets": [],
+ "sha1": "e11240f89468b1485f18549c77271d581d653086",
+ "sha256": "06a946f39b78a7cad09850fe5eaeffc5b4d2ba1723a349cd7a9a746daa7212a7",
+ "size": "0.02MB",
+ "strings": [
+  "'respondsToSelector:'",
+  "'applicationWillResignActive:'",
+  "'setWindow:'",
+  "'S*|e.3]e17Z'",
+  "'qGSU/ApLE~'",
+  "'dyld_stub_binder'",
+  "'FBR=&c'",
+  "'h@XpGoFF@.b'",
+  "'v24@0:4@8i12d16'",
+  "'Apple Certification Authority1'",
+  "'retain'",
+  "'Wng5v6n8+'",
+  "'c12@0:4#8'",
+  "'application:didFinishLaunchingWithOptions:'",
+  "'8RiX7D'",
+  "'110621085120Z'",
+  "'A_progname'",
+  "'applicationWillTerminate:'",
+  "'v16@0:4@8i12'",
+  "'4vQO2m'",
+  "'application:willChangeStatusBarFrame:'",
+  "'Ju(J@eCu:%#'",
+  "'pBQE.)}'",
+  "'applicationProtectedDataDidBecomeAvailable:'",
+  "'c8@0:4'",
+  "'performSelector:withObject:'",
+  "'v8@0:4'",
+  "'didReceiveMemoryWarning'",
+  "'Jenviron'",
+  "'applicationDidEnterBackground:'",
+  "'viewWillAppear:'",
+  "'http://www.apple.com/appleca/0'",
+  "'application:didRegisterForRemoteNotificationsWithDeviceToken:'",
+  "'viewWillDisappear:'",
+  "'autorelease'",
+  "'RARARARARARARARARARARARARARARARARARARARARARARCRAp'",
+  "'viewDidUnload'",
+  "'080214185635Z'",
+  "'AKGZlI&gP'",
+  "'M8ZCXDJQW41'",
+  "'120520133249Z0#'",
+  "'mh_execute_header'",
+  "'T@\"UIWindow\",&,N'",
+  "'conformsToProtocol:'",
+  "'c12@0:4:8'",
+  "'application:handleOpenURL:'",
+  "'com.apple.CoreFoundation'",
+  "'viewDidLoad'",
+  "'c12@0:4@8'",
+  "'applicationSignificantTimeChange:'",
+  "'NSObject'",
+  "'Reliance on this certificate by any party assumes acceptance of the then applicable standard terms and conditions of use, certificate policy and certification practice statements.0)'",
+  "'userInterfaceIdiom'",
+  "'T@\"UIWindow\",&,N,V_window'",
+  "'8TV$9H_'",
+  "'YKwB9L;H!]jj'",
+  "'com.apple.Foundation'",
+  "'Apple Inc.1&0$'",
+  "'viewDidAppear:'",
+  "'isKindOfClass:'",
+  "'350209214036Z0b1'",
+  "'applicationProtectedDataWillBecomeUnavailable:'",
+  "'wEPH+-'",
+  "'application:willChangeStatusBarOrientation:duration:'",
+  "'y),I$J@1(V'",
+  "'bUM7ij'",
+  "'M8ZCXDJQW4100.'",
+  "'DG)TsT~'",
+  "'currentDevice'",
+  "'debugDescription'",
+  "'applicationWillEnterForeground:'",
+  "'window'",
+  "'applicationDidBecomeActive:'",
+  "'c24@0:4@8@12@16@20'",
+  "'v28@0:4@8{CGRect={CGPoint=ff}{CGSize=ff}}12'",
+  "'application:didFailToRegisterForRemoteNotificationsWithError:'",
+  "'com.kthcorp.helloworld'",
+  "'description'",
+  "'performSelector:'",
+  "'ViewController'",
+  "'BSERCUAp'",
+  "'isProxy'",
+  "'LkPAtb'",
+  "'libSystem.B'",
+  "'application:didReceiveLocalNotification:'",
+  "'v12@0:4@8'",
+  "'esg^eIv3'",
+  "'retainCount'",
+  "'VXp-~nJ>/'",
+  "'application:didChangeStatusBarFrame:'",
+  "'AppDelegate'",
+  "'isEqual:'",
+  "'x9hy\\/h'",
+  "'9&-.U@'",
+  "'applicationDidFinishLaunching:'",
+  "'Apple Inc.1,0*'",
+  "'120620085120Z01'",
+  "'v16@0:4@8@12'",
+  "'T_iv^!'",
+  "'application:openURL:sourceApplication:annotation:'",
+  "'https://www.apple.com/appleca/0'",
+  "'N6F0B6'",
+  "'Vv8@0:4'",
+  "'release'",
+  "'shouldAutorotateToInterfaceOrientation:'",
+  "'DRD[Ap'",
+  "'kH[F55>XK8uZ'",
+  "'viewDidDisappear:'",
+  "'UIApplicationDelegate'",
+  "'isMemberOfClass:'",
+  "'libobjc.A'",
+  "'160214185635Z01'",
+  "'v12@0:4c8'",
+  "'Reliance on this certificate by any party assumes acceptance of the then applicable standard terms and conditions of use, certificate policy and certification practice statements.0'",
+  "'performSelector:withObject:withObject:'",
+  "'c16@0:4@8@12'",
+  "'060425214036Z'",
+  "'I8@0:4'",
+  "'superclass'",
+  "'F@T`yD'",
+  "'Apple Root CA0'",
+  "'8hmm:\\'",
+  "'T;7f}.h'",
+  "'applicationDidReceiveMemoryWarning:'",
+  "'application:didReceiveRemoteNotification:'",
+  "'c12@0:4i8'",
+  "'application:didChangeStatusBarOrientation:'"
+ ],
+ "timestamp": "2026-11-22T03:52:59.529Z",
+ "title": "Static Analysis",
+ "trackers": {
+  "detected_trackers": 0,
+  "total_trackers": 432,
+  "trackers": []
+ },
+ "urls": [
+  {
+   "path": "helloworld.app/Info.plist",
+   "urls": [
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd"
+   ]
+  },
+  {
+   "path": "helloworld.app/helloworld",
+   "urls": [
+    "https://www.apple.com/appleca/0",
+    "http://www.apple.com/appleca/root.crl0",
+    "http://www.apple.com/appleca/0",
+    "http://ocsp.apple.com/ocsp-wwdr010",
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd"
+   ]
+  },
+  {
+   "path": "helloworld.app/ResourceRules.plist",
+   "urls": [
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd"
+   ]
+  },
+  {
+   "path": "helloworld.app/en.lproj/MainStoryboard_iPad.storyboardc/Info.plist",
+   "urls": [
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd"
+   ]
+  },
+  {
+   "path": "helloworld.app/en.lproj/MainStoryboard_iPhone.storyboardc/Info.plist",
+   "urls": [
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd"
+   ]
+  },
+  {
+   "path": "IPA Strings Dump",
+   "urls": [
+    "https://www.apple.com/appleca/0'",
+    "http://www.apple.com/appleca/0'"
+   ]
+  }
+ ],
+ "version": "v4.6.6",
+ "virus_total": null
+}
