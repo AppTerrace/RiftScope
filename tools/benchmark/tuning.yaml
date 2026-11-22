@@ -111,3 +111,75 @@
     and is not filed. Three changes for every target ZAP is run against; they
     remove false reports here, and none adds a finding.
 
+- when: 2026-11-22
+  what: >-
+    The false reports left on DVWA and Juice Shop were all words or digits ZAP
+    matched without knowing what they were. Two of its passive rules are no
+    longer filed as findings and are listed with the run instead:
+    "Timestamp Disclosure", which fires on any run of digits that could be a
+    date (a product id, a Steam community id), and its two error-disclosure
+    rules where the answer is a document the server hands out as text (DVWA's
+    README quotes an error message). An error page of the application is
+    filed as before. For every target ZAP is run against; it removes reports
+    and adds none.
+- when: 2026-11-22
+  what: >-
+    Not a change to what the engine finds, and it moves the numbers a reader
+    looks at: a finding the engine was not sure of is a lead, listed apart
+    from the findings in every report until a person confirms it. The
+    scorecard counts leads as found and as false exactly as before, and says
+    beside each total how much of it is established. No check's confidence
+    was changed to make a number look better.
+- when: 2026-11-22
+  what: >-
+    DVGA was added and its first run found one of its ten weaknesses in reach.
+    Its GraphQL endpoint answers a GET, and its fields run for a POST only:
+    every ordinary query the check sent by GET came back as an error, a quote
+    did nothing to an error, and the check called the endpoint clean. Two
+    general corrections: where a run may send a POST (both keys), the fields
+    are asked by POST, as an application's own pages ask them; and fields
+    that answer nothing but an error to an ordinary GET are said to be
+    untested, in the run's own record, instead of passing for clean. In a
+    pentest the GraphQL check runs in the reconnaissance round, which sends
+    no POST: there the second correction applies and the first does not, so
+    DVGA's number does not move for it.
+- when: 2026-11-22
+  what: >-
+    The calls the scan's browser sees an application's scripts make are kept
+    by their shape, and the benchmark sends them to the Function Catalog and
+    approves them after each round, as a tester would. Built for applications
+    with no description of their API, which Juice Shop is. General; what it
+    moved is in the scorecard.
+- when: 2026-11-22
+  what: >-
+    Gitea was added as an application that is sound, and its first run
+    reported a critical SQL injection with high confidence — the one kind of
+    result a report carries with no person in between. The condition test
+    read the page twice to learn what of it stays put, and Gitea prints how
+    long each page took to make: a figure that read "1ms" both times, and
+    "2ms" for two false conditions in a row, was taken for a part of the page
+    the database had removed. A condition a page seems to follow is now asked
+    four more times — the page as it is, the condition true, the condition
+    false — and has to answer the same way every time; a page that shows it
+    varies by itself is not asked a second kind of condition. For every
+    target; it costs up to twelve requests where a condition was followed,
+    and makes the proof one that chance does not pass.
+- when: 2026-11-22
+  what: >-
+    The same run called Gitea's published API description a function "for
+    signed-in users" that answers without a session — high severity, high
+    confidence. The calls the scan's browser sees were being marked as sent
+    signed in because the scan was, and a browser sends its session to what
+    is public too. A call seen by the scan's browser no longer says who the
+    function is for: that is the person's to say in the catalog. (This was a
+    fault of the change that keeps those calls, made the same day and found
+    before it was released.)
+- when: 2026-11-22
+  what: >-
+    Gitea's forms carry no anti-CSRF field and are refused without a token
+    all the same: its script sends one in a request header. The passive check
+    of a page's forms now reads whether the page hands its script such a
+    token (a meta tag, a variable, the header's name, htmx's attribute) and
+    files nothing for the forms of a page that does. For every target; it
+    removes a lead on applications built this way, and what would refuse a
+    forged form remains the cross-site test's to try.

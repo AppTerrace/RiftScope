@@ -17,6 +17,9 @@ env:
   GITEA__server__ROOT_URL: http://127.0.0.1:5106/
 ready: /user/login
 prepare: gitea
+# Three rounds: a reconnaissance, every class that attacks (ZAP's active scan
+# of it alone takes twenty minutes), and what is left with ZAP reading.
+rounds: 3
 # The accounts the preparation makes: an administrator and an ordinary user,
 # each with a private repository of their own.
 login:

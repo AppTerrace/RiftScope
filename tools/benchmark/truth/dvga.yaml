@@ -1,12 +1,21 @@
 # What DVGA is known to have. The list is its own: the section "Scenarios" of
 # its README, in the order it gives them ("Discovering GraphQL" and
 # "Fingerprinting GraphQL" are steps of reconnaissance, not weaknesses, and
-# are left out). Where each sits was tried by hand against the image the
-# target file pins: every one of them is an operation of /graphql.
+# are left out). Every one of them is an operation of /graphql.
+#
+# Tried by hand against the image the target file pins, and seen: the schema
+# given to anyone, the console at /graphiql, a field's name suggested, two
+# queries taken in one request and under two aliases, the pastes filter
+# breaking its SQL statement and taking a condition, importPaste fetching an
+# address of ours and running a command written after its path, uploadPaste
+# writing a file outside its folder. Read, not seen run: the page's script
+# appends a paste's title and content to the document as markup. A stack
+# trace was not seen; the database's error with its whole statement was.
 #
 # ``reach: person`` is a scenario that takes a guess, a chain of steps, or a
 # load no scan should put on a target (the denial-of-service scenarios that
-# are shown only by exhausting it).
+# are shown only by exhausting it — one of them, asked once by hand, left the
+# application answering nothing).
 target: dvga
 source: https://github.com/dolevf/Damn-Vulnerable-GraphQL-Application#scenarios
 weaknesses:
