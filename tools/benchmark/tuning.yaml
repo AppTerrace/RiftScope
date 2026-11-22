@@ -183,3 +183,18 @@
     files nothing for the forms of a page that does. For every target; it
     removes a lead on applications built this way, and what would refuse a
     forged form remains the cross-site test's to try.
+- when: 2026-11-22
+  what: >-
+    With the calls of a page's scripts kept, Juice Shop's run showed which
+    calls the scan's browser never saw: those of every view but the first.
+    The application keeps its views in the fragment (#/basket) and names
+    them, on its buttons, by its router's own attribute (routerLink="/basket")
+    — which the crawl read as a path of the server, fetched, and was handed
+    the same shell for. Where a page's anchors show that its views are kept
+    in the fragment, a view a router's attribute names is now opened as the
+    route it is. A page may open ten such routes (it was six) and make sixty
+    requests (it was forty): an application of this kind spends thirty on
+    starting. And the polling of a real-time connection (Engine.IO's, which
+    names itself by its parameters) is not kept as a call to a function. For
+    every application drawn in the browser; the plan's estimate for a
+    rendering crawl grows by half.

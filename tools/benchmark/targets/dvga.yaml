@@ -11,3 +11,10 @@ truth: dvga
 env:
   WEB_HOST: 0.0.0.0
 ready: /
+# What a tester keeps a scan off in such an application, as with DVWA's
+# setup and security pages: the link that switches it to its hardened mode
+# for whoever follows it (the first runs followed it, and scanned the
+# hardened application from then on), and the one that empties its database.
+excluded_paths:
+  - /difficulty
+  - /start_over
