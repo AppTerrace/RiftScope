@@ -153,6 +153,10 @@ class CheckContext:
     # fields (``{"path", "asked_by"}``: "GET", "POST", or "" where it could
     # only be asked by POST and the run may send none). Empty: none found.
     graphql: dict = dc_field(default_factory=dict, compare=False)
+    # The mutations this run's plan lists, and the pages read again for what
+    # one of them stored (``{"mutations", "pages"}``,
+    # app/scanning/graphql_mutations.py). Empty: no mutation is sent.
+    graphql_listed: dict = dc_field(default_factory=dict, compare=False)
     # The network checks (netscan.py). The TCP ports the plan lists; for a
     # target that is a network range, the range; and what host discovery
     # found in it ("live": the hosts) — absent until it has run, which the

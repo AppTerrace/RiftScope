@@ -18,7 +18,11 @@ What is sent is decided here, not in the page:
     answer is :meth:`ScopedHttpClient.admit`'s: the scan's kill switch, its
     excluded paths, logout and state-changing links, the egress policy, the
     request budget and the target's rate bind a page's script as they bind a
-    check. A redirect is asked about hop by hop.
+    check. A redirect is asked about hop by hop. (One write is ever asked
+    about: a POST a page's own script sends the GraphQL endpoint while the
+    page is drawn for a value a listed mutation stored — :meth:`Renderer.shown`.
+    The scan admits it where it is a document of queries, and refuses a
+    mutation there as the browser refuses every other write.)
   - Every request so admitted is written to the scan's request log and counts
     against its budget; a page may make :data:`MAX_REQUESTS_PER_PAGE` at most,
     which is what the plan's estimate allows for.
@@ -325,6 +329,10 @@ class Renderer:
         # request of the browser's vetted as a flow's (a method that changes
         # something, for a scan that holds the destructive authorization).
         self._walking = False
+        # …and whether a page is being drawn for a value a mutation stored
+        # (:meth:`shown`): only then, and only at this path, is a POST of a
+        # page's own script asked of the scan at all.
+        self._queries_at = ""
         self._proxy: Any = None
         self._dead_end: _DeadEnd | None = None
         # The sign-in whose storage the browser was last handed.
@@ -562,6 +570,10 @@ class Renderer:
                 send_url, headers, logged = self.client.admit_login(method, url, self.sign_in_hosts)
             elif message.get("flow") is True and self._walking:
                 send_url, headers, logged = self.client.admit_flow(method, url)
+            elif message.get("query") is True and self._queries_at:
+                send_url, headers, logged = self.client.admit_query(
+                    method, url, str(message.get("body") or ""), self._queries_at
+                )
             else:
                 send_url, headers, logged = self.client.admit(method, url)
         except (EgressDenied, NonDestructiveViolation):
@@ -614,6 +626,48 @@ class Renderer:
         self.stats.confirm_loads += 1
         self.last_shot = _picture(result.get("shot"))
         return bool(result.get("ran"))
+
+    def shown(self, url: str, markers: list[str], endpoint_path: str) -> dict[str, str] | None:
+        """Draw ``url`` as a visitor's browser does and say which of
+        ``markers`` — marked values the scan stored through a mutation
+        (app/scanning/graphql_mutations.py) — stand in the document as
+        markup: by marker, the tag its element stands in. Empty where none
+        does, or the page could not be loaded; None once the browser has
+        failed.
+
+        While it is drawn, and at no other time, a POST the page's own
+        script sends ``endpoint_path`` is asked of the scan's client, which
+        admits it only where it is a GraphQL document of queries
+        (:meth:`ScopedHttpClient.admit_query`): a page over a GraphQL API
+        gets what it shows by one. Every other write of the page is stopped
+        as always."""
+        self._queries_at = endpoint_path
+        try:
+            result = self._ask_browser(
+                {
+                    "cmd": "shown",
+                    "url": url,
+                    "markers": [str(m) for m in markers][:20],
+                    "endpoint": endpoint_path,
+                }
+            )
+        finally:
+            self._queries_at = ""
+        if result is None:
+            return None
+        if not isinstance(result, dict):
+            return {}
+        self.stats.pages += 1
+        self.stats.failed += bool(result.get("error"))
+        self.stats.writes += int(result.get("writes_total") or 0)
+        self.stats.over_cap += int(result.get("over_cap") or 0)
+        found = result.get("found")
+        wanted = set(markers)
+        return {
+            str(marker): str(tag)[:40]
+            for marker, tag in (found.items() if isinstance(found, dict) else ())
+            if marker in wanted
+        }
 
     def capture(
         self,

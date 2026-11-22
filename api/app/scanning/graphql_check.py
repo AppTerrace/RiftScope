@@ -10,8 +10,12 @@ SQL injection); a stack trace means the errors give the implementation away.
 
 What it sends, and how:
 
-  - **queries only.** A field of the mutation type is never sent, and a query
-    field named for what it does (``deleteDraft``) is left alone too;
+  - **queries only.** A field of the mutation type is never sent by this
+    check itself, and a query field named for what it does (``deleteDraft``)
+    is left alone too. (The mutations a plan lists by name are sent by
+    app/scanning/graphql_mutations.py, which this check hands the schema: it
+    notes which mutations its three tests would send wherever a schema is
+    read, and sends them only for a plan that lists them.)
   - **by GET** where the endpoint answers a GET — which the GraphQL-over-HTTP
     convention allows for queries and for nothing else. An endpoint that takes
     only POST is asked by POST when the scan carries the destructive
@@ -60,7 +64,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
 from app.enums import Confidence, Severity
-from app.scanning import exchanges, reflection
+from app.scanning import exchanges, graphql_mutations, reflection
 from app.scanning.normalize import RawFinding
 
 if TYPE_CHECKING:
@@ -76,6 +80,7 @@ MAX_SCHEMA_BYTES = 2 * 1024 * 1024
 _TYPE_REF = "kind name ofType{kind name ofType{kind name ofType{kind name ofType{kind name}}}}"
 _SCHEMA_QUERY = (
     "{__schema{queryType{name} mutationType{name} types{name kind enumValues{name} "
+    "inputFields{name type{" + _TYPE_REF + "}} "
     "fields{name args{name type{" + _TYPE_REF + "}} type{" + _TYPE_REF + "}}}}}"
 )
 _PROBE = "rs'\""
@@ -282,6 +287,69 @@ def consoles(client: ScopedHttpClient, base_url: str, endpoint_path: str) -> Ite
             ),
             proof=exchanges.proof(resp, "asked as a browser asks for a page, with no session"),
         )
+
+
+# ── A document somebody else wrote ───────────────────────────────────────────
+
+MAX_DOCUMENT_CHARS = 20_000
+_STRINGS = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"')
+_COMMENTS = re.compile(r"#[^\n]*")
+_OPERATION = re.compile(r"[A-Za-z_]\w*")
+
+
+def only_queries(body: str) -> bool:
+    """Whether ``body`` — the JSON a page's script would post to a GraphQL
+    endpoint — holds one document whose operations are all queries. A
+    mutation, a subscription, a batch, a document that is too long or cannot
+    be read: False. Read without a parser, and so strictly: outside every
+    brace a document may hold the words ``query`` and ``fragment`` (with
+    their names, variables and directives) and nothing that is not accounted
+    for."""
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    document = payload.get("query")
+    if not isinstance(document, str) or not 0 < len(document) <= MAX_DOCUMENT_CHARS:
+        return False
+    text = _COMMENTS.sub(" ", _STRINGS.sub('""', document))
+    depth = round_ = 0
+    outside: list[str] = []
+    selections = 0
+    for ch in text:
+        if ch == "{":
+            selections += depth == 0 and round_ == 0
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth < 0:
+                return False
+            if depth == 0 and round_ == 0:
+                outside.append(" ; ")  # a definition's selection is over
+        elif ch == "(":
+            round_ += 1
+        elif ch == ")":
+            round_ -= 1
+            if round_ < 0:
+                return False
+        elif depth == 0 and round_ == 0:
+            outside.append(ch)
+    if depth or round_ or not selections:
+        return False
+    # Outside every bracket: each definition begins with its kind. One that
+    # begins with a selection is a query written short.
+    for definition in "".join(outside).split(" ; "):
+        words = _OPERATION.findall(definition)
+        if not words:
+            continue
+        if words[0] not in ("query", "fragment"):
+            return False  # a mutation, a subscription, or nothing this knows
+        # Either word may be an operation's name and stand nowhere else.
+        if any(w in ("mutation", "subscription") for w in (words[0], *words[2:])):
+            return False
+    return True
 
 
 # ── The schema ───────────────────────────────────────────────────────────────
@@ -622,6 +690,9 @@ def check_graphql(
             )
     else:
         fields, mutations = fields_of(schema)
+        if not only:
+            # Which mutations a later plan could list: names, kept with the run.
+            graphql_mutations.note(schema, ctx)
         if resp is not None and checks._filled(resp, MAX_SCHEMA_BYTES):
             ctx.gaps.append(
                 f"the schema at {path} is longer than {MAX_SCHEMA_BYTES // 1024} kB: fields "
@@ -764,3 +835,13 @@ def check_graphql(
                     f"{batch.status if batch is not None else '?'}; two answers came back."
                 ),
             )
+    listed = ctx.graphql_listed.get("mutations") if not only else None
+    if listed:
+        if not isinstance(schema, dict):
+            ctx.gaps.append(
+                f"the mutations this plan lists were not sent: the endpoint at {path} no "
+                "longer gives its schema, and a mutation is sent only as the schema has it"
+            )
+            return
+        pages = [str(p) for p in ctx.graphql_listed.get("pages") or [] if isinstance(p, str)]
+        yield from graphql_mutations.check(endpoint, schema, listed, pages, ctx)

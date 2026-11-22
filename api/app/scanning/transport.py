@@ -1985,6 +1985,42 @@ class ScopedHttpClient:
         _ips, logged_url = self._vet(send_url, method)
         return send_url, headers, logged_url
 
+    def admit_query(
+        self, method: str, url: str, body: str, endpoint_path: str
+    ) -> tuple[str, dict[str, str], str]:
+        """Vet a POST a rendered page's own script sends the target's GraphQL
+        endpoint — the one write of a page that is ever sent, and only while
+        the pages are drawn for a value a listed mutation stored
+        (app/scanning/graphql_mutations.py). A page over a GraphQL API gets
+        what it shows by such a POST; without it the page is drawn empty.
+
+        Admitted only where all of this holds: the scan carries the
+        destructive authorization (a POST is sent); the address is the
+        endpoint the scan's own GraphQL check found, with no query of its
+        own; and the body is one GraphQL document that holds queries and
+        nothing else — a mutation or a subscription in it, or a body that
+        cannot be read, is refused as every other write of a page is. Then
+        every check a request passes, as :meth:`admit`."""
+        from app.scanning import graphql_check
+
+        method = method.upper()
+        self._halt_guard()
+        parts = urlsplit(url)
+        if (
+            method != "POST"
+            or not self.ctx.allow_destructive
+            or not endpoint_path
+            or parts.path != endpoint_path
+            or parts.query
+            or not graphql_check.only_queries(body)
+        ):
+            raise NonDestructiveViolation(f"{method} is not a request a rendered page may send")
+        if self.would_skip(url) is not None:
+            raise EgressDenied(url, ["logout link, or an address the target's settings exclude"])
+        send_url, headers = self._decorate(url, None)
+        _ips, logged_url = self._vet(send_url, method)
+        return send_url, headers, logged_url
+
     def request_pair(
         self,
         method: str,

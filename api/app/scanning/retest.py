@@ -56,6 +56,7 @@ from app.scanning import (
     active_probes,
     checks,
     cve_feed,
+    graphql_mutations,
     header_rules,
     killswitch,
     nuclei_retest,
@@ -450,6 +451,15 @@ def retest_finding(
         raise RuntimeError("finding references a missing target or project")
     if why := _refusal(db, target, finding):
         raise RetestInconclusive(f"not started: {why}")
+    if finding.test_class == TestClass.GRAPHQL.value and (finding.param or "").startswith(
+        graphql_mutations.PARAM_PREFIX
+    ):
+        # Asking again means sending the mutation again, and a mutation is
+        # sent only for a plan a person approved that lists it by name.
+        raise RetestInconclusive(
+            "not started: this was found by sending a GraphQL mutation, which a retest "
+            "does not send — a round of the pentest that lists the mutation asks again"
+        )
 
     ctx = build_context(target, project)
     # A finding behind the login only reproduces with the session applied.

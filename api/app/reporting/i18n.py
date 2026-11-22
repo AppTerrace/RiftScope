@@ -419,6 +419,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "GraphQL fields, asked by POST",
         "id": "field GraphQL, ditanyakan dengan POST",
     },
+    "fam.graphql_mutations": {"en": "GraphQL mutations", "id": "mutasi GraphQL"},
     "mth.summary": {
         "en": "{tested} tested · {partly} partly · {finding} with findings · {open} not tested",
         "id": "{tested} diuji · {partly} sebagian · {finding} dengan temuan · {open} belum diuji",

@@ -94,6 +94,7 @@ from app.scanning import (
     exchanges,
     flows,
     focus,
+    graphql_mutations,
     header_rules,
     input_tests,
     killswitch,
@@ -1242,11 +1243,17 @@ def _run_scan(
         network=target.base_url if target.type == TargetType.NETWORK_RANGE else "",
         # Addresses of the callback listener to hand the target, when the plan
         # has the out-of-band check and a callback address is (still) set.
+        # …or lists a mutation that is handed one (graphql_mutations.py).
         oob=(
             oob_session.from_database(get_sessionmaker(), halted=halted_now)
             if TestClass.OUT_OF_BAND in baseline_classes
+            or graphql_mutations.lists(scan.plan.get("graphql_mutations"), graphql_mutations.FETCH)
             else None
         ),
+        # The mutations this plan lists by name, and the pages read again for
+        # what one of them stored. Without the destructive authorization the
+        # transport sends none of them, whatever the plan says.
+        graphql_listed=dict(scan.plan.get("graphql_mutations") or {}),
         # The input tests a person approved with this plan (app/scanning/input_tests.py).
         input_tests=dict(scan.plan.get("input_tests") or {}),
         # How far the site is crawled as each account by the checks that ask
@@ -1712,6 +1719,31 @@ def _run_scan(
                         "forms a page's script sends, and rules only a page's script "
                         f"knows, were not tested: the scan's browser did not start ({str(e)[:200]})"
                     )
+            drawing: render.Renderer | None = None
+            if (
+                tc == TestClass.GRAPHQL
+                and allow_destructive
+                and graphql_mutations.lists(check_ctx.graphql_listed, graphql_mutations.STORED)
+                and render.available()
+            ):
+                # A value a mutation stored is looked for on the pages as a
+                # visitor's browser draws them: a browser for this check
+                # alone. One that does not start costs that look, which then
+                # says so, and nothing else.
+                drawing = render.Renderer(
+                    client,
+                    target.base_url,
+                    user_agent=user_agent,
+                    verify_tls=not tsettings.accept_invalid_certificate,
+                    halt_check=halted_now,
+                    request_timeout=timeout,
+                )
+                cleanup.callback(drawing.close)
+                try:
+                    drawing.start()
+                    check_ctx.browser.insert(0, drawing)
+                except render.RenderUnavailable:
+                    drawing = None
             try:
                 run_baseline(tc)
                 finished.add(tc.value)
@@ -1751,6 +1783,10 @@ def _run_scan(
                 check_failed.add(tc.value)
                 partial.append(f"the {tc.value} check failed")
             finally:
+                if drawing is not None:
+                    if drawing in check_ctx.browser:
+                        check_ctx.browser.remove(drawing)
+                    drawing.close()
                 check_requests[tc.value] = client.request_count - before
                 stages.end(
                     tc.value,
@@ -2172,6 +2208,17 @@ def _run_scan(
             # pentest reads to offer a round that asks by POST.
             coverage[tc.value]["endpoint"] = str(check_ctx.graphql.get("path") or "")[:300]
             coverage[tc.value]["asked_by"] = str(check_ctx.graphql.get("asked_by") or "")[:8]
+            # The mutations its three tests would send (names only), for a
+            # later plan to list; how many it left alone; and, where this
+            # plan listed some, which arguments were written into
+            # (app/scanning/graphql_mutations.py).
+            for key in (
+                graphql_mutations.KEPT_UNDER,
+                graphql_mutations.LEFT_UNDER,
+                graphql_mutations.SENT_UNDER,
+            ):
+                if key in check_ctx.graphql:
+                    coverage[tc.value][key] = _storable(check_ctx.graphql[key])
         if tc == TestClass.API_EXPOSURE and check_ctx.found_specs:
             # A specification was served: the scan keeps it, and says where.
             coverage[tc.value]["spec"] = str(check_ctx.found_specs[0]["path"])[:300]

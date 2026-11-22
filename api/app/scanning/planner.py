@@ -52,6 +52,7 @@ from app.scanning import (
 )
 from app.scanning import crawl as crawling
 from app.scanning import destructive as destructive_checks
+from app.scanning import graphql_mutations as graphql_mutation_tests
 from app.scanning import render as rendering
 from app.scanning import settings as scan_settings
 from app.scanning.auth import MAX_LOGIN_REDIRECTS
@@ -393,6 +394,12 @@ class ScanPlan:
     # a plan that is scoped to none (a round of a pentest): their objects are
     # asked for as its pages are. Nothing else of the plan is about them.
     account_functions: list[dict] = field(default_factory=list)
+    # The GraphQL mutations this plan sends, each by name with the test and
+    # the arguments it is sent for, and the pages read again for what one of
+    # them stored (app/scanning/graphql_mutations.py): ``{"mutations",
+    # "pages"}``. What an earlier run noted; nothing that is not listed here
+    # is sent.
+    graphql_mutations: dict = field(default_factory=dict)
 
     def as_dict(self) -> dict:
         return {
@@ -441,6 +448,7 @@ class ScanPlan:
             ),
             **({"flow": self.flow} if self.flow else {}),
             **({"account_functions": self.account_functions} if self.account_functions else {}),
+            **({"graphql_mutations": self.graphql_mutations} if self.graphql_mutations else {}),
         }
 
 
@@ -658,6 +666,7 @@ def build_plan(
     unoffered: Any = None,
     flow: dict | None = None,
     account_functions: list[dict] | None = None,
+    graphql_mutations: Any = None,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -692,7 +701,14 @@ def build_plan(
     target's further accounts that have a login (app/target_identities.py):
     the checks that ask as an account ask as each of them, as the scan's own
     and as nobody. Those checks are planned only for a target the scan signs
-    in to."""
+    in to.
+
+    ``graphql_mutations`` is what an earlier run noted of the mutations of
+    the target's GraphQL API (app/scanning/graphql_mutations.py): the plan
+    lists them — each by name — only where it is ``destructive`` and holds
+    the GraphQL check, and the run sends nothing that is not listed. The
+    ``pages`` are then also the ones read again for a value one of them
+    stored."""
     cfg = settings or scan_settings.DEFAULTS
     wl = wordlists or DEFAULT_WORDLISTS
     port_list = tuple(ports) if ports else netscan.COMMON_PORTS
@@ -959,12 +975,32 @@ def build_plan(
             "Access matrix and session handling not included: this target has no login, so "
             "there is no account to ask as"
         )
+    listed_mutations: dict = {}
+    mutations_held_back = 0
+    if destructive and TestClass.GRAPHQL in checks:
+        sent, mutations_held_back = graphql_mutation_tests.with_listener(
+            graphql_mutation_tests.planned(graphql_mutations), oob_available
+        )
+        if sent:
+            read_again: list[str] = []
+            if any(e["test"] == graphql_mutation_tests.STORED for e in sent):
+                most = graphql_mutation_tests.MAX_SWEEP_PAGES
+                # The base address is read first, whatever a crawl found.
+                given = [str(p["url"]) for p in _own_pages(target, pages, most)]
+                read_again = list(dict.fromkeys([target.base_url, *given]))[:most]
+            listed_mutations = {"mutations": sent, "pages": read_again}
+            est += graphql_mutation_tests.request_bound(sent, len(read_again), render_available)
     if TestClass.GRAPHQL in checks:
         notes.append(
             "GraphQL: where an endpoint gives its schema, up to "
             f"{graphql_check.MAX_FIELDS} fields of its query type are asked with a quote in a "
             "string argument, and the answer read for a database error or a stack trace. "
-            "Queries only — never a mutation — "
+            + (
+                "These are queries; the mutations this plan sends are the ones it lists "
+                "by name, below — "
+                if listed_mutations
+                else "Queries only — never a mutation — "
+            )
             + (
                 "by POST where the endpoint takes one, as an application's own pages ask "
                 "(this scan is authorized for it), else by GET"
@@ -975,6 +1011,14 @@ def build_plan(
             + ". Where an endpoint is found, its address and "
             f"{len(graphql_check.CONSOLE_PATHS)} usual addresses of a console for trying "
             "queries are each asked for once as a page, without the scan's session"
+        )
+        notes.extend(
+            graphql_mutation_tests.plan_notes(
+                listed_mutations.get("mutations") or [],
+                len(listed_mutations.get("pages") or []),
+                browser=render_available,
+                held_back=mutations_held_back,
+            )
         )
     if run_inputs:
         posted = sum(1 for f in input_plan.get("forms") or [] if input_tests.is_post(f))
@@ -1482,6 +1526,7 @@ def build_plan(
         unoffered_properties=listed_properties,
         flow=flow_plan,
         account_functions=[] if scoped else for_accounts,
+        graphql_mutations=listed_mutations,
     )
 
 

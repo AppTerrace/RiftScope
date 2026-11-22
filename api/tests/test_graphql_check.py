@@ -371,7 +371,7 @@ def test_a_console_served_to_anyone_is_found_and_one_that_is_not_served_is_not()
     assert pages == ["/api/graphql", *gql.CONSOLE_PATHS]
     assert client.request_count <= gql.request_bound(len(GRAPHQL_PATHS))
     # What the run found is left for its record: where, and how it asked.
-    assert ctx.graphql == {"path": "/api/graphql", "asked_by": "GET"}
+    assert (ctx.graphql["path"], ctx.graphql["asked_by"]) == ("/api/graphql", "GET")
 
     # The same console at the endpoint's own address, as many servers have it.
     at_endpoint = Endpoint(console="/api/graphql")
@@ -422,12 +422,15 @@ def test_a_console_is_asked_for_without_the_scans_session() -> None:
 
 def test_the_run_records_how_the_fields_were_asked() -> None:
     _found, _client, ctx = _run(Endpoint(), destructive=True)
-    assert ctx.graphql == {"path": "/api/graphql", "asked_by": "POST"}
+    assert (ctx.graphql["path"], ctx.graphql["asked_by"]) == ("/api/graphql", "POST")
     # Found, and not asked: an endpoint that takes only POST, without the keys.
     _found, _client, ctx = _run(Endpoint(by="POST"))
-    assert ctx.graphql == {"path": "/api/graphql", "asked_by": ""}
+    assert (ctx.graphql["path"], ctx.graphql["asked_by"]) == ("/api/graphql", "")
     _found, _client, ctx = _run(Endpoint(by="POST"), destructive=True)
-    assert ctx.graphql == {"path": "/api/graphql", "asked_by": "POST"}
+    assert (ctx.graphql["path"], ctx.graphql["asked_by"]) == ("/api/graphql", "POST")
+    # …and which mutations of the schema a later plan could list: none of
+    # this one's (it has a deletion, which is never sent).
+    assert ctx.graphql["mutations"] == [] and ctx.graphql["mutations_left"]["by_name"] == 1
 
 
 def _no_graphql() -> list[tuple[str, str]]:
