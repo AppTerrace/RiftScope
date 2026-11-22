@@ -506,6 +506,12 @@ _TIMESTAMP_RULE = 10096
 # for the run, and the alert is filed only for the pages that are left.
 _ERROR_TEXT_RULES = frozenset({90022, 10023})
 _DOCUMENT_TYPES = ("text/plain", "text/markdown", "text/x-markdown")
+# "Private IP Disclosure" (2) reads an answer for an address of a private
+# network. Where the address is the scan's own callback listener's, the scan
+# put it there — in a parameter, in a mutation's argument — and a page that
+# shows back what it was sent (a log, a search) is not giving away the
+# network it runs in: such a place is listed for the run, not filed.
+_PRIVATE_IP_RULE = 2
 _DOCUMENT_ENDINGS = (".md", ".markdown", ".txt", ".rst")
 
 
@@ -527,6 +533,16 @@ def _is_a_document(instance: dict[str, Any]) -> bool:
     return path.endswith(_DOCUMENT_ENDINGS)
 
 
+def _is_the_listener(instance: dict[str, Any]) -> bool:
+    """Whether the address an alert fired on is the host of RiftScope's own
+    callback listener (False where none is configured)."""
+    from app.oast import tokens
+
+    listener = (urlsplit(tokens.public_url()).hostname or "").lower()
+    evidence = str(instance.get("evidence") or "").strip().lower()
+    return bool(listener) and evidence.split(":", 1)[0] == listener
+
+
 def _filed(ref: str, alert: dict[str, Any], fired: list[dict[str, Any]]) -> list[Any] | None:
     """The places of a passive alert that are filed as a finding. ``None``:
     the alert is only listed for the run (:func:`noted`)."""
@@ -537,6 +553,8 @@ def _filed(ref: str, alert: dict[str, Any], fired: list[dict[str, Any]]) -> list
         return None
     if rule in _ERROR_TEXT_RULES and fired:
         return [i for i in fired if not _is_a_document(i)] or None
+    if rule == _PRIVATE_IP_RULE and fired:
+        return [i for i in fired if not _is_the_listener(i)] or None
     return fired
 
 

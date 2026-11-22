@@ -1351,6 +1351,33 @@ def test_error_words_in_a_text_document_are_noted_and_on_a_page_filed() -> None:
     ]
 
 
+def test_the_scans_own_callback_address_shown_back_is_not_a_private_address_given_away(
+    monkeypatch,
+) -> None:
+    def private(evidence: str, uri: str = "https://app.example/audit") -> dict:
+        alert = _passive("2", "Private IP Disclosure", "1", "2", [(uri, "text/html")])
+        alert["instances"][0]["evidence"] = evidence
+        return alert
+
+    # No callback address is configured: filed as ever.
+    report = _one_site(private("172.17.0.1"))
+    assert len(zap.parse_report(report, "https://app.example")) == 1
+
+    monkeypatch.setattr(get_settings(), "oast_public_url", "http://172.17.0.1:8787")
+    # The listener's own address, with or without its port: the scan put it there.
+    for evidence in ("172.17.0.1", "172.17.0.1:8787"):
+        report = _one_site(private(evidence))
+        assert zap.parse_report(report, "https://app.example") == []
+        assert zap.noted(report, "https://app.example") == ["Private IP Disclosure (1)"]
+    # Another private address on the same page is the application's own.
+    report = _one_site(private("10.0.3.7"))
+    (finding,) = zap.parse_report(report, "https://app.example")
+    assert finding.title == "Private IP Disclosure"
+    assert zap.noted(report, "https://app.example") == []
+    # …and an address that only begins like the listener's is another address.
+    assert len(zap.parse_report(_one_site(private("172.17.0.10")), "https://app.example")) == 1
+
+
 def test_a_document_is_told_by_its_type_and_only_then_by_its_name() -> None:
     # A route that ends in .md and answers with a page is a page.
     named = _passive(
