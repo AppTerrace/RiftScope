@@ -402,6 +402,9 @@ export interface Scan {
       refused_example?: string;
       /** Templates an engine left out on purpose, in a sentence: it ran all it was allowed to. */
       held_back?: string;
+      /** What an engine said that is no finding: ZAP's informational alerts, each kind once
+       *  with how many places, and a pause it reported that was not there when asked again. */
+      noted?: string[];
       /** A destructive class's entry: what it says beside its findings, and
        *  the places it attacked — per path, the parameters it tried there. */
       said?: string;

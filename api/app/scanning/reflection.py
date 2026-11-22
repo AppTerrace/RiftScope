@@ -523,10 +523,13 @@ _DB_ERRORS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 def database_error(body: str) -> tuple[str, str] | None:
     """(the database it names, the line that says so) when ``body`` carries a
     database driver's syntax error, else None. An API says it inside a JSON
-    string, where the quotes a driver writes are escaped: read without the
-    escapes too."""
+    string, where the quotes a driver writes are escaped, and a page inside
+    its markup, where they are character references: read without both."""
     if '\\"' in body:
         body = body.replace('\\"', '"')
+    if "&quot;" in body or "&#34;" in body or "&#x22;" in body:
+        # …and in a page, where they are written as character references.
+        body = body.replace("&quot;", '"').replace("&#34;", '"').replace("&#x22;", '"')
     for name, pattern in _DB_ERRORS:
         m = pattern.search(body)
         if m is not None:

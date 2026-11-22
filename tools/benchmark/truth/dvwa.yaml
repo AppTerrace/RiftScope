@@ -77,7 +77,10 @@ weaknesses:
     # A finding that the policy is loose in some other way is not this one:
     # the hardened page's policy (script-src 'self') leaves other directives
     # undefined too, and is not the module's weakness.
-    says: 'script[- ]src|script source|scripts? from|third[- ]party'
+    # RiftScope's own finding of it is titled by the header: it is filed only
+    # where the policy's script sources are loose, which the hardened page's
+    # are not.
+    says: 'script[- ]src|script source|scripts? from|third[- ]party|weak security header: content-security-policy'
     source: module "CSP Bypass"; tried - the policy allows scripts from pastebin.com and other hosts where anyone can put one
 
   - id: dvwa-authorisation-bypass

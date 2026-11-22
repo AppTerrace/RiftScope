@@ -83,6 +83,7 @@ from app.scanning import (
     api_attacks,
     api_objects,
     api_properties,
+    api_registration,
     attacks,
     checks,
     cve_feed,
@@ -634,6 +635,10 @@ def _run_engines(
             # cut short — but what those templates report was not looked for.
             entry["held_back"] = result.held_back
             entry["held_back_templates"] = list(result.held_back_templates)
+        if result.noted:
+            # What the engine said that is no finding: for whoever reads the
+            # run, not for the tracker.
+            entry["noted"] = list(result.noted)
         if result.requests is not None:
             entry["requests"] = result.requests
         elif proxied:
@@ -1204,7 +1209,7 @@ def _run_scan(
             # …or the one that sends the target's sign-in wrong sign-ins: for
             # the lowest-ranked further account, where there is one.
             allow_destructive
-            and any(destructive.tests_sign_ins(d) for d in _destructive_classes(scan))
+            and any(destructive.uses_the_sign_in(d) for d in _destructive_classes(scan))
         )
     )
     if auth_session is not None and asks_as_accounts:
@@ -1835,6 +1840,14 @@ def _run_scan(
             auth=auth_session,
             results=engine_results,
         )
+        if zap_attack is not None and TestClass.ZAP.value in engines_report:
+            # A pause ZAP reported is asked again by the scan's own client:
+            # what is not there twice was a slow answer, and is not filed.
+            engine_raw, not_filed = zap.reask(client, engine_raw)
+            if not_filed:
+                entry = engines_report[TestClass.ZAP.value]
+                entry["noted"] = [*entry.get("noted", []), *not_filed]
+                entry["findings"] = max(0, int(entry.get("findings", 0)) - len(not_filed))
         for rf in engine_raw:
             raw_pairs.append((rf, None))
         if zap_attack is not None and TestClass.ZAP.value in engines_report:
@@ -1928,6 +1941,13 @@ def _run_scan(
                             scan.plan.get("unoffered_properties"),
                         ):
                             keep(rf)
+                        # …and a function that registers an account, sent a
+                        # property it does not offer (api_registration.py).
+                        for rf in api_registration.check(
+                            client, target.base_url, api_functions, check_ctx.accounts
+                        ):
+                            rf.test_class = dc.value
+                            keep(rf)
                     if destructive.tests_sign_ins(dc) and check_ctx.accounts:
                         # …and the target's own sign-in, sent wrong sign-ins
                         # (scanning/signin_tests.py).
@@ -1936,6 +1956,13 @@ def _run_scan(
                             target.base_url,
                             check_ctx.accounts,
                             reset=signin_tests.reset_of(tsettings),
+                        ):
+                            keep(rf)
+                    if destructive.tests_sign_in_sql(dc) and check_ctx.accounts:
+                        # …or a quote and a pause, as a user that does not
+                        # exist (signin_tests.check_sql).
+                        for rf in signin_tests.check_sql(
+                            client, target.base_url, check_ctx.accounts
                         ):
                             keep(rf)
                 except RequestBudgetExhausted as e:

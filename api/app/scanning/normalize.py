@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from cvss import CVSS2, CVSS3, CVSS4
 
@@ -49,6 +50,9 @@ class RawFinding:
     # What the scan's browser showed when it witnessed the finding: the
     # picture and its type. Kept only where the project keeps screenshots.
     screenshot: tuple[bytes, str] | None = None
+    # What an engine's finding rests on that the run can ask about once more
+    # (a pause ZAP says a request took: app/scanning/zap.py). Not stored.
+    claim: Any = None
 
 
 @dataclass

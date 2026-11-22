@@ -174,6 +174,13 @@ function Coverage({
               {c?.said && <span className="ml-1.5 text-fg-subtle">· {c.said}</span>}
               {/* Left out on purpose, before the engine started: not a run cut short. */}
               {c?.held_back && <span className="ml-1.5 text-fg-subtle">· {c.held_back}</span>}
+              {/* Said by the engine and not filed: information, or a claim that did not hold. */}
+              {c?.noted && c.noted.length > 0 && (
+                <span className="ml-1.5 text-fg-subtle" title={c.noted.join("\n")}>
+                  · noted, not filed as findings: {c.noted.slice(0, 4).join("; ")}
+                  {c.noted.length > 4 ? ` … and ${c.noted.length - 4} more` : ""}
+                </span>
+              )}
               {tc === "crawl" && c?.pages && !c.detail && (
                 <span className="ml-1.5 text-fg-subtle">
                   · {c.pages.length} page{c.pages.length === 1 ? "" : "s"} found for the per-page checks

@@ -16,6 +16,16 @@ knows how those are sent, and whose account each is.
     in once, properly, which also shows that three wrong passwords did not
     lock it.
 
+  - **No limit on wrong passwords** (CWE-307). A further account of the
+    target — never the scan's own, and only where there is one — is sent ten
+    wrong passwords in a row, and then signed in properly. Each answered the
+    way the first was and the right password then still taken, nothing limits
+    guessing at that account's password: not a lock, not a pause, not a
+    challenge. A sign-in that begins to answer differently, or no longer
+    takes the right password, has a limit — and where that limit is a lock,
+    THE ACCOUNT IS LOCKED and the run says so; it cannot be unlocked from
+    here.
+
   - **No limit on one-time codes** (CWE-307). For a login whose code goes on
     a step of its own: a session of the spare account signs in up to that
     step and sends ten codes that are not the right one. Each refused the
@@ -31,6 +41,19 @@ knows how those are sent, and whose account each is.
     Everything else of a reset is in the mail, and a person's to test.
 
 Nothing here guesses a password that could be right.
+
+And one test of the class *SQL injection*, at the same sign-in
+(:func:`check_sql`): a database query built from what a visitor types is
+most often the one that signs them in.
+
+  - **SQL injection at the sign-in** (CWE-89). The sign-in is sent as a user
+    that does not exist, with the user name — and then the password —
+    holding a quote, and holding a pause in each database's syntax. A
+    database error the sign-in does not show otherwise is a lead; a pause
+    taken twice, and not taken when it is zero, is proof. Every one of these
+    is a failed sign-in for no account of the target. No condition is sent
+    that could be true — nothing that could sign anyone in — and nothing is
+    read from the database.
 """
 
 from __future__ import annotations
@@ -66,12 +89,27 @@ _CLASS = DestructiveClass.BRUTE_FORCE
 ENUMERATION_PAIRS = attacks.SIGN_IN_WRONG_PASSWORDS
 # Wrong one-time codes sent before the right one.
 WRONG_CODES = attacks.SIGN_IN_WRONG_CODES
+# Wrong passwords in a row for one further account.
+PASSWORD_TRIES = attacks.SIGN_IN_PASSWORD_TRIES
 # What one run sends at most, for the plan: the wrong sign-ins (each may take
-# a login's requests), the sign-in that follows, the code step, the reset.
+# a login's requests), the sign-in that follows, the wrong passwords in a row
+# and the sign-in after them, the code step, the reset.
 LOGIN_REQUESTS = 4
 REQUEST_BOUND = (
-    2 * ENUMERATION_PAIRS * LOGIN_REQUESTS + LOGIN_REQUESTS + LOGIN_REQUESTS + WRONG_CODES + 2 + 4
+    2 * ENUMERATION_PAIRS * LOGIN_REQUESTS
+    + LOGIN_REQUESTS
+    + PASSWORD_TRIES * LOGIN_REQUESTS
+    + LOGIN_REQUESTS
+    + LOGIN_REQUESTS
+    + WRONG_CODES
+    + 2
+    + 4
 )
+# The SQL injection test of the sign-in: for each of two fields, the sign-in
+# unattacked twice, a quote and its control, and each pause up to three times.
+SQL_FIELDS = 2
+SQL_SIGN_INS_PER_FIELD = 2 + 2 + len({d for d, _t, k in attacks._SQL_PAUSES if k == "text"}) + 4
+SQL_REQUEST_BOUND = SQL_FIELDS * SQL_SIGN_INS_PER_FIELD * LOGIN_REQUESTS
 # A sign-in that takes this much longer for a name that exists, and this many
 # times as long, is worth a person's look.
 SLOWER_BY_SECONDS = 0.4
@@ -260,6 +298,16 @@ def _check(
             "the sign-in was not tested for telling user names apart: no account of the "
             "target signs in with a form or a JSON login the scan sends itself",
         )
+    further = [a for a in usable if not a.own]
+    if further:
+        yield from _password_limit(client, base_url, further[0])
+    elif usable:
+        _say(
+            client,
+            "whether the sign-in limits wrong passwords for one account was not tested: the "
+            "target has no further account that signs in with a form, and the scan's own is "
+            "not sent wrong passwords in a row",
+        )
     coded = [
         a
         for a in usable
@@ -364,6 +412,90 @@ def _enumeration(client: ScopedHttpClient, base_url: str, account: Account) -> I
                 f"that does not exist, {slow:.2f} s for the account '{account.label}'."
             ),
         )
+
+
+# ── Wrong passwords in a row ─────────────────────────────────────────────────
+
+
+def _password_limit(
+    client: ScopedHttpClient, base_url: str, account: Account
+) -> Iterator[RawFinding]:
+    """Ten wrong passwords for one further account, then the right one."""
+    assert account.session is not None  # noqa: S101 — _form_accounts
+    spec = account.session.spec
+    real = str(spec.login_fields.get(spec.username_field) or account.name)
+    path = urlsplit(spec.login_url).path or "/"
+    answers: list[_Answer] = []
+    for tried in range(1, PASSWORD_TRIES + 1):
+        answer = _wrong_sign_in(client, spec, base_url, real, "a wrong password in a row")
+        if answer is None:
+            _say(
+                client,
+                f"a wrong password for '{account.label}' could not be sent after "
+                f"{tried - 1}: whether the sign-in limits them was not judged",
+            )
+            return
+        answers.append(answer)
+        refusing = answer.status == 429 or bool(attacks._REFUSING.search(answer.said))
+        if refusing or not _alike([answers[0], answer]):
+            # It answers differently now: a limit, of whatever kind. Whether
+            # the account is locked by it is what the sign-in below shows.
+            still = _signs_in(client, account, base_url)
+            _say(
+                client,
+                f"the sign-in at {path} began to answer differently after {tried} wrong "
+                f"password(s) for '{account.label}' (HTTP {answer.status}): it limits them"
+                + (
+                    f". THE ACCOUNT '{account.label}' NO LONGER SIGNS IN: it may be locked, "
+                    "and the run cannot unlock it"
+                    if still is False
+                    else ""
+                ),
+            )
+            return
+    still = _signs_in(client, account, base_url)
+    if still is None:
+        _say(client, f"'{account.label}' could not be signed in again: the limit was not judged")
+        return
+    if still is False:
+        _say(
+            client,
+            f"AFTER {PASSWORD_TRIES} WRONG PASSWORDS THE ACCOUNT '{account.label}' NO LONGER "
+            "SIGNS IN, though each was answered like the first: the sign-in limits them "
+            "without saying so, and the account may be locked. The run cannot unlock it",
+        )
+        return
+    first = answers[0]
+    yield RawFinding(
+        title="Sign-in does not limit wrong passwords for one account",
+        description=(
+            f"The sign-in at {path} was sent {PASSWORD_TRIES} wrong passwords in a row for "
+            f"the account '{account.label}'. Each was answered the way the first was — none "
+            "slowed, refused or met with a challenge — and the right password was then "
+            "taken as before. Nothing limits guessing at an account's password: not a lock, "
+            "not a pause that grows, not a limit per address. Whoever knows a user name can "
+            "try passwords at whatever rate the server answers. More attempts than these "
+            "may still trip a limit; these ten did not."
+        ),
+        severity=Severity.MEDIUM,
+        confidence=Confidence.MEDIUM,
+        cwe="CWE-307",
+        owasp_category="A07:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        endpoint=path,
+        param=spec.username_field,
+        evidence=(
+            f"{PASSWORD_TRIES} wrong passwords for the account '{account.label}' -> each "
+            f"HTTP {first.status}"
+            + (f", leading to {first.led_to}" if first.led_to else "")
+            + f": “{first.said}”\nThe right password after them -> signed in."
+        ),
+        remediation=(
+            "Limit failed sign-ins per account and per address: a pause that grows with "
+            "each failure, a challenge after a few, and an alert to the account's owner. "
+            "Prefer a pause to a hard lock, which lets anyone lock an account out."
+        ),
+    )
 
 
 # ── One-time codes ───────────────────────────────────────────────────────────
@@ -558,3 +690,168 @@ def _reset(client: ScopedHttpClient, base_url: str, test: ResetTest) -> Iterator
         proof=exchanges.proof(b_resp, "for the account that exists")
         + exchanges.compared(a_resp, "for a name that does not exist"),
     )
+
+
+# ── SQL injection at the sign-in ─────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _Raw:
+    status: int
+    text: str
+    ms: int
+
+
+def _attempt(
+    client: ScopedHttpClient, spec: AuthSpec, base_url: str, user: str, password: str
+) -> _Raw | None:
+    """One sign-in with ``user`` and ``password`` as they are given, and what
+    the sign-in answered. None where it could not be sent — or was taken."""
+    fields = dict(spec.login_fields)
+    fields[spec.username_field] = user
+    fields[spec.password_field] = password
+    wrong = replace(spec, login_fields=fields, totp_secret="", secrets=())
+    session = AuthSession(wrong, base_url)
+    began = time.monotonic()
+    try:
+        client.sign_in(session, "a sign-in as a user that does not exist")
+    except AuthError:
+        pass
+    except (EgressDenied, RequestFailed, NonDestructiveViolation):
+        return None
+    else:
+        return None  # signed in: not a sign-in to write anything into
+    took = int((time.monotonic() - began) * 1000)
+    if session.answered is None:
+        return None
+    status, _led_to, text = session.answered
+    return _Raw(status, text, took)
+
+
+def check_sql(
+    client: ScopedHttpClient, base_url: str, accounts: Sequence[Account]
+) -> Iterator[RawFinding]:
+    """The SQL injection class, at the target's own sign-in. Refused without
+    the destructive authorization by the transport."""
+    cls = DestructiveClass.ACTIVE_SQL_INJECTION
+    usable = _form_accounts(accounts)
+    if not usable:
+        attacks.state_of(client).note(
+            cls,
+            "the target's own sign-in was not tested: no account of the target signs in "
+            "with a form or a JSON login the scan sends itself",
+        )
+        return
+    # Any of them will do: it is the login that is asked, not the account.
+    holder = usable[-1]
+    assert holder.session is not None  # noqa: S101 — _form_accounts
+    spec = holder.session.spec
+    real = str(spec.login_fields.get(spec.username_field) or holder.name)
+    for field in (spec.username_field, spec.password_field):
+        finding = _sql_field(client, spec, base_url, field, real)
+        if finding is not None:
+            finding.test_class = cls.value
+            yield finding
+            return  # one is enough: the query is the same one
+
+
+def _sql_field(
+    client: ScopedHttpClient, spec: AuthSpec, base_url: str, field: str, real: str
+) -> RawFinding | None:
+    cls = DestructiveClass.ACTIVE_SQL_INJECTION
+    path = urlsplit(spec.login_url).path or "/"
+    nobody = _made_up(real)
+    secret = "Rs!" + secrets.token_hex(8)
+    in_name = field == spec.username_field
+
+    def send(written: str) -> _Raw | None:
+        return _attempt(
+            client,
+            spec,
+            base_url,
+            nobody + written if in_name else nobody,
+            secret if in_name else secret + written,
+        )
+
+    first = send("")
+    second = send("") if first is not None else None
+    if first is None or second is None:
+        attacks.state_of(client).note(
+            cls, f"a sign-in as a user that does not exist could not be sent to {path}"
+        )
+        return None
+    from app.scanning import reflection
+
+    def finding(how: str, evidence: str, *, proven: bool) -> RawFinding:
+        return RawFinding(
+            title=f"SQL injection in the sign-in's field '{field}'"
+            if proven
+            else f"Sign-in field '{field}' causes a database error (possible SQL injection)",
+            description=(
+                f"What is typed into '{field}' at the sign-in {path} is placed into the text "
+                "of a database query. " + how + " A sign-in whose query can be written into "
+                "is commonly one that signs in without a password. That was not tried: every "
+                "request here was a failed sign-in for a user that does not exist."
+            ),
+            severity=Severity.CRITICAL if proven else Severity.HIGH,
+            confidence=Confidence.HIGH if proven else Confidence.MEDIUM,
+            cwe="CWE-89",
+            owasp_category="A03:2021",
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+            if proven
+            else "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            endpoint=path,
+            param=field,
+            evidence=evidence,
+        )
+
+    # A quote, and two: a value with two is a text value again, and a query
+    # that broke on one and holds with two was broken by the quote.
+    suspected: RawFinding | None = None
+    broken = send("'")
+    if broken is not None and reflection.database_error(first.text) is None:
+        error = reflection.database_error(broken.text)
+        whole = send("''") if error is not None else None
+        if (
+            error is not None
+            and whole is not None
+            and reflection.database_error(whole.text) is None
+        ):
+            suspected = finding(
+                f"A quote in it made the sign-in answer with a syntax error from {error[0]}, "
+                "which it does not answer with otherwise — nor with two quotes, which a "
+                "database reads as one inside the value. A pause written into the value was "
+                "not taken, so what can be done with it was not shown: a human must confirm.",
+                f"A sign-in at {path} with a quote after the {field} -> HTTP {broken.status}"
+                f"\n{error[1]}\nwith two quotes -> HTTP {whole.status}, and no such error",
+                proven=False,
+            )
+
+    if attacks._can_wait(client):
+        usual_ms = max(first.ms, second.ms)
+        wait = attacks.DELAY_SECONDS
+
+        def took(resp: _Raw | None) -> bool:
+            return resp is not None and resp.ms >= usual_ms + wait * 900
+
+        for database, tail, kind in attacks._SQL_PAUSES:
+            if kind != "text":
+                continue
+            slow = send(tail.format(d=wait))
+            if not took(slow):
+                continue
+            quick = send(tail.format(d=0))
+            again = send(tail.format(d=wait))
+            if quick is not None and quick.ms < usual_ms + wait * 500 and took(again):
+                assert slow is not None and again is not None  # noqa: S101 — took()
+                return finding(
+                    f"A pause written into it in {database}'s syntax is taken by the "
+                    "database: the sign-in answered that much later, twice, and at once when "
+                    "the pause asked for was zero. Whoever can make the database wait can "
+                    "ask it anything, one answer at a time. Nothing was read from it.",
+                    f"A sign-in at {path} with a pause of {wait} s after the {field} -> "
+                    f"answered after {slow.ms} ms and {again.ms} ms; with a pause of 0 after "
+                    f"{quick.ms} ms; unattacked after {usual_ms} ms",
+                    proven=True,
+                )
+    return suspected

@@ -7,7 +7,7 @@ import json
 import os
 import stat
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import yaml
 
@@ -260,11 +260,14 @@ def test_the_plans_rate_is_zaps_rate_and_never_under_one() -> None:
 
 def test_an_alert_rule_is_one_finding_with_where_it_fired() -> None:
     found = {f.title: f for f in zap.parse_report(json.dumps(REPORT))}
+    # What ZAP itself marks a false positive is left out — and what it rates
+    # as information and no risk is not a finding either: it is listed.
     assert sorted(found) == [
         "Content Security Policy (CSP) Header Not Set",
         "Cookie No HttpOnly Flag",
-        "Modern Web Application",
-    ]  # what ZAP itself marks a false positive is left out
+    ]
+    assert zap.noted(json.dumps(REPORT)) == ["Modern Web Application (14)"]
+    assert zap.noted("") == zap.noted("<html>") == []
     csp = found["Content Security Policy (CSP) Header Not Set"]
     assert csp.engine == ScanEngine.ZAP and csp.severity == Severity.MEDIUM
     assert csp.confidence == Confidence.HIGH and csp.cwe == "CWE-693"
@@ -290,10 +293,6 @@ def test_an_alert_rule_is_one_finding_with_where_it_fired() -> None:
     assert cookie.evidence == (
         "GET https://app.example/login?next=%2F [session] — Set-Cookie: session"
     )
-    modern = found["Modern Web Application"]
-    assert modern.severity == Severity.INFO and modern.cwe == "CWE-0"
-    assert modern.evidence.splitlines()[-1] == "… and 4 more"
-    assert len(modern.evidence.splitlines()) == zap.MAX_INSTANCES_SHOWN + 1
 
 
 def test_a_report_that_is_not_one_gives_nothing() -> None:
@@ -362,7 +361,7 @@ def test_a_run_gives_zap_its_plan_and_reads_its_report(tmp_path, monkeypatch) ->
         auth_headers={"Cookie": "sid=abc"},
     )
     assert result.available is True and result.timed_out is False
-    assert len(result.findings) == 3 and result.detail == "the spider found 12 URLs"
+    assert len(result.findings) == 2 and result.detail == "the spider found 12 URLs"
     assert {f.engine for f in result.findings} == {ScanEngine.ZAP}
 
     args = (tmp_path / "args").read_text().split()
@@ -413,7 +412,7 @@ def test_a_plan_that_fails_is_an_engine_that_did_not_finish(tmp_path, monkeypatc
         f'cp "{tmp_path}/report.json" "./{zap.REPORT_NAME}.json"\necho "Job x failed"\nexit 1\n',
     )
     result = ZapEngine().run("https://app.example", PROXY)
-    assert len(result.findings) == 3
+    assert len(result.findings) == 2
     assert result.detail == "zap exited with code 1: Job x failed — what it reported is kept"
 
     # Warnings (exit code 2) with a report are a run that finished.
@@ -423,7 +422,7 @@ def test_a_plan_that_fails_is_an_engine_that_did_not_finish(tmp_path, monkeypatc
         f'cp "{tmp_path}/report.json" "./{zap.REPORT_NAME}.json"\nexit 2\n',
     )
     result = ZapEngine().run("https://app.example", PROXY)
-    assert len(result.findings) == 3 and result.detail == ""
+    assert len(result.findings) == 2 and result.detail == ""
     assert _engine_ran_fully({"available": True, "detail": result.detail})
 
 
@@ -519,7 +518,7 @@ def test_a_scoped_run_counts_only_what_it_requested_and_read(tmp_path, monkeypat
     result = ZapEngine().run("https://app.example", PROXY, urls=urls[:1])
     assert result.detail == "1 address requested and read"
     assert result.incomplete == "1 of 2 addresses could not be requested"
-    assert len(result.findings) == 3  # what the other address showed is kept
+    assert len(result.findings) == 2  # what the other address showed is kept
 
     # As ZAP 2.17.0 says it: where it happened, and once more in the summary
     # that ends the plan. That is one request that failed, not two.
@@ -570,7 +569,7 @@ def test_a_report_written_before_zap_hung_is_kept_and_said_as_that(tmp_path, mon
         f'cp "{tmp_path}/report.json" "./{zap.REPORT_NAME}.json"\nsleep 60\n',
     )
     result = ZapEngine().run("https://app.example", PROXY, timeout=1)
-    assert result.timed_out is True and len(result.findings) == 3
+    assert result.timed_out is True and len(result.findings) == 2
     assert result.detail == (
         "stopped at its 1 s time limit after it wrote its report: ZAP had not exited by "
         "itself — what it reported is kept"
@@ -614,8 +613,8 @@ def test_alerts_on_another_host_are_not_findings_on_the_target() -> None:
     assert sorted(found) == [
         "Content Security Policy (CSP) Header Not Set",
         "Cookie No HttpOnly Flag",
-        "Modern Web Application",
     ]
+    assert zap.noted(report, "https://app.example/shop") == ["Modern Web Application (14)"]
     csp = found["Content Security Policy (CSP) Header Not Set"]
     # Both schemes of the target's own host, and nothing of the other host.
     assert len(csp.evidence.splitlines()) == 3 and "cdn.other.example" not in csp.evidence
@@ -636,7 +635,7 @@ def test_zap_is_started_once_more_when_its_port_was_taken(tmp_path, monkeypatch)
         f'cp "{tmp_path}/report.json" "./{zap.REPORT_NAME}.json"\n',
     )
     result = ZapEngine().run("https://app.example", PROXY)
-    assert len(result.findings) == 3 and "exited with code" not in result.detail
+    assert len(result.findings) == 2 and "exited with code" not in result.detail
     assert (tmp_path / "starts").read_text().count("start") == 2
 
     # Any other failure is the run's result, not a reason to start again; and
@@ -1167,3 +1166,127 @@ def test_a_finding_carries_the_request_and_answer_zap_kept() -> None:
     assert "1111111111" not in text and "2222222222" not in text
     assert dict(row["request_headers"])["Authorization"] == f"Bearer {exchanges.MASK}"
     assert dict(row["response_headers"])["set-cookie"].count(exchanges.MASK) == 2
+
+
+# ── A pause ZAP reports, asked again ─────────────────────────────────────────
+
+
+class _Timed:
+    """A client that answers in the time a function of the request says."""
+
+    def __init__(self, took) -> None:
+        self.took = took
+        self.sent: list[tuple[str, str, bytes | None]] = []
+
+    def request(self, method, url, headers=None, *, body=None):
+        self.sent.append((method, url, body))
+
+        class _Answer:
+            elapsed_ms = self.took(method, url, body)
+
+        return _Answer()
+
+
+def _timing_report(method: str = "GET", body: str = "") -> str:
+    attack = "case randomblob(1000000) when not null then 1 else 1 end"
+    uri = "https://app.example/note" + ("" if body else "?direction=" + quote(attack))
+    return json.dumps(
+        {
+            "site": [
+                {
+                    "@name": "https://app.example",
+                    "alerts": [
+                        {
+                            "pluginid": "40024",
+                            "alertRef": "40024",
+                            "name": "SQL Injection - SQLite (Time Based)",
+                            "riskcode": "3",
+                            "confidence": "2",
+                            "cweid": "89",
+                            "desc": "<p>SQL injection may be possible.</p>",
+                            "instances": [
+                                {
+                                    "uri": uri,
+                                    "method": method,
+                                    "param": "direction",
+                                    "attack": attack,
+                                    "request-header": (
+                                        f"{method} {uri} HTTP/1.1\r\nHost: app.example"
+                                    ),
+                                    "request-body": body,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+
+
+def test_a_pause_zap_reported_stays_a_finding_only_where_it_is_there_again() -> None:
+    """ZAP goes by time on a host it is loading itself: a page with no
+    database behind it was reported as injectable for answering late once."""
+    [claimed] = zap.parse_report(_timing_report())
+    assert claimed.title == "SQL Injection - SQLite (Time Based): parameter 'direction'"
+    assert isinstance(claimed.claim, zap.TimingClaim) and claimed.claim.param == "direction"
+
+    # A page that is as quick with ZAP's value as without it: a slow answer.
+    even = _Timed(lambda m, u, b: 40)
+    kept, not_filed = zap.reask(even, [claimed])
+    assert kept == [] and len(not_filed) == 1
+    assert "reported by ZAP from a pause, and not filed" in not_filed[0]
+    assert "/note" in not_filed[0] and "40 ms" in not_filed[0]
+    # The request as ZAP sent it and with a plain value, twice each, turn about.
+    assert len(even.sent) == zap.TIMING_REQUESTS == 4
+    assert ["randomblob" in u for _m, u, _b in even.sent] == [True, False, True, False]
+    assert "direction=1" in even.sent[1][1]
+
+    # A page that waits each time it is given the value: it stays, and says so.
+    [claimed] = zap.parse_report(_timing_report())
+    waits = _Timed(lambda m, u, b: 3100 if "randomblob" in u else 60)
+    kept, not_filed = zap.reask(waits, [claimed])
+    assert not_filed == [] and kept == [claimed]
+    assert claimed.confidence == Confidence.HIGH
+    assert "Asked again by the scan's own client" in claimed.evidence
+    assert "3100 ms" in claimed.evidence and "60 ms" in claimed.evidence
+
+    # Late once and not again: not a pause.
+    [claimed] = zap.parse_report(_timing_report())
+    once = iter([5000, 50, 60, 50])
+    kept, not_filed = zap.reask(_Timed(lambda m, u, b: next(once)), [claimed])
+    assert kept == [] and len(not_filed) == 1
+
+
+def test_a_pause_in_a_posted_form_is_asked_again_in_its_body() -> None:
+    attack = "case randomblob(1000000) when not null then 1 else 1 end"
+    body = "message=a&direction=" + quote(attack)
+    [claimed] = zap.parse_report(_timing_report("POST", body))
+    client = _Timed(lambda m, u, b: 2500 if b and b"randomblob" in b else 30)
+    kept, not_filed = zap.reask(client, [claimed])
+    assert kept == [claimed] and not_filed == []
+    assert [m for m, _u, _b in client.sent] == ["POST"] * 4
+    assert client.sent[1][2] == b"message=a&direction=1"
+
+
+def test_what_cannot_be_asked_again_is_left_as_zap_reported_it() -> None:
+    from app.scanning.transport import RequestFailed
+
+    class _Down:
+        def request(self, *a, **k):
+            raise RequestFailed("https://app.example/note", "no answer")
+
+    [claimed] = zap.parse_report(_timing_report())
+    kept, not_filed = zap.reask(_Down(), [claimed])
+    assert kept == [claimed] and not_filed == []
+    assert "Could not be asked again" in claimed.evidence
+    # A finding that rests on no pause is not asked about at all.
+    others = zap.parse_report(json.dumps(REPORT))
+    quiet = _Timed(lambda m, u, b: 1)
+    assert zap.reask(quiet, others) == (others, []) and quiet.sent == []
+    # No more than the bound are asked about in one run.
+    many = [zap.parse_report(_timing_report())[0] for _ in range(zap.MAX_TIMING_CLAIMS + 2)]
+    quiet = _Timed(lambda m, u, b: 1)
+    kept, not_filed = zap.reask(quiet, many)
+    assert len(not_filed) == zap.MAX_TIMING_CLAIMS and len(kept) == 2
+    assert len(quiet.sent) == zap.MAX_TIMING_CLAIMS * zap.TIMING_REQUESTS

@@ -28,14 +28,22 @@ from __future__ import annotations
 
 import html
 import http.server
+import re
 import secrets
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
 
 from app.scanning import totp
+
+_SQL_ERROR_PAGE = (
+    "<html><p>You have an error in your SQL syntax; check the manual that corresponds to "
+    "your MySQL server version for the right syntax to use near the value at line 1</p></html>"
+)
+_SQL_PAUSE = re.compile(r"' AND \(SELECT 1 FROM \(SELECT SLEEP\((\d+)\)\)")
 
 TOTP_SECRET = "JBSWY3DPEHPK3PXP"  # noqa: S105 — a fixture's, on loopback
 PASSWORDS = {
@@ -65,6 +73,17 @@ class Shop:
     code_checked: bool = True
     # Wrong passwords an account takes before it is locked (None: any number).
     lock_after: int | None = None
+    # Whether a locked account says so, or answers as to a wrong password.
+    lock_silent: bool = False
+    # How the sign-in builds its query: "" from parameters, as it should;
+    # "error" by joining text, and showing the database's complaint; "blind"
+    # by joining text, and showing nothing. ``sql_field`` is the field joined.
+    sql_login: str = ""
+    sql_field: str = "username"
+    # Wrong passwords in a row an account takes before further ones are
+    # refused (HTTP 429) until it is signed in properly (None: any number).
+    limit_after: int | None = None
+    in_a_row: dict[str, int] = field(default_factory=dict)
     wrong_passwords: dict[str, int] = field(default_factory=dict)
     wrong_codes: int = 0
     # Whether the reset form at /forgot says that no such account exists, and
@@ -267,6 +286,19 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
             shop.requests.append(("POST", self.path, self._user() or "nobody"))
             if path == "/login":
                 name, password = form.get("username", ""), form.get("password", "")
+                if shop.sql_login:
+                    # A query built by joining text: an odd quote breaks it,
+                    # and a pause written after a quote is taken.
+                    written = form.get(shop.sql_field, "")
+                    if written.count("'") % 2 == 1:
+                        if shop.sql_login == "error":
+                            return self._send(500, _SQL_ERROR_PAGE)
+                        return self._login_form("Wrong user name or password", 200)
+                    # (The one that shows its errors is given a database that
+                    # takes no pause in this syntax: an error alone is a lead.)
+                    pause = _SQL_PAUSE.search(written)
+                    if pause and shop.sql_login == "blind":
+                        time.sleep(int(pause.group(1)))
                 locked = (
                     shop.lock_after is not None
                     and shop.wrong_passwords.get(name, 0) >= shop.lock_after
@@ -274,8 +306,14 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                 if PASSWORDS.get(name) != password or locked:
                     if name in PASSWORDS:
                         shop.wrong_passwords[name] = shop.wrong_passwords.get(name, 0) + 1
-                    if locked:
+                        shop.in_a_row[name] = shop.in_a_row.get(name, 0) + 1
+                    if locked and not shop.lock_silent:
                         return self._login_form("This account is locked", 200)
+                    if (
+                        shop.limit_after is not None
+                        and shop.in_a_row.get(name, 0) > shop.limit_after
+                    ):
+                        return self._login_form("Too many attempts. Try again later.", 429)
                     if shop.tells_users:
                         return self._login_form(
                             f"Wrong password for {name}"
@@ -285,6 +323,7 @@ def _handler(shop: Shop) -> type[http.server.BaseHTTPRequestHandler]:
                         )
                     return self._login_form("Wrong user name or password", 200)
                 shop.logins.append(name)
+                shop.in_a_row[name] = 0
                 old = self._sid()
                 headers = {}
                 if shop.renews or old not in shop.sessions:

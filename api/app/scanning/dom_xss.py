@@ -33,7 +33,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
 
 from app.enums import Confidence, Severity, TestClass
 from app.scanning.normalize import RawFinding
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from app.scanning.render import Renderer
 
 # Pages asked in one run, and the parameters of one page.
-MAX_PAGES = 8
+MAX_PAGES = 12
 MAX_PARAMS = 2
 VARIATIONS = 2
 
@@ -78,18 +78,36 @@ def parameters(page_url: str, found: tuple[str, ...], settled: set[str]) -> list
     return [n for n in names if n and n not in settled][:MAX_PARAMS]
 
 
+# What a browser leaves as it is in a query. A script that reads its own
+# address reads it as the browser wrote it, and one that decodes it with
+# decodeURI leaves an encoded "=" or "/" encoded: a value encoded more than a
+# browser would encode it is not the value a link to the page delivers.
+_AS_A_BROWSER_SENDS = "/=:;,()!*@$"
+
+
+def address(page_url: str, param: str, value: str) -> str:
+    """``page_url`` with ``param`` set to ``value`` in its query, encoded as
+    a browser encodes a link: the page's other parameters stay as they are."""
+    parts = urlsplit(page_url)
+    try:
+        kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != param]
+    except ValueError:
+        kept = []
+    pairs = [f"{quote(k, safe='')}={quote(v, safe=_AS_A_BROWSER_SENDS)}" for k, v in kept]
+    pairs.append(f"{quote(param, safe='')}={quote(value, safe=_AS_A_BROWSER_SENDS)}")
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "&".join(pairs), ""))
+
+
 def check(renderer: Renderer, page_url: str, params: list[str]) -> Iterator[RawFinding]:
     """Load ``page_url`` with a script in each of ``params`` and report the
     ones in which it ran."""
-    from app.scanning import checks
-
     path = urlsplit(page_url).path or "/"
     for param in params:
         token = 100_000 + secrets.randbelow(900_000)
         for value, sink in payloads(token):
             if not renderer.alive:
                 return
-            ran = renderer.confirm(checks._with_query(page_url, {param: value}), token)
+            ran = renderer.confirm(address(page_url, param, value), token)
             if not ran:
                 continue
             finding = RawFinding(

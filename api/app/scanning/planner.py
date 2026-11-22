@@ -36,6 +36,7 @@ from app.scanning import (
     api_attacks,
     api_objects,
     api_properties,
+    api_registration,
     attacks,
     dom_xss,
     flows,
@@ -475,6 +476,12 @@ def _zap_active_notes(cfg: ScanSettings, rate: float) -> list[str]:
             else "Persistent cross-site scripting is not among them: it leaves script text "
             "on the target, and is off unless an Admin switches it on in Scan configuration"
         ),
+        "ZAP: a pause ZAP reports — a request it says took longer because of a value it "
+        f"wrote into a parameter — is asked again by the scan's own client, up to "
+        f"{zap.MAX_TIMING_CLAIMS} of them: the request as ZAP sent it and with a plain value, "
+        "twice each. One that is there both times stays a finding; one that is not was a slow "
+        "answer and is not filed, and the run names it. What ZAP rates as information and no "
+        "risk is listed with the run and is not a finding either",
         "ZAP: inside HTTPS the scope proxy sees which host ZAP talks to, not which path — "
         "the excluded paths and the list of what to attack bind ZAP through its own "
         "configuration, not through the proxy. The host, the port, the window and the "
@@ -531,6 +538,25 @@ def normalize_intensity(intensity: ScanIntensity) -> ScanIntensity:
 _SENDS_ITS_OWN_LOGIN = (TargetAuthKind.FORM,)
 
 
+def _sign_in_sql_note(target: Target, further: Sequence[Any], signs_in: bool) -> str:
+    """What the SQL injection class sends the target's own sign-in
+    (``signin_tests.check_sql``)."""
+    sends_its_own = getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN or any(
+        getattr(a, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN for a in further
+    )
+    if not signs_in or not sends_its_own:
+        return ""  # nothing is sent there, and the class's own notes say what is
+    return (
+        "Destructive: the target's own sign-in is sent sign-ins as a user that does not "
+        "exist, with a quote, two quotes and a pause in each database's syntax written into "
+        "the user name, and then into the password, to see whether what is typed there "
+        "reaches a database query. Each is a failed sign-in for no account of the target: "
+        "no condition is sent that could be true, nothing that could sign anyone in, and "
+        f"nothing is read from the database. At most {attacks.SIGN_IN_SQL_REQUESTS} "
+        "request(s), within the class's bound"
+    )
+
+
 def _sign_in_tests_note(
     target: Target,
     further: Sequence[Any],
@@ -582,6 +608,15 @@ def _sign_in_tests_note(
         f"exist and {attacks.SIGN_IN_WRONG_PASSWORDS} for {who}, turn about, and that "
         "account is then signed in once, properly. No password that could be right is "
         "guessed. "
+        + (
+            f"The account '{usable[0][1]}' is then sent {attacks.SIGN_IN_PASSWORD_TRIES} more "
+            "wrong passwords in a row and signed in once more, to see whether the sign-in "
+            "ever limits them: IF IT LOCKS AN ACCOUNT, THAT ACCOUNT IS LOCKED AND THE RUN "
+            "CANNOT UNLOCK IT. "
+            if usable
+            else "Wrong passwords in a row are not sent: the scan's own account is spared, "
+            "and the target has no further account that signs in with a form. "
+        )
         + (
             "Its login asks for a one-time code on a step of its own: a second session of "
             f"the account is sent up to {attacks.SIGN_IN_WRONG_CODES} wrong codes, and then "
@@ -752,7 +787,7 @@ def build_plan(
     # sign-ins (scanning/signin_tests.py): for the lowest-ranked further
     # account, or the scan's own where there is none.
     tests_sign_ins = signs_in and any(
-        destructive_checks.tests_sign_ins(d) for d in destructive_classes
+        destructive_checks.uses_the_sign_in(d) for d in destructive_classes
     )
     # The functions whose objects the account checks ask for: those the scan
     # is scoped to, or — in a round of a pentest that is scoped to none —
@@ -1282,8 +1317,38 @@ def build_plan(
                                 else "the scan does not sign in"
                             )
                         )
+            registering = (
+                api_registration.planned(api_attacks.functions_of(scoped)) if scoped else None
+            )
+            if (
+                registering is not None
+                and DestructiveClass.API_ACCESS_CONTROL in runnable
+                and destructive_checks.is_implemented(DestructiveClass.API_ACCESS_CONTROL)
+            ):
+                notes.append(
+                    f"Destructive: POST {registering.path} registers an account. It is sent a "
+                    "registration as its specification says and up to "
+                    f"{api_registration.MAX_PROPERTIES} more with a property it does not "
+                    "offer (admin, role), each for a made-up name, to see whether an account "
+                    f"is given what it asks for: UP TO {api_registration.MAX_ACCOUNTS} "
+                    "ACCOUNTS ARE MADE AND STAY ON THE TARGET — the run cannot remove them, "
+                    "and names each. IF THE PROPERTY IS TAKEN, ONE OF THEM IS AN "
+                    "ADMINISTRATOR until a person removes it. "
+                    + (
+                        "Each is signed in once and the page that says who is signed in is "
+                        "read; nothing else is done with it"
+                        if signs_in and getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN
+                        else "The scan does not sign in with a login it sends itself, so the "
+                        "new accounts are not signed in: only the registration's own answer "
+                        "is read"
+                    )
+                )
             if any(destructive_checks.tests_sign_ins(d) for d in runnable):
                 notes.append(_sign_in_tests_note(target, further, tsettings, signs_in))
+            if any(destructive_checks.tests_sign_in_sql(d) for d in runnable):
+                sql_note = _sign_in_sql_note(target, further, signs_in)
+                if sql_note:
+                    notes.append(sql_note)
             if given_pages:
                 shown = ", ".join(str(p["path"]) for p in given_pages[:6])
                 notes.append(
@@ -1371,7 +1436,8 @@ def build_plan(
         est += nuclei_rate * limit
     if run_zap_active:
         notes.extend(_zap_active_notes(cfg, rate))
-        est += _ZAP_NOMINAL_REQUESTS
+        # …and the pauses ZAP reports, asked again by the scan's own client.
+        est += _ZAP_NOMINAL_REQUESTS + zap.MAX_TIMING_CLAIMS * zap.TIMING_REQUESTS
     elif run_zap:
         notes.extend(_zap_notes(cfg, tsettings, scoped, rate))
         est += _ZAP_NOMINAL_REQUESTS

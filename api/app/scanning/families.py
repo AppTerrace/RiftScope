@@ -114,7 +114,9 @@ _ALL: tuple[Family, ...] = (
         "SQL injection",
         "Sends the parameters and forms of the round's pages — and, where the target has "
         "approved functions, the parameters of each — conditions and pauses that show "
-        "whether a value reaches a database query. Reads nothing out of the database",
+        "whether a value reaches a database query. Where the scan signs in with a form, "
+        "the target's own sign-in is sent a quote and a pause too, as a user that does not "
+        "exist. Reads nothing out of the database",
     ),
     _attack(
         DestructiveClass.COMMAND_INJECTION,
@@ -130,7 +132,9 @@ _ALL: tuple[Family, ...] = (
         "a short list of default sign-ins. Where "
         "the scan signs in with a form, the target's own sign-in is also sent a few wrong "
         "passwords for a user name that does not exist and for an account of the target, "
-        "to see whether it tells them apart; a login with a one-time code on a step of its "
+        "to see whether it tells them apart; a further account of the target — never the "
+        "scan's own — is sent ten wrong passwords in a row and signed in again, which locks "
+        "it where the sign-in locks accounts; a login with a one-time code on a step of its "
         "own is sent ten wrong codes and then the right one; and a password-reset form is "
         "sent only where the target's settings name it and an account whose mailbox the "
         "tester owns",

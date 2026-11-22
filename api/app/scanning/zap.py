@@ -34,13 +34,19 @@ import re
 import socket
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from app.enums import Confidence, ScanEngine, Severity
 from app.scanning import exchanges, zap_rules
 from app.scanning.exchanges import Exchange, Proof
 from app.scanning.normalize import RawFinding
-from app.scanning.transport import path_is_excluded
+from app.scanning.transport import (
+    EgressDenied,
+    NonDestructiveViolation,
+    RequestBudgetExhausted,
+    RequestFailed,
+    path_is_excluded,
+)
 
 CONTEXT = "target"
 REPORT_NAME = "zap-report"
@@ -84,6 +90,31 @@ class Active:
 
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+
+# Kinds of note listed for one run.
+MAX_NOTED = 30
+# Pauses ZAP reports that a run asks about again, and what each costs: the
+# request with ZAP's value and without it, twice each, turn about.
+MAX_TIMING_CLAIMS = 6
+TIMING_REQUESTS = 4
+# How much longer the request must take with the value, each time, to be a
+# pause and not a slow answer.
+_PAUSE_MS = 1000
+_PAUSE_FACTOR = 2.0
+_TIMED = re.compile(r"time[- ]?based|timing", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class TimingClaim:
+    """A request ZAP says took longer because of the value it wrote into one
+    parameter: the request as ZAP sent it."""
+
+    method: str
+    url: str
+    body: str
+    param: str
+    attack: str
+
 
 _RISK = {"0": Severity.INFO, "1": Severity.LOW, "2": Severity.MEDIUM, "3": Severity.HIGH}
 # 0 is "false positive": the rule itself says not to report it.
@@ -454,6 +485,50 @@ def is_report(text: str | None) -> bool:
         return False
 
 
+def _is_a_note(alert: dict[str, Any]) -> bool:
+    """Whether ZAP itself rates an alert as information and no risk: "Modern
+    Web Application", "Authentication Request Identified", a comment that
+    holds a word of a list. It is telling its user where to look, not
+    reporting a weakness, and filed as a finding it is one more thing to
+    close that was never open."""
+    return str(alert.get("riskcode")) == "0"
+
+
+def noted(text: str, base_url: str | None = None) -> list[str]:
+    """What ZAP rated as information in its report, for the run's own record:
+    each kind of note once, with how many places it was made at. Read with
+    the rules of :func:`parse_report` about whose host an alert is on."""
+    try:
+        report = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    sites = report.get("site") if isinstance(report, dict) else None
+    if isinstance(sites, dict):
+        sites = [sites]
+    own = _host(base_url) if base_url else ""
+    places: dict[str, int] = {}
+    for site in sites or []:
+        if not isinstance(site, dict):
+            continue
+        named = _host(str(site.get("@name") or ""))
+        if own and named and named != own:
+            continue
+        for alert in site.get("alerts") or []:
+            if not isinstance(alert, dict) or str(alert.get("confidence")) == "0":
+                continue
+            ref = str(alert.get("alertRef") or alert.get("pluginid") or "")
+            if not _is_a_note(alert) or zap_rules.is_active(ref):
+                continue
+            fired = [i for i in alert.get("instances") or [] if isinstance(i, dict)]
+            if own and not named:
+                fired = [i for i in fired if _host(str(i.get("uri") or "")) == own]
+                if not fired:
+                    continue
+            name = _text(alert.get("name") or alert.get("alert")) or f"ZAP alert {ref}"
+            places[name[:120]] = places.get(name[:120], 0) + max(len(fired), 1)
+    return [f"{name} ({count})" for name, count in sorted(places.items())][:MAX_NOTED]
+
+
 def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
     """Findings from ZAP's JSON report (``REPORT_TEMPLATE``): one per alert
     rule, with the places it fired as evidence, and the request and answer
@@ -463,6 +538,9 @@ def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
     header fires on each page, so a finding per URL would say one thing dozens
     of times; the rule is the finding. Its endpoint is the shortest path it
     fired on, which stays the same from scan to scan while that page exists.
+
+    What ZAP itself rates as information and no risk is not a finding: it is
+    listed for the run (:func:`noted`).
 
     With ``base_url``, only what ZAP saw on the target's own host is read: the
     report has a site for every host a page led to, and an alert about a
@@ -502,6 +580,8 @@ def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
         if zap_rules.is_active(ref):
             findings += _attack_findings(ref, alert, instances)
             continue
+        if _is_a_note(alert):
+            continue  # what ZAP noted is said of the run (:func:`noted`), not filed
         paths = sorted(
             {_path(str(i.get("uri") or "")) for i in instances}, key=lambda p: (len(p), p)
         )
@@ -630,6 +710,7 @@ def _attack_findings(
         other = _text(fired[0].get("otherinfo"))
         out.append(
             RawFinding(
+                claim=_timing_claim(name, fired[0]),
                 title=f"{name}: parameter '{param}'" if param else name,
                 description=(f"{description}\n\n{other}".strip() if other else description),
                 severity=_RISK.get(str(alert.get("riskcode")), Severity.INFO),
@@ -651,6 +732,105 @@ def _attack_findings(
             )
         )
     return out
+
+
+def _timing_claim(name: str, instance: dict[str, Any]) -> TimingClaim | None:
+    """What a rule that goes by time rests on, where the report holds it."""
+    if not _TIMED.search(name):
+        return None
+    asked, _headers = _header_lines(str(instance.get("request-header") or ""))
+    method = (asked.split(" ", 1)[0] or str(instance.get("method") or "")).upper()
+    uri, param = str(instance.get("uri") or ""), str(instance.get("param") or "")
+    attack = str(instance.get("attack") or "")
+    if method not in ("GET", "POST") or not uri or not param or not attack:
+        return None
+    return TimingClaim(method, uri, str(instance.get("request-body") or ""), param, attack)
+
+
+def _with_value(text: str, param: str, value: str) -> str | None:
+    """A query or a form's body with ``param`` set to ``value``; None where
+    it does not hold the parameter."""
+    try:
+        pairs = parse_qsl(text, keep_blank_values=True)
+    except ValueError:
+        return None
+    if not any(name == param for name, _v in pairs):
+        return None
+    return urlencode([(name, value if name == param else held) for name, held in pairs])
+
+
+def _timed(client: Any, claim: TimingClaim, value: str) -> int | None:
+    """How long the claim's request takes with ``value`` in its parameter,
+    sent by the scan's own client. None where it could not be sent."""
+    parts = urlsplit(claim.url)
+    query, body = parts.query, claim.body
+    if claim.method == "POST" and (changed := _with_value(body, claim.param, value)) is not None:
+        body = changed
+    elif (changed := _with_value(query, claim.param, value)) is not None:
+        query = changed
+    else:
+        return None
+    url = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, ""))
+    headers = {"Content-Type": "application/x-www-form-urlencoded"} if body else None
+    try:
+        resp = client.request(claim.method, url, headers, body=body.encode() if body else None)
+    except (EgressDenied, RequestFailed, NonDestructiveViolation):
+        return None
+    return int(resp.elapsed_ms)
+
+
+def reask(client: Any, findings: list[RawFinding]) -> tuple[list[RawFinding], list[str]]:
+    """Ask again about each pause ZAP reported: the request it sent, with its
+    value and with a plain one, twice each, turn about, by the scan's own
+    client. A pause that is there both times stays a finding, and says what
+    was seen; one that is not was a slow answer, and is not filed — it is
+    named in what is handed back for the run's record. A claim that could
+    not be asked again is left as ZAP reported it.
+
+    ZAP goes by time on a host it is loading itself: a page with no database
+    behind it was reported as injectable because it answered late once."""
+    kept: list[RawFinding] = []
+    dropped: list[str] = []
+    asked = 0
+    for finding in findings:
+        claim = finding.claim
+        if not isinstance(claim, TimingClaim) or asked >= MAX_TIMING_CLAIMS:
+            kept.append(finding)
+            continue
+        asked += 1
+        try:
+            times = [
+                _timed(client, claim, value) for value in (claim.attack, "1", claim.attack, "1")
+            ]
+        except RequestBudgetExhausted:
+            kept.append(finding)
+            asked = MAX_TIMING_CLAIMS  # nothing more can be asked in this run
+            continue
+        if any(t is None for t in times):
+            finding.evidence = (
+                finding.evidence + "\nCould not be asked again by the scan's own client: as "
+                "ZAP reported it."
+            )[:4000]
+            kept.append(finding)
+            continue
+        slow = min(t for t in (times[0], times[2]) if t is not None)
+        quick = max(t for t in (times[1], times[3]) if t is not None)
+        seen = (
+            f"with ZAP's value answered after {times[0]} ms and {times[2]} ms, with a plain "
+            f"one after {times[1]} ms and {times[3]} ms"
+        )
+        if slow >= quick + _PAUSE_MS and slow >= quick * _PAUSE_FACTOR:
+            finding.evidence = (
+                finding.evidence + f"\nAsked again by the scan's own client: {seen}."
+            )[:4000]
+            finding.confidence = Confidence.HIGH
+            kept.append(finding)
+        else:
+            dropped.append(
+                f"{finding.title} at {finding.endpoint} — reported by ZAP from a pause, and "
+                f"not filed: asked again, the request {seen}"
+            )
+    return kept, dropped
 
 
 def was_attack(param: str) -> bool:

@@ -114,6 +114,10 @@ OBJECT_REMOVE_REQUESTS = 6
 # run, the properties of one function, and what one function is sent — its
 # lists and its object read, then for each property the write, the object
 # read, the write that puts it back and the object read once more.
+# Accounts one run registers to see whether a registration takes a property
+# it does not offer (app/scanning/api_registration.py): they stay.
+MAX_REGISTRATIONS = 3
+REGISTRATION_REQUESTS = MAX_REGISTRATIONS * 6
 MAX_PROPERTY_FUNCTIONS = 6
 MAX_PROPERTIES_PER_FUNCTION = 3
 PROPERTY_REQUESTS = 4 + MAX_PROPERTIES_PER_FUNCTION * 4
@@ -144,6 +148,7 @@ RUN_BOUND: dict[DestructiveClass, int] = {
         + FORGED_TOKENS
         + MAX_OBJECT_WRITES * (OBJECT_WRITE_REQUESTS + OBJECT_REMOVE_REQUESTS)
         + MAX_PROPERTY_FUNCTIONS * PROPERTY_REQUESTS
+        + REGISTRATION_REQUESTS
     ),
     DestructiveClass.API_INPUT_VALIDATION: MAX_WRITE_FUNCTIONS * WRITE_REQUESTS_PER_FUNCTION,
 }
@@ -170,7 +175,13 @@ EFFECTS: dict[DestructiveClass, str] = {
         "— are sent changed one at a time by the lowest-ranked further account for an object "
         "of its own (a boolean that is off turned on, a number raised by one, a marker added "
         "to a text), read back, and sent back what they held: FOR A MOMENT THAT ACCOUNT HOLDS "
-        "WHAT IT WAS GIVEN, and the run says so if it could not be taken back"
+        "WHAT IT WAS GIVEN, and the run says so if it could not be taken back. Where a "
+        "function registers an account and the scan signs in with a form: an account is "
+        "registered as specified and up to "
+        f"{MAX_REGISTRATIONS - 1} more with a property the registration does not offer "
+        f"(admin, role) — UP TO {MAX_REGISTRATIONS} ACCOUNTS ARE MADE AND STAY ON THE "
+        "TARGET, ONE OF THEM AN ADMINISTRATOR IF THE PROPERTY IS TAKEN; the run cannot "
+        "remove them, and names each"
     ),
     DestructiveClass.API_INPUT_VALIDATION: (
         "each function that writes and whose specification states its body (POST, PUT, "
@@ -484,7 +495,8 @@ _NOT_A_SIGN_IN = re.compile(
 )
 # What a sign-in says of a wrong password, when its status alone does not.
 _SAYS_WRONG = re.compile(
-    r"invalid|incorrect|wrong|unauthori[sz]ed|denied|not found|no such|failed|bad credentials",
+    r"invalid|incorrect|not correct|wrong|unauthori[sz]ed|denied|not found|no such|"
+    r"does not exist|doesn't exist|unknown user|failed|bad credentials|mismatch",
     re.I,
 )
 _JSON_TYPE = {"Content-Type": "application/json", "Accept": "application/json"}
