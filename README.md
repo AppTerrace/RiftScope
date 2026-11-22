@@ -514,6 +514,9 @@ approved scan, a schedule) is checked again when it starts.
   Queries only, never a mutation, and by GET; an endpoint that takes only POST
   is asked by POST — and about batching — when the scan carries the
   destructive authorization, and is otherwise reported as not looked at.
+  (The check itself still sends no mutation. The mutations a pentest round's
+  plan lists by name are sent by `graphql_mutations.py`: see *A GraphQL API
+  in a pentest*, below.)
   An endpoint that keeps its schema (introspection off) is read from its
   validation errors instead: asked for a list of common field and argument
   names in queries that cannot run, it says which exist — and that it does is
@@ -2299,8 +2302,8 @@ approved scan, a schedule) is checked again when it starts.
     and nothing here replaces a pilot against a real application with a
     tester's own findings as the answer key.
 
-- **A GraphQL API in a pentest** *(done, but for its mutations)*: the
-  reconnaissance finds a GraphQL endpoint and asks it by GET, and an endpoint
+- **A GraphQL API in a pentest** *(done; the file write through a mutation
+  stays with a person)*: the reconnaissance finds a GraphQL endpoint and asks it by GET, and an endpoint
   whose fields run for a POST alone was then left untested. Flow:
   `docs/scan-flow.md`, section 7.
   - **A round that asks by POST** (`api/app/scanning/families.py`, *GraphQL
@@ -2336,21 +2339,59 @@ approved scan, a schedule) is checked again when it starts.
     whole schema is handed over in one request and a suggestion adds nothing
     to it; a second finding would say the first one again. DVGA lists it as a
     scenario of its own, and the benchmark counts it as missed.
-  - **Not built — mutations — and waiting for a decision.** Each is a
-    state-changing test and none is sent. What DVGA shows them to be for,
-    and what each would leave on a target:
-    - *A value a mutation stores, shown back as markup* (a stored script):
-      one marked object made per mutation tried; it stays unless the API has
-      a mutation that deletes and the run made the object itself.
-    - *An address a mutation fetches* (server-side request forgery): the
-      target makes one request to the callback listener; where the mutation
-      keeps what it fetched, that object stays.
-    - *A command in a mutation's argument*: a pause or an echo is run on the
-      target, as the command-injection class runs one through a form; what
-      the mutation made stays.
-    - *A file a mutation writes wherever its name points*: a file is left on
-      the server's disk outside the application's folder, and nothing of the
-      API can take it away. This one should stay with a person.
+  - **Mutations: three tests, each mutation named in the plan**
+    (`api/app/scanning/graphql_mutations.py`; family *GraphQL mutations*,
+    both keys). Asked in two rounds. Wherever the GraphQL check reads a
+    schema it notes, by name, the mutations each test would send — nothing is
+    sent for that. A later round lists them in the plan a person approves —
+    at most three mutations a test — and sends those and no other; a
+    mutation that is gone from the schema by then, or that the rules no
+    longer choose, is not sent whatever the plan says.
+    - *Stored markup*: a mutation that makes something (create, add, post, …)
+      is sent **once**, with a marked value in up to two text arguments — a
+      marker, two quotes and an element named `x`; no script. The pages an
+      earlier round was served (twelve at most) are read again, and four of
+      them drawn in the scan's browser. Leaves: the one object, with the
+      marker in it.
+    - *Fetch of an address*: an address of the callback listener in an
+      argument that names one, or in a host, port and path between them;
+      once an argument, two arguments at most. A request arriving at the
+      listener is the finding. Without a callback address these mutations
+      are not listed, and the plan says so. Leaves: whatever the mutation
+      keeps of what it fetched.
+    - *Command in an argument*: an `echo` of the product of two numbers after
+      an argument a tool is run with (`host`, `path`, `cmd`, …), in the eight
+      ways the command-injection class writes one — nineteen sends a mutation
+      at most, stopped at the first argument that shows it. No pause is asked
+      for. Leaves: what the mutation makes, each time it is sent.
+    - *Never sent, whoever lists it*: a mutation whose name does not begin
+      with a word for making or asking for something (so none that updates
+      or deletes); one named for a deletion, a payment, a message to a
+      person, an account, a password, a sign-in or a file; one that takes the
+      name of a file; one with a required argument that cannot be written.
+    - *Nothing is put back*: the mutation that would take back what another
+      made is one of those never sent. That is why each test is capped, why
+      the plan says in capitals that what a mutation makes stays and how
+      often each is sent, and why what is sent is a marker and an echo.
+    - *One write of a page is now asked about*: while a page is drawn for a
+      stored value — and at no other time — a POST its own script sends the
+      GraphQL endpoint is admitted where it is a document of queries
+      (`transport.py`, `admit_query`). Pages over a GraphQL API get what they
+      show that way; DVGA's do. A mutation from a page is refused there, as
+      every other write of a page still is.
+    - *Afterwards*: a later run that sent no mutation does not read these
+      findings as gone; a retest does not send a mutation, and says so.
+    - No new test class and no new license feature: the tests are part of
+      the GraphQL check, in a round that may send a POST.
+  - **Not built — the file write through a mutation.** A file left on the
+    server's disk outside the application's folder cannot be taken away by
+    anything of the API: it stays with a person. A mutation that takes the
+    name of a file is sent by none of the three tests either.
+  - **Also not built, of mutations**: an endpoint that gives no schema (its
+    mutations are not guessed at); an input object inside an input object;
+    taking single mutations out of a round's list by hand (a round is
+    approved or rejected whole); deleting what a mutation made through its
+    counterpart; the fetch and the command through a *query* field.
   - **Also not built**: an endpoint at an address that is not one of the six
     usual ones is not found unless a page's script was seen calling it (the
     kept calls say so; the check does not read them yet); fields behind a

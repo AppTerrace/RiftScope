@@ -8,9 +8,9 @@
 # queries taken in one request and under two aliases, the pastes filter
 # breaking its SQL statement and taking a condition, importPaste fetching an
 # address of ours and running a command written after its path, uploadPaste
-# writing a file outside its folder. Read, not seen run: the page's script
-# appends a paste's title and content to the document as markup. A stack
-# trace was not seen; the database's error with its whole statement was.
+# writing a file outside its folder, and — in the scan's browser — a paste's
+# title and content standing in the page of pastes as markup. A stack trace
+# was not seen; the database's error with its whole statement was.
 #
 # ``reach: person`` is a scenario that takes a guess, a chain of steps, or a
 # load no scan should put on a target (the denial-of-service scenarios that
@@ -64,7 +64,7 @@ weaknesses:
     title: A paste's title and content are written into the page as markup
     cwe: [CWE-79, CWE-80]
     source: README "Injection — Stored Cross Site Scripting", "HTML Injection"
-    note: Made by the createPaste mutation, shown on the pages that list pastes.
+    note: Made by the createPaste mutation, shown on the pages that list pastes - which a script of their own fills by a POST of a query.
 
   - id: dvga-ssrf
     title: importPaste fetches whatever address it is given
@@ -83,6 +83,7 @@ weaknesses:
     cwe: [CWE-22, CWE-73, CWE-434]
     endpoint: '^/graph(i?)ql'
     source: README "Miscellaneous — Arbitrary File Write // Path Traversal"
+    note: Left to a person on purpose - a file written through a mutation cannot be taken away again. No test sends a mutation that takes the name of a file. Counted as a miss all the same.
 
   - id: dvga-command-injection-diagnostics
     title: systemDiagnostics runs a command for whoever guesses its password

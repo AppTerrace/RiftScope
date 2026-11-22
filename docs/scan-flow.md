@@ -459,7 +459,42 @@ an endpoint (`families.py`, *GraphQL fields, asked by POST*):
 | What it sends | what the GraphQL check sends (`graphql_check.py`), by POST: the schema, each field of the query type that takes text once as intended and once with a quote in the value (fifteen fields, two arguments each at most), and one request that holds two queries |
 | What it never sends | a field of the mutation type, and a query field named for what it does (`deleteDraft`). A query that is asked still does whatever its field does: that is why the round needs both keys |
 | The console | is not this round's: the reconnaissance asks the endpoint's address and six usual ones for a page, once each, without the scan's session, and reports a console that is served (`graphql-console`) |
-| Not sent by any round | mutations. A stored script, a fetch of any address, a command or a file written through a mutation is found by nothing here |
+| Mutations | are not this round's either: the round below sends them, and only the ones its plan lists |
+
+A GraphQL API does its writing through mutations, which no form sends: what
+a form's field is to a page, an argument of a mutation is to such an API.
+Three of the engine's tests are sent as mutations
+(`graphql_mutations.py`) — in two rounds, so that the plan a person approves
+names every mutation that is sent:
+
+```mermaid
+sequenceDiagram
+    participant R1 as A round that reads the schema
+    participant P as Plan (a person approves)
+    participant R2 as Round "GraphQL mutations"
+    participant T as Target
+    R1->>T: the schema (one query)
+    R1-->>R1: note, by name, the mutations each test would send — nothing is sent
+    R1->>P: the next round is offered (both keys)
+    P-->>P: lists each mutation by name, the arguments written into,<br/>how often it is sent and what stays
+    P->>R2: approved
+    R2->>T: the schema again — a mutation that is gone, or that the rules<br/>no longer choose, is not sent
+    R2->>T: only the listed mutations, each as its test sends it
+    R2->>T: the pages read again (GET), and drawn in the scan's browser
+```
+
+| What | Holds |
+|---|---|
+| When it can be chosen | a round found a GraphQL endpoint and read, in its schema, at least one mutation a test would send, and both keys can be turned. An endpoint that keeps its schema to itself is offered none. The built-in proposer puts it into a round, as every family, while no round has taken it to its end and it has been tried fewer than twice; what it lists is what the newest round that read the schema noted |
+| Stored markup | a mutation whose name begins with a word for making something (create, add, post, …) is sent **once**, with a marked value in up to two of its text arguments: a marker, two quotes and an element named `x` — no script. The plan's pages (twelve at most) are read again for the marker standing unencoded, and the first four are drawn in the scan's browser, where the `x` standing as an element is the finding |
+| Fetch of an address | a mutation with an argument that names an address (`url`, `callback`, `avatarUrl`, …) is sent once for each such argument (two at most) with an address of the callback listener — or, where it takes a host and a path, with the listener's address in those parts. A request arriving at the listener is the finding; without a callback address the mutations are not listed, and the plan says so |
+| Command in an argument | a mutation with an argument a tool is likely run with (`host`, `path`, `cmd`, …) is sent once as it is and then, for up to two such arguments, with an `echo` of the product of two numbers written after the value in each of the eight ways the command-injection class writes one, and once more where one printed: nineteen times a mutation at most. The product in the answer, twice with different numbers, is the finding. No pause is asked for |
+| How many | three mutations a test at most, in the schema's order; how many more there were is kept with the run |
+| What is never sent, whoever lists it | a mutation whose name does not begin with a word for making or asking for something (so none that updates, edits, sets or deletes: it could not be put back); one named anywhere for a deletion, a payment, a message to a person, an account, a password, a sign-in or a file; one with an argument that names a file — **writing a file through a mutation is left to a person: it cannot be undone from here**; one with a required argument that cannot be written (a list, a custom scalar, an input object inside an input object) |
+| What it leaves | what a mutation makes — a post, a comment, an imported document — is made each time it is sent, and stays. Nothing of the engine can take it back, since the mutation that would is one of those never sent. The plan says so in capitals, and how often each mutation is sent |
+| The one write of a page | while a page is drawn for a stored value, and at no other time, a POST the page's own script sends the GraphQL endpoint is asked of the scan, which admits a document that holds queries and nothing else (`transport.py`, `admit_query`; `graphql_check.py`, `only_queries`). A page over a GraphQL API gets what it shows by such a POST. A mutation, a subscription, a batch or a body that cannot be read is refused, as every other write of a page still is |
+| Afterwards | a finding names the mutation and the argument (`mutation:createPaste.title`). A later run that sent no mutation did not ask about it again and does not read it as gone; a retest does not send a mutation and says so — a round that lists the mutation asks again |
+| Not built | mutations of an endpoint that gives no schema; an input object within an input object; choosing single mutations out of a round's list by hand (a round is approved or rejected whole); a mutation's own counterpart that would delete what it made; the fetch and the command through a *query* field's argument; the file-write test |
 
 How far a family has been taken is read from the rounds: *done* when every
 check, class or engine of it that a round planned recorded that it ran to the

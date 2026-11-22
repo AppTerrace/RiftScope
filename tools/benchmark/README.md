@@ -40,6 +40,13 @@ worse than `baseline.json`. Useful beside that:
 Where ZAP and Chromium are installed (`RS_ZAP_PATH`, `RS_CHROMIUM_PATH`),
 RiftScope uses them, and the scorecard says which engine found what.
 
+A callback listener is started with the stack where `RS_BENCHMARK_CALLBACK`
+names the address the targets reach this host at (for containers on Docker's
+default bridge, `http://172.17.0.1:8787`). The tests that hand a target an
+address to fetch — the out-of-band check, the fetch test of GraphQL
+mutations — are planned only with one; without it their plans say so and
+nothing of them is sent.
+
 ## What it does to RiftScope, and what it does not
 
 Nothing a customer cannot do. `riftscope.py` signs in, uploads a Rules of
