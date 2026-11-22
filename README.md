@@ -2214,6 +2214,53 @@ approved scan, a schedule) is checked again when it starts.
       sign-in now, as a tester would set such an application up — which is
       configuration, not engine, and is said in `tuning.yaml` because it
       moves the numbers.
+  - **The numbers, run three times** on the engine as it is now (RiftScope's
+    own checks and ZAP; `docs/benchmark/scorecard.md` has every finding).
+    *Found* is of the weaknesses in reach of a scan; *established* is what a
+    report would carry with no person in between; the rest are leads.
+
+    | Application | Found | of them established | False reports | of them established |
+    |---|---|---|---|---|
+    | VAmPI | 7 of 8 | 4 | 0 | 0 |
+    | VAmPI, hardened | 2 of 3 | 0 | 0 | 0 |
+    | DVWA, low | 12 of 13 | 9 | 4 (3 in one run) | 0 |
+    | DVWA, hardened | 1 of 2 | 1 | 3 | 0 |
+    | Juice Shop | 7 of 21 (5 before) | 5 (3 before) | 1 | 0 |
+    | DVGA (GraphQL), new | 3 of 10 | 2 | 0 | 0 |
+    | Gitea, the sound one, new | none to find | — | 2 | 0 |
+
+    - *No false report is established*, on any of the seven, in any of the
+      three runs. The ten that remain are leads: ZAP's reading of a page
+      that quotes error messages and of forms whose token travels in a
+      header, RiftScope's own question about pages served without a
+      session, a translation file taken for a function.
+    - *The three runs found the same weaknesses*, application by
+      application, and the same findings were established each time. What
+      differed: one false lead of ZAP's on DVWA came in two runs of three
+      (its own condition test, on a page that prints how long a ping took —
+      the mistake RiftScope's test made on Gitea and no longer makes), and
+      ZAP files a header it finds missing at whichever page it happened to
+      read first, so nineteen of its findings sit at another address from
+      one run to the next. One of RiftScope's own — a search field that
+      takes more than the page allows, on one of Gitea's pages, an
+      informational lead — came in two runs of three. The scorecard lists
+      each.
+    - *What the new parts found that was on no list*: Juice Shop's
+      `/rest/memories/`, called by its photo wall and linked nowhere, serves
+      every author's e-mail address, password hash and two-factor secret to
+      anyone.
+    - *Still missed, plainly*: fourteen of Juice Shop's twenty-one in reach —
+      among them what takes a write the catalog does not hold (registering
+      as an administrator, changing a product, a negative quantity, an
+      upload), what is behind a menu that is built when it is opened (the
+      list of users), the cross-site scripting in its search route, its
+      metrics and its access log, its open redirect and the library it
+      ships; seven of DVGA's ten — its four mutations (a stored script, a
+      fetch of any address, a command, a file written anywhere), which no
+      check sends, its console at `/graphiql`, field names suggested by its
+      errors (reported only where introspection is off) and stack traces;
+      DVWA's brute-force exercise; the open redirect of DVWA's hardened
+      twin; VAmPI's signing key.
   - **Run for real, which had only been claimed**:
     - *ZAP inside the worker image.* The image was built from
       `api/Dockerfile` and `.github/smoke-zap/check_zap.py` was run in it as
