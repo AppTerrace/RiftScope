@@ -385,6 +385,33 @@ def test_a_form_taken_from_another_site_is_reported(shop) -> None:  # noqa: F811
     assert client.request_count <= input_tests.request_bound(plan)
 
 
+def test_a_form_that_answers_a_forged_request_and_keeps_nothing_is_not_taken(
+    shop,  # noqa: F811
+) -> None:
+    """A page that answers every post with itself: a forged one too, with no
+    word of refusal — and keeps nothing of it. Answered alike is not taken:
+    what tells is whether what was sent is shown back, as the valid
+    submission's was."""
+    client = _signed_in(shop)
+    plan = _forgery_plan(shop, client, "/guestbook", "/guestbook-checked")
+    ran = _all(client, shop.url + "/", plan)
+    rows = {(r["action"], r["test"]): r for r in ran.results if r["name"] == input_tests.FORM_FIELD}
+    kept = rows[("/guestbook", "csrf_cross_site")]
+    assert kept["outcome"] == input_tests.ACCEPTED and "is shown back, as kept" in kept["why"]
+    checked = rows[("/guestbook-checked", "csrf_cross_site")]
+    assert checked["outcome"] == input_tests.REFUSED
+    assert "is not shown back where the valid submission's was" in checked["why"]
+    # One finding, for the one that keeps it — and seen, not inferred.
+    (finding,) = [f for f in ran.found if f.cwe == "CWE-352"]
+    assert finding.endpoint == "/guestbook" and finding.confidence == Confidence.HIGH
+    # The checked guestbook holds the valid submission and nothing else.
+    assert len(shop.guestbook["/guestbook-checked"]) == 1
+    assert len(shop.guestbook["/guestbook"]) == 2
+    # What the forged request sent was a value of its own.
+    (first, forged) = shop.guestbook["/guestbook"]
+    assert first != forged
+
+
 def test_a_session_cookie_marked_samesite_makes_it_a_lesser_finding(shop) -> None:  # noqa: F811
     client = _signed_in(shop)
     client.auth.same_site["session"] = "lax"

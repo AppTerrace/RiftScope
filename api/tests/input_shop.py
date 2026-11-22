@@ -49,6 +49,10 @@ answers the way applications do, not the way that is easiest to test:
   - ``/transfer`` and ``/transfer-checked`` (POST), for a signed-in visitor
     (``state.session``): neither form carries a token. The first is taken
     from anywhere; the second only when it comes from its own site.
+  - ``/guestbook`` and ``/guestbook-checked`` (POST), likewise: a page that
+    lists what it keeps and answers a post with itself. The first keeps a
+    post from anywhere. The second keeps one only from its own site, and
+    answers any other with the same page and no word of refusal.
 """
 
 import copy
@@ -183,6 +187,12 @@ _TRANSFER = """<html><body><h1>Transfer</h1><form action="{action}" method="post
 <label>To <input name="to" required></label><label>Memo <input name="memo"></label>
 <button>Send</button></form></body></html>"""
 
+# A guestbook: its page lists what it keeps, and a post is answered with it.
+_GUESTBOOK = """<html><body><h1>Guestbook</h1><form action="{action}" method="post">
+<label>Name <input name="who" required></label>
+<label>Note <textarea name="note" required></textarea></label>
+<button>Sign</button></form><ul>{entries}</ul></body></html>"""
+
 _PASSWORD = """<html><body><form action="/password" method="post">
 <input name="new_password" type="password" minlength="8" required>
 <input name="new_password2" type="password" required>
@@ -243,6 +253,7 @@ def serving() -> Iterator[SimpleNamespace]:
         motto=MOTTO,
         mottos=[],  # each motto saved
         transfers=[],  # (path, the Origin it came with)
+        guestbook={},  # path -> the (name, note) entries it kept
         port=0,
     )
 
@@ -359,6 +370,11 @@ def serving() -> Iterator[SimpleNamespace]:
                     self._send(200, _TRANSFER.format(action=parts.path))
                 else:
                     self._send(403, "<p>Please sign in.</p>")
+            elif parts.path in ("/guestbook", "/guestbook-checked"):
+                if self._signed_in():
+                    self._guestbook(parts.path)
+                else:
+                    self._send(403, "<p>Please sign in.</p>")
             else:
                 self._send(404, "<p>Nothing here</p>")
 
@@ -368,6 +384,13 @@ def serving() -> Iterator[SimpleNamespace]:
             shown = {k: html.escape(v, quote=True) for k, v in state.cart.items()}
             errors = f'<p class="error">{error}</p>' if error else ""
             self._send(200, _CART.format(token=token, errors=errors, **shown))
+
+        def _guestbook(self, path: str) -> None:
+            entries = "".join(
+                f"<li>{html.escape(who)}: {html.escape(note)}</li>"
+                for who, note in state.guestbook.get(path, [])
+            )
+            self._send(200, _GUESTBOOK.format(action=path, entries=entries))
 
         def _signed_in(self) -> bool:
             return not state.session or self._cookie("session") == state.session
@@ -441,6 +464,17 @@ def serving() -> Iterator[SimpleNamespace]:
                 else:
                     state.transfers.append((path, self.headers.get("Origin", "")))
                     self._send(200, "<html><body><h1>Sent.</h1></body></html>")
+                return
+            if path in ("/guestbook", "/guestbook-checked"):
+                if not self._signed_in():
+                    self._send(403, "<p>Please sign in.</p>")
+                    return
+                own = self.headers.get("Origin", "") == "http://" + self.headers.get("Host", "")
+                # The checked one keeps a post only from its own site — and
+                # answers any other with the page as it is, saying nothing.
+                if form.get("who") and form.get("note") and (path == "/guestbook" or own):
+                    state.guestbook.setdefault(path, []).append((form["who"], form["note"]))
+                self._guestbook(path)
                 return
             if path == "/settings":
                 self._settings(parse_qsl(sent, keep_blank_values=True))

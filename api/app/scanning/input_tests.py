@@ -91,7 +91,7 @@ import logging
 import re
 import secrets
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -2850,6 +2850,7 @@ def _test_form(
                 no_password=bool(no_password),
                 kept=kept,
                 valid=valid,
+                valid_fields=valid_fields,
                 refused=refused,
                 strong=strong,
                 results=results,
@@ -2955,6 +2956,7 @@ def _forgery_tests(
     results: list[dict[str, Any]],
     asked: dict[str, list[str]],
     changed_kept: frozenset[str],
+    valid_fields: Sequence[tuple[str, str]] = (),
 ) -> Iterator[RawFinding]:
     """Is the form taken when it does not come from its own page? A form that
     changes something for a signed-in visitor must be: another site can make
@@ -3028,6 +3030,13 @@ def _forgery_tests(
             )
             if part
         )
+        # A value of this submission's own, where the valid submission's was
+        # shown back: what tells a form that was acted on from one that was
+        # only answered. (A page that answers a forged request with the same
+        # page, and keeps nothing of it, was taken for one that took it.)
+        witness = _witness(fields, tokens, valid, valid_fields)
+        if witness is not None:
+            fields = [(n, witness[1] if n == witness[0] else v) for n, v in fields]
         sent = _submit(client, fresh, fields, foreign=foreign)
         if sent is None:
             why = "the request was refused by the scan's policy or went unanswered"
@@ -3043,6 +3052,17 @@ def _forgery_tests(
         else:
             o.outcome, o.why = judge(valid, probe)
             o.strong = o.outcome == ACCEPTED and strong
+            if o.outcome == ACCEPTED and witness is not None:
+                if any(witness[1] in body for body in sent.bodies):
+                    o.strong = True
+                    o.why += f"; what it sent in '{witness[0]}' is shown back, as kept"
+                else:
+                    o.outcome, o.strong = REFUSED, False
+                    o.why = (
+                        f"answered {probe.status} like the valid submission, but what it sent "
+                        f"in '{witness[0]}' is not shown back where the valid submission's "
+                        "was: it was not kept"
+                    )
         _record(results, form, o)
         outcomes.append(o)
     page_path = urlsplit(live.page).path or "/"
@@ -3107,6 +3127,40 @@ def _forgery_tests(
             "is not the application's own; and mark the session cookie SameSite=Lax."
         ),
     )
+
+
+_PLAIN_TEXT = re.compile(r"^[A-Za-z][A-Za-z0-9 ]{7,}$")
+
+
+def _witness(
+    fields: list[tuple[str, str]],
+    tokens: Iterable[str],
+    valid: _Reading,
+    valid_fields: Sequence[tuple[str, str]],
+) -> tuple[str, str] | None:
+    """(a field, the value this submission sends in it), for a field whose
+    value in the valid submission was shown back in its answer: what the
+    page is seen to keep. The value is this submission's own — the engine
+    writes a fresh text each time, and where it did not, the end of it is
+    changed to letters nobody sent before. None where no field's value came
+    back: nothing then tells kept from not."""
+    skip = set(tokens)
+    shown_back = {
+        name
+        for name, value in valid_fields
+        if name not in skip
+        and _PLAIN_TEXT.match(value)
+        and any(value in body for body in valid.bodies)
+    }
+    before = dict(valid_fields)
+    for name, value in fields:
+        if name not in shown_back or not _PLAIN_TEXT.match(value):
+            continue
+        if value == before.get(name) or any(value in body for body in valid.bodies):
+            mark = "".join(secrets.choice("abcdefghijkmnpqrstuvwxyz") for _ in range(6))
+            value = value[:-6] + mark
+        return name, value
+    return None
 
 
 def _judged(
