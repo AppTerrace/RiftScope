@@ -1290,3 +1290,105 @@ def test_what_cannot_be_asked_again_is_left_as_zap_reported_it() -> None:
     kept, not_filed = zap.reask(quiet, many)
     assert len(not_filed) == zap.MAX_TIMING_CLAIMS and len(kept) == 2
     assert len(quiet.sent) == zap.MAX_TIMING_CLAIMS * zap.TIMING_REQUESTS
+
+
+# ── Words and digits that say nothing about what they are ────────────────────
+
+
+def _passive(ref: str, name: str, risk: str, confidence: str, places: list[tuple[str, str]]):
+    """A passive alert that fired at ``places``: (address, content type)."""
+    return {
+        "pluginid": ref,
+        "alertRef": ref,
+        "name": name,
+        "riskcode": risk,
+        "confidence": confidence,
+        "desc": "<p>…</p>",
+        "cweid": "550" if ref == "90022" else "1295" if ref == "10023" else "497",
+        "instances": [
+            {
+                "uri": uri,
+                "method": "GET",
+                "evidence": "HTTP/1.1 500 Internal Server Error",
+                "request-header": f"GET {uri} HTTP/1.1\r\nHost: app.example\r\n",
+                "response-header": f"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n" if kind else "",
+            }
+            for uri, kind in places
+        ],
+    }
+
+
+def _one_site(*alerts: dict) -> str:
+    return json.dumps({"site": [{"@name": "https://app.example", "alerts": list(alerts)}]})
+
+
+def test_error_words_in_a_text_document_are_noted_and_on_a_page_filed() -> None:
+    readme = ("https://app.example/README.md", "text/markdown; charset=utf-8")
+    page = ("https://app.example/orders?id=x", "text/html; charset=utf-8")
+
+    # A document alone: the words are the document's own.
+    report = _one_site(_passive("90022", "Application Error Disclosure", "2", "2", [readme]))
+    assert zap.parse_report(report, "https://app.example") == []
+    assert zap.noted(report, "https://app.example") == ["Application Error Disclosure (1)"]
+
+    # A page of the application: filed, as before.
+    report = _one_site(_passive("90022", "Application Error Disclosure", "2", "2", [page]))
+    (finding,) = zap.parse_report(report, "https://app.example")
+    assert finding.title == "Application Error Disclosure"
+    assert finding.endpoint == "/orders?id=x"
+    assert zap.noted(report, "https://app.example") == []
+
+    # Both: filed for the page, and the document is neither its address nor
+    # its evidence.
+    report = _one_site(
+        _passive("10023", "Information Disclosure - Debug Error Messages", "1", "2", [readme, page])
+    )
+    (finding,) = zap.parse_report(report, "https://app.example")
+    assert finding.endpoint == "/orders?id=x"
+    assert "README" not in finding.evidence
+    assert zap.noted(report, "https://app.example") == [
+        "Information Disclosure - Debug Error Messages (1)"
+    ]
+
+
+def test_a_document_is_told_by_its_type_and_only_then_by_its_name() -> None:
+    # A route that ends in .md and answers with a page is a page.
+    named = _passive(
+        "90022",
+        "Application Error Disclosure",
+        "2",
+        "2",
+        [("https://app.example/x.md", "text/html")],
+    )
+    assert len(zap.parse_report(_one_site(named), "https://app.example")) == 1
+    # A report that kept no headers: the ending of the path is all there is.
+    bare = _passive(
+        "90022",
+        "Application Error Disclosure",
+        "2",
+        "2",
+        [("https://app.example/CHANGELOG.txt", "")],
+    )
+    assert zap.parse_report(_one_site(bare), "https://app.example") == []
+    # Another rule is not touched by any of this.
+    other = _passive(
+        "10021",
+        "X-Content-Type-Options Header Missing",
+        "1",
+        "2",
+        [("https://app.example/README.md", "text/markdown")],
+    )
+    assert len(zap.parse_report(_one_site(other), "https://app.example")) == 1
+
+
+def test_digits_that_could_be_a_date_are_noted_not_filed() -> None:
+    stamp = _passive(
+        "10096",
+        "Timestamp Disclosure - Unix",
+        "1",
+        "1",
+        [("https://app.example/a", "text/html"), ("https://app.example/b", "text/html")],
+    )
+    report = _one_site(stamp)
+    assert zap.parse_report(report, "https://app.example") == []
+    assert zap.noted(report, "https://app.example") == ["Timestamp Disclosure - Unix (2)"]
