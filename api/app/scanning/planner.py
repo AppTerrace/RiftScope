@@ -966,11 +966,11 @@ def build_plan(
             "string argument, and the answer read for a database error or a stack trace. "
             "Queries only — never a mutation — "
             + (
-                "by GET, or by POST where the endpoint takes nothing else (this scan is "
-                "authorized for it)"
+                "by POST where the endpoint takes one, as an application's own pages ask "
+                "(this scan is authorized for it), else by GET"
                 if destructive
-                else "and by GET only: an endpoint that takes only POST is reported as not "
-                "looked at"
+                else "and by GET only: an endpoint that takes only POST, or whose fields "
+                "answer nothing but an error to a GET, is reported as not tested"
             )
         )
     if run_inputs:

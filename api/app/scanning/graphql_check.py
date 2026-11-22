@@ -133,6 +133,14 @@ def _answers_graphql(data: Any) -> bool:
     )
 
 
+def _only_an_error(data: Any) -> bool:
+    """Whether an answer to a query holds errors and nothing of the field."""
+    if not isinstance(data, dict) or not data.get("errors"):
+        return False
+    inner = data.get("data")
+    return inner is None or (isinstance(inner, dict) and all(v is None for v in inner.values()))
+
+
 def _find(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> _Endpoint | None:
     """The first of the usual paths that answers a GraphQL question."""
     from app.scanning import checks
@@ -144,6 +152,14 @@ def _find(client: ScopedHttpClient, base_url: str, ctx: CheckContext) -> _Endpoi
         endpoint = _Endpoint(client, origin + path, by_post=False)
         resp, data = endpoint.ask("{__typename}")
         if _answers_graphql(data):
+            if may_post:
+                # An application's own pages ask by POST, and an endpoint that
+                # answers a GET need not run its fields for one: where the run
+                # may send a POST, the fields are asked as the pages ask them.
+                posted = _Endpoint(client, origin + path, by_post=True)
+                _resp, again = posted.ask("{__typename}")
+                if _answers_graphql(again):
+                    return posted
             return endpoint
         if resp is not None and checks._refuses_get_graphql(resp, path):
             post_only.append(path)
@@ -523,13 +539,16 @@ def check_graphql(
             f"{resp.status if resp is not None else '?'}; the answer holds the schema.",
         )
     traced = False
+    asked = refused = 0
     for field in fields[:MAX_FIELDS]:
         wanted = [a for a in field.strings if not only or f"{field.name}.{a}" in only]
         if not wanted:
             continue
-        plain_resp, _plain = endpoint.ask(field.query())
+        plain_resp, plain = endpoint.ask(field.query())
         if plain_resp is None:
             continue
+        asked += 1
+        refused += _only_an_error(plain)
         plain_text = plain_resp.text or ""
         for arg in wanted:
             probed, _data = endpoint.ask(field.query(**{arg: _PROBE}))
@@ -596,6 +615,16 @@ def check_graphql(
                         f"{probed.status}:\n{text[start : start + 300]}"
                     ),
                 )
+    if not endpoint.by_post and asked > 1 and refused == asked:
+        # Every field answered an ordinary value with an error: what a quote
+        # did to it says nothing. An endpoint whose fields run for a POST only
+        # looks like this, and so the check is not clean for it.
+        ctx.gaps.append(
+            f"the fields of the GraphQL endpoint at {path} answer an error to an ordinary "
+            f"query sent by GET ({asked} of {asked} asked): they were not tested. The "
+            "application's own pages may ask by POST, which is not sent without the "
+            "destructive authorization"
+        )
     if endpoint.by_post and (not only or "batching" in only):
         batch = endpoint.send([{"query": "{__typename}"}, {"query": "{__typename}"}])
         answers = _json(batch)

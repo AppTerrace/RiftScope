@@ -95,7 +95,11 @@ class Endpoint:
         introspection: bool = True,
         batching: bool = True,
         modern: bool = False,
+        fields_by: str = "",
     ):
+        # ``fields_by="POST"``: the endpoint answers a GET, and its fields run
+        # for a POST only — a resolver that reads the request's JSON body.
+        self.fields_by = fields_by
         # ``modern``: the wording of graphql-js 17 and graphql-core 3.3
         # (single quotes, an argument written as 'Query.user(name:)').
         self.modern = modern
@@ -212,6 +216,14 @@ class Endpoint:
             self.asked.append(("GET", query))
             if self.by == "POST":
                 return 405, {"Allow": "POST", **json_type}, '{"errors":[{"message":"POST only"}]}'
+            field = re.match(r"\{ (\w+)[ (]", query)
+            special = "__schema" in query or query.replace(" ", "") == "{__typename}"
+            if self.fields_by == "POST" and field and not special:
+                refused = {
+                    "errors": [{"message": "400 Bad Request"}],
+                    "data": {field.group(1): None},
+                }
+                return 200, json_type, json.dumps(refused)
             return 200, json_type, json.dumps(self._answer(query))
         sent = json.loads(body or b"{}")
         if isinstance(sent, list):
@@ -290,6 +302,35 @@ def test_with_the_authorization_it_is_asked_by_post_and_about_batching() -> None
 
     quiet = Endpoint(by="POST", batching=False)
     assert "batching" not in {f.param for f in _run(quiet, destructive=True)[0]}
+
+
+def test_fields_that_run_for_a_post_only_are_said_to_be_untested_or_asked_by_post() -> None:
+    """An endpoint that answers a GET and runs its fields for a POST alone."""
+    endpoint = Endpoint(fields_by="POST")
+    found, _client, ctx = _run(endpoint)
+    # Without the authorization nothing is found there — and the run says so:
+    # an error to every ordinary query is not a clean result.
+    assert found == []
+    assert {how for how, _q in endpoint.asked} == {"GET"}
+    (gap,) = ctx.gaps
+    assert "answer an error to an ordinary query sent by GET (4 of 4 asked)" in gap
+    assert "/api/graphql" in gap and "were not tested" in gap
+
+    # With it, the fields are asked as the application's pages ask them.
+    endpoint = Endpoint(fields_by="POST")
+    found, client, ctx = _run(endpoint, destructive=True)
+    assert {f.param for f in found} == {"introspection", "user.name", "errors", "batching"}
+    assert ctx.gaps == []
+    assert {"user", "search", "item", "status"} == {
+        m.group(1)
+        for how, q in endpoint.asked
+        if how == "POST" and (m := re.match(r"\{ (\w+)\(", q))
+    }
+    assert client.request_count <= gql.request_bound(len(GRAPHQL_PATHS))
+
+    # The sound twin: fields that answer a GET are tested by GET, with no gap.
+    found, _client, ctx = _run(Endpoint())
+    assert {f.param for f in found} == {"user.name", "errors"} and ctx.gaps == []
 
 
 @pytest.mark.parametrize("modern", [False, True])
