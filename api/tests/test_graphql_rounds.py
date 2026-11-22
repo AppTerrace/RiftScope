@@ -211,9 +211,39 @@ def test_a_round_asks_a_graphql_api_as_its_pages_do(
         assert not any("createPaste" in q for q in queries)
         assert done["requests_made"] <= plan["estimated_requests"]
 
+        # The round says which families it was made of, also where two share
+        # a check: chosen with a reconnaissance, both are named.
+        assert [f["key"] for f in _open(c, target.id)["rounds"][-1]["families"]] == [
+            "graphql_fields"
+        ]
+
         # Taken to its end: not offered again.
         again = _family(_open(c, target.id), "graphql_fields")
         assert (again["tries"], again["done"], again["suggested"]) == (1, True, False)
+
+
+def test_a_reconnaissance_with_both_keys_that_asked_by_post_counts_as_the_round(
+    client, make_user, login, make_project, db, quick
+) -> None:
+    with serving() as api:
+        target = _target(db, make_project, api.port)
+        c = login(make_user(Role.LEAD))
+        _first_round(c, target.id)
+        doc = _open(c, target.id)
+        r = c.post(
+            f"/api/pentests/{doc['id']}/rounds", json={"families": ["recon", "graphql_fields"]}
+        )
+        assert r.status_code in (200, 201), r.text
+        waiting = r.json()["rounds"][-1]
+        # Both are named, though they share the check.
+        assert [f["key"] for f in waiting["families"]] == ["recon", "graphql_fields"]
+        assert waiting["destructive"] is True
+        assert c.post(f"/api/scans/{waiting['scan_id']}/approve", json={}).status_code == 200
+        done = _finished(c, waiting["scan_id"])
+        assert done["status"] == "completed" and done["engines"]["graphql"]["asked_by"] == "POST"
+        assert {"pastes.filter", "batching"} <= set(_findings(c, target))
+        again = _family(_open(c, target.id), "graphql_fields")
+        assert (again["done"], again["suggested"]) == (True, False)
 
 
 def test_the_same_api_without_its_weaknesses_is_asked_and_nothing_is_filed(
