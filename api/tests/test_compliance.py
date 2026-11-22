@@ -584,8 +584,10 @@ def test_a_periodic_test_is_due_under_provisions_a_report_can_name() -> None:
         (BI, "PADG 24/2024 Ps. 29"),
         (BI, "PBI 23/6/2021 Ps. 71"),
         (BI, "PBI 23/7/2021 Ps. 88"),
+        (BI, "PADG 32/2025 Ps. 169(1)"),
     ]
     assert "penetration test" in duties[0]["title"]
+    assert "end to end" in duties[-1]["title"]
     assert "sedikitnya setahun sekali" in compliance.testing_duties((BI,), "id")[1]["title"]
     assert compliance.testing_duties(compliance.DEFAULT_FRAMEWORKS) == []
 

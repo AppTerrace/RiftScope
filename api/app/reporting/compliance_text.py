@@ -180,6 +180,11 @@ TITLES_ID: dict[str, dict[str, str]] = {
         "PBI 23/7/2021 Ps. 88": "Penyelenggara infrastruktur sistem pembayaran menjalani "
         "pengujian keamanan (penetration test) secara menyeluruh oleh auditor TI independen "
         "eksternal yang terdaftar, sedikitnya setahun sekali",
+        "PADG 32/2025 Ps. 169(1)": "Penyedia jasa pembayaran dengan paket aktivitas 1 atau 2 "
+        "menjalani audit teknologi informasi, dan pengujian keamanan (penetration test) "
+        "secara menyeluruh (end-to-end), oleh auditor eksternal yang terdaftar di otoritas "
+        "atau SRO; laporan pengujian disampaikan kepada Bank Indonesia paling lambat sepuluh "
+        "hari kerja setelah selesai (Ps. 206)",
         "SNAP 1.0.2 §2.1.10": "API pembayaran diakses melalui TLS 1.3 (kelonggaran TLS 1.2 "
         "dengan cipher suite yang ditentukan berakhir 30 Juni 2026)",
         "SNAP 1.0.2 §2.1.5": "Access token diminta dengan permintaan bertanda tangan "
