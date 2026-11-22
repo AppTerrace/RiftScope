@@ -31,7 +31,7 @@ These hold in every phase of the build:
 | Frontend  | React + Vite + TypeScript + Tailwind v4 + Radix   |
 | Backend   | Python FastAPI, SQLAlchemy 2, Alembic             |
 | Database  | PostgreSQL 16                                     |
-| Scan      | Baseline engine + Nuclei / ZAP adapters, egress proxy; static APK analysis |
+| Scan      | Baseline engine + Nuclei / ZAP adapters, egress proxy; static APK and IPA analysis |
 | Packaging | Docker Compose                                    |
 
 ## Quick start (Docker)
@@ -758,7 +758,8 @@ approved scan, a schedule) is checked again when it starts.
   hour without a new piece (`api/app/staging.py`). Each of those endpoints
   still takes the file as one request.
 - **Mobile app targets (APK analysis)** *(done)*: an Android app is a target
-  of its project, like a web app or an API. In a project's **Add targets**,
+  of its project, like a web app or an API. (An iOS app is added the same
+  way from its IPA: see **iOS apps** under Build phases.) In a project's **Add targets**,
   choose the type **Mobile app** and upload the APK (`targets:manage`): the
   app becomes a target named after its package and is analysed statically on
   the spot (`api/app/apk/`). Later builds are uploaded on the app's own page
@@ -1537,9 +1538,498 @@ approved scan, a schedule) is checked again when it starts.
     from ZAP's documentation, and the tests put a script in ZAP's place.
     The check that runs the image's own ZAP with an active plan against a
     small vulnerable server is `.github/smoke-zap`.
-  - **Not built** of what was planned here: ZAP's report with the full
-    request and answer of each alert (the plain report is read, with what
-    ZAP sent), and a count of ZAP's requests from its own statistics.
+  - **Not built** of what was planned here: a count of ZAP's requests from
+    its own statistics. (ZAP's fuller report, with the request and answer of
+    each alert, is read since *Proof*, below.)
+  - **What the real ZAP showed** (2.17.0, run outside CI): the plan and the
+    vetted policy are accepted and behave as described here. It also prints
+    each request it could not make twice — where it happened and in the
+    summary that ends its plan — and both lines had been counted, so that one
+    failed address read as two. They are counted once now.
+
+- **Proof** *(done)*: a finding's evidence was a few lines its check wrote.
+  A client's own tester needs what was sent and what came back — to see the
+  finding, and to send it again. Each finding now keeps the request and the
+  answer that showed it (`api/app/scanning/exchanges.py`,
+  `finding_exchanges`).
+  - **What is kept**: up to three exchanges a finding — the one that showed
+    the weakness, and where a check compares, what it was compared with —
+    each saying which account sent it. A check names its proof where the
+    order of its requests would not (the access matrix: what the other
+    account was answered, and the owner's own page). Where a check names
+    none, the run attaches the last request that check made at the finding's
+    address, or the page of the run's own cache it read, and says that this
+    is what it is (*the check's last request here*), not proof by name.
+  - **Masked before it is stored**, never after:
+    - headers that carry a session (`Authorization`, `Cookie`, `Set-Cookie`,
+      key headers) are masked whatever they hold — a cookie's name and a
+      scheme stay, since a replay needs to know which;
+    - everything else passes the two passes evidence passes: the client's
+      mask and the shared redactor. The client's mask is every account's
+      secrets — a scan's findings were masked with the scan's own session
+      only until now, though a check may ask as another account — as they
+      were when the request was sent *and* as they are at the end of the
+      run: a session renewed since is no longer in the mask, and was in the
+      answers of its time;
+    - the mask now also holds the parts of a stated secret that are secrets
+      by themselves (the token in `Bearer <token>`), as the mask for model
+      input already did;
+    - an address and a form body are masked a pair at a time, so that one
+      `token=` does not cost every parameter after it.
+    A test seeds each account's session into the address, a header, the body
+    and the answer of a request sent as it, and fails if one is stored.
+  - **Cut to size**: a request body to 8 KiB, an answer to 16 KiB (around
+    what matched, where the check says what did), headers to 4 KiB, and
+    24 MiB a scan. The newest scan's proof replaces an older one's; nothing
+    accumulates.
+  - **A retest keeps its own**, beside the scan's: what it asked at the
+    finding's address and what it was answered, whichever way it came out. A
+    finding closed as fixed has a before and an after.
+  - **ZAP's findings** carry the request ZAP sent and the answer it got: its
+    report is now the one that holds them (`traditional-json-plus`), tried
+    against ZAP 2.17.0.
+  - **Screenshots** (`finding_screenshots`; a project's *Keep screenshots*,
+    **off unless switched on**): where the scan's browser witnessed a
+    finding — a page refusing a value the server then took, a script seen to
+    run — it hands back one JPEG of the page (300 KiB at most; nothing is
+    asked of the target for it). Password fields, and any text equal to a
+    secret of the run, are blanked in the page first. That is best effort: a
+    picture cannot be masked the way text is, and a page may show a name or
+    an address — which is why a manager has to ask for them, and the switch
+    says so.
+  - **Where it shows**: on the finding (**Proof**: request, answer, a `curl`
+    line with the session left masked for whoever replays it, a HAR file,
+    the screenshot; `GET /api/findings/{id}/proof`, `…/proof.har`,
+    `…/screenshot`), and per finding in the technical report — PDF and Word
+    print the request and the answer cut to what a page holds, JSON carries
+    all that was kept. SARIF stays without evidence. No model is shown any
+    of it.
+  - **Not built** of what was planned here: the request and answer for a
+    finding of Nuclei's at the scan that found it (Nuclei runs with its raw
+    output off in a scan — an answer can be megabytes — so only its retest
+    keeps both, as text, as before); and a screenshot of a form its script
+    sent.
+
+- **Objects of another account** *(done)*: the access matrix asks for
+  pages. An API has objects under a function (`GET /orders/{id}`), and what
+  goes wrong most in one is that the function checks who is asking and not
+  whose object it is — the first entry of the OWASP API Top 10. The same
+  question is now asked of a target's approved functions
+  (`api/app/scanning/api_objects.py`).
+  - **Reading** (GET only, no key needed; part of the `access_matrix` check
+    when the scan has approved functions): for a function whose path names an
+    object, an object of one account is found — in what the function's list
+    shows that account, by the field that says whose each entry is, or by
+    being in its list and in no other's; or, where the placeholder names the
+    account itself (`/users/{username}`), by the account's own user name. It
+    is read as its owner, twice, and then as the accounts of the same rank
+    and below and as nobody. The same object served is the finding: *object
+    of one account served to another* (CWE-639), *of a higher account to a
+    lower one* (CWE-862), *without a session* (CWE-306). An object that is
+    the asker's too (it is in their list, and nothing there says it is
+    another's) is not asked for; one that is served to everyone and that
+    nothing says is anyone's is not a finding.
+  - **Writing** (both keys; part of the class *API access control*): for a
+    function that writes to an object (PUT, PATCH), another account sends
+    the owner's object **its own values** — what that other account's own
+    object holds. The plan first had this as "the owner's own values, so
+    that nothing changes"; that is not safe: a function that applies a write
+    to *whoever is asking* would then write the owner's values into the
+    asker's object. With the asker's own values, a function that checks
+    refuses and nothing has changed; one that writes to the caller's own has
+    written what was there; only one that writes to the object named in the
+    address has written — and then the owner's object reads differently,
+    which is the proof, and it is sent back what it held, as its owner.
+    Where no approved function reads what the function writes, it is not
+    sent: what cannot be read back can be neither shown nor put back.
+  - **A function that sets a password** is sent, for one account, by another
+    with the other's own password. If the first account then no longer signs
+    in with its own, any account can take over any other (Critical); its
+    password is set back and it is signed in again to see that it holds. If
+    that fails, the run and the finding say in capitals that an account now
+    has another's password. Only for accounts the scan signs in itself with
+    a form or a JSON login, whose passwords differ.
+  - **A DELETE** was never sent. It is now sent as another account — and
+    only for an object this run made itself, as its owner, by an approved
+    POST of the collection. Refused, the object is removed by the one who
+    made it. Nothing that was there before is removed, and where no function
+    makes such an object the DELETE is not sent and the class says so.
+  - **Findings** name the function, the accounts by their labels and the
+    fields of the object — no value of one. What is read, written and
+    removed at one function are three findings (the method is in what each
+    is filed under). Each keeps its proof: what the other account was
+    answered, and the owner's own.
+  - **In a plan**: the accounts are named, the functions that will be written
+    to as another are listed, and the plan says in words what is sent, what
+    is put back and what may be left wrong if putting back fails. A plan is
+    for the accounts it was made with here too: add or change one and it is
+    planned again. With one account the functions are still read as nobody,
+    and the class says that nothing was written for want of a second.
+  - **In a pentest**: a round is scoped to no function, so the account
+    checks of its reconnaissance are handed the target's approved functions
+    themselves — to read their objects as another account, and nothing else:
+    no other check of the round is run on them and no class attacks them
+    that the round did not choose.
+  - **Bounds**: twelve functions read as another, six written to, three
+    askers; the class's estimate allows for all of it.
+  - **Not built**: an object named in a body rather than in the address; an
+    object no approved function lists and that is not the account itself;
+    and a write whose effect cannot be read back.
+
+- **What a sign-in gives away, and a property nobody offered** *(done)*:
+  four tests an earlier phase named and left unbuilt. Three are part of the
+  class *brute force* and one of *API access control*; all need both keys.
+  - **User names told apart** (CWE-204). The target's own sign-in — the form
+    or JSON login the scan signs in with itself — is sent a wrong password
+    for a user name that does not exist and for an account of the target,
+    three times each, turn about. Answered alike within each and differently
+    between them (status, where it leads, or its text with the name taken
+    out), it tells an attacker which names exist. The account is the
+    lowest-ranked further account, or the scan's own where there is none —
+    the plan says which, in capitals when it is the scan's own. It is then
+    signed in once, properly: a lock after three wrong passwords is found,
+    and said in capitals. Time alone (three measurements) is filed as a Low
+    lead for a person, never as the finding.
+  - **One-time codes without a limit** (CWE-307), for a login whose code is
+    a step of its own: a second session of that account signs in up to the
+    code and sends ten codes that are not the right one — nor the one
+    before or after it. All refused and the right one then still taken,
+    nothing counts the attempts. A step that ends the login, answers 429 or
+    stops taking the right code has a limit. A made-up code that is *taken*
+    is its own, Critical, finding (CWE-304).
+  - **A password reset that tells accounts apart** (CWE-204): one test, and
+    off unless the target's scan settings name the reset form, the field
+    the account goes in, and an account whose mailbox the tester owns. The
+    form is sent twice — a name that does not exist, then that account — and
+    the answers compared. **One reset mail is sent**, to that account; the
+    plan says so and the scan reads no mail. Everything else about a reset
+    (the token, the link, how long it lives) is in the mail, and a person's.
+  - **A property the specification does not offer** (CWE-915), in two
+    rounds so that the plan names every property that is sent. A scan that
+    only reads (the access matrix check, on approved functions) reads one
+    object under each function that writes to an object and keeps, with the
+    scan, the properties it shows that the write's specification does not
+    offer — names, no value — and which of them it would leave alone and
+    why. A later plan with both keys lists up to three of them for up to
+    six functions and sends only those: as the lowest-ranked further
+    account, for an object of its own, one property at a time — a boolean
+    that is off turned on, a number raised by one, a marker added to a text
+    — reads the object, sends the property back what it held, and reads
+    once more. A property that took the change and took it back is the
+    caller's to set. For that moment the account holds what it was given;
+    if it could not be taken back the run and the finding say so first.
+  - **Never changed**: what says whose the object is (an id, an owner, a
+    tenant), a secret, a time, a counter, a switch that could shut the
+    account out (active, locked, verified), a boolean that is already on,
+    and a text of one word — a role or a state, of which the test knows no
+    other value. Those are named in the note for a person to try.
+  - **Also fixed**: the default-password check kept only the scan's own user
+    name out of what it guessed at; it now keeps every account's of the
+    target out.
+  - **Bounds**: 48 requests for the sign-in tests of one run, 90 for the
+    properties; both are in the class's estimate.
+  - **Not built**: enumeration through registration; a sign-in or reset form
+    the target was not set up with (found on a page); the reset token and
+    link; lock-out that begins after more than three wrong passwords or ten
+    codes; a property sent to a function that *creates* (what it made could
+    not be taken back); a property no object shows; the same for HTML forms,
+    which show no object to compare.
+
+- **A page built by script, opened signed in** *(done)*: a browser login
+  took the target's cookies and the bearer token its pages sent, and the
+  scan's own requests were signed in. The scan's browser was not: an
+  application that keeps its token in the page's storage and looks there
+  first showed the crawl its sign-in link and nothing behind it.
+  - **The login browser hands over the page's storage** — `localStorage`
+    and `sessionStorage` of the page the login ended on, only where that
+    page's origin is the target's own (scheme, host and port): forty entries,
+    16 KiB each, 128 KiB in all. What is over the limits is left and counted.
+  - **The session keeps it** beside its cookies, in memory for the run, and
+    counts it among its secrets: each value, and each text without a space
+    inside a value that is a JSON document, is masked in the request log,
+    in findings, in screenshots and before any model, as a cookie is. It is
+    not written to the database.
+  - **The scan's browser is given it**: a page of the target's origin is set
+    each entry it does not hold, before its own scripts run. A page that
+    renewed its token keeps the one it has. After the scan signs in again,
+    the next page opened is given the new entries over the old.
+  - The same browser reads script rules and script-sent forms for the input
+    tests, so those see the signed-in page too.
+  - **It sends nothing new**: the same GETs, now answered signed in.
+  - **Where the login is tested**, the result says how many entries were
+    kept, that a login ended on a page that is not the target's, and that
+    the application has an IndexedDB database.
+  - **Not built**: a session kept in IndexedDB (some identity libraries) —
+    said where the login is tested; storage of a further account's login
+    (the browser is the scan's own account's); cookies renewed in the
+    browser's own jar after a new sign-in (its requests are made by the
+    scan's client, which carries the new ones).
+
+- **Flows** *(done)*: the business-logic part of a pentest was a person's
+  in full — whether the last step of a purchase can be had without the one
+  before it, whether a coupon is taken twice, whether the price the first
+  step set is still the price at the last. No single request shows that. A
+  recorded flow, run again with one thing wrong each time, does.
+  - **Record.** A flow is recorded once in Chrome (DevTools → Recorder →
+    export as JSON) and uploaded to a target (**Target → Flows**). It is read
+    as a recorded login is: plain steps only, a step that runs script refuses
+    the file, every address the target's own. What was typed is kept — it is
+    the test's data, a test card included — but for a field named for a
+    password, which is filled from the target's login.
+  - **Learn** (both keys). A scan's browser, signed in, walks the flow once.
+    Every request its pages make is asked of the scan's client first and
+    sent for it, to the target's own origin only; one that changes something
+    is sent, which is what walking means — **what the flow makes is made,
+    once, and stays**, and the plan says so. What is kept is the *chain*:
+    the requests that change something, and the reads a later one takes a
+    value from. A value an earlier answer gave — a form's token, the number
+    of the order — is kept as where it came from, not as what it was.
+  - **Review.** A person reads the chain and marks what the tests may rest
+    on: which request must not be left out, which may happen only once,
+    which number an earlier step settled, and a few words the flow's end
+    shows when it went through. Nothing is guessed where nothing is marked.
+    Approving it is a signed-in person's, never a token's; learning it
+    again or saying something else of it takes the approval back.
+  - **Test** (both keys). The engine repeats the chain itself, with the
+    values each run's own answers give it, and one thing wrong: a marked
+    step **left out** (CWE-841), a once-only step **sent twice** (CWE-837),
+    a settled number sent **lowered, as zero and negative** (CWE-472), and a
+    once-only step sent **twice at the same instant** (CWE-362). First the
+    flow is run unchanged; where that does not end in what the reviewer
+    called success, the flow is one the engine cannot repeat, and it says
+    so and tests nothing.
+  - **What counts.** A step left out, or a value changed, is a finding when
+    the flow still shows its success — and, for a value, when its end shows
+    other figures than unchanged: a server that sets the value aside is not
+    reported. A step sent twice is a finding when the page it leads to
+    shows other figures after the second than after the first; sent at the
+    same instant, when it shows other figures than after one alone — and
+    not judged where the page did not start from what it started from when
+    the flow ran clean.
+  - **The plan lists every request of every test**, in order, and a run
+    sends those and no others (beside the looks the scan's client takes in
+    every scan at where a redirect leads). A flow reviewed again after its
+    plan was made is not what the plan was for: that scan sends nothing.
+  - **The pair** is the one place a scan sends faster than its rate: the two
+    are vetted, counted and logged as two requests, and the scan waits two
+    intervals before they leave together. Three pairs a scan.
+  - **What cannot be put back.** A flow that places an order places one each
+    time it runs: the plan says how often, in capitals, and nothing of it is
+    taken back. A run that does not go through — a sound shop refusing the
+    order that was not paid — is brought to its end as recorded, so that no
+    basket or unpaid order is left half done; where that fails, the run says
+    so in capitals and stops testing.
+  - **Bounds**: eight requests that change something in a flow, one flow a
+    scan, sixty such requests in a scan's tests; what does not fit is named
+    in the plan as left out.
+  - **Not built**: reordering steps; a flow whose requests carry something a
+    page's script computes (a signature, a nonce) — the control run fails
+    and says so; a body that is a file or another format; a value that is
+    not a number; a limit of more than one use; flows across two accounts
+    (an approver and a requester); flows in a pentest's rounds — a flow is a
+    scan a person starts.
+
+- **Indonesian regulators' rules** *(done)*: a finding could be mapped to
+  PCI DSS, ISO 27001 and OWASP ASVS / MASVS. A bank's auditor asks about
+  OJK's rules, a payment provider's about Bank Indonesia's, and both about
+  the personal data protection law.
+  - **Three frameworks join the catalog** (`api/app/compliance.py`): OJK's
+    rules for commercial banks (POJK 11/POJK.03/2022, SEOJK 29/SEOJK.03/2022,
+    POJK 21/2023), Bank Indonesia's for the payment system (PBI 2/2024, PADG
+    24/2024, PBI 23/6 and 23/7/PBI/2021, and the national open payment API
+    standard SNAP v1.0.2), and UU 27/2022. **Each control is cited by the
+    article, section or annex it was read in** — in the regulator's own
+    published text, on 21 November 2026 — and each framework says which
+    instruments those are and where they are published. Titles are our own
+    words, in English and in Bahasa Indonesia.
+  - **By weakness class, coarsely — because the rules are coarse.** They say
+    that code must be written securely, access managed, data protected and
+    testing done; not what a test must find. A flaw in how an application
+    was written bears on the duty to code securely, whatever the flaw. The
+    data protection law is suggested only for a finding classed as exposing
+    personal data. Five provisions are in the catalog and suggested for no
+    class, because whether they apply depends on what the application is:
+    two factors for a financial transaction, SNAP's three sections (a
+    payment API), and unlawful processing.
+  - **A project chooses its frameworks** (Project → Compliance): a bank is
+    not a payment provider, and a mapping to rules that do not bind the
+    client is noise. A project that chooses nothing is held to the four the
+    catalog always carried, so nothing changes for it. The Compliance agent
+    is shown the chosen frameworks' controls and no other's, and a control
+    of another framework that a model names is dropped.
+  - **Reports** list what was mapped among the chosen frameworks, titled in
+    the report's language — the 82 controls that were there before now have
+    Bahasa titles too. The technical report says under which provisions a
+    periodic security test is due (for a bank, POJK 11/2022 Ps. 24 and
+    SEOJK 29/2022 VII; for a payment provider, PADG 24/2024 Ps. 29 and the
+    yearly test by a registered independent auditor of PBI 23/6 Ps. 71 and
+    23/7 Ps. 88), with where the rules were read.
+  - **For a bank, an annex in OJK's reporting format** (PADK OJK 1/2026,
+    Format 3.2.14): scope, purpose and method; findings with their
+    criticality and follow-up status; supporting information. A draft to
+    lift into the yearly report: what only the bank knows — whether an asset
+    is development or production, what a finding means for the continuity
+    of its business — is marked for the bank to state.
+  - **It sends nothing.**
+  - **Not legal advice**, and the catalog says so: have someone who holds
+    the regulations read it before an assessment relies on it. Which of the
+    2021 payment regulations' provisions survive PBI 10/2025 (in force since
+    31 March 2026) was not settled by reading them; they are cited as "in
+    force as far as not in conflict".
+  - **Not mapped**: PP 33/2026 implementing the data protection law (not in
+    force until 16 January 2027), POJK 34/2025 for rural banks (from
+    mid-December 2026), and the rules for non-bank institutions, lending
+    platforms and digital-asset traders. The annex is in the HTML and PDF
+    technical report, not in the DOCX.
+
+- **Audit pack** *(done)*: an auditor asks five things of a security test —
+  was it authorized, who decided each step and when, what was tested, what
+  was found, and what became of it. Every answer was in the database, and
+  nowhere a person could be handed.
+  - **One zip per project** (`GET /api/projects/{id}/audit-pack.zip`, in
+    English or Bahasa Indonesia; Project → Reports → Audit pack):
+    `01-authorization` — the Rules of Engagement as uploaded, who signed and
+    uploaded it, the window, each grant, every change to the project;
+    `02-targets` — how ownership was verified, every attempt, the letter,
+    and the login by kind and account labels; `03-scans` — each scan's plan
+    as approved, who asked for it, who approved or rejected it and when,
+    what ran and what it could not do, pentests, and AI proposals with who
+    reviewed each; `04-coverage` — the coverage matrix and each mark a
+    person made; `05-findings` — the tracker, and each finding with its
+    history from the audit log and the request and answer kept as its
+    proof; `06-reports` — the newest report of each kind, as generated;
+    `07-audit-log` — the project's audit entries with their hashes.
+  - **A manifest** lists every file with its SHA-256 and says whether the
+    audit chain verified when the pack was made; `index.html` (and a PDF
+    where the renderer is installed) says the same for a person.
+  - **Making one is audited**, with the hash of its manifest: a pack shown
+    later can be told from one that was changed.
+  - **Built when asked for, not stored**: with documents and proof it can be
+    large, and a stored copy would go stale.
+  - **No stored secret is in it**: a target's login is its kind and its
+    accounts' labels; evidence and proof are as stored, masked.
+  - **Who may have it**: whoever may generate reports *and* read the audit
+    log, under the reports key — it carries the project's audit entries.
+  - **It sends nothing.**
+  - **A limit, said in the pack too**: the audit chain is one chain for the
+    installation. A project's entries are part of it and cannot be verified
+    alone; the pack carries each entry's hashes and the result of verifying
+    the whole chain at that moment.
+  - **Not built**: a signature over the pack (the manifest's hash in the
+    audit log is what vouches for it); request logs of scans (they are
+    large, and kept with the scan).
+
+- **iOS apps** *(done)*: a mobile app target was an Android app. A bank
+  ships two apps, and the other one was not looked at.
+  - **An IPA is analysed as an APK is** (`api/app/ipa/`): uploaded to the
+    same place (Add targets → Mobile app, or the app's own page), read from
+    its file within the same bounds, never installed or run, and it sends
+    nothing. The app becomes a target addressed `ios://<bundle id>`: an
+    Android app and an iOS app of one name are two targets, and a build of
+    one is refused on the other. Its findings are stored, tracked build to
+    build and reported like an APK's.
+  - **What is read**: `Info.plist`; `embedded.mobileprovision`; the
+    executable's Mach-O header, load commands and the entitlements in its
+    signature (a fat file by its ARM slice); every other file of the bundle
+    for credentials and addresses, with the scanners the APK analysis uses;
+    the frameworks bundled, with their versions.
+  - **Thirteen rules in six checks**, each with its CWE, its OWASP Mobile
+    Top 10 (2024) category and its MASVS control: App Transport Security
+    switched off, for web views, per domain, or with an old TLS version;
+    a custom URL scheme; the Documents folder shared; an iOS version Apple
+    no longer updates; a build that can be debugged (`get-task-allow`) or
+    signed with a development profile; an executable that is not
+    position-independent, has an executable stack or no stack canaries;
+    credentials in the bundle. A domain that is one of the project's own
+    targets is rated higher than a third party's.
+  - **Advice in the report's language**: each rule has its first step, its
+    fix and the command that checks the next build, in English and Bahasa
+    Indonesia.
+  - **MobSF** reads an IPA too. Its iOS report has another shape than its
+    Android one — read from MobSF's source, not from memory — and is read
+    as such: transport security grouped by kind of exception, what the
+    executable's strings and entitlements say, the protections of the
+    executable and of each bundled library. What a built-in rule said
+    already is noted on that finding and not filed twice.
+  - **The AI review** has no decompiled code to read for an iOS app. It
+    reads what the analysis read: the property lists, the entitlements and
+    the strings of the executable, grouped by subject, masked. The agent is
+    told that a string is not a line of code, the built-in proposer never
+    gives more than low confidence, and a finding approved from it says
+    that nothing was decompiled. As before, it only proposes.
+  - **What an encrypted executable means**: a build downloaded from the App
+    Store has its code encrypted. Its strings, symbols and protections
+    cannot be read; the checks that needed them are marked *incomplete* —
+    not clean — and the analysis says to upload the build the team made.
+  - **Not built**: nothing decompiles or disassembles an iOS app, so there
+    is no review of its code as there is of an Android app's; the iOS rules
+    cannot be switched off or reclassified under Scan configuration → APK
+    rules; bundled frameworks are listed but not matched against the CVE
+    feed; app extensions and watch apps inside the bundle are searched for
+    credentials but their own `Info.plist` and executables are not judged;
+    an `.xcarchive` or an App Store link is not taken — only an IPA. MobSF's
+    iOS report was read from its source and tested against a report of that
+    shape, not against a running MobSF.
+
+- **Benchmark** *(done)*: nothing said how much of what an application has
+  RiftScope finds. A number a buyer can check is worth more than a claim.
+  - **One command** (`tools/benchmark/run.py`, with `stack.sh` for a
+    RiftScope to run): it starts deliberately vulnerable applications in
+    containers on loopback — VAmPI, DVWA and OWASP Juice Shop, each pinned
+    by digest, VAmPI and DVWA also as a hardened twin — registers each as a
+    customer would (Rules of Engagement, ownership verified by a second
+    person, logins, both keys), runs a pentest of it in rounds, and holds
+    the findings against a list of what the application is known to have
+    (`tools/benchmark/truth/`). No gate is bypassed.
+  - **The result is a document**: `docs/benchmark/scorecard.md`, written by
+    the run and not edited by hand, with the run's findings kept under
+    `tools/benchmark/history/`.
+  - **A regression fails a check**: the run exits non-zero where it is
+    worse than `tools/benchmark/baseline.json` — a weakness found before
+    and missed now, more false reports, or a finding nobody has judged. The
+    workflow `.github/workflows/benchmark.yml` runs it by hand and nightly.
+  - **Every finding is judged**: one that matches no known weakness is true
+    (found beside the list) or false only when a person said so, with what
+    it was checked against (`tools/benchmark/adjudicated.yaml`).
+  - **The run of 2026-11-21**, RiftScope's own checks and ZAP: VAmPI 3 of
+    the 8 weaknesses in reach of a scan; DVWA at its lowest level 9 of 13;
+    Juice Shop 3 of 21, with 61 more of its challenges left to a person.
+    The hardened VAmPI drew no false report; the hardened DVWA drew 17.
+  - **What it misses, plainly.** On Juice Shop, most of it: a single-page
+    application over an API that publishes no description, so the checks
+    that work from a function catalog had nothing to work from — another
+    customer's basket, the administrator's functions, the role taken at
+    registration, the negative quantity. Also there: injection in the
+    sign-in, markup written by the page's own script, the open folders
+    and logs, the unsigned token. On DVWA: markup the page writes from its
+    own address, the login without a limit, the default password, the
+    policy that lets scripts in. On VAmPI: the token signed with a guessable
+    key, injection in a path, the administrator made at registration, and
+    what the sign-in gives away. A pentest of an API plans no round for
+    wrong sign-ins or injection into its functions; that is why the two
+    newest checks of sign-ins did not run there.
+  - **Its false reports, plainly.** The largest group is one check: a page
+    the crawl found only after signing in, served the same without a
+    session, is reported as behind the login — and DVWA's README, About and
+    instructions pages are public on purpose (11 on each DVWA). The rest
+    are ZAP's informational notes, counted as false because they are not
+    weaknesses.
+  - **The rule about tuning**: the engine is not changed to raise a number
+    here without that being said. `tools/benchmark/tuning.yaml` lists each
+    change the benchmark led to, and the scorecard prints it. Two so far,
+    both corrections that apply to every target: the client that keeps
+    connections open no longer keeps cookies, and a pentest's account
+    checks are handed the approved functions. (VAmPI stood at 1 of 8 on the
+    first run: the object checks built since found the other two, and a
+    pentest reaches them because of the second change.) No check was
+    fitted to these applications.
+  - **What it cannot say**: these applications are built to be broken into.
+    A rate here is not a rate to expect on a real application, and three
+    applications are not a sample.
+  - **Not built**: more targets (crAPI, WebGoat); Nuclei in the run (it
+    was not installed where this ran, and the scorecard names the engines
+    that were); a comparison with other scanners; the false-report class
+    above is reported, not yet fixed.
 
 - **Hardening from the November 2026 review** (`docs/REVIEW.md`): client
   viewers are pinned to one organization and scoping fails closed; the

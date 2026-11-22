@@ -66,7 +66,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
 from app.enums import Confidence, DestructiveClass, Severity
-from app.scanning import attacks, input_tests, reflection
+from app.scanning import attacks, exchanges, input_tests, reflection
 from app.scanning.auth import find_bearer_token
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
@@ -100,6 +100,23 @@ NEIGHBOURS = 2
 ACCESS_REQUESTS_PER_FUNCTION = 2 + NEIGHBOURS
 # The scan's token with its signature replaced, and with none.
 FORGED_TOKENS = 2
+# Functions that write to an object which one run sends as another account
+# (app/scanning/api_objects.py), and what one of them takes at most: the
+# object read before and after for each asker, the write as each, what is
+# put back, and — where the body is a password — the sign-ins that show
+# whether it still holds. A DELETE is sent for an object the run made: the
+# POST that makes it, the DELETE as each asker, and the one that cleans up.
+MAX_OBJECT_WRITES = 6
+OBJECT_WRITE_REQUESTS = 24
+OBJECT_REMOVE_REQUESTS = 6
+# Properties an object shows and its write's specification does not offer,
+# sent back changed (app/scanning/api_properties.py): the functions of one
+# run, the properties of one function, and what one function is sent — its
+# lists and its object read, then for each property the write, the object
+# read, the write that puts it back and the object read once more.
+MAX_PROPERTY_FUNCTIONS = 6
+MAX_PROPERTIES_PER_FUNCTION = 3
+PROPERTY_REQUESTS = 4 + MAX_PROPERTIES_PER_FUNCTION * 4
 
 # Functions that write which one run sends, the rules of one function's body
 # it breaks, and the text fields of one the injection classes write into.
@@ -123,7 +140,10 @@ API_ONLY: frozenset[DestructiveClass] = frozenset(
 RUN_BOUND: dict[DestructiveClass, int] = {
     DestructiveClass.BRUTE_FORCE: MAX_API_LOGINS * API_LOGIN_REQUESTS,
     DestructiveClass.API_ACCESS_CONTROL: (
-        MAX_ACCESS_FUNCTIONS * ACCESS_REQUESTS_PER_FUNCTION + FORGED_TOKENS
+        MAX_ACCESS_FUNCTIONS * ACCESS_REQUESTS_PER_FUNCTION
+        + FORGED_TOKENS
+        + MAX_OBJECT_WRITES * (OBJECT_WRITE_REQUESTS + OBJECT_REMOVE_REQUESTS)
+        + MAX_PROPERTY_FUNCTIONS * PROPERTY_REQUESTS
     ),
     DestructiveClass.API_INPUT_VALIDATION: MAX_WRITE_FUNCTIONS * WRITE_REQUESTS_PER_FUNCTION,
 }
@@ -134,7 +154,23 @@ EFFECTS: dict[DestructiveClass, str] = {
         f"each function that is read is asked for up to {ACCESS_REQUESTS_PER_FUNCTION} times "
         "— with the scan's session, without it, and for the object numbers after the first "
         "— and the scan's own token is sent with a forged signature; an answer that holds "
-        "another account's object is compared and not kept, a finding names its fields only"
+        "another account's object is compared and not kept, a finding names its fields only. "
+        "Where the target has a further account: each function that writes to an object "
+        f"(PUT, PATCH; up to {MAX_OBJECT_WRITES}) is sent, for an object of one account, by "
+        "another account with that other account's own values — a function that checks "
+        "refuses and nothing changes; where the object then reads differently it is sent "
+        "back what it held, as its owner. A function that sets a password is sent the other "
+        "account's own password the same way: if the first account can then no longer sign "
+        "in, its password is set back — AN ACCOUNT MAY BE LEFT WITH ANOTHER'S PASSWORD if "
+        "that fails, and the run says so. A DELETE is sent as another account only for an "
+        "object this run made itself (a POST of its collection), never for one that was "
+        "there. Where an earlier run noted properties an object shows and its write's "
+        f"specification does not offer: up to {MAX_PROPERTIES_PER_FUNCTION} of them a "
+        f"function, for up to {MAX_PROPERTY_FUNCTIONS} functions — the ones this plan lists "
+        "— are sent changed one at a time by the lowest-ranked further account for an object "
+        "of its own (a boolean that is off turned on, a number raised by one, a marker added "
+        "to a text), read back, and sent back what they held: FOR A MOMENT THAT ACCOUNT HOLDS "
+        "WHAT IT WAS GIVEN, and the run says so if it could not be taken back"
     ),
     DestructiveClass.API_INPUT_VALIDATION: (
         "each function that writes and whose specification states its body (POST, PUT, "
@@ -759,7 +795,9 @@ def check_access_control(
     if not signed_in:
         # A scan with no session is the anonymous asker itself.
         if says_guarded or personal:
-            yield _open_function(fn, mine, None, fields, personal, says_guarded)
+            finding = _open_function(fn, mine, None, fields, personal, says_guarded)
+            finding.proof = exchanges.proof(mine, "asked with no session")
+            yield finding
         return
 
     anonymous = attacks._send(client, _READS, url, anonymous=True)
@@ -767,7 +805,11 @@ def check_access_control(
         return
     if _same_answer(mine, anonymous):
         if says_guarded or personal or _PERSONAL_PATH.search(fn.path):
-            yield _open_function(fn, mine, anonymous, fields, personal, says_guarded)
+            finding = _open_function(fn, mine, anonymous, fields, personal, says_guarded)
+            finding.proof = exchanges.proof(anonymous, "asked with no session") + (
+                exchanges.compared(mine, "the same function with the scan's session")
+            )
+            yield finding
         return  # whoever asks is answered: whose the object is no longer matters
 
     if anonymous.status in (401, 403) and not state.done.get("forged token"):
@@ -840,6 +882,7 @@ def _neighbours(
         return
     name = counted[-1]
     answered: list[tuple[str, dict[str, Any]]] = [("1", dict(fields))]
+    shown: list[exchanges.Proof] = []
     for step in range(NEIGHBOURS):
         number = str(2 + step)
         resp = attacks._send(client, _READS, fn.url(base_url, {name: number}))
@@ -853,6 +896,7 @@ def _neighbours(
         if len(set(theirs) & set(fields)) * 2 < len(fields):
             continue
         answered.append((number, theirs))
+        shown = shown or exchanges.proof(resp, f"'{name}' = {number}, with the scan's session")
     if len(answered) < 2:
         return
     owners = sorted(
@@ -865,6 +909,7 @@ def _neighbours(
         return  # a catalogue: products are numbered and handed to everyone
     numbers = ", ".join(n for n, _obj in answered)
     yield RawFinding(
+        proof=shown + exchanges.compared(mine, f"'{name}' = 1, the object asked for first"),
         title=f"Objects of other accounts are served by number ('{name}')",
         description=(
             f"With the scan's one session, {fn.path} answered for {len(answered)} different "

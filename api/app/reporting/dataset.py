@@ -8,12 +8,13 @@ the renderers' job (via i18n).
 
 from __future__ import annotations
 
+import base64
 import uuid
 from collections.abc import Collection
 from datetime import UTC, datetime
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from app import compliance, methodology, pentests, triage
 from app.apk.scope import ApkScope
@@ -24,12 +25,15 @@ from app.enums import (
     ScanEngine,
     ScanStatus,
     Severity,
+    TargetAuthKind,
     TargetType,
 )
 from app.findings_scope import in_latest_scan, latest_scans
 from app.models import (
     ApkAnalysis,
     Finding,
+    FindingExchange,
+    FindingScreenshot,
     Pentest,
     Project,
     ResolutionGuide,
@@ -38,6 +42,7 @@ from app.models import (
     User,
 )
 from app.reporting.mitigation import mitigation_for
+from app.reporting.proof import exchange_dict
 
 _SEVERITIES = [Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW, Severity.INFO]
 _SEV_RANK = {s: i for i, s in enumerate(_SEVERITIES)}
@@ -197,6 +202,76 @@ def _finding_dict(
         "stack": stack.value,
         "trace": trace,
         "guide": _resolution_for(idx, f.cwe, stack) if f.cwe else None,
+        # The requests and answers that showed it, and the picture the scan's
+        # browser took: filled in by :func:`_attach_proof` for a whole report.
+        "proof": [],
+        "screenshot": None,
+    }
+
+
+def _attach_proof(db: Session, rows: list[dict]) -> None:
+    """Give each finding of a report what was kept as its proof."""
+    by_id = {uuid.UUID(d["id"]): d for d in rows}
+    if not by_id:
+        return
+    kept = db.scalars(
+        select(FindingExchange)
+        .where(FindingExchange.finding_id.in_(list(by_id)))
+        .order_by(
+            FindingExchange.finding_id,
+            (FindingExchange.role == "retest").asc(),
+            FindingExchange.position,
+            FindingExchange.created_at,
+        )
+    ).all()
+    for row in kept:
+        by_id[row.finding_id]["proof"].append(exchange_dict(row))
+    shots = db.scalars(
+        select(FindingScreenshot)
+        .where(FindingScreenshot.finding_id.in_(list(by_id)))
+        .options(undefer(FindingScreenshot.data))
+    ).all()
+    for shot in shots:
+        by_id[shot.finding_id]["screenshot"] = {
+            "content_type": shot.content_type,
+            "size": shot.size,
+            "data": base64.b64encode(shot.data).decode("ascii"),
+        }
+
+
+def _any_login(targets: list[Target]) -> list[Target]:
+    return [t for t in targets if getattr(t, "auth_kind", None) not in (None, TargetAuthKind.NONE)]
+
+
+def _ojk_annex(targets: list[Target], findings: list[dict], with_accounts: bool) -> dict:
+    """What a bank reports of a vulnerability-based security test, in the
+    order of PADK OJK 1/2026 Format 3.2.14 — as far as this report knows it.
+    What only the bank knows (whether an asset is development or production,
+    what a finding means for the continuity of its business) is left for the
+    bank to state, and said to be."""
+    return {
+        # A. Scope: the assets tested; the purpose and the method.
+        "assets": [
+            {
+                "name": t.label or t.hostname,
+                "address": t.base_url or t.hostname,
+                "type": t.type.value,
+            }
+            for t in targets
+        ],
+        "method": "grey" if with_accounts else "black",
+        # B. Findings and their criticality; C. where each stands.
+        "findings": [
+            {
+                "ref": f["ref"],
+                "title": f["title"],
+                "severity": f["severity"],
+                "status": f["status"],
+                "assignee": f.get("assignee") or "",
+                "fix_note": f.get("fix_note") or "",
+            }
+            for f in findings
+        ],
     }
 
 
@@ -368,7 +443,7 @@ def _coverage(db: Session, targets: list[Target], latest: dict) -> dict:
                     "last_scan_at": builds[-1].created_at.isoformat(),
                     "latest_requests": 0,  # nothing is sent: the file is read
                     "latest_checks": len(builds[-1].checks or {}),
-                    "latest_profile": "apk",
+                    "latest_profile": "ipa" if builds[-1].platform == "ios" else "apk",
                     "latest_intensity": None,
                 }
             )
@@ -526,8 +601,13 @@ def build_dataset(
     lang: str,
     generated_by: User,
     target_ids: Collection[uuid.UUID] | None = None,
+    *,
+    with_proof: bool = False,
 ) -> dict:
     """The single source every renderer consumes.
+
+    ``with_proof`` adds to each finding the requests and answers kept as its
+    proof and its screenshot (the technical report prints them).
 
     ``target_ids`` narrows the report to those targets of the project: their
     findings, their statistics, their coverage. ``None`` is the whole project.
@@ -569,6 +649,9 @@ def build_dataset(
             current.append(d)
         else:
             not_observed.append(d)
+    if with_proof:
+        _attach_proof(db, current)
+    frameworks = compliance.chosen(project.compliance_frameworks)
 
     def order(f: dict) -> tuple:
         return (
@@ -587,6 +670,10 @@ def build_dataset(
         row["resolution"] = row["mitigation"]
         row["cwe_name"] = CWE_NAMES.get(row["cwe"], "")
         row["owasp_label"] = _owasp_label(row["owasp_category"]) if row["owasp_category"] else ""
+        # The controls it was mapped to, among the frameworks the project is
+        # held to, and titled in the report's language.
+        row["compliance"] = compliance.resolve(row["compliance"], lang, frameworks=frameworks)
+        row["compliance_text"] = compliance.short_of(row["compliance"])
 
     stats = _stats(current)
     stats["risk_rating"] = _risk_rating(stats)
@@ -630,6 +717,17 @@ def build_dataset(
             for t in targets
         ],
         "stats": stats,
+        # The compliance frameworks the project is held to; under which
+        # provision of them a periodic test is due; where they were read; and,
+        # for a bank, the test's result in the shape it reports it in.
+        "compliance_frameworks": list(frameworks),
+        "testing_duties": compliance.testing_duties(frameworks, lang),
+        "regulations": compliance.cited(frameworks, lang),
+        "ojk_annex": (
+            _ojk_annex(targets, current, bool(_any_login(targets)))
+            if compliance.OJK in frameworks
+            else None
+        ),
         "findings": current,
         "not_observed": not_observed,
         "categories": _categories(current),

@@ -338,6 +338,7 @@ _TICKET = """
 .tic-meta .v{font:550 10.2px/1.35 var(--sans);margin-top:3px;overflow-wrap:anywhere}.tic-meta .v.mono{font:500 9.2px/1.45 var(--mono)}
 .tic-body{padding:12px 16px 14px}
 .blk{margin-bottom:11px}
+.shot{display:block;max-width:100%;border:1px solid var(--line,#d8d8d2);border-radius:6px;break-inside:avoid}
 .bl{font:600 8px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink);margin-bottom:6px;display:flex;align-items:center;gap:7px;break-after:avoid}
 .bl::before{content:"";width:9px;height:9px;border-radius:2px;background:var(--lime);box-shadow:inset 0 0 0 1px #a4cf2c}
 .desc{font-size:10.8px;line-height:1.55;color:var(--text2);overflow-wrap:anywhere;white-space:pre-line}

@@ -65,12 +65,19 @@ def _propose(client, subject_id) -> dict:
 
 def test_the_catalog_is_consistent() -> None:
     used = set(compliance._BASELINE)
+    everything = tuple(compliance.FRAMEWORKS)
     for topic in compliance.TOPICS:
         for mobile in (False, True):
-            for framework, control in topic.refs(mobile=mobile):
+            for framework, control in topic.refs(mobile=mobile, frameworks=everything):
                 assert compliance.known(framework, control), (topic.key, framework, control)
                 used.add((framework, control))
         assert topic.refs(mobile=False), topic.key  # every weakness class maps to something
+    # What a regulator's rules name a class for, the catalog has a class for.
+    assert set(compliance.REGULATORS) <= set(compliance._BY_KEY)
+    # A periodic test is due under a control the catalog holds…
+    duties = {(key, c) for key, fw in compliance.FRAMEWORKS.items() for c in fw.testing}
+    assert all(compliance.known(f, c) for f, c in duties | compliance.BY_CHOICE)
+    used |= duties | compliance.BY_CHOICE
     # A CWE belongs to one weakness class, so its mapping does not depend on order.
     counts = collections.Counter(cwe for topic in compliance.TOPICS for cwe in topic.cwes)
     assert [cwe for cwe, n in counts.items() if n > 1] == []
@@ -450,7 +457,9 @@ def test_the_technical_report_shows_the_mapping(mapped, lang) -> None:
     assert html_r.t(lang, "sec.compliance") in page
     assert html_r.t(lang, "compliance.text")[:40] in page
     assert "PCI DSS 6.2.4 · ISO 27001 A.8.28 · ASVS V5.3" in page  # on the finding
-    assert "ISO/IEC 27001:2022 Annex A" in page and "Secure coding" in page  # in the appendix
+    # In the appendix — titled in the language the report's data was built
+    # in, which here is English whatever the page's own words are in.
+    assert "ISO/IEC 27001:2022 Annex A" in page and "Secure coding" in page
 
 
 def test_a_report_without_mappings_has_no_compliance_section(db, make_user, make_target) -> None:
@@ -479,3 +488,171 @@ def test_the_sarif_export_names_the_controls(mapped) -> None:
     assert len(mappings) == 3
     assert sum({"framework": "PCI DSS v4.0.1", "control": "6.2.4"} in m for m in mappings) == 2
     assert mappings.count([]) == 1  # the finding nobody mapped
+
+
+# ── Indonesian regulators' rules, and a project's choice of frameworks ────────
+
+OJK, BI, PDP = compliance.OJK, compliance.BI, compliance.PDP
+
+
+def test_every_control_has_both_titles_and_every_regulator_its_citation() -> None:
+    from app.reporting import compliance_text
+
+    for framework, controls in compliance.CONTROLS.items():
+        assert set(compliance_text.TITLES_ID[framework]) == set(controls), framework
+        for control, english in controls.items():
+            bahasa = compliance_text.title(framework, control, "id")
+            assert english.strip() and bahasa.strip() and bahasa != english, (framework, control)
+            assert compliance_text.title(framework, control, "en") == english
+        assert compliance_text.label(framework, "id").strip()
+    # A regulator's framework says which instruments it was read in, and where.
+    for key in (OJK, BI, PDP):
+        cited = compliance.FRAMEWORKS[key].citation
+        assert cited and all(title and url.startswith("https://") for title, url in cited)
+        # Every control of it names one of them — by its number, as it was read.
+        if key != PDP:
+            names = " ".join(title for title, _url in cited)
+            for control in compliance.CONTROLS[key]:
+                instrument = control.split(" Ps.")[0].split(" IV")[0].split(" VII")[0]
+                instrument = instrument.split(" §")[0].split(" 1.0.2")[0]
+                number = instrument.replace("/2022", "").replace("/2021", "")
+                number = number.replace("/2023", "").replace("/2024", "")
+                assert number.split()[0] in names and number.split()[-1].split("/")[0] in names, (
+                    control
+                )
+    assert not compliance.FRAMEWORKS[PCI].citation  # a standard, not a regulation
+
+
+def test_a_project_that_chose_nothing_is_held_to_the_four_there_always_were() -> None:
+    assert compliance.chosen(None) == compliance.DEFAULT_FRAMEWORKS
+    assert compliance.chosen([]) == compliance.DEFAULT_FRAMEWORKS
+    assert compliance.chosen(["nonsense", 7]) == compliance.DEFAULT_FRAMEWORKS
+    # In the catalog's order, whatever order they were chosen in.
+    assert compliance.chosen([PDP, OJK, ISO]) == (ISO, OJK, PDP)
+    # And what was mapped before comes out as it did.
+    refs, how = compliance.suggest("CWE-89", "")
+    assert _pairs(refs) == [(PCI, "6.2.4"), (ISO, "A.8.28"), (ASVS, "V5.3")]
+    assert how == "Mapped from CWE-89 by the built-in catalog."
+
+
+def test_a_weakness_bears_on_the_regulators_rules_by_its_class() -> None:
+    bank = (PCI, ISO, ASVS, OJK, PDP)
+    refs, _ = compliance.suggest("CWE-89", "", frameworks=bank)
+    assert _pairs(refs) == [
+        (PCI, "6.2.4"),
+        (ISO, "A.8.28"),
+        (ASVS, "V5.3"),
+        (OJK, "SEOJK 29/2022 IV.3.i"),  # secure coding; nothing of the data law
+    ]
+    provider = (BI,)
+    for cwe, expected in (
+        ("CWE-89", ["PADG 24/2024 Ps. 23(c)"]),
+        ("CWE-639", ["PADG 24/2024 Ps. 22(a)", "PADG 24/2024 Ps. 23(e)"]),
+        ("CWE-307", ["PADG 24/2024 Ps. 23(e)"]),
+        ("CWE-319", ["PADG 24/2024 Ps. 24"]),
+        ("CWE-1104", ["PADG 24/2024 Ps. 23(d)"]),
+        ("CWE-778", ["PADG 24/2024 Ps. 27(c)"]),
+    ):
+        refs, _ = compliance.suggest(cwe, "", frameworks=provider)
+        assert [r["control"] for r in refs] == expected, cwe
+    # Personal data exposed: the bank's own duty, and the law's three articles.
+    refs, _ = compliance.suggest("CWE-359", "", frameworks=(OJK, PDP))
+    assert _pairs(refs) == [
+        (OJK, "POJK 11/2022 Ps. 44"),
+        (OJK, "SEOJK 29/2022 IV.3.e"),
+        (PDP, "Ps. 35"),
+        (PDP, "Ps. 36"),
+        (PDP, "Ps. 39"),
+    ]
+    # A weakness the catalog does not know still has to be found and treated.
+    refs, _ = compliance.suggest("CWE-99999", "", frameworks=(OJK, BI))
+    assert _pairs(refs) == [(OJK, "POJK 11/2022 Ps. 21"), (BI, "PBI 2/2024 Ps. 30")]
+    # What depends on what the application is, no class suggests.
+    suggested = {
+        (f, c)
+        for topic in compliance.TOPICS
+        for f, c in topic.refs(mobile=False, frameworks=tuple(compliance.FRAMEWORKS))
+    }
+    assert not suggested & compliance.BY_CHOICE
+
+
+def test_a_periodic_test_is_due_under_provisions_a_report_can_name() -> None:
+    duties = compliance.testing_duties((PCI, OJK, BI, PDP), "en")
+    assert [(d["framework"], d["control"]) for d in duties] == [
+        (OJK, "POJK 11/2022 Ps. 24"),
+        (OJK, "SEOJK 29/2022 VII"),
+        (BI, "PADG 24/2024 Ps. 29"),
+        (BI, "PBI 23/6/2021 Ps. 71"),
+        (BI, "PBI 23/7/2021 Ps. 88"),
+    ]
+    assert "penetration test" in duties[0]["title"]
+    assert "sedikitnya setahun sekali" in compliance.testing_duties((BI,), "id")[1]["title"]
+    assert compliance.testing_duties(compliance.DEFAULT_FRAMEWORKS) == []
+
+
+def test_a_projects_choice_limits_what_is_proposed_and_what_a_report_lists(
+    client, make_user, login, make_target, db, model_mode
+) -> None:
+    c = login(make_user(Role.LEAD))
+    target = make_target(ready=True)
+    project = db.get(Project, target.project_id)
+    shown = c.get(f"/api/projects/{project.id}").json()
+    assert shown["compliance_frameworks"] == list(compliance.DEFAULT_FRAMEWORKS)
+    for bad in ([], ["made_up"], [OJK, "made_up"]):
+        r = c.patch(f"/api/projects/{project.id}", json={"compliance_frameworks": bad})
+        assert r.status_code == 422, bad
+    r = c.patch(f"/api/projects/{project.id}", json={"compliance_frameworks": [PDP, OJK, ISO]})
+    assert r.status_code == 200 and r.json()["compliance_frameworks"] == [ISO, OJK, PDP]
+
+    # The model is shown the chosen frameworks' controls and no other's, and
+    # may propose no other: what it names of PCI DSS is left out.
+    provider = model_mode(
+        {
+            "controls": [
+                {"framework": PCI, "control": "6.2.4", "reason": "from memory"},
+                {"framework": OJK, "control": "SEOJK 29/2022 IV.3.i", "reason": "coded"},
+                {"framework": OJK, "control": "POJK 99/2099 Ps. 1", "reason": "invented"},
+            ],
+            "rationale": "…",
+        }
+    )
+    finding = _finding(db, target, severity=Severity.HIGH)
+    proposal = _propose(c, finding.id)
+    sent = provider.calls[0].user
+    assert "[ojk_bank]" in sent and "[uu_pdp]" in sent and "[iso_27001]" in sent
+    assert "[pci_dss]" not in sent and "[bi_payment]" not in sent
+    assert _pairs(proposal["proposed"]["controls"]) == [(OJK, "SEOJK 29/2022 IV.3.i")]
+    assert proposal["proposed"]["not_in_catalog"] == 2
+    assert c.post(f"/api/ai/proposals/{proposal['id']}/approve").status_code == 200
+
+    # A report lists the chosen frameworks' controls, titled in its language,
+    # says which provisions a periodic test is due under, and — for a bank —
+    # carries the result in the shape it is reported in.
+    db.expire_all()
+    project = db.get(Project, target.project_id)
+    data = build_dataset(db, project, "id", db.query(User).first())
+    row = data["findings"][0]
+    assert row["compliance_text"] == "OJK SEOJK 29/2022 IV.3.i"
+    assert row["compliance"][0]["title"].startswith("Secure coding diterapkan")
+    assert [d["control"] for d in data["testing_duties"]] == [
+        "POJK 11/2022 Ps. 24",
+        "SEOJK 29/2022 VII",
+    ]
+    assert [r["framework"] for r in data["regulations"]] == [OJK, PDP]
+    assert data["ojk_annex"]["method"] == "black" and len(data["ojk_annex"]["findings"]) == 1
+    page = html_r.render_html(data, "technical", "id")
+    assert html_r.t("id", "compliance.duty") in page and "POJK 11/2022 Ps. 24" in page
+    assert "Format 3.2.14" in page and html_r.t("id", "ojk.environment_unknown") in page
+    assert "ojk.go.id" in page  # where the rules were read
+    # A project that stops being held to OJK's rules stops listing them —
+    # the mapping stays with the finding, for when it is again.
+    project.compliance_frameworks = [ISO]
+    db.commit()
+    data = build_dataset(db, project, "en", db.query(User).first())
+    assert data["findings"][0]["compliance"] == [] and data["ojk_annex"] is None
+    assert data["testing_duties"] == []
+    assert "Format 3.2.14" not in html_r.render_html(data, "technical", "en")
+    db.expire_all()
+    assert db.get(Finding, finding.id).compliance == [
+        {"framework": OJK, "control": "SEOJK 29/2022 IV.3.i"}
+    ]

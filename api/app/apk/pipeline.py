@@ -49,6 +49,7 @@ from app.apk import decompile, mobsf
 from app.apk import rules as apk_rules
 from app.apk import service as apk_service
 from app.config import get_settings
+from app.ipa import analyzer as ipa_engine
 from app.models import ApkAnalysis, Finding, User
 
 log = logging.getLogger("riftscope.apk.pipeline")
@@ -90,7 +91,10 @@ def job_path(analysis_id: uuid.UUID) -> str:
 # ── What can run here ────────────────────────────────────────────────────────
 
 
-def review_policy() -> tuple[str, str]:
+IOS = "ios"
+
+
+def review_policy(platform: str = "android") -> tuple[str, str]:
     """(state, why) for the AI review of an upload: ``queued`` when it runs by
     itself, else why it does not."""
     settings = get_settings()
@@ -102,16 +106,23 @@ def review_policy() -> tuple[str, str]:
         return UNAVAILABLE, "The AI layer is disabled"
     if mode == AiMode.ANTHROPIC and not settings.apk_review_hosted:
         # A hosted model is another party. Code does not go to it unasked.
+        what = (
+            "what was read of an app (its property lists, its entitlements, the strings of "
+            "its executable)"
+            if platform == IOS
+            else "decompiled code"
+        )
         return SKIPPED, (
-            "The AI layer uses a hosted model, and decompiled code is not sent to it "
+            f"The AI layer uses a hosted model, and {what} is not sent to it "
             "automatically. Request the review here, on this build, or set "
             "RS_APK_REVIEW_HOSTED=true to have every upload reviewed."
         )
     return QUEUED, ""
 
 
-def plan() -> dict[str, dict[str, Any]]:
-    """The stages of a new job as they stand on this installation."""
+def plan(platform: str = "android") -> dict[str, dict[str, Any]]:
+    """The stages of a new job as they stand on this installation, for an
+    Android app or an iOS one."""
     settings = get_settings()
     stages: dict[str, dict[str, Any]] = {}
     stages[MOBSF] = (
@@ -119,6 +130,19 @@ def plan() -> dict[str, dict[str, Any]]:
         if mobsf.configured()
         else {"status": UNAVAILABLE, "detail": "MobSF is not configured (RS_MOBSF_URL)"}
     )
+    if platform == IOS:
+        # Nothing here decompiles an iOS app. What is reviewed is what the
+        # analysis itself read of it (app/ipa/excerpts.py).
+        stages[DECOMPILE] = {
+            "status": UNAVAILABLE,
+            "detail": (
+                "An iOS app is not decompiled. Its property lists, its entitlements and the "
+                "strings of its executable are what is reviewed"
+            ),
+        }
+        state, why = review_policy(platform)
+        stages[AI_REVIEW] = {"status": state, "detail": why}
+        return stages
     tools = decompile.tools()
     if not settings.apk_decompile:
         stages[DECOMPILE] = {
@@ -143,9 +167,9 @@ def plan() -> dict[str, dict[str, Any]]:
     return stages
 
 
-def wanted() -> bool:
-    """Would a job have anything to do? If not, the APK need not be kept."""
-    return any(s["status"] == QUEUED for s in plan().values())
+def wanted(platform: str = "android") -> bool:
+    """Would a job have anything to do? If not, the file need not be kept."""
+    return any(s["status"] == QUEUED for s in plan(platform).values())
 
 
 def availability() -> dict[str, Any]:
@@ -194,7 +218,7 @@ def enqueue(db: Session, analysis: ApkAnalysis, kept: str | None) -> bool:
     """Record the stages of ``analysis`` and, when there is anything to run and
     the file was kept, queue its job. Flushes; the caller commits. Returns
     whether a job was queued."""
-    stages = plan()
+    stages = plan(analysis.platform)
     runnable = kept is not None and any(s["status"] == QUEUED for s in stages.values())
     if not runnable:
         for stage in stages.values():
@@ -239,12 +263,25 @@ def _builtin_findings(db: Session, analysis: ApkAnalysis) -> dict[str, list[Find
             ids.append(uuid.UUID(str(raw)))
     by_rule: dict[str, list[Finding]] = {}
     if ids:
+        ios = analysis.platform == IOS
         rows = db.scalars(
-            select(Finding).where(Finding.id.in_(ids), Finding.test_class.in_(apk_rules.CHECKS))
+            select(Finding).where(
+                Finding.id.in_(ids),
+                Finding.test_class.in_(ipa_engine.CHECKS if ios else apk_rules.CHECKS),
+            )
         )
         for f in rows:
-            by_rule.setdefault(apk_rules.rule_id(f.param or ""), []).append(f)
+            param = f.param or ""
+            # An iOS rule's findings are told apart after a colon
+            # ("ats_exception:api.example.com").
+            rule = param.split(":", 1)[0] if ios else apk_rules.rule_id(param)
+            by_rule.setdefault(rule, []).append(f)
     return by_rule
+
+
+# The rules whose findings are each about one named thing — a component, a
+# domain: MobSF agrees with such a finding only where it names the same one.
+_NAMED = ("exported", "ats_exception", "ats_min_tls")
 
 
 def _note_corroboration(builtin: dict[str, list[Finding]], said: dict[str, list[str]]) -> None:
@@ -255,7 +292,7 @@ def _note_corroboration(builtin: dict[str, list[Finding]], said: dict[str, list[
             if _MOBSF_AGREES in (f.evidence or ""):
                 continue
             # For a component, only where MobSF names that component.
-            name = (f.param or "").rpartition(":")[2] if rule == "exported" else ""
+            name = (f.param or "").rpartition(":")[2] if rule in _NAMED else ""
             if name and not any(name in line for line in lines):
                 continue
             f.evidence = f"{(f.evidence or '')[:3800]}\n{_MOBSF_AGREES}".strip()
@@ -268,7 +305,12 @@ def _run_mobsf(db: Session, analysis: ApkAnalysis, path: str) -> list:
     """Returns the findings the stage reopened."""
     builtin = _builtin_findings(db, analysis)
     try:
-        result = mobsf.run(path, analysis.filename, analysis.package, reported=set(builtin))
+        if analysis.platform == IOS:
+            result = mobsf.run(
+                path, analysis.filename, analysis.package, reported=set(builtin), platform=IOS
+            )
+        else:
+            result = mobsf.run(path, analysis.filename, analysis.package, reported=set(builtin))
     except mobsf.MobsfError as e:
         # What MobSF reported for an earlier build was not looked for this
         # time: say so, so it is not read as fixed.
@@ -429,9 +471,11 @@ def run_job(sm: SessionFactory, analysis_id: uuid.UUID, owner: str) -> None:
                 (AI_REVIEW, lambda: _run_review(db, analysis)),
             )
             for stage, step in steps:
-                if stage == AI_REVIEW and (analysis.stages or {}).get(DECOMPILE, {}).get(
-                    "status"
-                ) not in (DONE, None):
+                if (
+                    stage == AI_REVIEW
+                    and analysis.platform != IOS
+                    and (analysis.stages or {}).get(DECOMPILE, {}).get("status") not in (DONE, None)
+                ):
                     if (analysis.stages or {}).get(stage, {}).get("status") == QUEUED:
                         _set(
                             db,

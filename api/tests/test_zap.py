@@ -178,7 +178,7 @@ def test_a_whole_target_is_spidered_get_only_and_read_passively() -> None:
     assert (spider["maxDuration"], wait) == (8, 3) and (8 + 3) * 60 < 900
     assert plan["jobs"][0]["parameters"]["scanOnlyInScope"] is True
     report = plan["jobs"][3]["parameters"]
-    assert report["template"] == "traditional-json" and report["reportDir"] == "/work"
+    assert report["template"] == "traditional-json-plus" and report["reportDir"] == "/work"
     assert report["reportFile"] == zap.REPORT_NAME
 
 
@@ -520,6 +520,25 @@ def test_a_scoped_run_counts_only_what_it_requested_and_read(tmp_path, monkeypat
     assert result.detail == "1 address requested and read"
     assert result.incomplete == "1 of 2 addresses could not be requested"
     assert len(result.findings) == 3  # what the other address showed is kept
+
+    # As ZAP 2.17.0 says it: where it happened, and once more in the summary
+    # that ends the plan. That is one request that failed, not two.
+    said = "Error sending message  in job requestor : NoHttpResponseException: failed to respond"
+    _stand_in(
+        tmp_path,
+        monkeypatch,
+        'echo "Job requestor started"\n'
+        f'echo "{said}"\n'
+        'echo "Job requestor finished, time taken: 00:00:00"\n'
+        + report
+        + 'echo "Automation plan warnings:"\n'
+        f'printf "\\t{said}\\n"\n',
+    )
+    result = ZapEngine().run("https://app.example", PROXY, urls=urls[:1])
+    assert result.incomplete == "1 of 2 addresses could not be requested"
+    assert zap.requests_failed(f"Automation plan warnings:\n\t{said}\n\t{said}\n") == 2
+    twice = f"{said}\nAutomation plan warnings:\n\t{said}\nJob report started\n{said}"
+    assert zap.requests_failed(twice) == 2
 
     # In a scan, that is a partial result.
     class _Zap:
@@ -1053,3 +1072,98 @@ def test_what_an_attack_found_is_looked_for_again_only_by_an_attack_at_that_plac
     assert not looked(attacked, entry, "/quiet-item", "id")
     assert not looked(attacked, entry, "/about", "zap-10038")
     assert not looked(attacked, {}, "/item", "id")  # a run that did not say where it went
+
+
+def test_a_finding_carries_the_request_and_answer_zap_kept() -> None:
+    """ZAP's fuller report holds, for each place an alert fired, what it sent
+    and what came back: that is the finding's proof, read as it stands."""
+    import json
+
+    from app.scanning import exchanges
+
+    def instance(uri: str, param: str = "", attack: str = "", evidence: str = "") -> dict:
+        return {
+            "uri": uri,
+            "method": "GET",
+            "param": param,
+            "attack": attack,
+            "evidence": evidence,
+            "request-header": (
+                f"GET {uri} HTTP/1.1\r\nhost: app.example\r\n"
+                "Authorization: Bearer the-session-token-123\r\nCookie: sid=abcdef0123456789\r\n"
+            ),
+            "request-body": "",
+            "response-header": (
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+                "Set-Cookie: a=1111111111; Path=/\r\nSet-Cookie: b=2222222222; Path=/\r\n"
+            ),
+            "response-body": "<p>You said: <script>alert(1)</script> &amp; more</p>",
+        }
+
+    report = json.dumps(
+        {
+            "site": [
+                {
+                    "@name": "https://app.example",
+                    "alerts": [
+                        {
+                            "alertRef": "10038-1",
+                            "name": "CSP Header Not Set",
+                            "riskcode": "2",
+                            "confidence": "3",
+                            "cweid": "693",
+                            "instances": [
+                                instance("https://app.example/deep/page"),
+                                instance("https://app.example/"),
+                            ],
+                        },
+                        {
+                            "alertRef": "40012",
+                            "name": "Cross Site Scripting (Reflected)",
+                            "riskcode": "3",
+                            "confidence": "2",
+                            "cweid": "79",
+                            "instances": [
+                                instance(
+                                    "https://app.example/echo?q=x",
+                                    "q",
+                                    "<script>alert(1)</script>",
+                                    "<script>alert(1)</script>",
+                                )
+                            ],
+                        },
+                        # A rule that fired on no message keeps none.
+                        {
+                            "alertRef": "10099",
+                            "name": "Something general",
+                            "riskcode": "1",
+                            "confidence": "2",
+                            "cweid": "200",
+                            "instances": [{"uri": "https://app.example/", "method": "GET"}],
+                        },
+                    ],
+                }
+            ]
+        }
+    )
+    by_title = {f.title: f for f in zap.parse_report(report, "https://app.example")}
+    # A passive rule's finding is filed at the shortest path it fired on: its
+    # proof is what ZAP read there.
+    passive = by_title["CSP Header Not Set"]
+    assert passive.endpoint == "/" and [p.exchange.url for p in passive.proof] == [
+        "https://app.example/"
+    ]
+    attack = by_title["Cross Site Scripting (Reflected): parameter 'q'"]
+    (shown,) = attack.proof
+    assert (shown.exchange.method, shown.exchange.status) == ("GET", 200)
+    assert shown.around == "<script>alert(1)</script>"
+    # As it stands: the report escapes for JSON, not for HTML.
+    assert "&amp; more" in shown.exchange.response_text
+    assert by_title["Something general"].proof == []
+    # Stored, the session ZAP was given is masked like any other.
+    row = exchanges.stored(shown, exchanges.no_mask)
+    text = repr(row)
+    assert "the-session-token-123" not in text and "abcdef0123456789" not in text
+    assert "1111111111" not in text and "2222222222" not in text
+    assert dict(row["request_headers"])["Authorization"] == f"Bearer {exchanges.MASK}"
+    assert dict(row["response_headers"])["set-cookie"].count(exchanges.MASK) == 2

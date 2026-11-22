@@ -1,0 +1,128 @@
+"""Markup a page's own script writes: does a script placed in a parameter run
+though the server never wrote it back?
+
+The reflection check reads the server's answer. A page whose *script* takes a
+value from its address and writes it into the document (``document.write``,
+``innerHTML``) answers the same whatever the value is: nothing is reflected,
+and only a browser sees what becomes of it. Where a scan renders pages it has
+one (app/scanning/render.py), and asks it: the page is loaded with a value in
+the parameter that, if the page's script writes it as markup, sets one
+variable.
+
+It is asked of the parameters the crawl saw a page take — those of its own
+address, of its links and its forms — and not of a list of names; and not of
+a parameter the reflection check already filed a finding for, which the
+browser is asked about there (app/scanning/xss_confirm.py).
+
+What that is, and is not:
+
+  - as with a reflection's confirmation, the script runs in the scanner's own
+    browser and nowhere else. The value is in the address of one GET, is
+    stored by nothing, sets ``window.__rsx`` to a number and does nothing
+    more. Each load fetches only the document and its own scripts, through
+    the scan's client;
+  - bounded: :data:`MAX_PAGES` pages a run, :data:`MAX_PARAMS` parameters a
+    page, :func:`payloads` each;
+  - a script that ran is a finding with high confidence. One that did not is
+    nothing: no finding, and no claim that the page is safe — a sink that
+    only fires on a click, or a value read from the fragment, is not asked.
+"""
+
+from __future__ import annotations
+
+import secrets
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
+from urllib.parse import parse_qsl, urlsplit
+
+from app.enums import Confidence, Severity, TestClass
+from app.scanning.normalize import RawFinding
+
+if TYPE_CHECKING:
+    from app.scanning.render import Renderer
+
+# Pages asked in one run, and the parameters of one page.
+MAX_PAGES = 8
+MAX_PARAMS = 2
+VARIATIONS = 2
+
+
+def payloads(token: int) -> list[tuple[str, str]]:
+    """(the value, what it is made for), in the order they are tried."""
+    run = f"window.__rsx={token}"
+    return [
+        # Written with document.write, a script element runs as it is parsed.
+        (f"'\"></option></select></title></textarea><script>{run}</script>", "document.write"),
+        # Set as innerHTML it does not; an element whose failed load runs a
+        # handler does, in both.
+        (f"'\"></option></select></title></textarea><img src=x onerror={run}>", "innerHTML"),
+    ][:VARIATIONS]
+
+
+def request_bound() -> int:
+    """The most a run's loads send, for the plan's estimate."""
+    from app.scanning.render import MAX_CONFIRM_REQUESTS
+
+    return MAX_PAGES * MAX_PARAMS * VARIATIONS * MAX_CONFIRM_REQUESTS
+
+
+def parameters(page_url: str, found: tuple[str, ...], settled: set[str]) -> list[str]:
+    """The parameters of one page to ask about: those of its own address
+    first, then the others the crawl saw it take — without those a reflection
+    was already found in, :data:`MAX_PARAMS` at most."""
+    try:
+        own = [n for n, _v in parse_qsl(urlsplit(page_url).query, keep_blank_values=True)]
+    except ValueError:
+        own = []
+    names = list(dict.fromkeys([*own, *found]))
+    return [n for n in names if n and n not in settled][:MAX_PARAMS]
+
+
+def check(renderer: Renderer, page_url: str, params: list[str]) -> Iterator[RawFinding]:
+    """Load ``page_url`` with a script in each of ``params`` and report the
+    ones in which it ran."""
+    from app.scanning import checks
+
+    path = urlsplit(page_url).path or "/"
+    for param in params:
+        token = 100_000 + secrets.randbelow(900_000)
+        for value, sink in payloads(token):
+            if not renderer.alive:
+                return
+            ran = renderer.confirm(checks._with_query(page_url, {param: value}), token)
+            if not ran:
+                continue
+            finding = RawFinding(
+                title=f"Page's own script writes parameter '{param}' into the page as markup",
+                description=(
+                    f"A browser that loaded {path} with a script in the parameter '{param}' "
+                    "ran it. The server does not write the value back: the page's own "
+                    "script reads it from the address and writes it into the document as "
+                    "markup. This is DOM-based cross-site scripting — a link to the page "
+                    "runs the sender's script in the browser of whoever follows it, with "
+                    "their session."
+                ),
+                severity=Severity.HIGH,
+                confidence=Confidence.HIGH,
+                cwe="CWE-79",
+                owasp_category="A03:2021",
+                cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:L/A:N",
+                endpoint=path,
+                param=param[:200],
+                evidence=(
+                    f"GET {path} with {param}={value!r} (made for a value written with "
+                    f"{sink}): the page ran the script, which set one variable in the "
+                    "scanner's own browser and did nothing else."
+                ),
+                remediation=(
+                    "Write the value as text, not as markup: textContent or "
+                    "document.createTextNode in place of innerHTML and document.write; "
+                    "setAttribute for an attribute's value. Where markup must be built, "
+                    "pass it through a sanitizer (DOMPurify), and add a content security "
+                    "policy that refuses inline script."
+                ),
+                test_class=TestClass.INPUT_REFLECTION.value,
+            )
+            finding.screenshot = getattr(renderer, "last_shot", None)
+            yield finding
+            break  # this parameter is answered

@@ -401,10 +401,14 @@ LEFT: dict[str, dict[str, str]] = {
         "Siapa yang dapat membuat, mengubah, dan menghapus akun, dan apakah itu diperiksa.",
     ),
     "WSTG-IDNT-04": _t(
-        "Whether sign-in, registration and password reset answer differently for a name that "
-        "exists.",
-        "Apakah proses masuk, pendaftaran, dan pengaturan ulang kata sandi menjawab berbeda "
-        "untuk nama yang ada.",
+        "Registration, and any sign-in or reset form but the ones the target was set up "
+        "with: a scan asks the sign-in it signs in with itself, and a reset form only where "
+        "the target's settings name one. Time is measured three times, which is a lead and "
+        "no more.",
+        "Pendaftaran, serta formulir masuk atau pengaturan ulang selain yang dikonfigurasi "
+        "pada target: pemindaian menguji proses masuk yang dipakainya sendiri, dan formulir "
+        "pengaturan ulang hanya bila pengaturan target menyebutkannya. Waktu diukur tiga "
+        "kali, yang hanya merupakan petunjuk.",
     ),
     "WSTG-IDNT-05": _t(
         "How user names are formed, and whether they can be guessed from one another.",
@@ -419,8 +423,12 @@ LEFT: dict[str, dict[str, str]] = {
         "Kredensial khas produk yang digunakan: pemindaian mencoba selusin pasangan umum.",
     ),
     "WSTG-ATHN-03": _t(
-        "How long a lock lasts and how it is lifted.",
-        "Berapa lama penguncian berlangsung dan bagaimana dibuka.",
+        "How long a lock lasts and how it is lifted, and a limit that begins later than a "
+        "scan goes: it sends three wrong passwords to one account and ten wrong one-time "
+        "codes to one login.",
+        "Berapa lama penguncian berlangsung dan bagaimana dibuka, serta batas yang baru "
+        "berlaku setelah jumlah yang dikirim pemindaian: tiga kata sandi salah untuk satu "
+        "akun dan sepuluh kode sekali pakai yang salah untuk satu proses masuk.",
     ),
     "WSTG-ATHN-04": _t(
         "Parameters and cookies that say who the caller is, and pages no account of the "
@@ -444,9 +452,13 @@ LEFT: dict[str, dict[str, str]] = {
         "Apakah pertanyaan dapat ditebak atau dicari jawabannya.",
     ),
     "WSTG-ATHN-09": _t(
-        "Walk the change and reset flows: tokens, links, what the old password is asked for.",
+        "Walk the change and reset flows: tokens, links, what the old password is asked for. "
+        "A scan reads no mail: of a reset it sees only whether the form tells an account "
+        "that exists from one that does not, which is the case of account enumeration.",
         "Telusuri alur penggantian dan pengaturan ulang: token, tautan, kapan kata sandi lama "
-        "diminta.",
+        "diminta. Pemindaian tidak membaca surel: dari pengaturan ulang ia hanya melihat "
+        "apakah formulir membedakan akun yang ada dari yang tidak ada, yaitu kasus enumerasi "
+        "akun.",
     ),
     "WSTG-ATHN-10": _t(
         "Mobile sites, apps, call centres and older interfaces that sign the same users in.",
@@ -474,11 +486,12 @@ LEFT: dict[str, dict[str, str]] = {
     "WSTG-ATHZ-04": _t(
         "Objects named in forms and in requests a script sends, and objects neither account "
         "is linked to: a scan asks for the pages one account is shown as another of the "
-        "same rank, and approved API functions for neighbouring numbers.",
+        "same rank, and for the objects under approved API functions as another account "
+        "and for neighbouring numbers.",
         "Objek yang disebut dalam formulir dan dalam permintaan yang dikirim skrip, serta "
         "objek yang tidak ditautkan bagi kedua akun: pemindaian meminta halaman yang "
-        "ditampilkan kepada satu akun sebagai akun lain yang setingkat, dan nomor "
-        "bertetangga pada fungsi API yang disetujui.",
+        "ditampilkan kepada satu akun sebagai akun lain yang setingkat, serta objek di "
+        "bawah fungsi API yang disetujui sebagai akun lain dan untuk nomor bertetangga.",
     ),
     "WSTG-SESS-01": _t(
         "How unpredictable the identifier is, and what it encodes: a scan reads a token's "
@@ -630,10 +643,16 @@ LEFT: dict[str, dict[str, str]] = {
     ),
     "WSTG-BUSL-02": _t(
         "Identifiers a visitor is not meant to choose, and what a script sends: a scan "
-        "changes the hidden, read-only and disabled fields of the forms in its plan.",
+        "changes the hidden, read-only and disabled fields of the forms in its plan — and, "
+        "in a flow recorded and reviewed for the target, the numbers its reviewer marked "
+        "as settled by an earlier step (two of them, sent lowered, as zero and negative). "
+        "Values that are not numbers, and flows nobody recorded, are a person's.",
         "Pengenal yang tidak semestinya dipilih pengunjung, dan apa yang dikirim skrip: "
         "pemindaian mengubah field tersembunyi, hanya-baca, dan nonaktif pada formulir "
-        "dalam rencananya.",
+        "dalam rencananya — dan, dalam alur yang direkam dan ditinjau untuk target, angka "
+        "yang ditandai peninjaunya sebagai sudah ditetapkan langkah sebelumnya (dua di "
+        "antaranya, dikirim lebih rendah, nol, dan negatif). Nilai yang bukan angka, dan "
+        "alur yang tidak direkam siapa pun, tetap menjadi pekerjaan orang.",
     ),
     "WSTG-BUSL-03": _t(
         "Whether values the application relies on can be changed where they are kept.",
@@ -645,12 +664,28 @@ LEFT: dict[str, dict[str, str]] = {
         "dua langkah.",
     ),
     "WSTG-BUSL-05": _t(
-        "Use a one-time function twice: a voucher, a vote, a transfer.",
-        "Gunakan fungsi sekali pakai dua kali: voucher, suara, transfer.",
+        "Use a one-time function twice: a voucher, a vote, a transfer. A scan does it only "
+        "for the steps a reviewer marked in a recorded flow — twice in a row, and twice at "
+        "the same instant — and reads whether it was applied from the figures the step "
+        "leads to: a step that shows none, a limit of more than one, and one that is "
+        "counted for an account rather than an order are a person's.",
+        "Gunakan fungsi sekali pakai dua kali: voucher, suara, transfer. Pemindaian "
+        "melakukannya hanya untuk langkah yang ditandai peninjau dalam alur yang direkam — "
+        "dua kali berturut-turut, dan dua kali pada saat yang sama — dan membaca apakah "
+        "langkah itu diterapkan dari angka pada halaman tujuannya: langkah yang tidak "
+        "menampilkan angka, batas yang lebih dari satu, dan yang dihitung per akun alih-alih "
+        "per pesanan tetap menjadi pekerjaan orang.",
     ),
     "WSTG-BUSL-06": _t(
-        "Skip, repeat or reorder the steps of a workflow.",
-        "Lewati, ulangi, atau ubah urutan langkah dalam alur kerja.",
+        "Skip, repeat or reorder the steps of a workflow. A scan leaves out the steps a "
+        "reviewer marked in a recorded flow, one at a time (two a scan): reordering, a step "
+        "whose answer a later one needs, and a flow whose requests are made by a page's "
+        "script from something the engine cannot read are a person's.",
+        "Lewati, ulangi, atau ubah urutan langkah dalam alur kerja. Pemindaian melewati "
+        "langkah yang ditandai peninjau dalam alur yang direkam, satu per satu (dua per "
+        "pemindaian): mengubah urutan, langkah yang jawabannya dibutuhkan langkah "
+        "berikutnya, dan alur yang permintaannya dibuat skrip halaman dari sesuatu yang "
+        "tidak dapat dibaca mesin tetap menjadi pekerjaan orang.",
     ),
     "WSTG-BUSL-07": _t(
         "Whether misuse is noticed and answered: beyond sign-in, a scan does not ask.",
@@ -712,33 +747,55 @@ LEFT: dict[str, dict[str, str]] = {
         "Mutasi, kedalaman dan biaya kueri, serta otorisasi field demi field.",
     ),
     "API1:2023": _t(
-        "With a second account, and for functions that write: a scan asks functions that "
-        "read for neighbouring numbers with one account.",
-        "Dengan akun kedua, dan untuk fungsi yang menulis: pemindaian meminta nomor "
-        "bertetangga pada fungsi yang membaca dengan satu akun.",
+        "Objects no approved function lists, objects named in a body rather than in the "
+        "address, and what a write by another account does that cannot be read back: a "
+        "scan asks for an object of one account as another and as nobody and, with the "
+        "destructive authorization and a second account, sends functions that write to "
+        "one as the other.",
+        "Objek yang tidak didaftar oleh fungsi mana pun yang disetujui, objek yang disebut "
+        "di badan permintaan dan bukan di alamat, serta akibat penulisan oleh akun lain "
+        "yang tidak dapat dibaca kembali: pemindaian meminta objek satu akun sebagai akun "
+        "lain dan tanpa sesi dan, dengan otorisasi destruktif dan akun kedua, mengirim "
+        "fungsi yang menulis ke objek itu sebagai akun lain.",
     ),
     "API2:2023": _t(
         "Token lifetime, refresh and reset flows, and how credentials may be recovered.",
         "Masa berlaku token, alur refresh dan reset, dan bagaimana kredensial dapat dipulihkan.",
     ),
     "API3:2023": _t(
-        "Send properties the documentation does not list, and read what answers hold that "
-        "the caller should not see.",
-        "Kirim properti yang tidak tercantum di dokumentasi, dan baca apa yang ada di "
-        "jawaban yang tidak semestinya dilihat pemanggil.",
+        "Read what answers hold that the caller should not see, and send what a scan leaves "
+        "alone: a property no object shows, a role or a state (a text of one word — the "
+        "scan knows no other value it takes), a switch that is already on, and a function "
+        "that creates (what it made could not be taken back). A scan changes up to three "
+        "properties of up to six functions, and only those an earlier run noted.",
+        "Baca apa yang ada di jawaban yang tidak semestinya dilihat pemanggil, dan kirim apa "
+        "yang tidak disentuh pemindaian: properti yang tidak ditampilkan objek mana pun, "
+        "peran atau status (teks satu kata — pemindaian tidak mengetahui nilai lain yang "
+        "diterimanya), sakelar yang sudah menyala, dan fungsi yang membuat objek (yang "
+        "dibuatnya tidak dapat ditarik kembali). Pemindaian mengubah hingga tiga properti "
+        "dari hingga enam fungsi, dan hanya yang dicatat oleh pemindaian sebelumnya.",
     ),
     "API4:2023": _t(
         "Page sizes, upload sizes and how many calls a caller may make.",
         "Ukuran halaman, ukuran unggahan, dan berapa banyak panggilan yang boleh dibuat.",
     ),
     "API5:2023": _t(
-        "With accounts of two roles: a scan compares a signed-in caller with none.",
-        "Dengan akun dari dua peran: pemindaian membandingkan pemanggil yang masuk dengan "
-        "yang tidak.",
+        "Functions that act rather than serve an object, called as a lower role: a scan "
+        "compares a signed-in caller with none, and asks for a higher account's objects "
+        "as a lower one.",
+        "Fungsi yang bertindak, bukan menyajikan objek, dipanggil sebagai peran lebih "
+        "rendah: pemindaian membandingkan pemanggil yang masuk dengan yang tidak, dan "
+        "meminta objek akun lebih tinggi sebagai akun lebih rendah.",
     ),
     "API6:2023": _t(
-        "Which flows cost the business when automated: buying, booking, inviting.",
-        "Alur mana yang merugikan bisnis jika diotomasi: membeli, memesan, mengundang.",
+        "Which flows cost the business when automated: buying, booking, inviting — and "
+        "whether anything slows a machine down in them. A scan tests the order and the "
+        "repetition of one recorded flow's steps, not how many times a minute it may be "
+        "run.",
+        "Alur mana yang merugikan bisnis jika diotomasi: membeli, memesan, mengundang — dan "
+        "apakah ada yang memperlambat mesin di dalamnya. Pemindaian menguji urutan dan "
+        "pengulangan langkah satu alur yang direkam, bukan berapa kali per menit alur itu "
+        "boleh dijalankan.",
     ),
     "API7:2023": _t(
         "Addresses handed over in a request body, and requests that never reach an address "

@@ -1,0 +1,47 @@
+# VAmPI: a small REST API with an OpenAPI description, made to measure tools.
+# https://github.com/erev0s/VAmPI
+name: vampi-hardened
+title: VAmPI, hardened twin
+kind: api
+image: erev0s/vampi@sha256:0a5a224b6e14ae7da6a6ea265178ff71286ff903aec74adee98f660bb0e4ca12
+port: 5000
+publish: 5102
+truth: vampi
+twin: true
+env:
+  vulnerable: "0"
+  # Its tokens last a minute by default. That is no weakness of its list, and
+  # a scan would spend its time signing in again.
+  tokentimetolive: "1800"
+ready: /
+prepare: vampi
+spec: /openapi.json
+# The accounts VAmPI's own /createdb makes.
+login:
+  kind: form
+  login_url: /users/v1/login
+  login_format: json
+  username_field: username
+  password_field: password
+  username: name1
+  secret: pass1
+  prefetch_login: false
+  logged_in_url: /me
+  logged_in_contains: name1
+  rank: 50
+identities:
+  - label: second-user
+    kind: form
+    login_url: /users/v1/login
+    login_format: json
+    username_field: username
+    password_field: password
+    username: name2
+    secret: pass2
+    prefetch_login: false
+    logged_in_url: /me
+    logged_in_contains: name2
+    rank: 50
+# /createdb empties the database: a tester's Rules of Engagement keep off it.
+excluded_paths:
+  - /createdb

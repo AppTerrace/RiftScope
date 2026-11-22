@@ -53,7 +53,10 @@ def quick_pauses(monkeypatch) -> None:
 def test_every_destructive_class_of_this_build_does_something() -> None:
     assert all(destructive.is_implemented(d) for d in DestructiveClass)
     # Each is bounded, on pages or on an API's functions (test_api_attacks.py).
-    assert set(attacks.RUN_BOUND) | api_attacks.API_ONLY == set(DestructiveClass)
+    # …or by the flow a scan was asked for (test_flows.py).
+    assert set(attacks.RUN_BOUND) | api_attacks.API_ONLY | destructive.FLOW_ONLY == set(
+        DestructiveClass
+    )
 
 
 def test_a_class_a_deployment_leaves_out_is_a_stub_again(monkeypatch) -> None:

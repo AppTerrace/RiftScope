@@ -255,7 +255,7 @@ def _require_network_target(target: Target) -> None:
     if target.type == TargetType.MOBILE_APP:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "This does not apply to a mobile app target: it is analysed from its APK, "
+            "This does not apply to a mobile app target: it is analysed from its APK or IPA, "
             "not reached over the network",
         )
 

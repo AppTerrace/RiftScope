@@ -1,0 +1,79 @@
+# Changes made to the engine because of something this benchmark showed, each
+# with its date and what it was. The scorecard prints this list: a number that
+# went up because the engine was fitted to these applications says so.
+- when: 2026-11-21
+  what: >-
+    The client that keeps a scan's connections open kept cookies between
+    requests, so on DVWA a request sent as nobody carried the scan's own
+    session and the second account could not sign in during a scan. Fixed in
+    the transport (a correction, not a fitting: no check was changed to find
+    more here). It keeps a request sent as nobody from being answered as the
+    scan's own account on any site that keeps its session id at sign-in, and
+    lets the account checks run on DVWA at all. (The "served without a
+    session" findings DVWA still draws are another matter: those pages are
+    public, and the check reports them all the same.)
+- when: 2026-11-21
+  what: >-
+    A pentest's rounds were scoped to no function, so the checks that ask as
+    an account never asked for the objects under an API's approved functions
+    in a pentest — only in a Focus scan. The benchmark runs pentests, and
+    showed VAmPI's objects unasked. A round's account checks are now handed
+    the target's approved functions (reading only; nothing else of the round
+    is scoped to them). A change to how a pentest is planned for every
+    target with a catalog, not a check fitted to VAmPI — but its number here
+    moves because of it.
+- when: 2026-11-21
+  what: >-
+    The access matrix took a page to be its account's own when the account's
+    user name occurred in its text. DVWA's account is called "admin", a word
+    its public README, About and instructions pages contain: each was rated a
+    high-severity page behind the login served without a session. A user name
+    counts now only as a word of its own, and not at all when it is a word
+    any page might hold; and pages nothing says are somebody's are filed as
+    one finding to go through, not one each. A correction for every target
+    whose account has a common name. It lowers DVWA's false reports.
+- when: 2026-11-21
+  what: >-
+    A pentest could choose the classes that attack pages only once a round
+    had found pages. An API has functions instead, and SQL injection, command
+    injection and the default sign-ins each had a function for those that a
+    pentest of an API never reached — so the sign-in tests never ran on VAmPI
+    either. Such a class can be chosen where the target has approved
+    functions, and is handed them. A change to how a pentest is planned for
+    every API; VAmPI's number moves because of it.
+- when: 2026-11-21
+  what: >-
+    The default sign-ins are never guessed at for the run's own accounts, so
+    DVWA's administrator — set up as admin with a password of that list —
+    went unreported. An account given to the scan with a default pair, or
+    with its user name as its password, is now reported from the login it was
+    given, without a request. It applies to any target set up that way.
+- when: 2026-11-21
+  what: >-
+    Verbose errors were told by signatures of PHP, Java, .NET and Python.
+    Juice Shop is an Express application over SQLite, and its error pages
+    were a server error and no more. Signatures for Node, SQLite and
+    Sequelize were added — and, so that the list is not the benchmark's, for
+    Go, Rails, Django, Laravel, PostgreSQL and SQL Server as well.
+- when: 2026-11-21
+  what: >-
+    A Content-Security-Policy counted as weak for 'unsafe-inline', a wildcard
+    or a bare scheme. DVWA's exercise allows script from a paste site, which
+    none of those is. A policy that lets script in from a host anyone can
+    publish on (paste sites, package mirrors, every site of a hosting
+    platform) is now weak too. The list of such hosts is general; of the
+    hosts DVWA's policy names it holds the two paste sites and no other.
+- when: 2026-11-21
+  what: >-
+    The directory check asked for the names on its list. Juice Shop's /ftp is
+    on no list but in its robots.txt. The folders a robots.txt keeps robots
+    out of are asked for now (ten at most), and a listing written by Express'
+    serve-index is recognised. The name "ftp" was not added to any list.
+- when: 2026-11-21
+  what: >-
+    Markup a page's own script writes was seen by no check: the server writes
+    nothing back, so the reflection check had nothing to read. DVWA has such
+    a page. Where a scan renders pages, its browser is now asked whether a
+    script in a parameter the crawl saw a page take runs (GET only, bounded).
+    A new check for every rendered scan. A value read from the fragment — a
+    single-page application's route, as in Juice Shop — is not asked.

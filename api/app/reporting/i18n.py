@@ -115,6 +115,24 @@ _STRINGS: dict[str, dict[str, str]] = {
     "fld.cwe": {"en": "CWE", "id": "CWE"},
     "fld.owasp": {"en": "OWASP", "id": "OWASP"},
     "fld.evidence": {"en": "Evidence (redacted)", "id": "Bukti (disunting)"},
+    "fld.proof_request": {"en": "Request sent", "id": "Permintaan yang dikirim"},
+    "fld.proof_answer": {"en": "Answer received", "id": "Jawaban yang diterima"},
+    "fld.screenshot": {
+        "en": "What the scan's browser showed",
+        "id": "Tampilan pada peramban pemindai",
+    },
+    "proof.role.proof": {"en": "showed the finding", "id": "menunjukkan temuan"},
+    "proof.role.compared": {"en": "compared with", "id": "pembanding"},
+    "proof.role.observed": {
+        "en": "the check's last request here",
+        "id": "permintaan terakhir pemeriksaan di sini",
+    },
+    "proof.role.retest": {"en": "retest", "id": "uji ulang"},
+    "proof.as": {"en": "sent as", "id": "dikirim sebagai"},
+    "proof.masked": {
+        "en": "Sessions and secrets are masked; long answers are cut.",
+        "id": "Sesi dan rahasia disamarkan; jawaban panjang dipotong.",
+    },
     "fld.assignee": {"en": "Assignee", "id": "Penanggung jawab"},
     "fld.compliance": {"en": "Compliance", "id": "Kepatuhan"},
     "fld.trace": {"en": "Traced to spec function", "id": "Ditelusuri ke fungsi spesifikasi"},
@@ -379,6 +397,237 @@ _STRINGS: dict[str, dict[str, str]] = {
             "telah terpenuhi."
         ),
     },
+    "pack.title": {"en": "Audit pack", "id": "Paket audit"},
+    "pack.made": {"en": "Made", "id": "Dibuat"},
+    "pack.intro": {
+        "en": (
+            "What the records hold of this security test: that it was authorized, who "
+            "decided each step and when, what was tested, what was found and what became "
+            "of it. Every file is as it was stored; findings, evidence and proof were "
+            "masked when they were written, and no stored credential is in the pack."
+        ),
+        "id": (
+            "Isi catatan mengenai pengujian keamanan ini: bahwa pengujian diotorisasi, "
+            "siapa yang memutuskan setiap langkah dan kapan, apa yang diuji, apa yang "
+            "ditemukan, dan bagaimana kelanjutannya. Setiap berkas sebagaimana disimpan; "
+            "temuan, bukti, dan pembuktian telah disamarkan saat ditulis, dan tidak ada "
+            "kredensial tersimpan di dalam paket."
+        ),
+    },
+    "pack.contents": {"en": "What is in it", "id": "Isi paket"},
+    "pack.folder": {"en": "Folder", "id": "Folder"},
+    "pack.holds": {"en": "Holds", "id": "Berisi"},
+    "pack.files": {"en": "Files", "id": "Berkas"},
+    "pack.file": {"en": "File", "id": "Berkas"},
+    "pack.bytes": {"en": "Bytes", "id": "Byte"},
+    "pack.every_file": {"en": "Every file, and its hash", "id": "Setiap berkas dan hash-nya"},
+    "pack.hash_note": {
+        "en": (
+            "The same list is in manifest.json. The hash of manifest.json itself is in the "
+            "audit log, in the entry that records this pack being made: a pack shown later "
+            "can be told from one that was changed."
+        ),
+        "id": (
+            "Daftar yang sama ada di manifest.json. Hash manifest.json sendiri tercatat di "
+            "log audit, pada entri yang mencatat pembuatan paket ini: paket yang ditunjukkan "
+            "kemudian dapat dibedakan dari paket yang telah diubah."
+        ),
+    },
+    "pack.chain": {"en": "The audit chain", "id": "Rantai audit"},
+    "pack.chain_ok": {
+        "en": "When this pack was made, the installation's audit chain verified: {n} entries, "
+        "each carrying the hash of the one before it.",
+        "id": "Saat paket ini dibuat, rantai audit instalasi terverifikasi: {n} entri, "
+        "masing-masing membawa hash entri sebelumnya.",
+    },
+    "pack.chain_broken": {
+        "en": "WHEN THIS PACK WAS MADE, THE AUDIT CHAIN DID NOT VERIFY: entry {bad} is not "
+        "what its hash says ({n} entries in all). The records in this pack cannot be relied "
+        "on as unaltered.",
+        "id": "SAAT PAKET INI DIBUAT, RANTAI AUDIT TIDAK TERVERIFIKASI: entri {bad} tidak "
+        "sesuai dengan hash-nya (seluruhnya {n} entri). Catatan dalam paket ini tidak dapat "
+        "diandalkan sebagai tidak berubah.",
+    },
+    "pack.chain_note": {
+        "en": (
+            "The audit chain is one chain for the whole installation. This project's "
+            "entries are a part of it and cannot be verified alone: the pack carries each "
+            "entry's own hash and the hash of the entry before it, and the result of "
+            "verifying the whole chain at the moment the pack was made."
+        ),
+        "id": (
+            "Rantai audit adalah satu rantai untuk seluruh instalasi. Entri proyek ini "
+            "merupakan bagian darinya dan tidak dapat diverifikasi tersendiri: paket "
+            "memuat hash setiap entri dan hash entri sebelumnya, serta hasil verifikasi "
+            "seluruh rantai pada saat paket dibuat."
+        ),
+    },
+    "pack.no_matrix": {
+        "en": "The coverage matrix does not apply to this project's targets.",
+        "id": "Matriks cakupan tidak berlaku bagi target proyek ini.",
+    },
+    "pack.part.authorization": {
+        "en": "The Rules of Engagement as uploaded, who signed and uploaded it, the window, "
+        "each grant, and every change to the project",
+        "id": "Rules of Engagement sebagaimana diunggah, siapa yang menandatangani dan "
+        "mengunggahnya, jangka waktu, setiap izin, dan setiap perubahan proyek",
+    },
+    "pack.part.targets": {
+        "en": "Per target: how ownership was verified, every attempt, the letter; the kind "
+        "of login and the accounts by label — never a secret",
+        "id": "Per target: cara kepemilikan diverifikasi, setiap percobaan, suratnya; jenis "
+        "login dan akun menurut labelnya — tanpa rahasia apa pun",
+    },
+    "pack.part.scans": {
+        "en": "Per scan: the plan as approved, who asked for it, who approved or rejected "
+        "it and when, what ran and what it could not do; pentests; AI proposals and who "
+        "reviewed each",
+        "id": "Per pemindaian: rencana sebagaimana disetujui, siapa yang memintanya, siapa "
+        "yang menyetujui atau menolaknya dan kapan, apa yang dijalankan dan apa yang tidak "
+        "dapat dilakukan; pentest; proposal AI dan siapa yang meninjaunya",
+    },
+    "pack.part.coverage": {
+        "en": "The coverage matrix per target, with each mark a person made",
+        "id": "Matriks cakupan per target, dengan setiap tanda yang dibuat orang",
+    },
+    "pack.part.findings": {
+        "en": "The tracker; each finding with its history from the audit log and the "
+        "request and answer kept as its proof",
+        "id": "Tracker; setiap temuan dengan riwayatnya dari log audit serta permintaan dan "
+        "jawaban yang disimpan sebagai buktinya",
+    },
+    "pack.part.reports": {
+        "en": "The newest report of each kind, as it was generated",
+        "id": "Laporan terbaru dari setiap jenis, sebagaimana dihasilkan",
+    },
+    "pack.part.audit": {
+        "en": "The project's audit entries, with their hashes",
+        "id": "Entri audit proyek, beserta hash-nya",
+    },
+    "pack.count.targets": {"en": "Targets", "id": "Target"},
+    "pack.count.audit_entries": {"en": "Audit entries", "id": "Entri audit"},
+    "pack.count.roe_document": {"en": "Rules of Engagement on file", "id": "Dokumen RoE tersimpan"},
+    "pack.count.verification_attempts": {
+        "en": "Ownership verification attempts",
+        "id": "Percobaan verifikasi kepemilikan",
+    },
+    "pack.count.scans": {"en": "Scans", "id": "Pemindaian"},
+    "pack.count.pentests": {"en": "Pentests", "id": "Pentest"},
+    "pack.count.ai_proposals": {"en": "AI proposals", "id": "Proposal AI"},
+    "pack.count.findings": {"en": "Findings", "id": "Temuan"},
+    "pack.count.findings_no_longer_observed": {
+        "en": "Findings no longer observed",
+        "id": "Temuan yang tidak lagi teramati",
+    },
+    "pack.count.proof_exchanges": {
+        "en": "Requests and answers kept as proof",
+        "id": "Permintaan dan jawaban yang disimpan sebagai bukti",
+    },
+    "pack.count.reports": {"en": "Reports", "id": "Laporan"},
+    "compliance.duty": {
+        "en": "What this test serves",
+        "id": "Kewajiban yang dipenuhi pengujian ini",
+    },
+    "compliance.duty_text": {
+        "en": (
+            "The provisions, among the frameworks this project is held to, under which "
+            "security testing of this kind is due. Whether this test meets one of them — "
+            "who must carry it out, how often, what must be reported and to whom — is for "
+            "the organization and its compliance function to judge: this is not legal advice."
+        ),
+        "id": (
+            "Ketentuan, di antara kerangka yang berlaku bagi proyek ini, yang mewajibkan "
+            "pengujian keamanan semacam ini. Apakah pengujian ini memenuhi salah satunya — "
+            "siapa yang harus melaksanakannya, seberapa sering, apa yang harus dilaporkan "
+            "dan kepada siapa — dinilai oleh organisasi dan fungsi kepatuhannya: ini bukan "
+            "nasihat hukum."
+        ),
+    },
+    "compliance.read_in": {
+        "en": "The rules were read in the regulators' own published texts on 21 November 2026:",
+        "id": "Ketentuan dibaca dari naskah terbitan regulator sendiri pada 21 November 2026:",
+    },
+    "sec.ojk_annex": {
+        "en": "Result of the security test, in OJK's reporting format",
+        "id": "Hasil pengujian keamanan siber berdasarkan analisis kerentanan",
+    },
+    "ojk.text": {
+        "en": (
+            "What this report holds of a vulnerability-based security test, in the order "
+            "a commercial bank reports one to OJK with its yearly report on the state of "
+            "its IT (PADK OJK 1/2026, Format 3.2.14). A draft for the bank to complete: "
+            "what only the bank knows is marked."
+        ),
+        "id": (
+            "Isi laporan ini mengenai pengujian keamanan siber berdasarkan analisis "
+            "kerentanan, dalam urutan yang dilaporkan bank umum kepada OJK bersama laporan "
+            "kondisi terkini penyelenggaraan TI (PADK OJK 1/2026, Format 3.2.14). Sebuah "
+            "draf untuk dilengkapi bank: hal yang hanya diketahui bank diberi tanda."
+        ),
+    },
+    "ojk.scope": {"en": "Scope of the test", "id": "Informasi ruang lingkup pengujian"},
+    "ojk.asset": {"en": "Asset tested", "id": "Aset yang diuji"},
+    "ojk.address": {"en": "Address", "id": "Alamat"},
+    "ojk.environment": {"en": "Environment", "id": "Lingkungan"},
+    "ojk.environment_unknown": {
+        "en": "development or production — for the bank to state",
+        "id": "development atau production — diisi oleh bank",
+    },
+    "ojk.method_grey": {
+        "en": (
+            "Purpose: to find vulnerabilities in the assets above within the authorized "
+            "scope and window. Method: grey box — tested from outside, with accounts the "
+            "owner supplied; no source code or design documents were used."
+        ),
+        "id": (
+            "Tujuan: menemukan kerentanan pada aset di atas dalam ruang lingkup dan jangka "
+            "waktu yang diotorisasi. Metode: grey box — diuji dari luar, dengan akun yang "
+            "disediakan pemilik; kode sumber dan dokumen rancangan tidak digunakan."
+        ),
+    },
+    "ojk.method_black": {
+        "en": (
+            "Purpose: to find vulnerabilities in the assets above within the authorized "
+            "scope and window. Method: black box — tested from outside, without accounts, "
+            "source code or design documents."
+        ),
+        "id": (
+            "Tujuan: menemukan kerentanan pada aset di atas dalam ruang lingkup dan jangka "
+            "waktu yang diotorisasi. Metode: black box — diuji dari luar, tanpa akun, kode "
+            "sumber, maupun dokumen rancangan."
+        ),
+    },
+    "ojk.findings": {
+        "en": "Findings, their criticality and their follow-up",
+        "id": "Informasi temuan, tingkat kritikalitas, dan status tindak lanjut",
+    },
+    "ojk.finding": {"en": "Finding", "id": "Temuan"},
+    "ojk.criticality": {"en": "Criticality", "id": "Tingkat kritikalitas"},
+    "ojk.follow_up": {"en": "Follow-up status", "id": "Status tindak lanjut"},
+    "ojk.impact": {
+        "en": (
+            "Summary of the findings' impact on the continuity of the bank's business: for "
+            "the bank to state. Each finding's technical impact is in its detail above."
+        ),
+        "id": (
+            "Ringkasan dampak temuan terhadap kelangsungan bisnis bank: diisi oleh bank. "
+            "Dampak teknis setiap temuan ada pada rinciannya di atas."
+        ),
+    },
+    "ojk.support": {
+        "en": "Supporting information (attached)",
+        "id": "Informasi pendukung lain (dilampirkan)",
+    },
+    "ojk.support_text": {
+        "en": (
+            "This technical report: scope and coverage, each finding with its evidence and "
+            "the request that showed it, and the test-coverage matrix."
+        ),
+        "id": (
+            "Laporan teknis ini: ruang lingkup dan cakupan, setiap temuan beserta buktinya "
+            "dan permintaan yang menunjukkannya, serta matriks cakupan pengujian."
+        ),
+    },
     "compliance.control": {"en": "Control", "id": "Kontrol"},
     "compliance.requirement": {"en": "What it requires", "id": "Yang dipersyaratkan"},
     "compliance.findings": {"en": "Findings", "id": "Temuan"},
@@ -496,6 +745,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "profile.full": {"en": "Full", "id": "Lengkap"},
     "profile.focus": {"en": "Focus", "id": "Fokus"},
     "profile.apk": {"en": "APK analysis", "id": "Analisis APK"},
+    "profile.ipa": {"en": "IPA analysis", "id": "Analisis IPA"},
     "intensity.passive": {"en": "Passive", "id": "Pasif"},
     "intensity.active": {"en": "Active", "id": "Aktif"},
     "intensity.thorough": {"en": "Thorough", "id": "Menyeluruh"},

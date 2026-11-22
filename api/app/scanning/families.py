@@ -112,19 +112,28 @@ _ALL: tuple[Family, ...] = (
     _attack(
         DestructiveClass.ACTIVE_SQL_INJECTION,
         "SQL injection",
-        "Sends the parameters and forms of the round's pages conditions and pauses that "
-        "show whether a value reaches a database query. Reads nothing out of the database",
+        "Sends the parameters and forms of the round's pages — and, where the target has "
+        "approved functions, the parameters of each — conditions and pauses that show "
+        "whether a value reaches a database query. Reads nothing out of the database",
     ),
     _attack(
         DestructiveClass.COMMAND_INJECTION,
         "Command injection",
-        "Sends the parameters and forms of the round's pages values that show whether a "
-        "value reaches a shell: a pause, an echo. Runs nothing else",
+        "Sends the parameters and forms of the round's pages — and, where the target has "
+        "approved functions, the parameters of each — values that show whether a value "
+        "reaches a shell: a pause, an echo. Runs nothing else",
     ),
     _attack(
         DestructiveClass.BRUTE_FORCE,
         "Default passwords",
-        "Sends each login of the round's pages a short list of default sign-ins",
+        "Sends each login of the round's pages, and each approved function that signs in, "
+        "a short list of default sign-ins. Where "
+        "the scan signs in with a form, the target's own sign-in is also sent a few wrong "
+        "passwords for a user name that does not exist and for an account of the target, "
+        "to see whether it tells them apart; a login with a one-time code on a step of its "
+        "own is sent ten wrong codes and then the right one; and a password-reset form is "
+        "sent only where the target's settings name it and an account whose mailbox the "
+        "tester owns",
     ),
     _attack(
         DestructiveClass.FILE_UPLOAD_ABUSE,
@@ -135,8 +144,11 @@ _ALL: tuple[Family, ...] = (
     _attack(
         DestructiveClass.API_ACCESS_CONTROL,
         "API access control",
-        "Asks each approved function of the API as nobody, and for objects of another "
-        "number, to see who is answered. The functions that are read (GET) only",
+        "Asks each approved function of the API that is read as nobody, and for objects "
+        "of another number, to see who is answered. Where the target has a further account, "
+        "each function that writes to an object is also sent for one account's object by "
+        "another account, with that other account's own values: what a write changed is "
+        "sent back, and a DELETE is sent only for an object the round made itself",
     ),
     _attack(
         DestructiveClass.API_INPUT_VALIDATION,
@@ -243,7 +255,9 @@ def unavailable(family: Family, s: Situation) -> str:
         if family.attack in api_attacks.API_ONLY:
             if not s.functions:
                 return "the target has no approved functions in the Function Catalog"
-        elif not s.pages:
+        elif not s.pages and not (s.functions and runs_on_functions(family)):
+            # An API has functions where a site has pages: a class that has a
+            # second function for those has something to attack without a page.
             return "no round has found the target's pages yet: a reconnaissance comes first"
     if family.engine == TestClass.NUCLEI and not s.nuclei:
         return "Nuclei is not installed here, has no templates, or is not licensed"
@@ -252,6 +266,13 @@ def unavailable(family: Family, s: Situation) -> str:
     if family.key == ZAP_ACTIVE and not (s.pages or s.functions):
         return "no round has found the target's pages yet: a reconnaissance comes first"
     return ""
+
+
+def runs_on_functions(family: Family) -> bool:
+    """Whether ``family`` is a class that is also sent at the approved
+    functions of an API (``destructive.API_CHECKS``), the placeholders of
+    their paths filled in — beside the pages, or in their place."""
+    return family.attack is not None and family.attack in destructive.API_CHECKS
 
 
 def applicable(s: Situation) -> list[Family]:

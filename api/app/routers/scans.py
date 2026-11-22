@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import func, select
 
 from app import audit, entitlements, notify, target_identities
+from app import flows as target_flows
 from app.config import get_settings
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.entitlements import Feature
@@ -18,11 +19,12 @@ from app.enums import (
     TestClass,
 )
 from app.gate import TargetNotActionable, assert_actionable
-from app.models import Scan, ScanRequest, User
+from app.models import Scan, ScanRequest, Target, TargetFlow, User
 from app.oast import tokens as oast_tokens
 from app.rbac import Permission
 from app.scan_schemas import ScanCompareOut
 from app.scanning import (
+    api_properties,
     approval,
     dispatch,
     engines,
@@ -56,6 +58,41 @@ router = APIRouter(tags=["scans"])
 
 Reader = Annotated[User, Depends(require(Permission.TARGETS_READ))]
 Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
+
+
+def _flow_plan(db: DbSession, target: Target, body: ScanStartIn) -> dict:
+    """What a plan carries of the flow a scan was asked for; refuses a
+    request that cannot be one."""
+    flow = db.get(TargetFlow, body.flow_id)
+    if flow is None or flow.target_id != target.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This target has no such flow")
+    if not body.destructive:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Walking or testing a flow does what the flow does: it needs the destructive "
+            "authorization — the scan's own and the project's",
+        )
+    if body.flow_mode == "learn":
+        if not render.available():
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "A flow is walked by the scan's browser, and none is installed on this scanner",
+            )
+        return target_flows.learn_plan(flow)
+    if body.flow_mode != "test":
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "Say what to do with the flow: learn or test"
+        )
+    if flow.status != target_flows.APPROVED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This flow is not approved for testing: it is learned by a scan that walks it, "
+            "then reviewed and approved by a person",
+        )
+    try:
+        return target_flows.test_plan(flow)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
 
 
 @router.post(
@@ -159,8 +196,12 @@ def plan_scan(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 "That scan of this target carries no input tests to run again",
             )
-    again = input_plan is not None
-    scoped = _scoped_endpoints(db, target, body)
+    # A flow of this target, walked or tested: that and nothing else.
+    flow_plan: dict | None = None
+    if body.flow_id is not None:
+        flow_plan = _flow_plan(db, target, body)
+    again = input_plan is not None or flow_plan is not None
+    scoped = [] if flow_plan is not None else _scoped_endpoints(db, target, body)
     plan = build_plan(
         body.profile,
         body.intensity,
@@ -184,13 +225,16 @@ def plan_scan(
         render_available=render.available(),
         input_test_plan=input_plan,
         # The destructive authorization of a run of input tests is for their
-        # POST forms: it attacks nothing else.
+        # POST forms, and a flow's for the flow: neither attacks anything else.
         attack_classes=not again,
         # The target's further accounts: who the checks that ask as an
         # account ask as.
         accounts=target_identities.all_for(db, target.id),
+        # What an earlier scan noted of the objects of the approved functions.
+        unoffered=api_properties.noted_for(db, target.id) if scoped else None,
+        flow=flow_plan,
     )
-    if again and TestClass.INPUT_VALIDATION not in plan.test_classes:
+    if input_plan is not None and TestClass.INPUT_VALIDATION not in plan.test_classes:
         left = "; ".join(
             dict.fromkeys(str(x.get("reason", "")) for x in plan.input_tests.get("left_out") or [])
         )

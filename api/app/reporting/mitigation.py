@@ -1075,6 +1075,165 @@ def _access(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _open_pages(f: dict, lang: str, stack: str) -> dict:
+    """Pages linked only for the signed-in and served to anyone, where nothing
+    says whose they are: a person decides which are meant to be public."""
+    return _advice(
+        "openpages",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Authorization_Cheat_Sheet.html",
+            f"{_WSTG}/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema",
+        ],
+        verify=[
+            _step(
+                _status(_root(f) + "/<a page of the list that is not public>", ""),
+                t(lang, "mit.access.expect_nobody"),
+            )
+        ],
+    )
+
+
+def _object(f: dict, lang: str, stack: str) -> dict:
+    """An object of one account served to, written by or removed by another
+    (app/scanning/api_objects.py)."""
+    title = f.get("title") or ""
+    without = f.get("cwe") == "CWE-306"
+    if "password" in title:
+        short, method = "mit.object.short_password", "PUT"
+    elif "change an object" in title:
+        short, method = "mit.object.short_write", "PUT"
+    elif "remove an object" in title:
+        short, method = "mit.object.short_write", "DELETE"
+    else:
+        short, method = None, "GET"
+    # A placeholder of the function's path is written <id>: it stands for an
+    # object of the first account, which whoever verifies puts in.
+    path = re.sub(r"\{([^{}/]+)\}", r"<\1>", f.get("endpoint") or "/")
+    asked = f"-X {method} " if method != "GET" else ""
+    session = "" if without else "-H 'Authorization: Bearer <a session of another account>' "
+    return _advice(
+        "object",
+        lang,
+        short_key=short,
+        references=[
+            f"{_OWASP_CS}/Authorization_Cheat_Sheet.html",
+            "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/",
+        ],
+        verify=[
+            _step(
+                _status(_root(f) + path, asked + session),
+                t(lang, "mit.object.expect_nobody" if without else "mit.object.expect"),
+            )
+        ],
+        path=path,
+    )
+
+
+def _properties(f: dict, lang: str, stack: str) -> dict:
+    """A function that set properties its specification does not offer: what
+    is sent again is the write, by an ordinary account, for its own object."""
+    method, _, _placeholder = (f.get("param") or "PUT id").partition(" ")
+    path = re.sub(r"\{([^{}/]+)\}", r"<\1>", f.get("endpoint") or "/")
+    url = shlex.quote(_root(f) + path)
+    return _advice(
+        "properties",
+        lang,
+        references=[
+            f"{_OWASP_CS}/Mass_Assignment_Cheat_Sheet.html",
+            "https://owasp.org/API-Security/editions/2023/en/"
+            "0xa3-broken-object-property-level-authorization/",
+        ],
+        verify=[
+            _step(
+                f"curl -s -X {method} {url} "
+                "-H 'Authorization: Bearer <a session of an ordinary account>' "
+                "-H 'Content-Type: application/json' "
+                "-d '{\"<a property the function does not offer>\": <a value>}'",
+                t(lang, "mit.properties.expect"),
+            )
+        ],
+        place=f"{method} {path}",
+    )
+
+
+def _flow(f: dict, lang: str, stack: str) -> dict:
+    """What a recorded flow showed when it was run with one thing wrong
+    (app/scanning/flows.py): a step left out, a step taken twice — in a row
+    or at the same instant — or a settled value changed."""
+    title = (f.get("title") or "").lower()
+    if "left out" in title:
+        kind, reference = "skipped", "06-Testing_for_the_Circumvention_of_Work_Flows"
+    elif "same instant" in title:
+        kind, reference = "raced", "05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits"
+    elif "twice" in title:
+        kind, reference = "repeated", "05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits"
+    else:
+        kind, reference = "value", "02-Test_Ability_to_Forge_Requests"
+    method = (f.get("param") or "POST step").partition(" ")[0] if kind != "value" else "POST"
+    path = re.sub(r"\{([^{}/]+)\}", r"<\1>", f.get("endpoint") or "/")
+    sent = f"-d {shlex.quote((f.get('param') or 'amount') + '=0')} " if kind == "value" else ""
+    return _advice(
+        "flow",
+        lang,
+        short_key=f"mit.flow.short_{kind}",
+        references=[
+            f"{_WSTG}/10-Business_Logic_Testing/{reference}",
+            f"{_OWASP_CS}/Transaction_Authorization_Cheat_Sheet.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' -X {method} "
+                "-H 'Cookie: SESSION=<a session in the middle of the flow>' "
+                f"{sent}{shlex.quote(_root(f) + path)}",
+                t(lang, f"mit.flow.expect_{kind}"),
+            )
+        ],
+        permanent=t(lang, f"mit.flow.permanent_{kind}", field=f.get("param") or ""),
+        step=f"{method} {path}",
+        field=f.get("param") or "",
+    )
+
+
+# How each rule of the iOS analysis (app/ipa/analyzer.py) is checked on the
+# next build: the command, run in the unpacked IPA's Payload folder.
+_IOS_INFO = "plutil -p <Name>.app/Info.plist"
+_IOS_VERIFY = {
+    "ats_arbitrary_loads": f"{_IOS_INFO} | grep -A1 NSAllowsArbitraryLoads",
+    "ats_web_content": f"{_IOS_INFO} | grep NSAllowsArbitraryLoadsInWebContent",
+    "ats_exception": f"{_IOS_INFO} | grep -A6 NSExceptionDomains",
+    "ats_min_tls": f"{_IOS_INFO} | grep NSExceptionMinimumTLSVersion",
+    "url_scheme": f"{_IOS_INFO} | grep -A4 CFBundleURLSchemes",
+    "file_sharing": (
+        f"{_IOS_INFO} | grep -E 'UIFileSharingEnabled|LSSupportsOpeningDocumentsInPlace'"
+    ),
+    "min_os": f"{_IOS_INFO} | grep MinimumOSVersion",
+    "get_task_allow": "codesign -d --entitlements :- <Name>.app | grep -A1 get-task-allow",
+    "development_profile": (
+        "security cms -D -i <Name>.app/embedded.mobileprovision | grep -A1 get-task-allow"
+    ),
+    "not_pie": "otool -hv <Name>.app/<Name> | grep PIE",
+    "stack_execution": "otool -hv <Name>.app/<Name> | grep ALLOW_STACK_EXECUTION",
+    "no_stack_canary": "otool -Iv <Name>.app/<Name> | grep stack_chk",
+    "secret": "grep -rna '<the first characters of the credential>' <Name>.app",
+}
+
+
+def _ios(f: dict, lang: str) -> dict | None:
+    """Advice for what the analysis of an IPA found, by its rule: in the
+    report's language, where the check's own advice is in English only."""
+    rule, _, name = (f.get("param") or "").partition(":")
+    if rule not in _IOS_VERIFY:
+        return None
+    return _advice(
+        f"ios_{rule}",
+        lang,
+        references=f["references"],
+        verify=[_step(_IOS_VERIFY[rule], t(lang, f"mit.ios_{rule}.expect"))],
+        name=name or t(lang, "mit.ios.domain"),
+    )
+
+
 def _session_renewal(f: dict, lang: str, stack: str) -> dict:
     return _advice(
         "sessionfix",
@@ -1127,6 +1286,55 @@ def _code_step(f: dict, lang: str, stack: str) -> dict:
     )
 
 
+def _enumeration(f: dict, lang: str, stack: str) -> dict:
+    """A sign-in or a reset form that tells an account that exists from one
+    that does not — in what it says, or in how long it takes."""
+    field = f.get("param") or "username"
+    reset = (f.get("title") or "").lower().startswith("password reset")
+    timed = "takes longer" in (f.get("title") or "").lower()
+    kind = "reset" if reset else "timed" if timed else "said"
+    sent = f"{field}=<a name>" if reset else f"{field}=<a name> -d password=wrong"
+    return _advice(
+        "enumeration",
+        lang,
+        short_key=f"mit.enumeration.short_{kind}",
+        references=[
+            f"{_OWASP_CS}/Authentication_Cheat_Sheet.html",
+            f"{_WSTG}/03-Identity_Management_Testing/"
+            "04-Testing_for_Account_Enumeration_and_Guessable_User_Account",
+        ],
+        verify=[
+            _step(
+                f"curl -s -w '%{{http_code}} %{{time_total}}\\n' -X POST "
+                f"{shlex.quote(_page(f))} -d {shlex.quote(sent)}",
+                t(lang, "mit.enumeration.expect"),
+            )
+        ],
+        field=field,
+    )
+
+
+def _code_limit(f: dict, lang: str, stack: str) -> dict:
+    unchecked = "not checked" in (f.get("title") or "").lower()
+    return _advice(
+        "codelimit",
+        lang,
+        short_key=f"mit.codelimit.short_{'unchecked' if unchecked else 'unlimited'}",
+        references=[
+            f"{_OWASP_CS}/Multifactor_Authentication_Cheat_Sheet.html",
+            "https://cwe.mitre.org/data/definitions/307.html",
+        ],
+        verify=[
+            _step(
+                f"curl -s -o /dev/null -w '%{{http_code}}\\n' -X POST {shlex.quote(_page(f))} "
+                "-H 'Cookie: SESSION=<a session with the password only>' "
+                f"-d {shlex.quote((f.get('param') or 'code') + '=000000')}",
+                t(lang, "mit.codelimit.expect"),
+            )
+        ],
+    )
+
+
 def _token(f: dict, lang: str, stack: str) -> dict:
     kind = {"CWE-347": "unsigned", "CWE-321": "secret"}.get(f.get("cwe") or "", "expiry")
     return _advice(
@@ -1170,6 +1378,7 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
         re.compile(r"^(Form submits without an anti-CSRF token|Form is taken when another)", re.I),
         _csrf,
     ),
+    (re.compile(r"^Pages linked only after signing in", re.I), _open_pages),
     (
         re.compile(
             r"^(Page behind the login is served|Page of a higher account|Page of one account)",
@@ -1177,9 +1386,30 @@ _PLAYBOOKS: list[tuple[re.Pattern[str], Callable[[dict, str, str], dict]]] = [
         ),
         _access,
     ),
+    (
+        re.compile(
+            r"^(Object of (an|a higher|one) account|API function lets (another|one) account)",
+            re.I,
+        ),
+        _object,
+    ),
+    (re.compile(r"^API function sets properties its specification does not", re.I), _properties),
+    (
+        re.compile(
+            r"^(Flow completes with a (step left out|settled value changed)"
+            r"|Step that should happen once is taken twice)",
+            re.I,
+        ),
+        _flow,
+    ),
     (re.compile(r"^Session is not renewed at sign-in", re.I), _session_renewal),
     (re.compile(r"^Session is still accepted after logout", re.I), _logout),
     (re.compile(r"^Signed-in pages are served before the one-time code", re.I), _code_step),
+    (
+        re.compile(r"^(Sign-in (tells an existing|takes longer)|Password reset tells)", re.I),
+        _enumeration,
+    ),
+    (re.compile(r"^One-time code (is not checked|can be tried again)", re.I), _code_limit),
     (re.compile(r"^Session token (is not signed|is signed with|carries no expiry)", re.I), _token),
     (re.compile(r"^Sensitive file exposed", re.I), _file),
     (re.compile(r"^Directory listing enabled", re.I), _dirlist),
@@ -1258,6 +1488,8 @@ def _choose(f: dict, guide: dict | None, lang: str, stack: str) -> dict:
     weak = _WEAK_HEADER_RE.match(f["title"])
     if weak and (h := _header(weak.group(1), lang, stack, f, weak=True)):
         return h
+    if str(f.get("test_class") or "").startswith("ipa_") and (a := _ios(f, lang)):
+        return a
     if f.get("engine") == "apk" and f["remediation"]:
         # The APK checks write their advice for what they found in the app. A
         # CWE guide or a "TLS certificate" playbook is about a web server, and

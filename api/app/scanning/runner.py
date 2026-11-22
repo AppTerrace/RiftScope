@@ -43,12 +43,14 @@ import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import urlsplit
 
 from sqlalchemy import ColumnElement, and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit, suppressions, target_identities, triage
+from app import flows as target_flows
 from app.db import get_sessionmaker
 from app.enums import (
     ACCOUNT_TEST_CLASSES,
@@ -65,17 +67,31 @@ from app.enums import (
     TargetType,
     TestClass,
 )
-from app.models import Finding, Project, Scan, ScanLiveProgress, ScanRequest, Target
+from app.models import (
+    Finding,
+    FindingExchange,
+    FindingScreenshot,
+    Project,
+    Scan,
+    ScanLiveProgress,
+    ScanRequest,
+    Target,
+)
 from app.oast import session as oob_session
 from app.scanning import (
     active_probes,
     api_attacks,
+    api_objects,
+    api_properties,
     attacks,
     checks,
     cve_feed,
     cvss4,
     destructive,
+    dom_xss,
     engines,
+    exchanges,
+    flows,
     focus,
     header_rules,
     input_tests,
@@ -83,6 +99,7 @@ from app.scanning import (
     netscan,
     nuclei,
     render,
+    signin_tests,
     target_settings,
     wordlists,
     xss_confirm,
@@ -387,6 +404,10 @@ class ScanOutcome:
     # The description of its own API the target served this run (checks.py,
     # ``found_specs``); None when it served none.
     found_spec: dict | None = None
+    # What walking a recorded flow learned (app/scanning/flows.py): the
+    # flow's id, its chain and what its last page said. None for a run that
+    # walked none.
+    flow: dict | None = None
     # New findings a false-positive rule marked, and new High or Critical ones
     # a rule matched but left open for a person (app/suppressions.py).
     findings_suppressed: int = 0
@@ -1161,12 +1182,32 @@ def _run_scan(
         raise
     if auth_session is None and stages.total and target.auth_kind != TargetAuthKind.NONE:
         stages.skip(stage.LOGIN_KEY, "no credentials are active for this target")
+    # The flow this plan walks or tests, read now with everything else: a
+    # flow that is no longer what the plan was made for ends the run here,
+    # before anything is sent.
+    flow_run = target_flows.for_run(db, scan.plan.get("flow")) if allow_destructive else None
+    learned_flow: dict | None = None
     # The target's further accounts, for the checks that ask as an account:
     # read now, with everything else the run reads, and signed in after the
     # scan's own login. A scan without those checks never touches them.
     further: list[tuple[str, int, str, AuthSession]] = []
     unusable_accounts: list[str] = []
-    if auth_session is not None and any(t in ACCOUNT_TEST_CLASSES for t in baseline_classes):
+    asks_as_accounts = (
+        any(t in ACCOUNT_TEST_CLASSES for t in baseline_classes)
+        or (
+            # …or a class that writes to an object as another account,
+            allow_destructive
+            and bool(scoped)
+            and DestructiveClass.API_ACCESS_CONTROL in _destructive_classes(scan)
+        )
+        or (
+            # …or the one that sends the target's sign-in wrong sign-ins: for
+            # the lowest-ranked further account, where there is one.
+            allow_destructive
+            and any(destructive.tests_sign_ins(d) for d in _destructive_classes(scan))
+        )
+    )
+    if auth_session is not None and asks_as_accounts:
         held, unusable_accounts = target_identities.sessions(db, target)
         further = [(i.label, i.rank, target_identities.name_of(i), session) for i, session in held]
 
@@ -1284,6 +1325,26 @@ def _run_scan(
 
     # Collect (finding, catalog_function_id) so Focus findings trace to their function.
     raw_pairs: list[tuple[RawFinding, uuid.UUID | None]] = []
+    # The client's last request when the check now running began: what it
+    # sent since is where a finding's proof is looked for.
+    check_began = 0
+
+    def keep(rf: RawFinding, func_id: uuid.UUID | None = None) -> None:
+        """Take a finding of a check or a class, with its proof: what the
+        check named, else the last request it made at the finding's address,
+        else the page of the run's own cache it read (exchanges.py)."""
+        if not rf.proof:
+            recent = [ex for ex in getattr(client, "exchanges", ()) if ex.seq > check_began]
+            rf.proof = exchanges.observed(recent, rf.endpoint, rf.param) or exchanges.observed(
+                [
+                    page.exchange
+                    for page in check_ctx.pages.values()
+                    if page is not None and page.exchange is not None
+                ],
+                rf.endpoint,
+            )
+        raw_pairs.append((rf, func_id))
+
     # Requests each baseline check sent, for the per-check coverage report.
     check_requests: dict[str, int] = {}
     # Per check: why it did not run to the end ("" = it did).
@@ -1345,6 +1406,7 @@ def _run_scan(
                 verify_tls=not tsettings.accept_invalid_certificate,
                 halt_check=halted_now,
                 request_timeout=timeout,
+                screenshots=project.keep_screenshots,
             )
             cleanup.callback(renderer.close)
 
@@ -1429,11 +1491,34 @@ def _run_scan(
         except Exception:
             log.exception("confirming a reflection failed in scan %s", scan_id)
 
+    # Pages the browser was asked whether their own script writes a
+    # parameter as markup (dom_xss.py), in this run.
+    dom_pages = 0
+
+    def dom_xss_of(page_url: str, found: tuple[str, ...], settled: set[str]) -> None:
+        """Where the crawl rendered pages, its browser is asked about the
+        parameters the crawl saw the page take and no reflection was found
+        in: a halt or a spent budget ends the asking."""
+        nonlocal dom_pages
+        if renderer is None or not renderer.alive or dom_pages >= dom_xss.MAX_PAGES:
+            return
+        names = dom_xss.parameters(page_url, found, settled)
+        if not names:
+            return
+        dom_pages += 1
+        try:
+            for rf in dom_xss.check(renderer, page_url, names):
+                keep(rf)
+        except (ScanHalted, RequestBudgetExhausted):
+            raise
+        except Exception:
+            log.exception("asking the browser about a page's script failed in scan %s", scan_id)
+
     def run_baseline(tc: TestClass) -> None:
         given = pages_given.setdefault(tc.value, [])
         base_ctx = context_for(urlsplit(target.base_url).path or "/")
         for rf in checks.iter_check(tc, client, target.base_url, base_ctx):
-            raw_pairs.append((rf, None))
+            keep(rf)
             confirm_xss(rf, target.base_url)
         if tc in checks.HOST_LEVEL_CHECKS:
             return  # host-wide probes: nothing new to ask per endpoint
@@ -1449,21 +1534,28 @@ def _run_scan(
             # The names the specification gives the function are probed there.
             spec_ctx = context_for("function:" + path, focus.query_names(ep))
             for rf in checks.iter_check(tc, client, url, spec_ctx):
-                raw_pairs.append((rf, func_id))
+                keep(rf, func_id)
         # Pages the crawl discovered: checked like scoped endpoints, with no
         # function to trace to.
         for page in crawler.checkable() if crawler is not None else ():
             given.append(page.url)
+            reflected: set[str] = set()
             for rf in checks.iter_check(tc, client, page.url, context_for(page.path)):
-                raw_pairs.append((rf, None))
+                keep(rf)
                 confirm_xss(rf, page.url)
+                if rf.cwe == "CWE-79":
+                    reflected.add(rf.param)
+            if tc == TestClass.INPUT_REFLECTION:
+                # …and what the server does not write back, the page's own
+                # script may: asked of the browser, where there is one.
+                dom_xss_of(page.url, tuple(page.params), reflected)
         if tc == TestClass.INPUT_REFLECTION and renderer is not None:
             # The browser was kept for this check; nothing after it needs one.
             renderer.close()
         if tc == TestClass.OUT_OF_BAND:
             # The last probe is given its time to be answered, once per run.
             for rf in active_probes.settle(check_ctx):
-                raw_pairs.append((rf, None))
+                keep(rf)
 
     def attack_pages() -> Iterator[tuple[str, uuid.UUID | None]]:
         """The addresses a destructive class is given, as the built-in checks
@@ -1489,6 +1581,11 @@ def _run_scan(
 
     # The functions a scoped scan attacks as an API's (scanning/api_attacks.py).
     api_functions = api_attacks.functions_of(scoped)
+    # …and those handed to the checks that ask as an account alone, in a plan
+    # scoped to none (a round of a pentest): nothing attacks these.
+    check_ctx.functions.extend(
+        api_functions or api_attacks.functions_of(scan.plan.get("account_functions") or [])
+    )
 
     def answers_for(tc: TestClass, before: int) -> list[RequestRecord]:
         """Every answer the check went by: the requests it sent, and the pages
@@ -1566,6 +1663,7 @@ def _run_scan(
                 partial.append("the project no longer authorizes a port scan")
                 continue
             request_log.check = tc.value
+            check_began = getattr(client, "exchange_seq", 0)
             stages.begin(tc.value, stage.CHECK)
             _show(scan_id, {"phase": "checks", "check": tc.value})
             before = client.request_count
@@ -1587,6 +1685,7 @@ def _run_scan(
                     verify_tls=not tsettings.accept_invalid_certificate,
                     halt_check=halted_now,
                     request_timeout=timeout,
+                    screenshots=project.keep_screenshots,
                 )
                 cleanup.callback(form_browser.close)
                 try:
@@ -1779,26 +1878,66 @@ def _run_scan(
                     }
                     continue
                 request_log.check = dc.value
+                check_began = getattr(client, "exchange_seq", 0)
                 stages.begin(dc.value, stage.DESTRUCTIVE)
                 _show(scan_id, {"phase": "destructive", "check": dc.value})
                 before = client.request_count
                 dc_state, dc_detail = stage.DONE, ""
                 try:
+                    if dc in destructive.FLOW_ONLY:
+                        # The one flow this plan was made for, walked or
+                        # tested (scanning/flows.py) — and nothing else.
+                        if flow_run is not None:
+                            learned_flow = _flow_stage(
+                                client,
+                                target.base_url,
+                                flow_run,
+                                getattr(auth_session, "spec", None),
+                                keep,
+                                user_agent=user_agent,
+                                verify_tls=not tsettings.accept_invalid_certificate,
+                                halt_check=halted_now,
+                                request_timeout=timeout,
+                            )
+                        continue
                     for url, func_id in attack_pages():
                         for rf in destructive.run_destructive_check(dc, client, url):
-                            raw_pairs.append((rf, func_id))
+                            keep(rf, func_id)
                     # …and each approved function as what it is: a function of
                     # an API, the placeholders of its path filled in.
                     for function in api_functions:
                         for rf in destructive.run_api_check(dc, client, target.base_url, function):
-                            raw_pairs.append(
-                                (
-                                    rf,
-                                    uuid.UUID(function.function_id)
-                                    if function.function_id
-                                    else None,
-                                )
+                            keep(
+                                rf,
+                                uuid.UUID(function.function_id) if function.function_id else None,
                             )
+                    if dc == DestructiveClass.API_ACCESS_CONTROL and api_functions:
+                        # …and the functions that write to an object, sent as
+                        # another account (scanning/api_objects.py).
+                        for rf in api_objects.check_writes(
+                            client, target.base_url, api_functions, check_ctx.accounts
+                        ):
+                            keep(rf)
+                        # …and the properties this plan lists, sent changed
+                        # (scanning/api_properties.py).
+                        for rf in api_properties.check(
+                            client,
+                            target.base_url,
+                            api_functions,
+                            check_ctx.accounts,
+                            scan.plan.get("unoffered_properties"),
+                        ):
+                            keep(rf)
+                    if destructive.tests_sign_ins(dc) and check_ctx.accounts:
+                        # …and the target's own sign-in, sent wrong sign-ins
+                        # (scanning/signin_tests.py).
+                        for rf in signin_tests.check(
+                            client,
+                            target.base_url,
+                            check_ctx.accounts,
+                            reset=signin_tests.reset_of(tsettings),
+                        ):
+                            keep(rf)
                 except RequestBudgetExhausted as e:
                     budget_spent = True
                     dc_state = stage.STOPPED
@@ -1807,6 +1946,11 @@ def _run_scan(
                 except ScanHalted:
                     dc_state, dc_detail = stage.STOPPED, "stopped before it finished"
                     raise
+                except flows.NotAFlow as e:
+                    # Walked, and not something these tests can repeat: said
+                    # in the flow's own words, not as a check that broke.
+                    dc_state, dc_detail = stage.FAILED, str(e)[:500]
+                    partial.append("the flow could not be learned")
                 except Exception as e:  # as for a built-in check: the rest is kept
                     log.exception("destructive check %s failed in scan %s", dc.value, scan.id)
                     dc_state = stage.FAILED
@@ -1875,7 +2019,11 @@ def _run_scan(
     floor = Severity(scan.severity_floor)
     normalized: list[NormalizedFinding] = []
     below_floor: dict[str, int] = {}
-    scrub = auth_session.scrubber() if auth_session is not None else None
+    # Every account's secrets, not the scan's own session's alone: a check
+    # that asks as another account has that account's session in its answers.
+    scrub = getattr(client, "masked", None)
+    if scrub is None and auth_session is not None:
+        scrub = auth_session.scrubber()
     for rf, func_id in raw_pairs:
         if not _meets_floor(rf.severity, floor):
             below_floor[rf.test_class] = below_floor.get(rf.test_class, 0) + 1
@@ -1887,6 +2035,14 @@ def _run_scan(
             # Belt-and-braces: a credential must never land in saved evidence,
             # even if a probe echoed the authenticated request back to us.
             n.evidence = scrub(n.evidence)
+        # The proof is masked here, where the run's mask is: with the mask of
+        # the moment each request was sent, and with the mask as it is now.
+        n.proof = [
+            exchanges.stored(p, scrub or exchanges.no_mask, position)
+            for position, p in enumerate(rf.proof[: exchanges.MAX_PER_FINDING])
+        ]
+        if project.keep_screenshots:
+            n.screenshot = rf.screenshot
         normalized.append(n)
 
     # One finding per fingerprint. Where two checks report the same weakness
@@ -1980,6 +2136,11 @@ def _run_scan(
             # Per page, who it was asked as: what "no longer observed" may
             # be said about (app/findings_scope.py).
             coverage[tc.value]["asked"] = dict(check_ctx.matrix_asked.pages)
+            if check_ctx.functions and tc.value in finished:
+                # What the objects of the approved functions show beside what
+                # their writes offer — names only; empty where it looked and
+                # found none. A later plan lists them (api_properties.py).
+                coverage[tc.value][api_properties.KEPT_UNDER] = list(check_ctx.unoffered)
         if tc in ACCOUNT_TEST_CLASSES:
             coverage[tc.value]["accounts"] = [a.label for a in check_ctx.accounts]
         if tc in NETWORK_TEST_CLASSES and check_ctx.network:
@@ -2073,7 +2234,68 @@ def _run_scan(
         inputs=_storable(crawler.inputs.as_document()) if crawler is not None else None,
         site_map=_storable(_site_map(crawler)) if crawler is not None else None,
         found_spec=_found_spec(client, check_ctx.found_specs),
+        flow=learned_flow,
     )
+
+
+def _flow_stage(
+    client: ScopedHttpClient,
+    base_url: str,
+    run: dict[str, Any],
+    spec: Any,
+    keep: Callable[[RawFinding], None],
+    **browser: Any,
+) -> dict | None:
+    """Walk the plan's flow and hand back what was learned of it — or test
+    it, and hand its findings to ``keep``. Raises :class:`flows.NotAFlow`
+    where a walk produced nothing the tests can repeat."""
+    if run["mode"] != flows.LEARN:
+        for rf in flows.run(client, base_url, run["chain"], run["marks"], run["tests"]):
+            keep(rf)
+        return None
+    walker = render.Renderer(client, base_url, **browser)
+    try:
+        walker.start()
+        got = walker.walk(run["steps"], spec)
+    except render.RenderUnavailable as e:
+        raise flows.NotAFlow(
+            f"the scan's browser did not start, so the flow was not walked ({str(e)[:200]})"
+        ) from e
+    finally:
+        walker.close()
+    if got is None:
+        raise flows.NotAFlow(
+            "the scan's browser failed while it walked the flow"
+            + (f" ({walker.stats.error[:200]})" if walker.stats.error else "")
+        )
+    done = [s for s in got.get("steps") or [] if isinstance(s, dict)]
+    if got.get("error"):
+        raise flows.NotAFlow(
+            f"the flow could not be walked to its end: {str(got['error'])[:200]} "
+            f"({len(done)} step(s) were done). What it began on the target may be left "
+            "half done"
+        )
+    chain = flows.chain_of(got.get("seen") or [], base_url)
+    for link in chain:
+        # A literal value that is the session itself is not kept as one.
+        for entry in [*link["query"], *link["fields"]]:
+            if entry.get("value") and client.masked(entry["value"]) != entry["value"]:
+                entry.update(value="", secret=True)
+    writes = sum(1 for link in chain if link["writes"])
+    refused = int(got.get("refused") or 0) + int(got.get("off_origin") or 0)
+    attacks.state_of(client).note(
+        DestructiveClass.BUSINESS_FLOW,
+        f"the flow was walked once, to {str(got.get('ended_at') or 'its end')[:200]}: "
+        f"{writes} request(s) that change something were kept as its chain, with "
+        f"{len(chain) - writes} read(s) they take a value from"
+        + (
+            f"; {refused} request(s) of its pages were not sent (another origin, or refused)"
+            if refused
+            else ""
+        )
+        + ". What it made on the target stays",
+    )
+    return {"id": run["id"], "chain": chain, "shows": client.masked(str(got.get("shows") or ""))}
 
 
 def _found_spec(client: ScopedHttpClient, found: list) -> dict | None:
@@ -2418,6 +2640,8 @@ def upsert_findings(
     hit: list[Finding] = []
     events: list[dict] = []
     now = datetime.now(UTC)
+    # What this store may still keep of requests and answers, in all.
+    proof_room = exchanges.MAX_PER_SCAN
 
     resolved: list[tuple[NormalizedFinding, Finding | None, bool]] = []
     taken: set[uuid.UUID] = set()
@@ -2501,6 +2725,8 @@ def upsert_findings(
                         events=owed,
                     )
                 db.flush()
+                if n.proof or n.screenshot:
+                    proof_room = _keep_proof(db, finding, n, scan_id, proof_room)
         except Exception as e:
             if report is None:
                 raise
@@ -2530,6 +2756,53 @@ def upsert_findings(
         for event in events:
             audit.record(db, **event)
     return new, reopened, hit
+
+
+def _keep_proof(
+    db: Session,
+    finding: Finding,
+    n: NormalizedFinding,
+    scan_id: uuid.UUID | None,
+    room: int,
+) -> int:
+    """Store the proof a run brought for a finding in place of what an earlier
+    run kept — a retest's stays beside it — and its screenshot. Returns what
+    is left of the store's room: past it, a finding is stored without proof."""
+    rows = []
+    for row in n.proof:
+        cost = exchanges.size_of(row)
+        if cost > room:
+            break
+        room -= cost
+        rows.append(row)
+    if rows:
+        db.execute(
+            delete(FindingExchange).where(
+                FindingExchange.finding_id == finding.id,
+                FindingExchange.role != exchanges.RETEST,
+            )
+        )
+        db.add_all(FindingExchange(finding_id=finding.id, scan_id=scan_id, **row) for row in rows)
+    if n.screenshot is not None:
+        data, content_type = n.screenshot
+        if (
+            0 < len(data) <= exchanges.MAX_SCREENSHOT
+            and content_type in exchanges.SCREENSHOT_TYPES
+            and len(data) <= room
+        ):
+            room -= len(data)
+            db.execute(delete(FindingScreenshot).where(FindingScreenshot.finding_id == finding.id))
+            db.add(
+                FindingScreenshot(
+                    finding_id=finding.id,
+                    scan_id=scan_id,
+                    content_type=content_type,
+                    size=len(data),
+                    data=data,
+                )
+            )
+    db.flush()
+    return room
 
 
 _WITHDRAWN_ERROR = "Stopped: the authorization to scan this target ended during the run"
@@ -2680,6 +2953,10 @@ def execute(
         scan.site_map = outcome.site_map
     if outcome.found_spec is not None:
         scan.found_spec = outcome.found_spec
+    if outcome.flow is not None:
+        # What a walk learned replaces the flow's chain, and what was said
+        # and approved of the earlier one goes with it.
+        target_flows.learned(db, scan, outcome.flow)
     scan.finding_ids = outcome.finding_ids
     scan.partial_reason = outcome.partial_reason
     scan.timeline = outcome.timeline

@@ -19,6 +19,7 @@ from cvss import CVSS2, CVSS3, CVSS4
 
 from app import redaction as shared_redaction
 from app.enums import Confidence, ScanEngine, Severity
+from app.scanning.exchanges import Proof
 
 MAX_EVIDENCE = 2000
 
@@ -41,6 +42,13 @@ class RawFinding:
     # The engine's own fix advice and links (Nuclei templates carry both).
     remediation: str = ""
     references: list[str] = field(default_factory=list)
+    # The requests and answers that showed it (app/scanning/exchanges.py):
+    # what its check named, or — named by the run — what the check had last
+    # asked for at the finding's address.
+    proof: list[Proof] = field(default_factory=list)
+    # What the scan's browser showed when it witnessed the finding: the
+    # picture and its type. Kept only where the project keeps screenshots.
+    screenshot: tuple[bytes, str] | None = None
 
 
 @dataclass
@@ -63,6 +71,10 @@ class NormalizedFinding:
     remediation: str = ""
     references: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
+    # The proof as it is stored: rows of ``finding_exchanges``, masked and cut
+    # to size by whoever holds the run's mask (the runner).
+    proof: list[dict] = field(default_factory=list)
+    screenshot: tuple[bytes, str] | None = None
 
 
 def fingerprint(target_id: str, endpoint: str, param: str, cwe: str) -> str:

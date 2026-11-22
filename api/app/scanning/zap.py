@@ -19,7 +19,7 @@ comes out:
   - :func:`config_args` — the options that are not part of a plan: the scope
     proxy every request goes through, ZAP's own listening port, the
     User-Agent and the request rate.
-  - :func:`parse_report` — ZAP's ``traditional-json`` report as findings, one
+  - :func:`parse_report` — ZAP's ``traditional-json-plus`` report as findings, one
     per alert rule.
 
 Option names, the plan's schema and the report's fields are those of ZAP
@@ -37,12 +37,16 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.enums import Confidence, ScanEngine, Severity
-from app.scanning import zap_rules
+from app.scanning import exchanges, zap_rules
+from app.scanning.exchanges import Exchange, Proof
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import path_is_excluded
 
 CONTEXT = "target"
 REPORT_NAME = "zap-report"
+# The JSON report that also carries, for each place an alert fired, the
+# request ZAP sent and the answer it got: a finding's proof.
+REPORT_TEMPLATE = "traditional-json-plus"
 # A gentle spider: the request rate is capped separately (config_args).
 SPIDER_THREADS = 2
 SPIDER_MAX_DEPTH = 5
@@ -316,7 +320,7 @@ def build_plan(
         {
             "type": "report",
             "parameters": {
-                "template": "traditional-json",
+                "template": REPORT_TEMPLATE,
                 "reportDir": report_dir,
                 "reportFile": REPORT_NAME,
                 "displayReport": False,
@@ -451,8 +455,9 @@ def is_report(text: str | None) -> bool:
 
 
 def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
-    """Findings from a ``traditional-json`` report: one per alert rule, with the
-    places it fired as evidence.
+    """Findings from ZAP's JSON report (``REPORT_TEMPLATE``): one per alert
+    rule, with the places it fired as evidence, and the request and answer
+    ZAP kept for the place the finding is filed at as its proof.
 
     ZAP lists an alert once per site with every URL it fired on. A missing
     header fires on each page, so a finding per URL would say one thing dozens
@@ -526,6 +531,16 @@ def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
                 param=f"zap-{ref}"[:200],
                 evidence="\n".join(lines)[:1000],
                 engine=ScanEngine.ZAP,
+                # What ZAP read on the page the finding is filed at.
+                proof=next(
+                    (
+                        shown
+                        for i in instances
+                        if paths and _path(str(i.get("uri") or "")) == paths[0]
+                        if (shown := _proof(i))
+                    ),
+                    [],
+                ),
                 remediation=_text(alert.get("solution")),
                 references=[
                     line.strip()
@@ -535,6 +550,51 @@ def parse_report(text: str, base_url: str | None = None) -> list[RawFinding]:
             )
         )
     return findings
+
+
+def _header_lines(block: str) -> tuple[str, dict[str, str]]:
+    """The first line of a header block ZAP kept, and its headers."""
+    lines = block.replace("\r\n", "\n").split("\n")
+    headers: dict[str, str] = {}
+    for line in lines[1:]:
+        name, mark, value = line.partition(":")
+        if mark and name.strip():
+            key = name.strip()
+            # Several cookies arrive a line each: kept as the client keeps them.
+            headers[key] = f"{headers[key]}\n{value.strip()}" if key in headers else value.strip()
+    return lines[0].strip(), headers
+
+
+def _proof(instance: dict[str, Any]) -> list[Proof]:
+    """The request ZAP sent and the answer it got for one place an alert
+    fired, as the report's fuller template keeps them. Nothing where the
+    report holds neither (a rule that fired on no message). The report
+    escapes them for JSON and nothing else: they are read as they stand."""
+    asked, request_headers = _header_lines(str(instance.get("request-header") or ""))
+    answered, response_headers = _header_lines(str(instance.get("response-header") or ""))
+    status = re.match(r"HTTP/\S+\s+(\d{3})", answered)
+    method = asked.split(" ", 1)[0].upper()
+    uri = str(instance.get("uri") or "")
+    if not status or not method.isalpha() or not uri:
+        return []
+    body = str(instance.get("request-body") or "")
+    return [
+        Proof(
+            Exchange(
+                method=method[:10],
+                url=uri,
+                request_headers=request_headers,
+                request_body=body.encode() if body else None,
+                status=int(status.group(1)),
+                response_headers={k.lower(): v for k, v in response_headers.items()},
+                response_text=str(instance.get("response-body") or "")[
+                    : exchanges.MAX_REMEMBERED_BODY
+                ],
+            ),
+            exchanges.PROOF,
+            around=str(instance.get("evidence") or "")[:200],
+        )
+    ]
 
 
 def _attack_line(instance: dict[str, Any]) -> str:
@@ -581,6 +641,7 @@ def _attack_findings(
                 param=(param or f"zap-{ref}")[:200],
                 evidence="\n".join(_attack_line(i) for i in fired[:3])[:1000],
                 engine=ScanEngine.ZAP,
+                proof=_proof(fired[0]),
                 remediation=_text(alert.get("solution")),
                 references=[
                     line.strip()
@@ -614,10 +675,29 @@ def urls_found(output: str) -> int | None:
 _REQUEST_FAILED = re.compile(r"\brequestor\b.*\b(?:error|failed|unable)\b", re.IGNORECASE)
 
 
+# ZAP ends a plan by saying once more what went wrong in it: a heading, and
+# under it each warning or error it already printed where it happened.
+_PLAN_SUMMARY = re.compile(r"^Automation plan (?:warnings|errors):", re.IGNORECASE)
+
+
 def requests_failed(output: str) -> int:
     """How many of a scoped scan's addresses ZAP said it could not request,
-    from its progress lines (one requestor job an address)."""
-    return sum(1 for line in output.splitlines() if _REQUEST_FAILED.search(line))
+    from its progress lines (one requestor job an address). A failure ZAP
+    names where it happened and again in the summary that ends its plan is
+    one failure: the summary is counted only where nothing was said before."""
+    said, summed, summary = 0, 0, False
+    for line in output.splitlines():
+        if _PLAN_SUMMARY.match(line):
+            summary = True
+        elif summary and not line[:1].isspace():
+            summary = False
+        if not _REQUEST_FAILED.search(line):
+            continue
+        if summary:
+            summed += 1
+        else:
+            said += 1
+    return said or summed
 
 
 def error_line(output: str) -> str:

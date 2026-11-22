@@ -37,6 +37,7 @@ import codecs
 import contextlib
 import errno
 import functools
+import http.cookiejar
 import ipaddress
 import os
 import posixpath
@@ -49,14 +50,23 @@ import time
 import urllib.request
 import warnings
 import zlib
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from app.scanning import exchanges
 from app.scanning.actions import action_word
-from app.scanning.auth import AuthError, AuthSession, Scrubber, sign_in_places
+from app.scanning.auth import (
+    MIN_CAPTURED_SECRET_LENGTH,
+    AuthError,
+    AuthSession,
+    Scrubber,
+    sign_in_places,
+)
+from app.scanning.exchanges import Exchange
 from app.scanning.policy import EgressContext, evaluate, normalize_host
 from app.scanning.ratelimit import RateLimiter
 
@@ -153,6 +163,9 @@ class ScopedResponse:
     text: str
     elapsed_ms: int
     resolved_ips: list[str]
+    # The request this answers, with the answer: what a finding keeps as its
+    # proof (app/scanning/exchanges.py). None from a stand-in for the client.
+    exchange: Exchange | None = None
 
 
 @dataclass
@@ -518,6 +531,22 @@ class _HostConnections:
     pool: Any = None  # the client's connection pool, to see what a connection still holds
 
 
+class _NoCookies(http.cookiejar.CookieJar):
+    """A cookie jar that keeps nothing. The library's client puts every
+    cookie an answer sets into its jar and sends it with each later request
+    that names none of its own — and the client that keeps a scan's
+    connections open serves every asker of the run. Whose cookies go with a
+    request is the session's to say (``AuthSession``), never the socket's: a
+    request sent as nobody would otherwise carry the session an earlier
+    answer handed out, and be answered as that account."""
+
+    def extract_cookies(self, response: Any, request: Any) -> None:
+        return None
+
+    def set_cookie(self, cookie: http.cookiejar.Cookie) -> None:
+        return None
+
+
 class KeptConnections:
     """The connections one scan keeps open between its requests.
 
@@ -572,6 +601,9 @@ class KeptConnections:
                 transport=transport,
                 # Only used where no outbound proxy applies: keep it that way.
                 trust_env=False,
+                # One client carries the requests of every account of the run,
+                # and of nobody: it must remember no cookie of any of them.
+                cookies=_NoCookies(),
             )
             self._hosts[key] = kept
         return kept
@@ -1198,6 +1230,11 @@ class ScopedHttpClient:
         self._scrub: Callable[[str | None], str] = lambda s: s or ""
         self._rescrub()
         self.records: list[RequestRecord] = []
+        # The last requests of the run with their answers, newest last: where
+        # a finding's proof is looked for when its check named none
+        # (app/scanning/exchanges.py). In memory only, and bounded.
+        self.exchanges: deque[Exchange] = deque(maxlen=exchanges.REMEMBERED)
+        self.exchange_seq = 0
         # Logging in again mid-scan: how often it was done, and the paths that
         # answered "logged out" again straight after a fresh login — they answer
         # that way with a session too (a directory behind its own password).
@@ -1274,6 +1311,34 @@ class ScopedHttpClient:
             captured.extend(b)
         self._scrub = Scrubber(tuple(stated), tuple(captured))
 
+    def account_names(self) -> set[str]:
+        """The user names of every account this run holds, lower-cased: the
+        scan's own and each further one, whichever way it signs in. What a
+        class that guesses at sign-ins must not guess for — a wrong password
+        too many locks an account the run needs."""
+        names: set[str] = set()
+        for session in (self.auth, *(s for s, _label in self._others.values())):
+            spec = getattr(session, "spec", None)
+            if spec is None:
+                continue
+            fields = getattr(spec, "login_fields", None) or {}
+            for value in (fields.get(getattr(spec, "username_field", "")), spec.username):
+                if value:
+                    names.add(str(value).lower())
+        return names
+
+    def secret_strings(self) -> list[str]:
+        """Every credential of every session of this run, as text: what the
+        scan's browser blanks in a page before it takes a picture of it."""
+        out: set[str] = set()
+        for session in (self.auth, *(s for s, _label in self._others.values())):
+            if session is None:
+                continue
+            stated, captured = session.secret_parts()
+            out.update(s for s in stated if s and len(s) >= 3)
+            out.update(s for s in captured if s and len(s) >= MIN_CAPTURED_SECRET_LENGTH)
+        return sorted(out, key=len, reverse=True)
+
     def masked(self, text: str | None) -> str:
         """``text`` with every credential of every session of this run masked."""
         return self._scrub(text)
@@ -1320,6 +1385,18 @@ class ScopedHttpClient:
         session.browser_sign_in = self._browser_sign_in
         try:
             session.login(self._login_send, without_code=without_code)
+        finally:
+            self._sending_as = ""
+            self._rescrub()
+
+    def send_code(self, session: AuthSession, code: str | None = None) -> tuple[bool, str]:
+        """Send one code at the code step of a session this client signed in
+        up to its code (``sign_in(…, without_code=True)``): ``code``, or the
+        account's own. A request of the login like any other of it, logged
+        under the session's label."""
+        self._sending_as = self._label_of(session)
+        try:
+            return session.try_code(self._login_send, code)
         finally:
             self._sending_as = ""
             self._rescrub()
@@ -1633,15 +1710,17 @@ class ScopedHttpClient:
             send_url, headers = url, _merge_headers(self.extra_headers, extra)
         else:
             send_url, headers = self._decorate(url, extra, auth)
-        self._sending_as = (
-            "anonymous" if anonymous else (self._label_of(session) if session else "")
-        )
+        who = "anonymous" if anonymous else (self._label_of(session) if session else "")
+        self._sending_as = who
         try:
             status, resp_headers, text, elapsed, ips = self._egress_send(
                 method, send_url, headers or None, body, max_body
             )
         finally:
             self._sending_as = ""
+        # The mask as it stood when this was sent: a session the answer
+        # renews is in the request, and is no longer in the mask afterwards.
+        sent_with = self._scrub
         if (
             auth is not None
             and "set-cookie" in resp_headers
@@ -1651,6 +1730,26 @@ class ScopedHttpClient:
             # A session cookie the target renewed with this answer: the next
             # request carries the new value, and the log masks it.
             self._rescrub()
+        renewed = self._scrub
+
+        def scrub(text: str | None) -> str:
+            return renewed(sent_with(text))
+
+        self.exchange_seq += 1
+        exchange = Exchange(
+            method=method,
+            url=send_url,
+            request_headers={"User-Agent": self.user_agent, **(headers or {})},
+            request_body=body,
+            status=status,
+            response_headers=resp_headers,
+            response_text=text[: exchanges.MAX_REMEMBERED_BODY],
+            elapsed_ms=elapsed,
+            who=who,
+            seq=self.exchange_seq,
+            scrub=scrub if renewed is not sent_with else sent_with,
+        )
+        self.exchanges.append(exchange)
         return ScopedResponse(
             url=send_url,
             status=status,
@@ -1658,6 +1757,7 @@ class ScopedHttpClient:
             text=text,
             elapsed_ms=elapsed,
             resolved_ips=ips,
+            exchange=exchange,
         )
 
     def _login_send(
@@ -1860,6 +1960,135 @@ class ScopedHttpClient:
         send_url, headers = self._decorate(url, None)
         _ips, logged_url = self._vet(send_url, method)
         return send_url, headers, logged_url
+
+    def admit_flow(self, method: str, url: str) -> tuple[str, dict[str, str], str]:
+        """Vet a request the scan's browser makes while it walks a recorded
+        flow (app/scanning/flows.py) — as :meth:`admit` does, but for a scan
+        that holds the destructive authorization a request that changes
+        something is one a flow may send: that is what walking it means.
+        Still the target's own hosts only, never a logout link, and every
+        other check a request passes."""
+        method = method.upper()
+        self._halt_guard()
+        if self.auth is not None and self.auth.should_skip(url):
+            self._record(
+                RequestRecord(self._scrub(url), method, False, None, ["logout link skipped"])
+            )
+            raise EgressDenied(url, ["logout link"])
+        if method not in SAFE_METHODS and not (
+            method in DESTRUCTIVE_METHODS and self.ctx.allow_destructive
+        ):
+            raise NonDestructiveViolation(
+                f"{method} is not allowed — RiftScope is non-destructive by default"
+            )
+        send_url, headers = self._decorate(url, None)
+        _ips, logged_url = self._vet(send_url, method)
+        return send_url, headers, logged_url
+
+    def request_pair(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str] | None = None,
+        *,
+        body: bytes | None = None,
+    ) -> tuple[ScopedResponse | None, ScopedResponse | None]:
+        """The same request twice, sent in the same instant — the one thing
+        a scan sends faster than its rate (app/scanning/flows.py, "two at
+        once"). Each of the two is vetted, counted and logged as a request
+        of its own, and the rate is paid before they leave: the scan waits
+        two intervals, then sends both. Only for a method the destructive
+        authorization allows; never as another account, never anonymous.
+        None for one of the two that got no answer."""
+        method = method.upper()
+        self._halt_guard()
+        if method not in DESTRUCTIVE_METHODS or not self.ctx.allow_destructive:
+            raise NonDestructiveViolation(
+                f"{method} is not sent as a pair — only a request the destructive "
+                "authorization allows is"
+            )
+        if self.would_skip(url) is not None:
+            raise EgressDenied(url, ["not a request a scan sends"])
+        send_url, sent_headers = self._decorate(url, headers, self.auth)
+        vetted = [self._vet(send_url, method) for _ in range(2)]
+        gate = threading.Barrier(2)
+        results: list[tuple[int, dict[str, str], str, int] | Exception | None] = [None, None]
+
+        def one(slot: int, ips: list[str]) -> None:
+            # (Where the other does not come, this one is sent alone.)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                gate.wait(timeout=10)
+            began = time.monotonic()
+            try:
+                if self.sender is not None:
+                    status, resp_headers, text = self.sender(
+                        method, send_url, self.timeout, sent_headers or None, body
+                    )
+                else:
+                    status, resp_headers, text = pinned_send(
+                        method,
+                        send_url,
+                        self.timeout,
+                        sent_headers or None,
+                        body,
+                        ips=ips,
+                        user_agent=self.user_agent,
+                        verify=self.verify_tls,
+                        should_abort=self.halt_check,
+                    )
+                results[slot] = (
+                    status,
+                    {k.lower(): v for k, v in resp_headers.items()},
+                    text,
+                    int((time.monotonic() - began) * 1000),
+                )
+            except Exception as e:  # network error, timeout, TLS failure
+                results[slot] = e
+
+        threads = [
+            threading.Thread(target=one, args=(slot, ips), daemon=True)
+            for slot, (ips, _logged) in enumerate(vetted)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(total_timeout(self.timeout) + 15)
+        out: list[ScopedResponse | None] = []
+        for (ips, logged_url), result in zip(vetted, results, strict=True):
+            if result is None or isinstance(result, Exception):
+                why = str(result)[:200] if result is not None else "no answer"
+                self._record(RequestRecord(logged_url, method, True, None, [why]))
+                out.append(None)
+                continue
+            status, resp_headers, text, elapsed = result
+            self._record(RequestRecord(logged_url, method, True, status, elapsed_ms=elapsed))
+            self.exchange_seq += 1
+            exchange = Exchange(
+                method=method,
+                url=send_url,
+                request_headers={"User-Agent": self.user_agent, **(sent_headers or {})},
+                request_body=body,
+                status=status,
+                response_headers=resp_headers,
+                response_text=text[: exchanges.MAX_REMEMBERED_BODY],
+                elapsed_ms=elapsed,
+                who="",
+                seq=self.exchange_seq,
+                scrub=self._scrub,
+            )
+            self.exchanges.append(exchange)
+            out.append(
+                ScopedResponse(
+                    url=send_url,
+                    status=status,
+                    headers=resp_headers,
+                    text=text,
+                    elapsed_ms=elapsed,
+                    resolved_ips=ips,
+                    exchange=exchange,
+                )
+            )
+        return out[0], out[1]
 
     def settle(
         self,

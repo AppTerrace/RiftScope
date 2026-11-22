@@ -27,6 +27,28 @@ files; the PCI DSS and ISO/IEC 27001 identifiers and subjects against published
 reproductions of the standards, whose official texts are not freely readable.
 Before relying on it for an assessment, have someone who holds the standards
 read ``CONTROLS`` against them.
+
+Indonesian regulators' rules are in the catalog too: OJK's for commercial
+banks, Bank Indonesia's for those it supervises in the payment system (with
+the national open payment API standard, SNAP), and the personal data
+protection law. Each was read in the regulator's own published text on 21
+November 2026 (``Framework.citation`` says where), and each control is cited
+by the article, section or annex it was read in — never from memory. They are
+coarser than PCI DSS: most say that information must be protected, access
+managed and testing done, not what a test must find. So a finding bears on a
+handful of them by its weakness class, and one of them, per framework, is the
+duty a periodic test serves (``Framework.testing``) — which a report names.
+
+A project chooses which frameworks apply to it (``Project.
+compliance_frameworks``): a bank is not a payment provider, and a mapping to
+rules that do not bind a client is noise. Nothing changes for a project that
+chose nothing: the four that were always there are the default.
+
+None of this is legal advice. Two changes are already dated: POJK 34/2025
+(rural banks) from mid-December 2026, and PP 33/2026 implementing the personal
+data protection law from 16 January 2027 — neither is mapped.
+
+Titles in Bahasa Indonesia are in ``app/reporting/compliance_text.py``.
 """
 
 from __future__ import annotations
@@ -42,15 +64,105 @@ class Framework:
     short: str  # in a badge or a table cell
     # Applies to findings on a mobile app only (and then stands in for ASVS).
     mobile: bool = False
+    # For a regulator's rules: the instruments the controls are cited from —
+    # number, year, subject — and where each was read.
+    citation: tuple[tuple[str, str], ...] = ()
+    # The controls under which a periodic security test is due: what a report
+    # of such a test says it serves. None for a standard that sets no such
+    # duty in what is catalogued here.
+    testing: tuple[str, ...] = ()
 
 
 PCI, ISO, ASVS, MASVS = "pci_dss", "iso_27001", "owasp_asvs", "owasp_masvs"
+OJK, BI, PDP = "ojk_bank", "bi_payment", "uu_pdp"
+
+# What a project is held to that chose nothing: the four standards the
+# catalog has always carried.
+DEFAULT_FRAMEWORKS: tuple[str, ...] = (PCI, ISO, ASVS, MASVS)
+
+_OJK = "https://ojk.go.id/id/regulasi/Documents/Pages"
+_BI = "https://www.bi.go.id/id/publikasi/peraturan/Documents"
 
 FRAMEWORKS: dict[str, Framework] = {
     PCI: Framework(PCI, "PCI DSS v4.0.1", "PCI DSS"),
     ISO: Framework(ISO, "ISO/IEC 27001:2022 Annex A", "ISO 27001"),
     ASVS: Framework(ASVS, "OWASP ASVS 4.0.3", "ASVS"),
     MASVS: Framework(MASVS, "OWASP MASVS 2.1", "MASVS", mobile=True),
+    OJK: Framework(
+        OJK,
+        "OJK — commercial banks (POJK 11/POJK.03/2022, SEOJK 29/SEOJK.03/2022, POJK 21/2023)",
+        "OJK",
+        citation=(
+            (
+                "POJK 11/POJK.03/2022 — Penyelenggaraan Teknologi Informasi oleh Bank Umum",
+                f"{_OJK}/Penyelenggaraan-Teknologi-Informasi-Oleh-Bank-Umum/"
+                "POJK%2011%20-%2003%20-%202022.pdf",
+            ),
+            (
+                "SEOJK 29/SEOJK.03/2022 — Ketahanan dan Keamanan Siber bagi Bank Umum",
+                "https://www.ojk.go.id/id/regulasi/Documents/Pages/"
+                "Ketahanan-dan-Keamanan-Siber-Bagi-Bank-Umum/SEOJK%2029%20SEOJK.03%202022.pdf",
+            ),
+            (
+                "POJK 21/2023 — Layanan Digital oleh Bank Umum",
+                f"{_OJK}/Layanan-Digital-oleh-Bank-Umum/"
+                "POJK%2021%20Tahun%202023.%20Layanan%20Digital%20oleh%20Bank%20Umum.pdf",
+            ),
+            (
+                "PADK OJK 1/2026 — Penyelenggaraan Teknologi Informasi oleh Bank Umum "
+                "(Format 3.2.14: the shape of a vulnerability-test result a bank reports)",
+                f"{_OJK}/PADK-1-Tahun-2026-Penyelenggaraan-Teknologi-Informasi-oleh-Bank-Umum/"
+                "PADK%201%20Tahun%202026%20Penyelenggaraan%20Teknologi%20Informasi%20oleh"
+                "%20Bank%20Umum.pdf",
+            ),
+        ),
+        testing=("POJK 11/2022 Ps. 24", "SEOJK 29/2022 VII"),
+    ),
+    BI: Framework(
+        BI,
+        "Bank Indonesia — payment system (PBI 2/2024, PADG 24/2024, PBI 23/6/PBI/2021, "
+        "PBI 23/7/PBI/2021, SNAP v1.0.2)",
+        "BI",
+        citation=(
+            (
+                "PBI 2/2024 — Keamanan Sistem Informasi dan Ketahanan Siber",
+                f"{_BI}/PBI_022024.pdf",
+            ),
+            (
+                "PADG 24/2024 — Keamanan Sistem Informasi dan Ketahanan Siber "
+                "(amended by PADG 29/2026, which leaves the articles cited here as they were)",
+                f"{_BI}/PADG_242024.pdf",
+            ),
+            (
+                "PBI 23/6/PBI/2021 — Penyedia Jasa Pembayaran (in force as far as not in "
+                "conflict with PBI 10/2025)",
+                f"{_BI}/PBI_230621.pdf",
+            ),
+            (
+                "PBI 23/7/PBI/2021 — Penyelenggara Infrastruktur Sistem Pembayaran (in force "
+                "as far as not in conflict with PBI 10/2025)",
+                f"{_BI}/PBI_230721.pdf",
+            ),
+            (
+                "SNAP — Standar Nasional Open API Pembayaran, Standar Teknis dan Keamanan "
+                "v1.0.2 (ASPI, September 2024)",
+                "https://apidevportal.aspi-indonesia.or.id/docs/standar-teknis-keamanan",
+            ),
+        ),
+        testing=("PADG 24/2024 Ps. 29", "PBI 23/6/2021 Ps. 71", "PBI 23/7/2021 Ps. 88"),
+    ),
+    PDP: Framework(
+        PDP,
+        "UU 27/2022 — Pelindungan Data Pribadi",
+        "UU PDP",
+        citation=(
+            (
+                "Undang-Undang Nomor 27 Tahun 2022 tentang Pelindungan Data Pribadi",
+                "https://jdih.komdigi.go.id/produk_hukum/view/id/832/t/"
+                "undangundang+nomor+27+tahun+2022",
+            ),
+        ),
+    ),
 }
 
 CONTROLS: dict[str, dict[str, str]] = {
@@ -149,11 +261,83 @@ CONTROLS: dict[str, dict[str, str]] = {
         "MASVS-RESILIENCE-4": "The app implements anti-dynamic analysis techniques",
         "MASVS-PRIVACY-1": "The app minimizes access to sensitive data and resources",
     },
+    # Each identifier is where the provision was read: the instrument, then
+    # the article (Ps. = Pasal), or the section of a circular.
+    OJK: {
+        "POJK 11/2022 Ps. 16": "Information security is carried out effectively: the "
+        "confidentiality, integrity and availability of the information the bank holds, by "
+        "its risk",
+        "POJK 11/2022 Ps. 17": "The communication network the bank provides keeps "
+        "confidentiality, integrity and availability",
+        "POJK 11/2022 Ps. 21": "Cyber resilience: assets, threats and vulnerabilities are "
+        "identified, assets protected, incidents detected, handled and recovered from",
+        "POJK 11/2022 Ps. 24": "Cyber security is tested by vulnerability analysis "
+        "periodically — a penetration test is the example its elucidation gives — and the "
+        "result goes to OJK with the report on the state of the bank's IT",
+        "POJK 11/2022 Ps. 44": "The principles of personal data protection are applied "
+        "wherever the bank processes personal data",
+        "POJK 11/2022 Ps. 54(2)": "An audit trail of all IT activity is available for "
+        "supervision, enforcement, disputes, verification and testing",
+        "SEOJK 29/2022 IV.3.e": "Data and information security is managed to protect its "
+        "confidentiality, integrity and availability",
+        "SEOJK 29/2022 IV.3.f": "Networks, hardware and software are protected",
+        "SEOJK 29/2022 IV.3.g": "Access and users are managed so that nothing is done "
+        "without authorization on devices, network infrastructure and system components",
+        "SEOJK 29/2022 IV.3.i": "Secure coding is applied in developing systems and "
+        "applications, to keep their vulnerabilities to a minimum",
+        "SEOJK 29/2022 IV.3.j": "Patching is carried out well, and every component of "
+        "software, network, database and operating system is kept reliable and current",
+        "SEOJK 29/2022 VII": "Security testing by vulnerability analysis begins with "
+        "identifying vulnerabilities and goes on to a penetration test, periodically, on the "
+        "software and hardware the bank uses",
+        "POJK 21/2023 Ps. 9(1)": "A financial transaction is verified with at least two "
+        "authentication factors",
+    },
+    BI: {
+        "PBI 2/2024 Ps. 30": "Monitoring includes scanning for cyber vulnerabilities, "
+        "consistently and continuously",
+        "PADG 24/2024 Ps. 22(a)": "Logical and physical access to application systems and "
+        "IT infrastructure is managed",
+        "PADG 24/2024 Ps. 22(b)": "Changes to the configuration of application systems and "
+        "IT infrastructure are managed",
+        "PADG 24/2024 Ps. 23(c)": "Secure coding in the development of application systems",
+        "PADG 24/2024 Ps. 23(d)": "Patching with current, tested versions of software",
+        "PADG 24/2024 Ps. 23(e)": "Authentication and authorization methods fit the cyber "
+        "risk profile",
+        "PADG 24/2024 Ps. 24": "Data and information are secured at every stage of their "
+        "life — created, stored, transmitted, used, destroyed — and personal data "
+        "protection law is complied with",
+        "PADG 24/2024 Ps. 27(c)": "What monitoring of access finds is documented and kept "
+        "as access records",
+        "PADG 24/2024 Ps. 29": "Application systems, IT infrastructure and data are scanned "
+        "for cyber vulnerabilities — by a penetration test or a vulnerability assessment, as "
+        "the elucidation of Ps. 26 has it — and the scanning is evaluated at least yearly",
+        "PBI 23/6/2021 Ps. 71": "A payment service provider has its security tested in "
+        "full (a penetration test) by a registered independent external IT auditor at least "
+        "once a year",
+        "PBI 23/7/2021 Ps. 88": "A payment infrastructure operator has its security tested "
+        "in full (a penetration test) by a registered independent external IT auditor at "
+        "least once a year",
+        "SNAP 1.0.2 §2.1.10": "A payment API is reached over TLS 1.3 (the allowance for "
+        "TLS 1.2 with the listed cipher suites ended on 30 June 2026)",
+        "SNAP 1.0.2 §2.1.5": "An access token is asked for with a signed request "
+        "(X-SIGNATURE, SHA256withRSA) and is short-lived (900 seconds for B2B)",
+        "SNAP 1.0.2 §2.1.6": "Every transaction request carries a signature (X-SIGNATURE) "
+        "over its method, address, access token, body and timestamp",
+    },
+    PDP: {
+        "Ps. 35": "The controller protects and secures the personal data it processes, by "
+        "technical and operational measures fitted to the risk",
+        "Ps. 36": "The controller keeps personal data confidential while processing it",
+        "Ps. 38": "The controller protects personal data from unlawful processing",
+        "Ps. 39": "The controller prevents personal data from being accessed unlawfully, "
+        "with a reliable, secure security system",
+    },
 }
 
 # The most controls one finding is mapped to. A mapping that names half the
 # standard says nothing.
-MAX_CONTROLS = 12
+MAX_CONTROLS = 16
 
 
 @dataclass(frozen=True)
@@ -169,15 +353,22 @@ class Topic:
     asvs: tuple[str, ...] = ()
     masvs: tuple[str, ...] = ()
 
-    def refs(self, *, mobile: bool) -> list[tuple[str, str]]:
-        out = [(PCI, c) for c in self.pci] + [(ISO, c) for c in self.iso]
-        # A mobile app is verified against MASVS; ASVS is written for web
-        # applications and services.
-        if mobile:
-            out += [(MASVS, c) for c in self.masvs]
-        else:
-            out += [(ASVS, c) for c in self.asvs]
-        return out
+    def refs(
+        self, *, mobile: bool, frameworks: tuple[str, ...] | None = None
+    ) -> list[tuple[str, str]]:
+        """The controls this class bears on, among ``frameworks`` (None: the
+        four the catalog has always carried)."""
+        chosen = DEFAULT_FRAMEWORKS if frameworks is None else frameworks
+        by_framework = {
+            PCI: self.pci,
+            ISO: self.iso,
+            # A mobile app is verified against MASVS; ASVS is written for web
+            # applications and services.
+            MASVS: self.masvs if mobile else (),
+            ASVS: () if mobile else self.asvs,
+            **REGULATORS.get(self.key, {}),
+        }
+        return [(f, c) for f in FRAMEWORKS if f in chosen for c in by_framework.get(f, ())]
 
 
 # Each mapping below was checked against the framework: for ASVS and MASVS,
@@ -643,6 +834,133 @@ TOPICS: tuple[Topic, ...] = (
     ),
 )
 
+# What a weakness class bears on in the Indonesian regulators' rules, by
+# class and by framework. Coarser than the standards above, because the rules
+# are: a flaw in how the application was written bears on the duty to code
+# securely, whatever the flaw. Three provisions of the catalog are for a
+# person or the agent to choose and are suggested for no class, because
+# whether they apply depends on what the application is: two factors for a
+# financial transaction (POJK 21/2023), and SNAP's sections, which bind a
+# payment API alone. The personal data protection law is suggested only for
+# a finding classed as exposing personal data.
+_CODED: dict[str, tuple[str, ...]] = {
+    OJK: ("SEOJK 29/2022 IV.3.i",),
+    BI: ("PADG 24/2024 Ps. 23(c)",),
+}
+_ACCESS: dict[str, tuple[str, ...]] = {
+    OJK: ("SEOJK 29/2022 IV.3.g",),
+    BI: ("PADG 24/2024 Ps. 22(a)", "PADG 24/2024 Ps. 23(e)"),
+}
+_SIGN_IN: dict[str, tuple[str, ...]] = {
+    OJK: ("SEOJK 29/2022 IV.3.g",),
+    BI: ("PADG 24/2024 Ps. 23(e)",),
+}
+_KEPT: dict[str, tuple[str, ...]] = {
+    OJK: ("POJK 11/2022 Ps. 16", "SEOJK 29/2022 IV.3.e"),
+    BI: ("PADG 24/2024 Ps. 24",),
+}
+_KEPT_AND_CODED: dict[str, tuple[str, ...]] = {
+    OJK: ("SEOJK 29/2022 IV.3.e", "SEOJK 29/2022 IV.3.i"),
+    BI: ("PADG 24/2024 Ps. 23(c)", "PADG 24/2024 Ps. 24"),
+}
+_CARRIED: dict[str, tuple[str, ...]] = {
+    OJK: ("POJK 11/2022 Ps. 17", "SEOJK 29/2022 IV.3.e"),
+    BI: ("PADG 24/2024 Ps. 24",),
+}
+_CONFIGURED: dict[str, tuple[str, ...]] = {
+    OJK: ("SEOJK 29/2022 IV.3.f",),
+    BI: ("PADG 24/2024 Ps. 22(b)",),
+}
+
+REGULATORS: dict[str, dict[str, tuple[str, ...]]] = {
+    **dict.fromkeys(
+        (
+            "injection",
+            "code_injection",
+            "xss",
+            "input_validation",
+            "open_redirect",
+            "memory_safety",
+            "deserialization",
+            "ssrf",
+            "path_traversal",
+            "file_upload",
+            "resource_exhaustion",
+            "csrf",
+            "business_logic",
+            "exposed_function",
+            "ipc",
+            "error_disclosure",
+            "cookie_attributes",
+            "script_integrity",
+            "request_handling",
+            "caching",
+            "weak_hash",
+            "weak_randomness",
+            "signature_verification",
+            "code_integrity",
+        ),
+        _CODED,
+    ),
+    **dict.fromkeys(("access_control", "excess_privilege", "file_permissions"), _ACCESS),
+    **dict.fromkeys(
+        (
+            "authentication",
+            "brute_force",
+            "password_policy",
+            "default_credentials",
+            "session_fixation",
+            "session_expiry",
+        ),
+        _SIGN_IN,
+    ),
+    **dict.fromkeys(("hardcoded_credentials", "hardcoded_key"), _KEPT_AND_CODED),
+    **dict.fromkeys(
+        (
+            "credential_storage",
+            "credential_transport",
+            "information_disclosure",
+            "sensitive_data",
+            "log_content",
+        ),
+        _KEPT,
+    ),
+    **dict.fromkeys(
+        ("cleartext_transport", "certificate_validation", "weak_cryptography"), _CARRIED
+    ),
+    **dict.fromkeys(
+        (
+            "security_headers",
+            "misconfiguration",
+            "debug_features",
+            "directory_listing",
+            "exposed_files",
+            "source_exposure",
+        ),
+        _CONFIGURED,
+    ),
+    "personal_data": {
+        OJK: ("POJK 11/2022 Ps. 44", "SEOJK 29/2022 IV.3.e"),
+        BI: ("PADG 24/2024 Ps. 24",),
+        PDP: ("Ps. 35", "Ps. 36", "Ps. 39"),
+    },
+    "logging": {OJK: ("POJK 11/2022 Ps. 54(2)",), BI: ("PADG 24/2024 Ps. 27(c)",)},
+    "components": {OJK: ("SEOJK 29/2022 IV.3.j",), BI: ("PADG 24/2024 Ps. 23(d)",)},
+}
+
+# Controls the catalog holds and no weakness class leads to: for a person, or
+# the agent, to choose where they apply — because that depends on what the
+# application is, which a weakness class does not say.
+BY_CHOICE: frozenset[tuple[str, str]] = frozenset(
+    {
+        (OJK, "POJK 21/2023 Ps. 9(1)"),  # a financial transaction
+        (BI, "SNAP 1.0.2 §2.1.10"),  # a payment API
+        (BI, "SNAP 1.0.2 §2.1.5"),
+        (BI, "SNAP 1.0.2 §2.1.6"),
+        (PDP, "Ps. 38"),  # processing, not access
+    }
+)
+
 _BY_KEY = {topic.key: topic for topic in TOPICS}
 _BY_CWE: dict[int, Topic] = {cwe: topic for topic in TOPICS for cwe in topic.cwes}
 
@@ -664,7 +982,12 @@ _BY_OWASP: dict[str, str] = {
 
 # What any vulnerability bears on, whatever its kind: it has to be ranked and
 # dealt with. Used alone when nothing more specific is known.
-_BASELINE: tuple[tuple[str, str], ...] = ((PCI, "6.3.1"), (ISO, "A.8.8"))
+_BASELINE: tuple[tuple[str, str], ...] = (
+    (PCI, "6.3.1"),
+    (ISO, "A.8.8"),
+    (OJK, "POJK 11/2022 Ps. 21"),
+    (BI, "PBI 2/2024 Ps. 30"),
+)
 _BASELINE_WHY = "every identified vulnerability has to be ranked and treated"
 
 _CWE = re.compile(r"CWE-(\d+)", re.IGNORECASE)
@@ -689,7 +1012,18 @@ def position(ref: tuple[str, str]) -> tuple[int, int]:
     return list(FRAMEWORKS).index(framework), list(CONTROLS[framework]).index(control)
 
 
-def normalize(refs: object, *, mobile: bool | None = None) -> list[dict[str, str]]:
+def chosen(raw: object) -> tuple[str, ...]:
+    """The frameworks a project chose, as stored — read again, and in the
+    catalog's order. Nothing chosen (or nothing the catalog holds) is the
+    four the catalog has always carried."""
+    asked = {f for f in raw if isinstance(f, str)} if isinstance(raw, (list, tuple)) else set()
+    kept = tuple(f for f in FRAMEWORKS if f in asked)
+    return kept or DEFAULT_FRAMEWORKS
+
+
+def normalize(
+    refs: object, *, mobile: bool | None = None, frameworks: tuple[str, ...] | None = None
+) -> list[dict[str, str]]:
     """The controls among ``refs`` that the catalog holds, once each, in the
     catalog's order, as ``{"framework", "control"}`` plus the ``reason`` given
     for it, if any.
@@ -697,7 +1031,8 @@ def normalize(refs: object, *, mobile: bool | None = None) -> list[dict[str, str
     Whatever else was in ``refs`` — a control number that does not exist, a
     framework we do not carry, something that is not a reference at all — is
     left out. With ``mobile`` given, so are controls of a framework that does
-    not apply to that kind of target.
+    not apply to that kind of target; with ``frameworks``, those of a
+    framework the project did not choose.
     """
     seen: dict[tuple[str, str], str] = {}
     for ref in refs if isinstance(refs, list) else []:
@@ -708,6 +1043,8 @@ def normalize(refs: object, *, mobile: bool | None = None) -> list[dict[str, str
             continue
         control = control.strip()
         if not known(framework, control):
+            continue
+        if frameworks is not None and framework not in frameworks:
             continue
         wrong_kind = framework in (ASVS, MASVS) and FRAMEWORKS[framework].mobile != mobile
         if mobile is not None and wrong_kind:
@@ -721,10 +1058,15 @@ def normalize(refs: object, *, mobile: bool | None = None) -> list[dict[str, str
     ]
 
 
-def resolve(refs: object) -> list[dict[str, str]]:
+def resolve(
+    refs: object, lang: str = "en", *, frameworks: tuple[str, ...] | None = None
+) -> list[dict[str, str]]:
     """Stored references, with what a reader needs beside the identifier: the
-    framework's name and the control's title. A reference the catalog no longer
-    holds is still shown, by its identifier alone."""
+    framework's name and the control's title, in ``lang``. A reference the
+    catalog no longer holds is still shown, by its identifier alone. With
+    ``frameworks``, only those of a framework the project chose."""
+    from app.reporting import compliance_text
+
     out = []
     for ref in refs if isinstance(refs, list) else []:
         if not isinstance(ref, dict):
@@ -732,22 +1074,58 @@ def resolve(refs: object) -> list[dict[str, str]]:
         framework, control = str(ref.get("framework", "")), str(ref.get("control", ""))
         if not framework or not control:
             continue
+        if frameworks is not None and framework in FRAMEWORKS and framework not in frameworks:
+            continue
         fw = FRAMEWORKS.get(framework)
         out.append(
             {
                 "framework": framework,
-                "framework_label": fw.label if fw else framework,
+                "framework_label": compliance_text.label(framework, lang) if fw else framework,
                 "framework_short": fw.short if fw else framework,
                 "control": control,
-                "title": CONTROLS.get(framework, {}).get(control, ""),
+                "title": compliance_text.title(framework, control, lang),
             }
         )
     return out
 
 
-def short_text(refs: object) -> str:
+def short_text(refs: object, *, frameworks: tuple[str, ...] | None = None) -> str:
     """One line for a table cell: ``PCI DSS 6.2.4 · ISO 27001 A.8.28 · ASVS V5.3``."""
-    return " · ".join(_short(r) for r in resolve(refs))
+    return " · ".join(_short(r) for r in resolve(refs, frameworks=frameworks))
+
+
+def testing_duties(frameworks: tuple[str, ...], lang: str = "en") -> list[dict[str, str]]:
+    """The provisions under which a periodic security test is due, for the
+    frameworks a project chose: what a report of such a test says it serves.
+    Empty where none of them sets such a duty in what is catalogued here."""
+    refs = [
+        {"framework": key, "control": control}
+        for key in FRAMEWORKS
+        if key in frameworks
+        for control in FRAMEWORKS[key].testing
+    ]
+    return resolve(refs, lang)
+
+
+def short_of(resolved: list[dict[str, str]]) -> str:
+    """The same line, for references that were resolved already."""
+    return " · ".join(_short(r) for r in resolved)
+
+
+def cited(frameworks: tuple[str, ...], lang: str = "en") -> list[dict[str, object]]:
+    """Where the regulators' rules among ``frameworks`` were read: per
+    framework, its name and each instrument with its address."""
+    from app.reporting import compliance_text
+
+    return [
+        {
+            "framework": key,
+            "label": compliance_text.label(key, lang),
+            "instruments": [{"title": title, "url": url} for title, url in fw.citation],
+        }
+        for key, fw in FRAMEWORKS.items()
+        if key in frameworks and fw.citation
+    ]
 
 
 def _short(ref: dict[str, str]) -> str:
@@ -770,7 +1148,12 @@ def topic_for(cwe: str, owasp_category: str) -> Topic | None:
 
 
 def suggest(
-    cwe: str, owasp_category: str, *, has_cve: bool = False, mobile: bool = False
+    cwe: str,
+    owasp_category: str,
+    *,
+    has_cve: bool = False,
+    mobile: bool = False,
+    frameworks: tuple[str, ...] | None = None,
 ) -> tuple[list[dict[str, str]], str]:
     """The controls a finding bears on, from its classification alone, and one
     sentence saying how that was decided.
@@ -783,18 +1166,19 @@ def suggest(
     if topic is not None:
         refs += [
             {"framework": f, "control": c, "reason": f"The finding is about {topic.why}."}
-            for f, c in topic.refs(mobile=mobile)
+            for f, c in topic.refs(mobile=mobile, frameworks=frameworks)
         ]
     if has_cve and (topic is None or topic.key != "components"):
         components = _BY_KEY["components"]
         refs += [
             {"framework": f, "control": c, "reason": "It is a known vulnerability (CVE)."}
-            for f, c in components.refs(mobile=mobile)
+            for f, c in components.refs(mobile=mobile, frameworks=frameworks)
         ]
     if not refs:
         refs = [
             {"framework": f, "control": c, "reason": f"Applies because {_BASELINE_WHY}."}
             for f, c in _BASELINE
+            if f in (DEFAULT_FRAMEWORKS if frameworks is None else frameworks)
         ]
         how = (
             "The finding's weakness class is not one the catalog maps, so only the "
@@ -807,13 +1191,16 @@ def suggest(
         by_cwe = m is not None and int(m.group(1)) in topic.cwes
         basis = f"CWE-{m.group(1)}" if by_cwe and m else f"OWASP {owasp_category}"
         how = f"Mapped from {basis} by the built-in catalog."
-    return normalize(refs, mobile=mobile), how
+    return normalize(refs, mobile=mobile, frameworks=frameworks), how
 
 
-def catalog_text(*, mobile: bool) -> str:
-    """The catalog as a model is given it: one control per line, by framework."""
+def catalog_text(*, mobile: bool, frameworks: tuple[str, ...] | None = None) -> str:
+    """The catalog as a model is given it: one control per line, by
+    framework — those the project chose, and no other."""
     lines: list[str] = []
     for key, fw in FRAMEWORKS.items():
+        if key not in (DEFAULT_FRAMEWORKS if frameworks is None else frameworks):
+            continue
         if key in (ASVS, MASVS) and fw.mobile != mobile:
             continue
         lines.append(f"[{key}] {fw.label}")

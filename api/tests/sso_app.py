@@ -70,17 +70,46 @@ form.addEventListener("submit", async (event) => {
 });
 </script></body></html>"""
 
+# The workspace looks in the page's storage first: with no token there it
+# shows a visitor nothing but the way to the sign-in, whatever the request
+# for it carried.
 APP = """<!doctype html><html><head><title>App</title></head><body>
-<h1>Workspace</h1><p id="who">…</p>
+<h1>Workspace</h1><p id="who">…</p><nav id="nav"></nav>
 <script>
-fetch("/api/me", { headers: { Authorization: "Bearer " + (localStorage.getItem("token") || "") } })
-  .then((r) => r.json())
-  .then((me) => {
-    document.getElementById("who").textContent = "Signed in as " + (me.email || "nobody");
-  });
+const token = localStorage.getItem("token");
+const nav = document.getElementById("nav");
+const link = (href, text) => {
+  const a = document.createElement("a"); a.href = href; a.textContent = text; nav.append(a);
+};
+if (!token) {
+  document.getElementById("who").textContent = "Signed in as nobody";
+  link("/signin", "Sign in");
+} else {
+  fetch("/api/me", { headers: { Authorization: "Bearer " + token } })
+    .then((r) => r.json())
+    .then((me) => {
+      document.getElementById("who").textContent = "Signed in as " + (me.email || "nobody");
+      if (me.email) { link("/app/settings", "Settings"); link("/app/invoices", "Invoices"); }
+    });
+}
 </script></body></html>"""
 
+# What the page's storage holds for "token", as a link a crawl can read; and
+# a page that writes one of its own first, as an application does that
+# renews its token.
+SHOWS = """<!doctype html><html><body><nav id="nav"></nav><script>
+const a = document.createElement("a");
+a.href = "/seen/" + encodeURIComponent(localStorage.getItem("token") || "none")
+  + "/" + encodeURIComponent(sessionStorage.getItem("tab") || "none");
+a.textContent = "seen";
+document.getElementById("nav").append(a);
+</script></body></html>"""
+RENEWS = """<!doctype html><html><body><script>
+localStorage.setItem("token", "renewed-by-the-page-0123456789");
+</script><a href="/storage/show">show</a></body></html>"""
+
 IDP_FORM = """<!doctype html><html><head><title>Identity provider</title></head><body>
+<script>localStorage.setItem("idp_session", "kept-by-the-identity-provider-42");</script>
 <form method="post" action="/authorize?return={back}">
 <input name="username" autocomplete="username"><input name="password" type="password">
 <button type="submit">Sign in</button></form></body></html>"""
@@ -154,6 +183,14 @@ def _handler(sso: Sso, role: str) -> type[http.server.BaseHTTPRequestHandler]:
                 return self._send(200, SIGNIN)
             if parts.path == "/app":
                 return self._send(200, APP)
+            if parts.path in ("/app/settings", "/app/invoices"):
+                return self._send(200, f"<h1>{parts.path.rsplit('/', 1)[1].title()}</h1>")
+            if parts.path == "/storage/show":
+                return self._send(200, SHOWS)
+            if parts.path == "/storage/renew":
+                return self._send(200, RENEWS)
+            if parts.path.startswith("/seen/"):
+                return self._send(200, "<p>Seen.</p>")
             if parts.path == "/api/me":
                 token = self.headers.get("Authorization", "").removeprefix("Bearer ")
                 if token in sso.tokens:

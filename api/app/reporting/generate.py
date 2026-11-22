@@ -144,7 +144,17 @@ def generate(
     # Scrubbed once, here, so no renderer meets a character it cannot write and
     # every format still describes exactly the same findings.
     target_ids = None if targets is None else [t.id for t in targets]
-    data = scrub(ds.build_dataset(db, project, lang.value, generated_by, target_ids))
+    data = scrub(
+        ds.build_dataset(
+            db,
+            project,
+            lang.value,
+            generated_by,
+            target_ids,
+            # What showed each finding goes into the report a tester works from.
+            with_proof=kind == ReportKind.TECHNICAL,
+        )
+    )
 
     delta_result = None
     base_meta = None

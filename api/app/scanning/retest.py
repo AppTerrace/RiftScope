@@ -37,7 +37,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app import audit, entitlements
@@ -50,7 +50,7 @@ from app.enums import (
     TestClass,
 )
 from app.gate import TargetNotActionable, assert_actionable
-from app.models import Finding, Project, Scan, ScanRequest, Target
+from app.models import Finding, FindingExchange, Project, Scan, ScanRequest, Target
 from app.oast import session as oob_session
 from app.scanning import (
     active_probes,
@@ -65,8 +65,9 @@ from app.scanning import (
     target_settings,
     wordlists,
 )
+from app.scanning import exchanges as exchange_proof
 from app.scanning import settings as scan_settings
-from app.scanning.normalize import NormalizedFinding, normalize
+from app.scanning.normalize import NormalizedFinding, RawFinding, normalize
 from app.scanning.runner import _build_auth_session, build_context
 from app.scanning.transport import (
     TLS_LEGACY_VERSIONS,
@@ -396,6 +397,10 @@ class Sent:
     # the request and the answer, credentials masked. A Nuclei retest's; a
     # built-in check's finding is its own account of what it saw.
     proof: str = ""
+    # …and the requests themselves with their answers, as rows of
+    # ``finding_exchanges`` (masked, cut to size): what a built-in check's
+    # retest sent at the finding's address, whichever way it came out.
+    exchanges: list[dict[str, Any]] = field(default_factory=list)
 
     def note_engine(self, outcome: nuclei_retest.Outcome) -> None:
         """The same for a retest that an engine sent, as the engine and the
@@ -504,6 +509,18 @@ def retest_finding(
         **tsettings.client_options(),
     )
     seen: list[NormalizedFinding] = []
+    # What showed the finding again, where something did.
+    shown: list[exchange_proof.Proof] = []
+
+    def take(raw: RawFinding) -> None:
+        n = normalize(raw, str(target_id))
+        seen.append(n)
+        if not shown and _is_the_finding(tc, n, finding):
+            shown.extend(
+                raw.proof
+                or exchange_proof.observed(list(client.exchanges), raw.endpoint, raw.param)
+            )
+
     spent = False
     with _IN_FLIGHT_LOCK:
         _IN_FLIGHT[target_id] += 1
@@ -512,10 +529,10 @@ def retest_finding(
             client.prepare()
         for url in urls:
             for raw in checks.iter_check(tc, client, url, check_ctx):
-                seen.append(normalize(raw, str(target_id)))
+                take(raw)
         if tc == TestClass.OUT_OF_BAND:
             for raw in active_probes.settle(check_ctx):
-                seen.append(normalize(raw, str(target_id)))
+                take(raw)
     except RequestBudgetExhausted:
         spent = True
     finally:
@@ -525,6 +542,19 @@ def retest_finding(
                 del _IN_FLIGHT[target_id]
         if sent is not None:
             sent.note(client.records, urls, budget)
+            # Seen again: what showed it. Not seen: the last thing asked at
+            # its address — the answer that no longer shows it.
+            kept = shown or exchange_proof.observed(
+                list(client.exchanges), finding.endpoint, finding.param
+            )
+            sent.exchanges = [
+                exchange_proof.stored(
+                    exchange_proof.Proof(p.exchange, exchange_proof.RETEST, p.note, p.around),
+                    client.masked,
+                    position,
+                )
+                for position, p in enumerate(kept[:2])
+            ]
 
     if any(_is_the_finding(tc, n, finding) for n in seen):
         return True
@@ -710,6 +740,13 @@ def _finish(
             finding.retest_reproduced = reproduced
             # This retest's, or none: what an earlier one saw is not this one's.
             finding.retest_evidence = sent.proof
+            db.execute(
+                delete(FindingExchange).where(
+                    FindingExchange.finding_id == finding.id,
+                    FindingExchange.role == exchange_proof.RETEST,
+                )
+            )
+            db.add_all(FindingExchange(finding_id=finding.id, **row) for row in sent.exchanges)
             if reproduced is None:
                 # No verdict: back to where it was, and say why where it is read.
                 finding.status = prior_status

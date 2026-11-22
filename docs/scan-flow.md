@@ -12,6 +12,12 @@ the code; each section names the file it is drawn from.
 - [6. What ends a run early, and what it keeps](#6-what-ends-a-run-early-and-what-it-keeps)
 - [7. Rounds: a pentest as a chain of scans](#7-rounds-a-pentest-as-a-chain-of-scans)
 - [8. Asking as another account](#8-asking-as-another-account)
+- [8a. Wrong sign-ins, on purpose](#8a-wrong-sign-ins-on-purpose)
+- [8b. A recorded flow, run again with one thing wrong](#8b-a-recorded-flow-run-again-with-one-thing-wrong)
+- [9. The browser as a witness: script rules and script-sent forms](#9-the-browser-as-a-witness-script-rules-and-script-sent-forms)
+- [10. Signing in with the scan's browser](#10-signing-in-with-the-scans-browser)
+- [11. ZAP, attacking](#11-zap-attacking)
+- [12. What a finding keeps as proof](#12-what-a-finding-keeps-as-proof)
 
 ## 1. Lifecycle: the states of a scan
 
@@ -432,6 +438,13 @@ round that does not crawl hands those pages to its destructive classes beside
 the base address. The plan lists them; the scan's transport checks each
 request as it checks any other (section 3).
 
+An API has functions where a site has pages. A class that attacks pages can
+be chosen for a round once a round has found pages — or, for the classes that
+have a function for an API's functions as well (SQL injection, command
+injection, the default sign-ins), where the target has approved functions in
+its catalog. A round that holds such a class, or one of the two classes that
+only attack functions, is handed the approved functions: the plan lists them.
+
 How far a family has been taken is read from the rounds: *done* when every
 check, class or engine of it that a round planned recorded that it ran to the
 end; *cut short* otherwise, with what the run said. The built-in proposer
@@ -483,6 +496,148 @@ What makes an answer "the same page" is said in `access_matrix.py`: the
 owner's page is read twice, what the owner's home page has too is taken off,
 and the asker's answer must be served and hold four fifths of what is left —
 and an address that does not exist must not get it too.
+
+### The same, for the objects of an API
+
+`api/app/scanning/api_objects.py`
+
+Where the scan is scoped to approved functions, the access matrix asks for
+objects as it asks for pages, and — with both keys — the class *API access
+control* writes to them as another account.
+
+```mermaid
+sequenceDiagram
+    participant C as The scan's one client
+    participant T as Target
+    Note over C,T: reading — GET only, no key
+    C->>T: GET the list, as the owner (and as the others, to tell whose is whose)
+    C->>T: GET the object, as its owner, twice
+    C->>T: GET the object, as nobody, then as each account of the same rank or below
+    Note over C,T: writing — both keys
+    C->>T: GET the owner's object, and the other account's own
+    C->>T: PUT the owner's object — as the other account, with the other's own values
+    C->>T: GET the owner's object again
+    C->>T: PUT it back as its owner, where it now reads differently
+```
+
+| What | Holds |
+|---|---|
+| Whose an object is | a field of its list entry or of itself that names the account; else that it is in one account's list and in no other's; else — a placeholder that names an account — the account's own user name |
+| A write as another | carries that other account's own values, never the owner's: a function that writes to the caller's own then changes nothing |
+| What is not read back | is not written: a function with no approved GET of what it writes is left alone |
+| A password | is sent as another account only where both accounts sign in with a form and their passwords differ; that the owner still signs in is asked before and after, and the password is set back |
+| A DELETE | is sent as another account only for an object the run made itself, by an approved POST as its owner |
+| The plan | names the accounts and lists the functions; add or change an account and it is planned again |
+
+### A property the write does not offer: noted by one scan, sent by a later one
+
+`api/app/scanning/api_properties.py`
+
+Which properties are sent can only be known once an object has been read. So
+that the plan a person approves names each of them, the reading and the
+sending are two scans.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant S as Scan 1 (reads only)
+    participant T as Target
+    participant S2 as Scan 2 (both keys)
+    S->>T: GET one object under each function that writes to an object
+    S-->>P: kept with the scan: the properties it shows that the write's specification does not offer (names, no value)
+    P->>S2: plan — lists function and property, up to 3 a function, 6 functions
+    P->>S2: approve
+    S2->>T: GET the object, as the lowest-ranked further account (its own object)
+    loop each listed property
+        S2->>T: PUT what the object holds, with the one property changed
+        S2->>T: GET the object — does it hold the change?
+        S2->>T: PUT what the property held
+        S2->>T: GET the object — does it hold that again?
+    end
+```
+
+| What | Holds |
+|---|---|
+| A change | a boolean that is off is turned on; a number is raised by one; a text of several words gets a marker |
+| Never changed | an id, an owner, a tenant; a secret; a time; a counter; a switch that could shut the account out; a boolean that is on; a text of one word |
+| A finding | the property took the change *and* took it back: shown twice, as an ordinary account |
+| Not a finding | a number that is neither what was sent nor what was sent back — it counts by itself |
+| The newest note | replaces an earlier one: what a later reading scan no longer sees is not sent |
+| Nothing unlisted | the run reads the plan's list again and sends nothing that is not on it |
+
+## 8a. Wrong sign-ins, on purpose
+
+`api/app/scanning/signin_tests.py` — part of the class *brute force*, both keys.
+
+```mermaid
+flowchart TD
+    A[The class brute force runs] --> B{The scan signs in with a form or a JSON login?}
+    B -- no --> Z[Said in the plan and in the run: not tested]
+    B -- yes --> C[3 wrong passwords for a made-up name, 3 for an account, turn about]
+    C --> D[The account signs in once, properly — a lock is said in capitals]
+    D --> E{Its login has a code step of its own?}
+    E -- yes --> F[A second session: up to 10 wrong codes, then the right one]
+    E -- no --> G
+    F --> G{The target's settings name a reset form and an account?}
+    G -- yes --> H[The form sent twice: a made-up name, then that account — one mail]
+    G -- no --> I[No reset form is sent]
+```
+
+The account is the lowest-ranked further account; the scan's own only where
+there is no other, and then the plan says so in capitals. No password that
+could be right is guessed here. The reset test is off until a person names,
+in the target's scan settings, an account whose mailbox they own.
+
+## 8b. A recorded flow, run again with one thing wrong
+
+`api/app/scanning/flows.py`, `flow_steps.py`, `api/app/flows.py`, `routers/flows.py`
+
+Three stages, with a person between each and the next. The first and the
+last are scans like any other: planned, approved, run.
+
+```mermaid
+flowchart TD
+    R[A person records the flow in Chrome and uploads it] --> L
+    L[Scan 1, both keys: the scan's browser walks it once<br/>every request asked of the scan's client first] --> C
+    C[Kept: the chain — the requests that change something,<br/>and where each value came from] --> V
+    V[A person reviews: must not be left out · only once ·<br/>settled value · what success looks like] --> A
+    A[A person approves — never a token] --> P
+    P[Scan 2 is planned: every request of every test is listed] --> T
+    T[Scan 2, both keys: the engine repeats the chain] --> T0
+    T0{Unchanged, does it end in success?}
+    T0 -- no --> X[Said: cannot be tested this way. Nothing is tested]
+    T0 -- yes --> T1[One test at a time, each a run of the flow to its end]
+    T1 --> F{Did the run go through?}
+    F -- no --> B[The flow is brought to its end as recorded]
+    B --> T1
+```
+
+```mermaid
+sequenceDiagram
+    participant E as Engine (scan's client)
+    participant T as Target
+    Note over E,T: a once-only step, sent twice at the same instant
+    E->>T: the flow up to that step — each value from this run's own answers
+    Note over E: waits two intervals of the scan's rate
+    par
+        E->>T: the step
+    and
+        E->>T: the step
+    end
+    E->>T: GET what the step leads to — other figures than after one alone?
+    E->>T: the rest of the flow, so that nothing is left half done
+```
+
+| What | Holds |
+|---|---|
+| A recording | plain steps only; a step that runs script refuses it; every address the target's own. What was typed is kept, but for a password |
+| A walk's request | vetted by `admit_flow`: the target's own origin, never a logout link, and a method that changes something only with both keys |
+| A value an earlier answer gave | is kept as (which request, where in its answer, under which name) — never as what it was. Taken as such only where it looks made up: a digit and some length, or long; a short number only where its place is named for an identifier |
+| A plan | lists every request of every test, and what brings a run to its end if it does not get there. The run reads the list again and sends nothing else |
+| A flow changed after its plan | learned again, reviewed again, approval taken back: the scan ends before it sends anything |
+| "It went through" | the last answer of the run — the flow's last request, or the page *this run's* answer leads to — shows the reviewer's words. What an earlier run was shown says nothing |
+| "Applied again" | read from the figures of the page the step leads to, not from a status: a refusal that answers 302 like a success is not a finding |
+| What a run made | stays. The plan says how often the flow runs to its end |
 
 ## 9. The browser as a witness: script rules and script-sent forms
 
@@ -537,6 +692,27 @@ typed a value of its own into every field, and the place in the body holding
 it is that field's place. A field whose value is nowhere in the body — left
 out, or changed on the way — is not tested, and the result says so.
 
+### Markup a page's own script writes
+
+`api/app/scanning/dom_xss.py`, `api/app/scanning/xss_confirm.py`
+
+The reflection check reads the server's answer. Two questions about it are
+the browser's to answer, where a crawl rendered pages and so has one:
+
+| Asked | When | What is loaded |
+|---|---|---|
+| Does a script placed in a reflecting parameter run? | for a reflection the check filed (six a run) | the page with a script in that parameter, made for the context it is written back in |
+| Does the page's own script write a parameter into the document? | for the parameters the crawl saw a page take, and no reflection was found in (eight pages a run, two parameters a page) | the page with a script in the parameter, made once for `document.write` and once for `innerHTML` |
+
+Both are GETs of the page, asked of the scan's client like any request of a
+rendered page; only the document and its own scripts are fetched. The script
+sets one variable in the scanner's own browser and does nothing else; the
+value is in the address of one request and is stored by nothing. A script
+that ran is a finding with high confidence. One that did not is no finding
+and no claim that the page is safe: a value read from the fragment (the
+route of a single-page application) and a sink that fires on a click are not
+asked.
+
 ## 10. Signing in with the scan's browser
 
 `api/app/scanning/auth.py`, `api/app/scanning/transport.py` (`admit_login`),
@@ -572,6 +748,39 @@ sequenceDiagram
 | The session | the cookies of the target's own host and a bearer token its pages sent; verified by the logged-in check the scan's client then makes itself |
 | A recorded login | plain steps only, checked when it is saved; a step that runs script refuses it; typed secrets are placeholders |
 | Lost | the session is signed in to again, by a new browser, within the same bounds as a form login |
+
+### What the page kept in its storage
+
+`render_page.cjs` (`readStorage`, `openTab`), `auth.py` (`_take_storage`), `render.py`
+
+An application built by script often keeps its token in the page's storage
+and looks there first. The session the scan carries (a cookie, a bearer
+token) makes its requests signed in; the scan's *browser* would still open
+such a page signed out, and a crawl would find the way to the sign-in and
+nothing behind it. So the login browser hands over the storage too.
+
+```mermaid
+sequenceDiagram
+    participant C as Scan client
+    participant L as Login browser
+    participant B as Scan's browser (crawl, script rules, script-sent forms)
+    participant T as Target
+    L->>T: signs in
+    L-->>C: cookies, bearer token — and localStorage and sessionStorage of the page it ended on
+    Note over L,C: only where that page's origin is the target's own; 40 entries, 16 KiB each, 128 KiB in all
+    C->>B: started with them
+    B->>T: opens a page of the target's origin
+    Note over B: before the page's own scripts run, each entry the page does not hold is set
+    C->>B: after a new sign-in: the new ones, set over the old in the next page opened
+```
+
+| What | Holds |
+|---|---|
+| Whose storage | the target's own origin — scheme, host and port. A login that ends elsewhere hands over none, and the login says so |
+| Where it is kept | in memory, with the session, for the run; in the browser's own configuration file (this user's alone, gone with the browser). Never in the database |
+| Masked | each value, and each text without a space inside a value that is a JSON document: wherever a cookie is masked — the request log, findings, screenshots, a model's input |
+| A page's own value | wins: an entry is set only where the page holds none, so an application that renewed its token keeps it |
+| IndexedDB | is not read. Where the page has a database, the login says that a session kept there will not reach the scan's browser |
 
 ## 11. ZAP, attacking
 
@@ -609,3 +818,35 @@ sequenceDiagram
 | The host, the port, the window, the kill switch | the scope proxy's, as for a passive run. Inside HTTPS it sees the host, not the path: the list of what to attack and the excluded paths bind ZAP through its own plan |
 | A finding | per address and parameter, under the parameter's own name: the same fingerprint as a built-in class's finding of the same weakness there |
 | The session | asked about again when ZAP is done; lost, the run is partial and says why |
+
+## 12. What a finding keeps as proof
+
+`api/app/scanning/exchanges.py`, `api/app/scanning/transport.py`,
+`api/app/scanning/runner.py` (`keep`, `_keep_proof`), `api/app/scanning/retest.py`
+
+Nothing here sends anything. It is what is kept of what sections 2 and 3
+already sent.
+
+```mermaid
+flowchart TD
+    sent[A request is answered<br/>section 3] --> ring[The client remembers it:<br/>the last 48 of the run, in memory]
+    ring --> found{A check reports<br/>a finding}
+    found -- it names its proof --> named[proof, and what it was compared with]
+    found -- it names none --> last[the check's last request<br/>at the finding's address,<br/>else the cached page it read]
+    named --> mask
+    last --> mask[Masked: session headers by name,<br/>then every account's secrets as they were<br/>when it was sent and as they are now,<br/>then the shared redactor]
+    mask --> cut[Cut to size]
+    cut --> store[(finding_exchanges:<br/>three a finding, 24 MiB a scan,<br/>the newest scan's replace the older)]
+    retest[A retest] --> mask
+```
+
+| What | Holds |
+|---|---|
+| What is remembered | the last 48 exchanges of a run, an answer cut to 256 KiB; gone when the run ends |
+| A login | is never among them: the requests that sign in go another way and are not remembered |
+| A finding of a check that named nothing | is given a request only if that check made one at the finding's address since it began, or read that page from the run's cache — never another check's request |
+| Masking | happens before the row is written, with the client's whole mask (section 8's accounts included); a header that carries a session is masked whatever it holds |
+| An engine's finding | ZAP's carries the request and answer of ZAP's own report; Nuclei's carries none from a scan |
+| A screenshot | only where the project keeps them; taken by the scan's browser of a page it already has, with password fields and the run's secrets blanked in the page first |
+| A model | is shown none of it |
+

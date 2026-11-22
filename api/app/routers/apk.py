@@ -53,6 +53,7 @@ from app.db import get_sessionmaker
 from app.deps import DbSession, client_ip, require
 from app.entitlements import Feature, Limit, assert_limit, require_feature
 from app.enums import NETWORK_TARGET_TYPES, ProjectStatus, TargetType
+from app.ipa import analyzer as ipa_engine
 from app.models import ApkAnalysis, Finding, Project, Target, User
 from app.rbac import Permission, has_permission
 from app.routers.findings import _rows as finding_rows
@@ -96,9 +97,20 @@ _PACKAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 MAX_PACKAGE = 200
 
 
-def mobile_base_url(package: str) -> str:
-    """How a mobile app target is addressed: unique per project, like a URL."""
-    return f"android://{package}"
+# What iOS accepts as a bundle identifier: letters, digits, hyphens and dots.
+_BUNDLE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-]*(\.[A-Za-z0-9][A-Za-z0-9\-]*)+$")
+ANDROID, IOS = "android", "ios"
+
+
+def platform_of(report: apk_engine.ApkReport) -> str:
+    """Which platform an analysis is of: an IPA's says so itself."""
+    return IOS if report.metadata.get("platform") == IOS else ANDROID
+
+
+def mobile_base_url(package: str, platform: str = ANDROID) -> str:
+    """How a mobile app target is addressed: unique per project, like a URL.
+    An Android app and an iOS app of the same name are two targets."""
+    return f"{platform}://{package}"
 
 
 @dataclass(frozen=True)
@@ -128,6 +140,9 @@ def _digest_and_analyse(
         for chunk in iter(lambda: fh.read(MB), b""):
             sha.update(chunk)
     limits = apk_engine.Limits(seconds=seconds)
+    if ipa_engine.is_ipa(path):
+        # An iOS app: read as an APK is, by its own analysis (app/ipa).
+        return sha.hexdigest(), ipa_engine.analyze(path, target_hosts=inputs.hosts, limits=limits)
     report = apk_engine.analyze(
         path,
         target_hosts=inputs.hosts,
@@ -186,7 +201,7 @@ async def _receive(
                 _digest_and_analyse, path, inputs, settings.apk_analysis_seconds
             )
             # The request's copy goes with the request; the job needs its own.
-            kept = pipeline.keep(path) if pipeline.wanted() else None
+            kept = pipeline.keep(path) if pipeline.wanted(platform_of(report)) else None
     except apk_engine.ApkError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, clean_text(str(e))[:500]) from e
     except HTTPException:
@@ -239,6 +254,7 @@ def _store(
             "sha256": up.sha256,
             "size": up.size,
             "package": analysis.package,
+            "platform": analysis.platform,
             "version_name": analysis.version_name,
             "version_code": analysis.version_code,
             "findings_total": analysis.findings_total,
@@ -289,17 +305,22 @@ async def add_mobile_app(
     up = await _receive(file, upload, actor, inputs)
     try:
         package = up.report.package
-        if len(package) > MAX_PACKAGE or not _PACKAGE.match(package):
+        platform = platform_of(up.report)
+        valid = _BUNDLE_ID if platform == IOS else _PACKAGE
+        if len(package) > MAX_PACKAGE or not valid.match(package):
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
-                "This APK's package name is not a valid Android application id",
+                "This IPA's bundle identifier is not a valid one"
+                if platform == IOS
+                else "This APK's package name is not a valid Android application id",
             )
         project = get_project_or_404(db, actor, project_id)  # it may have gone meanwhile
         if project.status == ProjectStatus.CLOSED:
             raise HTTPException(status.HTTP_409_CONFLICT, "Cannot add targets to a closed project")
         target = db.scalar(
             select(Target).where(
-                Target.project_id == project_id, Target.base_url == mobile_base_url(package)
+                Target.project_id == project_id,
+                Target.base_url == mobile_base_url(package, platform),
             )
         )
         if target is None:
@@ -314,7 +335,7 @@ async def add_mobile_app(
                 project_id=project_id,
                 type=TargetType.MOBILE_APP,
                 label=(up.report.label or "")[:200],
-                base_url=mobile_base_url(package),
+                base_url=mobile_base_url(package, platform),
                 hostname=package,
                 created_by=actor.id,
             )
@@ -336,7 +357,11 @@ async def add_mobile_app(
                 project_id=project_id,
                 target_id=target.id,
                 ip=client_ip(request),
-                details={"base_url": target.base_url, "type": target.type.value, "from": "apk"},
+                details={
+                    "base_url": target.base_url,
+                    "type": target.type.value,
+                    "from": "ipa" if platform == IOS else "apk",
+                },
             )
         return apk_analysis_detail_out(_store(db, target, actor, up, request))
     finally:
@@ -382,11 +407,20 @@ async def upload_apk(
         # The target may have been deleted while the file was being read.
         target = get_target_or_404(db, actor, target_id)
         _refuse_closed(target.project)
-        if up.report.package != target.hostname:
+        theirs = platform_of(up.report)
+        uploaded = mobile_base_url(up.report.package, theirs)
+        if up.report.package != target.hostname or uploaded != target.base_url:
+            kind = "IPA" if theirs == IOS else "APK"
+            same_platform = target.base_url.startswith(f"{theirs}://")
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
-                f"This APK is {up.report.package[:200]}, not {target.hostname}. Add it to the "
-                "project as its own mobile app.",
+                (
+                    f"This {kind} is {up.report.package[:200]}, not {target.hostname}."
+                    if same_platform
+                    # The same name on the other platform is another app.
+                    else f"This {kind} is {uploaded[:200]}, not {target.base_url}."
+                )
+                + " Add it to the project as its own mobile app.",
             )
         return apk_analysis_detail_out(_store(db, target, actor, up, request))
     finally:

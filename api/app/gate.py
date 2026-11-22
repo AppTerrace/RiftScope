@@ -21,7 +21,9 @@ from app.models import Target
 
 # A mobile app target is a file that was analysed, not an address. Nothing that
 # sends traffic may act on it, whatever state it is in, so the gate never opens.
-MOBILE_APP_REASON = "A mobile app is analysed from its APK; it is not scanned over the network"
+MOBILE_APP_REASON = (
+    "A mobile app is analysed from its APK or IPA; it is not scanned over the network"
+)
 
 
 # A network range has hosts, not an application: what is about one application

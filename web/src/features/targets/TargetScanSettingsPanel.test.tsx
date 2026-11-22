@@ -77,7 +77,39 @@ describe("TargetScanSettingsPanel", () => {
       max_rate_per_second: 1.5,
       extra_headers: { "X-Pentest": "acme" },
       accept_invalid_certificate: true,
+      reset_url: "",
+      reset_field: "",
+      reset_account: "",
+      reset_json: false,
     });
+  });
+
+  it("takes a reset test whole or not at all, and says that it sends a mail", async () => {
+    const calls = renderPanel(target());
+    expect(screen.getByText(/sends one reset mail to the\s+account/)).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: "Save" });
+    await userEvent.type(screen.getByLabelText("Reset form path"), "/forgot");
+    expect(screen.getByText(/needs all three/)).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Send the reset form as JSON" })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Field for the account"), "email");
+    await userEvent.type(screen.getByLabelText("Account you own the mailbox of"), "me@example.com");
+    expect(screen.queryByText(/needs all three/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: "Send the reset form as JSON" }));
+    await userEvent.click(save);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]?.body).toMatchObject({
+      reset_url: "/forgot",
+      reset_field: "email",
+      reset_account: "me@example.com",
+      reset_json: true,
+    });
+  });
+
+  it("shows a stored reset test", () => {
+    renderPanel(target({ reset_url: "/forgot", reset_field: "email", reset_account: "me@example.com" }));
+    expect(screen.getByLabelText("Reset form path")).toHaveValue("/forgot");
+    expect(screen.getByLabelText("Account you own the mailbox of")).toHaveValue("me@example.com");
   });
 
   it("refuses input the server would reject", async () => {

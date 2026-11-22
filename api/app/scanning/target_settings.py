@@ -18,6 +18,15 @@ an internal CA.
                                   self-signed or internal-CA certificate can be
                                   scanned at all. The TLS check still verifies
                                   the certificate and reports what is wrong.
+  ``reset_url`` … ``reset_json``  the one password-reset test (scanning/
+                                  signin_tests.py): the path of the reset form,
+                                  the field the account goes in, and an account
+                                  of the target whose mailbox the tester owns.
+                                  Unset, no scan sends a reset form: a reset
+                                  sends mail. Set, the form is sent twice by a
+                                  scan that holds both keys and has the class
+                                  *brute force* — once for a name that does not
+                                  exist, once for that account.
 
 Stored on ``Target.scan_settings`` as JSON holding only the values that differ
 from the defaults. The rate cap is applied when a scan is planned (and shown to
@@ -30,7 +39,14 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from app.scanning.auth import validate_header_name
 from app.scanning.settings import MAX_RATE
@@ -42,6 +58,8 @@ MAX_EXCLUDED_PATHS = 50
 MAX_PATH_LENGTH = 512
 MAX_EXTRA_HEADERS = 20
 MAX_HEADER_VALUE = 1000
+MAX_RESET_FIELD = 64
+MAX_RESET_ACCOUNT = 254
 
 # Headers that must not be set here: these two carry credentials (which are
 # stored encrypted, under the target's login settings, never in this plain JSON),
@@ -62,6 +80,50 @@ class TargetScanSettings(BaseModel):
     max_rate_per_second: float | None = Field(default=None, ge=0.1, le=MAX_RATE)
     extra_headers: dict[str, str] = Field(default_factory=dict, max_length=MAX_EXTRA_HEADERS)
     accept_invalid_certificate: bool = False
+    # The reset test: all three, or none.
+    reset_url: str = Field(default="", max_length=MAX_PATH_LENGTH)
+    reset_field: str = Field(default="", max_length=MAX_RESET_FIELD)
+    reset_account: str = Field(default="", max_length=MAX_RESET_ACCOUNT)
+    reset_json: bool = False
+
+    @field_validator("reset_url", "reset_field", "reset_account", mode="before")
+    @classmethod
+    def _trimmed(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("reset_url")
+    @classmethod
+    def _reset_path(cls, v: str) -> str:
+        if not v:
+            return v
+        if not v.startswith("/") or v.startswith("//"):
+            raise ValueError("the reset form is a path of the target (e.g. /forgot-password)")
+        if any(c in v for c in " #\\") or any(ord(c) < 32 or ord(c) == 127 for c in v):
+            raise ValueError("a path cannot contain spaces, '#', backslashes or control characters")
+        return v
+
+    @field_validator("reset_field", "reset_account")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        if any(ord(c) < 32 or ord(c) == 127 for c in v):
+            raise ValueError("one line, without control characters")
+        return v
+
+    @model_validator(mode="after")
+    def _reset_whole(self) -> TargetScanSettings:
+        given = [bool(self.reset_url), bool(self.reset_field), bool(self.reset_account)]
+        if any(given) and not all(given):
+            raise ValueError(
+                "the reset test needs all three: the form's path, the field the account "
+                "goes in, and the account"
+            )
+        if self.reset_json and not any(given):
+            raise ValueError("reset_json says how the reset form is sent: name the form first")
+        return self
+
+    @property
+    def has_reset_test(self) -> bool:
+        return bool(self.reset_url and self.reset_field and self.reset_account)
 
     @field_validator("excluded_paths", mode="before")
     @classmethod
@@ -164,6 +226,10 @@ def parse(stored: dict | None) -> TargetScanSettings:
         return TargetScanSettings(**stored)
     except ValidationError as e:
         bad = {str(err["loc"][0]) for err in e.errors() if err.get("loc")}
+        if any(not err.get("loc") for err in e.errors()):
+            # A rule of the settings as a whole: the reset test is the one
+            # there is, and half of one is none.
+            bad |= {"reset_url", "reset_field", "reset_account", "reset_json"}
         return TargetScanSettings(**{k: v for k, v in stored.items() if k not in bad})
 
 

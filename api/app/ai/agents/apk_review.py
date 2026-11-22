@@ -10,6 +10,12 @@ Like every agent it only proposes. A person reads the proposal in the AI
 Console; approving it files the findings with the app's target, where they are
 triaged like any other.
 
+An iOS app is not decompiled. What its analysis read of it — its property
+lists, its entitlements, the strings of its executable (app/ipa/excerpts.py) —
+is kept in the same form and reviewed the same way, with the agent told what
+it is reading: a name among an executable's strings says that something is in
+the program, not where it is called or how.
+
 Decompiled code is the most hostile input an agent gets: an app's author
 controls every string and comment in it. It goes to a model only inside the
 data fences (app/ai/prompts.py), and what the model says about it is checked
@@ -22,6 +28,7 @@ from __future__ import annotations
 
 import bisect
 import hashlib
+import json
 import re
 import uuid
 from collections import Counter
@@ -32,6 +39,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app import audit
 from app.ai.agents.base import Agent, AgentError, AgentInput, lock_row
+from app.ai.prompts import Prompt, PromptBuilder
 from app.ai.redaction import redact
 from app.ai.types import AgentKind
 from app.config import get_settings
@@ -235,6 +243,155 @@ _RULES: tuple[tuple[str, str, Severity, str, re.Pattern[str], str, str], ...] = 
 )
 
 
+# The same for an iOS app, over the strings of its executable and its property
+# lists. A string is not a line of code: each of these says where to look.
+_IOS_RULES: tuple[tuple[str, str, Severity, str, re.Pattern[str], str, str], ...] = tuple(
+    (rid, title, sev, cwe, re.compile(pattern), meaning, fix)
+    for rid, title, sev, cwe, pattern, meaning, fix in (
+        (
+            "tls-validation-off",
+            "The executable names an API that switches certificate validation off",
+            Severity.HIGH,
+            "CWE-295",
+            r"setAllowsAnyHTTPSCertificate|allowsAnyHTTPSCertificateForHost|"
+            r"setAllowInvalidCertificates|allowInvalidCertificates|"
+            r"setValidatesDomainName|SecTrustSetExceptions|"
+            r"continueWithoutCredentialForAuthenticationChallenge",
+            "These calls accept a server whose certificate did not validate, or stop "
+            "checking that the certificate is for the server's name. If the app uses one "
+            "for its own connections, anyone on the network path can read and change its "
+            "traffic. The name is in the executable; where it is called was not seen.",
+            "Find the call. Remove it, or keep it to debug builds; let URLSession validate "
+            "the chain, and pin a certificate with SecTrustEvaluateWithError where pinning "
+            "is wanted.",
+        ),
+        (
+            "webview-file-access",
+            "A web view is given access to local files",
+            Severity.MEDIUM,
+            "CWE-200",
+            r"allow(?:Universal|File)AccessFromFileURLs",
+            "With these settings a page loaded from a file can read other local files, the "
+            "app's own among them, and send them elsewhere.",
+            "Do not set allowFileAccessFromFileURLs or allowUniversalAccessFromFileURLs. "
+            "Load local pages with loadFileURL:allowingReadAccessToURL: limited to one "
+            "folder.",
+        ),
+        (
+            "js-bridge",
+            "A JavaScript bridge is exposed to web view content",
+            Severity.MEDIUM,
+            "CWE-749",
+            r"addScriptMessageHandler",
+            "A script message handler lets any page the web view loads call into the app. "
+            "If the web view can load content the app does not control, that content calls "
+            "the handler.",
+            "Load only the app's own content in this web view, and check the frame's "
+            "origin and every argument inside the handler.",
+        ),
+        (
+            "uiwebview",
+            "The deprecated UIWebView is used",
+            Severity.LOW,
+            "CWE-477",
+            r"\bUIWebView\b",
+            "UIWebView has no process isolation and cannot switch JavaScript off; Apple no "
+            "longer accepts apps that use it.",
+            "Replace it with WKWebView, or with SFSafariViewController for pages the app "
+            "does not control.",
+        ),
+        (
+            "keychain-always",
+            "Keychain items are readable while the device is locked",
+            Severity.MEDIUM,
+            "CWE-522",
+            r"kSecAttrAccessibleAlways",
+            "An item stored with kSecAttrAccessibleAlways (deprecated) is not protected by "
+            "the device passcode: it can be read from a locked or seized device.",
+            "Store credentials with kSecAttrAccessibleWhenUnlockedThisDeviceOnly, or "
+            "AfterFirstUnlockThisDeviceOnly where a background task needs them.",
+        ),
+        (
+            "weak-hash",
+            "MD5 or SHA-1 is used",
+            Severity.LOW,
+            "CWE-328",
+            r"\b_?CC_(?:MD[245]|SHA1)\b|kCCHmacAlg(?:MD5|SHA1)",
+            "MD5 and SHA-1 are not collision-resistant. That matters where the hash "
+            "protects integrity, a signature or a password.",
+            "Use SHA-256 (CryptoKit's SHA256) for integrity, and a password hash on the "
+            "server for passwords.",
+        ),
+        (
+            "insecure-random",
+            "A predictable random function is imported",
+            Severity.LOW,
+            "CWE-338",
+            r"^_(?:rand|srand|random|srandom|drand48)$",
+            "rand() and random() are predictable. A token, key or nonce made from one can "
+            "be guessed.",
+            "Use SecRandomCopyBytes, or Swift's SystemRandomNumberGenerator, for anything "
+            "that must not be guessed.",
+        ),
+        (
+            "unsafe-c",
+            "An unbounded C string function is imported",
+            Severity.LOW,
+            "CWE-676",
+            r"^_(?:gets|strcpy|strcat|sprintf|vsprintf)$",
+            "These functions write without knowing the size of the buffer. Where the input "
+            "comes from outside the app, that is a buffer overflow.",
+            "Use the bounded forms (strlcpy, strlcat, snprintf), or Foundation and Swift strings.",
+        ),
+        (
+            "unarchive",
+            "Objects are unarchived without secure coding",
+            Severity.MEDIUM,
+            "CWE-502",
+            r"unarchiveObjectWith(?:Data|File)|unarchiveTopLevelObjectWithData",
+            "These calls build whatever classes the data names. Data that comes from a "
+            "file another app can write, a link or the network can make the app build "
+            "objects it did not expect.",
+            "Use unarchivedObjectOfClass:fromData:error: with the classes that are "
+            "expected, and NSSecureCoding.",
+        ),
+        (
+            "sql-format",
+            "A SQL statement is built from text",
+            Severity.MEDIUM,
+            "CWE-89",
+            r"(?i)\b(?:select|insert|update|delete)\b[^\n]{0,160}(?:%@|%s|'%)",
+            "A statement with a format placeholder in it takes whatever fills the "
+            "placeholder as SQL. If any of it comes from outside the app, it is SQL "
+            "injection.",
+            "Prepare the statement with ? placeholders and bind the values (sqlite3_bind_*).",
+        ),
+        (
+            "log-secret",
+            "A credential may be written to the log",
+            Severity.LOW,
+            "CWE-532",
+            r"(?i)(?:passw(?:or)?d|passcode|token|secret|api[_-]?key)[^\n]{0,40}(?:%@|%s)",
+            "A format string that puts a password or token into a message suggests it is "
+            "logged. The device log can be read from a connected computer.",
+            "Do not log credentials; with os_log, leave such values private.",
+        ),
+        (
+            "cleartext-url",
+            "A cleartext HTTP URL is used",
+            Severity.LOW,
+            "CWE-319",
+            r"\bhttp://(?!localhost|127\.0\.0\.1|www\.apple\.com/DTDs|www\.w3\.org|"
+            r"schemas\.|ns\.adobe\.com|ocsp\.|crl\.)[^\s\"<>]{4,}",
+            "Traffic to an http:// address is not encrypted: anyone on the network path "
+            "can read and change it. App Transport Security refuses it unless Info.plist "
+            "makes an exception.",
+            "Use https://, and remove the transport-security exception that allows it.",
+        ),
+    )
+)
+
+
 # What changes in a line of decompiled code from one build to the next without
 # the code changing: the names an obfuscator hands out (one or two characters,
 # or jadx's stand-ins for them — C0007g, f12a), and the spacing.
@@ -302,6 +459,13 @@ class _Code:
         n = bisect.bisect_right(self._starts, pos) - 1
         return self.numbers[n], self.lines[n].strip()
 
+    def first_line(self, pattern: re.Pattern[str]) -> tuple[int | None, str] | None:
+        """The first numbered line ``pattern`` matches within, and its number."""
+        for number, line in zip(self.numbers, self.lines, strict=True):
+            if number is not None and pattern.search(line):
+                return number, line.strip()
+        return None
+
 
 def _lines_of(text: str) -> dict[int, str]:
     return {int(m.group(1)): m.group(2) for m in _NUMBERED.finditer(text)}
@@ -310,7 +474,10 @@ def _lines_of(text: str) -> dict[int, str]:
 class ApkReviewAgent(Agent):
     kind = AgentKind.APK_REVIEW
     title = "APK code review"
-    description = "Propose vulnerabilities from an Android app's decompiled code."
+    description = (
+        "Propose vulnerabilities from an Android app's decompiled code, or from what was "
+        "read of an iOS app."
+    )
     subject_type = "apk_analysis"
     apply_permission = Permission.FINDINGS_WRITE
     output_model = ApkReviewOut
@@ -338,6 +505,39 @@ class ApkReviewAgent(Agent):
         '"remediation": "…"}], "rationale": "what was reviewed and how sure you are"}'
     )
 
+    ios_instructions = (
+        "You are reviewing what was read of one iOS app (an IPA) for an authorized "
+        "penetration test. Nothing was decompiled. Each data block is one of: a property "
+        "list the app ships, the entitlements in its signature, another configuration file, "
+        "or the strings of its executable grouped by subject — one string per numbered "
+        "line. Secrets were masked before you saw them.\n\n"
+        "A string of an executable is not a line of code. It tells you that an address, a "
+        "format string, a system function or an Objective-C method name is in the program: "
+        "not where it is called, how often, or with what. Report what the shown text "
+        "supports: transport-security exceptions and cleartext addresses, certificate "
+        "validation switched off, web views given file access or a script bridge, weak "
+        "Keychain accessibility, weak hashes or random functions, SQL built from format "
+        "strings, credentials in format strings, entitlements wider than the app needs, "
+        "hard-coded credentials or internal addresses in configuration. For each: the file "
+        "exactly as labelled, the line number, a severity, a CWE id, what it means and what "
+        "would have to be true of the code for it to be exploitable, and how to fix it. "
+        "Quote the line as evidence.\n\n"
+        "Keep the confidence low for anything that rests on a name alone. System framework "
+        "names, analytics identifiers and style are not findings. No finding is a valid "
+        "answer."
+    )
+
+    def build_prompt(self, inp: AgentInput) -> Prompt:
+        pb = PromptBuilder(
+            self.ios_instructions
+            if inp.context.get("platform") == "ios"
+            else self.task_instructions
+        )
+        for label, content in inp.data_blocks:
+            pb.add_data(label, content)
+        pb.add_context("facts", json.dumps(inp.context, default=str, ensure_ascii=False))
+        return pb.build(self.schema_hint)
+
     # ── proposing ────────────────────────────────────────────────────────────
     def gather(self, db: Session, subject_id: uuid.UUID) -> AgentInput:
         analysis = db.scalar(
@@ -348,10 +548,13 @@ class ApkReviewAgent(Agent):
         if analysis is None:
             raise AgentError("APK analysis not found")
         excerpts = [e for e in (analysis.code_excerpts or []) if isinstance(e, dict)]
+        ios = analysis.platform == "ios"
         if not excerpts:
             raise AgentError(
-                "no decompiled code is kept for this analysis — the decompile stage did not "
-                "run for it (jadx must be installed where APKs are analysed)"
+                "nothing that was read of this app is kept for a review"
+                if ios
+                else "no decompiled code is kept for this analysis — the decompile stage did "
+                "not run for it (jadx must be installed where APKs are analysed)"
             )
         settings = get_settings()
         counts: Counter[str] = Counter()
@@ -362,6 +565,32 @@ class ApkReviewAgent(Agent):
             counts.update(r.hits)
             blocks.append((_FILE_LABEL + str(e.get("path", ""))[:380], r.text))
         report = analysis.report or {}
+        if ios:
+            signing, binary = report.get("signing"), report.get("binary")
+            signing = signing if isinstance(signing, dict) else {}
+            binary = binary if isinstance(binary, dict) else {}
+            return AgentInput(
+                subject_id=analysis.id,
+                project_id=analysis.project_id,
+                data_blocks=blocks,
+                context={
+                    "platform": "ios",
+                    "package": analysis.package,
+                    "version": f"{analysis.version_name} ({analysis.version_code})",
+                    "minimum_os": report.get("minimum_os") or "",
+                    "signing_profile": signing.get("profile") or "",
+                    "executable_encrypted": bool(binary.get("encrypted")),
+                    "url_schemes": (report.get("url_schemes") or [])[:40],
+                    "entitlements": (report.get("entitlements") or [])[:40],
+                    "frameworks": [
+                        str(f.get("name"))
+                        for f in report.get("frameworks") or []
+                        if isinstance(f, dict)
+                    ][:40],
+                    "files_shown": len(blocks),
+                },
+                redaction=dict(counts),
+            )
         components = [c for c in report.get("components") or [] if isinstance(c, dict)]
         context = {
             "package": analysis.package,
@@ -422,13 +651,19 @@ class ApkReviewAgent(Agent):
 
     def heuristic(self, inp: AgentInput) -> dict:
         findings: list[dict] = []
+        ios = inp.context.get("platform") == "ios"
         for label, text in inp.data_blocks:
             source = _Code(text)
-            for _rid, title, severity, cwe, pattern, meaning, fix in _RULES:
-                m = pattern.search(source.text)
-                if m is None:
+            for _rid, title, severity, cwe, pattern, meaning, fix in _IOS_RULES if ios else _RULES:
+                if ios:
+                    # Strings, one to a line: a rule matches within one.
+                    placed = source.first_line(pattern)
+                else:
+                    m = pattern.search(source.text)
+                    placed = source.at(m.start()) if m else None
+                if placed is None:
                     continue
-                line, code = source.at(m.start())
+                line, code = placed
                 findings.append(
                     {
                         "title": title,
@@ -447,7 +682,12 @@ class ApkReviewAgent(Agent):
         return {
             "findings": findings[:MAX_FINDINGS],
             "rationale": (
-                "Pattern rules over the chosen excerpts (the built-in proposer; no model "
+                "Pattern rules over the strings of the executable and the app's property "
+                "lists (the built-in proposer; no model read them, and nothing was "
+                "decompiled). Each match is a name in the program and a place to look, not "
+                "a confirmed weakness."
+                if ios
+                else "Pattern rules over the chosen excerpts (the built-in proposer; no model "
                 "read this code). Each match is a place to look, not a confirmed weakness."
             ),
         }
@@ -512,6 +752,13 @@ class ApkReviewAgent(Agent):
         if analysis is None:
             raise AgentError("the APK analysis no longer exists")
         by = f"{proposal.model} ({proposal.mode})" if proposal.model else proposal.mode
+        ios = analysis.platform == "ios"
+        reviewed = (
+            "what was read of the app (its property lists, its entitlements and the strings "
+            "of its executable; nothing was decompiled)"
+            if ios
+            else "the app's decompiled code"
+        )
         raw: list[RawFinding] = []
         for f in proposal.proposed.get("findings") or []:
             where = f"{f['file']}:{f['line']}" if f.get("line") else f["file"]
@@ -520,7 +767,7 @@ class ApkReviewAgent(Agent):
                     title=str(f["title"])[:300],
                     description=(
                         f"{f.get('description', '')}\n\n"
-                        f"From a review of the app's decompiled code by {by}, approved by "
+                        f"From a review of {reviewed} by {by}, approved by "
                         f"{actor.name or actor.email}."
                     ).strip(),
                     severity=Severity(f["severity"]),
@@ -531,7 +778,7 @@ class ApkReviewAgent(Agent):
                     # Where it is (the file, the line) is evidence, not identity:
                     # both change with every build of unchanged code. It heads
                     # the evidence, which is refreshed each time it is seen.
-                    endpoint=f"apk://{analysis.package}/code"[:2048],
+                    endpoint=f"{'ipa' if ios else 'apk'}://{analysis.package}/code"[:2048],
                     param=finding_key(f),
                     evidence=f"{where}\n{f.get('evidence', '')}".strip()[:4000],
                     engine=ScanEngine.APK,

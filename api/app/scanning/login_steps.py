@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -94,8 +95,33 @@ def from_recording(
     :class:`RecordingRefused` for a recording that cannot be: not a Recorder
     export, a step that runs script, an address that is neither the target's
     nor a sign-in host's, an element named in no way a browser can look up."""
+    steps = plain_steps(
+        text,
+        allowed_hosts,
+        lambda value, named: _typed(value, named, username, password),
+        elsewhere="neither the target nor one of the login's sign-in hosts",
+    )
+    if not any(s.get("value") == PASSWORD for s in steps):
+        raise RecordingRefused(
+            "no step of the recording types a password: record the whole sign-in, from the "
+            "login page to the page after it"
+        )
+    return steps
+
+
+def plain_steps(
+    text: str,
+    allowed_hosts: frozenset[str],
+    typed: Callable[[str, str], str],
+    *,
+    elsewhere: str,
+    max_steps: int = MAX_STEPS,
+) -> list[dict[str, str]]:
+    """The plain steps of a Recorder export — the rules a recorded login and
+    a recorded flow (app/scanning/flow_steps.py) share. ``typed(value,
+    named)`` says what a "change" step types when it is repeated."""
     if len(text) > MAX_RECORDING_CHARS:
-        raise RecordingRefused("the recording is too large to be a login")
+        raise RecordingRefused("the recording is too large")
     try:
         doc = json.loads(text)
     except (ValueError, RecursionError) as e:
@@ -124,8 +150,7 @@ def from_recording(
                 parts, host = None, ""
             if parts is None or parts.scheme not in ("http", "https") or host not in allowed_hosts:
                 raise RecordingRefused(
-                    f"step {number} goes to {host or 'an address'} which is neither the target "
-                    "nor one of the login's sign-in hosts"
+                    f"step {number} goes to {host or 'an address'} which is {elsewhere}"
                 )
             step["url"] = str(url)[:2048]
         elif kind in ("keyDown", "keyUp"):
@@ -144,17 +169,10 @@ def from_recording(
             step["selector"] = selector
             if kind == "change":
                 value = raw.get("value")
-                step["value"] = _typed(
-                    value if isinstance(value, str) else "", " ".join(named), username, password
-                )
+                step["value"] = typed(value if isinstance(value, str) else "", " ".join(named))
         steps.append(step)
-        if len(steps) > MAX_STEPS:
-            raise RecordingRefused(f"the recording has more than {MAX_STEPS} steps")
-    if not any(s.get("value") == PASSWORD for s in steps):
-        raise RecordingRefused(
-            "no step of the recording types a password: record the whole sign-in, from the "
-            "login page to the page after it"
-        )
+        if len(steps) > max_steps:
+            raise RecordingRefused(f"the recording has more than {max_steps} steps")
     return steps
 
 

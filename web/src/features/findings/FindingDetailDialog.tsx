@@ -28,6 +28,7 @@ import { Cvss4Builder } from "./Cvss4Builder";
 import { FalsePositiveMemory } from "./FalsePositiveMemory";
 import { IssueTrackerCard } from "./IssueTrackerCard";
 import { ComplianceCard } from "./ComplianceCard";
+import { ProofCard } from "./ProofCard";
 import { RemediationCard } from "./RemediationCard";
 
 const cveList = (cve: string) => (cve ? cve.split(", ") : []);
@@ -180,6 +181,7 @@ function FindingDetail({ finding: f }: { finding: Finding }) {
           {f.evidence || "No evidence captured."}
         </pre>
       </div>
+      <ProofCard finding={f} />
     </div>
   );
 }

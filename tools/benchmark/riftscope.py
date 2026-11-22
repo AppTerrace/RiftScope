@@ -1,0 +1,195 @@
+"""A running RiftScope, asked over its API as its users ask it.
+
+The benchmark does nothing a customer cannot: it signs in, uploads a Rules of
+Engagement, verifies a target by letter with a second person approving it,
+plans, approves and waits. Nothing of the gate is passed around.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+
+# A scan that is over, however it ended.
+ENDED = {"completed", "rejected", "cancelled", "killed", "failed", "blocked"}
+REVIEWER_EMAIL = "benchmark-reviewer@riftscope.local"
+
+ROE = b"""%PDF-1.4
+% RiftScope benchmark: Rules of Engagement
+% Scope: deliberately vulnerable applications started by tools/benchmark on this
+% host, in containers the benchmark itself creates and removes. Destructive
+% testing is authorized: nothing in them is kept.
+%%EOF
+"""
+
+
+class Refused(RuntimeError):
+    """The API answered a request the benchmark needs with a refusal."""
+
+
+class Api:
+    """One signed-in user of a RiftScope instance."""
+
+    def __init__(self, base: str, email: str, password: str) -> None:
+        self.base = base.rstrip("/")
+        self.email = email
+        # trust_env off: a proxy of the environment is not on the way to it.
+        self.http = httpx.Client(
+            base_url=self.base,
+            headers={"X-RiftScope-CSRF": "1"},
+            timeout=120.0,
+            trust_env=False,
+        )
+        r = self.http.post("/api/auth/login", json={"email": email, "password": password})
+        if r.status_code != 200:
+            raise Refused(f"sign-in as {email}: {r.status_code} {r.text[:200]}")
+
+    def call(self, method: str, path: str, *ok: int, **kw: Any) -> Any:
+        r = self.http.request(method, path, **kw)
+        if r.status_code not in (ok or (200, 201, 204)):
+            raise Refused(f"{method} {path}: {r.status_code} {r.text[:400]}")
+        return r.json() if r.content else None
+
+    def get(self, path: str, **kw: Any) -> Any:
+        return self.call("GET", path, **kw)
+
+    def post(self, path: str, *ok: int, **kw: Any) -> Any:
+        return self.call("POST", path, *ok, **kw)
+
+    def put(self, path: str, **kw: Any) -> Any:
+        return self.call("PUT", path, **kw)
+
+    def patch(self, path: str, **kw: Any) -> Any:
+        return self.call("PATCH", path, **kw)
+
+
+def reviewer(admin: Api, password: str) -> Api:
+    """A second person, who approves what the first uploaded: the letter that
+    verifies a target is not approved by whoever sent it."""
+    r = admin.http.post(
+        "/api/users",
+        json={
+            "email": REVIEWER_EMAIL,
+            "name": "Benchmark reviewer",
+            "role": "Lead",
+            "password": password,
+        },
+    )
+    if r.status_code not in (201, 409):
+        raise Refused(f"creating the reviewer: {r.status_code} {r.text[:200]}")
+    return Api(admin.base, REVIEWER_EMAIL, password)
+
+
+def project(admin: Api, name: str) -> dict[str, Any]:
+    """An active project whose Rules of Engagement cover the benchmark's own
+    containers: private addresses, and destructive testing."""
+    now = datetime.now(UTC)
+    org = admin.post("/api/organizations", json={"name": name})
+    made = admin.post(
+        "/api/projects",
+        json={
+            "organization_id": org["id"],
+            "name": name,
+            "window_start": (now - timedelta(hours=1)).isoformat(),
+            "window_end": (now + timedelta(days=2)).isoformat(),
+        },
+    )
+    pid = made["id"]
+    admin.patch(
+        f"/api/projects/{pid}",
+        json={
+            "allow_private_ips": True,
+            "roe_signed_by": "RiftScope benchmark",
+            "roe_signed_on": now.date().isoformat(),
+        },
+    )
+    admin.put(
+        f"/api/projects/{pid}/roe",
+        files={"file": ("benchmark-roe.pdf", ROE, "application/pdf")},
+    )
+    admin.post(f"/api/projects/{pid}/activate")
+    admin.post(f"/api/projects/{pid}/destructive-authorization")
+    return made
+
+
+_REVIEW = threading.Lock()  # the second person does one thing at a time
+
+
+def target(
+    admin: Api, second: Api, project_id: str, kind: str, label: str, url: str
+) -> dict[str, Any]:
+    """A target, verified by a letter the second person approves, and ready."""
+    made = admin.post(
+        f"/api/projects/{project_id}/targets",
+        json={"type": kind, "label": label, "base_url": url},
+    )
+    tid = made["id"]
+    admin.put(
+        f"/api/targets/{tid}/verify/letter",
+        files={"file": ("benchmark-letter.pdf", ROE, "application/pdf")},
+    )
+    with _REVIEW:
+        second.post(f"/api/targets/{tid}/verify/letter/approve")
+    return admin.post(f"/api/targets/{tid}/ready")
+
+
+def wait(api: Api, scan_id: str, limit: float, say: Any = None) -> dict[str, Any]:
+    """The scan once it is over. A scan still running at the limit is stopped,
+    and what it found by then is what it found."""
+    deadline = time.monotonic() + limit
+    last = ""
+    while True:
+        scan = api.get(f"/api/scans/{scan_id}")
+        if scan["status"] in ENDED:
+            return scan
+        line = f"{scan['status']} {scan.get('requests_made', 0)} requests"
+        if say is not None and line != last:
+            say(line)
+            last = line
+        if time.monotonic() > deadline:
+            api.http.post(f"/api/scans/{scan_id}/stop")
+            deadline = time.monotonic() + 120
+            limit = 0
+            if say is not None:
+                say("past its time limit: stopped")
+        time.sleep(4)
+
+
+def pentest(admin: Api, target_id: str, *, rounds: int, limit: float, say: Any) -> dict[str, Any]:
+    """A pentest of the target, round after round, each planned from the
+    fixed list of families and approved, until nothing is left that the
+    engine can do or the rounds run out. The pentest as it then stands."""
+    doc = admin.post(f"/api/targets/{target_id}/pentests")
+    for number in range(1, rounds + 1):
+        waiting = [r for r in doc["rounds"] if r["status"] == "awaiting_approval"]
+        if not waiting:
+            break
+        scan_id = waiting[-1]["scan_id"]
+        names = ", ".join(f["title"] for f in waiting[-1]["families"])
+        say(f"round {number}: {names}")
+        admin.post(f"/api/scans/{scan_id}/approve", json={"note": "benchmark"})
+        ended = wait(admin, scan_id, limit, lambda line, n=number: say(f"round {n}: {line}"))
+        say(
+            f"round {number}: {ended['status']}, {ended.get('requests_made', 0)} requests, "
+            f"{ended.get('findings_total', 0)} findings"
+            + (f" — {ended['partial_reason']}" if ended.get("partial_reason") else "")
+        )
+        r = admin.http.post(f"/api/pentests/{doc['id']}/rounds", json={})
+        if r.status_code == 422:  # nothing is left that the engine can do
+            break
+        if r.status_code not in (200, 201):
+            say(f"no further round: {r.status_code} {r.text[:200]}")
+            break
+        doc = r.json()
+    listed = admin.get(f"/api/targets/{target_id}/pentests")
+    return listed[0] if listed else doc
+
+
+def findings(api: Api, target_id: str) -> list[dict[str, Any]]:
+    """Every finding of the target, each as the API shows it in full."""
+    rows = api.get(f"/api/targets/{target_id}/findings")
+    return [api.get(f"/api/findings/{row['id']}") for row in rows]

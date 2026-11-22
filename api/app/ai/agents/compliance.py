@@ -35,7 +35,7 @@ from app.ai.redaction import redact
 from app.ai.types import AgentKind
 from app.config import get_settings
 from app.enums import OPEN_FINDING_STATUSES, TargetType
-from app.models import Finding, Target
+from app.models import Finding, Project, Target
 from app.rbac import Permission
 
 # A CWE that says only that there is no classification.
@@ -65,7 +65,10 @@ class ComplianceAgent(Agent):
     kind = AgentKind.COMPLIANCE
     title = "Compliance"
     description = (
-        "Map a finding to the PCI DSS, ISO 27001 and OWASP ASVS / MASVS controls it bears on."
+        "Map a finding to the controls it bears on, in the compliance frameworks its "
+        "project is held to: PCI DSS, ISO 27001 and OWASP ASVS / MASVS, and — where the "
+        "project chose them — OJK's rules for banks, Bank Indonesia's for the payment "
+        "system, and the personal data protection law."
     )
     subject_type = "finding"
     apply_permission = Permission.FINDINGS_TRIAGE
@@ -104,10 +107,18 @@ class ComplianceAgent(Agent):
             r = redact(raw_text, redact_pii=settings.ai_redact_pii)
             counts.update(r.hits)
             blocks.append((label, r.text))
-        blocks.append(("catalog", compliance.catalog_text(mobile=mobile)))
+        # Only the frameworks the project is held to: the model is shown no
+        # other, and may propose no other.
+        project = db.get(Project, finding.project_id)
+        frameworks = compliance.chosen(project.compliance_frameworks if project else None)
+        blocks.append(("catalog", compliance.catalog_text(mobile=mobile, frameworks=frameworks)))
 
         suggestion, how = compliance.suggest(
-            finding.cwe, finding.owasp_category, has_cve=bool(finding.cve), mobile=mobile
+            finding.cwe,
+            finding.owasp_category,
+            has_cve=bool(finding.cve),
+            mobile=mobile,
+            frameworks=frameworks,
         )
         context = {
             "cwe": finding.cwe,
@@ -117,6 +128,7 @@ class ComplianceAgent(Agent):
             "severity": finding.severity.value,
             "target_type": target.type.value if target else "",
             "mobile": mobile,
+            "frameworks": list(frameworks),
             "catalog_suggestion": suggestion,
             "catalog_basis": how,
         }
@@ -160,11 +172,14 @@ class ComplianceAgent(Agent):
         # left out, and the proposal says how much was.
         asked = payload.get("controls") or []
         mobile = bool(inp.context.get("mobile"))
-        kept = compliance.normalize(asked, mobile=mobile)
+        # (A proposal made before a project could choose has none listed.)
+        frameworks = compliance.chosen(inp.context.get("frameworks"))
+        kept = compliance.normalize(asked, mobile=mobile, frameworks=frameworks)
         refused = {
             (c.get("framework"), c.get("control"))
             for c in asked
-            if isinstance(c, dict) and not compliance.normalize([c], mobile=mobile)
+            if isinstance(c, dict)
+            and not compliance.normalize([c], mobile=mobile, frameworks=frameworks)
         }
         titles = {(r["framework"], r["control"]): r for r in compliance.resolve(kept)}
         payload["controls"] = [

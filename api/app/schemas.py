@@ -179,6 +179,10 @@ class ProjectOut(BaseModel):
     allow_private_ips: bool
     allow_metadata_ip: bool
     allow_port_scan: bool = False
+    keep_screenshots: bool = False
+    # The compliance frameworks this project is held to, in the catalog's
+    # order (the default four where it chose none), and every one there is.
+    compliance_frameworks: list[str] = Field(default_factory=list)
     allow_destructive: bool
     destructive_authorized_by: _uuid.UUID | None
     destructive_authorized_at: datetime | None
@@ -211,6 +215,13 @@ class ProjectUpdateIn(BaseModel):
     allow_metadata_ip: bool | None = None
     # The RoE authorizes a port scan of the targets' hosts.
     allow_port_scan: bool | None = None
+    # Keep a picture of the page for a finding the scan's browser witnessed.
+    # A picture cannot be masked the way text is: off unless switched on.
+    keep_screenshots: bool | None = None
+    # The compliance frameworks this project is held to: keys of the catalog
+    # (GET /api/compliance/frameworks). A bank is not a payment provider: a
+    # mapping to rules that do not bind the client is noise.
+    compliance_frameworks: list[str] | None = Field(default=None, max_length=12)
 
     # Leaving a field out keeps its value. An explicit null is only meaningful
     # for the one column that can be empty; for the rest it is a client error,
@@ -547,6 +558,13 @@ class ScanStartIn(BaseModel):
     # checks, crawl, engines and port scan asked for here are not added. Its
     # POST forms still need ``destructive`` (and the project's grant).
     input_tests_from: _uuid.UUID | None = None
+    # Walk a recorded flow of this target once to learn its requests
+    # (``flow_mode`` "learn"), or run the tests of one that was reviewed and
+    # approved ("test") — that and nothing else: the checks, crawl, engines
+    # and port scan asked for here are not added. Both do what the flow
+    # does: they need ``destructive`` (and the project's grant).
+    flow_id: _uuid.UUID | None = None
+    flow_mode: Literal["learn", "test"] | None = None
 
     @field_validator("ports")
     @classmethod
@@ -1001,6 +1019,53 @@ class FindingSummaryOut(BaseModel):
     by_status: dict[FindingStatus, int]
 
 
+class FindingExchangeOut(BaseModel):
+    """A request a scan sent and its answer, kept as proof of a finding:
+    masked before it was stored, and cut to size."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: _uuid.UUID
+    scan_id: _uuid.UUID | None
+    # proof (it showed the weakness) | compared (what the proof was held
+    # against) | observed (the check's last request at this address; the
+    # check named no proof) | retest
+    role: str
+    # Who it was sent as: "" the scan's own session, "anonymous", or the
+    # label of another account of the target.
+    who: str
+    method: str
+    url: str
+    request_headers: list[list[str]]
+    request_body: str
+    request_body_bytes: int
+    request_body_cut: bool
+    status: int
+    response_headers: list[list[str]]
+    response_body: str
+    response_body_bytes: int
+    response_body_cut: bool
+    elapsed_ms: int
+    note: str
+    created_at: datetime
+    # The same request as a command to send it again. A session is masked in
+    # it: whoever replays it puts their own in its place.
+    curl: str = ""
+
+
+class FindingScreenshotOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    content_type: str
+    size: int
+    created_at: datetime
+
+
+class FindingProofOut(BaseModel):
+    exchanges: list[FindingExchangeOut]
+    screenshot: FindingScreenshotOut | None = None
+
+
 class FindingRowOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -1165,7 +1230,7 @@ class ApkRuleOut(BaseModel):
 
 
 class ApkAnalysisOut(BaseModel):
-    """One static analysis of an uploaded Android app."""
+    """One static analysis of an uploaded app: an Android APK or an iOS IPA."""
 
     id: _uuid.UUID
     project_id: _uuid.UUID
@@ -1177,7 +1242,10 @@ class ApkAnalysisOut(BaseModel):
     filename: str
     size: int
     sha256: str
+    # An APK's application id, or an IPA's bundle identifier.
     package: str
+    # "android" or "ios".
+    platform: str = "android"
     app_label: str
     version_name: str
     version_code: str

@@ -70,6 +70,8 @@ class Confirmation:
     value: str = ""  # the value that ran
     context: str = ""
     tried: int = 0  # loads the browser made
+    # The page with the script having run, where the project keeps screenshots.
+    shot: tuple[bytes, str] | None = None
 
 
 def confirm(renderer: Renderer, page_url: str, param: str) -> Confirmation:
@@ -87,6 +89,7 @@ def confirm(renderer: Renderer, page_url: str, param: str) -> Confirmation:
         out.tried += 1
         if ran:
             out.ran, out.value, out.context = True, value, context
+            out.shot = getattr(renderer, "last_shot", None)
             break
     return out
 
@@ -94,6 +97,7 @@ def confirm(renderer: Renderer, page_url: str, param: str) -> Confirmation:
 def apply(finding: RawFinding, result: Confirmation) -> None:
     """Write what the browser showed into the reflection check's finding."""
     if result.ran:
+        finding.screenshot = result.shot
         finding.title = f"Reflected XSS in parameter '{finding.param}' (confirmed in a browser)"
         finding.description = finding.description.replace(
             _UNCONFIRMED,

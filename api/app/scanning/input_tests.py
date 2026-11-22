@@ -1345,6 +1345,9 @@ class _LiveForm:
     # For a form its page's script sends: how it is read and sent
     # (:class:`_ScriptForm`). None for a form a browser sends by itself.
     script: _ScriptForm | None = None
+    # Pictures of the page refusing a value, by (field, value), where the
+    # scan's browser took one (a project that keeps screenshots).
+    shots: dict[tuple[str, str], tuple[bytes, str]] = field(default_factory=dict)
 
     @property
     def names(self) -> set[str]:
@@ -2470,6 +2473,7 @@ def _ask_page(
             break
         answered = True
         said.update(got)
+        live.shots.update(getattr(browser, "shots", None) or {})
     return said if answered else None
 
 
@@ -3336,6 +3340,15 @@ def _findings(
             # not a weakness by itself.
             severity, vector = Severity.INFO, _CVSS_NONE
         yield RawFinding(
+            # The page refusing a value in this field, as the browser saw it.
+            screenshot=next(
+                (
+                    shot
+                    for (field_name, _value), shot in live.shots.items()
+                    if field_name == name and any(o.said is not None for o in taken)
+                ),
+                None,
+            ),
             title=f"Server accepts values the page refuses in field '{name}'",
             description=(
                 f"The form at {path} limits what its field '{name}'{about} takes, but the "

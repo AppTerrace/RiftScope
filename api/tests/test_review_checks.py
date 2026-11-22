@@ -1296,6 +1296,37 @@ def test_a_page_that_is_not_an_index_is_not_one() -> None:
     assert _run(TestClass.DIRECTORY_LISTING, _by_path({"/files/": _html(page)}))[0] == []
 
 
+def test_the_folders_robots_txt_keeps_robots_out_of_are_asked_for() -> None:
+    """What a site hides from a search engine is where a tester looks: a
+    folder named only in robots.txt, and listed to whoever asks for it."""
+    robots = (
+        "User-agent: *\nDisallow: /ftp\nDisallow: /private/  # staff\nAllow: /public/\n"
+        "Disallow: /\nDisallow: /*.pdf$\nDisallow: /search?q=\nDisallow: /notes.txt\n"
+    )
+    listing = "<html><head><title>listing directory /ftp</title></head></html>"
+    site = _by_path(
+        {
+            "/robots.txt": (200, {"Content-Type": "text/plain"}, robots),
+            "/ftp": _html(listing),
+            "/private/": _html("<html><p>Sign in to continue.</p></html>"),
+        }
+    )
+    found, client = _run(TestClass.DIRECTORY_LISTING, site)[:2]
+    assert [f.endpoint for f in found] == ["/ftp"]
+    # Asked for: the two folders — not the whole site, a pattern, a search or a file.
+    assert c.robots_directories(robots) == ["/ftp", "/private/"]
+    # It stays inside what the plan estimates for the check.
+    assert client.request_count <= estimate_requests(
+        [TestClass.DIRECTORY_LISTING], wordlists.DEFAULTS, 1
+    )
+    # A file of many lines is read to the bound and no further.
+    many = "\n".join(f"Disallow: /d{n}/" for n in range(40))
+    assert len(c.robots_directories(many)) == c.MAX_ROBOTS_DIRS
+    # A page that answers for /robots.txt is not a robots file.
+    html = _by_path({"/robots.txt": _html("<html>Disallow: /ftp</html>"), "/ftp": _html(listing)})
+    assert _run(TestClass.DIRECTORY_LISTING, html)[0] == []
+
+
 # ── What a header's value says ───────────────────────────────────────────────
 
 
@@ -1358,6 +1389,40 @@ def test_a_script_policy_that_lets_any_host_in_is_weak(policy, names) -> None:
     ],
 )
 def test_a_script_policy_that_names_its_hosts_is_sound(policy) -> None:
+    assert c.weak_header_value("content-security-policy", policy) is None
+
+
+@pytest.mark.parametrize(
+    ("policy", "named"),
+    [
+        ("script-src 'self' https://pastebin.com https://code.example.net", "https://pastebin.com"),
+        ("script-src 'self' cdn.jsdelivr.net", "cdn.jsdelivr.net"),
+        ("default-src 'self' *.github.io", "*.github.io"),
+        ("script-src 'self' https://www.unpkg.com/", "https://www.unpkg.com/"),
+        ("script-src 'self'; script-src-elem https://raw.githubusercontent.com", "script-src-elem"),
+    ],
+)
+def test_a_script_policy_that_lets_in_a_host_anyone_can_publish_on_is_weak(policy, named) -> None:
+    """An allowlist is as tight as its loosest host: a paste site, a package
+    mirror, every site of a hosting platform."""
+    weakness = c.weak_header_value("content-security-policy", policy)
+    assert weakness is not None and named in weakness
+    assert "anyone can publish on" in weakness
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        # One site of a platform is its owner's to answer for; so is one file.
+        "script-src 'self' https://team.github.io",
+        "script-src 'self' https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js",
+        "script-src 'self' https://mypastebin.com https://pastebin.com.example.net",
+        "script-src 'nonce-abc' 'strict-dynamic' https://pastebin.com",
+        # Only script: an image or a style from there runs nothing.
+        "script-src 'self'; img-src https://pastebin.com; style-src cdn.jsdelivr.net",
+    ],
+)
+def test_a_script_policy_that_names_one_site_or_one_file_there_is_sound(policy) -> None:
     assert c.weak_header_value("content-security-policy", policy) is None
 
 

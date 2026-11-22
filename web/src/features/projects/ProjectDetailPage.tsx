@@ -57,7 +57,7 @@ import { absoluteTime, dateTime, displayAddress, utcTime, zonedTime } from "@/li
 import { CRITICALITY, PROJECT_STATUS, SCAN_STATUS, VERIFICATION_STATUS } from "@/lib/labels";
 import { toast } from "@/lib/toast";
 import { targetPath } from "@/lib/nav";
-import type { Project } from "@/lib/types";
+import type { ComplianceFramework, Project } from "@/lib/types";
 import type { TargetSummary } from "@/lib/types_ext";
 import { usePagination } from "@/lib/usePagination";
 
@@ -187,6 +187,8 @@ export function ProjectDetailPage() {
           <RoePanel project={e} />
           <DestructiveAuthPanel project={e} />
           <NetworkAuthPanel project={e} />
+          <EvidencePanel project={e} />
+          <CompliancePanel project={e} />
           <TrackerPanel projectId={e.id} />
         </div>
       </PageBody>
@@ -480,6 +482,134 @@ function NetworkAuthPanel({ project: e }: { project: Project }) {
         ))}
         {!canManage ? (
           <p className="text-xs text-fg-subtle">Only a manager can change what is authorized on the network.</p>
+        ) : !editable ? (
+          <p className="text-xs text-fg-subtle">A closed project can&apos;t be changed.</p>
+        ) : null}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+/** Whether a finding the scan's browser witnessed keeps a picture of the page.
+ *  Off until a manager switches it on: a picture cannot be masked the way
+ *  text is, and a page may show personal data. */
+function EvidencePanel({ project: e }: { project: Project }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const canManage = can("projects:manage");
+  const editable = canManage && e.status !== "closed";
+  const label = "Keep screenshots";
+
+  const toggle = useMutation({
+    mutationFn: (on: boolean) => api.patch<Project>(`/projects/${e.id}`, { keep_screenshots: on }),
+    onSuccess: (_data, on) => {
+      invalidateProject(qc, e.id);
+      toast(on ? "Screenshots are kept from the next scan" : "Screenshots are no longer kept", {
+        tone: on ? "success" : "default",
+      });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+
+  return (
+    <Panel>
+      <PanelHeader eyebrow="Evidence" title="Screenshots" />
+      <PanelBody className="space-y-3">
+        <div className="flex items-start justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2.5">
+          <span>
+            <span className="block text-sm text-fg">{label}</span>
+            <span className="mt-0.5 block text-xs text-fg-muted">
+              Where the scan&apos;s browser witnesses a finding, keep a picture of the page with it. Password fields
+              and the scan&apos;s own session are blanked first; anything else the page shows — a name, an address —
+              is in the picture. The request and the answer are kept either way, masked.
+            </span>
+          </span>
+          <Switch
+            checked={e.keep_screenshots}
+            onCheckedChange={(on) => toggle.mutate(on)}
+            disabled={!editable || toggle.isPending}
+            aria-label={label}
+            className="mt-0.5"
+          />
+        </div>
+        {!canManage ? (
+          <p className="text-xs text-fg-subtle">Only a manager can change what evidence is kept.</p>
+        ) : !editable ? (
+          <p className="text-xs text-fg-subtle">A closed project can&apos;t be changed.</p>
+        ) : null}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+/** Which compliance frameworks the project is held to: what a finding of it
+ *  may be mapped to, and what its reports list. A bank is not a payment
+ *  provider — a mapping to rules that do not bind the client is noise. */
+function CompliancePanel({ project: e }: { project: Project }) {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const canManage = can("projects:manage");
+  const editable = canManage && e.status !== "closed";
+  const catalog = useQuery({
+    queryKey: ["compliance-frameworks"],
+    queryFn: () => api.get<ComplianceFramework[]>("/system/compliance-frameworks"),
+    staleTime: Infinity,
+  });
+  const chosen = new Set(e.compliance_frameworks);
+
+  const choose = useMutation({
+    mutationFn: (keys: string[]) =>
+      api.patch<Project>(`/projects/${e.id}`, { compliance_frameworks: keys }),
+    onSuccess: () => {
+      invalidateProject(qc, e.id);
+      toast("Compliance frameworks updated", {
+        tone: "success",
+        description: "They apply to new mappings and to the next report.",
+      });
+    },
+    onError: (err) => toast("Couldn't update", { tone: "error", description: (err as ApiError).message }),
+  });
+  const toggle = (key: string, on: boolean) => {
+    const next = (catalog.data ?? []).map((f) => f.key).filter((k) => (k === key ? on : chosen.has(k)));
+    if (next.length === 0) {
+      toast("Choose at least one", { tone: "error", description: "A project is held to at least one framework." });
+      return;
+    }
+    choose.mutate(next);
+  };
+
+  return (
+    <Panel>
+      <PanelHeader eyebrow="Compliance" title="Frameworks" />
+      <PanelBody className="space-y-2">
+        <p className="text-xs text-fg-muted">
+          What a finding of this project may be mapped to, and what its reports list. The
+          Indonesian regulators&apos; rules were read in their published texts; a mapping is an aid
+          to judgement, not legal advice.
+        </p>
+        {(catalog.data ?? []).map((f) => (
+          <div
+            key={f.key}
+            className="flex items-start justify-between gap-3 rounded-[var(--radius-md)] border border-border bg-bg-subtle px-3 py-2"
+          >
+            <span className="min-w-0">
+              <span className="block text-sm text-fg">{f.label}</span>
+              <span className="mt-0.5 block text-xs text-fg-subtle">
+                {f.controls} controls
+                {f.instruments.length > 0 && ` · read in ${f.instruments.length} published instruments`}
+              </span>
+            </span>
+            <Switch
+              checked={chosen.has(f.key)}
+              onCheckedChange={(on) => toggle(f.key, on)}
+              disabled={!editable || choose.isPending}
+              aria-label={f.label}
+              className="mt-0.5"
+            />
+          </div>
+        ))}
+        {!canManage ? (
+          <p className="text-xs text-fg-subtle">Only a manager can change which frameworks apply.</p>
         ) : !editable ? (
           <p className="text-xs text-fg-subtle">A closed project can&apos;t be changed.</p>
         ) : null}

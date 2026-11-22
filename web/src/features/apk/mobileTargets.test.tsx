@@ -32,12 +32,14 @@ const PROJECT = {
   destructive_authorized_at: null,
   allow_private_ips: false,
   allow_port_scan: false,
+  keep_screenshots: false,
+  compliance_frameworks: ["pci_dss", "iso_27001", "owasp_asvs", "owasp_masvs"],
   window_open: true,
   created_at: "2026-01-01T00:00:00Z",
 } as unknown as Project;
 
 const NO_FINDINGS = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
-const REASON = "A mobile app is analysed from its APK; it is not scanned over the network";
+const REASON = "A mobile app is analysed from its APK or IPA; it is not scanned over the network";
 
 const WEB = {
   id: "t1",
@@ -198,7 +200,7 @@ describe("a mobile app among a project's targets", () => {
     const add = within(dialog).getByRole("button", { name: "Add mobile app" });
     expect(add).toBeDisabled();
 
-    await userEvent.upload(within(dialog).getByLabelText("APK file"), new File(["PK"], "shop-release.apk"));
+    await userEvent.upload(within(dialog).getByLabelText("APK or IPA file"), new File(["PK"], "shop-release.apk"));
     await userEvent.click(add);
     await waitFor(() => expect(calls).toContain("POST /projects/p1/apk"));
     // Nothing was sent to the address-based endpoint, and it lands on the app's page.
@@ -217,7 +219,7 @@ describe("a mobile app among a project's targets", () => {
     const dialog = await screen.findByRole("dialog", { name: "Add targets" });
     await userEvent.click(within(dialog).getByRole("combobox", { name: "Type" }));
     await userEvent.click(await screen.findByRole("option", { name: "Mobile app" }));
-    await userEvent.upload(within(dialog).getByLabelText("APK file"), new File(["nope"], "notes.apk"));
+    await userEvent.upload(within(dialog).getByLabelText("APK or IPA file"), new File(["nope"], "notes.apk"));
     await userEvent.click(within(dialog).getByRole("button", { name: "Add mobile app" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("not a ZIP archive");
     expect(screen.getByTestId("where")).toHaveTextContent("/projects/p1");
@@ -259,6 +261,72 @@ describe("a mobile app's target page", () => {
     await userEvent.upload(screen.getByLabelText("APK file"), new File(["PK"], "shop-2.4.0.apk"));
     expect(await screen.findByRole("dialog", { name: "Shop" })).toBeInTheDocument();
     expect(calls).toContain("POST /targets/t2/apk");
+  });
+
+  it("shows an iOS app's build with its own facts, and takes an IPA for the next one", async () => {
+    // An IPA's report has another shape than an APK's: no manifest flags, no
+    // certificates, no components. The page must not read it as one.
+    const iosApp = { ...APP, base_url: "ios://com.example.shop" };
+    const iosBuild = { ...BUILD, platform: "ios" as const, filename: "Shop.ipa", min_sdk: null, target_sdk: null };
+    const iosDetail = {
+      ...iosBuild,
+      report: {
+        platform: "ios",
+        bundle_id: "com.example.shop",
+        executable: "Shop",
+        minimum_os: "15.0",
+        built_with_sdk: "iphoneos18.2",
+        device_families: ["iPhone"],
+        url_schemes: ["shop"],
+        asks_permission_for: ["NSCameraUsageDescription"],
+        queried_schemes: [],
+        signing: { profile: "development", profile_name: "Shop Dev", team: "Example Ltd", expires: "2027-03-01T00:00:00", devices: 2, signed: true },
+        entitlements: ["get-task-allow"],
+        binary: { architectures: ["arm64"], position_independent: true, encrypted: true, libraries: [] },
+        frameworks: [{ name: "Alamofire", version: "5.9.1", id: "org.alamofire.Alamofire" }],
+        hosts: ["api.example.test"],
+        cleartext_hosts: ["api.example.test"],
+        files_scanned: 12,
+        review: { excerpts: 4, strings: 31, secrets_masked: 1, executable_read: false },
+      },
+      checks: {
+        ipa_binary: { findings: 0, complete: false, detail: "the executable is encrypted", notes: [] },
+        ipa_transport: { findings: 1, complete: true, detail: "", notes: [] },
+      },
+      stages: {
+        mobsf: { status: "unavailable", detail: "MobSF is not configured (RS_MOBSF_URL)" },
+        decompile: { status: "unavailable", detail: "An iOS app is not decompiled." },
+        ai_review: { status: "unavailable", detail: "The AI layer is disabled" },
+      },
+      summary: null,
+      finding_ids: [],
+    };
+    const calls = serve((method, path) => {
+      if (path === "/targets/t2" && method === "GET") return iosApp;
+      if (path === "/targets/t2/apk" && method === "GET") return [iosBuild];
+      if (path === "/targets/t2/apk" && method === "POST") return iosDetail;
+      if (path === "/apk/a1") return iosDetail;
+      return undefined;
+    });
+    renderTarget(["targets:read", "scans:run", "findings:read"]);
+    const row = (await screen.findByText("2.3.0 (41)")).closest("tr")!;
+    expect(within(row).getByText("iOS")).toBeInTheDocument();
+    expect(screen.getByText(/This target is an iOS app/)).toHaveTextContent("An iOS app is not decompiled");
+    // The upload on an iOS app's page asks for an IPA.
+    expect(screen.queryByLabelText("APK file")).not.toBeInTheDocument();
+    await userEvent.upload(screen.getByLabelText("IPA file"), new File(["PK"], "Shop-2.4.0.ipa"));
+    const dialog = await screen.findByRole("dialog", { name: "Shop" });
+    expect(calls).toContain("POST /targets/t2/apk");
+    expect(within(dialog).getByText(/min iOS 15\.0/)).toHaveTextContent("built with iphoneos18.2");
+    expect(within(dialog).getByText("encrypted — not read")).toBeInTheDocument();
+    expect(within(dialog).getByText("Development")).toBeInTheDocument();
+    expect(within(dialog).getByText("debuggable")).toBeInTheDocument();
+    // Its checks are named, and the one that could not read the executable says so.
+    expect(within(dialog).getByText("Executable", { selector: "div" })).toBeInTheDocument();
+    expect(within(dialog).getByText(/Incomplete: the executable is encrypted/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Frameworks bundled")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Manifest flags")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Exported components")).not.toBeInTheDocument();
   });
 
   it("offers no upload to someone who may only read", async () => {

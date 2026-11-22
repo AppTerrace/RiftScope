@@ -372,6 +372,50 @@ ACCOUNT_CHECKS = [
         cwe="CWE-639",
         test_class="access_matrix",
     ),
+    # …and the same of an API's objects (app/scanning/api_objects.py).
+    _finding(
+        "Object of an account is served by the API without a session",
+        param="id",
+        endpoint="/api/files/{id}",
+        cwe="CWE-306",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Object of a higher account is served to a lower one by the API",
+        param="id",
+        endpoint="/api/reports/{id}",
+        cwe="CWE-862",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "Object of one account is served to another by the API",
+        param="id",
+        endpoint="/api/orders/{id}",
+        cwe="CWE-639",
+        test_class="access_matrix",
+    ),
+    _finding(
+        "API function lets another account change an object that is not its own",
+        param="id",
+        endpoint="/api/orders/{id}",
+        cwe="CWE-639",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API function lets one account set another account's password",
+        param="username",
+        endpoint="/api/users/{username}/password",
+        cwe="CWE-639",
+        severity="critical",
+        test_class="api_access_control",
+    ),
+    _finding(
+        "API function lets another account remove an object that is not its own",
+        param="id",
+        endpoint="/api/orders/{id}",
+        cwe="CWE-639",
+        test_class="api_access_control",
+    ),
     _finding(
         "Session is not renewed at sign-in",
         param="sid",
@@ -390,6 +434,82 @@ ACCOUNT_CHECKS = [
         endpoint="/dashboard",
         cwe="CWE-304",
         test_class="session_management",
+    ),
+    # …and a property the function's specification does not offer
+    # (app/scanning/api_properties.py).
+    _finding(
+        "API function sets properties its specification does not offer",
+        param="PUT id",
+        endpoint="/api/profiles/{id}",
+        cwe="CWE-915",
+        test_class="api_access_control",
+    ),
+    # A recorded flow run with one thing wrong (app/scanning/flows.py).
+    _finding(
+        "Flow completes with a step left out",
+        param="POST step",
+        endpoint="/checkout/pay",
+        cwe="CWE-841",
+        test_class="business_flow",
+    ),
+    _finding(
+        "Step that should happen once is taken twice",
+        param="POST step",
+        endpoint="/coupon",
+        cwe="CWE-837",
+        test_class="business_flow",
+    ),
+    _finding(
+        "Step that should happen once is taken twice when sent at the same instant",
+        param="POST step",
+        endpoint="/coupon",
+        cwe="CWE-362",
+        test_class="business_flow",
+    ),
+    _finding(
+        "Flow completes with a settled value changed",
+        param="price",
+        endpoint="/cart/add",
+        cwe="CWE-472",
+        test_class="business_flow",
+    ),
+    # The sign-in itself, sent wrong sign-ins (app/scanning/signin_tests.py).
+    _finding(
+        "Sign-in tells an existing user name from one that does not exist",
+        param="username",
+        endpoint="/login",
+        cwe="CWE-204",
+        test_class="brute_force",
+    ),
+    _finding(
+        "Sign-in takes longer for a user name that exists",
+        param="username",
+        endpoint="/login",
+        cwe="CWE-208",
+        severity="low",
+        test_class="brute_force",
+    ),
+    _finding(
+        "Password reset tells an existing account from one that does not exist",
+        param="email",
+        endpoint="/forgot",
+        cwe="CWE-204",
+        test_class="brute_force",
+    ),
+    _finding(
+        "One-time code can be tried again without limit",
+        param="code",
+        endpoint="/login/code",
+        cwe="CWE-307",
+        test_class="brute_force",
+    ),
+    _finding(
+        "One-time code is not checked",
+        param="code",
+        endpoint="/login/code",
+        cwe="CWE-304",
+        severity="critical",
+        test_class="brute_force",
     ),
     _finding(
         "Session token is not signed",
@@ -467,6 +587,43 @@ def test_the_advice_for_an_account_finding_follows_what_was_found() -> None:
     assert "Cookie" not in nobody["verify"][0]["run"]  # asked for with no session at all
     assert "the other account" in lower["verify"][0]["run"]
     assert "'sid'" in by_title["Session is not renewed at sign-in"]["action"]
+    # An object: asked for as another account, with the method that showed it.
+    read = by_title["Object of one account is served to another by the API"]
+    assert "a session of another account" in read["verify"][0]["run"]
+    assert "/api/orders/<id>" in read["title"] and "-X" not in read["verify"][0]["run"]
+    open_ = by_title["Object of an account is served by the API without a session"]
+    assert "Authorization" not in open_["verify"][0]["run"]
+    written = by_title["API function lets another account change an object that is not its own"]
+    assert "-X PUT" in written["verify"][0]["run"] and "overwrite" in written["short_term"]
+    taken = by_title["API function lets one account set another account's password"]
+    assert "take over" in taken["short_term"]
+    gone = by_title["API function lets another account remove an object that is not its own"]
+    assert "-X DELETE" in gone["verify"][0]["run"]
+    # A flow: four findings, four first steps and four fixes, one playbook.
+    flows = [by_title[t] for t in by_title if t.startswith(("Flow completes", "Step that"))]
+    assert len({m["short_term"] for m in flows}) == 4
+    assert len({m["permanent_fix"] for m in flows}) == 4
+    assert "POST /checkout/pay" in by_title["Flow completes with a step left out"]["title"]
+    changed = by_title["Flow completes with a settled value changed"]
+    assert "-d price=0" in changed["verify"][0]["run"] and "'price'" in changed["permanent_fix"]
+    raced = by_title["Step that should happen once is taken twice when sent at the same instant"]
+    assert "unique constraint" in raced["permanent_fix"]
+    filled = by_title["API function sets properties its specification does not offer"]
+    assert "-X PUT" in filled["verify"][0]["run"] and "/api/profiles/<id>" in filled["title"]
+    assert "an ordinary account" in filled["verify"][0]["run"]
+    # A sign-in that gives names away: what is sent again is the form, and
+    # each of the three is told its own first step.
+    told = by_title["Sign-in tells an existing user name from one that does not exist"]
+    assert "-X POST" in told["verify"][0]["run"] and "/login" in told["verify"][0]["run"]
+    assert "username=<a name> -d password=wrong" in told["verify"][0]["run"]
+    slow = by_title["Sign-in takes longer for a user name that exists"]
+    reset = by_title["Password reset tells an existing account from one that does not exist"]
+    assert "Confirm it first" in slow["short_term"] and "password" not in reset["verify"][0]["run"]
+    assert len({told["short_term"], slow["short_term"], reset["short_term"]}) == 3
+    assert "'email'" in reset["permanent_fix"]
+    codes = by_title["One-time code can be tried again without limit"]
+    assert "code=000000" in codes["verify"][0]["run"]
+    assert codes["short_term"] != by_title["One-time code is not checked"]["short_term"]
     # One token playbook, three first steps.
     shorts = {by_title[t]["short_term"] for t in by_title if t.startswith("Session token")}
     assert len(shorts) == 3

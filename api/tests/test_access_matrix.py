@@ -121,13 +121,17 @@ def test_what_a_higher_account_is_shown_is_asked_as_the_lower_ones_and_as_nobody
 
         # /account answers a visitor without a session with a redirect; the
         # public pages are nobody's.
-        assert "/account" not in by_path and "/about" not in by_path and "/" not in by_path
+        assert "/account" not in by_path and "/about" not in by_path
+        assert [f.title for f in by_path["/"]] == [access_matrix.OPEN_PAGES_TITLE]
         # A page linked only for the signed-in and meant for everyone: a lead,
-        # and rated as one.
-        [help_page] = by_path["/help"]
-        assert help_page.cwe == "CWE-306" and help_page.severity == Severity.LOW
-        assert help_page.confidence == Confidence.LOW
-        assert "a person must confirm" in help_page.description
+        # rated as one, and filed with the others like it as one question.
+        assert "/help" not in by_path
+        [leads] = [f for f in found if f.title == access_matrix.OPEN_PAGES_TITLE]
+        assert (leads.endpoint, leads.param) == ("/", access_matrix.OPEN_PAGES_PARAM)
+        assert leads.cwe == "CWE-306" and leads.severity == Severity.LOW
+        assert leads.confidence == Confidence.LOW
+        assert "A person must confirm" in leads.description
+        assert "GET /help" in leads.evidence and "/account/export" not in leads.evidence
 
         # Everything was a GET, and each was sent as who it was asked as.
         assert {method for method, _path, _who in shop.requests if "/login" not in _path} == {"GET"}
@@ -143,7 +147,8 @@ def test_one_account_alone_is_still_asked_for_as_nobody() -> None:
         own = Account("primary", 100, client.auth, own=True, name="alice")
         found = list(access_matrix.check(client, shop.url + "/", [own]))
         by_path = _by_path(found)
-        assert set(by_path) == {"/account/export", "/help"}
+        assert set(by_path) == {"/account/export", "/"}
+        assert "GET /help" in by_path["/"][0].evidence
         assert by_path["/account/export"][0].confidence == Confidence.MEDIUM
         # No session, nothing to compare: the check asks nothing.
         anonymous = _client(shop, primary=None)
@@ -166,7 +171,40 @@ def test_a_site_that_answers_every_address_alike_shows_nothing() -> None:
         assert "/start" in shop.asked_as("alice")
         assert asked.shells >= 1 and "/start" not in asked.pages
         # A page with content of its own is still told apart.
-        assert {f.endpoint for f in found} == {"/account/export", "/help"}
+        assert {f.endpoint for f in found} == {"/account/export", "/"}
+        assert "GET /help" in found[-1].evidence
+
+
+def test_a_user_name_that_is_a_word_does_not_make_a_page_somebodys() -> None:
+    """An account called "admin" was taken to own every page whose text said
+    "admin": a README, an About page — each then rated as a serious leak."""
+    from collections import Counter
+
+    from app.scanning.access_matrix import _confidence, _names_its_owner, _Seen
+
+    readme = Counter(["Sign in with admin and password.", "The administrator may reset it."])
+    assert not _names_its_owner(Account("primary", 100, name="admin"), readme)
+    assert not _names_its_owner(Account("u", 10, name="user"), Counter(["Hello user"]))
+    # A name that is a name still tells, as a word of its own…
+    letter = Counter(["Statement for alice.b, March"])
+    assert _names_its_owner(Account("a", 10, name="alice.b"), letter)
+    assert _names_its_owner(Account("a", 10, name="bob"), Counter(["Signed in as bob"]))
+    # …and not as a part of another word, or of an address at another's domain.
+    assert not _names_its_owner(Account("a", 10, name="bob"), Counter(["bobsled timetable"]))
+    assert not _names_its_owner(Account("a", 10, name="ann"), Counter(["annual report", "joann"]))
+    assert not _names_its_owner(Account("a", 10, name="al"), Counter(["al"]))
+
+    def sure(url: str, name: str, text: str) -> bool:
+        seen = _Seen(url, None)  # type: ignore[arg-type]
+        return _confidence(Account("o", 100, name=name), seen, Counter([text])) != Confidence.LOW
+
+    assert not sure("http://t/README.md", "admin", "the admin signs in with a password")
+    assert not sure("http://t/instructions.php", "admin", "default user: admin")
+    # What the address says is still heard: an object, an administration.
+    assert sure("http://t/orders/17", "admin", "x")
+    assert sure("http://t/admin/users", "admin", "x")
+    assert sure("http://t/app/backoffice/", "admin", "x")
+    assert not sure("http://t/administrative-law.html", "admin", "x")
 
 
 def test_the_bound_is_for_the_run_and_what_is_left_out_is_said() -> None:

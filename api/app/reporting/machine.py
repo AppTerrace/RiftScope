@@ -20,8 +20,25 @@ _SARIF_LEVEL = {
 }
 
 
+def _without_pictures(findings: list[dict]) -> list[dict]:
+    """Findings as the JSON export carries them: with what was kept of each
+    request and answer, and of a screenshot that there is one and how large —
+    the picture itself is in the PDF, the Word report and the application."""
+    out = []
+    for f in findings:
+        shot = f.get("screenshot")
+        if shot:
+            f = {**f, "screenshot": {k: v for k, v in shot.items() if k != "data"}}
+        out.append(f)
+    return out
+
+
 def json_bytes(dataset: dict) -> bytes:
-    return json.dumps(dataset, indent=2, ensure_ascii=False).encode("utf-8")
+    lean = dict(dataset)
+    for key in ("findings", "not_observed"):
+        if isinstance(lean.get(key), list):
+            lean[key] = _without_pictures(lean[key])
+    return json.dumps(lean, indent=2, ensure_ascii=False).encode("utf-8")
 
 
 _SLUG_MAX = 80

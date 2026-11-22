@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy import delete, func, select
 
-from app import audit
+from app import audit, compliance
 from app.deps import DbSession, HumanOnly, client_ip, require
 from app.documents import store_upload
 from app.entitlements import Feature, require_feature
@@ -128,9 +128,20 @@ def update_project(
         "allow_private_ips",
         "allow_metadata_ip",
         "allow_port_scan",
+        "keep_screenshots",
     ):
         if field in data:
             setattr(eng, field, data[field])
+    if "compliance_frameworks" in data:
+        asked = list(dict.fromkeys(data["compliance_frameworks"]))
+        unknown = [f for f in asked if f not in compliance.FRAMEWORKS]
+        if unknown or not asked:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Choose at least one compliance framework of the catalog"
+                + (f" (not one of them: {', '.join(unknown)[:120]})" if unknown else ""),
+            )
+        eng.compliance_frameworks = [f for f in compliance.FRAMEWORKS if f in asked]
     start = data.get("window_start", eng.window_start)
     end = data.get("window_end", eng.window_end)
     if end <= start:

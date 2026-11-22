@@ -40,6 +40,7 @@ from app.reporting.i18n import (
     status_label,
     t,
 )
+from app.reporting.proof import PRINTED_ANSWER_LINES, PRINTED_REQUEST_LINES, printed
 from app.reporting.theme import SEV_COLOR, SEV_ORDER, SEVERITY, STATUS, STATUS_ORDER
 
 # Rating scale, left to right: least to most severe, and the ramp step each uses.
@@ -769,7 +770,8 @@ def _compliance(dataset: dict, lang: str, num: str) -> str:
     """The controls the report's findings were mapped to, by framework. Absent
     when no finding in the report has a mapping."""
     rows = dataset["compliance_summary"]
-    if not rows:
+    duties = dataset.get("testing_duties") or []
+    if not rows and not duties:
         return ""
     head = (
         f"<th>{_e(t(lang, 'compliance.control'))}</th>"
@@ -795,8 +797,81 @@ def _compliance(dataset: dict, lang: str, num: str) -> str:
     return (
         '<div class="sec-gap"></div>'
         + _sec(num, t(lang, "sec.compliance"), _plural(lang, len(rows), "n.control"))
-        + f'<p class="note">{_e(t(lang, "compliance.text"))}</p>'
+        + _testing_duties(dataset, lang)
+        + (f'<p class="note">{_e(t(lang, "compliance.text"))}</p>' if rows else "")
         + tables
+    )
+
+
+def _testing_duties(dataset: dict, lang: str) -> str:
+    """Under which provisions of the frameworks the project is held to a
+    periodic security test is due — what this report can be filed under —
+    and where those rules were read."""
+    duties = dataset.get("testing_duties") or []
+    if not duties:
+        return ""
+    items = "".join(
+        f'<tr><td class="ref">{_e(d["framework_short"])} {_e(d["control"])}</td>'
+        f"<td>{_e(d['title'])}</td></tr>"
+        for d in duties
+    )
+    read = "".join(
+        f'<li>{_e(i["title"])} — <span class="loc">{_e(i["url"])}</span></li>'
+        for r in dataset.get("regulations") or []
+        for i in r["instruments"]
+    )
+    return (
+        f'<div class="card cmp"><div class="card-h"><h3>{_e(t(lang, "compliance.duty"))}</h3></div>'
+        f'<p class="note">{_e(t(lang, "compliance.duty_text"))}</p>'
+        f'<div class="tw"><table class="tbl"><tbody>{items}</tbody></table></div>'
+        + (
+            f'<p class="small">{_e(t(lang, "compliance.read_in"))}</p><ul class="small">{read}</ul>'
+            if read
+            else ""
+        )
+        + "</div>"
+    )
+
+
+def _ojk_annex(dataset: dict, lang: str, num: str) -> str:
+    """The result of the test in the order a bank reports one to OJK (PADK
+    OJK 1/2026, Format 3.2.14). Only for a project held to OJK's rules."""
+    annex = dataset.get("ojk_annex")
+    if not annex:
+        return ""
+    assets = "".join(
+        f'<tr><td>{_e(a["name"])}</td><td class="loc">{_e(a["address"])}</td>'
+        f"<td>{_e(t(lang, 'ojk.environment_unknown'))}</td></tr>"
+        for a in annex["assets"]
+    )
+    findings = (
+        "".join(
+            f'<tr><td class="edge ref" style="border-left-color:{SEV_COLOR[f["severity"]]}">'
+            f"{_e(f['ref'])}</td><td>{_e(f['title'])}</td><td>{_chip(lang, f['severity'])}</td>"
+            f"<td>{_e(t(lang, 'st.' + f['status']))}"
+            + (f" — {_e(f['assignee'])}" if f["assignee"] else "")
+            + (f'<br><span class="small">{_e(f["fix_note"])}</span>' if f["fix_note"] else "")
+            + "</td></tr>"
+            for f in annex["findings"]
+        )
+        or f'<tr><td colspan="4">{_e(t(lang, "exec.clean"))}</td></tr>'
+    )
+    return (
+        '<div class="sec-gap"></div>'
+        + _sec(num, t(lang, "sec.ojk_annex"), "PADK OJK 1/2026 · Format 3.2.14")
+        + f'<p class="note">{_e(t(lang, "ojk.text"))}</p>'
+        + f'<div class="card cmp"><div class="card-h"><h3>A. {_e(t(lang, "ojk.scope"))}</h3></div>'
+        f'<div class="tw"><table class="tbl"><thead><tr><th>{_e(t(lang, "ojk.asset"))}</th>'
+        f"<th>{_e(t(lang, 'ojk.address'))}</th><th>{_e(t(lang, 'ojk.environment'))}</th></tr>"
+        f"</thead><tbody>{assets}</tbody></table></div>"
+        f'<p class="small">{_e(t(lang, "ojk.method_" + annex["method"]))}</p></div>'
+        + f'<div class="card cmp"><div class="card-h"><h3>B–C. {_e(t(lang, "ojk.findings"))}</h3></div>'
+        f'<div class="tw"><table class="tbl"><thead><tr><th>{_e(t(lang, "col.id"))}</th>'
+        f"<th>{_e(t(lang, 'ojk.finding'))}</th><th>{_e(t(lang, 'ojk.criticality'))}</th>"
+        f"<th>{_e(t(lang, 'ojk.follow_up'))}</th></tr></thead><tbody>{findings}</tbody></table></div>"
+        f'<p class="small">{_e(t(lang, "ojk.impact"))}</p></div>'
+        + f'<div class="card cmp"><div class="card-h"><h3>D. {_e(t(lang, "ojk.support"))}</h3></div>'
+        f'<p class="small">{_e(t(lang, "ojk.support_text"))}</p></div>'
     )
 
 
@@ -1053,6 +1128,31 @@ def _finding_detail(f: dict, lang: str) -> str:
         body += block(t(lang, "fld.description"), f'<p class="desc">{_e(f["description"])}</p>')
     if f["evidence"]:
         body += block(t(lang, "fld.evidence"), _term(_listing(f["evidence"], f["param"])))
+    # What showed it: the request and the answer, for the proof itself and
+    # for what it was compared with — no more than two exchanges a finding.
+    for kept in (f.get("proof") or [])[:2]:
+        said = t(lang, f"proof.role.{kept['role']}")
+        if kept.get("who"):
+            said += f" · {t(lang, 'proof.as')} {kept['who']}"
+        if kept.get("note"):
+            said += f" · {kept['note']}"
+        body += block(
+            t(lang, "fld.proof_request"),
+            _term(_listing(printed(kept["request"], PRINTED_REQUEST_LINES), f["param"]), said),
+        )
+        body += block(
+            t(lang, "fld.proof_answer"),
+            _term(
+                _listing(printed(kept["answer"], PRINTED_ANSWER_LINES)),
+                t(lang, "proof.masked"),
+            ),
+        )
+    shot = f.get("screenshot")
+    if shot and shot.get("data") and shot.get("content_type") in ("image/jpeg", "image/png"):
+        body += block(
+            t(lang, "fld.screenshot"),
+            f'<img class="shot" alt="" src="data:{shot["content_type"]};base64,{shot["data"]}">',
+        )
     if f["trace"]:
         tr = f["trace"]
         cells = [
@@ -1188,7 +1288,7 @@ def _technical(dataset: dict, lang: str) -> str:
             )
         )
     toc.append(("B", t(lang, "sec.definitions"), ""))
-    if dataset["compliance_summary"]:
+    if dataset["compliance_summary"] or dataset.get("testing_duties"):
         toc.append(
             (
                 "C",
@@ -1196,6 +1296,10 @@ def _technical(dataset: dict, lang: str) -> str:
                 _plural(lang, len(dataset["compliance_summary"]), "n.control"),
             )
         )
+    if dataset.get("ojk_annex"):
+        toc_annex = ("E", t(lang, "sec.ojk_annex"), "Format 3.2.14")
+    else:
+        toc_annex = None
     if dataset.get("methodology"):
         toc.append(
             (
@@ -1204,6 +1308,8 @@ def _technical(dataset: dict, lang: str) -> str:
                 _plural(lang, sum(m["summary"]["total"] for m in dataset["methodology"]), "n.case"),
             )
         )
+    if toc_annex is not None:
+        toc.append(toc_annex)
     details = "".join(_finding_detail(f, lang) for f in dataset["findings"]) or (
         f'<p class="muted">{_e(t(lang, "exec.clean"))}</p>'
     )
@@ -1226,6 +1332,7 @@ def _technical(dataset: dict, lang: str) -> str:
         + _definitions(lang, "B")
         + _compliance(dataset, lang, "C")
         + _methodology(dataset, lang, "D")
+        + _ojk_annex(dataset, lang, "E")
         + "</section></main>"
     )
 

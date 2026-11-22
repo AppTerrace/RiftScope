@@ -136,6 +136,41 @@ def test_verbose_error_signatures_are_specific_and_editable() -> None:
     assert len(found) == 1
 
 
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<title>Error: SQLITE_ERROR: near &quot;)&quot;: syntax error</title>",
+        "<pre>at Layer.handle [as handle_request] "
+        "(/app/node_modules/express/lib/router/layer.js:95:5)</pre>",
+        "TypeError: x is not a function\n    at node:internal/process/task_queues:95:5",
+        "goroutine 1 [running]:\nmain.main()",
+        "ActiveRecord::RecordNotFound in UsersController#show",
+        "PG::SyntaxError: ERROR:  syntax error at or near",
+    ],
+)
+def test_error_pages_of_other_stacks_are_recognised(page) -> None:
+    """The signatures knew PHP, Java, .NET and Python: an Express application's
+    stack, or a SQLite error passed on as it came, was a server error and no
+    more."""
+
+    def site(m, u, t, h=None, b=None):
+        return (200, {}, "<html>home</html>") if u.endswith(".test/") else (500, {}, page)
+
+    found = checks.run_check(TestClass.VERBOSE_ERRORS, _client(site), "http://app.example.test/")
+    assert [f.cwe for f in found] == ["CWE-209"]
+
+
+def test_an_ordinary_page_that_names_such_a_stack_is_not_an_error_page() -> None:
+    page = "<html>Built with node modules and Go routines; see /docs/sqlite errors.</html>"
+
+    def site(m, u, t, h=None, b=None):
+        return (200, {}, "<html>home</html>") if u.endswith(".test/") else (404, {}, page)
+
+    assert (
+        checks.run_check(TestClass.VERBOSE_ERRORS, _client(site), "http://app.example.test/") == []
+    )
+
+
 def test_nuclei_results_from_different_templates_do_not_collide() -> None:
     import json
 
@@ -314,6 +349,8 @@ def test_estimate_counts_host_checks_once(make_target) -> None:
     from app.scanning.tls_check import MAX_PROBES
 
     host = 2 + 2 + len(wl.dirs) + len(wl.sensitive_files) + checks.MAX_SENSITIVE_CATCH_ALLS
+    # …and, for the directories, robots.txt and the folders it keeps robots out of
+    host += 1 + checks.MAX_ROBOTS_DIRS
     host += MAX_PROBES + 3
     host += len(wl.api_docs) + 1 + len(checks.GRAPHQL_PATHS)
     # once per run: the CORS look-alike origins, the target's own script files

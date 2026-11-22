@@ -175,6 +175,14 @@ class CheckContext:
     account_pages: int = access_matrix.DEFAULT_PAGES
     account_depth: int = access_matrix.DEFAULT_DEPTH
     matrix_asked: Any = dc_field(default_factory=access_matrix.Asked, compare=False)
+    # The approved functions of a scan that is scoped to some
+    # (app/scanning/api_attacks.py: ``ApiFunction``): the access matrix asks
+    # for the objects under them as it asks for pages.
+    functions: list = dc_field(default_factory=list, compare=False)
+    # Per function that writes to an object: the properties its object shows
+    # that its specification does not offer (app/scanning/api_properties.py)
+    # — names, kept with the scan for a later plan to list.
+    unoffered: list = dc_field(default_factory=list, compare=False)
     # Logout links the run's crawl came across and left alone.
     logout_links: list = dc_field(default_factory=list, compare=False)
     # The run's browser (app/scanning/render.py), once it is started: held in
@@ -339,7 +347,13 @@ _DIRLIST_SIGNATURES = (
     "[to parent directory]",
     "<title>directory: /",
     "<h1>directory: /",
+    # serve-index, which Express applications list a folder with.
+    "<title>listing directory /",
 )
+# Folders a robots.txt asks robots to stay out of that the directory check
+# asks for beside its own list: what a site hides from a search engine is
+# where a tester looks.
+MAX_ROBOTS_DIRS = 10
 # A benign off-site marker; a Location pointing here proves an open redirect.
 _REDIRECT_MARKER = "riftscope-oob.example"
 
@@ -558,6 +572,62 @@ def _csp_directives(value: str) -> dict[str, list[str]]:
     return out
 
 
+# Hosts on which anyone can publish a file and have it served as it is: a
+# paste, a repository, a package, a site of one's own. A policy that lets
+# script in from one of them lets it in from whoever opens an account there.
+# (Sites that serve their visitors' files are many; these are the ones an
+# allowlist most often names. A wildcard of a hosting platform counts where
+# the platform gives every customer a name under it.)
+_ANYONES_HOSTS = frozenset(
+    {
+        "pastebin.com",
+        "hastebin.com",
+        "gist.githubusercontent.com",
+        "raw.githubusercontent.com",
+        "cdn.jsdelivr.net",
+        "unpkg.com",
+        "cdn.rawgit.com",
+        "rawgit.com",
+        "codepen.io",
+        "jsfiddle.net",
+        "jsbin.com",
+        "storage.googleapis.com",
+        "s3.amazonaws.com",
+    }
+)
+_ANYONES_SUFFIXES = (
+    ".github.io",
+    ".herokuapp.com",
+    ".netlify.app",
+    ".vercel.app",
+    ".pages.dev",
+    ".web.app",
+    ".firebaseapp.com",
+    ".appspot.com",
+    ".glitch.me",
+    ".s3.amazonaws.com",
+    ".blob.core.windows.net",
+    ".cloudfront.net",
+)
+
+
+def _anyones_host(source: str) -> bool:
+    """Whether a host source of a policy names a host anyone can publish on."""
+    if source.startswith("'") or source.endswith(":"):
+        return False
+    rest = source.split("://", 1)[-1]
+    if rest.partition("/")[2]:
+        return False  # one path of it: the file its owner chose, not the host
+    host = rest.split("/", 1)[0].rsplit(":", 1)[0].lower().strip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    if host in _ANYONES_HOSTS:
+        return True
+    # "*.github.io" names every site there; "team.github.io" names one, which
+    # is its owner's to answer for.
+    return host.startswith("*.") and any(host[1:] == suffix for suffix in _ANYONES_SUFFIXES)
+
+
 def _loose_script_sources(sources: list[str]) -> list[str]:
     """The sources of one script directive that let injected script run."""
     # A nonce or hash makes browsers ignore 'unsafe-inline'. Only
@@ -574,6 +644,15 @@ def _loose_script_sources(sources: list[str]) -> list[str]:
         problems += [t for t in ("*", "http:", "https:", "data:") if t in sources]
         # Every host of a scheme is every host: "https://*" is "https:".
         problems += [t for t in sources if _ANY_HOST_SOURCE_RE.fullmatch(t) and t not in problems]
+        open_hosts = [t for t in sources if _anyones_host(t)]
+        if open_hosts:
+            problems.append(
+                "script from "
+                + ", ".join(open_hosts[:4])
+                + (" …" if len(open_hosts) > 4 else "")
+                + (" (hosts" if len(open_hosts) > 1 else " (a host")
+                + " anyone can publish on)"
+            )
     return problems
 
 
@@ -1003,11 +1082,43 @@ def check_verbose_errors(
     )
 
 
+def robots_directories(body: str, limit: int = MAX_ROBOTS_DIRS) -> list[str]:
+    """The places a robots.txt asks robots to stay out of, as paths that can
+    be asked for: a plain path, not a pattern, not the whole site and not a
+    file by its extension. ``limit`` at most, in the file's order."""
+    out: list[str] = []
+    for line in body.splitlines():
+        m = _ROBOTS_RULE_RE.match(line.split("#", 1)[0])
+        if m is None or not m.group(1):
+            continue  # an Allow line is the crawl's to follow
+        path = m.group(2)[:300]
+        if not path.startswith("/") or path == "/" or any(c in path for c in "*$?#"):
+            continue
+        last = path.rstrip("/").rsplit("/", 1)[-1]
+        if "." in last.lstrip("."):
+            continue  # a file: the sensitive-files check has its own list
+        if path not in out:
+            out.append(path)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def check_directory_listing(
     client: ScopedHttpClient, base_url: str, ctx: CheckContext
 ) -> Iterator[RawFinding]:
     parts = urlsplit(base_url)
-    for d in ctx.wordlists.dirs:
+    asked = list(ctx.wordlists.dirs)
+    # …and the folders the site's own robots.txt keeps robots out of.
+    robots = _page(client, urlunsplit((parts.scheme, parts.netloc, "/robots.txt", "", "")), ctx)
+    if (
+        robots is not None
+        and robots.status == 200
+        and not markup.looks_like_html(robots.headers.get("content-type", ""), robots.text or "")
+    ):
+        known = {d.rstrip("/") for d in asked}
+        asked += [d for d in robots_directories(robots.text or "") if d.rstrip("/") not in known]
+    for d in asked:
         url = urlunsplit((parts.scheme, parts.netloc, d, "", ""))
         resp = _safe_get(client, url)
         if resp is None or resp.status != 200:
@@ -3437,6 +3548,21 @@ def check_access_matrix(
         logout_links=ctx.logout_links,
         limits=ctx.limits,
     )
+    if ctx.functions:
+        # …and the same question of an API: an object under an approved
+        # function, asked for as another account. GET only, as above.
+        from app.scanning import api_objects
+
+        yield from api_objects.check_reads(
+            client, base_url, ctx.functions, list(ctx.accounts), limits=ctx.limits
+        )
+        # …and what the objects show beside what their writes offer: noted,
+        # names only, for a later plan to list (scanning/api_properties.py).
+        from app.scanning import api_properties
+
+        ctx.unoffered.extend(
+            api_properties.note(client, base_url, ctx.functions, list(ctx.accounts))
+        )
 
 
 def check_session_management(

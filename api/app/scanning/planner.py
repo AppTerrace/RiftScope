@@ -34,7 +34,11 @@ from app.scanning import (
     access_matrix,
     active_probes,
     api_attacks,
+    api_objects,
+    api_properties,
     attacks,
+    dom_xss,
+    flows,
     focus,
     graphql_check,
     input_tests,
@@ -57,6 +61,7 @@ from app.scanning.checks import (
     MAX_PAGE_PARAMS,
     MAX_REDIRECT_BYPASS_PARAMS,
     MAX_REDIRECT_HOPS,
+    MAX_ROBOTS_DIRS,
     MAX_SCRIPT_FETCHES,
     MAX_SENSITIVE_CATCH_ALLS,
     MAX_SOURCE_MAP_PROBES,
@@ -287,7 +292,8 @@ def estimate_requests(
         # each documentation path, one catch-all probe, each GraphQL endpoint
         host += len(wordlists.api_docs) + 1 + len(GRAPHQL_PATHS)
     if TestClass.DIRECTORY_LISTING in present:
-        host += len(wordlists.dirs)
+        # Its own list, robots.txt, and the folders that file keeps robots out of.
+        host += len(wordlists.dirs) + 1 + MAX_ROBOTS_DIRS
     if TestClass.SENSITIVE_FILES in present:
         # Each path, and a made-up name of the same shape for those that
         # answered with what looks like the file (a bounded number).
@@ -300,8 +306,9 @@ def estimate_requests(
         if render:
             total += crawl_pages * rendering.MAX_REQUESTS_PER_PAGE  # what each page asks for
             if TestClass.INPUT_REFLECTION in present:
-                # The browser is asked whether a reflection it finds runs.
-                total += xss_confirm.request_bound()
+                # The browser is asked whether a reflection it finds runs, and
+                # whether a page's own script writes a parameter as markup.
+                total += xss_confirm.request_bound() + dom_xss.request_bound()
         total += per_url * crawl_pages  # the per-page checks on what it found
         probes = (TestClass.INPUT_REFLECTION in present) + (TestClass.OPEN_REDIRECT in present)
         total += probes * crawling.MAX_PARAMS_PER_PAGE * crawl_pages  # discovered parameters
@@ -373,6 +380,18 @@ class ScanPlan:
     # The accounts the checks that ask as an account will ask as, beside
     # nobody: ``{"label", "rank"}`` each, the scan's own first.
     accounts: list[dict] = field(default_factory=list)
+    # Properties the objects of approved functions show and their writes'
+    # specifications do not offer, which this plan sends changed
+    # (app/scanning/api_properties.py): ``{"function", "properties"}`` each.
+    # What an earlier run noted; nothing that is not listed here is sent.
+    unoffered_properties: list[dict] = field(default_factory=list)
+    # The one flow this plan walks or tests (app/flows.py): for a test, every
+    # request of every test, and the print of what it was made for.
+    flow: dict = field(default_factory=dict)
+    # The approved functions handed to the checks that ask as an account, in
+    # a plan that is scoped to none (a round of a pentest): their objects are
+    # asked for as its pages are. Nothing else of the plan is about them.
+    account_functions: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -414,6 +433,13 @@ class ScanPlan:
             **({"input_tests": self.input_tests} if self.input_tests else {}),
             **({"pages": self.pages} if self.pages else {}),
             **({"accounts": self.accounts} if self.accounts else {}),
+            **(
+                {"unoffered_properties": self.unoffered_properties}
+                if self.unoffered_properties
+                else {}
+            ),
+            **({"flow": self.flow} if self.flow else {}),
+            **({"account_functions": self.account_functions} if self.account_functions else {}),
         }
 
 
@@ -502,6 +528,72 @@ def normalize_intensity(intensity: ScanIntensity) -> ScanIntensity:
     return ScanIntensity.ACTIVE if intensity == ScanIntensity.SAFE else intensity
 
 
+_SENDS_ITS_OWN_LOGIN = (TargetAuthKind.FORM,)
+
+
+def _sign_in_tests_note(
+    target: Target,
+    further: Sequence[Any],
+    tsettings: target_settings.TargetScanSettings,
+    signs_in: bool,
+) -> str:
+    """What the brute-force class sends the target's own sign-in, and for
+    which account (scanning/signin_tests.py)."""
+    reset = (
+        f"The password-reset form at {tsettings.reset_url} is sent twice — for a name that "
+        f"does not exist and for the account '{tsettings.reset_account}', which the target's "
+        "settings name as one whose mailbox the tester owns: ONE RESET MAIL IS SENT, to that "
+        "account, and nothing in it is used"
+        if tsettings.has_reset_test
+        else "No password-reset form is sent: the target's settings name none"
+    )
+    if not signs_in:
+        return (
+            "Destructive: the target's own sign-in is not tested for telling user names "
+            "apart — the scan does not sign in, so it knows no account that exists. " + reset
+        )
+    usable = sorted(
+        (
+            (int(a.rank), str(a.label), a)
+            for a in further
+            if getattr(a, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN
+        ),
+        key=lambda t: t[:2],
+    )
+    if usable:
+        who, holder = f"the account '{usable[0][1]}'", usable[0][2]
+    elif getattr(target, "auth_kind", None) in _SENDS_ITS_OWN_LOGIN:
+        who, holder = (
+            "THE SCAN'S OWN ACCOUNT (the target has no further account that signs in with a "
+            "form: add one under Login to spare this one)",
+            target,
+        )
+    else:
+        return (
+            "Destructive: the target's own sign-in is not tested for telling user names "
+            "apart — no account of the target signs in with a form or a JSON login the scan "
+            "sends itself. " + reset
+        )
+    config = getattr(holder, "auth_config", None) or {}
+    coded = str(config.get("totp_step") or "") == "next"
+    return (
+        "Destructive: the target's own sign-in is sent "
+        f"{attacks.SIGN_IN_WRONG_PASSWORDS} wrong passwords for a user name that does not "
+        f"exist and {attacks.SIGN_IN_WRONG_PASSWORDS} for {who}, turn about, and that "
+        "account is then signed in once, properly. No password that could be right is "
+        "guessed. "
+        + (
+            "Its login asks for a one-time code on a step of its own: a second session of "
+            f"the account is sent up to {attacks.SIGN_IN_WRONG_CODES} wrong codes, and then "
+            "the right one. "
+            if coded
+            else ""
+        )
+        + reset
+        + f". At most {attacks.SIGN_IN_TEST_REQUESTS} request(s), within the class's bound"
+    )
+
+
 def build_plan(
     profile: ScanProfile,
     intensity: ScanIntensity,
@@ -528,6 +620,9 @@ def build_plan(
     attack_only: list[DestructiveClass] | None = None,
     pages: list[dict] | None = None,
     accounts: Sequence[Any] = (),
+    unoffered: Any = None,
+    flow: dict | None = None,
+    account_functions: list[dict] | None = None,
 ) -> ScanPlan:
     """Resolve a scan request into the concrete plan a human reviews.
 
@@ -630,10 +725,44 @@ def build_plan(
         # Forms a page's script sends are read in the scan's browser: each
         # load of their page may ask for a page's allowance of requests.
         est += input_tests.browser_loads(input_plan) * rendering.MAX_REQUESTS_PER_PAGE
+    # Destructive classes ride on top of the baseline plan and are only ever added
+    # here when the caller has already verified the two-key authorization.
+    destructive_classes = (
+        destructive_checks.planned(bool(scoped)) if destructive and attack_classes else []
+    )
+    if attack_only is not None:
+        destructive_classes = [d for d in destructive_classes if d in attack_only]
+    # A plan for a flow runs that flow and nothing else — and only with both
+    # keys, which the caller holds and the transport holds again.
+    flow_plan = dict(flow) if flow and destructive else {}
+    if flow:
+        destructive_classes = [DestructiveClass.BUSINESS_FLOW] if flow_plan else []
     further = [a for a in accounts if getattr(a, "auth_kind", None) != TargetAuthKind.NONE]
     asks_as_accounts = [c for c in checks if c in ACCOUNT_TEST_CLASSES]
+    # The class that sends an API's functions that write as another account
+    # (scanning/api_objects.py) asks as the accounts too, where there are any.
+    writes_as_accounts = (
+        signs_in
+        and bool(scoped)
+        and bool(further)
+        and DestructiveClass.API_ACCESS_CONTROL in destructive_classes
+        and destructive_checks.is_implemented(DestructiveClass.API_ACCESS_CONTROL)
+    )
+    # …and so does the class that sends the target's own sign-in wrong
+    # sign-ins (scanning/signin_tests.py): for the lowest-ranked further
+    # account, or the scan's own where there is none.
+    tests_sign_ins = signs_in and any(
+        destructive_checks.tests_sign_ins(d) for d in destructive_classes
+    )
+    # The functions whose objects the account checks ask for: those the scan
+    # is scoped to, or — in a round of a pentest that is scoped to none —
+    # the target's approved functions, handed to those checks alone.
+    for_accounts = scoped or (
+        list(account_functions or []) if TestClass.ACCESS_MATRIX in checks else []
+    )
+    functions = api_attacks.functions_of(for_accounts) if for_accounts else []
     listed: list[dict] = []
-    if asks_as_accounts:
+    if asks_as_accounts or writes_as_accounts or tests_sign_ins:
         listed = [
             {"label": access_matrix.PRIMARY_LABEL, "rank": target_auth.rank_of(target)},
             *({"label": str(a.label), "rank": int(a.rank)} for a in further),
@@ -642,6 +771,14 @@ def build_plan(
         est += sum(login_requests(a) for a in further)
     if TestClass.ACCESS_MATRIX in checks:
         est += access_matrix.request_bound(1 + len(further), cfg.crawl_max_pages)
+        # …and the objects under the approved functions, asked for the same way.
+        est += api_objects.request_bound(1 + len(further), functions)
+        # …and read once each for what they show beside what their writes offer.
+        est += api_properties.note_bound(1 + len(further), functions)
+    # Of what an earlier run noted of those objects, what this plan sends
+    # changed: only with the class that writes as an account, and a further
+    # account to write as.
+    listed_properties = api_properties.planned(unoffered, functions) if writes_as_accounts else []
     if TestClass.SESSION_MANAGEMENT in checks:
         est += session_checks.request_bound(max([login, *(login_requests(a) for a in further)]))
     if port_scan:
@@ -660,13 +797,6 @@ def build_plan(
     asked_rate = rate
     rate = tsettings.cap_rate(rate)
     nuclei_rate = tsettings.cap_engine_rate(cfg.nuclei_rate_limit)
-    # Destructive classes ride on top of the baseline plan and are only ever added
-    # here when the caller has already verified the two-key authorization.
-    destructive_classes = (
-        destructive_checks.planned(bool(scoped)) if destructive and attack_classes else []
-    )
-    if attack_only is not None:
-        destructive_classes = [d for d in destructive_classes if d in attack_only]
     # Pages to go back to: for the classes, where no crawl finds them anew.
     given_pages = (
         _own_pages(target, pages, cfg.crawl_max_pages)
@@ -760,6 +890,26 @@ def build_plan(
                 "and only as nobody — add accounts under Login to ask as another"
             )
         )
+        named_objects = [f for f in functions if f.method == "GET" and f.placeholders]
+        if named_objects:
+            notes.append(
+                f"Access matrix: of the approved functions, the {len(named_objects)} that name "
+                "an object in their path (GET) are asked for an object of one account — found "
+                "in what the function's list shows that account — as that account, twice, and "
+                "then as the accounts of the same rank and below and as nobody (up to "
+                f"{api_objects.MAX_READ_FUNCTIONS} functions; at most "
+                f"{api_objects.request_bound(len(listed), functions):,} request(s)). GET only"
+            )
+        noting = api_properties.note_bound(len(listed), functions)
+        if noting:
+            notes.append(
+                "Access matrix: for the approved functions that write to an object (PUT, "
+                f"PATCH; up to {api_properties.MAX_FUNCTIONS}), an object of the lowest-ranked "
+                "account is read once, and the properties it shows that the write's "
+                "specification does not offer are kept with the scan — their names, no value "
+                f"(at most {noting:,} request(s)). GET only: nothing is sent changed. A later "
+                "plan that holds both keys lists them, and sends only what it lists"
+            )
     if TestClass.SESSION_MANAGEMENT in checks:
         notes.append(
             "Session handling: one account is signed in a second time, in a session of its "
@@ -960,6 +1110,13 @@ def build_plan(
                 "the parameter (a few variations) to see whether it runs. The script sets one "
                 "variable in the scanner's own browser; nothing is stored on the target"
             )
+            notes.append(
+                "Markup a page's own script writes (DOM-based XSS) is looked for there too: "
+                f"up to {dom_xss.MAX_PAGES} pages are loaded with a script in a parameter the "
+                f"crawl saw them take ({dom_xss.MAX_PARAMS} parameters a page, "
+                f"{dom_xss.VARIATIONS} variations), to see whether the page's script writes "
+                "it into the document. GET only, in the scanner's own browser"
+            )
     elif render and run_crawl:
         notes.append("Crawl: pages are not rendered — no browser is installed on this host")
     elif render and not crawl:
@@ -1000,7 +1157,16 @@ def build_plan(
                 else ". No browser is installed on this host: the scan will not be able to sign in"
             )
         )
-    if destructive_classes:
+    if flow_plan:
+        notes.extend(_flow_notes(flow_plan))
+        est += (
+            rendering.MAX_FLOW_REQUESTS
+            if flow_plan.get("mode") == flows.LEARN
+            # …and the looks the scan's client takes itself, as in every
+            # scan, at where a redirect leads (is it the sign-in?).
+            else flows.request_bound(flow_plan.get("tests") or []) + MAX_LOGIN_PAGE_LOOKUPS
+        )
+    elif destructive_classes:
         # Only what this build can do is presented as something the scan does.
         runnable = [d for d in destructive_classes if destructive_checks.is_implemented(d)]
         stubs = [d for d in destructive_classes if d not in runnable]
@@ -1049,9 +1215,75 @@ def build_plan(
                     "states their body and whose path names no object (POST, PUT, PATCH) are "
                     "sent a valid body, then one with each stated rule broken, and the "
                     "injection classes write into their text fields: each request does what "
-                    "the function does. A DELETE, a function whose body is not stated, and — on "
-                    "a scan that signs in — one that takes a password are not sent at all"
+                    "the function does. A function whose body is not stated is not sent at all; "
+                    "one whose path names an object, a DELETE, and — on a scan that signs in — "
+                    "one that takes a password are sent only as the next note says"
                 )
+                changing = [f for f in functions if f.method in ("PUT", "PATCH") and f.body]
+                changing = [f for f in changing if f.placeholders]
+                removing = [f for f in functions if f.method == "DELETE" and f.placeholders]
+                if DestructiveClass.API_ACCESS_CONTROL in runnable and (changing or removing):
+                    if writes_as_accounts:
+                        named = ", ".join(f"'{a['label']}'" for a in listed)
+                        shown = ", ".join(
+                            f"{f.method} {f.path}" for f in [*changing, *removing][:8]
+                        )
+                        notes.append(
+                            f"Destructive: as another account ({named}) — the {len(changing)} "
+                            "approved function(s) that write to an object are sent, for an "
+                            "object of one account, by another account and with no session, "
+                            "with the other account's own values (up to "
+                            f"{api_attacks.MAX_OBJECT_WRITES} functions): a function that checks "
+                            "whose the object is refuses, and nothing changes; where the object "
+                            "then reads differently for its owner it is sent back what it held. "
+                            "One that sets a password is sent the other account's own password: "
+                            "if the first account then no longer signs in, its password is set "
+                            "back — if that fails an account is left with another's password, "
+                            f"and the run says so. The {len(removing)} DELETE function(s) are "
+                            "sent as another account only for an object this run made itself, "
+                            "by a POST of the collection; nothing that was there before is "
+                            f"removed. Functions: {shown}"
+                            + (", …" if len(changing) + len(removing) > 8 else "")
+                        )
+                        if listed_properties:
+                            lowest = min(further, key=lambda a: int(a.rank))
+                            shown = "; ".join(
+                                f"{e['function']}: {', '.join(e['properties'])}"
+                                for e in listed_properties
+                            )
+                            notes.append(
+                                "Destructive: properties the specification does not offer — "
+                                "an earlier scan noted that the objects of these functions "
+                                "show them, and their writes do not state them. Each is sent "
+                                f"changed, one at a time, by the account '{lowest.label}' "
+                                "(the lowest-ranked further account that has such an object) "
+                                "for an object of its own: a boolean that is off turned on, a "
+                                "number raised by one, a marker added to a text. The object is "
+                                "read back, the property sent back what it held, and the "
+                                "object read once more — for that moment the account holds "
+                                "what it was given, and the run says in capitals if it could "
+                                f"not be taken back. Nothing that is not listed is sent: {shown}"
+                            )
+                        elif api_properties.note_bound(1, functions):
+                            notes.append(
+                                "Destructive: no property the specification does not offer is "
+                                "sent changed — no earlier scan of these functions noted one "
+                                "(the access matrix check notes them, reading only: run it "
+                                "on the approved functions first, and plan again)"
+                            )
+                    else:
+                        notes.append(
+                            f"Destructive: the {len(changing) + len(removing)} approved "
+                            "function(s) that write to or remove an object are not sent as "
+                            "another account — "
+                            + (
+                                "this target has no further account (add one under Login)"
+                                if signs_in
+                                else "the scan does not sign in"
+                            )
+                        )
+            if any(destructive_checks.tests_sign_ins(d) for d in runnable):
+                notes.append(_sign_in_tests_note(target, further, tsettings, signs_in))
             if given_pages:
                 shown = ", ".join(str(p["path"]) for p in given_pages[:6])
                 notes.append(
@@ -1178,7 +1410,52 @@ def build_plan(
         input_tests=input_plan if (run_inputs or input_left_out) else {},
         pages=given_pages,
         accounts=listed,
+        unoffered_properties=listed_properties,
+        flow=flow_plan,
+        account_functions=[] if scoped else for_accounts,
     )
+
+
+def _flow_notes(flow: dict) -> list[str]:
+    """What a reviewer is told of a plan that walks or tests a flow: for a
+    test, every request of every test."""
+    name = str(flow.get("name") or "")
+    if flow.get("mode") == flows.LEARN:
+        return [
+            f"Flow: '{name}' is walked once by the scan's browser, signed in as the scan's "
+            f"own account — {flow.get('steps')} recorded step(s), starting at "
+            f"{flow.get('starts_at')}. Every request its pages make is asked of the scan "
+            "first and sent for it, to this target's own origin only; one that changes "
+            "something is sent, which is what walking the flow means: WHAT THE FLOW MAKES — "
+            "an order, a transfer, a booking — IS MADE, ONCE, AND STAYS. At most "
+            f"{rendering.MAX_FLOW_REQUESTS} requests. What is kept is the chain of its "
+            "requests, for a person to review; nothing is tested by this scan"
+        ]
+    tests = [t for t in flow.get("tests") or [] if isinstance(t, dict)]
+    notes = [
+        f"Flow: '{name}' is run {flows.runs_to_end(tests)} time(s), each to its end, by the "
+        "engine itself — once as it was recorded, and once for each test listed below, "
+        f"with one thing wrong. {destructive_checks.FLOW_EFFECTS[0].upper()}"
+        f"{destructive_checks.FLOW_EFFECTS[1:]}. At most {flows.writes_bound(tests)} "
+        f"request(s) that change something, {flows.request_bound(tests)} in all; what "
+        f"counts as the flow having gone through is that its end shows “{flow.get('success')}”. "
+        "Beside what is listed, the scan's client may ask once where an answer leads that "
+        "sends it elsewhere — as it does in every scan, to tell a session that was lost — "
+        f"with GET, at most {MAX_LOGIN_PAGE_LOOKUPS} times"
+    ]
+    for test in tests:
+        said = f"Flow test — {test.get('title')}: " + " → ".join(test.get("sends") or [])
+        if test.get("kind") == flows.PAIR:
+            said += (
+                ". The two are sent in the same instant — the one place a scan sends faster "
+                "than its rate; it waits two intervals first, and they count as two"
+            )
+        if test.get("finish_sends"):
+            said += "; and, only if that did not go through, to bring the flow to its end: "
+            said += " → ".join(test["finish_sends"])
+        notes.append(said)
+    notes.extend(f"Flow: not tested — {why}" for why in flow.get("left_out") or [])
+    return notes
 
 
 def _own_pages(target: Target, pages: list[dict] | None, cap: int) -> list[dict]:

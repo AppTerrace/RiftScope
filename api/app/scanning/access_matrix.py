@@ -27,6 +27,13 @@ be served (2xx) and hold four fifths of that. A page with nothing of its own
 — tells nothing and is left out; so is a page whose own content the asker is
 also given at an address that does not exist.
 
+How sure a finding is depends on whether anything says whose the page is:
+its address names an object or an administration, or its own text names the
+account that owns it — by a name that is a name, not a word any page might
+hold ("admin", "user", "test"). Where nothing says so, the page may as well
+be meant for everyone: a help page linked only from inside. Asked as nobody,
+such pages are one finding together, a question for a person, not one each.
+
 Pages are told apart by path and query: ``/orders?id=7`` shown to one account
 and ``/orders?id=8`` to another are two pages.
 
@@ -47,6 +54,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from app.enums import Confidence, Severity
+from app.scanning import exchanges
 from app.scanning.answers import Usual, pieces
 from app.scanning.auth import AuthSession
 from app.scanning.crawl import SEED_REQUESTS, Crawler
@@ -205,16 +213,83 @@ _NAMES_AN_OBJECT = re.compile(
 )
 
 
+# …or that is for those who run the site, by a segment of its path.
+_NAMES_AN_ADMINISTRATION = re.compile(
+    r"/(?:admin|administrator|administration|manage|management|backoffice|back-office|"
+    r"staff|internal|console|superuser|sysadmin)(?:[/._-]|$)",
+    re.IGNORECASE,
+)
+
+# User names that are words: a page that holds one says nothing about whose
+# it is. (An account called "admin" was taken to own every page whose text
+# said "admin" — a README, an About page.)
+COMMON_NAMES = frozenset(
+    {"admin", "administrator", "root", "user", "users", "test", "tester", "testing", "guest"}
+    | {"demo", "support", "manager", "operator", "staff", "info", "system", "owner", "customer"}
+    | {"member", "default", "account", "client", "student", "developer", "service", "api"}
+)
+
+
+def _names_its_owner(owner: Account, own: Counter[str]) -> bool:
+    """Whether what is the page's own holds its owner's user name, as a word
+    of its own and not as part of another."""
+    name = owner.name
+    if len(name) < 3 or name in COMMON_NAMES:
+        return False
+    word = re.compile(rf"(?<![\w@.-]){re.escape(name)}(?![\w-])")
+    return any(word.search(piece.lower()) for piece in own)
+
+
 def _confidence(owner: Account, seen: _Seen, own: Counter[str]) -> Confidence:
     """How sure it is that the page is the owner's and nobody else's: its
-    address names an object, or what is the page's own names its owner (the
-    navigation naming them says nothing: it is on every page)."""
-    named = bool(owner.name) and len(owner.name) >= 3
-    if _NAMES_AN_OBJECT.search(seen.url) or (
-        named and any(owner.name in piece.lower() for piece in own)
+    address names an object or an administration, or what is the page's own
+    names its owner (the navigation naming them says nothing: it is on every
+    page)."""
+    path = urlsplit(seen.url).path
+    if (
+        _NAMES_AN_OBJECT.search(seen.url)
+        or _NAMES_AN_ADMINISTRATION.search(path)
+        or _names_its_owner(owner, own)
     ):
         return Confidence.MEDIUM
     return Confidence.LOW
+
+
+# The pages nothing says are somebody's, served to a visitor without a
+# session: one finding for all of them, listed.
+OPEN_PAGES_TITLE = "Pages linked only after signing in are served without a session"
+OPEN_PAGES_PARAM = "linked-after-sign-in"
+MAX_LISTED = 40
+
+
+def _open_pages(pages: list[tuple[Account, _Seen, ScopedResponse]]) -> RawFinding:
+    listed = sorted({_key(seen.url) for _owner, seen, _got in pages})
+    more = len(listed) - MAX_LISTED
+    return RawFinding(
+        title=OPEN_PAGES_TITLE,
+        description=(
+            f"{len(listed)} page(s) are linked for a signed-in account and not for a visitor "
+            "who is not. Asked for by their address with no session at all, each is answered "
+            "with the same page. Nothing in their addresses or their text says whose they "
+            "are: they may be meant for everyone — a help page, documentation — and only "
+            "linked from inside. A person must confirm each. One that is not meant to be "
+            "public is readable by whoever knows or guesses its address."
+        ),
+        severity=Severity.LOW,
+        confidence=Confidence.LOW,
+        cwe="CWE-306",
+        owasp_category="A01:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        endpoint="/",
+        param=OPEN_PAGES_PARAM,
+        evidence=(
+            "Each was served to its account twice with the same content, and to a request "
+            "with no session with that content (HTTP 2xx); an address that does not exist "
+            "is not answered with it:\n"
+            + "\n".join(f"GET {address}" for address in listed[:MAX_LISTED])
+            + (f"\n… and {more} more" if more > 0 else "")
+        ),
+    )
 
 
 def _finding(
@@ -348,6 +423,9 @@ def check(
     # Pages a finding was filed for: several accounts are shown the same
     # page, and it is one page.
     settled: set[str] = set()
+    # Served to nobody, with nothing to say whose they are: filed together.
+    open_pages: list[tuple[Account, _Seen, ScopedResponse]] = []
+    first_open: tuple[ScopedResponse, ScopedResponse | None] | None = None
     # The pages of the highest accounts first: they are what matters most,
     # and the bound is for the whole run.
     for owner in sorted(parties, key=lambda a: -a.rank):
@@ -392,8 +470,25 @@ def check(
                     record.shells += 1
                     break  # an address that does not exist is answered with it too
                 settled.add(key)
-                yield _finding(owner, viewer, seen, got, own)
+                if viewer.session is None and _confidence(owner, seen, own) == Confidence.LOW:
+                    open_pages.append((owner, seen, got))
+                    first_open = first_open or (got, again)
+                    break
+                finding = _finding(owner, viewer, seen, got, own)
+                # What the other was answered, and the owner's own page.
+                finding.proof = exchanges.proof(
+                    got, f"asked as '{viewer.label}'"
+                ) + exchanges.compared(again, f"the same address as '{owner.label}', whose it is")
+                yield finding
                 break  # the lowest asker it answers is the finding
+    if open_pages and first_open is not None:
+        together = _open_pages(open_pages)
+        # The first of them stands for the rest: what nobody was answered,
+        # and the page as its account reads it.
+        together.proof = exchanges.proof(
+            first_open[0], f"asked as '{NOBODY.label}'"
+        ) + exchanges.compared(first_open[1], "the same address as a signed-in account")
+        yield together
     if gaps is not None:
         if record.left_out:
             gaps.append(

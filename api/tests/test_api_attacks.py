@@ -107,7 +107,8 @@ def test_every_class_with_functions_to_attack_is_registered_and_bounded() -> Non
     assert all(destructive.is_implemented(d) for d in DestructiveClass)
     # A class that works on functions alone is planned only where there are some.
     assert ACCESS not in destructive.planned(scoped=False)
-    assert set(destructive.planned(scoped=True)) == set(DestructiveClass)
+    # …and the one that runs a flow, only in a scan that was asked for one.
+    assert set(destructive.planned(scoped=True)) == set(DestructiveClass) - destructive.FLOW_ONLY
     assert destructive.request_bound(ACCESS) == 0
     assert destructive.request_bound(ACCESS, scoped=True) == api_attacks.RUN_BOUND[ACCESS]
     assert (
@@ -433,7 +434,9 @@ def test_a_focus_scan_with_both_keys_attacks_the_functions_an_app_names(
         assert r.status_code == 201, r.text
         scan = r.json()
         # A scan scoped to functions plans the class that works on them…
-        assert set(scan["plan"]["destructive_classes"]) == {d.value for d in DestructiveClass}
+        assert set(scan["plan"]["destructive_classes"]) == {
+            d.value for d in DestructiveClass if d not in destructive.FLOW_ONLY
+        }
         by_path = {e["path"]: e for e in scan["plan"]["scoped_endpoints"]}
         assert by_path["/api/users/{id}"]["methods"] == ["GET", "DELETE"]
         assert by_path["/api/search"]["params"] == [{"name": "q", "in": "query"}]

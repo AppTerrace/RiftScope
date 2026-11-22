@@ -41,6 +41,8 @@ goes on without rendering and says why.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import json
 import logging
@@ -61,6 +63,7 @@ from urllib.parse import urlsplit
 
 from app import workdirs
 from app.config import get_settings
+from app.scanning import auth, exchanges, flows
 from app.scanning.proxy_thread import ProxyThread
 from app.scanning.transport import (
     EgressDenied,
@@ -84,6 +87,10 @@ MAX_HASH_ROUTES = 6
 PAGE_TIMEOUT = 20.0
 SETTLE = 2.5
 ROUTE_SETTLE = 1.5
+# A recorded flow, walked: what its pages may ask for in all, and how long
+# the whole walk may take.
+MAX_FLOW_REQUESTS = 200
+WALK_DEADLINE = 300.0
 PAGE_DEADLINE = PAGE_TIMEOUT + SETTLE + MAX_HASH_ROUTES * (ROUTE_SETTLE + 0.5) + 15.0
 START_TIMEOUT = 40.0
 # A load that only asks whether a script ran (:meth:`Renderer.confirm`): the
@@ -238,6 +245,20 @@ def _environment(home: str, tmp: str) -> dict[str, str]:
     return env
 
 
+def _picture(encoded: object) -> tuple[bytes, str] | None:
+    """A screenshot the browser handed back (base64 JPEG), or None where it
+    handed none, or one that is not a JPEG of a size that is kept."""
+    if not isinstance(encoded, str) or not encoded:
+        return None
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if not data.startswith(b"\xff\xd8") or len(data) > exchanges.MAX_SCREENSHOT:
+        return None
+    return data, "image/jpeg"
+
+
 def _cookies_of(headers: dict[str, str]) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     for name, value in headers.items():
@@ -264,9 +285,18 @@ class Renderer:
         halt_check: Callable[[], bool] | None = None,
         request_timeout: float = 10.0,
         sign_in_hosts: frozenset[str] = frozenset(),
+        screenshots: bool = False,
     ) -> None:
         self.client = client
         self.base_url = base_url
+        # Whether the browser hands back a picture of the page with what it
+        # witnessed (a page refusing a value, a script that ran): only for a
+        # project that keeps screenshots. ``shots`` are those of the last
+        # :meth:`probe`, by (field, value); ``last_shot`` the last
+        # :meth:`confirm`'s.
+        self.screenshots = screenshots
+        self.shots: dict[tuple[str, str], tuple[bytes, str]] = {}
+        self.last_shot: tuple[bytes, str] | None = None
         # For a browser that signs in (:meth:`sign_in`): the hosts beside
         # the target's own its login may reach while it does.
         self.sign_in_hosts = frozenset(h.lower() for h in sign_in_hosts)
@@ -288,8 +318,14 @@ class Renderer:
         # Whether a login is under way: only then is a request of the
         # browser's vetted as a login's (any method, the sign-in hosts).
         self._signing_in = False
+        # …and whether a recorded flow is being walked: only then is a
+        # request of the browser's vetted as a flow's (a method that changes
+        # something, for a scan that holds the destructive authorization).
+        self._walking = False
         self._proxy: Any = None
         self._dead_end: _DeadEnd | None = None
+        # The sign-in whose storage the browser was last handed.
+        self._storage_sent = 0
 
     # ── the process ──────────────────────────────────────────────────────────
 
@@ -322,6 +358,17 @@ class Renderer:
                 "userAgent": self.user_agent,
                 "ignoreHTTPSErrors": not self.verify_tls,
                 "cookies": _cookies_of(headers),
+                # …and what its sign-in left in the page's storage, which a
+                # page of the target's origin is given before its scripts run.
+                "storage": self._storage_now(),
+                "maxStorageEntries": auth.MAX_STORAGE_ENTRIES,
+                "maxStorageValue": auth.MAX_STORAGE_VALUE,
+                "maxStorageTotal": auth.MAX_STORAGE_TOTAL,
+                # A recorded flow, walked (:meth:`walk`): what its pages may
+                # ask for in all, and what is read of one request and answer.
+                "maxFlowRequests": MAX_FLOW_REQUESTS,
+                "maxFlowBody": flows.MAX_BODY,
+                "maxFlowAnswer": flows.MAX_ANSWER,
                 "noSandbox": bool(settings.render_no_sandbox),
                 "chromiumPath": os.environ.get("RS_CHROMIUM_PATH", ""),
                 "pageTimeoutMs": int(PAGE_TIMEOUT * 1000),
@@ -336,6 +383,12 @@ class Renderer:
                 "maxProbeCases": MAX_PROBE_CASES,
                 "confirmWaitMs": int(CONFIRM_WAIT * 1000),
                 "maxHashRoutes": MAX_HASH_ROUTES,
+                "screenshots": bool(self.screenshots),
+                "maxScreenshotBytes": exchanges.MAX_SCREENSHOT,
+                # What a picture must not show: the run's secrets, blanked in
+                # the page before it is taken (best effort: a picture cannot
+                # be masked afterwards).
+                "mask": self.client.secret_strings() if self.screenshots else [],
             }
             # The session's cookies are in it: this user's alone.
             config_path = os.path.join(work, "config.json")
@@ -454,6 +507,22 @@ class Renderer:
         self.refresh()
         self._cleanup.close()
 
+    def _storage_now(self) -> dict[str, list[list[str]]]:
+        """The storage of the scan's own session, as the browser is handed
+        it — and noted as handed, so that a later sign-in is told apart."""
+        session = getattr(self.client, "auth", None)
+        self._storage_sent = int(getattr(session, "storage_version", 0) or 0)
+        held = getattr(session, "storage", None)
+        return held() if callable(held) else {"local": [], "session": []}
+
+    def _renew_storage(self) -> None:
+        """After the scan signed in again, the pages opened from now on are
+        given what that sign-in left — not what the one before it did."""
+        session = getattr(self.client, "auth", None)
+        if int(getattr(session, "storage_version", 0) or 0) == self._storage_sent:
+            return
+        self._ask_browser({"cmd": "storage", "storage": self._storage_now()})
+
     def refresh(self) -> None:
         """Bring the counts that others keep (the dead end's, the scope
         proxy's) up to date, for an account given while the browser is up."""
@@ -488,6 +557,8 @@ class Renderer:
         try:
             if signing_in:
                 send_url, headers, logged = self.client.admit_login(method, url, self.sign_in_hosts)
+            elif message.get("flow") is True and self._walking:
+                send_url, headers, logged = self.client.admit_flow(method, url)
             else:
                 send_url, headers, logged = self.client.admit(method, url)
         except (EgressDenied, NonDestructiveViolation):
@@ -534,9 +605,11 @@ class Renderer:
         scripts are fetched, each asked of the scan's client like any other
         request of a page."""
         result = self._ask_browser({"cmd": "confirm", "url": url, "token": token})
+        self.last_shot = None
         if not isinstance(result, dict) or result.get("error"):
             return None
         self.stats.confirm_loads += 1
+        self.last_shot = _picture(result.get("shot"))
         return bool(result.get("ran"))
 
     def capture(
@@ -615,6 +688,34 @@ class Renderer:
         self.stats.login_loads += 1
         return result
 
+    def walk(self, steps: list[dict[str, str]], spec: Any = None) -> dict[str, Any] | None:
+        """Walk a recorded flow once (app/scanning/flow_steps.py), signed
+        in, and hand back what its pages asked for on the way: ``seen`` —
+        each request with how it was answered —, ``steps`` (what was done,
+        and where), ``shows`` (what the last page says) and ``error``.
+
+        Each request is vetted by the scan's client first
+        (:meth:`ScopedHttpClient.admit_flow`): the target's own origin, and a
+        method that changes something only for a scan that may send one.
+        A field the recording fills from the login is filled from ``spec``.
+
+        None once the browser has failed."""
+        self._walking = True
+        try:
+            result = self._ask_browser(
+                {
+                    "cmd": "walk",
+                    "steps": [dict(step) for step in steps],
+                    "username": getattr(spec, "username", "") or "",
+                    "password": getattr(spec, "password", "") or "",
+                    "code": "",
+                },
+                within=WALK_DEADLINE,
+            )
+        finally:
+            self._walking = False
+        return result if isinstance(result, dict) else None
+
     def probe(
         self,
         url: str,
@@ -656,19 +757,28 @@ class Renderer:
         if not result.get("found"):
             return None
         refused: dict[tuple[str, str], str] = {}
+        self.shots = {}
         for verdict in result.get("verdicts") or []:
             if isinstance(verdict, dict) and verdict.get("refused") is True:
                 key = (str(verdict.get("name")), str(verdict.get("value")))
                 refused[key] = str(verdict.get("says") or "")[:200]
+                if picture := _picture(verdict.get("shot")):
+                    self.shots[key] = picture
         return refused
 
-    def _ask_browser(self, command: dict) -> Any:
+    def _ask_browser(self, command: dict, within: float = 0.0) -> Any:
         """Send one command and answer the browser's questions until its
-        result comes. None once the browser has failed."""
+        result comes. None once the browser has failed. ``within``: how long
+        it may take, where not a page's time."""
         if self._dead or self._proc is None:
             return None
+        if command.get("cmd") not in ("login", "storage"):
+            self._renew_storage()
+            if self._dead or self._proc is None:
+                return None
         self._send(command)
-        deadline = time.monotonic() + PAGE_DEADLINE
+        allowed = within or PAGE_DEADLINE
+        deadline = time.monotonic() + allowed
         try:
             while True:
                 message = self._next(deadline - time.monotonic())
@@ -677,7 +787,7 @@ class Renderer:
                     self.stats.error = (
                         f"the browser ended unexpectedly ({self._last_error()[:200]})"
                         if gone
-                        else f"a page took longer than {PAGE_DEADLINE:.0f} s to render"
+                        else f"the browser took longer than {allowed:.0f} s over one request"
                     )
                     self.close()
                     return None

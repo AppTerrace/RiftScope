@@ -165,6 +165,18 @@ class Project(TimestampMixin, Base):
     allow_port_scan: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # A finding the scan's browser witnessed keeps a picture of the page
+    # (finding_screenshots). Off unless switched on: a picture cannot be
+    # masked the way text is, and a page may show personal data.
+    keep_screenshots: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # The compliance frameworks this engagement is held to (app/compliance.py):
+    # what a finding may be mapped to, and what a report lists. Empty = the
+    # four the catalog has always carried.
+    compliance_frameworks: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
     roe_document_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("documents.id"), nullable=True
     )
@@ -709,6 +721,68 @@ class Finding(TimestampMixin, Base):
     )
 
     assignee: Mapped["User | None"] = relationship(lazy="joined", foreign_keys=[assignee_id])
+
+
+class FindingExchange(Base):
+    """A request a scan sent and the answer it got, kept as proof of a finding
+    (app/scanning/exchanges.py): masked before it is written, and cut to size.
+
+    The newest scan that reported the finding replaces what an earlier one
+    kept; a retest keeps its own (role ``retest``) beside them."""
+
+    __tablename__ = "finding_exchanges"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # proof | compared | observed | retest
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Who it was sent as: "" the scan's own session, "anonymous", an account's label.
+    who: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    method: Mapped[str] = mapped_column(String(10), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    # Headers as [name, value] pairs, in the order they were sent.
+    request_headers: Mapped[list[list[str]]] = mapped_column(JSONB, nullable=False, default=list)
+    request_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    request_body_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    request_body_cut: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[int] = mapped_column(Integer, nullable=False)
+    response_headers: Mapped[list[list[str]]] = mapped_column(JSONB, nullable=False, default=list)
+    response_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # How long the answer was, before it was cut to what is kept.
+    response_body_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    response_body_cut: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    elapsed_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    note: Mapped[str] = mapped_column(String(300), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class FindingScreenshot(Base):
+    """What the scan's browser showed when it witnessed a finding: one picture
+    a finding, kept only where the project keeps screenshots."""
+
+    __tablename__ = "finding_screenshots"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    content_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False)
+    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class ResolutionGuide(TimestampMixin, Base):
@@ -1406,6 +1480,56 @@ class TargetIdentity(TimestampMixin, Base):
     )
 
 
+class TargetFlow(TimestampMixin, Base):
+    """A flow of a target's application — a purchase, a transfer, an
+    approval — recorded once by a person, learned by walking it, reviewed,
+    and then tested by running it again with one thing wrong each time
+    (app/scanning/flows.py). ``steps`` are the recording's plain steps;
+    ``chain`` the requests the walk was made of, with the values an earlier
+    answer gave kept as where they came from; ``marks`` what a reviewer said
+    the tests may rest on. ``status`` is ``recorded`` → ``learned`` →
+    ``approved``; learning it again, or saying something else of it, takes
+    the approval back."""
+
+    __tablename__ = "target_flows"
+    __table_args__ = (UniqueConstraint("target_id", "name", name="uq_target_flow_name"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="recorded", server_default="recorded"
+    )
+    steps: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    chain: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default="[]"
+    )
+    # What the last page said when the flow was walked, masked: for whoever
+    # says what its success looks like.
+    shows: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    marks: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    learned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    learned_by_scan: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scans.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 class Pentest(TimestampMixin, Base):
     """A pentest of one target: a chain of scans, its rounds
     (``Scan.pentest_id``, ``Scan.round``). The first round looks at the
@@ -1498,6 +1622,11 @@ class ApkAnalysis(TimestampMixin, Base):
     size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     package: Mapped[str] = mapped_column(String(255), nullable=False)
+    # "android" (an APK) or "ios" (an IPA, whose ``package`` is its bundle
+    # identifier and whose SDK levels are empty).
+    platform: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="android", server_default="android"
+    )
     app_label: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     version_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
     version_code: Mapped[str] = mapped_column(String(32), nullable=False, default="")

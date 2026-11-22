@@ -408,6 +408,64 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "Permintaan ditolak, atau dijawab seperti sebelumnya dengan nilai tersimpan "
         "tidak berubah.",
     },
+    # ── Whose object (app/scanning/api_objects.py) ───────────────────────────
+    "mit.object.title": {
+        "en": "Check whose object it is at {path}, not only that the caller is signed in",
+        "id": "Periksa milik siapa objek di {path}, bukan hanya bahwa pemanggil sudah masuk",
+    },
+    "mit.object.short": {
+        "en": "Refuse the function for an object that is not the caller's — at the "
+        "application, or at the gateway until the application does. Look in the access log "
+        "for calls to it for objects of other accounts, and treat what those objects hold "
+        "as disclosed.",
+        "id": "Tolak fungsi ini untuk objek yang bukan milik pemanggil — di aplikasi, atau "
+        "di gateway sampai aplikasi melakukannya. Periksa log akses untuk pemanggilan atas "
+        "objek milik akun lain, dan anggap isi objek tersebut sudah terungkap.",
+    },
+    "mit.object.short_write": {
+        "en": "Refuse the function for an object that is not the caller's. Until then, look "
+        "in the access log for writes to objects of other accounts and check what those "
+        "objects hold now: one account could overwrite another's.",
+        "id": "Tolak fungsi ini untuk objek yang bukan milik pemanggil. Sebelum itu, periksa "
+        "log akses untuk penulisan ke objek milik akun lain dan periksa isi objek tersebut "
+        "saat ini: satu akun dapat menimpa milik akun lain.",
+    },
+    "mit.object.short_password": {
+        "en": "Take the function out of service, or set the password of the caller only, "
+        "whatever the address names. Any account could take over any other: look in the "
+        "access log for calls that name another account, end those accounts' sessions and "
+        "have their owners set a new password.",
+        "id": "Hentikan fungsi ini, atau ubah kata sandi milik pemanggil saja, apa pun yang "
+        "disebut alamatnya. Akun mana pun dapat mengambil alih akun lain: periksa log akses "
+        "untuk pemanggilan yang menyebut akun lain, akhiri sesi akun-akun itu dan minta "
+        "pemiliknya membuat kata sandi baru.",
+    },
+    "mit.object.permanent": {
+        "en": "That the caller is signed in says who they are, not what is theirs. In the "
+        "handler, load the object by its identifier AND its owner (the account of the "
+        "session, never one read from the address or the body), and answer 404 when there "
+        "is none — for reading, for writing and for removing alike. Do it in one place every "
+        "handler goes through (a repository that always filters by owner, a policy layer), "
+        "and add a test per function that calls it as a second account.",
+        "id": "Bahwa pemanggil sudah masuk menunjukkan siapa dia, bukan apa miliknya. Di "
+        "handler, muat objek berdasarkan pengenalnya DAN pemiliknya (akun dari sesi, bukan "
+        "yang dibaca dari alamat atau badan permintaan), dan jawab 404 bila tidak ada — "
+        "untuk membaca, menulis, maupun menghapus. Lakukan di satu tempat yang dilalui setiap "
+        "handler (repository yang selalu menyaring berdasarkan pemilik, lapisan kebijakan), "
+        "dan tambahkan pengujian per fungsi yang memanggilnya sebagai akun kedua.",
+    },
+    "mit.object.action": {
+        "en": "Load the object by its identifier and the session's account at {path}.",
+        "id": "Muat objek berdasarkan pengenalnya dan akun dari sesi di {path}.",
+    },
+    "mit.object.expect": {
+        "en": "403 or 404 for an object of another account; 200 only for the caller's own.",
+        "id": "403 atau 404 untuk objek milik akun lain; 200 hanya untuk milik pemanggil.",
+    },
+    "mit.object.expect_nobody": {
+        "en": "401 with no session.",
+        "id": "401 tanpa sesi.",
+    },
     # ── Who is answered (app/scanning/access_matrix.py) ──────────────────────
     "mit.access.title": {
         "en": "Check who is asking at {path}, not only that somebody is",
@@ -454,6 +512,33 @@ STRINGS: dict[str, dict[str, str]] = {
     "mit.access.expect_nobody": {
         "en": "401, 403 or a redirect to the login: not 200.",
         "id": "401, 403, atau pengalihan ke halaman masuk: bukan 200.",
+    },
+    "mit.openpages.title": {
+        "en": "Decide which of the listed pages are public, and require a session for the rest",
+        "id": "Tentukan halaman mana dalam daftar yang publik, dan wajibkan sesi untuk sisanya",
+    },
+    "mit.openpages.short": {
+        "en": "Go through the list with someone who knows the application. A page meant for "
+        "everyone needs nothing. For one that is not, require a session at the gateway "
+        "until the application does, and look in the access log for who asked for it.",
+        "id": "Telusuri daftar bersama orang yang mengenal aplikasinya. Halaman yang memang "
+        "untuk semua orang tidak perlu apa-apa. Untuk yang bukan, wajibkan sesi di gateway "
+        "sampai aplikasi melakukannya, dan periksa log akses untuk melihat siapa yang "
+        "memintanya.",
+    },
+    "mit.openpages.permanent": {
+        "en": "Hiding a link is not a check. Put the session check where every route passes "
+        "through it and deny by default, and list the routes that are public on purpose in "
+        "one place — so that a page is public because someone decided it, not because "
+        "nobody closed it.",
+        "id": "Menyembunyikan tautan bukanlah pemeriksaan. Letakkan pemeriksaan sesi di tempat "
+        "yang dilewati setiap rute dan tolak secara bawaan, lalu daftarkan rute yang sengaja "
+        "publik di satu tempat — agar sebuah halaman publik karena diputuskan demikian, "
+        "bukan karena tidak ada yang menutupnya.",
+    },
+    "mit.openpages.action": {
+        "en": "Confirm which listed pages are meant to be public; close the others.",
+        "id": "Pastikan halaman mana dalam daftar yang memang publik; tutup yang lain.",
     },
     # ── Sessions (app/scanning/session_checks.py) ────────────────────────────
     "mit.sessionfix.title": {
@@ -547,6 +632,246 @@ STRINGS: dict[str, dict[str, str]] = {
     "mit.codestep.expect": {
         "en": "A redirect to the code step or to the login: not the signed-in page.",
         "id": "Pengalihan ke langkah kode atau ke halaman masuk: bukan halaman setelah masuk.",
+    },
+    "mit.flow.title": {
+        "en": "Make {step} hold on the server what the flow's own pages hold in order",
+        "id": "Buat {step} menegakkan di server apa yang ditegakkan halaman alur secara berurutan",
+    },
+    "mit.flow.short_skipped": {
+        "en": "Until the fix, look through what the flow made — orders, transfers, "
+        "approvals — for ones that never passed this step, and hold those back by hand.",
+        "id": "Sampai diperbaiki, periksa apa yang dihasilkan alur — pesanan, transfer, "
+        "persetujuan — untuk yang tidak pernah melewati langkah ini, dan tahan secara manual.",
+    },
+    "mit.flow.short_repeated": {
+        "en": "Until the fix, look for the step having been taken more than once for one "
+        "order or account, and take back what the extra ones gave.",
+        "id": "Sampai diperbaiki, cari langkah yang dijalankan lebih dari sekali untuk satu "
+        "pesanan atau akun, dan tarik kembali apa yang diberikan oleh yang berlebih.",
+    },
+    "mit.flow.short_raced": {
+        "en": "Confirm it first in what the flow made: figures can differ for other "
+        "reasons. Until the fix, limit this step to one request at a time per session at "
+        "the proxy, and look for it applied twice within the same second.",
+        "id": "Pastikan dulu pada apa yang dihasilkan alur: angka bisa berbeda karena sebab "
+        "lain. Sampai diperbaiki, batasi langkah ini menjadi satu permintaan pada satu waktu "
+        "per sesi di proxy, dan cari penerapan ganda dalam detik yang sama.",
+    },
+    "mit.flow.short_value": {
+        "en": "Until the fix, compare what the flow made with what the application's own "
+        "records say '{field}' should have been, and hold back what does not match.",
+        "id": "Sampai diperbaiki, bandingkan apa yang dihasilkan alur dengan nilai '{field}' "
+        "menurut catatan aplikasi sendiri, dan tahan yang tidak cocok.",
+    },
+    "mit.flow.permanent": {
+        "en": "{permanent}",
+        "id": "{permanent}",
+    },
+    "mit.flow.permanent_skipped": {
+        "en": "Keep, on the server, where each order or session is in the flow, and let a "
+        "step run only from the state the step before it leaves — paid before confirmed, "
+        "approved before sent. Do not infer it from which page the request came from, a "
+        "hidden field or a cookie the browser holds.",
+        "id": "Simpan di server posisi setiap pesanan atau sesi dalam alur, dan izinkan "
+        "sebuah langkah berjalan hanya dari keadaan yang ditinggalkan langkah sebelumnya — "
+        "dibayar sebelum dikonfirmasi, disetujui sebelum dikirim. Jangan menyimpulkannya dari "
+        "halaman asal permintaan, field tersembunyi, atau cookie yang dipegang peramban.",
+    },
+    "mit.flow.permanent_repeated": {
+        "en": "Record that the step was done, against what it may be done once for (the "
+        "order, the account, the voucher), in the same transaction that applies it, and "
+        "refuse it when the record is there.",
+        "id": "Catat bahwa langkah itu sudah dilakukan, terhadap hal yang hanya boleh "
+        "dikenai sekali (pesanan, akun, voucher), dalam transaksi yang sama dengan "
+        "penerapannya, dan tolak bila catatan itu sudah ada.",
+    },
+    "mit.flow.permanent_raced": {
+        "en": "Make “was it done?” and “it is done now” one operation the database cannot "
+        "split: a unique constraint on (what, for whom), a conditional update that changes "
+        "the row only while it is unused, or a row lock held across both. A check in "
+        "application code followed by a write is two operations.",
+        "id": "Jadikan “sudah dilakukan?” dan “sekarang sudah” satu operasi yang tidak dapat "
+        "dipisah basis data: batasan unik pada (apa, untuk siapa), pembaruan bersyarat yang "
+        "mengubah baris hanya selama belum dipakai, atau kunci baris yang dipegang selama "
+        "keduanya. Pemeriksaan di kode aplikasi yang disusul penulisan adalah dua operasi.",
+    },
+    "mit.flow.permanent_value": {
+        "en": "Keep '{field}' on the server from the step that settled it — the price from "
+        "the catalogue, the amount from the quote — and take it from there when the flow "
+        "ends. A request that states it again is either ignored or refused when it differs; "
+        "it is never the source.",
+        "id": "Simpan '{field}' di server sejak langkah yang menetapkannya — harga dari "
+        "katalog, jumlah dari penawaran — dan ambil dari sana saat alur berakhir. Permintaan "
+        "yang menyatakannya lagi diabaikan atau ditolak bila berbeda; permintaan itu tidak "
+        "pernah menjadi sumbernya.",
+    },
+    "mit.flow.action": {
+        "en": "Enforce the flow's order, its once-only steps and its settled values on "
+        "the server, at {step}.",
+        "id": "Tegakkan urutan alur, langkah sekali-saja, dan nilai yang sudah ditetapkan "
+        "di server, pada {step}.",
+    },
+    "mit.flow.expect_skipped": {
+        "en": "Run the flow again from Target → Flows. By hand: send the flow's last "
+        "request in a session that has not passed this step — refused, or sent back to it.",
+        "id": "Jalankan lagi alur dari Target → Flows. Secara manual: kirim permintaan "
+        "terakhir alur dalam sesi yang belum melewati langkah ini — ditolak, atau "
+        "dikembalikan ke langkah itu.",
+    },
+    "mit.flow.expect_repeated": {
+        "en": "Sent a second time in the same session: refused, or taken with nothing "
+        "applied — what it leads to shows the same figures as after the first.",
+        "id": "Dikirim kedua kalinya dalam sesi yang sama: ditolak, atau diterima tanpa "
+        "diterapkan — halaman tujuannya menampilkan angka yang sama seperti setelah yang "
+        "pertama.",
+    },
+    "mit.flow.expect_raced": {
+        "en": "Sent twice at the same instant (two terminals, or `curl … & curl … &`): one "
+        "is applied, the other refused.",
+        "id": "Dikirim dua kali pada saat yang sama (dua terminal, atau `curl … & curl … &`): "
+        "satu diterapkan, yang lain ditolak.",
+    },
+    "mit.flow.expect_value": {
+        "en": "With '{field}' changed: refused, or the flow ends with the figures it shows "
+        "when '{field}' is not changed.",
+        "id": "Dengan '{field}' diubah: ditolak, atau alur berakhir dengan angka yang sama "
+        "seperti saat '{field}' tidak diubah.",
+    },
+    "mit.properties.title": {
+        "en": "Take only the properties {place} is meant to set",
+        "id": "Terima hanya properti yang memang boleh diatur oleh {place}",
+    },
+    "mit.properties.short": {
+        "en": "Until the fix, look through the objects this function writes for properties "
+        "that changed without anyone meant to change them — what an account may do, what "
+        "it is owed — and drop every property the function does not document at the "
+        "gateway, by name.",
+        "id": "Sampai diperbaiki, periksa objek yang ditulis fungsi ini untuk properti yang "
+        "berubah tanpa ada yang semestinya mengubahnya — apa yang boleh dilakukan akun, apa "
+        "haknya — dan buang setiap properti yang tidak didokumentasikan fungsi ini di "
+        "gateway, berdasarkan nama.",
+    },
+    "mit.properties.permanent": {
+        "en": "Do not fill an object from a request body. Read each property the function "
+        "sets out of the body by name — an input type of its own, with those properties "
+        "and no others — and refuse or ignore the rest. What an administrator may set and "
+        "an ordinary account may not goes through a function of its own, which checks the "
+        "caller. The same holds for the function that creates the object: a scan does not "
+        "test it, because what it made could not be taken back.",
+        "id": "Jangan isi objek langsung dari badan permintaan. Baca setiap properti yang "
+        "diatur fungsi dari badan berdasarkan nama — tipe masukan tersendiri, dengan "
+        "properti itu dan tidak ada yang lain — dan tolak atau abaikan sisanya. Apa yang "
+        "boleh diatur administrator dan tidak boleh diatur akun biasa harus melalui fungsi "
+        "tersendiri yang memeriksa pemanggilnya. Hal yang sama berlaku untuk fungsi yang "
+        "membuat objek: pemindaian tidak mengujinya, karena yang dibuatnya tidak dapat "
+        "ditarik kembali.",
+    },
+    "mit.properties.action": {
+        "en": "Bind request bodies to an allow-list of properties in {place}.",
+        "id": "Ikat badan permintaan pada daftar properti yang diizinkan di {place}.",
+    },
+    "mit.properties.expect": {
+        "en": "Refused (400 or 422), or taken with the property unchanged when the object "
+        "is read again.",
+        "id": "Ditolak (400 atau 422), atau diterima dengan properti tidak berubah ketika "
+        "objek dibaca kembali.",
+    },
+    "mit.enumeration.title": {
+        "en": "Answer alike whether or not the account exists",
+        "id": "Jawab sama, baik akunnya ada maupun tidak",
+    },
+    "mit.enumeration.short_said": {
+        "en": "Until the fix, limit how many sign-ins one address may try and watch for "
+        "runs of failed sign-ins over many user names: that is what collecting names "
+        "looks like.",
+        "id": "Sampai diperbaiki, batasi jumlah percobaan masuk dari satu alamat dan pantau "
+        "rentetan kegagalan masuk pada banyak nama pengguna: begitulah rupa pengumpulan "
+        "nama.",
+    },
+    "mit.enumeration.short_timed": {
+        "en": "Confirm it first: three measurements over a network are a lead. Time a few "
+        "dozen wrong sign-ins for a name that exists and for one that does not, from "
+        "close to the server, before changing anything.",
+        "id": "Pastikan dulu: tiga pengukuran lewat jaringan hanyalah petunjuk. Ukur waktu "
+        "beberapa puluh percobaan masuk yang salah untuk nama yang ada dan yang tidak ada, "
+        "dari dekat server, sebelum mengubah apa pun.",
+    },
+    "mit.enumeration.short_reset": {
+        "en": "Until the fix, limit how many resets one address may ask for, and put the "
+        "form behind a challenge where it is asked often: each answer tells the asker "
+        "whether a name is an account.",
+        "id": "Sampai diperbaiki, batasi jumlah permintaan pengaturan ulang dari satu "
+        "alamat, dan beri tantangan pada formulir bila sering diminta: setiap jawaban "
+        "memberi tahu peminta apakah sebuah nama adalah akun.",
+    },
+    "mit.enumeration.permanent": {
+        "en": "Give every failure the same answer — the same status, the same page or "
+        "redirect, the same words (“wrong user name or password”; “if that account exists, "
+        "a mail was sent”) — and say the rest only to the account's owner, by mail. Take "
+        "the same time too: hash a password even when no account matched (against a fixed "
+        "dummy hash), and send mail from a queue, not while the request waits. Check the "
+        "registration form and the '{field}' field of every other form the same way.",
+        "id": "Beri setiap kegagalan jawaban yang sama — status yang sama, halaman atau "
+        "pengalihan yang sama, kata-kata yang sama (“nama pengguna atau kata sandi salah”; "
+        "“jika akun itu ada, surel telah dikirim”) — dan sampaikan sisanya hanya kepada "
+        "pemilik akun, lewat surel. Samakan juga waktunya: hitung hash kata sandi meskipun "
+        "tidak ada akun yang cocok (terhadap hash tiruan yang tetap), dan kirim surel dari "
+        "antrean, bukan saat permintaan menunggu. Periksa formulir pendaftaran dan kolom "
+        "'{field}' pada setiap formulir lain dengan cara yang sama.",
+    },
+    "mit.enumeration.action": {
+        "en": "Make the answer to a failed sign-in or reset the same for every name.",
+        "id": "Samakan jawaban atas kegagalan masuk atau pengaturan ulang untuk setiap nama.",
+    },
+    "mit.enumeration.expect": {
+        "en": "Sent once for a name that exists and once for one that does not: the same "
+        "status, the same text and about the same time.",
+        "id": "Dikirim sekali untuk nama yang ada dan sekali untuk yang tidak ada: status "
+        "yang sama, teks yang sama, dan waktu yang kira-kira sama.",
+    },
+    "mit.codelimit.title": {
+        "en": "Check the one-time code, and end the login after a few wrong ones",
+        "id": "Periksa kode sekali pakai, dan akhiri proses masuk setelah beberapa kali salah",
+    },
+    "mit.codelimit.short_unlimited": {
+        "en": "Until the fix, limit requests to the code step per session and per address "
+        "at the proxy, and alert on logins that send more than a handful of codes.",
+        "id": "Sampai diperbaiki, batasi permintaan ke langkah kode per sesi dan per alamat "
+        "di proxy, dan beri peringatan untuk proses masuk yang mengirim lebih dari beberapa "
+        "kode.",
+    },
+    "mit.codelimit.short_unchecked": {
+        "en": "The second factor is not protecting these accounts now: treat the password "
+        "as their only protection until the code is verified on the server.",
+        "id": "Faktor kedua saat ini tidak melindungi akun-akun ini: anggap kata sandi "
+        "sebagai satu-satunya perlindungan sampai kode diverifikasi di server.",
+    },
+    "mit.codelimit.permanent": {
+        "en": "Verify the code on the server, against the account's own secret, and count "
+        "the wrong ones with the half-signed-in session: after three to five, end that "
+        "login so the password must be given again. Count failed logins per account as "
+        "well, and slow the account down after a few — ending one login is no limit if "
+        "the next begins at once. Take a code only once, and only within its own time "
+        "window and the one before.",
+        "id": "Verifikasi kode di server, terhadap rahasia milik akun itu sendiri, dan "
+        "hitung kode yang salah pada sesi yang baru setengah masuk: setelah tiga sampai "
+        "lima, akhiri proses masuk itu agar kata sandi harus diberikan lagi. Hitung juga "
+        "proses masuk yang gagal per akun, dan perlambat akun setelah beberapa kali — "
+        "mengakhiri satu proses masuk bukanlah batas bila yang berikutnya langsung dimulai. "
+        "Terima sebuah kode hanya sekali, dan hanya dalam jendela waktunya sendiri serta "
+        "yang sebelumnya.",
+    },
+    "mit.codelimit.action": {
+        "en": "Verify one-time codes server-side and limit wrong attempts per login and "
+        "per account.",
+        "id": "Verifikasi kode sekali pakai di sisi server dan batasi percobaan salah per "
+        "proses masuk dan per akun.",
+    },
+    "mit.codelimit.expect": {
+        "en": "Sent six times in one login: refused each time, and by the sixth the login "
+        "has ended (a redirect to the sign-in, or 429).",
+        "id": "Dikirim enam kali dalam satu proses masuk: ditolak setiap kali, dan pada "
+        "kali keenam proses masuk telah berakhir (pengalihan ke halaman masuk, atau 429).",
     },
     "mit.token.title": {
         "en": "Sign session tokens with a secret of your own, and let them expire",
@@ -1254,5 +1579,346 @@ STRINGS: dict[str, dict[str, str]] = {
         "id": "curl gagal dengan galat protokol atau handshake (kode keluar 35). curl yang "
         "dibangun tanpa TLS {version} gagal karena alasannya sendiri dan tidak membuktikan "
         "apa pun; gunakan Retest dalam hal itu.",
+    },
+    # ── An iOS app, from its IPA (app/ipa/analyzer.py): one block per rule ────
+    "mit.ios.domain": {"en": "the domain", "id": "domain tersebut"},
+    "mit.ios_ats_arbitrary_loads.title": {
+        "en": "Switch App Transport Security back on",
+        "id": "Aktifkan kembali App Transport Security",
+    },
+    "mit.ios_ats_arbitrary_loads.short": {
+        "en": "Until the next build, make sure every address the app calls answers on HTTPS "
+        "with TLS 1.2 or later, so that nothing depends on the exception.",
+        "id": "Sampai build berikutnya, pastikan setiap alamat yang dipanggil aplikasi "
+        "menjawab lewat HTTPS dengan TLS 1.2 atau lebih baru, agar tidak ada yang bergantung "
+        "pada pengecualian itu.",
+    },
+    "mit.ios_ats_arbitrary_loads.permanent": {
+        "en": "Remove NSAllowsArbitraryLoads from NSAppTransportSecurity in Info.plist. Where "
+        "one server cannot do HTTPS yet, name that domain alone under NSExceptionDomains, and "
+        "plan its removal.",
+        "id": "Hapus NSAllowsArbitraryLoads dari NSAppTransportSecurity di Info.plist. Jika "
+        "satu server belum dapat memakai HTTPS, sebutkan domain itu saja di bawah "
+        "NSExceptionDomains, dan rencanakan penghapusannya.",
+    },
+    "mit.ios_ats_arbitrary_loads.action": {
+        "en": "Remove NSAllowsArbitraryLoads from Info.plist",
+        "id": "Hapus NSAllowsArbitraryLoads dari Info.plist",
+    },
+    "mit.ios_ats_arbitrary_loads.expect": {
+        "en": "No NSAllowsArbitraryLoads key, or the key set to false.",
+        "id": "Tidak ada kunci NSAllowsArbitraryLoads, atau kunci bernilai false.",
+    },
+    "mit.ios_ats_web_content.title": {
+        "en": "Stop web views from loading over cleartext HTTP",
+        "id": "Hentikan web view memuat lewat HTTP tanpa enkripsi",
+    },
+    "mit.ios_ats_web_content.short": {
+        "en": "Until the next build, check that every page the app's web views open is "
+        "served over HTTPS.",
+        "id": "Sampai build berikutnya, periksa bahwa setiap halaman yang dibuka web view "
+        "aplikasi disajikan lewat HTTPS.",
+    },
+    "mit.ios_ats_web_content.permanent": {
+        "en": "Remove NSAllowsArbitraryLoadsInWebContent from Info.plist. Open pages the app "
+        "does not control in SFSafariViewController rather than in the app's own web view.",
+        "id": "Hapus NSAllowsArbitraryLoadsInWebContent dari Info.plist. Buka halaman yang "
+        "tidak dikendalikan aplikasi di SFSafariViewController, bukan di web view aplikasi.",
+    },
+    "mit.ios_ats_web_content.action": {
+        "en": "Remove NSAllowsArbitraryLoadsInWebContent from Info.plist",
+        "id": "Hapus NSAllowsArbitraryLoadsInWebContent dari Info.plist",
+    },
+    "mit.ios_ats_web_content.expect": {
+        "en": "No NSAllowsArbitraryLoadsInWebContent key, or the key set to false.",
+        "id": "Tidak ada kunci NSAllowsArbitraryLoadsInWebContent, atau kunci bernilai false.",
+    },
+    "mit.ios_ats_exception.title": {
+        "en": "Serve {name} over HTTPS and remove its cleartext exception",
+        "id": "Sajikan {name} lewat HTTPS dan hapus pengecualian cleartext-nya",
+    },
+    "mit.ios_ats_exception.short": {
+        "en": "Until the fix, treat everything the app sends to and takes from this domain "
+        "as readable and changeable on the network: send no credentials or personal data "
+        "there.",
+        "id": "Sampai diperbaiki, anggap semua yang dikirim aplikasi ke dan diterima dari "
+        "domain ini dapat dibaca dan diubah di jaringan: jangan kirim kredensial atau data "
+        "pribadi ke sana.",
+    },
+    "mit.ios_ats_exception.permanent": {
+        "en": "Give the server a valid certificate, call it by https://, and remove the "
+        "domain's NSExceptionAllowsInsecureHTTPLoads entry from Info.plist.",
+        "id": "Beri server sertifikat yang sah, panggil dengan https://, dan hapus entri "
+        "NSExceptionAllowsInsecureHTTPLoads domain itu dari Info.plist.",
+    },
+    "mit.ios_ats_exception.action": {
+        "en": "Remove the cleartext exception for {name}",
+        "id": "Hapus pengecualian cleartext untuk {name}",
+    },
+    "mit.ios_ats_exception.expect": {
+        "en": "No NSExceptionAllowsInsecureHTTPLoads under this domain.",
+        "id": "Tidak ada NSExceptionAllowsInsecureHTTPLoads di bawah domain ini.",
+    },
+    "mit.ios_ats_min_tls.title": {
+        "en": "Require TLS 1.2 or later for {name}",
+        "id": "Wajibkan TLS 1.2 atau lebih baru untuk {name}",
+    },
+    "mit.ios_ats_min_tls.short": {
+        "en": "Until the fix, find out whether the server already offers TLS 1.2: if it "
+        "does, the exception is no longer needed and only widens what the app accepts.",
+        "id": "Sampai diperbaiki, cari tahu apakah server sudah menawarkan TLS 1.2: jika "
+        "sudah, pengecualian itu tidak lagi diperlukan dan hanya memperluas apa yang diterima "
+        "aplikasi.",
+    },
+    "mit.ios_ats_min_tls.permanent": {
+        "en": "Enable TLS 1.2 or 1.3 on the server and remove the domain's "
+        "NSExceptionMinimumTLSVersion entry from Info.plist.",
+        "id": "Aktifkan TLS 1.2 atau 1.3 di server dan hapus entri "
+        "NSExceptionMinimumTLSVersion domain itu dari Info.plist.",
+    },
+    "mit.ios_ats_min_tls.action": {
+        "en": "Remove the old-TLS exception for {name}",
+        "id": "Hapus pengecualian TLS lama untuk {name}",
+    },
+    "mit.ios_ats_min_tls.expect": {
+        "en": "No NSExceptionMinimumTLSVersion under this domain, or TLSv1.2 or later.",
+        "id": "Tidak ada NSExceptionMinimumTLSVersion di bawah domain ini, atau TLSv1.2 ke atas.",
+    },
+    "mit.ios_url_scheme.title": {
+        "en": "Treat what arrives through the app's URL scheme as untrusted",
+        "id": "Perlakukan apa yang datang lewat skema URL aplikasi sebagai tidak tepercaya",
+    },
+    "mit.ios_url_scheme.short": {
+        "en": "Until the fix, list what each link the scheme opens can do. A link must not "
+        "start a payment, change a setting or carry a credential without the user confirming "
+        "it in the app.",
+        "id": "Sampai diperbaiki, daftarkan apa yang dapat dilakukan setiap tautan yang "
+        "dibuka skema itu. Tautan tidak boleh memulai pembayaran, mengubah pengaturan, atau "
+        "membawa kredensial tanpa konfirmasi pengguna di dalam aplikasi.",
+    },
+    "mit.ios_url_scheme.permanent": {
+        "en": "Use Universal Links (associated domains) for links that carry anything "
+        "sensitive: only the owner of the domain can claim them. Validate every parameter "
+        "of the links the custom scheme still takes, and never return a login code or a "
+        "token through it.",
+        "id": "Gunakan Universal Links (associated domains) untuk tautan yang membawa hal "
+        "sensitif: hanya pemilik domain yang dapat mengklaimnya. Validasi setiap parameter "
+        "tautan yang masih diterima skema kustom, dan jangan pernah mengembalikan kode masuk "
+        "atau token melaluinya.",
+    },
+    "mit.ios_url_scheme.action": {
+        "en": "Move sensitive links to Universal Links and validate the rest",
+        "id": "Pindahkan tautan sensitif ke Universal Links dan validasi sisanya",
+    },
+    "mit.ios_url_scheme.expect": {
+        "en": "The schemes the app declares: each one is handled with its input validated.",
+        "id": "Skema yang dideklarasikan aplikasi: masing-masing ditangani dengan masukan "
+        "yang divalidasi.",
+    },
+    "mit.ios_file_sharing.title": {
+        "en": "Keep only what the user may take out in the shared Documents folder",
+        "id": "Simpan hanya apa yang boleh diambil pengguna di folder Documents bersama",
+    },
+    "mit.ios_file_sharing.short": {
+        "en": "Until the next build, look at what the app writes to Documents on a test "
+        "device: a database, a log or a token there can be copied off the phone.",
+        "id": "Sampai build berikutnya, lihat apa yang ditulis aplikasi ke Documents pada "
+        "perangkat uji: basis data, log, atau token di sana dapat disalin dari ponsel.",
+    },
+    "mit.ios_file_sharing.permanent": {
+        "en": "Remove UIFileSharingEnabled and LSSupportsOpeningDocumentsInPlace unless the "
+        "app is meant to share files. Keep everything else under Library/Application "
+        "Support with a data-protection class, and credentials in the Keychain.",
+        "id": "Hapus UIFileSharingEnabled dan LSSupportsOpeningDocumentsInPlace kecuali "
+        "aplikasi memang untuk berbagi berkas. Simpan yang lain di Library/Application "
+        "Support dengan kelas perlindungan data, dan kredensial di Keychain.",
+    },
+    "mit.ios_file_sharing.action": {
+        "en": "Switch file sharing off, or move private files out of Documents",
+        "id": "Matikan berbagi berkas, atau pindahkan berkas privat dari Documents",
+    },
+    "mit.ios_file_sharing.expect": {
+        "en": "Neither key is present, or both are false.",
+        "id": "Kedua kunci tidak ada, atau keduanya bernilai false.",
+    },
+    "mit.ios_min_os.title": {
+        "en": "Raise the oldest iOS version the app runs on",
+        "id": "Naikkan versi iOS tertua yang dapat menjalankan aplikasi",
+    },
+    "mit.ios_min_os.short": {
+        "en": "Until the next build, find out from the app's own statistics how many users "
+        "are on the old versions: that is the number raising the minimum would affect.",
+        "id": "Sampai build berikutnya, cari tahu dari statistik aplikasi berapa pengguna "
+        "yang memakai versi lama: itulah jumlah yang terdampak bila minimum dinaikkan.",
+    },
+    "mit.ios_min_os.permanent": {
+        "en": "Set the deployment target (MinimumOSVersion) to a version Apple still gives "
+        "security updates. A device that cannot be updated keeps flaws the app cannot "
+        "work around.",
+        "id": "Atur deployment target (MinimumOSVersion) ke versi yang masih diberi "
+        "pembaruan keamanan oleh Apple. Perangkat yang tidak dapat diperbarui menyimpan "
+        "celah yang tidak dapat diatasi aplikasi.",
+    },
+    "mit.ios_min_os.action": {
+        "en": "Raise the deployment target to a supported iOS version",
+        "id": "Naikkan deployment target ke versi iOS yang masih didukung",
+    },
+    "mit.ios_min_os.expect": {
+        "en": "A MinimumOSVersion that Apple still updates.",
+        "id": "MinimumOSVersion yang masih diperbarui Apple.",
+    },
+    "mit.ios_get_task_allow.title": {
+        "en": "Ship a build that cannot be debugged",
+        "id": "Rilis build yang tidak dapat di-debug",
+    },
+    "mit.ios_get_task_allow.short": {
+        "en": "Check which build this is. A development build under test is expected to "
+        "carry get-task-allow; the build handed to users or to a store must not.",
+        "id": "Periksa build mana ini. Build pengembangan yang sedang diuji wajar membawa "
+        "get-task-allow; build yang diserahkan ke pengguna atau ke toko tidak boleh.",
+    },
+    "mit.ios_get_task_allow.permanent": {
+        "en": "Archive and export the release with a distribution profile (App Store, ad "
+        "hoc or enterprise): Xcode then signs it without get-task-allow. Have the release "
+        "pipeline refuse a build that carries it.",
+        "id": "Arsipkan dan ekspor rilis dengan profil distribusi (App Store, ad hoc, atau "
+        "enterprise): Xcode lalu menandatanganinya tanpa get-task-allow. Buat pipeline rilis "
+        "menolak build yang membawanya.",
+    },
+    "mit.ios_get_task_allow.action": {
+        "en": "Sign the release with a distribution profile",
+        "id": "Tanda tangani rilis dengan profil distribusi",
+    },
+    "mit.ios_get_task_allow.expect": {
+        "en": "No get-task-allow entitlement, or the entitlement set to false.",
+        "id": "Tidak ada entitlement get-task-allow, atau entitlement bernilai false.",
+    },
+    "mit.ios_development_profile.title": {
+        "en": "Test the build that users get, not a development build",
+        "id": "Uji build yang diterima pengguna, bukan build pengembangan",
+    },
+    "mit.ios_development_profile.short": {
+        "en": "Read this analysis as one of a development build: what it says about "
+        "signing and debugging may not hold for the release.",
+        "id": "Baca analisis ini sebagai analisis build pengembangan: apa yang dikatakannya "
+        "tentang penandatanganan dan debugging mungkin tidak berlaku untuk rilis.",
+    },
+    "mit.ios_development_profile.permanent": {
+        "en": "Export the release build with its distribution profile and upload that one "
+        "for analysis, so that what is assessed is what is shipped.",
+        "id": "Ekspor build rilis dengan profil distribusinya dan unggah build itu untuk "
+        "dianalisis, agar yang dinilai adalah yang dirilis.",
+    },
+    "mit.ios_development_profile.action": {
+        "en": "Upload the release build for analysis",
+        "id": "Unggah build rilis untuk dianalisis",
+    },
+    "mit.ios_development_profile.expect": {
+        "en": "A distribution profile: no ProvisionedDevices list with get-task-allow.",
+        "id": "Profil distribusi: tidak ada daftar ProvisionedDevices dengan get-task-allow.",
+    },
+    "mit.ios_not_pie.title": {
+        "en": "Build the executable as position-independent code",
+        "id": "Bangun executable sebagai kode yang tidak bergantung posisi",
+    },
+    "mit.ios_not_pie.short": {
+        "en": "There is nothing to do on a device. Plan the rebuild: without PIE the code "
+        "loads at the same address every time, which makes a memory-corruption flaw far "
+        "easier to exploit.",
+        "id": "Tidak ada yang dapat dilakukan di perangkat. Rencanakan build ulang: tanpa "
+        "PIE kode dimuat di alamat yang sama setiap kali, sehingga celah korupsi memori "
+        "jauh lebih mudah dieksploitasi.",
+    },
+    "mit.ios_not_pie.permanent": {
+        "en": "Set Generate Position-Dependent Executable to No (the default) for the "
+        "target and remove -no_pie from Other Linker Flags, then rebuild.",
+        "id": "Atur Generate Position-Dependent Executable ke No (bawaan) untuk target dan "
+        "hapus -no_pie dari Other Linker Flags, lalu bangun ulang.",
+    },
+    "mit.ios_not_pie.action": {
+        "en": "Rebuild without -no_pie",
+        "id": "Bangun ulang tanpa -no_pie",
+    },
+    "mit.ios_not_pie.expect": {
+        "en": "PIE among the flags of the Mach-O header.",
+        "id": "PIE ada di antara flag header Mach-O.",
+    },
+    "mit.ios_stack_execution.title": {
+        "en": "Build the executable without an executable stack",
+        "id": "Bangun executable tanpa stack yang dapat dieksekusi",
+    },
+    "mit.ios_stack_execution.short": {
+        "en": "There is nothing to do on a device. Plan the rebuild: an executable stack "
+        "lets data an attacker placed there run as code.",
+        "id": "Tidak ada yang dapat dilakukan di perangkat. Rencanakan build ulang: stack "
+        "yang dapat dieksekusi membuat data yang ditaruh penyerang di sana berjalan sebagai "
+        "kode.",
+    },
+    "mit.ios_stack_execution.permanent": {
+        "en": "Remove -allow_stack_execute from Other Linker Flags and rebuild.",
+        "id": "Hapus -allow_stack_execute dari Other Linker Flags dan bangun ulang.",
+    },
+    "mit.ios_stack_execution.action": {
+        "en": "Rebuild without -allow_stack_execute",
+        "id": "Bangun ulang tanpa -allow_stack_execute",
+    },
+    "mit.ios_stack_execution.expect": {
+        "en": "No ALLOW_STACK_EXECUTION among the flags of the Mach-O header.",
+        "id": "Tidak ada ALLOW_STACK_EXECUTION di antara flag header Mach-O.",
+    },
+    "mit.ios_no_stack_canary.title": {
+        "en": "Build the executable with stack protection",
+        "id": "Bangun executable dengan perlindungan stack",
+    },
+    "mit.ios_no_stack_canary.short": {
+        "en": "There is nothing to do on a device. An app written wholly in Swift may have "
+        "no C or Objective-C code that needs the check: confirm which this is before "
+        "planning work.",
+        "id": "Tidak ada yang dapat dilakukan di perangkat. Aplikasi yang seluruhnya ditulis "
+        "dalam Swift mungkin tidak punya kode C atau Objective-C yang memerlukan pemeriksaan "
+        "ini: pastikan dulu sebelum merencanakan pekerjaan.",
+    },
+    "mit.ios_no_stack_canary.permanent": {
+        "en": "Compile the C, C++ and Objective-C sources with -fstack-protector-strong "
+        "(Xcode's default; look for -fno-stack-protector in Other C Flags) and rebuild.",
+        "id": "Kompilasi sumber C, C++, dan Objective-C dengan -fstack-protector-strong "
+        "(bawaan Xcode; cari -fno-stack-protector di Other C Flags) dan bangun ulang.",
+    },
+    "mit.ios_no_stack_canary.action": {
+        "en": "Rebuild with -fstack-protector-strong",
+        "id": "Bangun ulang dengan -fstack-protector-strong",
+    },
+    "mit.ios_no_stack_canary.expect": {
+        "en": "___stack_chk_fail and ___stack_chk_guard among the imported symbols.",
+        "id": "___stack_chk_fail dan ___stack_chk_guard ada di antara simbol yang diimpor.",
+    },
+    "mit.ios_secret.title": {
+        "en": "Revoke the credential shipped in the app and stop shipping it",
+        "id": "Cabut kredensial yang ikut dalam aplikasi dan berhenti menyertakannya",
+    },
+    "mit.ios_secret.short": {
+        "en": "Revoke or rotate the credential now: everyone who has the app has it, and a "
+        "new build does not take it back from builds already installed. Then look in the "
+        "service's logs for use that was not the app's.",
+        "id": "Cabut atau ganti kredensial itu sekarang: setiap orang yang memiliki aplikasi "
+        "memilikinya, dan build baru tidak menariknya kembali dari build yang sudah "
+        "terpasang. Lalu periksa log layanan untuk pemakaian yang bukan dari aplikasi.",
+    },
+    "mit.ios_secret.permanent": {
+        "en": "Keep the credential on a server the app calls with the user's own session, "
+        "and let that server call the service. A key that must be in the app is to be one "
+        "that is safe to publish: restricted to the bundle id and to what the app needs.",
+        "id": "Simpan kredensial di server yang dipanggil aplikasi dengan sesi pengguna "
+        "sendiri, dan biarkan server itu memanggil layanan. Kunci yang harus ada di aplikasi "
+        "haruslah kunci yang aman dipublikasikan: dibatasi pada bundle id dan pada apa yang "
+        "diperlukan aplikasi.",
+    },
+    "mit.ios_secret.action": {
+        "en": "Revoke the credential and move it to the server",
+        "id": "Cabut kredensial dan pindahkan ke server",
+    },
+    "mit.ios_secret.expect": {
+        "en": "No match: the credential is no longer in the bundle.",
+        "id": "Tidak ada yang cocok: kredensial tidak lagi ada di bundle.",
     },
 }

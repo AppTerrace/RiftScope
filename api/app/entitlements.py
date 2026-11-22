@@ -595,6 +595,7 @@ ALWAYS_ON: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/pentests/{pentest_id}/close"),
         # Removing credentials never needs the edition (as clearing a target's).
         ("DELETE", "/targets/{target_id}/identities/{identity_id}"),
+        ("DELETE", "/flows/{flow_id}"),
         ("DELETE", "/notifications/channels/{channel_id}"),
         ("POST", "/system/license"),
         ("POST", "/system/license/activate-online"),

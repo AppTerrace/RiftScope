@@ -128,12 +128,22 @@ LOGIN_REQUESTS_PER_FORM = 2 * (len(DEFAULT_CREDENTIALS) + 3)
 UPLOAD_KINDS = 5
 UPLOAD_REQUESTS_PER_FORM = UPLOAD_KINDS * (1 + MAX_UPLOAD_LOOKUPS)
 
+# What the tests of the target's own sign-in send at most in one run
+# (app/scanning/signin_tests.py, ``REQUEST_BOUND``; a test holds the two equal):
+# wrong passwords for a name that does not exist and for one that does, the
+# sign-in that follows, wrong one-time codes, and the reset form.
+SIGN_IN_TEST_REQUESTS = 48
+SIGN_IN_WRONG_PASSWORDS = 3
+SIGN_IN_WRONG_CODES = 10
+
 # The most each class sends in one run, beyond the one read of each page the
 # classes share (:func:`page_reads`). The planner's estimate adds these up.
 RUN_BOUND: dict[DestructiveClass, int] = {
     DestructiveClass.ACTIVE_SQL_INJECTION: MAX_POINTS_PER_RUN * SQL_REQUESTS_PER_POINT,
     DestructiveClass.COMMAND_INJECTION: MAX_POINTS_PER_RUN * COMMAND_REQUESTS_PER_POINT,
-    DestructiveClass.BRUTE_FORCE: len(LOGIN_PATHS) + MAX_LOGIN_FORMS * LOGIN_REQUESTS_PER_FORM,
+    DestructiveClass.BRUTE_FORCE: (
+        len(LOGIN_PATHS) + MAX_LOGIN_FORMS * LOGIN_REQUESTS_PER_FORM + SIGN_IN_TEST_REQUESTS
+    ),
     DestructiveClass.FILE_UPLOAD_ABUSE: MAX_UPLOAD_FORMS * UPLOAD_REQUESTS_PER_FORM,
 }
 
@@ -153,7 +163,14 @@ EFFECTS: dict[DestructiveClass, str] = {
     DestructiveClass.BRUTE_FORCE: (
         f"a login is sent up to {len(DEFAULT_CREDENTIALS) + 2} wrong sign-ins, "
         f"{sum(1 for user, _ in DEFAULT_CREDENTIALS if user == 'admin')} of them for the user "
-        "name admin: an account that locks after a few may be locked"
+        "name admin: an account that locks after a few may be locked. Where the scan signs "
+        f"in with a form: the target's own sign-in is also sent {SIGN_IN_WRONG_PASSWORDS} "
+        f"wrong passwords for a user name that does not exist and {SIGN_IN_WRONG_PASSWORDS} "
+        "for an account of the target, turn about, to see whether it tells them apart — and "
+        "that account is then signed in once, properly: AN ACCOUNT THAT LOCKS AFTER "
+        f"{SIGN_IN_WRONG_PASSWORDS} WRONG PASSWORDS IS LOCKED, and the run says so. Where a "
+        "login asks for a one-time code on a step of its own, a second session of that "
+        f"account is sent up to {SIGN_IN_WRONG_CODES} wrong codes and then the right one"
     ),
     DestructiveClass.FILE_UPLOAD_ABUSE: (
         f"up to {UPLOAD_KINDS} small files per upload form are left on the target, named "
@@ -1009,11 +1026,14 @@ def _attempt(
 
 
 def _own_names(client: ScopedHttpClient) -> set[str]:
-    """What the scan itself signs in with: not guessed at, so that the scan's
-    own account is not the one that gets locked."""
+    """What the run's accounts sign in with: not guessed at, so that an
+    account the run needs is not the one that gets locked — the scan's own,
+    and each further account, whether it signs in with a form or a browser."""
     spec = getattr(getattr(client, "auth", None), "spec", None)
     fields = getattr(spec, "login_fields", None) or {}
-    return {str(v).lower() for v in fields.values() if v}
+    names = {str(v).lower() for v in fields.values() if v}
+    held = getattr(client, "account_names", None)
+    return names | (held() if callable(held) else set())
 
 
 def check_brute_force(client: ScopedHttpClient, base_url: str) -> Iterator[RawFinding]:

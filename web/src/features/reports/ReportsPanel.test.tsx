@@ -63,6 +63,24 @@ describe("ReportsPanel", () => {
     expect(screen.queryByRole("radio", { name: /History/ })).not.toBeInTheDocument();
   });
 
+  it("offers the audit pack to whoever may generate reports and read the audit log", async () => {
+    renderPanel(["reports:read", "reports:generate", "audit:read"]);
+    expect(await screen.findByRole("link", { name: "Audit pack" })).toHaveAttribute(
+      "href",
+      "/api/projects/p1/audit-pack.zip?lang=en",
+    );
+    expect(screen.getByRole("link", { name: "Audit pack in Bahasa Indonesia" })).toHaveAttribute(
+      "href",
+      "/api/projects/p1/audit-pack.zip?lang=id",
+    );
+  });
+
+  it("does not offer the audit pack without the permission to read the audit log", async () => {
+    renderPanel(["reports:read", "reports:generate"]);
+    expect(await screen.findByRole("button", { name: /Generate/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Audit pack" })).not.toBeInTheDocument();
+  });
+
   it("lets a read-only role download but not generate", async () => {
     renderPanel(["reports:read"]);
     expect(await screen.findByRole("link", { name: /Download riftscope-acme/ })).toBeInTheDocument();

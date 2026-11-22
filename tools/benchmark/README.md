@@ -1,0 +1,112 @@
+# Benchmark
+
+RiftScope run against applications that are vulnerable on purpose, and its
+findings held against a list of what each application is known to have. The
+result is `docs/benchmark/scorecard.md`.
+
+## Run it
+
+It needs Docker, and a RiftScope to run. `stack.sh` starts one from this
+checkout (PostgreSQL on localhost, `uv`); the stack `compose.yaml` makes
+serves as well.
+
+```bash
+tools/benchmark/stack.sh start
+```
+
+```bash
+cd api && uv run python ../tools/benchmark/run.py --password 'Benchmark-admin-2026' --start
+```
+
+```bash
+tools/benchmark/stack.sh stop
+```
+
+`run.py` starts each target's containers, runs a pentest of it, writes
+`history/<date>.json` and the scorecard, and exits non-zero where the run is
+worse than `baseline.json`. Useful beside that:
+
+| Option | What |
+|---|---|
+| `--only NAME` | one target (may be given again); the others' stored results of the day are kept |
+| `--mirror HOST` | pull Docker Hub's images through a mirror (`mirror.gcr.io`) where Docker Hub refuses |
+| `--address NAME=URL` | where RiftScope reaches a target, when it does not run on this host |
+| `--score-only FILE` | score a stored run again, after an answer key or a judgement changed |
+| `--jobs N` | scan N targets at the same time (RiftScope runs two scans at once by default) |
+| `--accept` | make this run the baseline |
+
+Where ZAP and Chromium are installed (`RS_ZAP_PATH`, `RS_CHROMIUM_PATH`),
+RiftScope uses them, and the scorecard says which engine found what.
+
+## What it does to RiftScope, and what it does not
+
+Nothing a customer cannot do. `riftscope.py` signs in, uploads a Rules of
+Engagement written for the benchmark's own containers, verifies each target
+by a letter that a second user approves, sets its login and further accounts,
+hands over the API description the application itself serves, and runs a
+pentest: a reconnaissance, then every family of `app/scanning/families.py`
+that can run, each round planned and approved, until none is left. Both keys
+of the destructive authorization are set: the containers are thrown away.
+
+No gate is bypassed and no row is written around the API. The one thing a
+production install would not have is the license: `stack.sh` installs an
+Enterprise license signed with the development vendor key, which an instance
+trusts only when started with `RS_TRUST_DEV_VENDOR_KEY=true`.
+
+Everything a scan sends goes to containers on this host, their ports
+published on loopback only.
+
+## The targets
+
+| Target | What | Hardened twin |
+|---|---|---|
+| `vampi` | VAmPI, a REST API with an OpenAPI description | `vampi-hardened` (`vulnerable=0`) |
+| `dvwa` | DVWA at security level low, a server-rendered PHP application | `dvwa-hardened` (level impossible) |
+| `juice-shop` | OWASP Juice Shop, a single-page application over a REST API | none |
+
+Each is a file under `targets/`, its image pinned by digest: an answer key is
+about one build of an application.
+
+## The answer keys
+
+`truth/<application>.yaml` lists what the application is known to have. The
+list is the application's own — VAmPI's README, DVWA's menu, the 118
+challenges Juice Shop serves at `/api/Challenges` — and each entry says where
+its claim comes from. Each weakness was tried by hand on the pinned image, and
+the entry says what was seen.
+
+- A weakness has a class (`cwe`: every CWE a correct finding of it may carry),
+  a place (`endpoint`, `param`: patterns; `says`, a pattern the finding's
+  title must hold, where two weaknesses share a class and a place) and a
+  `reach`: `scan` where an
+  automated scan can be expected to get to it, `person` where it takes one —
+  with the reason.
+- `in_twin` says the hardened twin still has it.
+- Juice Shop's challenges that are a puzzle, a chain of steps or outside
+  knowledge are listed under `left_to_a_person`, and those the application
+  switches off in a container under `not_counted`. A test holds the key to
+  the application's whole list: every challenge is in it once.
+
+## What counts as what
+
+- **Found**: a finding of the weakness's class at its place.
+- **Missed**: a weakness in reach of a scan with no such finding.
+- **Found beside the list**: a finding that matches no weakness, which a
+  person checked and found true (`adjudicated.yaml`, `verdict: true`).
+- **False report**: a finding a person judged false (`verdict: false`), or —
+  on a hardened twin — a finding of a weakness the twin does not have.
+- **Not judged**: a finding that matches nothing and that nobody has looked
+  at. The run does not pass until each is in an answer key or in
+  `adjudicated.yaml`, with the reason.
+
+## The rule about tuning
+
+The engine is not changed to raise a number here without that being said. A
+change made because of something the benchmark showed goes into `tuning.yaml`
+with its date, and the scorecard prints the list.
+
+## What it cannot say
+
+These applications are made to be broken into; a rate measured here is not a
+rate to expect on a real one. The scorecard's last section says what else it
+does not measure.

@@ -87,6 +87,10 @@ export interface Project {
   allow_private_ips: boolean;
   /** The RoE authorizes a port scan of the targets' hosts. */
   allow_port_scan: boolean;
+  /** A finding the scan's browser witnessed keeps a picture of the page. */
+  keep_screenshots: boolean;
+  /** The compliance frameworks this project is held to (catalog keys). */
+  compliance_frameworks: string[];
   window_open: boolean;
   created_at: string;
 }
@@ -124,6 +128,74 @@ export interface TargetScanSettings {
   extra_headers?: Record<string, string>;
   /** The scanner's requests skip certificate verification for this target. */
   accept_invalid_certificate?: boolean;
+  /** The one password-reset test: the reset form's path, the field the
+   *  account goes in, an account whose mailbox the tester owns. All or none. */
+  reset_url?: string;
+  reset_field?: string;
+  reset_account?: string;
+  /** The reset form is sent as JSON rather than as a form. */
+  reset_json?: boolean;
+}
+
+/** A compliance framework a project can be held to. */
+export interface ComplianceFramework {
+  key: string;
+  label: string;
+  short: string;
+  /** Among the four a project is held to that chose nothing. */
+  default: boolean;
+  controls: number;
+  /** For a regulator's rules: the instruments it was read in. */
+  instruments: { title: string; url: string }[];
+}
+
+/** What a reviewer said the tests of a flow may rest on. */
+export interface FlowMarks {
+  /** Requests of the chain (by index) that must not be left out. */
+  must: number[];
+  /** …that may happen only once. */
+  once: number[];
+  /** Numbers an earlier step settled: a request and one of its fields. */
+  values: { link: number; field: string }[];
+  /** A few words the flow's end shows when it went through. */
+  success: string;
+}
+
+/** One request of a flow's chain, as a person reviews it. */
+export interface FlowLink {
+  index: number;
+  /** e.g. "POST /checkout/pay". */
+  request: string;
+  writes: boolean;
+  fields: {
+    name: string;
+    kind: string;
+    /** "" for a value an earlier answer gives, and for a secret. */
+    value: string;
+    comes_from: string;
+    secret: boolean;
+    number: boolean;
+  }[];
+  status: number;
+  led_to: string;
+}
+
+/** A recorded flow of a target: walked, reviewed, approved, tested. */
+export interface Flow {
+  id: string;
+  target_id: string;
+  name: string;
+  status: "recorded" | "learned" | "approved";
+  recording: { steps: number; starts_at: string; clicks: number; typed_into: string[] };
+  chain: FlowLink[];
+  /** What the last page said when the flow was walked. */
+  shows: string;
+  marks: FlowMarks;
+  tests: { kind: string; title: string; sends: string[]; then_if_not_through: string[] }[];
+  left_out: string[];
+  learned_at: string | null;
+  approved_at: string | null;
+  created_at: string;
 }
 
 export type TargetAuthKind = "none" | "header" | "cookie" | "api_key" | "form" | "browser";
@@ -823,4 +895,35 @@ export interface FindingTrace {
   source_section: string;
   spec_document_id: string;
   spec_filename: string;
+}
+
+/** A request a scan sent and its answer, kept as proof of a finding: masked
+ *  before it was stored, and cut to size. */
+export interface FindingExchange {
+  id: string;
+  scan_id: string | null;
+  role: "proof" | "compared" | "observed" | "retest";
+  /** "" the scan's own session, "anonymous", or another account's label. */
+  who: string;
+  method: string;
+  url: string;
+  request_headers: [string, string][];
+  request_body: string;
+  request_body_bytes: number;
+  request_body_cut: boolean;
+  status: number;
+  response_headers: [string, string][];
+  response_body: string;
+  response_body_bytes: number;
+  response_body_cut: boolean;
+  elapsed_ms: number;
+  note: string;
+  created_at: string;
+  /** The same request as a command to send it again. */
+  curl: string;
+}
+
+export interface FindingProof {
+  exchanges: FindingExchange[];
+  screenshot: { content_type: string; size: number; created_at: string } | null;
 }

@@ -18,6 +18,11 @@ neither renewed nor ended by it:
   - **The token itself**, read offline — nothing is sent for it: a token that
     names no signature, one signed with a secret from a short public list,
     one that carries no expiry.
+  - **A default sign-in**, read off the login the scan was given — nothing is
+    sent for it either: an account that signs in with one of the pairs every
+    attacker tries first, or with its user name as its password. The default
+    sign-ins are never guessed at for the run's own accounts (an account the
+    run needs is not the one that gets locked), so this is where it is said.
 
 "Signed in" is judged by the account's own logged-in check (its address and,
 where one is set, its marker text). Without one, nothing here can tell a
@@ -43,6 +48,7 @@ from urllib.parse import urlsplit
 
 from app.enums import Confidence, Severity
 from app.scanning.access_matrix import Account
+from app.scanning.attacks import DEFAULT_CREDENTIALS
 from app.scanning.auth import MAX_LOGIN_REDIRECTS, AuthError, AuthSession
 from app.scanning.normalize import RawFinding
 from app.scanning.transport import (
@@ -283,6 +289,51 @@ def _token_findings(account: Account, where: str) -> Iterator[RawFinding]:
 # ── what needs a sign-in of its own ──────────────────────────────────────────
 
 
+def _default_sign_in(account: Account, where: str) -> RawFinding | None:
+    """The account signs in with a default pair, by the login it was given."""
+    spec = account.session.spec if account.session is not None else None
+    if spec is None or not spec.username_field or not spec.password_field:
+        return None
+    name = str(spec.login_fields.get(spec.username_field) or "").strip()
+    password = str(spec.login_fields.get(spec.password_field) or "")
+    if not name or not password:
+        return None
+    listed = (name.lower(), password) in DEFAULT_CREDENTIALS
+    if not listed and password.lower() != name.lower():
+        return None
+    how = (
+        "one of the dozen default pairs that are tried first against any login"
+        if listed
+        else "its own user name as its password"
+    )
+    return RawFinding(
+        title="Account signs in with a default password",
+        description=(
+            f"The account '{account.label}' this target was set up with signs in as "
+            f"'{name[:80]}' with {how}. Nothing was sent to learn this: it is read off the "
+            "login the scan was given. If the account exists like this where the application "
+            "is used, whoever tries the obvious is signed in as it. The password is not "
+            "shown here."
+        ),
+        severity=Severity.HIGH,
+        confidence=Confidence.HIGH,
+        cwe="CWE-1392",
+        owasp_category="A07:2021",
+        cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        endpoint=where,
+        param=spec.username_field[:120],
+        evidence=(
+            f"the login of '{account.label}': user name '{name[:80]}', a password that is "
+            + ("on the list of default sign-ins" if listed else "the user name itself")
+        ),
+        remediation=(
+            "Change the password, and look for sign-ins as this account that were not its "
+            "owner's. Make the application refuse the default at first sign-in, and passwords "
+            "that are the user name or on a list of common ones."
+        ),
+    )
+
+
 def _not_renewed(account: Account, fresh: AuthSession, where: str) -> RawFinding | None:
     """The spare session, just signed in: was anything issued by the login?"""
     before, now = fresh.pre_login_cookies, fresh.cookies()
@@ -459,6 +510,9 @@ def check(
         spec = session.spec
         where = _path(spec.login_url or spec.logged_in_url or base_url)
         yield from _token_findings(account, where)
+        default = _default_sign_in(account, where)
+        if default is not None:
+            yield default
     account_or_none = _spare([a for a, _session in signed])
     if account_or_none is None or account_or_none.session is None:
         setup.append(

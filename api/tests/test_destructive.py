@@ -166,13 +166,19 @@ def test_destructive_scan_plans_and_runs_when_authorized(
         # (All but the classes that work on an API's functions: this scan is
         # scoped to none. test_api_attacks.py has the scan that is.)
         planned = set(scan["plan"]["destructive_classes"])
+        # …and the one that runs a recorded flow: this scan was asked for none.
         assert planned == {d.value for d in DestructiveClass} - {
             "api_access_control",
             "api_input_validation",
+            "business_flow",
         }
         notes = [n for n in scan["plan"]["notes"] if n.startswith("Destructive:")]
-        assert len(notes) == 2
+        assert len(notes) == 3
         assert notes[0].startswith("Destructive: 4 authorized attack class(es) — ")
+        # …and of the target's own sign-in: this scan does not sign in, so
+        # there is no account to ask about, and no reset form was named.
+        assert "the target's own sign-in is not tested for telling user names apart" in notes[2]
+        assert "No password-reset form is sent" in notes[2]
         # What whoever approves the plan is told the attacks do to the target.
         assert "they read nothing out of a database and remove nothing" in notes[1]
         assert "whatever sending it does (a comment posted, a message mailed)" in notes[1]

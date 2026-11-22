@@ -180,6 +180,11 @@ def ran_class(scan: Scan, test_class: str) -> bool:
     """Whether ``test_class`` — a check, an engine or a destructive class —
     was part of ``scan``. A destructive class is planned beside the checks
     and runs only in a scan that carries the destructive authorization."""
+    if test_class == DestructiveClass.BUSINESS_FLOW.value and (
+        ((scan.plan or {}).get("flow") or {}).get("mode") != "test"
+    ):
+        # A scan that walked a flow to learn it tested nothing of it.
+        return False
     if test_class in _ATTACKS:
         return bool(scan.destructive) and test_class in (
             (scan.plan or {}).get("destructive_classes") or ()

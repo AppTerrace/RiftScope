@@ -101,6 +101,107 @@ def test_a_login_built_by_script_is_signed_in_to_and_its_token_carried(chromium)
         assert "[REDACTED:credential]" in client.masked(session.bearer_token())
 
 
+def _links(rendered) -> set[str]:
+    from urllib.parse import urlsplit
+
+    return {urlsplit(u).path for u in rendered.links}
+
+
+def _renderer(client: ScopedHttpClient, sso: Sso) -> render.Renderer:
+    browser = render.Renderer(client, sso.url + "/", user_agent="RiftScope-test/1.0")
+    try:
+        browser.start()
+    except render.RenderUnavailable as e:
+        pytest.skip(f"no browser here: {e}")
+    return browser
+
+
+def test_the_scans_browser_is_given_what_the_login_left_in_the_pages_storage(chromium) -> None:
+    """The workspace looks in the page's storage first. A browser that was
+    not handed what the sign-in left there is shown the way to the sign-in,
+    and the crawl finds nothing behind it."""
+    with serving() as sso:
+        client = _client(sso, _spec(sso, "/signin", "/api/me", USER))
+        _prepared(client)
+        session = client.auth
+        token = session.bearer_token()
+        assert session.storage() == {"local": [["token", token]], "session": []}
+        assert "1 entry of the page's storage was kept for the scan's browser" in (
+            session.login_detail
+        )
+        browser = _renderer(client, sso)
+        try:
+            shown = browser.render(f"{sso.url}/app")
+            assert shown is not None and not shown.error
+            assert {"/app/settings", "/app/invoices"} <= _links(shown)
+            assert "/signin" not in _links(shown)
+            # A page that renewed its token keeps the one it has: an entry is
+            # given only where the page holds none.
+            browser.render(f"{sso.url}/storage/renew")
+            again = browser.render(f"{sso.url}/storage/show")
+            assert "/seen/renewed-by-the-page-0123456789/none" in _links(again)
+        finally:
+            browser.close()
+        # What is kept is a session as a cookie is: masked wherever the scan writes.
+        assert token not in client.masked(f"localStorage token={token}")
+        assert token not in " ".join(f"{r.url} {r.reasons}" for r in client.records)
+        # Nothing but GETs after the login's one POST.
+        assert [r for r in sso.requests if r[1] == "POST"] == [("app", "POST", "/api/session")]
+
+
+def test_without_the_storage_the_same_page_is_signed_out(chromium) -> None:
+    """The control: the same browser, the same session, the storage withheld."""
+    with serving() as sso:
+        client = _client(sso, _spec(sso, "/signin", "/api/me", USER))
+        _prepared(client)
+        client.auth._storage = {"local": {}, "session": {}}
+        browser = _renderer(client, sso)
+        try:
+            shown = browser.render(f"{sso.url}/app")
+            assert shown is not None
+            assert "/signin" in _links(shown) and "/app/settings" not in _links(shown)
+        finally:
+            browser.close()
+
+
+def test_a_new_sign_in_replaces_what_the_browser_was_given(chromium) -> None:
+    with serving() as sso:
+        client = _client(sso, _spec(sso, "/signin", "/api/me", USER))
+        _prepared(client)
+        session = client.auth
+        first = session.bearer_token()
+        browser = _renderer(client, sso)
+        try:
+            shown = browser.render(f"{sso.url}/storage/show")
+            assert f"/seen/{first}/none" in _links(shown)
+            # The scan signs in again (its session was lost): a new token.
+            session.login(client._login_send)
+            second = session.bearer_token()
+            assert second != first and session.storage()["local"] == [["token", second]]
+            shown = browser.render(f"{sso.url}/storage/show")
+            assert f"/seen/{second}/none" in _links(shown)
+        finally:
+            browser.close()
+
+
+def test_single_sign_on_leaves_nothing_of_the_other_hosts_storage(chromium) -> None:
+    """The identity provider keeps something in its own page's storage. The
+    login ends on the target's page, and only that page's storage is read."""
+    with serving() as sso:
+        spec = _spec(
+            sso,
+            "/sso/start",
+            "/portal",
+            f"Portal of {USER}",
+            sign_in_hosts=[f"localhost:{sso.idp_port}"],
+        )
+        client = _client(sso, spec)
+        _prepared(client)
+        assert client.auth.verified
+        assert client.auth.storage() == {"local": [], "session": []}
+        assert "storage" not in client.auth.login_detail
+
+
 def test_a_one_time_code_is_typed_where_the_page_asks_for_one(chromium) -> None:
     with serving(Sso(asks_code=True)) as sso:
         spec = _spec(sso, "/signin", "/api/me", USER, totp_field="code")
@@ -216,6 +317,66 @@ def test_what_a_browser_is_given_becomes_the_session_and_nothing_given_is_said()
         session.browser_sign_in = None
         with pytest.raises(AuthError, match="there is none here"):
             session.login(client._login_send)
+
+
+def test_what_a_browser_hands_over_of_storage_is_bounded_and_masked() -> None:
+    from app.scanning import auth
+
+    session = AuthSession(
+        build_auth_spec(
+            kind=TargetAuthKind.BROWSER,
+            config={"login_url": "http://127.0.0.1:9/signin", "username": USER},
+            secret={"password": PASSWORD},
+        ),
+        "http://127.0.0.1:9",
+    )
+    saved = json.dumps(
+        {
+            "access": "eyJhbGciOiJIUzI1NiJ9.e30.abcdefghijklmnop",
+            "user": {"name": "Ada Lovelace", "ids": ["refresh-0123456789abcdef"]},
+        }
+    )
+    session._take_storage(
+        {
+            "local": [
+                ["session", saved],
+                ["theme", "dark"],
+                ["too-long", "x" * (auth.MAX_STORAGE_VALUE + 1)],
+                ["k" * (auth.MAX_STORAGE_KEY + 1), "v"],
+                ["", "no key"],
+                ["not", "a", "pair"],
+                "nor this",
+                [1, 2],
+            ],
+            "session": [[f"s{i}", f"value-{i}"] for i in range(60)],
+            "left": 2,
+            "indexed": 1,
+            "elsewhere": True,
+        }
+    )
+    held = session.storage()
+    assert len(held["local"]) + len(held["session"]) == auth.MAX_STORAGE_ENTRIES
+    assert ["theme", "dark"] in held["local"] and len(held["local"]) == 2
+    # 2 the browser left, the long value, the long key, the empty key, and
+    # the 22 session entries past the fortieth.
+    assert "27 more were over the limits and left" in session.storage_note
+    assert "not the target's own" in session.storage_note
+    assert "IndexedDB" in session.storage_note
+    assert session.storage_version == 1
+    # The whole of it stays under the total, however much is handed over.
+    session._take_storage({"local": [[f"k{i}", "y" * 16000] for i in range(40)]})
+    total = sum(len(k) + len(v) for kind in session._storage.values() for k, v in kind.items())
+    assert total <= auth.MAX_STORAGE_TOTAL + 16000  # (with what the first call kept)
+    # A saved session is masked whole, and each token in it by itself; a
+    # name, a sentence and a word too short to be a session are not.
+    scrub = session.scrubber()
+    assert "eyJhbGciOiJIUzI1NiJ9" not in scrub(
+        "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abcdefghijklmnop"
+    )
+    assert "refresh-0123456789abcdef" not in scrub("id=refresh-0123456789abcdef")
+    assert scrub("Ada Lovelace prefers dark") == "Ada Lovelace prefers dark"
+    assert auth._storage_secrets("two words") == []
+    assert auth._storage_secrets("{not-json") == ["{not-json"]
 
 
 def test_a_sign_in_request_is_vetted_as_the_logins_and_only_while_signing_in() -> None:
