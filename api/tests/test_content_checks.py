@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from app.enums import BASELINE_TEST_CLASSES, ScanIntensity, Severity, TestClass
+from app.enums import BASELINE_TEST_CLASSES, Confidence, ScanIntensity, Severity, TestClass
 from app.rbac import Role
 from app.scanning import checks, markup, wordlists
 from app.scanning.checks import (
@@ -238,6 +238,28 @@ def test_pinned_and_same_origin_resources_are_clean() -> None:
     assert [f.param for f in _run(TestClass.PAGE_CONTENT, other_port)[0]] == [
         "subresource-integrity"
     ]
+
+
+def test_a_form_without_a_token_field_on_a_page_that_sends_one_in_a_header() -> None:
+    form = '<form method="post" action="/repo/star"><button>Star</button></form>'
+    # Nothing on the page says how the form is protected: a lead for a person.
+    found, _ = _run(TestClass.PAGE_CONTENT, _html(form))
+    assert [f.param for f in found] == ["anti-csrf-token"]
+    assert found[0].confidence == Confidence.LOW
+    # The page hands its script a token to send in a header — each of the
+    # usual ways of doing that: nothing is filed for its forms.
+    for elsewhere in (
+        '<meta name="csrf-token" content="t7MIPEj-x1N-rvVdD67F">',
+        "<meta content='t7MIPEj-x1N-rvVdD67F' name=_csrf>",
+        "<script>window.config = {csrfToken: 't7MIPEj-x1N-rvVdD67F'};</script>",
+        "<script>fetch(u, {headers: {'X-CSRF-Token': token()}})</script>",
+        """<body hx-headers='{"x-csrf-token": "t7MIPEj-x1N-rvVdD67F"}'>""",
+    ):
+        assert _run(TestClass.PAGE_CONTENT, _html(elsewhere + form))[0] == [], elsewhere
+    # A word that only looks like one is not a token handed to a script.
+    for not_one in ("<p>Our CSRF token policy</p>", "<script>var csrfToken = '';</script>"):
+        found, _ = _run(TestClass.PAGE_CONTENT, _html(not_one + form))
+        assert [f.param for f in found] == ["anti-csrf-token"], not_one
 
 
 def test_only_html_pages_that_answered_are_read() -> None:
