@@ -167,6 +167,9 @@ class Rendered:
     # (method, url, resource type) of each request the page made and was
     # allowed: its scripts' calls to the application's own API among them.
     requests: list[tuple[str, str, str]] = field(default_factory=list)
+    # (method, url) of each request that would have changed something: the
+    # page's script tried it, and it was not sent.
+    writes: list[tuple[str, str]] = field(default_factory=list)
     # Each control the rendered page shows (render_page.cjs, ``collect``),
     # as the browser read it: what app/scanning/inputs.py makes the input
     # inventory of. Untrusted: the page wrote every word of it.
@@ -824,6 +827,9 @@ class Renderer:
                         str(request.get("type") or ""),
                     )
                 )
+        for request in result.get("writes") or []:
+            if isinstance(request, dict) and isinstance(request.get("url"), str):
+                out.writes.append((str(request.get("method") or "POST").upper(), request["url"]))
         self.stats.pages += 1
         self.stats.failed += bool(out.error)
         self.stats.routes += int(result.get("routes") or 0)

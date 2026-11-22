@@ -439,6 +439,10 @@ class Scan(TimestampMixin, Base):
     # check (``{"path", "text", "sha256"}``): what a person can send to the
     # Function Catalog. NULL when none was found; loaded only when asked.
     found_spec: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    # The calls the scan's browser saw the pages' scripts make to the
+    # application's own API: a recording without its values
+    # (app/scanning/seen_api.py). A person sends them to the Function Catalog.
+    seen_api: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True, deferred=True)
 
     target: Mapped[Target] = relationship(lazy="joined")
 

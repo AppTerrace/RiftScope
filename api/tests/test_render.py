@@ -659,6 +659,15 @@ def test_a_single_page_application_is_crawled_probed_and_heard(
     # Pages nothing in the HTML names: the calls of the application's script.
     assert {"/api/items", "/api/file", "/api/preview", "/api/greet"} <= set(crawl["pages"])
     assert crawl["params"]["/api/file"] == ["name"]
+    # The same calls are kept by their shape, for a person to send to the
+    # Function Catalog — where each waits to be approved, and none is sent.
+    assert crawl["seen_api"] >= 4
+    asked_before = len(spa.requests)
+    r = client.post(f"/api/scans/{scan['id']}/seen-api/import")
+    assert r.status_code == 201, r.text
+    proposed = {(f["method"], f["path"]): f["status"] for f in r.json()["functions"]}
+    assert {("GET", "/api/items"), ("GET", "/api/file")} <= set(proposed)
+    assert set(proposed.values()) == {"pending"} and len(spa.requests) == asked_before
 
     found = {
         (f["cwe"], f["endpoint"], f["param"])

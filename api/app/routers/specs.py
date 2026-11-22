@@ -6,6 +6,7 @@ scoped to the approved functions. Nothing here sends traffic.
 """
 
 import hashlib
+import json
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
@@ -22,6 +23,7 @@ from app.enums import CatalogFunctionStatus, TargetType
 from app.gate import MOBILE_APP_REASON, NETWORK_RANGE_REASON
 from app.models import CatalogFunction, Scan, SpecDocument, Target, User
 from app.rbac import Permission
+from app.scanning import seen_api
 from app.schemas import (
     CatalogApproveIn,
     CatalogFunctionOut,
@@ -43,6 +45,8 @@ Runner = Annotated[User, Depends(require(Permission.SCANS_RUN))]
 
 MAX_BYTES = 15 * 1024 * 1024
 MAX_FUNCTIONS = 1000
+# Where a function is said to come from when a scan's own browser saw it called.
+SEEN_BY_SCAN = "Seen by the scan's browser"
 
 
 def _ingest(
@@ -54,11 +58,18 @@ def _ingest(
     data: bytes,
     request: Request,
     recording: bool = False,
+    *,
+    known: set[tuple[str, str]] | None = None,
+    section: str | None = None,
 ) -> SpecDocument:
     """``recording``: a browser's recording of the target's traffic (a HAR
     file). It is read for the functions it shows — those asked of the
     target's own host — and is not kept: it holds what a person typed, their
-    cookies and what they were answered."""
+    cookies and what they were answered.
+
+    ``known``: the (method, path) of functions that are not to be added
+    again; ``section``: where the functions are said to come from, in place
+    of what the parser says."""
     if target.type == TargetType.MOBILE_APP:
         # A function catalog scopes a Focus scan; a mobile app is never scanned.
         raise HTTPException(status.HTTP_409_CONFLICT, MOBILE_APP_REASON)
@@ -82,6 +93,17 @@ def _ingest(
         fmt, parsed = detect_and_parse(
             filename, content_type, data, host=target.hostname if recording else ""
         )
+        if known is not None:
+            new = [p for p in parsed if (p.method.upper(), p.path) not in known]
+            if parsed and not new:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "The Function Catalog already holds every call this scan's browser saw",
+                )
+            parsed = new
+        if section is not None:
+            for p in parsed:
+                p.source_section = section
         if not parsed and recording:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -246,6 +268,54 @@ def import_found_spec(
     name = str(found.get("path") or "").strip("/").replace("/", "-")[:200] or "openapi"
     filename = name if name.endswith((".json", ".yaml", ".yml")) else f"{name}.json"
     spec = _ingest(db, actor, target, filename, "application/json", found["text"].encode(), request)
+    return spec_detail_out(spec)
+
+
+@router.post(
+    "/scans/{scan_id}/seen-api/import",
+    response_model=SpecDocumentDetailOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[require_feature(Feature.FOCUS)],
+)
+def import_seen_api(
+    scan_id: uuid.UUID, actor: Runner, db: DbSession, request: Request
+) -> SpecDocumentDetailOut:
+    """Send the calls a scan's browser saw the application's scripts make
+    (app/scanning/seen_api.py) to the target's Function Catalog: those the
+    catalog does not hold yet, each waiting for a person's approval like any
+    other function. Nothing is asked of the target, and nothing is tested
+    until a function is approved."""
+    scan = db.get(Scan, scan_id)
+    if scan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Scan not found")
+    target = get_target_or_404(db, actor, scan.target_id)  # scope-checked
+    seen = scan.seen_api
+    if seen is None or not seen_api.count(seen):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This scan's browser saw no call to the application's own API",
+        )
+    known = {
+        (method.upper(), path)
+        for method, path in db.execute(
+            select(CatalogFunction.method, CatalogFunction.path).where(
+                CatalogFunction.target_id == target.id
+            )
+        )
+    }
+    data = json.dumps({"log": seen["log"]}).encode()
+    spec = _ingest(
+        db,
+        actor,
+        target,
+        f"seen-by-scan-{scan.created_at:%Y-%m-%d}.har",
+        "application/json",
+        data,
+        request,
+        True,
+        known=known,
+        section=SEEN_BY_SCAN,
+    )
     return spec_detail_out(spec)
 
 

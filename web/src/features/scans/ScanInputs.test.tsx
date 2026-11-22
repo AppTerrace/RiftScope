@@ -8,7 +8,7 @@ import type { AiProposal } from "@/lib/types_ext";
 import { renderApp, stubApi } from "@/test/harness";
 import { PlanAgainButton } from "./ScanActions";
 import { ScanDetailDialog } from "./ScanDetailDialog";
-import { FoundSpecification, InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
+import { FoundSpecification, SeenApi, InputTestResults, PlannedInputTests, ScanInputs } from "./ScanInputs";
 
 const input = (over: Partial<ScanInput>): ScanInput => ({
   key: over.name ?? "k",
@@ -400,5 +400,33 @@ describe("scan detail · a specification the scan was served", () => {
       <FoundSpecification scan={scanWith({ api_exposure: { available: true, findings: 0, detail: "" } })} />,
     );
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("scan detail · the API calls the scan's browser saw", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const crawl = (seen_api?: number) =>
+    scanWith({ crawl: { available: true, findings: 0, detail: "", ...(seen_api ? { seen_api } : {}) } });
+
+  it("sends them to the Function Catalog, where each waits for approval", async () => {
+    const calls = stubApi((method, path) =>
+      method === "POST" && path === "/scans/s1/seen-api/import" ? { id: "spec2", function_count: 9 } : undefined,
+    );
+    renderApp(<SeenApi scan={crawl(12)} />, { permissions: ["scans:run"] });
+    expect(screen.getByText(/no values/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Send to Function Catalog" }));
+    expect(await screen.findByText(/9 function\(s\) are in the Function Catalog, waiting for approval/)).toBeInTheDocument();
+    expect(calls).toContain("POST /scans/s1/seen-api/import");
+    expect(screen.queryByRole("button", { name: "Send to Function Catalog" })).not.toBeInTheDocument();
+  });
+
+  it("shows nothing for a scan whose browser saw none, and no button to someone who cannot run scans", () => {
+    const { container, unmount } = renderApp(<SeenApi scan={crawl()} />, { permissions: ["scans:run"] });
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+    renderApp(<SeenApi scan={crawl(3)} />, { permissions: ["targets:read"] });
+    expect(screen.getByText(/different call\(s\)/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send to Function Catalog" })).not.toBeInTheDocument();
   });
 });

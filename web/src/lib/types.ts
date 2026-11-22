@@ -422,6 +422,11 @@ export interface Scan {
        *  itself (`GET /scans/{id}/inputs`): this travels with every scan. */
       inputs?: { found: number; http?: number; script?: number; elsewhere?: number };
       inputs_truncated?: boolean;
+      /** The "crawl" entry of a rendering crawl: how many different calls to
+       *  the application's own API the scan's browser saw its scripts make.
+       *  Their shape is kept on the scan (`POST /scans/{id}/seen-api/import`
+       *  sends them to the Function Catalog). */
+      seen_api?: number;
       /** The "input_validation" entry: each test, and how the server answered it. */
       cases?: InputTestCase[];
       /** …and the forms (by path) whose page's own values were sent again after their tests. */

@@ -100,6 +100,7 @@ from app.scanning import (
     netscan,
     nuclei,
     render,
+    seen_api,
     signin_tests,
     target_settings,
     wordlists,
@@ -405,6 +406,10 @@ class ScanOutcome:
     # The description of its own API the target served this run (checks.py,
     # ``found_specs``); None when it served none.
     found_spec: dict | None = None
+    # The calls the scan's browser saw the pages' scripts make to the
+    # application's own API, without their values (app/scanning/seen_api.py);
+    # None for a run whose browser saw none.
+    seen_api: dict | None = None
     # What walking a recorded flow learned (app/scanning/flows.py): the
     # flow's id, its chain and what its last page said. None for a run that
     # walked none.
@@ -2231,8 +2236,10 @@ def _run_scan(
             # The page cap was reached with links still unvisited.
             "truncated": crawler.truncated,
             "skipped": dict(crawler.skipped),
-            # A rendering crawl: how many pages a browser opened.
+            # A rendering crawl: how many pages a browser opened, and how many
+            # different calls to the application's own API their scripts made.
             **({"rendered": renderer.stats.pages} if renderer is not None else {}),
+            **({"seen_api": len(crawler.seen_api.calls)} if crawler.seen_api.calls else {}),
         }
 
     requests_blocked = sum(1 for r in client.records if not r.allowed)
@@ -2261,6 +2268,15 @@ def _run_scan(
         inputs=_storable(crawler.inputs.as_document()) if crawler is not None else None,
         site_map=_storable(_site_map(crawler)) if crawler is not None else None,
         found_spec=_found_spec(client, check_ctx.found_specs),
+        seen_api=(
+            _storable(
+                seen_api.document(
+                    crawler.seen_api, signed_in=auth_session is not None, masked=client.masked
+                )
+            )
+            if crawler is not None
+            else None
+        ),
         flow=learned_flow,
     )
 
@@ -2980,6 +2996,8 @@ def execute(
         scan.site_map = outcome.site_map
     if outcome.found_spec is not None:
         scan.found_spec = outcome.found_spec
+    if outcome.seen_api is not None:
+        scan.seen_api = outcome.seen_api
     if outcome.flow is not None:
         # What a walk learned replaces the flow's chain, and what was said
         # and approved of the earlier one goes with it.
